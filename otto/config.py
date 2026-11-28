@@ -785,7 +785,7 @@ class _Validator:
         pattern = self.string(raw["target_pattern"], key)
         try:
             re.compile(pattern)
-        except (re.error, OverflowError, RecursionError) as exc:
+        except (re.error, OverflowError, RecursionError, ValueError) as exc:
             self.fail(key, f"link_anchors.target_pattern must be a valid regex: {exc}")
         return pattern
 
