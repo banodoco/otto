@@ -291,6 +291,7 @@ class WorkspaceConfig:
     checks: CheckRegistration | None = None
     views: ViewRegistration | None = None
     skills: SkillConfig | None = None
+    link_anchor_target_pattern: str | None = None
 
 
 @dataclass(frozen=True)
@@ -775,11 +776,25 @@ class _Validator:
             sources[kind.name] = tuple(sorted(matches))
         return MappingProxyType(sources)
 
+    def link_anchor_target_pattern(self) -> str | None:
+        key = ("link_anchors",)
+        raw = self.table(self.data.get("link_anchors", {}), key, {"target_pattern"})
+        if "target_pattern" not in raw:
+            return None
+        key += ("target_pattern",)
+        pattern = self.string(raw["target_pattern"], key)
+        try:
+            re.compile(pattern)
+        except (re.error, OverflowError, RecursionError, ValueError) as exc:
+            self.fail(key, f"link_anchors.target_pattern must be a valid regex: {exc}")
+        return pattern
+
     def declaration(self):
         """Resolve the declaration without discovery or executing adapters."""
         data = self.table(self.data, (), {
             "version", "otto", "workspace", "paths", "ids", "record_kinds",
-            "relation_kinds", "adapters", "checks", "views", "skills"}, ("version", "workspace"))
+            "relation_kinds", "adapters", "checks", "views", "skills", "link_anchors"},
+            ("version", "workspace"))
         if type(data["version"]) is not int:
             self.fail(("version",), "version must be an integer")
         if data["version"] != 1:
@@ -802,8 +817,10 @@ class _Validator:
         relations = self.relations(data.get("relation_kinds", []))
         adapters, adapter_path, checks, views = self.registrations(kinds)
         skills = self.skills(data.get("skills", {}), namespace, paths)
+        pattern = self.link_anchor_target_pattern()
         config = WorkspaceConfig(name, namespace, paths, ids, kinds, relations,
-                                 pin, adapters, checks, views, skills)
+                                 pin, adapters, checks, views, skills,
+                                 link_anchor_target_pattern=pattern)
         return config, authored, adapter_path
 
     def validate(self, *, validate_registrations=True) -> Workspace:

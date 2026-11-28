@@ -140,6 +140,102 @@ class ConfigTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             workspace.paths["agent"] = self.root
 
+    def test_link_anchor_pattern_optional_and_independent(self):
+        for suffix in ("", "\n[link_anchors]\n"):
+            with self.subTest(suffix=suffix):
+                workspace = self.load(MINIMAL + suffix)
+                self.assertIsNone(workspace.config.link_anchor_target_pattern)
+                self.assertIsNone(workspace.config.checks)
+                self.assertIsNone(workspace.config.adapters)
+        pattern = r"(?i:docs)/[^/]+\.md"
+        declaration = "\n[link_anchors]\ntarget_pattern = '" + pattern + "'\n"
+        workspace = self.load(MINIMAL + declaration)
+        self.assertEqual(workspace.config.link_anchor_target_pattern, pattern)
+        self.assertIsNone(workspace.config.adapters)
+        self.assertIsNone(workspace.config.checks)
+        self.adapter()
+        workspace = self.load(MINIMAL + ADAPTER + declaration)
+        self.assertEqual(workspace.config.link_anchor_target_pattern, pattern)
+        self.assertEqual(workspace.config.checks.register, "checks")
+        bad = MINIMAL + declaration + '\n[checks]\nregister = "checks"\n'
+        self.refuse(bad, self.at(bad, "register ="),
+                    "registrations require adapters.module")
+        for authored in ("link_anchors.target_pattern = '" + pattern + "'",
+                         "link_anchors = {target_pattern = '" + pattern + "'}"):
+            text = MINIMAL.replace("version = 1", "version = 1\n" + authored)
+            self.assertEqual(self.load(text).config.link_anchor_target_pattern, pattern)
+
+    def test_link_anchor_pattern_closed_types_and_locations(self):
+        prefix = MINIMAL + "\n[link_anchors]\n"
+        for value in ("true", "12", "1.5", "[]", "{}", "2026-01-01"):
+            with self.subTest(value=value):
+                bad = prefix + "target_pattern = " + value + "\n"
+                self.refuse(bad, self.at(bad, "target_pattern ="),
+                            "link_anchors.target_pattern must be a string")
+        for value in ("''", "'   '", '"\\t"'):
+            with self.subTest(value=value):
+                bad = prefix + "target_pattern = " + value + "\n"
+                self.refuse(bad, self.at(bad, "target_pattern ="),
+                            "link_anchors.target_pattern must be a nonempty string")
+        for value in ("true", "1", "'docs'", "[]"):
+            with self.subTest(table=value):
+                bad = MINIMAL.replace("version = 1",
+                                      "version = 1\nlink_anchors = " + value)
+                self.refuse(bad, self.at(bad, "link_anchors ="),
+                            "link_anchors must be a table")
+        bad = MINIMAL + "\n[[link_anchors]]\ntarget_pattern = '.*'\n"
+        self.refuse(bad, self.at(bad, "[[link_anchors]]"),
+                    "link_anchors must be a table")
+        bad = prefix + "target_patterns = '.*'\n"
+        self.refuse(bad, self.at(bad, "target_patterns ="),
+                    "unknown key 'target_patterns' in link_anchors")
+        bad = MINIMAL.replace("version = 1", "version = 1\nlink_anchor = {}")
+        self.refuse(bad, self.at(bad, "link_anchor ="),
+                    "unknown key 'link_anchor' in otto.toml")
+        for authored in ("link_anchors.target_pattern = false",
+                         "link_anchors = {target_pattern = false}"):
+            bad = MINIMAL.replace("version = 1", "version = 1\n" + authored)
+            self.refuse(bad, 2, "link_anchors.target_pattern must be a string")
+
+    def test_link_anchor_pattern_invalid_regex_is_located(self):
+        for pattern in ("[", r"\q", "a{4294967296}", "(" * 2000 + ")" * 2000):
+            with self.subTest(pattern=pattern[:40]):
+                with self.assertRaises((re.error, OverflowError, RecursionError)) as raised:
+                    re.compile(pattern)
+                bad = MINIMAL + "\n[link_anchors]\ntarget_pattern = '" + pattern + "'\n"
+                if isinstance(raised.exception, RecursionError):
+                    # RecursionError's reason can depend on the current stack.
+                    with self.assertRaises(LocatedError) as located:
+                        self.load(bad)
+                    prefix = (f"otto.toml:{self.at(bad, 'target_pattern =')}: "
+                              "link_anchors.target_pattern must be a valid regex: ")
+                    self.assertTrue(str(located.exception).startswith(prefix))
+                    self.assertTrue(str(located.exception)[len(prefix):])
+                else:
+                    self.refuse(bad, self.at(bad, "target_pattern ="),
+                                f"link_anchors.target_pattern must be a valid regex: {raised.exception}")
+
+    def test_link_anchor_pattern_over_limit_repeat_is_located(self):
+        import sys
+
+        previous_limit = sys.get_int_max_str_digits()
+        try:
+            # Force the standard limit even if the runner disabled it.
+            sys.set_int_max_str_digits(4300)
+            pattern = "a{" + "9" * 5000 + "}"
+            with self.assertRaises(ValueError) as compiled:
+                re.compile(pattern)
+            self.assertIs(type(compiled.exception), ValueError)
+            bad = MINIMAL + "\n[link_anchors]\ntarget_pattern = '" + pattern + "'\n"
+            with self.assertRaises(LocatedError) as located:
+                self.load(bad)
+            prefix = (f"otto.toml:{self.at(bad, 'target_pattern =')}: "
+                      "link_anchors.target_pattern must be a valid regex: ")
+            self.assertTrue(str(located.exception).startswith(prefix))
+            self.assertTrue(str(located.exception)[len(prefix):])
+        finally:
+            sys.set_int_max_str_digits(previous_limit)
+
     def test_pin_diagnostics(self):
         prefix = MINIMAL + "\n[otto]\n"
         bad = prefix + 'commit = "NotHex"\n'

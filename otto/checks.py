@@ -78,8 +78,13 @@ def _markdown_paths(root, excluded=None):
                   and (excluded is None or not p.is_relative_to(excluded)))
 
 
-def _link_anchors(context, target_pattern=None, *, located=False, excluded=None):
-    """A relative Markdown link with a fragment must name a heading in its target."""
+def _link_anchors(context, target_pattern=None, *, located=False, excluded=None,
+                  markdown_only=False):
+    """A relative Markdown link with a fragment must name a heading in its target.
+
+    Direct callers retain the historical explicit-pattern domain. Workspace
+    declarations can only narrow the default Markdown target domain.
+    """
     root = context.root
 
     def anchors(relative):
@@ -92,8 +97,11 @@ def _link_anchors(context, target_pattern=None, *, located=False, excluded=None)
             if not fragment or re.match(r"^([a-z][\w+.-]*:|/)", address, re.I):
                 continue
             target = posixpath.normpath((path.parent / (address or path.name)).as_posix())
-            if ((target.endswith(".md") if target_pattern is None else re.fullmatch(target_pattern, target)) and (root / target).is_file()
-                    and fragment not in anchors(Path(target))):
+            if (markdown_only or target_pattern is None) and not target.endswith(".md"):
+                continue
+            if (target_pattern is not None and not re.fullmatch(target_pattern, target)):
+                continue
+            if (root / target).is_file() and fragment not in anchors(Path(target)):
                 location = f"{path.as_posix()}:{line}" if located else path.as_posix()
                 errors.append(f"{location}: link to {target}#{fragment} matches no heading in that file; point the link at a heading that exists")
     return errors
@@ -247,7 +255,9 @@ def workspace_registry(workspace, *, listing=False):
     generic = (
         Check("markdown-links", "always", "Check relative Markdown links", markdown_links),
         Check("link-anchors", "always", "Check relative Markdown headings",
-              lambda context: _link_anchors(context, located=True, excluded=excluded)),
+              lambda context: _link_anchors(
+                  context, workspace.config.link_anchor_target_pattern,
+                  located=True, excluded=excluded, markdown_only=True)),
         Check("pack-shape", "always", "Check pack shape and templates", pack),
         Check("relationship-validity", "always", "Check declared relationships", relations),
         Check(PIPELINE_CONFORMANCE.id, PIPELINE_CONFORMANCE.trigger,
