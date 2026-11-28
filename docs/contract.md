@@ -43,11 +43,14 @@ The examples under `tests/fixtures/dev/` and `tests/fixtures/marketing/` are **T
 | `relation_kinds` | Array of tables, default `[]` | Directed endpoint, role and degree rules |
 | `adapters` | Optional table | One trusted local module and optional record-loader export |
 | `checks` | Optional table with `register` | Export returning additional check registrations |
+| `link_anchors` | Optional closed table with optional `target_pattern` | Narrow the built-in Markdown anchor target scope |
 | `views` | Optional table with `register`, `marker_prefix`, `hint` | Export returning views/preflight errors; presentation parameters |
 
 `otto.commit` is exactly 40 lowercase hex characters. `tag`, if present, is a nonempty tag string and requires `commit`. Pin metadata records identity; it does not fetch, install, or prove the tag's referent. The orchestrator verifies tag-to-commit equality against the requirement pin at OT-23. The example commit is the real starting skeleton, not a claim that it implements this contract. No invented release tag is supplied.
 
 `workspace.name` is a nonempty single-line string. `skill_namespace` matches `[a-z0-9]+(?:-[a-z0-9]+)*-` and includes the trailing hyphen. Complete generated package names retain the 64-character limit. Dev uses `astrid-dev-`; the synthetic consumer uses `demo-marketing-`. Namespace and source root map to OT-6's `SkillConfig`. Marker, lock and staging names are derived from that configuration by default. The optional `[skills]` table exposes only the existing eight keyword-only compatibility settings; the ownership marker, lock content and install-stage prefix are always namespace-derived.
+
+The optional `[link_anchors]` table accepts only `target_pattern`, a nonblank string compiled as a Python regular expression. An absent table or key retains the strict default: all relative Markdown targets (`.md`). When supplied, the built-in `link-anchors` check uses `re.fullmatch` against the normalized repository-relative target path, including same-file links, and intersects the match with the default Markdown domain. It does not filter source paths or change existing exclusions, heading recognition or diagnostics. For example, `target_pattern = 'docs/[^/]+\.md'` selects top-level documents under `docs/`. Invalid types, blank or invalid regex values, and unknown keys are rejected with authored configuration locations. This table is independent of adapter registration in `[checks]` and does not replace or disable the built-in check.
 
 Reserved `paths` keys are:
 
