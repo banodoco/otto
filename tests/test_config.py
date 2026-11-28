@@ -203,8 +203,17 @@ class ConfigTests(unittest.TestCase):
                 with self.assertRaises((re.error, OverflowError, RecursionError)) as raised:
                     re.compile(pattern)
                 bad = MINIMAL + "\n[link_anchors]\ntarget_pattern = '" + pattern + "'\n"
-                self.refuse(bad, self.at(bad, "target_pattern ="),
-                            f"link_anchors.target_pattern must be a valid regex: {raised.exception}")
+                if isinstance(raised.exception, RecursionError):
+                    # RecursionError's reason can depend on the current stack.
+                    with self.assertRaises(LocatedError) as located:
+                        self.load(bad)
+                    prefix = (f"otto.toml:{self.at(bad, 'target_pattern =')}: "
+                              "link_anchors.target_pattern must be a valid regex: ")
+                    self.assertTrue(str(located.exception).startswith(prefix))
+                    self.assertTrue(str(located.exception)[len(prefix):])
+                else:
+                    self.refuse(bad, self.at(bad, "target_pattern ="),
+                                f"link_anchors.target_pattern must be a valid regex: {raised.exception}")
 
     def test_pin_diagnostics(self):
         prefix = MINIMAL + "\n[otto]\n"
