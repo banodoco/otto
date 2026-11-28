@@ -215,6 +215,27 @@ class ConfigTests(unittest.TestCase):
                     self.refuse(bad, self.at(bad, "target_pattern ="),
                                 f"link_anchors.target_pattern must be a valid regex: {raised.exception}")
 
+    def test_link_anchor_pattern_over_limit_repeat_is_located(self):
+        import sys
+
+        previous_limit = sys.get_int_max_str_digits()
+        try:
+            # Force the standard limit even if the runner disabled it.
+            sys.set_int_max_str_digits(4300)
+            pattern = "a{" + "9" * 5000 + "}"
+            with self.assertRaises(ValueError) as compiled:
+                re.compile(pattern)
+            self.assertIs(type(compiled.exception), ValueError)
+            bad = MINIMAL + "\n[link_anchors]\ntarget_pattern = '" + pattern + "'\n"
+            with self.assertRaises(LocatedError) as located:
+                self.load(bad)
+            prefix = (f"otto.toml:{self.at(bad, 'target_pattern =')}: "
+                      "link_anchors.target_pattern must be a valid regex: ")
+            self.assertTrue(str(located.exception).startswith(prefix))
+            self.assertTrue(str(located.exception)[len(prefix):])
+        finally:
+            sys.set_int_max_str_digits(previous_limit)
+
     def test_pin_diagnostics(self):
         prefix = MINIMAL + "\n[otto]\n"
         bad = prefix + 'commit = "NotHex"\n'
