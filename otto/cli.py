@@ -7,7 +7,7 @@ import subprocess
 import re
 import shutil
 
-from . import __version__, checks, views
+from . import __version__, agent_tests, checks, views
 from .config import load_skill_config, load_workspace
 from .workstreams import render_workstreams, search_workstreams
 from .pipelines import list_pipelines, show_pipeline
@@ -22,7 +22,7 @@ def _parser() -> argparse.ArgumentParser:
         description="An importable framework for Markdown-first organisations.",
         epilog=(
             "Commands: new, list, check, views generate, skills build, "
-            "skills check, skills install, pipeline list, pipeline show, workstreams."
+            "skills check, skills install, pipeline list, pipeline show, workstreams, agent-test."
         ),
     )
     parser.add_argument("--version", action="store_true", help="show Otto's version")
@@ -44,6 +44,8 @@ def _parser() -> argparse.ArgumentParser:
     output = workstreams.add_mutually_exclusive_group()
     output.add_argument("--format", choices=("text", "xml", "json"), default="text")
     output.add_argument("--json", dest="format", action="store_const", const="json")
+    agent_test = commands.add_parser("agent-test", help="run declared agent tests")
+    agent_tests.add_arguments(agent_test)
     check = commands.add_parser("check", help="check the workspace")
     check.add_argument("--base")
     body = check.add_mutually_exclusive_group()
@@ -108,11 +110,26 @@ def _new_workspace(directory: Path, name: str | None) -> int:
     return 0
 
 
+def _workspace_registry(workspace, *, listing=False):
+    """Add the runner's always-check when the workspace has opted into agent tests.
+
+    Keep the existing generic and local registry intact for workspaces without
+    cases, and do not duplicate a legacy workspace's own agent-tests check.
+    """
+    entries = checks.workspace_registry(workspace, listing=listing)
+    if ((workspace.root / agent_tests.CASES_DIR.parent).is_dir()
+            and not any(entry.id == "agent-tests" for entry in entries)):
+        entries += (checks.Check("agent-tests", "always",
+                                 "Check agent-test cases and run sheets",
+                                 lambda context: agent_tests.validate(context.root)),)
+    return entries
+
+
 def _dispatch(args, workspace) -> int:
     if args.command == "list":
-        return checks.list_registry(checks.workspace_registry(workspace, listing=True))
+        return checks.list_registry(_workspace_registry(workspace, listing=True))
     if args.command == "check":
-        entries = checks.workspace_registry(workspace)
+        entries = _workspace_registry(workspace)
         context = checks.Context(workspace.root, args.base, args.event, args.body_file)
         return checks.run_registry(context, entries, ordered=True)
     if args.command == "views":
@@ -167,6 +184,8 @@ def main(argv: list[str] | None = None) -> int:
             except FileNotFoundError:
                 print("no otto.toml found", file=sys.stderr)
                 return 0
+        if args.command == "agent-test":
+            return agent_tests.run(args.root, args)
         if args.command == "workstreams":
             result = search_workstreams(args.root, load_skill_config(args.root),
                                         role=args.role, query=args.search,
