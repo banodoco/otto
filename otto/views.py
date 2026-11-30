@@ -4,6 +4,8 @@ from pathlib import Path
 import subprocess
 import os
 import re
+import html
+from urllib.parse import quote
 from typing import Callable
 
 
@@ -264,11 +266,95 @@ def _index_parts(text: str, target: str, region: str) -> tuple[str, str]:
     return before, after
 
 
+def _now_label(value: str) -> str:
+    """Keep authored labels readable without embedding their Markdown or HTML."""
+    escaped = html.escape(value, quote=False)
+    return "".join(f"&#{ord(char)};" if char in "[]()*_~`\\|#" else char
+                   for char in escaped)
+
+
+def _open_decisions(text: str) -> list[str]:
+    """The starter's Owner decisions section uses open/closed Markdown boxes."""
+    from .markdown import _heading_spans
+    from .records import _live_lines
+
+    headings = _heading_spans(text, 2)
+    positions = [i for i, (title, _, _) in enumerate(headings)
+                 if title == "Owner decisions"]
+    if len(positions) != 1:
+        raise ValueError("expected exactly one '## Owner decisions' section")
+    index = positions[0]
+    start = headings[index][2]
+    end = headings[index + 1][1] if index + 1 < len(headings) else len(text)
+    body = text[start:end]
+    # Only top-level authored decision rows, not examples or nested subtasks.
+    return [match[1].strip()
+            for line in _live_lines(body)
+            if (match := re.fullmatch(r"[-*+] \[ \] (.+)", line))
+            and match[1].strip()]
+
+
+def _render_now(workspace, root: Path) -> str:
+    from .records import _read_source, load_records
+
+    if root.resolve() != workspace.root:
+        raise ValueError("now view must render in its declared workspace")
+    text = (root / "README.md").read_text(encoding="utf-8")
+    regions = _block_regions(text, "README.md")
+    if ("block", "now") not in regions:
+        raise ValueError("README.md: restore the now block marker pair")
+    _, body_start, body_end, _ = regions[("block", "now")]
+
+    active, decisions = [], []
+    records = sorted(load_records(workspace).records, key=lambda record: record.source.path)
+    for record in records:
+        if record.ref.kind != "project":
+            continue
+        path = record.source.path
+        label = _now_label(record.title or path)
+        plan_link = f"[{label}]({quote(path, safe='/')})"
+        if (record.status or "").casefold() == "active":
+            active.append(f"- {plan_link}")
+        inputs = (Path(path).parent / "inputs.md").as_posix()
+        # The standard project pack owns this document. Missing or malformed
+        # input is a real error, not evidence that there are no open decisions.
+        try:
+            open_items = _open_decisions(_read_source(workspace, inputs))
+        except ValueError as exc:
+            raise ValueError(f"{inputs}: {exc}") from exc
+        for decision in open_items:
+            link = f"[{label}]({quote(inputs, safe='/')}#owner-decisions)"
+            decisions.append(f"- {link}: {_now_label(decision)}")
+    generated = (
+        "\n### Active projects\n\n"
+        + ("\n".join(active) if active else "None.")
+        + "\n\n### Open decisions\n\n"
+        + ("\n".join(decisions) if decisions else "None.")
+        + "\n"
+    )
+    return text[:body_start] + generated + text[body_end:]
+
+
+def _builtin_views(workspace) -> tuple[View, ...]:
+    """A README now marker opts in; existing workspaces need no config change."""
+    readme = workspace.root / "README.md"
+    if readme.is_symlink() or not readme.is_file():
+        return ()
+    live = _blank_fences(readme.read_text(encoding="utf-8"))
+    if not any(hit.group(1, 2) == ("block", "now")
+               for hit in BLOCK_MARKER.finditer(live)):
+        return ()
+    return (View("now", ("otto.toml", "project plan.md and inputs.md files"),
+                 "README.md", lambda root: _render_now(workspace, root),
+                 region="block:now"),)
+
+
 def load_views(workspace) -> tuple[tuple[View, ...], list[str]]:
-    """Resolve the declared factory from the already loaded trusted module."""
+    """Resolve built-in views and the declared trusted adapter factory."""
+    builtins = _builtin_views(workspace)
     registration = workspace.config.views
     if registration is None:
-        return (), []
+        return builtins, []
     declaration = ("views", "register")
     error = lambda message: workspace.source_map.error(declaration, message)
     factory = workspace.export(registration.register, declaration=declaration)
@@ -282,8 +368,8 @@ def load_views(workspace) -> tuple[tuple[View, ...], list[str]]:
             or not all(isinstance(message, str) for message in result[1])):
         raise error(invalid)
     declared, errors = result
-    names = set()
-    configured = []
+    names = {view.name for view in builtins}
+    configured = list(builtins)
     for view in declared:
         if (not isinstance(view, View) or not isinstance(view.name, str) or not view.name
                 or not isinstance(view.sources, tuple)

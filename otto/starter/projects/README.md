@@ -1,0 +1,5 @@
+# Projects
+
+Create one directory per project, with a stable lowercase kebab-case name. Copy the [plan](templates/project/plan.md), [inputs](templates/project/inputs.md) and [tasks](templates/project/tasks.md) templates into that directory. Fill the three documents in place; do not treat a template as a live project.
+
+Set the plan's Status field to `active` to identify active work. Under `## Owner decisions` in inputs.md, write one top-level `- [ ]` item per open decision (including options and recommendation as useful). When resolved, retain the actual choice, date and evidence on that item and change it to `- [x]`. Refresh the workspace's now view after updating project records.
