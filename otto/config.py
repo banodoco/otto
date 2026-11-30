@@ -250,8 +250,15 @@ class RecordKind:
     name: str
     root: str
     files: tuple[str, ...]
-    reader: str
+    reader: str = "headers"
     pack: bool = False
+    label: str | None = None
+
+    def __post_init__(self):
+        # Graph identities keep their stable kind name when a workspace
+        # chooses another word for people and agents to use.
+        if self.label is None:
+            object.__setattr__(self, "label", self.name)
 
 
 @dataclass(frozen=True)
@@ -450,12 +457,17 @@ def _directory(root: Path, path: Path, *, required: bool,
 class _Validator:
     def __init__(self, root: Path, data: dict, source: DeclarationSourceMap):
         self.root, self.data, self.source = root, data, source
+        self._origins: dict[KeyPath, KeyPath] = {}
+        self._kind_labels: dict[str, str] = {}
 
     def fail(self, key: KeyPath, message: str):
         raise self.source.error(key, message)
 
-    @staticmethod
-    def label(key: KeyPath) -> str:
+    def label(self, key: KeyPath) -> str:
+        for size in range(len(key), 0, -1):
+            if key[:size] in self._origins:
+                key = self._origins[key[:size]] + key[size:]
+                break
         return ".".join(str(part) for part in key if not isinstance(part, int)) or "otto.toml"
 
     def table(self, value, key: KeyPath, allowed=None, required=()) -> dict:
@@ -510,6 +522,70 @@ class _Validator:
         return _inside(self.root, self.root / value, source=self.source,
                        key=key, label=label, output=output)
 
+    def compact_kinds(self, data: dict) -> dict:
+        """Expand the compact spelling once, before the existing validators.
+
+        Retain authored locations for every derived field. Neither discovery
+        nor downstream consumers need a second record or identity model.
+        """
+        if "kinds" not in data:
+            return data
+        raw = self.table(data["kinds"], ("kinds",))
+        for legacy in ("record_kinds", "ids"):
+            if legacy in data:
+                self.fail((legacy,), f"kinds cannot be combined with {legacy}")
+        paths = dict(self.table(data.get("paths", {}), ("paths",)))
+        records, ids = [], {}
+        locations = dict(self.source.locations)
+
+        def alias(target: KeyPath, authored: KeyPath):
+            self._origins[target] = authored
+            locations[target] = self.source.line(authored)
+            for key, line in self.source.locations.items():
+                if key[:len(authored)] == authored:
+                    locations[target + key[len(authored):]] = line
+
+        for name, value in raw.items():
+            key = ("kinds", name)
+            if not _NAME.fullmatch(name):
+                self.fail(key, f"invalid record kind name {name!r}; expected lowercase kebab-case")
+            self.table(value, key, {"name", "folder", "files", "reader", "pack", "id"}, ("name",))
+            label = self.string(value["name"], key + ("name",))
+            if label != label.strip() or _CONTROL.search(label):
+                self.fail(key + ("name",), f"{self.label(key)}.name must be a trimmed single-line name")
+            folder = "folder" in value
+            if folder == ("files" in value):
+                self.fail(key + (("files",) if folder else ()),
+                          f"kind {name} requires exactly one of folder or files")
+            location = key + ("folder" if folder else "files",)
+            # Internal path keys cannot collide with reserved skill/pipeline
+            # paths, even when a workspace declares a kind named 'agent'.
+            root = f"kinds.{name}"
+            if root in paths:
+                self.fail(("paths", root), f"path {root!r} is reserved for compact kind {name}")
+            paths[root] = value["folder"] if folder else "."
+            reader = value.get("reader", "headers")
+            policy = self.table(value.get("id", {}), key + ("id",),
+                                {"policy", "source", "pattern"})
+            ids[name] = {"policy": "slug",
+                         "source": "adapter" if reader == "adapter" else "parent" if folder else "stem",
+                         **policy}
+            record_key = ("record_kinds", len(records))
+            records.append({"name": name, "root": root,
+                            "files": ["*/plan.md"] if folder else value["files"],
+                            "reader": reader, "pack": value.get("pack", folder)})
+            self._kind_labels[name] = label
+            alias(record_key, key)
+            alias(record_key + ("name",), key)
+            alias(record_key + ("root",), location)
+            alias(record_key + ("files",), location)
+            alias(("paths", root), location)
+            alias(("ids", name), key + ("id",))
+        self.source = DeclarationSourceMap(self.source.path, MappingProxyType(locations))
+        self.data = {**data, "paths": paths, "record_kinds": records, "ids": ids}
+        del self.data["kinds"]
+        return self.data
+
     def records(self, raw) -> tuple[RecordKind, ...]:
         result = []
         seen = set()
@@ -539,7 +615,8 @@ class _Validator:
                 self.fail(key + ("reader",),
                           f"unknown reader {reader!r}; expected headers, frontmatter or adapter")
             pack = self.boolean(value.get("pack", False), key + ("pack",))
-            result.append(RecordKind(name, root, tuple(dict.fromkeys(files)), reader, pack))
+            result.append(RecordKind(name, root, tuple(dict.fromkeys(files)), reader, pack,
+                                     self._kind_labels.get(name)))
         return tuple(result)
 
     def ids(self, raw, kinds: tuple[RecordKind, ...]) -> Mapping[str, IdPolicy]:
@@ -766,7 +843,7 @@ class _Validator:
             raw_patterns = self.data["record_kinds"][i]["files"]
             for pattern in kind.files:
                 key = ("record_kinds", i, "files", raw_patterns.index(pattern))
-                label = f"paths.{kind.root}"
+                label = self.label(("paths", kind.root))
                 for path in _discover_pattern(self.root, directory, pattern,
                                               self.source, key, label):
                     relative = path.relative_to(self.root).as_posix()
@@ -792,7 +869,7 @@ class _Validator:
     def declaration(self):
         """Resolve the declaration without discovery or executing adapters."""
         data = self.table(self.data, (), {
-            "version", "otto", "workspace", "paths", "ids", "record_kinds",
+            "version", "otto", "workspace", "paths", "ids", "record_kinds", "kinds",
             "relation_kinds", "adapters", "checks", "views", "skills", "link_anchors"},
             ("version", "workspace"))
         if type(data["version"]) is not int:
@@ -811,6 +888,7 @@ class _Validator:
             self.fail(key + ("skill_namespace",),
                       "skill namespace must be lowercase kebab-case with a trailing hyphen")
         pin = self.pin(data["otto"]) if "otto" in data else None
+        data = self.compact_kinds(data)
         kinds = self.records(data.get("record_kinds", []))
         ids = self.ids(data.get("ids", {}), kinds)
         paths, authored = self.paths(data.get("paths", {}), kinds)

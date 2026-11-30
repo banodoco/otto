@@ -38,8 +38,9 @@ The examples under `tests/fixtures/dev/` and `tests/fixtures/marketing/` are **T
 | `workspace` | Required table with `name` and `skill_namespace` | Human workspace name and generated skill identity |
 | `paths` | Optional string map | Reserved paths below, plus roots named by a record kind |
 | `skills` | Optional closed table | Opt-in skill packaging compatibility settings; absent means the strict defaults |
-| `ids` | Required once any kind is declared; one table per kind | Stable identity validation and path-component extraction |
-| `record_kinds` | Array of tables, default `[]` | Known kinds and their authored sources |
+| `kinds` | Optional table of compact kind blocks | Stable keys, workspace vocabulary, sources and optional identity overrides; normalizes to the existing model |
+| `ids` | Required for each legacy `record_kinds` entry | Stable identity validation and path-component extraction |
+| `record_kinds` | Legacy array of tables, default `[]` | Known kinds and their authored sources; existing version 1 declarations remain valid |
 | `relation_kinds` | Array of tables, default `[]` | Directed endpoint, role and degree rules |
 | `adapters` | Optional table | One trusted local module and optional record-loader export |
 | `checks` | Optional table with `register` | Export returning additional check registrations |
@@ -62,7 +63,82 @@ Reserved `paths` keys are:
 | `templates` | `templates` | Workspace additions to package template names |
 | `pack_templates` | Otto's package `templates/project/` resources | Common `plan.md`, `inputs.md`, `tasks.md` shapes |
 
-Every other path key must be referenced by at least one `record_kinds.root`; this permits `projects`, `vision`, `gaps`, `releases`, `strategy`, `campaigns`, `issues` and `ideas` without accepting arbitrary unused misspellings. A record root key must be explicitly present. Empty roots are valid. Explicit `pack_templates` must exist and supply all three common files when a pack is checked; a typo does not fall back to package defaults. Source and generated-output roots must not overlap. Defaults create no directories on read.
+Every other authored path key must be referenced by at least one legacy `record_kinds.root`; this permits `projects`, `vision`, `gaps`, `releases`, `strategy`, `campaigns`, `issues` and `ideas` without accepting arbitrary unused misspellings. A legacy record root key must be explicitly present. Compact kinds supply their own roots, as below. Empty roots are valid. Explicit `pack_templates` must exist and supply all three common files when a pack is checked; a typo does not fall back to package defaults. Source and generated-output roots must not overlap. Defaults create no directories on read.
+
+### Compact kinds
+
+New workspaces can declare each kind in one `[kinds.<key>]` block, still with
+`version = 1`. The table key is the stable kind ID used by typed references,
+relations and pipeline stages. `name` is the workspace's word for it; changing
+that word does not change record identities. For example, this workspace calls
+its projects "briefs":
+
+```toml
+version = 1
+
+[workspace]
+name = "briefing-room"
+skill_namespace = "briefing-room-"
+
+[kinds.direction]
+name = "vision"
+files = ["vision.md"]
+
+[kinds.gap]
+name = "gaps"
+files = ["gaps/*.md"]
+
+[kinds.project]
+name = "briefs"
+folder = "briefs"
+```
+
+| Field | Meaning and default |
+| --- | --- |
+| Table key | Stable lowercase kebab-case kind ID, such as `project` |
+| `name` | Required nonempty, trimmed, single-line workspace name, such as `briefs` |
+| `folder` | Workspace-relative directory containing one record per immediate child folder, at `*/plan.md`; IDs default to that child folder's name and `pack` defaults to true |
+| `files` | Nonempty list of workspace-relative file patterns; IDs default to the filename without its final suffix and `pack` defaults to false |
+| `reader` | Optional; defaults to Otto's `headers` reader. `frontmatter` and `adapter` retain their existing contracts |
+| `pack` | Optional boolean overriding the source form's default; true still requires every discovered source to be named `plan.md` |
+| `id` | Optional inline table with `policy`, `source` and, for `regex`, `pattern`; omitted fields retain the defaults below |
+
+Each block requires exactly one of `folder` or `files`. A folder must exist
+and be a directory; an empty directory is valid. Files use the existing glob,
+deduplication, ordering and containment rules, including symlink checks. A
+pattern with no matches contributes no records. Loading never creates or
+renames files. `folder` is specifically the folder-per-record convention;
+for Markdown files directly inside a directory, use `files = ["gaps/*.md"]`.
+
+The default ID policy is `slug`: the entire selected filename stem or child
+folder name is the identity. The default source is `parent` for `folder` and
+`stem` for `files`; an explicit `reader = "adapter"` uses `adapter` instead
+and still requires the registered adapter. Override only what differs:
+`id = { policy = "NN-slug" }` extracts `01` from `briefs/01-launch/plan.md`.
+For a custom files pattern over packs, write, for example,
+`files = ["briefs/*/plan.md"]`, `pack = true`, and
+`id = { source = "parent" }`. A regex policy still needs `pattern`.
+
+The loader normalizes these declarations into the same `RecordKind`,
+`IdPolicy`, resolved paths and discovered sources used by legacy consumers.
+`RecordKind.name` remains the stable key; `RecordKind.label` carries the
+workspace name (and defaults to the stable key for legacy declarations).
+Each compact kind owns an internal path entry `kinds.<key>`; consumers use
+`workspace.paths[kind.root]`. An authored `paths` entry cannot replace that
+entry or let a kind overwrite a reserved skill or pipeline path. Normalized
+diagnostics and source-map lookups retain the original block, field and
+array-item lines. Both `load_workspace` and `load_skill_config` use this
+normalization.
+
+Use either compact `kinds` or legacy `record_kinds` with `ids`, never both in
+one declaration. Existing version 1 files keep their required fields,
+validation and defaults; this spelling does not relax legacy assertions.
+Relations remain explicit `[[relation_kinds]]` declarations. Pipelines and
+their stages and links remain explicit files under `paths.pipelines`.
+Nothing infers them from a kind's key, name or folder. Several pipelines can
+refer to the same stable `project` records with no Python adapter; the
+`tests/fixtures/compact` workspace demonstrates this with `editorial` and
+`pitching` pipelines over one `project:launch-note` brief.
 
 ### Optional skill packaging compatibility
 
@@ -88,7 +164,7 @@ Invalid types, unknown keys and malformed values fail at their declaration line 
 
 ### Identity policies and bidirectional resolution
 
-Each `[ids.<kind>]` contains `policy` and `source`; `pattern` is required only for `policy = "regex"`. `source` is `parent`, `stem` or `adapter`. For generic readers, parent is the immediate parent directory name, and stem is the filename without its final suffix. An adapter supplies the ID directly and is validated against the policy's **identity** pattern, not a synthesized path.
+Each legacy `[ids.<kind>]` contains `policy` and `source`; compact kinds normalize their defaults and `id` overrides to the same policy. `pattern` is required only for `policy = "regex"`. `source` is `parent`, `stem` or `adapter`. For generic readers, parent is the immediate parent directory name, and stem is the filename without its final suffix. An adapter supplies the ID directly and is validated against the policy's **identity** pattern, not a synthesized path.
 
 | Policy | Component-to-ID rule | ID validation and consumer |
 | --- | --- | --- |
@@ -105,7 +181,7 @@ Every identity is also nonempty, trimmed, without whitespace or control characte
 
 ### Record-kind declarations and readers
 
-Each `[[record_kinds]]` has:
+Each legacy `[[record_kinds]]` has these fields, also produced by compact-kind normalization:
 
 | Key | Value |
 | --- | --- |

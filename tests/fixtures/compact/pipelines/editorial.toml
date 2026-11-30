@@ -1,0 +1,16 @@
+version = 1
+id = "editorial"
+
+[[stages]]
+id = "direction"
+kinds = ["direction"]
+
+[[stages]]
+id = "brief"
+kinds = ["project"]
+statuses = ["active"]
+
+[[links]]
+relation = "serves"
+from = "brief"
+to = "direction"

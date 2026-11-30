@@ -1,0 +1,31 @@
+version = 1
+
+[workspace]
+name = "briefing-room"
+skill_namespace = "briefing-room-"
+
+[kinds.direction]
+name = "vision"
+files = ["vision.md"]
+
+[kinds.project]
+name = "briefs"
+folder = "briefs"
+
+[kinds.idea]
+name = "pitches"
+files = ["pitches/*.md"]
+
+[[relation_kinds]]
+name = "serves"
+sources = ["project"]
+targets = ["direction"]
+roles = ["primary"]
+per_source = "exactly-one"
+
+[[relation_kinds]]
+name = "routes-to"
+sources = ["idea"]
+targets = ["project"]
+roles = ["primary"]
+per_source = "at-most-one"
