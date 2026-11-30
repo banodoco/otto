@@ -22,6 +22,7 @@ from uuid import uuid4
 from types import MappingProxyType, ModuleType
 from typing import Callable, Mapping
 
+from .boards import DEFAULT_BOARD_TYPES, DEFAULT_ISSUE_TYPES, board_types, issue_types
 from .ids import ID_PRESETS, ID_SOURCES, IdPolicy, LocatedError, SourceLocation
 from .skills import (
     SkillConfig, _checkout_relative_path, _legacy_path, _single_name,
@@ -299,6 +300,18 @@ class WorkspaceConfig:
     views: ViewRegistration | None = None
     skills: SkillConfig | None = None
     link_anchor_target_pattern: str | None = None
+    issue_types: Mapping[str, str] = field(default_factory=lambda: DEFAULT_ISSUE_TYPES)
+    board_types: Mapping[str, str] = field(default_factory=lambda: DEFAULT_BOARD_TYPES)
+
+    @property
+    def issue_type_extensions(self) -> Mapping[str, str]:
+        return MappingProxyType({name: description for name, description in self.issue_types.items()
+                                 if name not in DEFAULT_ISSUE_TYPES})
+
+    @property
+    def board_type_extensions(self) -> Mapping[str, str]:
+        return MappingProxyType({name: description for name, description in self.board_types.items()
+                                 if name not in DEFAULT_BOARD_TYPES})
 
 
 @dataclass(frozen=True)
@@ -866,11 +879,25 @@ class _Validator:
             self.fail(key, f"link_anchors.target_pattern must be a valid regex: {exc}")
         return pattern
 
+    def vocabulary(self, section: str, resolve: Callable) -> Mapping[str, str]:
+        key = (section,)
+        table = self.table(self.data.get(section, {}), key, {"types"})
+        key += ("types",)
+        extensions = self.table(table.get("types", {}), key)
+        resolved = resolve()
+        for name, description in extensions.items():
+            try:
+                resolved[name] = resolve({name: description})[name]
+            except ValueError as exc:
+                self.fail(key + (name,), str(exc))
+        return MappingProxyType(resolved)
+
     def declaration(self):
         """Resolve the declaration without discovery or executing adapters."""
         data = self.table(self.data, (), {
             "version", "otto", "workspace", "paths", "ids", "record_kinds", "kinds",
-            "relation_kinds", "adapters", "checks", "views", "skills", "link_anchors"},
+            "relation_kinds", "adapters", "checks", "views", "skills", "link_anchors",
+            "issues", "boards"},
             ("version", "workspace"))
         if type(data["version"]) is not int:
             self.fail(("version",), "version must be an integer")
@@ -898,7 +925,9 @@ class _Validator:
         pattern = self.link_anchor_target_pattern()
         config = WorkspaceConfig(name, namespace, paths, ids, kinds, relations,
                                  pin, adapters, checks, views, skills,
-                                 link_anchor_target_pattern=pattern)
+                                 link_anchor_target_pattern=pattern,
+                                 issue_types=self.vocabulary("issues", issue_types),
+                                 board_types=self.vocabulary("boards", board_types))
         return config, authored, adapter_path
 
     def validate(self, *, validate_registrations=True) -> Workspace:
