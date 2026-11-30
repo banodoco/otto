@@ -2,7 +2,7 @@
 
 ## Direction
 
-The [vision](vision.md) records where we are going. Use [gaps](gaps/templates/gap.md) to record what stands in the way and [projects](projects/README.md) to organise bounded work.
+The [vision](vision-BROKEN.md) records where we are going. Use [gaps](gaps/templates/gap.md) to record what stands in the way and [projects](projects/README.md) to organise bounded work.
 
 ## Now
 
