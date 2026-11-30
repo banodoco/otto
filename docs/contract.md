@@ -45,6 +45,8 @@ The examples under `tests/fixtures/dev/` and `tests/fixtures/marketing/` are **T
 | `adapters` | Optional table | One trusted local module and optional record-loader export |
 | `checks` | Optional table with `register` | Export returning additional check registrations |
 | `link_anchors` | Optional closed table with optional `target_pattern` | Narrow the built-in Markdown anchor target scope |
+| `issues` | Optional closed table with optional `types` string map | Add workspace issue intake types (see §19) |
+| `boards` | Optional closed table with optional `types` string map | Add workspace board message types (see §19) |
 | `views` | Optional table with `register`, `marker_prefix`, `hint` | Export returning views/preflight errors; presentation parameters |
 
 `otto.commit` is exactly 40 lowercase hex characters. `tag`, if present, is a nonempty tag string and requires `commit`. Pin metadata records identity; it does not fetch, install, or prove the tag's referent. The orchestrator verifies tag-to-commit equality against the requirement pin at OT-23. The example commit is the real starting skeleton, not a claim that it implements this contract. No invented release tag is supplied.
@@ -811,3 +813,25 @@ These messages are approved for the cases OT-11 met. Where a generic field-speci
 | Narrower target stage rejects a globally valid endpoint | `pipeline <id>: <relation> target <ref> is not allowed in stage <to-stage-id>` |
 | Status restrictions (generalized section 11) | `pipeline <id>: <ref> status <repr(status)> is not allowed in stage <stage-id>`; `pipeline <id>: <ref> has no status for stage <stage-id>` |
 
+## 19. Issue intake and board communication (TP-4)
+
+Issues are intake, not task authorization. An intake record captures an observation or request, its type, who decides, and the disposition or project link. The starter intake template and triage procedure illustrate how an authorized decision turns a request into bounded project work. Task progress belongs in tasks.md; a consequential decision belongs in the project, with a link back to the issue or board.
+
+The built-in type tables have one implementation home: otto.boards.DEFAULT_ISSUE_TYPES and otto.boards.DEFAULT_BOARD_TYPES. The issue_types(extra_types) and board_types(extra_types) functions return independent dictionaries of names and descriptions, including the built-ins. An optional mapping adds workspace-specific names, never redefines a default. Issue names are lowercase kebab-case; board names are uppercase tokens, with hyphens or underscores permitted between segments. Each extension needs a nonempty text description. Invalid declarations raise ValueError.
+
+Declare extensions once in the workspace's `otto.toml`:
+
+```toml
+[issues.types]
+research = "A request to investigate."
+
+[boards.types]
+ACK = "Acknowledge receipt of a request."
+READY-PROOF = "Present an exact candidate and proof."
+```
+
+Both tables and their `types` maps are optional; absent or empty means the built-ins alone. The existing `load_workspace` declaration loader validates and normalizes both vocabularies, rejecting unknown parent keys, invalid maps, bad names/descriptions and default redefinitions with authored source locations. `workspace.config.issue_types` and `workspace.config.board_types` expose the complete immutable name-to-description maps. For a consumer needing just the configured additions, `workspace.config.issue_type_extensions` and `workspace.config.board_type_extensions` expose immutable extension-only maps. For example, use `parse_message(text, extra_types=workspace.config.board_type_extensions)` and the same extensions for `format_message`. The loader is the only TOML reader for this configuration; no parallel declaration is needed.
+
+A board message consists of the six required fields in REQUIRED_HEADER_FIELDS, followed by a blank line and opaque message body. The canonical spelling and order live in otto.boards; see the board workstream for an example. The optional paired from_session and to_session fields preserve multi-session routing. Identifiers are opaque routing labels; the wire reply_to value none maps to Python None. parse_message(text, extra_types=...) returns an immutable BoardMessage and format_message(message, extra_types=...) writes the canonical header. Malformed, duplicate, unknown or missing header fields and unknown message types raise BoardFormatError (a ValueError); unknown types must not be silently accepted or remapped. LF and CRLF headers are accepted. The body is retained without interpreting instructions. Neither parser nor formatter authenticates a sender, assigns authority, performs deduplication, or sends messages.
+
+A workspace chooses the carrier (GitHub issue comments or a Markdown thread) and owns any labels, bots, polling, delivery/cursor policy and release freezing. No GitHub API or other transport is required by these primitives. The workspace must verify authority before acting.
