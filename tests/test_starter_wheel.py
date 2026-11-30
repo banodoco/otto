@@ -88,6 +88,22 @@ class StarterWheelTests(unittest.TestCase):
             self.assertTrue((output / "wheel-workspace-start/SKILL.md").is_file())
             self.assertEqual(run(otto, "check", cwd=workspace), "")
 
+            # Resolve the current installed guidance from the same Python as
+            # Otto, outside the checkout; the interview has one source.
+            guidance = Path(run(python, "-I", "-c",
+                                'from otto.templates import PACKAGE_ROOT; '
+                                'print(PACKAGE_ROOT / "guidance")',
+                                cwd=workspace).strip()).resolve()
+            self.assertTrue(guidance.is_relative_to(venv_dir.resolve()), guidance)
+            for relative in ("stand-up.md", "glossary.md", "run-contract.md",
+                             "roles/worker.md"):
+                self.assertEqual((guidance / relative).read_bytes(),
+                                 (SOURCE / "guidance" / relative).read_bytes())
+            stand_up = output / "wheel-workspace-stand-up/SKILL.md"
+            self.assertTrue(stand_up.is_file(), "stand-up skill absent from clean installed build")
+            self.assertIn("name: wheel-workspace-stand-up",
+                          stand_up.read_text(encoding="utf-8"))
+
 
 if __name__ == "__main__":
     unittest.main()

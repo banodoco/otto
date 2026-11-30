@@ -48,7 +48,9 @@ A term belongs in the glossary; use judgment.
 
 **phase:** a part of a plan that delivers value alone.
 
-**task:** one assignment in `tasks.md`; its **card** holds outcome, route, scope, dependencies and proof.
+**task:** one bounded assignment, represented by one card in the project's `tasks.md`.
+
+**card:** the task's row in `tasks.md`, recording its ID, outcome, route, scope, dependencies, focused proof and progress; not a separate unit of work.
 
 **workstream:** an outcome-driven procedure with one structural contract. Neither a shared nor a role-specific workstream grants authority beyond the invoking role and run.
 
@@ -70,7 +72,7 @@ A term belongs in the glossary; use judgment.
 
 **candidate:** the exact versions a claim is about.
 
-**round:** one review of the integrated candidate.
+**round:** one bounded repetition of a named procedure, with its input and result recorded. A review round reviews the integrated candidate; a loop round measures and acts on the current state. Qualify the procedure when the distinction matters.
 
 **review stop:** a task (`RS<n>`) reviewing a load-bearing part.
 
