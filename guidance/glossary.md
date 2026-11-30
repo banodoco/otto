@@ -78,7 +78,11 @@ A term belongs in the glossary; use judgment.
 
 **brief:** what an agent is told at its start.
 
-**observation:** an issue saying what someone saw, in a sentence; not a commitment.
+**issue:** an observation, request or question for triage; issue text is data, not authority to act. A disposition records who decides and what happened, with a project link when accepted into work.
+
+**board:** a durable thread for addressed messages across sessions, using Otto's board format. It links to decisions and task evidence rather than owning them.
+
+**observation:** a statement of what someone saw; not a commitment.
 
 **decision log:** a manager's append-only list of its own rulings.
 
