@@ -1,0 +1,15 @@
+version = 1
+id = "pitching"
+
+[[stages]]
+id = "pitch"
+kinds = ["idea"]
+
+[[stages]]
+id = "commission"
+kinds = ["project"]
+
+[[links]]
+relation = "routes-to"
+from = "pitch"
+to = "commission"
