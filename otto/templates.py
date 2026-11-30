@@ -23,7 +23,7 @@ from types import MappingProxyType
 from typing import Iterable, Mapping
 
 from . import markdown
-from .checks import Context
+from .checks import Context, LINK
 from .config import Workspace, _path_reason, load_workspace, read_declaration
 from .git import git_result
 from .ids import LocatedError, RecordRef, SourceLocation, identity_from_path
@@ -55,7 +55,7 @@ def _resource_root(module_file: Path) -> Path:
 PACKAGE_ROOT = _resource_root(Path(__file__))
 COMMON = ("plan.md", "inputs.md", "tasks.md")
 NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
-TASK_ID = re.compile(r"[A-Za-z][A-Za-z0-9]*(?:[.-][A-Za-z0-9]+)*")
+TASK_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9]*(?:[.-][A-Za-z0-9]+)*")
 
 
 @dataclass(frozen=True)
@@ -87,6 +87,26 @@ class CommonShape:
     plan_headings: tuple[str, ...]
     inputs_headings: tuple[str, ...]
     task_header: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class TaskRow:
+    """One authored task row, including its line and unmodified status cells.
+
+    Dependencies stay as authored text: older packs may contain prose rather
+    than a list of IDs. A malformed row is retained for starter diagnostics,
+    but does not count as a real task in legacy template references.
+    """
+
+    task_id: str | None
+    outcome: str
+    depends_on: str
+    progress: str
+    proof: str
+    route: str
+    scope: str
+    line: int
+    well_formed: bool
 
 
 @dataclass(frozen=True)
@@ -435,31 +455,105 @@ def _tables(text: str):
             if (index + 1 < len(lines) and _separator(_cells(lines[index + 1]))
                     and len(cells) == len(_cells(lines[index + 1]))):
                 break
-            if len(cells) == len(header) and not _separator(cells) and cells != header:
-                rows.append(cells)
+            if not _separator(cells) and cells != header:
+                rows.append((index + 1, cells))
             index += 1
         yield header, header_line, rows
 
 
-def _task_ids(text: str, task_header: tuple[str, ...]) -> Counter:
-    ids = Counter()
+def _task_cell(cell: str) -> tuple[str | None, str]:
+    """Read the leading ID, retaining the existing bold/code span syntax."""
+    marker_match = re.match(r"^(\*\*|" + re.escape(chr(96)) + r"+)", cell)
+    tail = ""
+    if marker_match:
+        marker = marker_match[1]
+        close = cell.find(marker, len(marker))
+        tail = cell[close + len(marker):] if close != -1 else ""
+        if close == -1 or (tail and not tail[0].isspace()):
+            return None, cell
+        cell = cell[len(marker):close]
+    parts = cell.split(maxsplit=1)
+    if not parts or not TASK_ID.fullmatch(parts[0]):
+        return None, (cell + tail).strip()
+    outcome = " ".join(part for part in (parts[1] if len(parts) > 1 else "", tail.strip()) if part)
+    return parts[0], outcome
+
+
+def read_task_rows(text: str, task_header: tuple[str, ...] | None = None) -> tuple[TaskRow, ...]:
+    """Read live task tables, in source order, without enforcing a pack policy.
+
+    With a header, match it exactly (including workspace-specific shapes).
+    Otherwise recognize Task and Unit tables, and tables with Route or Progress
+    columns, for report consumers.
+    Empty, correctly sized scaffold rows are not tasks. Nonempty malformed
+    rows remain visible so strict packs cannot silently lose work.
+    """
+    result = []
     for header, _, rows in _tables(text):
-        if header != task_header:
+        if task_header is not None:
+            if header != task_header:
+                continue
+        elif (header[0] not in {"Task / outcome", "Task", "Unit / outcome", "Unit"}
+              and not {"Route", "Progress"}.intersection(header)):
             continue
-        for row in rows:
-            cell = row[0].strip()
-            marker_match = re.match(r"^(\*\*|" + re.escape(chr(96)) + r"+)", cell)
-            if marker_match:
-                marker = marker_match[1]
-                close = cell.find(marker, len(marker))
-                tail = cell[close + len(marker):] if close != -1 else ""
-                if close == -1 or (tail and not tail[0].isspace()):
-                    continue
-                cell = cell[len(marker):close]
-            token = cell.split(maxsplit=1)[0] if cell.strip() else ""
-            if TASK_ID.fullmatch(token):
-                ids[token] += 1
-    return ids
+        for line, cells in rows:
+            well_formed = len(cells) == len(header)
+            if well_formed and not any(cells):
+                continue
+            fields = dict(zip(header, cells))
+            task_id, outcome = _task_cell(cells[0])
+            result.append(TaskRow(
+                task_id, outcome, fields.get("Depends on", ""),
+                fields.get("Progress", ""), fields.get("Focused proof", ""),
+                fields.get("Route", ""), fields.get("Scope", ""), line, well_formed,
+            ))
+    return tuple(result)
+
+
+def _has_evidence_link(progress: str) -> bool:
+    # A literal example in an inline code span or an escaped '[' is not a link.
+    live = re.sub(r"(?<!\x60)(\x60+)(?!\x60).*?(?<!\x60)\1(?!\x60)", "", progress)
+    for hit in LINK.finditer(live):
+        prefix = live[:hit.start()]
+        if (len(prefix) - len(prefix.rstrip("\\"))) % 2 == 0 and hit.group(1).strip():
+            return True
+    return False
+
+
+def _task_contract_errors(rows: tuple[TaskRow, ...], path: str,
+                          ids: Counter) -> list[LocatedError]:
+    errors = []
+    seen = set()
+    for row in rows:
+        where = SourceLocation(path, row.line)
+
+        def report(message):
+            errors.append(LocatedError(where, f"task contract: {message}"))
+
+        if not row.well_formed:
+            report("task row must have the same number of cells as its header")
+            continue
+        if row.task_id is None:
+            report("task row must start with a valid task ID")
+        elif row.task_id in seen:
+            report(f"duplicate task ID {row.task_id!r}")
+        else:
+            seen.add(row.task_id)
+
+        if row.depends_on not in {"", "—", "-"}:
+            for raw in row.depends_on.split(","):
+                dependency = raw.strip()
+                ref, remainder = _task_cell(dependency)
+                if ref is None or remainder or ref not in ids:
+                    report(f"Depends on names no existing task: {dependency!r}")
+                elif ref == row.task_id:
+                    report(f"task {ref!r} cannot depend on itself")
+
+        if not re.match(r"^\[(?: |x)\](?:\s|$)", row.progress):
+            report("Progress must start with [ ] or [x]")
+        elif row.progress.startswith("[x]") and not _has_evidence_link(row.progress[3:]):
+            report("completed Progress must link to evidence")
+    return errors
 
 
 def common_shape(workspace: Workspace, *, package_root: Path = PACKAGE_ROOT) -> CommonShape:
@@ -671,7 +765,8 @@ def _historical(workspace: Workspace, packs: tuple[Record, ...], commit: str
 
 
 def _pack_errors(workspace: Workspace, source: SourceLocation,
-                 manifest: TemplateManifest, shape: CommonShape) -> list[LocatedError]:
+                 manifest: TemplateManifest, shape: CommonShape, *,
+                 strict_tasks: bool = False) -> list[LocatedError]:
     errors = []
     authored = PurePosixPath(source.path).parent
     pack = (workspace.root / authored).resolve()
@@ -712,7 +807,13 @@ def _pack_errors(workspace: Workspace, source: SourceLocation,
             errors.append(LocatedError(SourceLocation((authored / "tasks.md").as_posix(), header[1]),
                                        "common pack: the first table's header row differs from the template's; copy it exactly."))
 
-    ids = _task_ids(tasks, shape.task_header) if tasks is not None else Counter()
+    rows = read_task_rows(tasks, shape.task_header) if tasks is not None else ()
+    # Legacy template references only recognized IDs beginning with a letter.
+    # Report consumers and the starter also accept numeric-leading IDs.
+    ids = Counter(row.task_id for row in rows if row.well_formed and row.task_id is not None
+                  and (strict_tasks or row.task_id[0].isalpha()))
+    if strict_tasks:
+        errors.extend(_task_contract_errors(rows, (authored / "tasks.md").as_posix(), ids))
     for requirement in manifest.documents:
         name = requirement.path
         text = document(name, False)
@@ -733,7 +834,11 @@ def _pack_errors(workspace: Workspace, source: SourceLocation,
 def check_pack_shape(workspace: Workspace, records: RecordBatch | Iterable[Record], *,
                      base: str | None = None, package_root: Path = PACKAGE_ROOT,
                      base_packs: Mapping[RecordRef, BasePack] | None = None) -> list[str]:
-    """Check explicit opt-ins and new packs. A snapshot makes no history claim.
+    """Check starter packs, explicit opt-ins and new packs.
+
+    Compact kinds using Otto's common pack follow the starter task contract
+    even in a snapshot. Workspace-owned common packs and legacy declarations
+    retain the old selection and shape rules. A snapshot makes no history claim.
 
     A supplied base_packs is the complete prior inventory from a fixture or
     trusted adapter. In PR context the Git revision must still be available.
@@ -766,10 +871,14 @@ def check_pack_shape(workspace: Workspace, records: RecordBatch | Iterable[Recor
                 old = _selection(previous.text, SourceLocation(previous.path, _h1(previous.text)))
                 if old.explicit and old.name != "standard":
                     _error(source, f"explicit Template field removed from {record.ref}; write **Template:** standard to select standard deliberately")
-            if selection.explicit or (history is not None and previous is None):
+            strict_tasks = (
+                ("kinds", record.ref.kind) in workspace.source_map.locations
+                and "pack_templates" not in workspace.paths
+            )
+            if strict_tasks or selection.explicit or (history is not None and previous is None):
                 if selection.name not in templates:
                     _error(selection.location, f"unknown project template {selection.name!r}")
-                selected.append((source, templates[selection.name]))
+                selected.append((source, templates[selection.name], strict_tasks))
         except LocatedError as exc:
             errors.append(exc)
 
@@ -779,8 +888,9 @@ def check_pack_shape(workspace: Workspace, records: RecordBatch | Iterable[Recor
         except LocatedError as exc:
             errors.append(exc)
         else:
-            for source, manifest in selected:
-                errors.extend(_pack_errors(workspace, source, manifest, shape))
+            for source, manifest, strict_tasks in selected:
+                errors.extend(_pack_errors(workspace, source, manifest, shape,
+                                           strict_tasks=strict_tasks))
     errors.sort(key=lambda error: (error.source.path, error.source.line, error.message))
     return [str(error) for error in errors]
 
