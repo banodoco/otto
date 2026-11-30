@@ -58,7 +58,7 @@ def _relevance(document: AgentDocument, query: str) -> tuple[int, ...] | None:
         hit = next((i for i, words in enumerate(fields)
                     if any(word.startswith(term) for word in words)), None)
         if hit is None:
-            return None
+            return (1, 0, 0, 0, 0, 0) if exact else None
         counts[hit] += 1
     return (exact, *counts)
 

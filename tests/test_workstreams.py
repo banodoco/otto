@@ -80,6 +80,7 @@ class WorkstreamTests(unittest.TestCase):
         self.assertEqual([x.id for x in self.search(query="sketching").workstreams], ["outline"])
         self.assertFalse(self.search(query="review banana").workstreams)
         self.assertFalse(self.search(query="!!!").workstreams)
+        self.assertEqual([x.id for x in self.search(query="review.md").workstreams], ["review"])
 
     def test_xml_and_json_parity_and_escaping(self):
         result = self.search(role="designer", all_roles=True, query="review")
