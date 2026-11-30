@@ -6,7 +6,8 @@ import sys
 import subprocess
 
 from . import __version__, checks, views
-from .config import load_workspace
+from .config import load_skill_config, load_workspace
+from .workstreams import render_workstreams, search_workstreams
 from .pipelines import list_pipelines, show_pipeline
 from .skills.builder import build_packages
 from .skills.installer import install_packages
@@ -18,7 +19,7 @@ def _parser() -> argparse.ArgumentParser:
         description="An importable framework for Markdown-first organisations.",
         epilog=(
             "Commands: list, check, views generate, skills build, "
-            "skills check, skills install, pipeline list, pipeline show."
+            "skills check, skills install, pipeline list, pipeline show, workstreams."
         ),
     )
     parser.add_argument("--version", action="store_true", help="show Otto's version")
@@ -26,6 +27,16 @@ def _parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command")
 
     commands.add_parser("list", help="list workspace contents")
+    workstreams = commands.add_parser("workstreams", help="find authored workstreams")
+    workstreams.add_argument("--role", help="assigned role (filename stem)")
+    workstreams.add_argument("--search", default="", help="search names, descriptions and discovery sections")
+    workstreams.add_argument("--all", dest="all_roles", action="store_true", help="include other roles")
+    shared = workstreams.add_mutually_exclusive_group()
+    shared.add_argument("--shared", action="store_true", help="only shared workstreams")
+    shared.add_argument("--no-shared", action="store_true", help="exclude shared workstreams")
+    output = workstreams.add_mutually_exclusive_group()
+    output.add_argument("--format", choices=("text", "xml", "json"), default="text")
+    output.add_argument("--json", dest="format", action="store_const", const="json")
     check = commands.add_parser("check", help="check the workspace")
     check.add_argument("--base")
     body = check.add_mutually_exclusive_group()
@@ -108,6 +119,13 @@ def main(argv: list[str] | None = None) -> int:
             except FileNotFoundError:
                 print("no otto.toml found", file=sys.stderr)
                 return 0
+        if args.command == "workstreams":
+            result = search_workstreams(args.root, load_skill_config(args.root),
+                                        role=args.role, query=args.search,
+                                        all_roles=args.all_roles, shared_only=args.shared,
+                                        include_shared=not args.no_shared)
+            print(render_workstreams(result, args.format), end="")
+            return 0
         workspace = load_workspace(args.root, validate_registrations=False)
         return _dispatch(args, workspace)
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as exc:
