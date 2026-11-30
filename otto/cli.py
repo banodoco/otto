@@ -4,12 +4,15 @@ import argparse
 from pathlib import Path
 import sys
 import subprocess
+import re
+import shutil
 
 from . import __version__, checks, views
 from .config import load_workspace
 from .pipelines import list_pipelines, show_pipeline
 from .skills.builder import build_packages
 from .skills.installer import install_packages
+from .templates import PACKAGE_ROOT
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -17,13 +20,17 @@ def _parser() -> argparse.ArgumentParser:
         prog="otto",
         description="An importable framework for Markdown-first organisations.",
         epilog=(
-            "Commands: list, check, views generate, skills build, "
+            "Commands: new, list, check, views generate, skills build, "
             "skills check, skills install, pipeline list, pipeline show."
         ),
     )
     parser.add_argument("--version", action="store_true", help="show Otto's version")
     parser.add_argument("--root", type=Path, default=Path.cwd(), help="workspace root")
     commands = parser.add_subparsers(dest="command")
+
+    new = commands.add_parser("new", help="create a starter workspace")
+    new.add_argument("directory", type=Path)
+    new.add_argument("--name", help="workspace name (lowercase kebab-case)")
 
     commands.add_parser("list", help="list workspace contents")
     check = commands.add_parser("check", help="check the workspace")
@@ -49,6 +56,45 @@ def _parser() -> argparse.ArgumentParser:
                 command.add_argument("record")
 
     return parser
+
+
+def _new_workspace(directory: Path, name: str | None) -> int:
+    """Create a fresh workspace without a checkout or an adapter."""
+    target = directory.absolute()
+    if name is None:
+        name = re.sub(r"[^a-z0-9]+", "-", target.name.lower()).strip("-")
+    if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", name):
+        raise ValueError("workspace name must be lowercase kebab-case; supply --name")
+    # Leave room for the namespace hyphen and the stand-up skill's name.
+    if len(name) > 55:
+        raise ValueError("workspace name must be at most 55 characters; supply --name")
+    if target.exists() or target.is_symlink():
+        raise ValueError(f"workspace destination already exists: {target}")
+
+    starter = Path(__file__).resolve().parent / "starter"
+    # copytree refuses an existing destination, including a race with mkdir.
+    # Do not silently overwrite an existing workspace or copy from the CWD.
+    shutil.copytree(starter, target)
+    config_path = target / "otto.toml"
+    config_path.write_text(
+        config_path.read_text(encoding="utf-8")
+        .replace('name = "workspace"', f'name = "{name}"')
+        .replace('skill_namespace = "workspace-"', f'skill_namespace = "{name}-"'),
+        encoding="utf-8",
+    )
+    # Reuse the packaged common pack, so TP-5's template is the one source.
+    shutil.copytree(PACKAGE_ROOT / "templates" / "project",
+                    target / "projects" / "templates" / "project")
+    (target / "otto-version.txt").write_text(__version__ + "\n", encoding="utf-8")
+    workspace = load_workspace(target)
+    declared, errors = views.load_views(workspace)
+    if errors:
+        raise ValueError("; ".join(errors))
+    views.sync(workspace.root, declared)
+    # A new workspace must already pass check, including skill currency.
+    build_packages(workspace.root, workspace.skill_config)
+    print(f"Created {workspace.root}")
+    return 0
 
 
 def _dispatch(args, workspace) -> int:
@@ -102,6 +148,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "check" and bool(args.base) != bool(args.event or args.body_file):
         parser.error("--base and one of --event or --body-file must be supplied together")
     try:
+        if args.command == "new":
+            return _new_workspace(args.directory, args.name)
         if args.command == "list" and args.root.is_dir():
             try:
                 (args.root / "otto.toml").lstat()
