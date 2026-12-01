@@ -406,6 +406,105 @@ class CheckoutTests(unittest.TestCase):
             self.assertEqual(agent_tests.validate(dest), [])
 
 
+    def assert_checkout_refuses_archived_symlink(self, relative_path, restore_worktree=False):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = marketing_root(tmp)
+            link = root / relative_path
+            outside = Path(tmp) / "outside"
+            outside.mkdir()
+            target = outside / link.name
+            link.rename(target)
+            if relative_path == "agent-tests/cases":
+                (target / "README.md").write_bytes(b"Authored case directory README.\n")
+            (outside / "sentinel.txt").write_bytes(b"Unrelated authored bytes.\x00\n")
+            link.symlink_to(target, target_is_directory=target.is_dir())
+            git(root, "init", "-q")
+            head = commit_all(root, "fixture with archived symlink")
+            self.assertTrue(git(root, "ls-tree", "HEAD", "--", relative_path).startswith("120000 "))
+            self.assertEqual(agent_tests.validate(root), [])
+            if restore_worktree:
+                # The archive, not the current worktree, supplies the actor checkout.
+                link.unlink()
+                shutil.copyfile(target, link)
+            source_status = git(root, "status", "--porcelain")
+            source_golden = (root / "agent-tests/golden-path.md").read_bytes()
+
+            def outside_snapshot():
+                return {p.relative_to(outside).as_posix(): None if p.is_dir() else p.read_bytes()
+                        for p in outside.rglob("*")}
+
+            before = outside_snapshot()
+            dest = Path(tmp) / "actor"
+            code, output, error = invoke(root, "agent-test", "checkout", str(dest))
+            self.assertEqual(outside_snapshot(), before, "checkout changed outside bytes or directory entries")
+            self.assertEqual(git(root, "rev-parse", "HEAD").strip(), head)
+            self.assertEqual(git(root, "status", "--porcelain"), source_status)
+            self.assertEqual((root / "agent-tests/golden-path.md").read_bytes(), source_golden)
+            if not restore_worktree:
+                self.assertTrue(link.is_symlink())
+                self.assertEqual(link.readlink(), target)
+            self.assertEqual((code, error), (1, ""))
+            self.assertIn("symlink", output)
+            self.assertIn(relative_path, output)
+            self.assertFalse(dest.exists(), "refusal must not leave an unblinded actor export")
+
+    def test_checkout_cli_refuses_archived_symlink_agent_tests(self):
+        self.assert_checkout_refuses_archived_symlink("agent-tests")
+
+    def test_checkout_cli_refuses_archived_symlink_cases(self):
+        self.assert_checkout_refuses_archived_symlink("agent-tests/cases")
+
+    def test_checkout_cli_refuses_archived_symlink_runs(self):
+        self.assert_checkout_refuses_archived_symlink("agent-tests/runs")
+
+    def test_checkout_cli_refuses_archived_symlink_golden_path(self):
+        self.assert_checkout_refuses_archived_symlink("agent-tests/golden-path.md")
+
+    def test_checkout_cli_refuses_archived_symlink_even_with_regular_worktree_file(self):
+        self.assert_checkout_refuses_archived_symlink("agent-tests/golden-path.md", restore_worktree=True)
+
+    def test_checkout_cli_preserves_source_and_has_independent_history(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = marketing_root(tmp)
+            git(root, "init", "-q")
+            first = commit_all(root, "fixture and agent-test cases")
+            (root / "authored.md").write_bytes(b"Ordinary authored instructions.\n")
+            head = commit_all(root, "authored instructions")
+            golden = root / "agent-tests/golden-path.md"
+            source_golden = golden.read_bytes()
+            dest = Path(tmp) / "actor"
+            self.assertEqual(invoke(root, "agent-test", "checkout", str(dest)),
+                             (0, str(dest) + "\n", ""))
+            self.assertEqual(git(dest, "rev-list", "--count", "HEAD").strip(), "1")
+            self.assertNotEqual(git(dest, "rev-parse", "HEAD").strip(), head)
+            for original in (first, head):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    git(dest, "cat-file", "-e", original + "^{commit}")
+            self.assertEqual((dest / "authored.md").read_bytes(), (root / "authored.md").read_bytes())
+            self.assertEqual((dest / "agent-tests/golden-path.md").read_text(encoding="utf-8"),
+                             agent_tests.WITHHELD)
+            self.assertEqual(golden.read_bytes(), source_golden)
+            self.assertEqual(git(root, "rev-parse", "HEAD").strip(), head)
+            self.assertEqual(git(root, "status", "--porcelain"), "")
+
+    def test_checkout_cli_refuses_nonempty_destination_without_modification(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = marketing_root(tmp)
+            git(root, "init", "-q")
+            head = commit_all(root, "fixture and agent-test cases")
+            dest = Path(tmp) / "actor"
+            dest.mkdir()
+            sentinel = dest / "authored.md"
+            sentinel.write_bytes(b"Do not overwrite.\n")
+            code, output, error = invoke(root, "agent-test", "checkout", str(dest))
+            self.assertEqual((code, error), (1, ""))
+            self.assertIn("exists and is not empty", output)
+            self.assertEqual(list(dest.iterdir()), [sentinel])
+            self.assertEqual(sentinel.read_bytes(), b"Do not overwrite.\n")
+            self.assertEqual(git(root, "rev-parse", "HEAD").strip(), head)
+            self.assertEqual(git(root, "status", "--porcelain"), "")
+
+
 class RegistryTests(unittest.TestCase):
     def test_registry_has_one_always_agent_tests_check_that_passes_on_real_repo(self):
         with tempfile.TemporaryDirectory() as tmp:

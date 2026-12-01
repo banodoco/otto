@@ -312,8 +312,23 @@ def make_checkout(root: Path, dest: Path) -> Path:
     root, dest = Path(root), Path(dest)
     if dest.exists() and any(dest.iterdir()):
         raise ValueError(f"{dest} exists and is not empty")
-    dest.mkdir(parents=True, exist_ok=True)
     archive = subprocess.run(["git", "-C", str(root), "archive", "HEAD"], capture_output=True, check=True)
+    # Check the committed export, not the worktree. Refuse before extraction so
+    # a failed checkout cannot leave the actor an unblinded copy of the archive.
+    from io import BytesIO
+    import tarfile
+
+    blinded_paths = {path.as_posix().casefold() for path in
+                     (CASES_DIR.parent, CASES_DIR, RUNS_DIR, CASES_DIR.parent / "golden-path.md")}
+    try:
+        with tarfile.open(fileobj=BytesIO(archive.stdout), mode="r:") as exported:
+            for member in exported:
+                # Also refuse aliases on case-insensitive destination filesystems.
+                if member.issym() and member.name.casefold() in blinded_paths:
+                    raise ValueError(f"agent-test checkout refuses archived symlink: {member.name}")
+    except tarfile.TarError as exc:
+        raise ValueError(f"cannot inspect agent-test archive: {exc}") from exc
+    dest.mkdir(parents=True, exist_ok=True)
     subprocess.run(["tar", "-x", "-C", str(dest)], input=archive.stdout, check=True)
     tests = dest / "agent-tests"
     for sub in (CASES_DIR.name,):
