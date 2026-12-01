@@ -4,10 +4,10 @@ An importable framework for Markdown-first organisations. Otto owns the shared r
 
 ## Install
 
-Python 3.11 or later is required. Install a published Otto release by its Git tag (for example, the existing v0.1.0 release):
+Python 3.11 or later is required. Install a published Otto release by its Git tag (for example, the v0.2.0 release):
 
 ```sh
-python3 -m pip install "banodoco-otto @ git+https://github.com/banodoco/otto@v0.1.0"
+python3 -m pip install "banodoco-otto @ git+https://github.com/banodoco/otto@v0.2.0"
 ```
 
 The starter commands below require a release that includes the starter; use that release's tag, or install a candidate wheel to try them before release. Check the installed version with `otto --version`.

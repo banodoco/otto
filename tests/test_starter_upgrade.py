@@ -7,7 +7,7 @@ The corrected Plan 113 package inputs at 461ca5bc768c24882a363f95ff5c7a7e9239a3b
 are unchanged by this test's commit. The first wheel is a deliberately synthetic
 older fixture (0.0.0.dev11306), not a historical release. Its only source
 differences from the candidate are the five exact substitutions below.
-The second wheel is the unmodified candidate (0.1.0 at that source identity).
+The second wheel is the unmodified candidate (the current version at that source identity).
 Both are built in scratch, identified by input-tree and wheel SHA-256, and
 installed by hash-pinned requirements in one isolated venv. Wheel digests
 identify the actual build; they need not match across build toolchains.
