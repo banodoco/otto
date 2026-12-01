@@ -1,0 +1,54 @@
+name: dev workspace
+
+# Check Otto's own development workspace (dev/) twice: with the released Otto
+# pinned in dev/otto.toml, and with the Otto source in this commit, so a change
+# that would break a real workspace shows up before it is released.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        otto: [pinned, source]
+    defaults:
+      run:
+        working-directory: dev
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Otto (${{ matrix.otto }})
+        run: |
+          set -euo pipefail
+          if [ "${{ matrix.otto }}" = source ]; then
+            python -m pip install ..
+          else
+            read -r tag commit < <(python - <<'PY'
+          import tomllib
+          pin = tomllib.load(open("otto.toml", "rb"))["otto"]
+          print(pin["tag"], pin["commit"])
+          PY
+            )
+            refs="$(git ls-remote https://github.com/banodoco/otto "refs/tags/$tag" "refs/tags/$tag^{}")"
+            actual="$(printf '%s\n' "$refs" | awk '/\^\{\}$/ {peeled=$1} {plain=$1} END {print peeled ? peeled : plain}')"
+            if [ "$actual" != "$commit" ]; then
+              echo "dev/otto.toml pins $tag at $commit, but the tag points at ${actual:-nothing}" >&2
+              exit 1
+            fi
+            python -m pip install "banodoco-otto @ git+https://github.com/banodoco/otto@$tag"
+          fi
+          otto --version
+      - name: Build local skills
+        run: otto skills build
+      - name: otto check
+        run: otto check
