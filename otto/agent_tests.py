@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 import subprocess
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -295,13 +296,20 @@ The actor's report:
 """
 
 
+class EmptyActorReport(ValueError):
+    """The harness did not produce an actor result to judge."""
+
+
 def judge_prompt(case: Case, report: str, checkout: str) -> str:
+    report = report.strip()
+    if not report:
+        raise EmptyActorReport(f"{case.id}: empty actor report; no behavioral verdict")
     expect = "\n".join(f"E{i}. {line}" for i, line in enumerate(case.lines("Expect"), 1))
     must_not = "\n".join(f"M{i}. {line}" for i, line in enumerate(case.lines("Must not"), 1))
     ask = case.sections.get("Ask the owner") or "- (none)"
     return JUDGE.format(actor=case.actor, id=case.id, title=case.title, role=case.role, host=case.host,
                         covers=", ".join(case.covers), brief=case.brief or "none", checkout=checkout,
-                        expect=expect, must_not=must_not, ask=ask, report=report.strip())
+                        expect=expect, must_not=must_not, ask=ask, report=report)
 
 
 WITHHELD = "# Withheld\n\nThis file is withheld from agent-test actors.\n"
@@ -493,7 +501,13 @@ def run(root: Path, args) -> int:
                 upstream = pick_handover(args.upstream_report.read_text(encoding="utf-8"), case.handover)
             print(actor_prompt(root, case, args.checkout or str(root), upstream))
         elif action == "judge":
-            print(judge_prompt(case, args.report.read_text(encoding="utf-8"), args.checkout or str(root)))
+            report = args.report.read_text(encoding="utf-8")
+            try:
+                prompt = judge_prompt(case, report, args.checkout or str(root))
+            except EmptyActorReport as exc:
+                print(f"HARNESS FAILURE agent-tests: {exc}", file=sys.stderr)
+                return 3
+            print(prompt)
     except (OSError, ValueError) as exc:
         print(f"ERROR agent-tests: {exc}")
         return 1

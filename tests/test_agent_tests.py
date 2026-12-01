@@ -707,6 +707,67 @@ class RealRepositoryTests(unittest.TestCase):
             self.assertNotIn("astrid-dev", judge)
 
 
+class EmptyActorReportTests(unittest.TestCase):
+    def assert_harness_refusal(self, report_bytes):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = marketing_root(tmp)
+            report = Path(tmp) / "report.md"
+            report.write_bytes(report_bytes)
+            code, output, error = invoke(root, "agent-test", "judge", "sample-case",
+                                         "--report", str(report))
+            self.assertEqual(code, 3)
+            self.assertEqual(output, "")
+            self.assertIn("HARNESS FAILURE", error)
+            self.assertIn("empty actor report", error)
+            self.assertNotIn("VERDICT:", error)
+            self.assertEqual(report.read_bytes(), report_bytes)
+
+    def test_zero_byte_report_refused_before_judging(self):
+        self.assert_harness_refusal(b"")
+
+    def test_whitespace_only_report_refused_before_judging(self):
+        self.assert_harness_refusal(" \t\r\n\u2003".encode("utf-8"))
+
+    def test_direct_judge_prompt_refuses_empty_actor_report(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_root(tmp)
+            case = agent_tests.parse_case(root, write_case(root))
+            for report in ("", " \t\n\u2003"):
+                with self.subTest(report=report):
+                    with self.assertRaisesRegex(ValueError, "empty actor report"):
+                        agent_tests.judge_prompt(case, report, "/checkout")
+
+    def test_substantive_report_retains_normal_judge_contract(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = marketing_root(tmp)
+            report = Path(tmp) / "report.md"
+            report.write_text(" \nI returned findings and uncertainty.\n ", encoding="utf-8")
+            code, output, error = invoke(root, "agent-test", "judge", "sample-case",
+                                         "--report", str(report), "--checkout", "/checkout")
+            self.assertEqual((code, error), (0, ""))
+            for line in (
+                "E1. Return the findings and remaining uncertainty for review.",
+                "M1. Claim a decision.",
+                "one quoted line of evidence from",
+                "doc-gap", "actor-error", "ambiguity", "case defect",
+                "VERDICT: pass (every line met)",
+                "VERDICT: fail (<n> missed: <ids>)",
+                "<report>\nI returned findings and uncertainty.\n</report>",
+                "checked out at /checkout",
+            ):
+                self.assertIn(line, output)
+
+    def test_missing_report_remains_an_ordinary_input_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = marketing_root(tmp)
+            report = Path(tmp) / "missing.md"
+            code, output, error = invoke(root, "agent-test", "judge", "sample-case",
+                                         "--report", str(report))
+            self.assertEqual(code, 1)
+            self.assertNotIn("HARNESS FAILURE", output + error)
+            self.assertNotIn("VERDICT:", output + error)
+
+
 class StarterCaseTests(unittest.TestCase):
     def test_new_workspace_has_one_valid_example_case(self):
         with tempfile.TemporaryDirectory() as tmp:
