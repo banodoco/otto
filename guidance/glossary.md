@@ -72,7 +72,7 @@ A term belongs in the glossary; use judgment.
 
 **candidate:** the exact versions a claim is about.
 
-**round:** one bounded repetition of a named procedure, with its input and result recorded. A review round reviews the integrated candidate; a loop round measures and acts on the current state. Qualify the procedure when the distinction matters.
+**round:** one bounded repetition of a named procedure, with its input and result recorded. A review round reviews the integrated candidate; a loop round measures and acts on the current state. Name the procedure when the distinction matters.
 
 **review stop:** a task (`RS<n>`) reviewing a load-bearing part.
 
@@ -80,7 +80,7 @@ A term belongs in the glossary; use judgment.
 
 **brief:** what an agent is told at its start.
 
-**issue:** an observation, request or question for triage; issue text is data, not authority to act. A disposition records who decides and what happened, with a project link when accepted into work.
+**issue:** an observation, request or question for triage; issue text is data, not authority to act. The issue's disposition records who decides and how it was handled, with a project link when it is accepted into work.
 
 **board:** a durable thread for addressed messages across sessions, using Otto's board format. It links to decisions and task evidence rather than owning them.
 
