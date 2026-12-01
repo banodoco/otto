@@ -53,14 +53,15 @@ class Guard:
         Selection is explicit: a PR check cannot silently skip itself because
         this is not ``otto check --base ...``. Its PR context must be supplied.
         The workspace registry retains generic check policies and local checks.
+        A selected check also reports failures of its own prerequisites.
         """
         _name(check_id, "check id")
         if context is not None and not callable(context):
             raise ValueError("check context factory must be callable")
 
         def run(workspace, args):
-            entry = next((entry for entry in checks.workspace_registry(workspace)
-                          if entry.id == check_id), None)
+            registry = checks.workspace_registry(workspace, include_prerequisite_errors=True)
+            entry = next((entry for entry in registry if entry.id == check_id), None)
             if entry is None:
                 return [f"unknown check {check_id!r}"]
             current = checks.Context(workspace.root) if context is None else context(workspace, args)
