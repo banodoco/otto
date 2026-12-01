@@ -52,7 +52,8 @@ class Guard:
 
         Selection is explicit: a PR check cannot silently skip itself because
         this is not ``otto check --base ...``. Its PR context must be supplied.
-        The workspace registry retains generic check policies and local checks.
+        Selection uses the same workspace registry as CLI discovery, retaining
+        generic policies, local checks and automatically registered checks.
         A selected check also reports failures of its own prerequisites.
         """
         _name(check_id, "check id")
@@ -60,7 +61,10 @@ class Guard:
             raise ValueError("check context factory must be callable")
 
         def run(workspace, args):
-            registry = checks.workspace_registry(workspace, include_prerequisite_errors=True)
+            # Import at selection time: cli imports transitions for dispatch.
+            from .cli import _workspace_registry
+
+            registry = _workspace_registry(workspace, include_prerequisite_errors=True)
             entry = next((entry for entry in registry if entry.id == check_id), None)
             if entry is None:
                 return [f"unknown check {check_id!r}"]
