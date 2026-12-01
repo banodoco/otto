@@ -324,14 +324,19 @@ to = "goal"
 
     def assert_selected_refused(self, workspace, name, diagnostic, *, dry_run):
         receipt, calls, target = self.selected_check(workspace, name, dry_run=dry_run)
-        self.assertEqual(receipt.status, "refused")
-        self.assertFalse(receipt.ok)
-        self.assertEqual(receipt.missing, (f"{name}: {diagnostic}",))
-        self.assertEqual((receipt.changed, receipt.posted, receipt.planned_changes,
-                          receipt.planned_posts, receipt.skipped, receipt.errors),
-                         ((), (), (), (), (), ()))
-        self.assertEqual(calls, [])
-        self.assertFalse(target.exists())
+        try:
+            self.assertEqual(receipt.status, "refused")
+            self.assertFalse(receipt.ok)
+            self.assertEqual(receipt.missing, (f"{name}: {diagnostic}",))
+            self.assertEqual((receipt.changed, receipt.posted, receipt.planned_changes,
+                              receipt.planned_posts, receipt.skipped, receipt.errors),
+                             ((), (), (), (), (), ()))
+            self.assertEqual(calls, [])
+            self.assertFalse(target.exists())
+        finally:
+            # A fail-first mutation must not contaminate the next subtest.
+            # Cleanup follows the assertion, so unexpected writes still fail.
+            target.unlink(missing_ok=True)
 
     def assert_selected_passes(self, workspace, name, *, dry_run):
         receipt, calls, target = self.selected_check(workspace, name, dry_run=dry_run)
