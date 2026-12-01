@@ -1,0 +1,274 @@
+"""WF-1: guard-first execution, receipts and state-based idempotence."""
+from argparse import Namespace
+from contextlib import redirect_stdout
+from dataclasses import replace
+import importlib
+import io
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from otto.checks import Check, Context
+from otto.config import load_workspace
+
+
+BASE = 'version = 1\n[workspace]\nname = "example"\nskill_namespace = "example-"\n'
+
+
+class TransitionTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name).resolve()
+        (self.root / "otto.toml").write_text(BASE, encoding="utf-8")
+        self.workspace = load_workspace(self.root)
+        # Keep test discovery available on the tests-only (pre-engine) head.
+        self.api = importlib.import_module("otto.transitions")
+
+    def effect(self, name="record", kind="change", calls=None):
+        target = self.root / name
+
+        def apply():
+            if calls is not None:
+                calls.append(name)
+            target.write_text("done\n", encoding="utf-8")
+            return name
+
+        return self.api.Effect(name, kind, lambda: not target.exists(), apply)
+
+    def transition(self, *, guards=(), effects=lambda w, a: ()):
+        return self.api.Transition("example", "An example transition",
+                                   guards=guards, effects=effects)
+
+    def test_all_guards_run_and_every_missing_item_is_returned_before_effects(self):
+        order = []
+
+        def guard(name, missing):
+            def run(workspace, args):
+                self.assertIs(workspace, self.workspace)
+                self.assertEqual(args.card, "WF-1")
+                order.append(name)
+                return missing
+            return self.api.Guard(name, run)
+
+        def effects(workspace, args):
+            self.fail("a refused transition must not even construct effects")
+
+        transition = self.transition(
+            guards=(guard("ready", ["fill Pending fields", "supply proof"]),
+                    guard("owner", []), guard("dependency", ["merge WF-0"])),
+            effects=effects)
+        receipt = self.api.run_transition(self.workspace, transition, Namespace(card="WF-1"))
+        self.assertEqual(order, ["ready", "owner", "dependency"])
+        self.assertEqual(receipt.checked, ("ready", "owner", "dependency"))
+        self.assertEqual(receipt.missing, ("ready: fill Pending fields", "ready: supply proof",
+                                           "dependency: merge WF-0"))
+        self.assertEqual(receipt.status, "refused")
+        self.assertFalse(receipt.ok)
+        self.assertEqual((receipt.changed, receipt.posted), ((), ()))
+        self.assertEqual(sorted(p.name for p in self.root.iterdir()), ["otto.toml"])
+
+    def test_guard_exceptions_and_malformed_results_fail_closed_and_keep_other_findings(self):
+        def broken(workspace, args):
+            raise RuntimeError("cannot inspect owner")
+
+        for result in (None, False, "missing", [1], [""], ["   "]):
+            with self.subTest(result=result):
+                transition = self.transition(guards=(
+                    self.api.Guard("broken", broken),
+                    self.api.Guard("malformed", lambda w, a: result),
+                    self.api.Guard("later", lambda w, a: ["still missing"])),
+                    effects=lambda w, a: self.fail("must not construct effects"))
+                receipt = self.api.run_transition(self.workspace, transition)
+                self.assertFalse(receipt.ok)
+                self.assertEqual(receipt.checked, ("broken", "malformed", "later"))
+                self.assertIn("cannot inspect owner", receipt.missing[0])
+                self.assertIn("list of nonempty strings", receipt.missing[1])
+                self.assertEqual(receipt.missing[2], "later: still missing")
+
+    def test_success_receipt_and_second_run_noop_survive_fresh_workspace_load(self):
+        calls, order = [], []
+
+        def guard(workspace, args):
+            order.append("guard")
+            return []
+
+        def effects(workspace, args):
+            order.append("effects")
+            return (self.effect(calls=calls), self.effect("board", "post", calls))
+
+        transition = self.transition(guards=(self.api.Guard("ready", guard),), effects=effects)
+        first = self.api.run_transition(self.workspace, transition)
+        self.assertTrue(first.ok)
+        self.assertEqual(first.status, "applied")
+        self.assertEqual(first.checked, ("ready",))
+        self.assertEqual(first.changed, ("record",))
+        self.assertEqual(first.posted, ("board",))
+        self.assertEqual(first.render(), "transition example: applied\nchecked:\n- ready\n"
+                         "changed:\n- record\nposted:\n- board\n")
+        before = {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in self.root.iterdir()}
+        second = self.api.run_transition(load_workspace(self.root), transition)
+        self.assertTrue(second.ok)
+        self.assertEqual(second.status, "no-op")
+        self.assertEqual((second.changed, second.posted), ((), ()))
+        self.assertEqual(second.skipped, ("record", "board"))
+        self.assertEqual(calls, ["record", "board"])
+        self.assertEqual(order, ["guard", "effects", "guard", "effects"])
+        self.assertEqual(before, {p.name: (p.read_bytes(), p.stat().st_mtime_ns)
+                                  for p in self.root.iterdir()})
+
+    def test_dry_run_reports_every_pending_edit_and_post_but_performs_none(self):
+        calls = []
+        transition = self.transition(
+            guards=(self.api.Guard("ready", lambda w, a: []),),
+            effects=lambda w, a: (self.effect(calls=calls), self.effect("board", "post", calls)))
+        receipt = self.api.run_transition(self.workspace, transition, dry_run=True)
+        self.assertTrue(receipt.ok)
+        self.assertTrue(receipt.dry_run)
+        self.assertEqual(receipt.status, "dry-run")
+        self.assertEqual((receipt.changed, receipt.posted), ((), ()))
+        self.assertEqual(receipt.planned_changes, ("record",))
+        self.assertEqual(receipt.planned_posts, ("board",))
+        self.assertIn("would change:\n- record\n", receipt.render())
+        self.assertIn("would post:\n- board\n", receipt.render())
+        self.assertEqual(calls, [])
+        self.assertEqual(sorted(p.name for p in self.root.iterdir()), ["otto.toml"])
+
+    def test_dry_run_still_refuses_failed_guards(self):
+        transition = self.transition(guards=(self.api.Guard("owner", lambda w, a: ["missing"]),),
+                                     effects=lambda w, a: self.fail("must not plan effects"))
+        receipt = self.api.run_transition(self.workspace, transition, dry_run=True)
+        self.assertEqual(receipt.status, "refused")
+        self.assertEqual((receipt.planned_changes, receipt.planned_posts), ((), ()))
+
+    def test_every_effect_is_preflighted_before_any_application(self):
+        def broken():
+            raise OSError("cannot inspect board")
+
+        for probe in (broken, lambda: None, lambda: 1):
+            with self.subTest(probe=probe):
+                transition = self.transition(effects=lambda w, a: (
+                    self.effect(), self.api.Effect("board", "post", probe,
+                                                   lambda: self.fail("must not post"))))
+                receipt = self.api.run_transition(self.workspace, transition)
+                self.assertFalse(receipt.ok)
+                self.assertEqual(receipt.status, "failed")
+                self.assertIn("board", receipt.errors[0])
+                self.assertFalse((self.root / "record").exists())
+                self.assertEqual((receipt.changed, receipt.posted), ((), ()))
+
+    def test_invalid_or_duplicate_effects_are_refused_before_any_application(self):
+        for effects in ([self.effect()], (self.effect(), object()),
+                        (self.effect(), self.effect())):
+            with self.subTest(effects=effects):
+                receipt = self.api.run_transition(self.workspace,
+                    self.transition(effects=lambda w, a: effects))
+                self.assertFalse(receipt.ok)
+                self.assertFalse((self.root / "record").exists())
+
+    def test_partial_failure_keeps_truthful_receipt_and_retry_skips_completed_effect(self):
+        calls = []
+        fail = True
+
+        def post():
+            if fail:
+                raise OSError("board offline")
+            (self.root / "board").write_text("posted\n", encoding="utf-8")
+            return "https://example.invalid/issue/1#comment-2"
+
+        transition = self.transition(effects=lambda w, a: (
+            self.effect(calls=calls),
+            self.api.Effect("board", "post", lambda: not (self.root / "board").exists(), post),
+            self.effect("last", calls=calls)))
+        first = self.api.run_transition(self.workspace, transition)
+        self.assertEqual(first.status, "failed")
+        self.assertEqual(first.changed, ("record",))
+        self.assertEqual(first.posted, ())
+        self.assertIn("board offline", first.errors[0])
+        self.assertFalse((self.root / "last").exists())
+        fail = False
+        second = self.api.run_transition(load_workspace(self.root), transition)
+        self.assertEqual(second.status, "applied")
+        self.assertEqual(second.skipped, ("record",))
+        self.assertEqual(second.changed, ("last",))
+        self.assertEqual(second.posted, ("https://example.invalid/issue/1#comment-2",))
+        self.assertEqual(calls, ["record", "last"])
+
+    def test_effect_may_report_a_race_as_noop_and_invalid_report_is_not_success(self):
+        for result, ok in ((None, True), (False, False), ("", False), ([], False)):
+            with self.subTest(result=result):
+                transition = self.transition(effects=lambda w, a: (
+                    self.api.Effect("record", "change", lambda: True, lambda: result),))
+                receipt = self.api.run_transition(self.workspace, transition)
+                self.assertEqual(receipt.ok, ok)
+                self.assertEqual((receipt.changed, receipt.posted), ((), ()))
+                if ok:
+                    self.assertEqual(receipt.status, "no-op")
+                    self.assertEqual(receipt.skipped, ("record",))
+                else:
+                    self.assertIn("record", receipt.errors[0])
+
+    def test_registered_check_guard_runs_selected_check_and_collects_all_its_findings(self):
+        seen = []
+
+        def check(context):
+            seen.append(context)
+            return ["fill owner", "supply approval"]
+
+        with patch("otto.checks.workspace_registry", return_value=(
+                Check("readiness", "always", "Readiness", check),
+                Check("unrelated", "always", "Unrelated", lambda c: self.fail("unselected")))):
+            transition = self.transition(guards=(self.api.Guard.from_check("readiness"),))
+            receipt = self.api.run_transition(self.workspace, transition)
+        self.assertEqual(seen, [Context(self.root)])
+        self.assertEqual(receipt.checked, ("readiness",))
+        self.assertEqual(receipt.missing, ("readiness: fill owner", "readiness: supply approval"))
+
+    def test_unknown_registered_check_and_missing_pr_context_never_silently_pass(self):
+        called = []
+        entry = Check("proof", "pr", "Proof", lambda c: called.append(c) or [])
+        with patch("otto.checks.workspace_registry", return_value=(entry,)):
+            receipt = self.api.run_transition(self.workspace, self.transition(guards=(
+                self.api.Guard.from_check("absent"), self.api.Guard.from_check("proof"))))
+            self.assertFalse(receipt.ok)
+            self.assertIn("unknown check", receipt.missing[0])
+            self.assertTrue(any("base" in item for item in receipt.missing))
+            self.assertTrue(any("body" in item for item in receipt.missing))
+            self.assertEqual(called, [])
+            context = Context(self.root, "abc", body_file=self.root / "body.md")
+            receipt = self.api.run_transition(self.workspace, self.transition(guards=(
+                self.api.Guard.from_check("proof", context=lambda w, a: context),)))
+        self.assertTrue(receipt.ok)
+        self.assertEqual(called, [context])
+
+    def test_constructor_contracts_reject_ambiguous_names_and_callbacks(self):
+        guard = self.api.Guard("ready", lambda w, a: [])
+        effect = self.effect()
+        transition = self.transition(guards=(guard,))
+        invalid = (
+            lambda: replace(guard, name=""), lambda: replace(guard, name="two names"),
+            lambda: replace(guard, run=None), lambda: replace(effect, name="bad\nname"),
+            lambda: replace(effect, kind="shell"), lambda: replace(effect, needed=None),
+            lambda: replace(effect, apply=None), lambda: replace(transition, name=""),
+            lambda: replace(transition, description=""),
+            lambda: replace(transition, description="two\nlines"),
+            lambda: replace(transition, guards=[guard]),
+            lambda: replace(transition, guards=(guard, guard)),
+            lambda: replace(transition, effects=None),
+            lambda: replace(transition, arguments="schema"),
+        )
+        for build in invalid:
+            with self.subTest(build=build), self.assertRaises(ValueError):
+                build()
+
+    def test_runner_returns_receipt_without_printing(self):
+        output = io.StringIO()
+        with redirect_stdout(output):
+            receipt = self.api.run_transition(self.workspace, self.transition())
+        self.assertEqual(output.getvalue(), "")
+        self.assertEqual(receipt.status, "no-op")
+
+
+if __name__ == "__main__":
+    unittest.main()
