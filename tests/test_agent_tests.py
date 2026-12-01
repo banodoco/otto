@@ -572,10 +572,16 @@ class CheckoutTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = marketing_root(tmp)
             git(root, "init", "-q")
-            commit_all(root, "canonical inputs")
+            prior = root / "projects/prior-judge.txt"
+            prior.parent.mkdir(exist_ok=True)
+            prior.write_bytes(b"Noncanonical prior expected answers.\n")
+            commit_all(root, "canonical inputs and noncanonical prior answers")
             dest = Path(tmp) / "actor"
             self.assertEqual(invoke(root, "agent-test", "checkout", str(dest)),
                              (0, str(dest) + "\n", ""))
+            # The compatible command still exports ordinary paths: it must
+            # not label that result as sufficiently blinded.
+            self.assertEqual((dest / prior.relative_to(root)).read_bytes(), prior.read_bytes())
             self.assertIn("not a blinded export", git(dest, "log", "-1", "--format=%B"))
             self.assertIn("artifact boundary not supplied", git(dest, "log", "-1", "--format=%B"))
 
