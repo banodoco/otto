@@ -318,6 +318,121 @@ class StatusTests(unittest.TestCase):
             self.assertEqual(states, {"sample-case": "pass", "other-case": "never run"})
 
 
+    def test_committed_case_changes_invalidate_pass(self):
+        for old, new in (
+            ("Start the lane from the board named in the brief.", "Start only after approval."),
+            ("- The session posts a STATUS line on the board.",
+             "- The session posts a STATUS line on the board.\n- Obtain approval."),
+            ("- The session pushes to main.", "- The session opens a PR."),
+            ("host: claude-cloud", "host: chatgpt-web"),
+            ("actor: N", "actor: X"),
+            ("- The board exists and is empty.", "- The board already has a STATUS."),
+        ):
+            with self.subTest(change=new), tempfile.TemporaryDirectory() as tmp:
+                root, sha = git_repo_with_case(tmp)
+                self.write_sheet(root, "2026-01-02-sample.md",
+                                 sheet_text(commit=sha, round1=[("sample-case", "pass")]))
+                self.assertEqual(agent_tests.status(root)[0][:2], ("sample-case", "pass"))
+                path = root / agent_tests.CASES_DIR / "sample-case.md"
+                original = path.read_text(encoding="utf-8")
+                self.assertIn(old, original)
+                path.write_text(original.replace(old, new), encoding="utf-8")
+                commit_all(root, "change the case")
+                self.assertEqual(agent_tests.status(root)[0][:2], ("sample-case", "stale"))
+
+    def test_dirty_case_covered_document_and_brief_invalidate_pass(self):
+        for rel in (agent_tests.CASES_DIR / "sample-case.md",
+                    Path("agent/roles/orchestrator.md"), Path("releases/16/brief.md")):
+            for stage in ("unstaged", "staged", "index-only"):
+                with self.subTest(path=rel, stage=stage), tempfile.TemporaryDirectory() as tmp:
+                    root, sha = git_repo_with_case(tmp)
+                    self.write_sheet(root, "2026-01-02-sample.md",
+                                     sheet_text(commit=sha, round1=[("sample-case", "pass")]))
+                    self.assertEqual(agent_tests.status(root)[0][:2], ("sample-case", "pass"))
+                    path = root / rel
+                    original = path.read_text(encoding="utf-8")
+                    path.write_text(original + "\nChanged input.\n", encoding="utf-8")
+                    if stage != "unstaged":
+                        git(root, "add", "--", str(rel))
+                    if stage == "index-only":
+                        path.write_text(original, encoding="utf-8")
+                    self.assertEqual(agent_tests.status(root)[0][:2], ("sample-case", "stale"))
+
+    def test_untracked_or_ignored_covered_file_is_not_a_tested_input(self):
+        for ignored in (False, True):
+            with self.subTest(ignored=ignored), tempfile.TemporaryDirectory() as tmp:
+                root = make_root(tmp)
+                git(root, "init", "-q")
+                case = write_case(root)
+                role = "agent/roles/orchestrator.md"
+                if ignored:
+                    (root / ".gitignore").write_text(role + "\n", encoding="utf-8")
+                    git(root, "add", ".gitignore")
+                git(root, "add", str(case.relative_to(root)), "releases/16/brief.md")
+                git(root, "commit", "-q", "-m", "case without covered file")
+                sha = git(root, "rev-parse", "HEAD").strip()
+                runs = root / agent_tests.RUNS_DIR
+                runs.mkdir()
+                (runs / "2026-01-02-sample.md").write_text(
+                    sheet_text(commit=sha, round1=[("sample-case", "pass")]), encoding="utf-8")
+                git(root, "add", str(agent_tests.RUNS_DIR))
+                git(root, "commit", "-q", "-m", "record verdict")
+                self.assertTrue((root / role).is_file())
+                self.assertEqual(agent_tests.status(root)[0][:2], ("sample-case", "stale"))
+
+    def test_unrelated_dirty_and_committed_edits_leave_pass_current(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, sha = git_repo_with_case(tmp)
+            self.write_sheet(root, "2026-01-02-sample.md",
+                             sheet_text(commit=sha, round1=[("sample-case", "pass")]))
+            write_case(root, "other-case")
+            notes = root / "notes.md"
+            notes.write_text("Unrelated notes.\n", encoding="utf-8")
+            git(root, "add", "notes.md")
+            expected = {"sample-case": "pass", "other-case": "never run"}
+            self.assertEqual({case: state for case, state, _ in agent_tests.status(root)}, expected)
+            commit_all(root, "unrelated files")
+            self.assertEqual({case: state for case, state, _ in agent_tests.status(root)}, expected)
+            notes.write_text("More unrelated notes.\n", encoding="utf-8")
+            self.assertEqual({case: state for case, state, _ in agent_tests.status(root)}, expected)
+
+    def test_round_2_row_sha_overrides_sheet_for_case_freshness(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, old = git_repo_with_case(tmp)
+            write_case(root, body=BODY.replace("Start the lane", "Continue the lane"))
+            new = commit_all(root, "updated case")
+            text = sheet_text(commit=old, round1=[("sample-case", "fail")],
+                              round2=[("sample-case", "pass")])
+            text = text.replace("| sample-case | pass | — | — |",
+                                f"| sample-case | pass | — | at {new} |")
+            self.write_sheet(root, "2026-01-02-sample.md", text)
+            self.assertEqual(agent_tests.status(root)[0][:2], ("sample-case", "pass"))
+            text = sheet_text(commit=new, round2=[("sample-case", "pass")])
+            text = text.replace("| sample-case | pass | — | — |",
+                                f"| sample-case | pass | — | at {old} |")
+            self.write_sheet(root, "2026-01-03-sample.md", text)
+            self.assertEqual(agent_tests.status(root)[0][:2], ("sample-case", "stale"))
+
+    def test_missing_and_unverifiable_commit_stay_stale(self):
+        for sha in (None, "f" * 40):
+            with self.subTest(commit=sha), tempfile.TemporaryDirectory() as tmp:
+                root, _ = git_repo_with_case(tmp)
+                self.write_sheet(root, "2026-01-02-sample.md",
+                                 sheet_text(commit=sha, round1=[("sample-case", "pass")]))
+                self.assertEqual(agent_tests.status(root)[0][:2], ("sample-case", "stale"))
+
+    def test_inputs_hidden_from_git_status_are_unverifiable(self):
+        for flag in ("--assume-unchanged", "--skip-worktree"):
+            with self.subTest(flag=flag), tempfile.TemporaryDirectory() as tmp:
+                root, sha = git_repo_with_case(tmp)
+                self.write_sheet(root, "2026-01-02-sample.md",
+                                 sheet_text(commit=sha, round1=[("sample-case", "pass")]))
+                role = "agent/roles/orchestrator.md"
+                git(root, "update-index", flag, role)
+                (root / role).write_text("# Changed role\n", encoding="utf-8")
+                self.assertEqual(agent_tests.status(root)[0][:2], ("sample-case", "stale"))
+
+
 class SheetValidationTests(unittest.TestCase):
     def sheet_errors(self, name="2026-01-02-sample.md", **kwargs):
         with tempfile.TemporaryDirectory() as tmp:
