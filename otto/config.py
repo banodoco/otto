@@ -289,6 +289,11 @@ class ViewRegistration:
 
 
 @dataclass(frozen=True)
+class TransitionRegistration:
+    register: str
+
+
+@dataclass(frozen=True)
 class WorkspaceConfig:
     name: str
     skill_namespace: str
@@ -305,6 +310,7 @@ class WorkspaceConfig:
     issue_types: Mapping[str, str] = field(default_factory=lambda: DEFAULT_ISSUE_TYPES)
     board_types: Mapping[str, str] = field(default_factory=lambda: DEFAULT_BOARD_TYPES)
     check_policies: Mapping[str, CheckPolicy] = field(default_factory=lambda: MappingProxyType({}))
+    transitions: TransitionRegistration | None = None
 
     @property
     def issue_type_extensions(self) -> Mapping[str, str]:
@@ -720,7 +726,7 @@ class _Validator:
 
     def registrations(self, kinds):
         data = self.data
-        adapters = checks = views = None
+        adapters = checks = views = transitions = None
         adapter_path = None
         if "adapters" in data:
             key = ("adapters",)
@@ -728,7 +734,7 @@ class _Validator:
             if "module" not in raw:
                 if any(kind.reader == "adapter" for kind in kinds):
                     self.fail(key, "adapter record kinds require adapters.module and adapters.records")
-                if "records" in raw or "checks" in data or "views" in data:
+                if "records" in raw or any(key in data for key in ("checks", "views", "transitions")):
                     self.fail(key, "registrations require adapters.module")
                 self.table(raw, key, required=("module",))
             module = self.string(raw["module"], key + ("module",))
@@ -757,7 +763,13 @@ class _Validator:
                 if "hint" in raw else "regenerate the view")
             if not adapters:
                 self.fail(key + ("register",), "registrations require adapters.module")
-        return adapters, adapter_path, checks, views
+        if "transitions" in data:
+            key = ("transitions",)
+            raw = self.table(data["transitions"], key, {"register"}, ("register",))
+            transitions = TransitionRegistration(self.export_name(raw["register"], key + ("register",)))
+            if not adapters:
+                self.fail(key + ("register",), "registrations require adapters.module")
+        return adapters, adapter_path, checks, views, transitions
 
     def paths(self, raw, kinds):
         self.table(raw, ("paths",))
@@ -963,7 +975,7 @@ class _Validator:
         """Resolve the declaration without discovery or executing adapters."""
         data = self.table(self.data, (), {
             "version", "otto", "workspace", "paths", "ids", "record_kinds", "kinds",
-            "relation_kinds", "adapters", "checks", "views", "skills", "link_anchors",
+            "relation_kinds", "adapters", "checks", "views", "transitions", "skills", "link_anchors",
             "issues", "boards", "check_policies"},
             ("version", "workspace"))
         if type(data["version"]) is not int:
@@ -987,7 +999,7 @@ class _Validator:
         ids = self.ids(data.get("ids", {}), kinds)
         paths, authored = self.paths(data.get("paths", {}), kinds)
         relations = self.relations(data.get("relation_kinds", []))
-        adapters, adapter_path, checks, views = self.registrations(kinds)
+        adapters, adapter_path, checks, views, transitions = self.registrations(kinds)
         skills = self.skills(data.get("skills", {}), namespace, paths)
         pattern = self.link_anchor_target_pattern()
         config = WorkspaceConfig(name, namespace, paths, ids, kinds, relations,
@@ -995,7 +1007,7 @@ class _Validator:
                                  link_anchor_target_pattern=pattern,
                                  issue_types=self.vocabulary("issues", issue_types),
                                  board_types=self.vocabulary("boards", board_types),
-                                 check_policies=self.check_policies())
+                                 check_policies=self.check_policies(), transitions=transitions)
         return config, authored, adapter_path
 
     def validate(self, *, validate_registrations=True) -> Workspace:
@@ -1011,6 +1023,8 @@ class _Validator:
             result.export(checks.register, declaration=("checks", "register"))
         if validate_registrations and views:
             result.export(views.register, declaration=("views", "register"))
+        if validate_registrations and config.transitions:
+            result.export(config.transitions.register, declaration=("transitions", "register"))
         return result
 
 
