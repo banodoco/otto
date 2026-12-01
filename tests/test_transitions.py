@@ -242,6 +242,179 @@ class TransitionTests(unittest.TestCase):
         self.assertTrue(receipt.ok)
         self.assertEqual(called, [context])
 
+    def check_workspace(self, *, status="ready", duplicate=False, target="present",
+                        template=None):
+        """A real legacy pack plus a declared, nonempty two-stage pipeline."""
+        (self.root / "otto.toml").write_text(BASE + '''
+[paths]
+items = "items"
+goals = "goals"
+pipelines = "pipelines"
+[ids.project]
+policy = "slug"
+source = "parent"
+[ids.goal]
+policy = "slug"
+source = "stem"
+[[record_kinds]]
+name = "project"
+root = "items"
+files = ["*/plan.md"]
+reader = "headers"
+pack = true
+[[record_kinds]]
+name = "goal"
+root = "goals"
+files = ["*.md"]
+reader = "headers"
+[[relation_kinds]]
+name = "serves"
+sources = ["project"]
+targets = ["goal"]
+roles = ["primary"]
+''', encoding="utf-8")
+        plan = self.root / "items/demo/plan.md"
+        plan.parent.mkdir(parents=True, exist_ok=True)
+        text = f"# Demo\n\n**Status:** {status}\n"
+        if duplicate:
+            text += "**Status:** done\n"
+        if template is not None:
+            text += f"**Template:** {template}\n"
+        text += ("\n## Relationships\n\n"
+                 "| Relation | Target | Role |\n"
+                 "| --- | --- | --- |\n"
+                 f"| serves | goal:{target} | primary |\n")
+        plan.write_text(text, encoding="utf-8")
+        goal = self.root / "goals/present.md"
+        goal.parent.mkdir(exist_ok=True)
+        goal.write_text("# Present goal\n", encoding="utf-8")
+        pipeline = self.root / "pipelines/delivery.toml"
+        pipeline.parent.mkdir(exist_ok=True)
+        pipeline.write_text('''version = 1
+id = "delivery"
+[[stages]]
+id = "project"
+kinds = ["project"]
+statuses = ["ready"]
+[[stages]]
+id = "goal"
+kinds = ["goal"]
+[[links]]
+relation = "serves"
+from = "project"
+to = "goal"
+''', encoding="utf-8")
+        return load_workspace(self.root)
+
+    def selected_check(self, workspace, name, *, dry_run=False):
+        from otto.effects import record_from_template
+
+        target = self.root / "ready.txt"
+        self.assertFalse(target.exists())
+        calls = []
+
+        def effects(w, args):
+            calls.append("factory")
+            return (record_from_template(w.root, "ready.txt", "ready"),)
+
+        receipt = self.api.run_transition(workspace, self.transition(
+            guards=(self.api.Guard.from_check(name),), effects=effects), dry_run=dry_run)
+        self.assertEqual(receipt.checked, (name,))
+        return receipt, calls, target
+
+    def assert_selected_refused(self, workspace, name, diagnostic, *, dry_run):
+        receipt, calls, target = self.selected_check(workspace, name, dry_run=dry_run)
+        self.assertEqual(receipt.status, "refused")
+        self.assertFalse(receipt.ok)
+        self.assertEqual(receipt.missing, (f"{name}: {diagnostic}",))
+        self.assertEqual((receipt.changed, receipt.posted, receipt.planned_changes,
+                          receipt.planned_posts, receipt.skipped, receipt.errors),
+                         ((), (), (), (), (), ()))
+        self.assertEqual(calls, [])
+        self.assertFalse(target.exists())
+
+    def assert_selected_passes(self, workspace, name, *, dry_run):
+        receipt, calls, target = self.selected_check(workspace, name, dry_run=dry_run)
+        self.assertTrue(receipt.ok, receipt.render())
+        self.assertEqual(receipt.missing, ())
+        self.assertEqual(calls, ["factory"])
+        if dry_run:
+            self.assertEqual(receipt.status, "dry-run")
+            self.assertEqual(len(receipt.planned_changes), 1)
+            self.assertEqual(receipt.changed, ())
+            self.assertFalse(target.exists())
+        else:
+            self.assertEqual(receipt.status, "applied")
+            self.assertEqual(receipt.changed, ("ready.txt",))
+            self.assertEqual(target.read_text(encoding="utf-8"), "ready")
+            target.unlink()
+
+    def test_selected_checks_refuse_malformed_records_before_effects(self):
+        workspace = self.check_workspace(duplicate=True)
+        diagnostic = "items/demo/plan.md:4: duplicate status field"
+        for name in ("pack-shape", "pipeline-conformance"):
+            for dry_run in (True, False):
+                with self.subTest(name=name, dry_run=dry_run):
+                    self.assert_selected_refused(workspace, name, diagnostic, dry_run=dry_run)
+
+    def test_pipeline_guard_refuses_malformed_graph_but_pack_guard_is_independent(self):
+        workspace = self.check_workspace(target="missing")
+        diagnostic = ("items/demo/plan.md:9: items/demo/plan.md: "
+                      "serves names unknown goal:missing")
+        for dry_run in (True, False):
+            with self.subTest(name="pipeline-conformance", dry_run=dry_run):
+                self.assert_selected_refused(workspace, "pipeline-conformance", diagnostic,
+                                             dry_run=dry_run)
+            with self.subTest(name="pack-shape", dry_run=dry_run):
+                self.assert_selected_passes(workspace, "pack-shape", dry_run=dry_run)
+
+    def test_selected_checks_pass_valid_inputs_and_run_their_own_validation(self):
+        workspace = self.check_workspace()
+        for name in ("pack-shape", "pipeline-conformance"):
+            for dry_run in (True, False):
+                with self.subTest(name=name, dry_run=dry_run):
+                    self.assert_selected_passes(workspace, name, dry_run=dry_run)
+        workspace = self.check_workspace(status="done")
+        self.assert_selected_refused(
+            workspace, "pipeline-conformance",
+            "items/demo/plan.md:3: pipeline delivery: project:demo status 'done' "
+            "is not allowed in stage project", dry_run=False)
+        workspace = self.check_workspace(template="nonexistent")
+        receipt, calls, target = self.selected_check(workspace, "pack-shape")
+        self.assertEqual(receipt.status, "refused")
+        self.assertTrue(any("unknown project template 'nonexistent'" in item
+                            for item in receipt.missing), receipt.render())
+        self.assertEqual(calls, [])
+        self.assertFalse(target.exists())
+
+    def test_unrelated_selected_check_remains_independent_of_malformed_records(self):
+        workspace = self.check_workspace(duplicate=True)
+        for dry_run in (True, False):
+            with self.subTest(dry_run=dry_run):
+                self.assert_selected_passes(workspace, "markdown-links", dry_run=dry_run)
+
+    def test_full_check_retains_one_shared_prerequisite_diagnostic(self):
+        from otto import checks
+
+        for kwargs, diagnostic in (
+            ({"duplicate": True}, "items/demo/plan.md:4: duplicate status field"),
+            ({"target": "missing"}, "items/demo/plan.md:9: items/demo/plan.md: "
+             "serves names unknown goal:missing"),
+        ):
+            with self.subTest(kwargs=kwargs):
+                workspace = self.check_workspace(**kwargs)
+                output = io.StringIO()
+                with redirect_stdout(output):
+                    result = checks.run_registry(Context(self.root),
+                                                 checks.workspace_registry(workspace),
+                                                 ordered=True)
+                self.assertEqual(result, 1)
+                lines = output.getvalue().splitlines()
+                shared = [line for line in lines if line.startswith((
+                    "ERROR pack-shape:", "ERROR relationship-validity:",
+                    "ERROR pipeline-conformance:"))]
+                self.assertEqual(shared, [f"ERROR relationship-validity: {diagnostic}"])
+
     def test_constructor_contracts_reject_ambiguous_names_and_callbacks(self):
         guard = self.api.Guard("ready", lambda w, a: [])
         effect = self.effect()
