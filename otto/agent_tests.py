@@ -342,7 +342,8 @@ def make_checkout(root: Path, dest: Path, *, artifact_boundary: list[str] | None
     import tarfile
 
     blinded_paths = {path.as_posix().casefold() for path in
-                     (CASES_DIR.parent, CASES_DIR, RUNS_DIR, CASES_DIR.parent / "golden-path.md")}
+                     (CASES_DIR.parent, CASES_DIR, RUNS_DIR, CASES_DIR / "README.md",
+                      CASES_DIR.parent / "golden-path.md")}
     try:
         with tarfile.open(fileobj=BytesIO(archive_bytes), mode="r:") as exported:
             members = exported.getmembers()
