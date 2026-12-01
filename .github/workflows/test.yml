@@ -22,3 +22,39 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - run: python3 -m unittest discover -s tests
+
+  starter:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Prove the installed starter
+        shell: bash
+        run: |
+          set -euo pipefail
+          source_dir="$PWD"
+          scratch="$(mktemp -d)"
+          trap 'rm -rf "$scratch"' EXIT
+          unset PYTHONPATH PYTHONHOME
+
+          python3 -m venv "$scratch/venv"
+          python="$scratch/venv/bin/python"
+          otto="$scratch/venv/bin/otto"
+          cd "$scratch"
+          "$python" -m pip wheel --no-deps --wheel-dir "$scratch/wheelhouse" "$source_dir"
+          "$python" -m pip install --no-index --no-deps "$scratch"/wheelhouse/banodoco_otto-*.whl
+          "$python" -I -c 'import otto, sys; from pathlib import Path; assert Path(otto.__file__).resolve().is_relative_to(Path(sys.prefix).resolve())'
+
+          "$otto" new "$scratch/workspace"
+          cd "$scratch/workspace"
+          "$otto" check
+          rm -rf .generated/skills
+          "$otto" skills build
+          "$otto" check

@@ -24,6 +24,15 @@ include-package-data = false
 "otto._assets" = "."
 
 [tool.setuptools.package-data]
+"otto" = [
+    "starter/*",
+    "starter/.gitignore",
+    "starter/agent/*.md",
+    "starter/gaps/templates/*.md",
+    "starter/projects/*.md",
+    "starter/.github/ISSUE_TEMPLATE/*",
+    "starter/agent-tests/**/*",
+]
 "otto._assets" = [
     "templates/*/*.toml",
     "templates/*/*.md",
