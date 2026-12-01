@@ -9,7 +9,7 @@ skill: true
 
 Use this guide when a person and an agent are setting up a workspace. The aim is useful work and a handoff, not a fully configured organisation. If the folder does not yet exist, run `otto new <dir>` with the person's agreed destination and open that workspace. Otherwise read its README, existing records and `otto.toml`; do not recreate or overwrite them.
 
-Read the [shared run contract](run-contract.md#shared-run-contract) and the relevant parts of [Otto's contract](../docs/contract.md#13-amendments-from-the-rs1-review-25-november-2026). Start with the existing facts. Interview the person in the order below: ask one useful question at a time, summarize your understanding, suggest sensible defaults and confirm important choices. Do not ask again for answers already in the files or conversation. Use the person's words rather than making them learn Otto's vocabulary.
+Read the [design principles](principles.md), the [shared run contract](run-contract.md#shared-run-contract) and the relevant parts of [Otto's contract](../docs/contract.md#13-amendments-from-the-rs1-review-25-november-2026). Start with the existing facts. Interview the person in the order below: ask one useful question at a time, summarize your understanding, suggest sensible defaults and confirm important choices. Do not ask again for answers already in the files or conversation. Use the person's words rather than making them learn Otto's vocabulary.
 
 ## Strategy
 
@@ -71,7 +71,7 @@ Decide only how this first task will be handed off if a separate session is need
 
 ## Pipelines
 
-Defer groupings, new roles, bots and pipelines until the first work needs them. A grouping is useful when several projects share a larger outcome. If a pipeline is necessary, declare its relation kinds and stages explicitly under the [pipeline contract](../docs/contract.md#5-pipeline-declarations); `otto pipeline list` shows declared pipelines. A label alone declares neither a relation nor a pipeline.
+Defer groupings, new roles, bots and pipelines until the first work needs them. When the person asks how to organise their work, apply [principles](principles.md) 2 and 8. Give each concept one question to answer (for example, what we make, where it goes, when and why). Make a reference list such as a destination a record kind, not a level. Point links one way, from the work up to what it belongs to. Keep a kind or relation only if it earns its place. A grouping is useful when several projects share a larger outcome. If a pipeline is necessary, declare its relation kinds and stages explicitly under the [pipeline contract](../docs/contract.md#5-pipeline-declarations); `otto pipeline list` shows declared pipelines. A label alone declares neither a relation nor a pipeline.
 
 ## Author guidance
 
