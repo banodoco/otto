@@ -1,6 +1,7 @@
 """TP-2: new workspaces and the live, adapter-free README view."""
 from contextlib import redirect_stderr, redirect_stdout
 import io
+import re
 from pathlib import Path
 import shutil
 import tempfile
@@ -82,6 +83,23 @@ class StarterTests(unittest.TestCase):
         body, _, _ = self.now()
         self.assertIn("### Active projects\n\nNone.", body)
         self.assertIn("### Open decisions\n\nNone.", body)
+
+    def test_new_workspace_build_exposes_stand_up_skill(self):
+        self.new()
+        result = self.command("skills", "build")
+        self.assertEqual(result[0], 0, result)
+        output = self.root / ".generated/skills"
+        self.assertTrue((output / "my-workspace-start/SKILL.md").is_file())
+        stand_up = output / "my-workspace-stand-up/SKILL.md"
+        self.assertTrue(stand_up.is_file(), "new workspace must expose the stand-up skill")
+        self.assertIn("name: my-workspace-stand-up", stand_up.read_text(encoding="utf-8"))
+        self.assertEqual(self.command("check"), (0, "", ""))
+
+    def test_shared_glossary_defines_each_task_and_communication_term_once(self):
+        glossary = (PACKAGE_ROOT / "guidance/glossary.md").read_text(encoding="utf-8")
+        for term in ("task", "card", "round", "issue", "board"):
+            with self.subTest(term=term):
+                self.assertEqual(len(re.findall(r"^\*\*" + term + r":\*\* ", glossary, re.M)), 1)
 
     def test_explicit_name_and_existing_destination_refusal(self):
         self.new("--name", "team-notes")

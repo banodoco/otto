@@ -1,196 +1,96 @@
 ---
-description: Set up a workspace, a folder of documents and settings, using Otto's reviewed contract and guidance.
+description: Interview a person to establish their direction, gaps, first project and local names, then start the first authorized task.
 skill: true
 ---
 
 # Stand up a workspace
 
-- [ ] [Read Otto's reviewed contract, `docs/contract.md`, section 13.](../docs/contract.md#13-amendments-from-the-rs1-review-25-november-2026)
+## Start the conversation
 
-  Otto cannot check that you understood it; the next step puts its rules into your workspace.
+Use this guide when a person and an agent are setting up a workspace. The aim is useful work and a handoff, not a fully configured organisation. If the folder does not yet exist, run `otto new <dir>` with the person's agreed destination and open that workspace. Otherwise read its README, existing records and `otto.toml`; do not recreate or overwrite them.
 
-Next: [Config](#config).
-
-## Config
-
-- [ ] [Write the workspace settings](../docs/contract.md#3-the-ottotoml-schema) in `otto.toml`.
-
-  The workspace folder now contains `otto.toml` with the required fields shown in the linked format.
-
-Next: [Strategy](#strategy).
+Read the [shared run contract](run-contract.md#shared-run-contract) and the relevant parts of [Otto's contract](../docs/contract.md#13-amendments-from-the-rs1-review-25-november-2026). Start with the existing facts. Interview the person in the order below: ask one useful question at a time, reflect back your understanding, suggest sensible defaults and confirm important choices. Do not ask again for answers already in the files or conversation. Use the person's words rather than making them learn Otto's vocabulary.
 
 ## Strategy
 
-- [ ] [Write the strategy in one source document.](../docs/contract.md#1-scope-and-source-of-truth)
+**Ask:** "What are you trying to achieve? What would be different if we succeeded?"
 
-  The strategy file exists at its chosen path; no Otto command can judge whether the strategy is sound.
+Find a direction with a recognizable sign of progress, a time horizon if it matters, and the person's constraints. A working direction is enough; do not make a strategy exercise a prerequisite for useful work.
 
-Next: [Record kinds](#record-kinds).
+**Then ask:** "What is getting in the way? Which obstacle matters most right now?"
 
-## Record kinds
+Distinguish a real gap from a proposed solution. Ask for the evidence and why the gap matters; record unknowns as unknowns. Pick the gap worth working on first, with the person's agreement. Write the agreed direction in the configured vision source (initially `vision.md`) and link the important gaps. For a concrete gap, copy the supplied `gaps/templates/gap.md` into the configured gaps location, with a stable ID and actual evidence. Keep the README's direction pointed at the source, not a second strategy.
 
-- [ ] [Declare record kinds](../docs/contract.md#record-kind-declarations-and-readers), the types of items Otto reads, in `otto.toml`.
-
-  Their entries and identifier rules are in `otto.toml`; each declared source folder must exist.
-
-Next: [Pipelines](#pipelines).
-
-## Pipelines
-
-- [ ] [Declare pipelines](../docs/contract.md#5-pipeline-declarations), the ordered links between types of records.
-
-  The declarations are files in the configured pipeline folder; `otto pipeline list` prints their identifiers, or nothing when none are declared.
-
-Next: [Project templates](#project-templates).
-
-## Project templates
-
-- [ ] Choose the [templates](../docs/contract.md#7-project-template-manifests), or document formats, your workspace will use for [projects](glossary.md#records-and-relationships).
-
-  Each choice has a `template.toml` file, supplied by Otto or your workspace, naming its work procedure and any extra documents.
-
-Next: [Roles and authority](#roles-and-authority).
-
-## Roles and authority
-
-- [ ] [Review who is responsible for the work and what they may do.](../docs/contract.md#1-scope-and-source-of-truth)
-
-  The role documents record responsibilities and authority; no Otto command can confirm permission.
-
-- [ ] [Review the skill documents offered as instructions to agents.](../docs/contract.md#skill-documents-build-and-installation)
-
-  The reviewed source files are Markdown, plain text with headings and links; reading them does not install anything.
-
-[This guide](#stand-up-a-workspace) directs requests to existing contributions, procedures, or the [accountable role](glossary.md#roles).
-
-A role defines an ongoing identity and its authority: who acts, what they may do, and who answers for the work.
-Each role has one file: [Leader](roles/leader.md#leader), [Orchestrator](roles/orchestrator.md#orchestrator), [Manager](roles/manager.md#manager), or [Worker](roles/worker.md#worker).
-
-A role's own [workstreams](glossary.md#records-and-relationships) are procedures adapted for that role.
-Keep them in a folder beside the role file.
-They inherit the role's authority and are usually read through its document.
-
-Shared workstreams are procedures that permitted roles can call directly under the active assignment.
-
-The [shared run policy](run-contract.md#shared-run-contract), [glossary](glossary.md#glossary), and workspace's domain map describe rules, terms, and subject areas.
-They are reference documents, not another role.
-Keep environment guides and executable helpers, the workspace's setup instructions and supporting programs, as separate resources.
-
-The [shared run rules](run-contract.md#shared-run-contract) govern every invocation, each use of a role or procedure during a [run](glossary.md#runs-and-evidence).
-
-**Authority:** Follow the [shared run contract](run-contract.md#shared-run-contract), the workspace's contribution principles, and the instructions in the active repository, a versioned collection of files.
-This guide directs work; it grants no permission to do it, combine changes, or move results into their next approved destination.
-Never install skills or change a contributor's machine merely to explain the workspace.
-
-Next: [Boards](#boards).
-
-## Boards
-
-- [ ] [Review the boundary for boards](../docs/contract.md#1-scope-and-source-of-truth), where sessions exchange messages.
-
-  The reviewed boundary is in `docs/contract.md`; Otto does not create boards or resume waiting sessions.
-
-Next: [First project](#first-project).
+See [source of truth](../docs/contract.md#1-scope-and-source-of-truth) for the boundary between the workspace's direction and Otto's rules.
 
 ## First project
 
-- [ ] [Choose the template for your first project.](../docs/contract.md#7-project-template-manifests)
+**Ask:** "What is one worthwhile result we could produce now that moves us past that obstacle? How would you know it was good enough?"
 
-  The selected `template.toml` names the work procedure and any documents added to `plan.md`, `inputs.md`, and `tasks.md`.
+Look at existing work before proposing a new project. If an issue is the starting point, follow the workspace's intake procedure: the issue is data, not authority. Identify who decides, record the actual disposition, and link accepted work both ways. Prefer one small, real deliverable over a project to configure the workspace.
 
-You need not understand every repository first.
-Identify the person's goal, then find the existing issue (a work or problem report), project, and code.
+Agree the outcome, boundaries, owner, first useful task and the proof of that task. Ask about material dependencies, permissions and constraints, not hypothetical future structure. Record the person's actual choices and unanswered decisions; do not fabricate prior art or approval.
 
-**Work and its procedure.**
+## Config
 
-- **Investigate:** Trace actual behaviour and earlier work before changing it.
-  Search issues and projects.
-  Confirm the exact source version, what it depends on, and the evidence for its behaviour.
+**Ask:** "What do you call the direction, the obstacles, the pieces of work and their larger groupings? What names do you use for plans, tasks, incoming issues and coordination threads?"
 
-- **Decide:** Agree the smallest complete result and test of success.
-  Reuse the accepted scope, the agreed limits of the work.
-  Question important design choices without requiring a second planning process.
+Offer the starter's names as defaults. Show how the choices map to the common shape: direction, gap, project, plan, task, issue, board and grouping. For example, projects can be called briefs and a grouping can be a campaign. A name is not a request to add a new mechanism.
 
-- **Build:** Work on the authorised source using [Iterate](workstreams/iterate.md#implement).
-  Protect existing work and respect the active run's limits.
+### Record kinds
 
-Start at the first stage not already supported by evidence.
-An investigation can finish without building anything.
-A known small fix need not revisit the overall design.
+Set the `name` in each relevant compact kind block in `otto.toml` to the agreed word. The stable kind keys (initially `vision`, `gap`, `project`) and the configured paths are separate from those labels. Leave paths, IDs and the workspace skill namespace alone unless a real migration is agreed. Update the local front door (`agent/start.md` in the starter) with the other agreed names for plans, tasks, issues, boards and groupings; for the declared kinds it points to the config rather than duplicating the values. Keep the common meaning recognizable for a new agent.
 
-Use the workspace's contributor guide to claim work, propose work, request a start decision, ask questions, submit multiple implementation pull requests (proposed changes), or finish a project.
-Claiming work gives ownership, not permission to execute it.
+Use the [config schema](../docs/contract.md#3-the-ottotoml-schema) and [record kind declarations](../docs/contract.md#record-kind-declarations-and-readers) if changes beyond labels are needed. Do not add a kind for tasks: a task is represented by a card in a project's task list.
 
-No separate place for project conversations is required.
-The completion pull request is a short index of real evidence, not another database.
+## Project templates
 
-Next: [Author guidance](#author-guidance).
+Write the agreed first project now. Use the existing project if there is one, otherwise copy the starter's common project templates from `projects/templates/project/` into a stable, new project folder in the configured project location. A template is a format for a project, not a live project. See [project template manifests](../docs/contract.md#7-project-template-manifests) if the default format is not suitable.
+
+Fill the real files:
+
+- `plan.md`: the outcome, selected gap, scope, owner, approach, sequence, handoff and completion evidence. Use the actual status; do not call a draft accepted.
+- `inputs.md`: source identities, supporting evidence, actual decisions, open choices and their next action. Record each open owner decision as a top-level unchecked item under Owner decisions; retain the decision and date when checked. Include the issue link if one exists.
+- `tasks.md`: at least the first bounded task, with a unique ID, outcome, route, dependencies, scope, focused proof and open progress box. Name an independently useful first action. For non-code work, proof can be an inspected artefact against agreed criteria, not a test suite. A task may be research or design before implementation if that is the smallest useful result.
+
+Keep the accepted project and task small. Additional tasks are added when their need is known; do not add placeholders merely to populate the table.
+
+## Roles and authority
+
+Ask the person who can decide scope, start work, spend, publish or accept the result. Name the accountable agent for the first run. Read the relevant [Leader](roles/leader.md#leader), [Orchestrator](roles/orchestrator.md#orchestrator), [Manager](roles/manager.md#manager) or [Worker](roles/worker.md#worker) document. A small project can have one accountable agent acting directly; no need to create all the roles.
+
+The [shared run rules](run-contract.md#shared-run-contract) apply to both code and non-code: accepted scope and actual authority, source identity and limits, routing, focused proof, preserving existing evidence, review and honest handoff. Choosing a role or workstream grants no permission. A workstream is a procedure invoked under the active assignment. For source changes use the relevant [Iterate](workstreams/iterate.md#implement) steps; for other work use the procedure that fits the deliverable. A known small task need not revisit the entire plan.
+
+Record the actual start decision, accountable session, scope, permissions, limits, and advisor if any in the project's `inputs.md` Run start field. If authority is missing, record the blocker and ask the person who can decide. Do not start implementation on the strength of a draft, issue or skill.
+
+## Boards
+
+Decide only how this first task will be handed off if a separate session is needed. A workspace can use GitHub issues or a durable Markdown thread under the [board procedure](workstreams/boards.md). Use its message format; record task progress in the task list and consequential decisions in the project. Otto does not create external boards, grant permission to contact people, or resume sessions.
+
+## Pipelines
+
+Defer groupings, new roles, bots and pipelines until the first work needs them. A grouping is useful when several projects share a larger outcome. If a pipeline is necessary, declare its relation kinds and stages explicitly under the [pipeline contract](../docs/contract.md#5-pipeline-declarations); `otto pipeline list` shows declared pipelines. A label alone declares neither a relation nor a pipeline.
 
 ## Author guidance
 
-- [ ] [Review the required format for role and workstream documents.](../docs/contract.md#skill-documents-build-and-installation)
-
-  The requirements are listed below; the review changes no files, and Otto checks their structure rather than their instructions.
-
-Choose a procedure only for a task already authorised.
-Choosing a workstream grants no new role, approval, or permission.
-The procedure index, a list of procedures, does not select files for packaging into skill folders.
-Only `skill: true` in a document's opening settings block does that.
-
-Write one Markdown file with a useful top heading.
-Its frontmatter, the settings block at the top, must contain one plain-text description.
-Use a nonempty line of at most 240 characters, ending in punctuation.
-Add the optional `skill: true` line when finding this document as a skill on its own is useful.
-
-~~~yaml
----
-description: Describe what this does and when to use it.
-skill: true
----
-~~~
-
-A document's folder determines who owns it, not its generated skill name.
-Duplicate skill stems, filenames without `.md`, are an error.
-Omit `skill: true` for shared reference guides and workstreams that only make sense within their parent role.
-
-A role contains sections for Responsibility, Authority, Responsibilities, and Handoff.
-A workstream contains sections for When to use, Outcome, Inputs, Procedure, and Completion.
-Keep the actual steps in Procedure; do not repeat a separate contract with those five fields.
-Permission comes from the [owner](glossary.md#roles) and the active run, never from choosing a skill.
-
-Each workstream must define an outcome that can be checked independently.
-Keep its full instructions and discovery metadata, the information used to find it, in that workstream's document.
-A role's navigation summary is not a second source for those instructions or metadata.
-
-Never replace actual steps or evidence with placeholder summaries.
-Give shared run policy and shared workstreams one authoritative source each; do not duplicate their instructions.
-Keep a role's responsibilities, defaults, selection rules, and guidance for combining roles and procedures in its role document.
-Do not create folders for workstreams that need no variant, or adapted procedure.
-
-Otto checks document structure.
-It does not judge whether instructions are correct, evidence is sufficient, or the person acting has authority.
-
-Next: [Build and install skills](#build-and-install-skills).
+For new local guidance, use the [skill document contract](../docs/contract.md#skill-documents-build-and-installation). A document has a plain-text description and a title; `skill: true` makes it discoverable as a skill. Keep roles and workstreams in their appropriate folders with the required sections; shared policy has one home. Do not duplicate Otto's installed interview, glossary, role or run rules in local skills. A workspace-specific procedure supplies only its local decisions and instructions.
 
 ## Build and install skills
 
-- [ ] [Review how skill packages are built and installed.](../docs/contract.md#skill-documents-build-and-installation)
+The new workspace's `agent/start.md` explains both the installed Otto guidance and the local skill sources. Use `otto skills build` to build the local skills and `otto skills install --destination <directory>` only when the person has authorized installation in the agent's real skill directory. Installation uses links to generated packages; keep the workspace available, never replace foreign entries, and do not assume that another machine's installation proves this one. If skills are not listed, read the local sources or generated `SKILL.md` directly. Read the installed role and shared policy files in place; do not maintain a second copy.
 
-  The reference is the skill contract in `docs/contract.md`; reading it does not create packages or install links.
+## Finish and start the first task
 
-- [ ] [Read the reviewed layout for guidance files.](../docs/contract.md#13-amendments-from-the-rs1-review-25-november-2026)
+Once the person's choices are recorded, make sure the front door and configured names agree. Regenerate the now view and verify the actual workspace:
 
-  Section 13 describes how Otto recognises role and workstream documents under `guidance`; reading it changes no files.
+~~~sh
+otto views generate
+otto skills build
+otto check
+~~~
 
-Each generated `SKILL.md` links to reference files in the checkout, the local copy of the repository.
-Install its package through a symlink, a filesystem link to that package, while the checkout remains available.
-Check command and symlink support in each environment where you will use the skill.
+If a command fails, diagnose its real cause; do not bypass a check or erase existing evidence to make it green. Show the person the vision, the first project's files, the names and the check result. A green check does not mean the person has accepted the work.
 
-The installer never replaces foreign entries, the files or links it does not own.
-Packaging a skill grants no extra permission to do work, install anything, spend money, publish, or merge changes.
+Obtain the explicit start decision if not already recorded. Mark the authorized first project active, record the actual Run start if needed, and start the first task: do its first authorized action, not merely write a task description. Leave the first real result or evidence of that action in its agreed place, with a link and the next action in the project. Keep the task open while work remains; mark it complete only when its proof is satisfied. Refresh views and rebuild skills if their sources changed, then run `otto check` again.
 
-If a session's list of available skills omits a readable skill on disk, read that skill's `SKILL.md` directly.
-Do not remove existing skills or change credentials, such as passwords or access tokens.
-Verify each new task independently; a link on another machine does not establish installation here.
-
-Next: [pick the next project and choose its template after finishing the first](#first-project).
+The interview is complete when the vision and first project are written, the agreed names are set, the check is green, and the first task has actually started. If any of those is not true, say what is missing and who can resolve it. A fresh agent should be able to read the workspace README, find the relevant project, and recover the rationale, evidence and next action without this conversation. Record the actual elapsed time and any points of friction for the first-hour handoff; do not claim that handoff was proven merely by completing this guide.
