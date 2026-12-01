@@ -1,6 +1,7 @@
 """TP-2: exercise the installed wheel outside any source checkout."""
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -103,6 +104,20 @@ class StarterWheelTests(unittest.TestCase):
             self.assertTrue(stand_up.is_file(), "stand-up skill absent from clean installed build")
             self.assertIn("name: wheel-workspace-stand-up",
                           stand_up.read_text(encoding="utf-8"))
+
+            # Follow the locator actually emitted in the generated skill,
+            # rather than proving a separately hardcoded resource path.
+            commands = [line for line in stand_up.read_text(encoding="utf-8").splitlines()
+                        if line.startswith("python3 -c ")]
+            self.assertEqual(len(commands), 1, commands)
+            argv = shlex.split(commands[0])
+            self.assertEqual(argv[:2], ["python3", "-c"])
+            self.assertEqual(len(argv), 3)
+            located = Path(run(python, "-I", *argv[1:], cwd=workspace).strip()).resolve()
+            self.assertEqual(located, guidance / "stand-up.md")
+            self.assertTrue(located.is_relative_to(venv_dir.resolve()), located)
+            self.assertEqual(located.read_bytes(),
+                             (SOURCE / "guidance/stand-up.md").read_bytes())
 
 
 if __name__ == "__main__":
