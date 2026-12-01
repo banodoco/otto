@@ -578,6 +578,62 @@ class CheckoutTests(unittest.TestCase):
     def test_checkout_cli_refuses_archived_symlink_even_with_regular_worktree_file(self):
         self.assert_checkout_refuses_archived_symlink("agent-tests/golden-path.md", restore_worktree=True)
 
+    def assert_checkout_refuses_archived_write_alias(self, canonical, alias):
+        # Exercise the real committed archive and CLI on every filesystem:
+        # the safety policy must not depend on native case-sensitive lookup.
+        for flags in ((), ("--blinded", "--no-prior-artifacts")):
+            with self.subTest(alias=alias, flags=flags), tempfile.TemporaryDirectory() as tmp:
+                root = marketing_root(tmp)
+                (root / canonical).unlink(missing_ok=True)
+                outside = Path(tmp) / "outside"
+                outside.mkdir()
+                (outside / "sentinel.md").write_bytes(b"External authored bytes.\x00\n")
+                (outside / "other").mkdir()
+                (outside / "other/keep.txt").write_bytes(b"Keep this entry.\n")
+                link = root / alias
+                # A relative link avoids relying on tar's absolute-link handling.
+                relative_target = Path(*([".."] * len(Path(alias).parts))) / "outside/sentinel.md"
+                link.symlink_to(relative_target)
+                git(root, "init", "-q")
+                head = commit_all(root, "fixture with archived mixed-case write alias")
+                entry = git(root, "ls-tree", "HEAD", "--", alias)
+                self.assertTrue(entry.startswith("120000 "), entry)
+                self.assertTrue(entry.rstrip().endswith("\t" + alias), entry)
+                tracked = git(root, "ls-files").splitlines()
+
+                def source_snapshot():
+                    return {name: ((root / name).readlink() if (root / name).is_symlink()
+                                   else (root / name).read_bytes()) for name in tracked}
+
+                def outside_snapshot():
+                    return {p.relative_to(outside).as_posix(): None if p.is_dir() else p.read_bytes()
+                            for p in outside.rglob("*")}
+
+                before_source = source_snapshot()
+                before_outside = outside_snapshot()
+                dest = Path(tmp) / "actor"
+                code, output, error = invoke(root, "agent-test", "checkout", str(dest), *flags)
+                self.assertTrue(outside.is_dir())
+                self.assertEqual(outside_snapshot(), before_outside,
+                                 "checkout changed outside bytes or directory entries")
+                self.assertEqual(source_snapshot(), before_source)
+                self.assertTrue(link.is_symlink())
+                self.assertEqual(link.readlink(), relative_target)
+                self.assertEqual(git(root, "rev-parse", "HEAD").strip(), head)
+                self.assertEqual(git(root, "status", "--porcelain"), "")
+                self.assertEqual((code, error), (1, ""))
+                self.assertIn("symlink", output)
+                self.assertIn(alias, output)
+                self.assertFalse(dest.exists(), "refusal must precede archive extraction")
+
+    def test_checkout_cli_refuses_mixed_case_cases_readme_symlink(self):
+        self.assert_checkout_refuses_archived_write_alias(
+            "agent-tests/cases/README.md", "agent-tests/cases/README.MD")
+
+    def test_checkout_cli_refuses_mixed_case_golden_path_symlink(self):
+        self.assert_checkout_refuses_archived_write_alias(
+            "agent-tests/golden-path.md", "agent-tests/Golden-Path.MD")
+
     def test_checkout_cli_preserves_source_and_has_independent_history(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = marketing_root(tmp)
