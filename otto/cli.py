@@ -116,13 +116,16 @@ def _new_workspace(directory: Path, name: str | None) -> int:
     return 0
 
 
-def _workspace_registry(workspace, *, listing=False):
-    """Add the runner's always-check when the workspace has opted into agent tests.
+def _workspace_registry(workspace, *, listing=False, include_prerequisite_errors=False):
+    """Assemble the checks shared by CLI discovery, full runs and guard selection.
 
-    Keep the existing generic and local registry intact for workspaces without
-    cases, and do not duplicate a legacy workspace's own agent-tests check.
+    Add the runner's always-check for opted-in workspaces, without duplicating
+    a workspace's own agent-tests registration. Selected guards can opt in to
+    prerequisite diagnostics without changing the full-run default.
     """
-    entries = checks.workspace_registry(workspace, listing=listing)
+    entries = checks.workspace_registry(
+        workspace, listing=listing,
+        include_prerequisite_errors=include_prerequisite_errors)
     if ((workspace.root / agent_tests.CASES_DIR.parent).is_dir()
             and not any(entry.id == "agent-tests" for entry in entries)):
         entries += (checks.Check("agent-tests", "always",

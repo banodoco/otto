@@ -175,5 +175,89 @@ class TransitionCliTests(unittest.TestCase):
         self.assertIn("--dry-run", error)
 
 
+    def automatic_agent_test_case(self, *, covers):
+        # A real transition selects the automatically advertised check, with
+        # no local registration for agent-tests and no board effects.
+        (self.root / "adapter.py").write_text(
+            'from otto.transitions import Guard, Transition\n'
+            'def register_checks(w): return ()\n'
+            'def register_transitions(w):\n'
+            '    return (Transition("validate", "Validate cases", '
+            'guards=(Guard.from_check("agent-tests"),)),)\n', encoding="utf-8")
+        case = self.root / "agent-tests/cases/example-case.md"
+        case.parent.mkdir(parents=True)
+        case.write_text(
+            "---\nid: example-case\nrole: worker\nhost: chatgpt-web\n"
+            f"covers: {covers}\n---\n# Example case\n\n"
+            "## Given\nRead the workspace.\n\n"
+            "## Expect\n- Report findings.\n\n"
+            "## Must not\n- Make changes.\n", encoding="utf-8")
+
+    def test_automatic_agent_tests_listing_check_and_guard_agree(self):
+        self.automatic_agent_test_case(covers="otto.toml")
+        before = self.snapshot()
+        status, output, error = self.invoke("list")
+        self.assertEqual((status, error), (0, ""))
+        self.assertEqual([line for line in output.splitlines()
+                          if line.startswith("agent-tests ")],
+                         ["agent-tests always Check agent-test cases and run sheets"])
+        self.assertEqual(self.invoke("check"), (0, "", ""))
+        for args in (("transition", "validate"), ("transition", "--dry-run", "validate")):
+            with self.subTest(args=args):
+                status, output, error = self.invoke(*args)
+                self.assertEqual((status, error), (0, ""))
+                self.assertIn("checked:\n- agent-tests\n", output)
+                self.assertEqual(self.snapshot(), before)
+
+    def test_automatic_agent_tests_cli_guard_reports_validator_diagnostic(self):
+        self.automatic_agent_test_case(covers="absent.md")
+        diagnostic = "agent-tests: agent-tests/cases/example-case.md: covered file does not exist: absent.md"
+        before = self.snapshot()
+        status, output, error = self.invoke("check")
+        self.assertEqual((status, error), (1, ""))
+        self.assertEqual(output.splitlines(), ["ERROR " + diagnostic])
+        for args in (("transition", "validate"), ("transition", "--dry-run", "validate")):
+            with self.subTest(args=args):
+                status, output, error = self.invoke(*args)
+                self.assertEqual((status, error), (1, ""))
+                self.assertIn("transition validate: refused", output)
+                self.assertIn("- " + diagnostic + "\n", output)
+                self.assertNotIn("unknown check", output)
+                self.assertEqual(self.snapshot(), before)
+
+    def test_local_agent_tests_registration_wins_without_duplicates(self):
+        (self.root / "adapter.py").write_text(
+            ADAPTER.replace('"ready"', '"agent-tests"'), encoding="utf-8")
+        # An invalid built-in case would fail if automatic registration
+        # displaced or duplicated the local validator.
+        case = self.root / "agent-tests/cases/broken.md"
+        case.parent.mkdir(parents=True)
+        case.write_text("# Invalid case\n", encoding="utf-8")
+        status, output, error = self.invoke("list")
+        self.assertEqual((status, error), (0, ""))
+        self.assertEqual([line for line in output.splitlines()
+                          if line.startswith("agent-tests ")],
+                         ["agent-tests always Ready"])
+        status, output, error = self.invoke("check")
+        self.assertEqual((status, error), (1, ""))
+        self.assertEqual(set(output.splitlines()),
+                         {"ERROR agent-tests: record owner approval",
+                          "ERROR agent-tests: attach focused proof"})
+        command = ("transition", "publish", "alpha", "--text", "sample", "--dry-run")
+        before = self.snapshot()
+        status, output, error = self.invoke(*command)
+        self.assertEqual((status, error), (1, ""))
+        self.assertIn("agent-tests: record owner approval", output)
+        self.assertIn("agent-tests: attach focused proof", output)
+        self.assertEqual(self.snapshot(), before)
+        self.approve()
+        before = self.snapshot()
+        self.assertEqual(self.invoke("check"), (0, "", ""))
+        status, output, error = self.invoke(*command)
+        self.assertEqual((status, error), (0, ""))
+        self.assertIn("would change:\n- alpha.md", output)
+        self.assertEqual(self.snapshot(), before)
+
+
 if __name__ == "__main__":
     unittest.main()
