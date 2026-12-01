@@ -16,6 +16,7 @@ import os
 from pathlib import Path
 import re
 import stat
+from string import Formatter
 import sys
 import tomllib
 from uuid import uuid4
@@ -23,6 +24,7 @@ from types import MappingProxyType, ModuleType
 from typing import Callable, Mapping
 
 from .boards import DEFAULT_BOARD_TYPES, DEFAULT_ISSUE_TYPES, board_types, issue_types
+from .checks import CheckPolicy
 from .ids import ID_PRESETS, ID_SOURCES, IdPolicy, LocatedError, SourceLocation
 from .skills import (
     SkillConfig, _checkout_relative_path, _legacy_path, _single_name,
@@ -302,6 +304,7 @@ class WorkspaceConfig:
     link_anchor_target_pattern: str | None = None
     issue_types: Mapping[str, str] = field(default_factory=lambda: DEFAULT_ISSUE_TYPES)
     board_types: Mapping[str, str] = field(default_factory=lambda: DEFAULT_BOARD_TYPES)
+    check_policies: Mapping[str, CheckPolicy] = field(default_factory=lambda: MappingProxyType({}))
 
     @property
     def issue_type_extensions(self) -> Mapping[str, str]:
@@ -879,6 +882,70 @@ class _Validator:
             self.fail(key, f"link_anchors.target_pattern must be a valid regex: {exc}")
         return pattern
 
+    def check_policies(self) -> Mapping[str, CheckPolicy]:
+        """Read optional per-check policy, independently of adapter registration."""
+        section = ("check_policies",)
+        raw = self.table(self.data.get("check_policies", {}), section)
+        result = {}
+        for id, declaration in raw.items():
+            key = section + (id,)
+            values = self.table(declaration, key, {
+                "trigger", "description", "files", "exclude", "required_files",
+                "located", "message", "changed_only", "allow_missing_output"})
+            policy = {}
+            for name in ("trigger", "description", "message"):
+                if name in values:
+                    location = key + (name,)
+                    value = self.string(values[name], location)
+                    if "\n" in value or "\r" in value:
+                        self.fail(location, f"{self.label(location)} must be one line")
+                    policy[name] = value
+            if "trigger" in policy and policy["trigger"] not in ("always", "pr"):
+                self.fail(key + ("trigger",), "check trigger must be always or pr")
+            for name in ("files", "exclude", "required_files"):
+                if name not in values:
+                    continue
+                location = key + (name,)
+                patterns = self.strings(values[name], location)
+                if name == "files" and not patterns:
+                    self.fail(location, "files must contain at least one source pattern")
+                for i, pattern in enumerate(patterns):
+                    reason = _path_reason(pattern, allow_dot=False)
+                    if reason is None and any(p in ("", ".") for p in pattern.split("/")):
+                        reason = "use slash-separated path components without empty or dot components"
+                    if reason is None and any("**" in p and p != "**" for p in pattern.split("/")):
+                        reason = "** must be an entire path component"
+                    if reason is None and name == "required_files":
+                        if any(char in pattern for char in "*?[") or not pattern.endswith(".md"):
+                            reason = "required files must be literal Markdown paths"
+                    if reason:
+                        self.fail(location + (i,), f"invalid check source pattern {pattern!r}: {reason}")
+                policy[name] = patterns
+            for name in ("located", "changed_only", "allow_missing_output"):
+                if name in values:
+                    policy[name] = self.boolean(values[name], key + (name,))
+            if "message" in policy:
+                location = key + ("message",)
+                allowed = {"message"}
+                if id in ("markdown-links", "link-anchors"):
+                    allowed.update(("path", "line", "target"))
+                if id == "link-anchors":
+                    allowed.add("fragment")
+                fields = set()
+                try:
+                    for _, field_name, spec, conversion in Formatter().parse(policy["message"]):
+                        if field_name is not None:
+                            if field_name not in allowed or spec or conversion is not None:
+                                raise ValueError(f"unsupported message field {field_name!r}; use only {', '.join(sorted(allowed))} without format modifiers")
+                            fields.add(field_name)
+                except ValueError as exc:
+                    self.fail(location, f"invalid check message template: {exc}")
+                required = {"path", "target"} | ({"fragment"} if id == "link-anchors" else set())
+                if "message" not in fields and (not required <= fields or id not in ("markdown-links", "link-anchors")):
+                    self.fail(location, "check message must retain the finding via {message} or the link's path and target (and fragment for headings)")
+            result[id] = CheckPolicy(**policy)
+        return MappingProxyType(result)
+
     def vocabulary(self, section: str, resolve: Callable) -> Mapping[str, str]:
         key = (section,)
         table = self.table(self.data.get(section, {}), key, {"types"})
@@ -897,7 +964,7 @@ class _Validator:
         data = self.table(self.data, (), {
             "version", "otto", "workspace", "paths", "ids", "record_kinds", "kinds",
             "relation_kinds", "adapters", "checks", "views", "skills", "link_anchors",
-            "issues", "boards"},
+            "issues", "boards", "check_policies"},
             ("version", "workspace"))
         if type(data["version"]) is not int:
             self.fail(("version",), "version must be an integer")
@@ -927,7 +994,8 @@ class _Validator:
                                  pin, adapters, checks, views, skills,
                                  link_anchor_target_pattern=pattern,
                                  issue_types=self.vocabulary("issues", issue_types),
-                                 board_types=self.vocabulary("boards", board_types))
+                                 board_types=self.vocabulary("boards", board_types),
+                                 check_policies=self.check_policies())
         return config, authored, adapter_path
 
     def validate(self, *, validate_registrations=True) -> Workspace:

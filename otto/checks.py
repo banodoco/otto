@@ -1,5 +1,6 @@
 """Registry contract and runner for repository checks."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Callable, Literal
 import argparse
@@ -38,6 +39,51 @@ class Check:
             raise ValueError("check must be callable")
 
 
+@dataclass(frozen=True)
+class CheckPolicy:
+    """Optional workspace policy for one built-in check.
+
+    Unspecified fields retain the engine's own defaults. File patterns are
+    checkout-relative, slash-separated globs; ** matches zero or more path
+    components. Markdown scopes select sources, never link targets.
+    """
+    trigger: Literal["always", "pr"] | None = None
+    description: str | None = None
+    files: tuple[str, ...] | None = None
+    exclude: tuple[str, ...] = ()
+    required_files: tuple[str, ...] = ()
+    located: bool | None = None
+    message: str | None = None
+    changed_only: bool = False
+    allow_missing_output: bool = False
+
+    def includes(self, path: Path) -> bool:
+        return ((self.files is None or any(_matches(path, p) for p in self.files))
+                and not self.excludes(path))
+
+    def excludes(self, path: Path) -> bool:
+        return any(_matches(path, p) for p in self.exclude)
+
+
+def _matches(path: Path, pattern: str) -> bool:
+    """Root-anchored, case-sensitive glob matching on path components."""
+    parts, patterns = path.parts, tuple(pattern.split("/"))
+
+    def match(i, j):
+        if j == len(patterns):
+            return i == len(parts)
+        if patterns[j] == "**":
+            return match(i, j + 1) or (i < len(parts) and match(i + 1, j))
+        return (i < len(parts) and fnmatchcase(parts[i], patterns[j])
+                and match(i + 1, j + 1))
+
+    return match(0, 0)
+
+
+def _finding(message, template, **fields):
+    return message if template is None else template.format(message=message, **fields)
+
+
 LINK = re.compile(r'(?<!!)\[[^\]\n]+\]\(([^)\n]+)\)')
 
 
@@ -57,7 +103,7 @@ def _live_links(root, path):
         yield text.count("\n", 0, hit.start()) + 1, hit.group(1)
 
 
-def local_links(root: Path, path: Path, *, located=False) -> list[str]:
+def local_links(root: Path, path: Path, *, located=False, message=None) -> list[str]:
     """Check paths, not GitHub-generated anchor fragments or external URLs."""
     missing = []
     for line, value in _live_links(root, path):
@@ -67,7 +113,8 @@ def local_links(root: Path, path: Path, *, located=False) -> list[str]:
         target = unquote(target.split('#', 1)[0].split('?', 1)[0])
         if target and not (root / path.parent / target).exists():
             location = f"{path.as_posix()}:{line}" if located else str(path)
-            missing.append(f'{location}: missing link target {target}')
+            missing.append(_finding(f'{location}: missing link target {target}', message,
+                                    path=path.as_posix(), line=line, target=target))
     return missing
 
 
@@ -78,8 +125,36 @@ def _markdown_paths(root, excluded=None):
                   and (excluded is None or not p.is_relative_to(excluded)))
 
 
+def _source_paths(root, excluded, policy):
+    """Select Markdown sources, union required literal paths, exclude history.
+
+    The default discovery and errors are deliberately unchanged. Required
+    sources are reported separately even if missing; an exclusion cannot
+    silently hide a required source.
+    """
+    discovered = _markdown_paths(root, excluded)
+    if not policy:
+        return discovered
+    selected = {path for path in discovered if policy.includes(path)}
+    required = {Path(path) for path in policy.required_files}
+    for path in required:
+        if (policy.excludes(path) or ".git" in path.parts or ".generated" in path.parts
+                or (excluded is not None and (root / path).is_relative_to(excluded))):
+            raise ValueError(f"{path.as_posix()}: required Markdown source is excluded")
+    return sorted(selected | required)
+
+
+def _missing_source(root, path, policy):
+    if policy and path.as_posix() in policy.required_files:
+        if not (root / path).resolve().is_relative_to(root.resolve()):
+            return f"{path.as_posix()}: required Markdown source is outside the workspace"
+        if not (root / path).is_file():
+            return f"{path.as_posix()}: missing Markdown source"
+    return None
+
+
 def _link_anchors(context, target_pattern=None, *, located=False, excluded=None,
-                  markdown_only=False):
+                  markdown_only=False, policy=None):
     """A relative Markdown link with a fragment must name a heading in its target.
 
     Direct callers retain the historical explicit-pattern domain. Workspace
@@ -91,7 +166,10 @@ def _link_anchors(context, target_pattern=None, *, located=False, excluded=None,
         return {anchor for _, _, anchor in markdown_heading_anchors(read(root, relative))}
 
     errors = []
-    for path in _markdown_paths(root, excluded):
+    for path in _source_paths(root, excluded, policy):
+        if missing := _missing_source(root, path, policy):
+            errors.append(missing)
+            continue
         for line, value in _live_links(root, path):
             address, _, fragment = value.strip().split(' "', 1)[0].strip("<>").partition("#")
             if not fragment or re.match(r"^([a-z][\w+.-]*:|/)", address, re.I):
@@ -103,7 +181,10 @@ def _link_anchors(context, target_pattern=None, *, located=False, excluded=None,
                 continue
             if (root / target).is_file() and fragment not in anchors(Path(target)):
                 location = f"{path.as_posix()}:{line}" if located else path.as_posix()
-                errors.append(f"{location}: link to {target}#{fragment} matches no heading in that file; point the link at a heading that exists")
+                errors.append(_finding(
+                    f"{location}: link to {target}#{fragment} matches no heading in that file; point the link at a heading that exists",
+                    policy.message if policy else None, path=path.as_posix(), line=line,
+                    target=target, fragment=fragment))
     return errors
 
 
@@ -120,9 +201,20 @@ def skill_config(workspace):
     return workspace.skill_config
 
 
-def _skill_findings(workspace):
+def _skill_findings(workspace, *, allow_missing_output=False):
     from .skills.builder import check_packages
     config = skill_config(workspace)
+    if allow_missing_output:
+        # A clean checkout can declare generated output optional until built.
+        # Still validate source rendering and the output path's safety. An
+        # existing (even empty) output must pass the full currency check.
+        from .skills.builder import _output_root, expected_packages
+        try:
+            if not _output_root(workspace.root, config).exists():
+                expected_packages(workspace.root, config)
+                return []
+        except (OSError, UnicodeError, ValueError) as exc:
+            return [str(exc)]
     errors = check_packages(workspace.root, config)
     # The engine identifies the package and the affected file in these two
     # drift diagnostics. Attach that real path, never an invented line.
@@ -175,6 +267,44 @@ def _ordered(messages):
     return sorted(messages, key=key)
 
 
+def _apply_policies(workspace, generic):
+    """Apply declarations to the existing registry, never replace a check."""
+    policies = workspace.config.check_policies
+    by_id = {entry.id: entry for entry in generic}
+    for id, policy in policies.items():
+        key = ("check_policies", id)
+        entry = by_id.get(id)
+        if entry is None:
+            raise workspace.source_map.error(key, f"unknown generic check id {id!r}")
+        markdown = id in ("markdown-links", "link-anchors")
+        scoped = markdown or id == "generated-views"
+        for field, invalid in (
+            ("files", policy.files is not None and not scoped),
+            ("exclude", bool(policy.exclude) and not scoped),
+            ("required_files", bool(policy.required_files) and not markdown),
+            ("located", policy.located is not None and not markdown),
+            ("changed_only", policy.changed_only and
+             (id != "generated-views" or (policy.trigger or entry.trigger) != "pr")),
+            ("allow_missing_output", policy.allow_missing_output and id != "skill-packages-current"),
+        ):
+            if invalid:
+                raise workspace.source_map.error(key + (field,),
+                                                 f"{field} is not supported by check {id!r}")
+
+    def apply(entry):
+        policy = policies.get(entry.id)
+        if policy is None:
+            return entry
+        run = entry.run
+        if policy.message is not None and entry.id not in ("markdown-links", "link-anchors"):
+            def run(context):
+                return [_finding(message, policy.message) for message in entry.run(context)]
+        return replace(entry, trigger=policy.trigger or entry.trigger,
+                       description=policy.description or entry.description, run=run)
+
+    return tuple(apply(entry) for entry in generic)
+
+
 def workspace_registry(workspace, *, listing=False):
     """Assemble the fixed checks and local registrations around one workspace.
 
@@ -189,6 +319,11 @@ def workspace_registry(workspace, *, listing=False):
 
     root = workspace.root
     excluded = workspace.paths["skills_output"]
+    policies = workspace.config.check_policies
+    links_policy = policies.get("markdown-links")
+    anchors_policy = policies.get("link-anchors")
+    views_policy = policies.get("generated-views")
+    skills_policy = policies.get("skill-packages-current")
     not_loaded = object()
     batch = schema = index = not_loaded
     record_errors = []
@@ -233,8 +368,16 @@ def workspace_registry(workspace, *, listing=False):
             workspace, schema=schema, batch=batch, index=current)
 
     def markdown_links(context):
-        return [message for path in _markdown_paths(root, excluded)
-                for message in local_links(root, path, located=True)]
+        errors = []
+        located = (True if links_policy is None or links_policy.located is None
+                   else links_policy.located)
+        for path in _source_paths(root, excluded, links_policy):
+            if missing := _missing_source(root, path, links_policy):
+                errors.append(missing)
+                continue
+            errors.extend(local_links(root, path, located=located,
+                                      message=links_policy.message if links_policy else None))
+        return errors
 
     view_error = None
     declared_views, preflight = (), []
@@ -250,22 +393,42 @@ def workspace_registry(workspace, *, listing=False):
     def generated_views(context):
         if view_error is not None:
             return [view_error]
-        return views.check_registered(workspace, declared_views, preflight)
+        if not views_policy or preflight:
+            return views.check_registered(workspace, declared_views, preflight)
+        # Keep the safety guard over all declarations, even those out of scope.
+        try:
+            views._safe_targets(root, declared_views)
+        except (OSError, ValueError) as exc:
+            return [str(exc)]
+        selected, errors = [], []
+        for view in declared_views:
+            if not views_policy.includes(Path(view.target)):
+                continue
+            try:
+                if not views_policy.changed_only or (context.base and views.touched(view, root, context.base)):
+                    selected.append(view)
+            except (OSError, ValueError) as exc:
+                errors.append(str(exc))
+        return errors + views.check_registered(workspace, selected, [])
 
     generic = (
         Check("markdown-links", "always", "Check relative Markdown links", markdown_links),
         Check("link-anchors", "always", "Check relative Markdown headings",
               lambda context: _link_anchors(
                   context, workspace.config.link_anchor_target_pattern,
-                  located=True, excluded=excluded, markdown_only=True)),
+                  located=(True if anchors_policy is None or anchors_policy.located is None
+                           else anchors_policy.located),
+                  excluded=excluded, markdown_only=True, policy=anchors_policy)),
         Check("pack-shape", "always", "Check pack shape and templates", pack),
         Check("relationship-validity", "always", "Check declared relationships", relations),
         Check(PIPELINE_CONFORMANCE.id, PIPELINE_CONFORMANCE.trigger,
               PIPELINE_CONFORMANCE.description, conformance),
         Check("skill-packages-current", "always", "Check generated skill packages",
-              lambda context: _skill_findings(workspace)),
+              lambda context: _skill_findings(workspace,
+                  allow_missing_output=bool(skills_policy and skills_policy.allow_missing_output))),
         Check("generated-views", "always", "Check generated views", generated_views),
     )
+    generic = _apply_policies(workspace, generic)
     local = _load_checks(workspace, (entry.id for entry in generic))
     return generic + local
 
