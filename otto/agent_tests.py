@@ -315,12 +315,27 @@ def judge_prompt(case: Case, report: str, checkout: str) -> str:
 WITHHELD = "# Withheld\n\nThis file is withheld from agent-test actors.\n"
 
 
-def make_checkout(root: Path, dest: Path) -> Path:
-    """Export HEAD to dest as a fresh git repository, withholding the cases, run sheets and golden path."""
+def make_checkout(root: Path, dest: Path, *, artifact_boundary: list[str] | None = None,
+                  require_blinded: bool = False) -> Path:
+    """Export HEAD with canonical answers withheld; declared exports also omit prior artifacts.
+
+    None means no artifact boundary has been supplied (canonical-only, not blinded).
+    An empty list is the workspace's explicit declaration of no other prior artifacts.
+    Completeness of a declaration is the workspace's responsibility.
+    """
     root, dest = Path(root), Path(dest)
     if dest.exists() and any(dest.iterdir()):
         raise ValueError(f"{dest} exists and is not empty")
+    if require_blinded and artifact_boundary is None:
+        raise ValueError("blinded checkout requires a workspace artifact boundary "
+                         "(--artifact-boundary PATH or --no-prior-artifacts)")
+    if artifact_boundary is not None:
+        for path in artifact_boundary:
+            if (not path or any(part in ("", ".", "..") for part in path.split("/"))
+                    or "\\" in path or ":" in path or "\x00" in path):
+                raise ValueError(f"invalid artifact boundary path: {path!r}; use exact repository-relative paths")
     archive = subprocess.run(["git", "-C", str(root), "archive", "HEAD"], capture_output=True, check=True)
+    archive_bytes = archive.stdout
     # Check the committed export, not the worktree. Refuse before extraction so
     # a failed checkout cannot leave the actor an unblinded copy of the archive.
     from io import BytesIO
@@ -329,15 +344,49 @@ def make_checkout(root: Path, dest: Path) -> Path:
     blinded_paths = {path.as_posix().casefold() for path in
                      (CASES_DIR.parent, CASES_DIR, RUNS_DIR, CASES_DIR.parent / "golden-path.md")}
     try:
-        with tarfile.open(fileobj=BytesIO(archive.stdout), mode="r:") as exported:
-            for member in exported:
+        with tarfile.open(fileobj=BytesIO(archive_bytes), mode="r:") as exported:
+            members = exported.getmembers()
+            for member in members:
                 # Also refuse aliases on case-insensitive destination filesystems.
                 if member.issym() and member.name.casefold() in blinded_paths:
                     raise ValueError(f"agent-test checkout refuses archived symlink: {member.name}")
+            if artifact_boundary is not None:
+                names = {member.name for member in members}
+                for path in artifact_boundary:
+                    if path not in names:
+                        raise ValueError(f"artifact boundary path is absent from committed export: {path!r}")
+
+                def within(name: str, path: str) -> bool:
+                    return name == path or name.startswith(path + "/")
+
+                retained = []
+                for member in members:
+                    if any(within(member.name, path) for path in artifact_boundary):
+                        continue
+                    if any(within(member.name.casefold(), path.casefold()) for path in artifact_boundary):
+                        raise ValueError(f"artifact boundary has a case-insensitive alias: {member.name}")
+                    # A retained link could expose withheld material in the source or
+                    # elsewhere on the host. A declared blinded export refuses it.
+                    if member.issym() or member.islnk():
+                        raise ValueError(f"blinded checkout refuses retained symlink or hard link: {member.name}")
+                    retained.append(member)
+                if len(retained) != len(members):
+                    # Filter the committed archive before extraction. No deletion
+                    # traverses workspace-declared paths, and no prior answer is
+                    # temporarily materialized or staged in the actor repository.
+                    buffer = BytesIO()
+                    with tarfile.open(fileobj=buffer, mode="w") as filtered:
+                        for member in retained:
+                            if member.isfile():
+                                with exported.extractfile(member) as content:
+                                    filtered.addfile(member, content)
+                            else:
+                                filtered.addfile(member)
+                    archive_bytes = buffer.getvalue()
     except tarfile.TarError as exc:
         raise ValueError(f"cannot inspect agent-test archive: {exc}") from exc
     dest.mkdir(parents=True, exist_ok=True)
-    subprocess.run(["tar", "-x", "-C", str(dest)], input=archive.stdout, check=True)
+    subprocess.run(["tar", "-x", "-C", str(dest)], input=archive_bytes, check=True)
     tests = dest / "agent-tests"
     for sub in (CASES_DIR.name,):
         folder = tests / sub
@@ -356,7 +405,10 @@ def make_checkout(root: Path, dest: Path) -> Path:
     git = ["git", "-C", str(dest), "-c", "user.name=agent-test", "-c", "user.email=agent-test@invalid"]
     subprocess.run(git[:3] + ["init", "-q", "-b", "main"], check=True)
     subprocess.run(git + ["add", "-A"], check=True)
-    subprocess.run(git + ["commit", "-q", "-m", f"agent-test checkout of {_head(root)}"], check=True)
+    boundary_note = ("canonical only; artifact boundary not supplied; not a blinded export"
+                     if artifact_boundary is None else "workspace-declared artifact boundary")
+    subprocess.run(git + ["commit", "-q", "-m",
+                          f"agent-test checkout of {_head(root)}", "-m", boundary_note], check=True)
     return dest
 
 
@@ -485,7 +537,9 @@ def run(root: Path, args) -> int:
         return 0
     if action == "checkout":
         try:
-            print(make_checkout(root, args.dest))
+            boundary = [] if args.no_prior_artifacts else args.artifact_boundary
+            print(make_checkout(root, args.dest, artifact_boundary=boundary,
+                                require_blinded=args.blinded))
         except (OSError, ValueError, subprocess.CalledProcessError) as exc:
             print(f"ERROR agent-tests: {exc}")
             return 1
@@ -519,8 +573,16 @@ def add_arguments(parser) -> None:
     sub.add_parser("list", help="List the declared cases")
     sub.add_parser("status", help="Each case, from the newest run sheet: pass, fail, stale or never run")
     sub.add_parser("coverage", help="Cases per covered document, and skill documents with none")
-    checkout = sub.add_parser("checkout", help="Export HEAD for actors, with cases, run sheets and golden path withheld")
+    checkout = sub.add_parser(
+        "checkout", help="Export HEAD; request --blinded with a workspace artifact boundary for actors",
+        description="Without a declared artifact boundary, checkout is canonical-only, not a blinded export.")
     checkout.add_argument("dest", type=Path)
+    checkout.add_argument("--blinded", action="store_true", help="Require a declared prior-artifact boundary")
+    boundary = checkout.add_mutually_exclusive_group()
+    boundary.add_argument("--artifact-boundary", action="append", metavar="PATH",
+                          help="Withhold an exact committed repository-relative prior-artifact file or directory; repeat as needed")
+    boundary.add_argument("--no-prior-artifacts", action="store_true",
+                          help="Explicitly declare that the workspace has no other prior actor or judge artifacts")
     prompt = sub.add_parser("prompt", help="Print the actor's prompt (never the expectations)")
     prompt.add_argument("case")
     prompt.add_argument("--checkout", help="Path the actor reads; defaults to this repository")

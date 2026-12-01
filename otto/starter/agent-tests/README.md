@@ -10,12 +10,22 @@ From the workspace root (or pass `otto --root <workspace> agent-test ...`):
 otto agent-test list
 otto agent-test status
 otto agent-test coverage
-otto agent-test checkout ../actor-checkout
+otto agent-test checkout ../actor-checkout --blinded --no-prior-artifacts
 otto agent-test prompt start-here --checkout ../actor-checkout
 otto agent-test judge start-here --report actor-report.md
 ```
 
-The checkout exports committed HEAD into an independent git repository, withholding case files, run sheets and the golden path. Give the actor the blinded checkout and only its generated prompt, not the original workspace or judge prompt. The actor takes no real action. The runner does not run models; use the actor's report as input to the judge and record the actual verdict. `otto check` checks the structure of the agent-test directory, not the actor's behaviour.
+The checkout exports committed HEAD into an independent git repository, withholding case files, run sheets and the golden path. For an actor, require `--blinded` and supply the workspace's complete boundary of other prior actor reports, judge verdicts and answer-bearing artifacts. Use `--no-prior-artifacts` only after establishing there are none outside the canonical files. Otherwise repeat `--artifact-boundary PATH` for each exact repository-relative file or directory (no globs, absolute paths or `..`), for example:
+
+```sh
+otto agent-test checkout ../actor-checkout --blinded \
+  --artifact-boundary projects/example/evidence/prior-judge.txt \
+  --artifact-boundary projects/example/evidence/previous-actor-reports
+```
+
+Only declared paths and their descendants are withheld in addition to the canonical files; ordinary project instructions and evidence outside those paths remain. Declared paths must exist in the committed export. Missing/invalid boundaries, case-insensitive aliases and retained symlinks or hard links in a declared export are refused before extraction. The source remains untouched. Otto cannot discover every answer-bearing artifact or verify the completeness of your declaration; a successful declared export is not proof of that completeness or a filesystem sandbox.
+
+For compatibility, `checkout DEST` without a declaration still exports the canonical-only snapshot and prints its path. Its independent Git commit explicitly records that the artifact boundary was not supplied and it is **not a blinded export**. Do not give that export to an actor. Give the actor only a checkout made with a complete workspace declaration and its generated prompt, not the original workspace or judge prompt. The actor takes no real action. The runner does not run models; use the actor's report as input to the judge and record the actual verdict. `otto check` checks the structure of the agent-test directory, not the actor's behaviour.
 
 ## Case format
 

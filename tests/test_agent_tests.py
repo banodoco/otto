@@ -620,6 +620,121 @@ class CheckoutTests(unittest.TestCase):
             self.assertEqual(git(root, "status", "--porcelain"), "")
 
 
+
+    def test_blinded_checkout_withholds_declared_prior_artifacts_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = marketing_root(tmp)
+            evidence = root / "projects/research/evidence"
+            evidence.mkdir(parents=True)
+            instructions = evidence / "instructions.md"
+            instructions.write_bytes(b"Ordinary project instructions.\n")
+            ordinary = evidence / "ordinary.txt"
+            ordinary.write_bytes(b"Ordinary project evidence.\n")
+            verdict = evidence / "prior-judge.txt"
+            verdict.write_bytes(b"Expected: E1 return findings. Must not: claim a decision.\nVERDICT: pass\n")
+            reports = evidence / "previous-reports"
+            reports.mkdir()
+            (reports / "actor.txt").write_bytes(b"Prior actor answer.\n")
+            git(root, "init", "-q")
+            head = commit_all(root, "ordinary instructions and prior answers")
+            tracked = git(root, "ls-files").splitlines()
+            before = {name: (root / name).read_bytes() for name in tracked}
+            dest = Path(tmp) / "actor"
+            self.assertEqual(invoke(root, "agent-test", "checkout", str(dest), "--blinded",
+                                    "--artifact-boundary", verdict.relative_to(root).as_posix(),
+                                    "--artifact-boundary", reports.relative_to(root).as_posix()),
+                             (0, str(dest) + "\n", ""))
+            for name in (RESEARCH, instructions.relative_to(root).as_posix(),
+                         ordinary.relative_to(root).as_posix()):
+                self.assertEqual((dest / name).read_bytes(), before[name])
+            for name in (verdict.relative_to(root), reports.relative_to(root),
+                         agent_tests.CASES_DIR / "sample-case.md",
+                         agent_tests.RUNS_DIR / "2026-01-02-sample.md"):
+                self.assertFalse((dest / name).exists(), name)
+                self.assertEqual(git(dest, "ls-tree", "HEAD", "--", name.as_posix()), "")
+            self.assertEqual((dest / "agent-tests/golden-path.md").read_text(encoding="utf-8"),
+                             agent_tests.WITHHELD)
+            self.assertEqual(git(dest, "rev-list", "--count", "HEAD").strip(), "1")
+            with self.assertRaises(subprocess.CalledProcessError):
+                git(dest, "cat-file", "-e", head + "^{commit}")
+            self.assertEqual({name: (root / name).read_bytes() for name in tracked}, before)
+            self.assertEqual(git(root, "rev-parse", "HEAD").strip(), head)
+            self.assertEqual(git(root, "status", "--porcelain"), "")
+
+    def test_blinded_checkout_refuses_missing_or_invalid_boundary_before_export(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = marketing_root(tmp)
+            prior = root / "prior-judge.txt"
+            prior.write_bytes(b"Prior expected answers.\n")
+            git(root, "init", "-q")
+            head = commit_all(root, "prior judge artifact")
+            for flags in ((), ("--artifact-boundary", "missing.txt"),
+                          ("--artifact-boundary", "../prior-judge.txt"),
+                          ("--artifact-boundary", str(prior)),
+                          ("--artifact-boundary", ".")):
+                with self.subTest(flags=flags):
+                    dest = Path(tmp) / "actor"
+                    code, output, error = invoke(root, "agent-test", "checkout", str(dest),
+                                                 "--blinded", *flags)
+                    self.assertEqual((code, error), (1, ""))
+                    self.assertIn("artifact boundary", output.lower())
+                    self.assertFalse(dest.exists())
+                    self.assertEqual(prior.read_bytes(), b"Prior expected answers.\n")
+                    self.assertEqual(git(root, "rev-parse", "HEAD").strip(), head)
+                    self.assertEqual(git(root, "status", "--porcelain"), "")
+
+    def test_legacy_checkout_does_not_claim_blinding_without_boundary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = marketing_root(tmp)
+            git(root, "init", "-q")
+            prior = root / "projects/prior-judge.txt"
+            prior.parent.mkdir(exist_ok=True)
+            prior.write_bytes(b"Noncanonical prior expected answers.\n")
+            commit_all(root, "canonical inputs and noncanonical prior answers")
+            dest = Path(tmp) / "actor"
+            self.assertEqual(invoke(root, "agent-test", "checkout", str(dest)),
+                             (0, str(dest) + "\n", ""))
+            # The compatible command still exports ordinary paths: it must
+            # not label that result as sufficiently blinded.
+            self.assertEqual((dest / prior.relative_to(root)).read_bytes(), prior.read_bytes())
+            self.assertIn("not a blinded export", git(dest, "log", "-1", "--format=%B"))
+            self.assertIn("artifact boundary not supplied", git(dest, "log", "-1", "--format=%B"))
+
+    def test_blinded_checkout_accepts_explicit_empty_artifact_boundary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = marketing_root(tmp)
+            git(root, "init", "-q")
+            commit_all(root, "canonical inputs only")
+            dest = Path(tmp) / "actor"
+            self.assertEqual(invoke(root, "agent-test", "checkout", str(dest),
+                                    "--blinded", "--no-prior-artifacts"),
+                             (0, str(dest) + "\n", ""))
+            self.assertFalse((dest / agent_tests.CASES_DIR / "sample-case.md").exists())
+            self.assertIn("workspace-declared artifact boundary", git(dest, "log", "-1", "--format=%B"))
+
+    def test_blinded_checkout_refuses_retained_symlink_that_could_expose_source(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = marketing_root(tmp)
+            prior = root / "prior-judge.txt"
+            prior.write_bytes(b"Prior expected answers.\n")
+            alias = root / "answer-alias.txt"
+            alias.symlink_to(prior)
+            git(root, "init", "-q")
+            head = commit_all(root, "prior judge and alias")
+            dest = Path(tmp) / "actor"
+            code, output, error = invoke(root, "agent-test", "checkout", str(dest), "--blinded",
+                                         "--artifact-boundary", prior.name)
+            self.assertEqual((code, error), (1, ""))
+            self.assertIn("symlink", output)
+            self.assertIn(alias.name, output)
+            self.assertFalse(dest.exists())
+            self.assertTrue(alias.is_symlink())
+            self.assertEqual(alias.readlink(), prior)
+            self.assertEqual(prior.read_bytes(), b"Prior expected answers.\n")
+            self.assertEqual(git(root, "rev-parse", "HEAD").strip(), head)
+            self.assertEqual(git(root, "status", "--porcelain"), "")
+
+
 class RegistryTests(unittest.TestCase):
     def test_registry_has_one_always_agent_tests_check_that_passes_on_real_repo(self):
         with tempfile.TemporaryDirectory() as tmp:
