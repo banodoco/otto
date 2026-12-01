@@ -305,11 +305,12 @@ def _apply_policies(workspace, generic):
     return tuple(apply(entry) for entry in generic)
 
 
-def workspace_registry(workspace, *, listing=False):
+def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=False):
     """Assemble the fixed checks and local registrations around one workspace.
 
     Record and graph validation are lazy, shared between dependent checks, and
-    report a failed upstream stage only at relationship-validity.
+    report a failed upstream stage only at relationship-validity by default.
+    Isolated check selection can opt in to its own prerequisite diagnostics.
     """
     from . import views
     from .conformance import PIPELINE_CONFORMANCE, check_pipeline_conformance
@@ -356,7 +357,9 @@ def workspace_registry(workspace, *, listing=False):
 
     def pack(context):
         current = records()
-        return [] if current is None else check_pack_shape(workspace, current, base=context.base)
+        if current is None:
+            return list(record_errors) if include_prerequisite_errors else []
+        return check_pack_shape(workspace, current, base=context.base)
 
     def relations(context):
         graph()
@@ -364,7 +367,9 @@ def workspace_registry(workspace, *, listing=False):
 
     def conformance(context):
         current = graph()
-        return [] if current is None else check_pipeline_conformance(
+        if current is None:
+            return record_errors + graph_errors if include_prerequisite_errors else []
+        return check_pipeline_conformance(
             workspace, schema=schema, batch=batch, index=current)
 
     def markdown_links(context):

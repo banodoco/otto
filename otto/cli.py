@@ -7,7 +7,7 @@ import subprocess
 import re
 import shutil
 
-from . import __version__, agent_tests, checks, views
+from . import __version__, agent_tests, checks, transitions, views
 from .config import load_skill_config, load_workspace
 from .workstreams import render_workstreams, search_workstreams
 from .pipelines import list_pipelines, show_pipeline
@@ -22,7 +22,7 @@ def _parser() -> argparse.ArgumentParser:
         description="An importable framework for Markdown-first organisations.",
         epilog=(
             "Commands: new, list, check, views generate, skills build, "
-            "skills check, skills install, pipeline list, pipeline show, workstreams, agent-test."
+            "skills check, skills install, pipeline list, pipeline show, workstreams, agent-test, transition."
         ),
     )
     parser.add_argument("--version", action="store_true", help="show Otto's version")
@@ -51,6 +51,12 @@ def _parser() -> argparse.ArgumentParser:
     body = check.add_mutually_exclusive_group()
     body.add_argument("--event", type=Path)
     body.add_argument("--body-file", type=Path)
+
+    transition = commands.add_parser("transition", help="validate and apply a named transition")
+    transition.add_argument("--dry-run", action="store_true", help="show edits and posts without applying")
+    transition.add_argument("name", help="registered transition name")
+    transition.add_argument("arguments", nargs=argparse.REMAINDER,
+                            help="transition arguments; use <name> --help for details")
 
     for group, description, children in (
         ("views", "manage views", ("generate",)),
@@ -110,13 +116,16 @@ def _new_workspace(directory: Path, name: str | None) -> int:
     return 0
 
 
-def _workspace_registry(workspace, *, listing=False):
-    """Add the runner's always-check when the workspace has opted into agent tests.
+def _workspace_registry(workspace, *, listing=False, include_prerequisite_errors=False):
+    """Assemble the checks shared by CLI discovery, full runs and guard selection.
 
-    Keep the existing generic and local registry intact for workspaces without
-    cases, and do not duplicate a legacy workspace's own agent-tests check.
+    Add the runner's always-check for opted-in workspaces, without duplicating
+    a workspace's own agent-tests registration. Selected guards can opt in to
+    prerequisite diagnostics without changing the full-run default.
     """
-    entries = checks.workspace_registry(workspace, listing=listing)
+    entries = checks.workspace_registry(
+        workspace, listing=listing,
+        include_prerequisite_errors=include_prerequisite_errors)
     if ((workspace.root / agent_tests.CASES_DIR.parent).is_dir()
             and not any(entry.id == "agent-tests" for entry in entries)):
         entries += (checks.Check("agent-tests", "always",
@@ -126,6 +135,10 @@ def _workspace_registry(workspace, *, listing=False):
 
 
 def _dispatch(args, workspace) -> int:
+    if args.command == "transition":
+        receipt = transitions.invoke(workspace, args.name, args.arguments, dry_run=args.dry_run)
+        print(receipt.render(), end="")
+        return int(not receipt.ok)
     if args.command == "list":
         return checks.list_registry(_workspace_registry(workspace, listing=True))
     if args.command == "check":
