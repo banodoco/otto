@@ -448,5 +448,62 @@ to = "goal"
         self.assertEqual(receipt.status, "no-op")
 
 
+    def agent_test_case(self, *, covers="otto.toml"):
+        case = self.root / "agent-tests/cases/example-case.md"
+        case.parent.mkdir(parents=True)
+        case.write_text(
+            "---\nid: example-case\nrole: worker\nhost: chatgpt-web\n"
+            f"covers: {covers}\n---\n# Example case\n\n"
+            "## Given\nRead the workspace.\n\n"
+            "## Expect\n- Report findings.\n\n"
+            "## Must not\n- Make changes.\n", encoding="utf-8")
+        return load_workspace(self.root)
+
+    def test_automatic_agent_tests_guard_passes_valid_case(self):
+        from otto import agent_tests
+
+        workspace = self.agent_test_case()
+        self.assertEqual(agent_tests.validate(self.root), [])
+        for dry_run in (True, False):
+            with self.subTest(dry_run=dry_run):
+                self.assert_selected_passes(workspace, "agent-tests", dry_run=dry_run)
+
+    def test_automatic_agent_tests_guard_surfaces_real_validator_errors(self):
+        from otto import agent_tests
+
+        workspace = self.agent_test_case(covers="absent.md")
+        runs = self.root / "agent-tests/runs"
+        runs.mkdir()
+        (runs / "invalid.md").write_text("# Invalid run\n", encoding="utf-8")
+        expected = [
+            "agent-tests/cases/example-case.md: covered file does not exist: absent.md",
+            "agent-tests/runs/invalid.md: a run sheet is named YYYY-MM-DD-<subject>.md",
+        ]
+        self.assertEqual(agent_tests.validate(self.root), expected)
+        for dry_run in (True, False):
+            with self.subTest(dry_run=dry_run):
+                receipt, calls, target = self.selected_check(
+                    workspace, "agent-tests", dry_run=dry_run)
+                try:
+                    self.assertFalse(receipt.ok)
+                    self.assertEqual(receipt.status, "refused")
+                    self.assertEqual(receipt.missing,
+                                     tuple(f"agent-tests: {error}" for error in expected))
+                    self.assertEqual((receipt.changed, receipt.posted,
+                                      receipt.planned_changes, receipt.planned_posts),
+                                     ((), (), (), ()))
+                    self.assertEqual(calls, [])
+                    self.assertFalse(target.exists())
+                finally:
+                    target.unlink(missing_ok=True)
+
+    def test_agent_tests_guard_is_unknown_without_opt_in_or_registration(self):
+        receipt = self.api.run_transition(self.workspace, self.transition(
+            guards=(self.api.Guard.from_check("agent-tests"),),
+            effects=lambda w, a: self.fail("must not construct effects")))
+        self.assertEqual(receipt.status, "refused")
+        self.assertEqual(receipt.missing, ("agent-tests: unknown check 'agent-tests'",))
+
+
 if __name__ == "__main__":
     unittest.main()
