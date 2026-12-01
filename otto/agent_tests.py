@@ -363,16 +363,39 @@ def _rows(text: str, heading: str) -> dict[str, tuple[str, str | None]]:
 
 
 def _changed_since(root: Path, commit: str, paths: list[str]) -> bool | None:
+    """Compare declared inputs with the recorded commit and check their working-tree state.
+
+    None means the snapshot cannot be verified; callers must not present its verdict as current.
+    """
     try:
-        out = subprocess.run(["git", "-C", str(root), "diff", "--name-only", commit, "HEAD", "--", *paths],
-                             capture_output=True, text=True, check=True).stdout
-    except (OSError, subprocess.CalledProcessError):
+        root = root.resolve()
+        for path in paths:
+            relative = Path(path)
+            target = root / relative
+            # A link's Git object records its target name, not the document the actor reads.
+            if (relative.is_absolute() or ".." in relative.parts or not target.is_file()
+                    or target.resolve() != target):
+                return None
+        git = ["git", "-C", str(root), "--literal-pathspecs"]
+        # Every input must be tracked, and Git must be able to observe its working-tree changes.
+        tracked = subprocess.run(git + ["ls-files", "-v", "-z", "--error-unmatch", "--", *paths],
+                                 capture_output=True, text=True, check=True).stdout
+        if any(not entry.startswith("H ") for entry in tracked.split("\0") if entry):
+            return None
+        committed = subprocess.run(git + ["diff", "--name-only", f"{commit}^{{commit}}", "HEAD",
+                                          "--", *paths],
+                                   capture_output=True, text=True, check=True).stdout
+        if committed.strip():
+            return True
+        dirty = subprocess.run(git + ["status", "--porcelain=v1", "--untracked-files=all", "--", *paths],
+                               capture_output=True, text=True, check=True).stdout
+        return bool(dirty.strip())
+    except (OSError, RuntimeError, subprocess.CalledProcessError):
         return None
-    return bool(out.strip())
 
 
 def status(root: Path) -> list[tuple[str, str, str]]:
-    """Each case's state from the newest run sheet that ran it: pass, fail, stale or never run."""
+    """Latest recorded verdict, current only for unchanged, verifiable case inputs."""
     root = Path(root)
     latest: dict[str, tuple[str, str, Path]] = {}
     for sheet in _sheets(root):
@@ -388,7 +411,8 @@ def status(root: Path) -> list[tuple[str, str, str]]:
             out.append((case.id, "never run", ""))
             continue
         verdict, commit, sheet = latest[case.id]
-        paths = [ref.split("#", 1)[0] for ref in case.covers + ([case.brief] if case.brief else [])]
+        paths = [case.path.relative_to(root).as_posix()]
+        paths += [ref.split("#", 1)[0] for ref in case.covers + ([case.brief] if case.brief else [])]
         changed = _changed_since(root, commit, paths) if commit else None
         state = "stale" if changed or changed is None else verdict
         out.append((case.id, state, sheet.relative_to(root).as_posix()))
