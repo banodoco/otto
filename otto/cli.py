@@ -7,7 +7,7 @@ import subprocess
 import re
 import shutil
 
-from . import __version__, agent_tests, checks, views
+from . import __version__, agent_tests, checks, transitions, views
 from .config import load_skill_config, load_workspace
 from .workstreams import render_workstreams, search_workstreams
 from .pipelines import list_pipelines, show_pipeline
@@ -22,7 +22,7 @@ def _parser() -> argparse.ArgumentParser:
         description="An importable framework for Markdown-first organisations.",
         epilog=(
             "Commands: new, list, check, views generate, skills build, "
-            "skills check, skills install, pipeline list, pipeline show, workstreams, agent-test."
+            "skills check, skills install, pipeline list, pipeline show, workstreams, agent-test, transition."
         ),
     )
     parser.add_argument("--version", action="store_true", help="show Otto's version")
@@ -51,6 +51,12 @@ def _parser() -> argparse.ArgumentParser:
     body = check.add_mutually_exclusive_group()
     body.add_argument("--event", type=Path)
     body.add_argument("--body-file", type=Path)
+
+    transition = commands.add_parser("transition", help="validate and apply a named transition")
+    transition.add_argument("--dry-run", action="store_true", help="show edits and posts without applying")
+    transition.add_argument("name", help="registered transition name")
+    transition.add_argument("arguments", nargs=argparse.REMAINDER,
+                            help="transition arguments; use <name> --help for details")
 
     for group, description, children in (
         ("views", "manage views", ("generate",)),
@@ -126,6 +132,10 @@ def _workspace_registry(workspace, *, listing=False):
 
 
 def _dispatch(args, workspace) -> int:
+    if args.command == "transition":
+        receipt = transitions.invoke(workspace, args.name, args.arguments, dry_run=args.dry_run)
+        print(receipt.render(), end="")
+        return int(not receipt.ok)
     if args.command == "list":
         return checks.list_registry(_workspace_registry(workspace, listing=True))
     if args.command == "check":

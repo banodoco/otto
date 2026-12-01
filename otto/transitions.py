@@ -1,0 +1,277 @@
+"""Named, guard-first transitions registered by a workspace adapter.
+
+Declare ``[transitions] register = "register_transitions"`` in otto.toml.
+That export receives the Workspace and returns a tuple of Transition objects.
+Arguments use argparse, just as the CLI does; no workflow language is involved.
+
+Guards and effect factories/probes are read-only trusted adapter callbacks.
+All guards run before effects are constructed; all effects are inspected before
+the first application. A guard returns every missing item, or an empty list.
+It must also allow the already-completed state when repetition is appropriate.
+
+Effects bind their arguments in the factory. ``needed()`` reads the real target
+state, so a fresh process can skip completed work without a receipt ledger.
+``apply()`` must itself be idempotent (including any concurrency protection it
+needs) and return a safe receipt item, or None if another actor already did it.
+Dry-run never calls apply. There is no cross-effect transaction or rollback:
+a failure stops later effects and preserves the receipt of earlier successes.
+WF-2 supplies the concrete file, table and REST posting effects on this seam.
+"""
+from argparse import ArgumentParser, Namespace
+from dataclasses import dataclass, replace
+from typing import Callable, Literal
+
+from . import checks
+from .config import Workspace
+
+
+def _line(value, label):
+    if (not isinstance(value, str) or not value.strip()
+            or any(c in value for c in "\r\n")):
+        raise ValueError(f"{label} must be one nonempty line")
+
+
+def _name(value, label):
+    if not isinstance(value, str) or not value or any(c.isspace() for c in value):
+        raise ValueError(f"{label} must be a nonempty token")
+
+
+@dataclass(frozen=True)
+class Guard:
+    name: str
+    run: Callable[[Workspace, Namespace], list[str]]
+
+    def __post_init__(self):
+        _name(self.name, "guard name")
+        if not callable(self.run):
+            raise ValueError("guard must be callable")
+
+    @classmethod
+    def from_check(cls, check_id: str, *, context=None):
+        """Use a registered check, with an optional (workspace, args) context factory.
+
+        Selection is explicit: a PR check cannot silently skip itself because
+        this is not ``otto check --base ...``. Its PR context must be supplied.
+        The workspace registry retains generic check policies and local checks.
+        """
+        _name(check_id, "check id")
+        if context is not None and not callable(context):
+            raise ValueError("check context factory must be callable")
+
+        def run(workspace, args):
+            entry = next((entry for entry in checks.workspace_registry(workspace)
+                          if entry.id == check_id), None)
+            if entry is None:
+                return [f"unknown check {check_id!r}"]
+            current = checks.Context(workspace.root) if context is None else context(workspace, args)
+            if not isinstance(current, checks.Context):
+                raise ValueError("check context factory must return checks.Context")
+            if entry.trigger == "pr":
+                missing = []
+                if not current.base:
+                    missing.append("PR check requires a base")
+                if not (current.event or current.body_file):
+                    missing.append("PR check requires an event or body file")
+                if missing:
+                    return missing
+            return entry.run(current)
+
+        return cls(check_id, run)
+
+
+@dataclass(frozen=True)
+class Effect:
+    """A bound action: read-only state probe, then an idempotent application.
+
+    The name describes the pending edit/post in dry-run. A successful apply
+    returns the actual changed item or posted URL; None means no change.
+    """
+    name: str
+    kind: Literal["change", "post"]
+    needed: Callable[[], bool]
+    apply: Callable[[], str | None]
+
+    def __post_init__(self):
+        _line(self.name, "effect name")
+        if self.kind not in ("change", "post"):
+            raise ValueError("effect kind must be change or post")
+        if not callable(self.needed) or not callable(self.apply):
+            raise ValueError("effect probe and application must be callable")
+
+
+def _no_effects(workspace, args):
+    return ()
+
+
+@dataclass(frozen=True)
+class Transition:
+    name: str
+    description: str
+    arguments: Callable[[ArgumentParser], None] | None = None
+    guards: tuple[Guard, ...] = ()
+    effects: Callable[[Workspace, Namespace], tuple[Effect, ...]] = _no_effects
+
+    def __post_init__(self):
+        _name(self.name, "transition name")
+        _line(self.description, "transition description")
+        if self.arguments is not None and not callable(self.arguments):
+            raise ValueError("transition arguments must be an argparse callback")
+        if not isinstance(self.guards, tuple) or not all(isinstance(g, Guard) for g in self.guards):
+            raise ValueError("transition guards must be a tuple of Guard objects")
+        if len({g.name for g in self.guards}) != len(self.guards):
+            raise ValueError("duplicate guard name")
+        if not callable(self.effects):
+            raise ValueError("transition effects factory must be callable")
+
+
+@dataclass(frozen=True)
+class Receipt:
+    transition: str
+    dry_run: bool = False
+    checked: tuple[str, ...] = ()
+    missing: tuple[str, ...] = ()
+    changed: tuple[str, ...] = ()
+    posted: tuple[str, ...] = ()
+    planned_changes: tuple[str, ...] = ()
+    planned_posts: tuple[str, ...] = ()
+    skipped: tuple[str, ...] = ()
+    errors: tuple[str, ...] = ()
+
+    @property
+    def ok(self) -> bool:
+        return not (self.missing or self.errors)
+
+    @property
+    def status(self) -> str:
+        if self.missing:
+            return "refused"
+        if self.errors:
+            return "failed"
+        if self.dry_run:
+            return "dry-run"
+        return "applied" if self.changed or self.posted else "no-op"
+
+    def render(self) -> str:
+        """Render the outcome without echoing potentially private CLI arguments."""
+        lines = [f"transition {self.transition}: {self.status}"]
+        for label, items in (("checked", self.checked), ("changed", self.changed),
+                             ("posted", self.posted), ("missing", self.missing),
+                             ("would change", self.planned_changes),
+                             ("would post", self.planned_posts),
+                             ("skipped", self.skipped), ("errors", self.errors)):
+            if items or label in ("checked", "changed", "posted"):
+                lines.append(label + ":")
+                lines.extend(f"- {item}" for item in (items or ("none",)))
+        return "\n".join(lines) + "\n"
+
+
+def workspace_registry(workspace: Workspace) -> tuple[Transition, ...]:
+    """Load only the explicitly declared transition export, with TOML locations."""
+    registration = workspace.config.transitions
+    if registration is None:
+        return ()
+    declaration = ("transitions", "register")
+    error = lambda message: workspace.source_map.error(declaration, message)
+    factory = workspace.export(registration.register, declaration=declaration)
+    try:
+        entries = factory(workspace)
+    except Exception as exc:
+        raise error(f"cannot load adapter {workspace.config.adapters.module}: {exc}") from exc
+    if not isinstance(entries, tuple) or not all(isinstance(e, Transition) for e in entries):
+        raise error(f"adapter export {registration.register!r} returned an invalid transition registry")
+    seen = set()
+    for entry in entries:
+        if entry.name in seen:
+            raise error(f"duplicate transition name {entry.name!r}")
+        seen.add(entry.name)
+    return entries
+
+
+def run_transition(workspace: Workspace, transition: Transition,
+                   args: Namespace | None = None, *, dry_run=False) -> Receipt:
+    """Validate every guard, preflight every effect, then apply in declared order.
+
+    Callers can inspect the immutable receipt without any output or posting from
+    the runner. A partial failure reports only confirmed changes/posts. An
+    unconfirmed failing action is named, and may need inspection before retry.
+    """
+    if args is None:
+        args = Namespace()
+    checked, missing = [], []
+    for guard in transition.guards:
+        checked.append(guard.name)
+        try:
+            messages = guard.run(workspace, args)
+            if (not isinstance(messages, list)
+                    or not all(isinstance(m, str) and m.strip() for m in messages)):
+                raise ValueError("guard must return a list of nonempty strings")
+            missing.extend(f"{guard.name}: {message}" for message in messages)
+        except Exception as exc:
+            missing.append(f"{guard.name}: {exc}")
+    receipt = Receipt(transition.name, dry_run, tuple(checked), tuple(missing))
+    if missing:
+        return receipt
+
+    try:
+        effects = transition.effects(workspace, args)
+        if not isinstance(effects, tuple) or not all(isinstance(e, Effect) for e in effects):
+            raise ValueError("effects factory must return a tuple of Effect objects")
+        if len({e.name for e in effects}) != len(effects):
+            raise ValueError("duplicate effect name")
+    except Exception as exc:
+        return replace(receipt, errors=(f"cannot prepare effects: {exc}",))
+
+    pending, skipped, errors = [], [], []
+    for effect in effects:
+        try:
+            needed = effect.needed()
+            if type(needed) is not bool:
+                raise ValueError("effect probe must return a bool")
+            if needed:
+                pending.append(effect)
+            else:
+                skipped.append(effect.name)
+        except Exception as exc:
+            errors.append(f"{effect.name}: cannot inspect effect: {exc}")
+    receipt = replace(receipt, skipped=tuple(skipped), errors=tuple(errors))
+    if errors:
+        return receipt
+    if dry_run:
+        return replace(receipt,
+                       planned_changes=tuple(e.name for e in pending if e.kind == "change"),
+                       planned_posts=tuple(e.name for e in pending if e.kind == "post"))
+
+    changed, posted = [], []
+    for effect in pending:
+        try:
+            item = effect.apply()
+            if item is None:
+                skipped.append(effect.name)
+            else:
+                _line(item, "effect receipt item")
+                (changed if effect.kind == "change" else posted).append(item)
+        except Exception as exc:
+            errors.append(f"{effect.name}: application failed; inspect its target before retry "
+                          f"(it may have changed): {exc}")
+            break
+    return replace(receipt, changed=tuple(changed), posted=tuple(posted),
+                   skipped=tuple(skipped), errors=tuple(errors))
+
+
+def invoke(workspace: Workspace, name: str, argv=(), *, dry_run=False) -> Receipt:
+    """Resolve a named transition and validate its CLI arguments before guards."""
+    entries = workspace_registry(workspace)
+    transition = next((entry for entry in entries if entry.name == name), None)
+    if transition is None:
+        available = ", ".join(entry.name for entry in entries) or "none registered"
+        raise ValueError(f"unknown transition {name!r}; available: {available}")
+    parser = ArgumentParser(prog=f"otto transition {name}",
+                            description=transition.description, allow_abbrev=False)
+    parser.add_argument("--dry-run", action="store_true", help="show edits and posts without applying")
+    if transition.arguments is not None:
+        try:
+            transition.arguments(parser)
+        except Exception as exc:
+            raise ValueError(f"transition {name}: invalid argument declaration: {exc}") from exc
+    args = parser.parse_args(argv)
+    return run_transition(workspace, transition, args, dry_run=bool(dry_run or args.dry_run))
