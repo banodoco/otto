@@ -96,6 +96,19 @@ class AgentDocumentTests(unittest.TestCase):
         self.assertEqual({doc.kind for doc in docs}, {"role", "workstream", "reference"})
         self.assertEqual(validate_documents(self.root, CONFIG), [])
 
+    def test_owned_and_shared_references_are_not_workstreams_or_implicit_skills(self):
+        self.write("shared/workstreams/plan.md", STREAM.replace("skill: true\n", ""))
+        for path in ("shared/workstreams/plan/rubric.md",
+                     "shared/references/format.md", "shared/environments/host.md"):
+            with self.subTest(path=path):
+                document = parse_document(self.root, self.write(path, REF), CONFIG)
+                self.assertEqual(document.kind, "reference")
+                self.assertIsNone(document.skill_name)
+        docs = discover_documents(self.root, CONFIG)
+        self.assertEqual(len([doc for doc in docs if doc.kind == "workstream"]), 1)
+        self.assertEqual(len([doc for doc in docs if doc.kind == "reference"]), 3)
+        self.assertEqual(validate_documents(self.root, CONFIG), [])
+
     def test_location_does_not_determine_skill_status(self):
         path = self.write("shared/workstreams/iterate.md", STREAM.replace("skill: true\n", ""))
         self.assertIsNone(parse_document(self.root, path, CONFIG).skill_name)
