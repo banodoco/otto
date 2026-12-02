@@ -23,7 +23,7 @@ The worked examples come from the same conversation: astrid-dev's `task close`, 
   - `scripts/otto_dev.py` is 2,725 lines in all. Its transition section starts at line 351, and its command table (lines 2681–2715) registers eleven commands, including an alias, as Python callbacks. The module also supplies records, checks and views that stay registered.
   - `scripts/test_dev_transitions.py` is 1,563 lines with 25 `test_*` methods in three classes.
   - `templates/submit-formats.json` carries conditional fields, patterns and placeholder rejection.
-- **Upstream dispositions:** Plan 117's final review HOLD (#7334783679). R1.1 to R1.5, R1.8, R1.9 and R1.12 are merged. R1.13 and R1.16 are in merge. R1.10 and R1.11 are open. R1.6 and R1.7 were declined for scope (astrid-dev #2619).
+- **Upstream dispositions:** Plan 117's final review HOLD (#7334783679). At the inventory SHA `04016c34`, R1.12, R1.13, R1.14, R1.15 and R1.16 are open in its `tasks.md`. Later status comes from board #2498 as of 14:08Z on 2 December: R1.12 merged; R1.13 and R1.16 at READY-PROOF; R1.10 and R1.11 open; R1.6 and R1.7 declined for scope (astrid-dev #2619). DT-5 compares the landed state with the DT-1 inventory.
 - **Observed in code, Astrid Marketing (`c9a62f9a`):** `scripts/workspace.py` is 351 lines. It is a relationship reader, three checks and generated views, and never posts. There is no `piece post` command. Every channel handle is a placeholder, and there is no Discord channel record yet.
 - **Planning documents:** Otto `dev/projects/release-lane-delivery` (RD-1 to RD-7) and `complete-workspace-foundation` (F-1 to F-5). Issues #40, #44, #45, #46 and #48 were read as summaries; re-check them at dispatch.
 - **Unverified external claims:** X posting access and its tier, re-checked before any live X claim.
@@ -37,7 +37,7 @@ The worked examples come from the same conversation: astrid-dev's `task close`, 
 The admission rule for growing the vocabulary is this project's proposal, applying principle 8: a built-in needs a concrete failure or an independent second use.
 
 **Challenge:**
-- **1 December 2026:** an independent critique advised against declarative transitions while there was one consumer.
+- **1 December 2026:** an independent critique advised against declarative transitions while there was one consumer. Its text is in that session's record; the points here are a summary.
 - **2 December 2026:** a Codex Astra sense check of commit `c96a23cf` returned HOLD with 19 findings, 17 of them blocking ([report](evidence/sense-check.md)). All were accepted; see the dispositions below.
 
 A fresh session re-checks this revision before the owner's go, without reopening settled points. RS1 then reviews the actual DT-1 contract.
@@ -51,7 +51,7 @@ Limits: identity is recorded, not authenticated; no concurrency safety within on
 
 **Review rounds:** RS1 (at most 1) on the contract and the two worked declarations; R (at most 1) on the integrated candidate before the tag. Next: the owner confirms.
 
-**Run start:** Pending — No run is authorized. Next: after the re-check and D2–D4, the owner records the go, the accountable session and the manager.
+**Run start:** Pending — No run is authorized. Next: after the re-check and D1–D4, the owner records the go, the accountable session and the manager.
 
 ## Sense-check dispositions
 
@@ -79,9 +79,18 @@ All 19 findings were accepted; none was declined. Each is changed in the plan an
 | 18 (non-blocking) | Estimate unsupported | Changed: provisional 5–8 days for the first slice; the remainder re-estimated after DT-5; external waits listed separately. |
 | 19 (non-blocking) | Evidence overstated | Changed: the "reads a declaration" claim is narrowed, and every source is labelled by how it is known. |
 
+**Re-check, 2 December 2026** ([report](evidence/re-check.md)): HOLD. Twelve of the first 19 findings were resolved and seven partly, with six new findings. All were accepted and changed:
+- one candidate for both trials and R, with its source SHA and package digest recorded;
+- an explicit trial install, since Marketing CI installs only published tags;
+- the launch timezone declared, the weekday rechecked before each send, and a test across local midnight;
+- the alias checked as legacy compatibility in DT-5 and migrated in DT-8;
+- a green check before the hand-edit negative;
+- D1 as the working default inside the D1–D4 gate;
+- partial rows completed: registered-check context, a faithful confirmed-result fixture, closure needing both READY-PROOF and merge proof, malformed-file and legacy outcomes, and dated upstream statuses and source labels.
+
 ## Owner decisions
 
-- [ ] **D1 Where declarations live.**
+- [ ] **D1 Where declarations live.** Working default (a) until the owner decides; part of the D1–D4 gate.
   - **Options:** (a) `transitions/*.toml`, one file per command, opt-in; (b) tables in `otto.toml`.
   - **Recommendation:** (a). The sense check found it a reasonable default.
 - [ ] **D2 Relationship to release-lane-delivery.**
@@ -100,7 +109,7 @@ Planning snapshot, 2 December 2026:
 
 | Source | Identity |
 |---|---|
-| Otto `main` | `3d1bf1661732c0a8d096a7fe901f6a864df3a434`; `v0.3.0` = `2c444949cf8a691431345c2199ca7df08ca8b65c` (verified with `git ls-remote --tags` on 1 December) |
+| Otto `main` | `3d1bf1661732c0a8d096a7fe901f6a864df3a434`; `v0.3.0` = `2c444949cf8a691431345c2199ca7df08ca8b65c` (as reported by `git ls-remote --tags` on 1 December; re-verify at dispatch) |
 | astrid-dev `main` | `c1561bea6874c411f541755097db4526bc131465` |
 | Plan 117 plan branch | `04016c34f7433c825e9065dd571d73e182cc4f4e` (not yet landed) |
 | Astrid Marketing `main` | `c9a62f9a1add8f298c00b090d0a94fab8f43eb87` |
