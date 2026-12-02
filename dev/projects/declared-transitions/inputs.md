@@ -88,6 +88,8 @@ All 19 findings were accepted; none was declined. Each is changed in the plan an
 - D1 as the working default inside the D1–D4 gate;
 - partial rows completed: registered-check context, a faithful confirmed-result fixture, closure needing both READY-PROOF and merge proof, malformed-file and legacy outcomes, and dated upstream statuses and source labels.
 
+**Coordination request (2 December 2026):** foundation took the [operating layer](../complete-workspace-foundation/evidence/operating-layer.md) as the shape of common guidance. DT-4's "declare a command" page should publish into that shape, accepted at foundation RS1, not into `guidance/run-contract.md`. A setting that a declared transition reads moves into configuration with that reader. This is a request, not a dependency. D2 is unchanged.
+
 ## Owner decisions
 
 - [ ] **D1 Where declarations live.** Working default (a) until the owner decides; part of the D1–D4 gate.
