@@ -19,7 +19,15 @@
   - An astrid-dev plan in astrid-dev's own release: it would make Otto's release close on work it does not track.
   - Leaving adoption to a later pin bump: the old copies would stay indefinitely.
 
-**Challenge:** An independent review of this plan and the release changes runs before merge. It is recorded in the change that adds this project.
+**Challenge:** An independent read-only review on 2 December 2026 returned HOLD with eight findings, all accepted and fixed before merge:
+- closure is limited to what the four accepted projects ship, with declared-transitions work left to DT-5, DT-7 and DT-8;
+- the claim workflow is replaced only if claim automation shipped and astrid-dev approved it;
+- Gate C closes RD-7, not the release, and Gate B transfers this project's in-flight state;
+- AD-2 to AD-4 run in parallel, each on a released package containing its component;
+- landing windows are approved by astrid-dev's owner;
+- this project's shape is the planner's choice, not the owner's;
+- the vision states the boundary and links the layer rule, without repeating it;
+- agent-test cases and enforcing checks are named at AD-1, and missing ones are labelled proposed work.
 
 **Proof and limits:** See [plan completion](plan.md#completion). Agent tests use astrid-dev's runner with fresh actors and separate judges. Live automation claims are reported separately from scratch-repository evidence.
 
@@ -30,7 +38,7 @@
 ## Owner decisions
 
 - [x] D0 — astrid-dev adoption is part of this release's end state, and the lane is not launched yet (2 December 2026, direct conversation).
-- [ ] D1 — Astrid release windows: adoption PRs land between Astrid releases, never in a freeze. Recommend that the Astrid release lead names each window. Pending the owner's confirmation.
+- [ ] D1 — Landing windows. Each adoption PR lands in a window approved by astrid-dev's owner. Recommend that the Astrid release lead proposes windows between releases, avoiding freezes. Pending the owner's confirmation.
 
 ## Source identities
 

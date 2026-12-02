@@ -28,9 +28,11 @@ Included, one adoption per project:
 - **Change-aware validation:** astrid-dev's adoption of the selector stays where it is, in validation [CI-4](../change-aware-validation/tasks.md), so it is not planned twice. This project's completion joins its result.
 - **Final state:**
   - astrid-dev is on the released package;
-  - no local Python remains for what Otto covers;
+  - no local Python remains for the functions the four accepted projects actually ship;
   - its agent tests pass on their original behavioural expectations;
-  - every generic file it once carried is deleted, with no redirect or stub.
+  - every generic file those projects replace is deleted, with no redirect or stub.
+
+  Commands that declared transitions will cover stay with that project's DT-5, DT-7 and DT-8.
 
 Out of scope:
 - Astrid's product, releases and product policy.
@@ -42,11 +44,11 @@ Out of scope:
 
 astrid-dev pins Otto v0.2.0 at `3518cfad`, behind v0.3.0. It carries about 26,000 lines of Python in 100 scripts, 53 agent documents, five GitHub workflows and its own project, release and gap templates. Its Plans 114 (declare structure once), 117 (workflow CLI) and 119 (board message delivery) already move parts of this onto Otto. [Inputs](inputs.md) records the sources, the alternatives and the owner's choice.
 
-Until now, consumer adoption was a coordinated pin bump left to astrid-dev's owners after the release. Only validation's CI-4 planned a real Dev adoption. That leaves the release able to close while astrid-dev still runs the old copies. One adoption project, with one task per Otto project, makes adoption part of what "done" means. It avoids five separate consumer steps that nobody owns.
+Until now, consumer adoption was a coordinated pin bump left to astrid-dev's owners after the release. Only validation's CI-4 planned a real Dev adoption. That leaves the release able to close while astrid-dev still runs the old copies. The owner set the outcome; the shape is the planner's choice. One adoption project, with one task per Otto project, makes adoption part of what "done" means and gives the integrated consumer result, and the work after M2, one owner. It avoids five separate consumer steps that nobody owns.
 
 ## Sequence and readiness
 
-AD-1 starts with the other inventories, because what astrid-dev carries shapes what each project must provide. Each adoption task then waits for its project's accepted outcome and a released, immutable package. astrid-dev never pins a branch or an unreleased wheel. The lane brief records these as external joins.
+AD-1 starts with the other inventories, because what astrid-dev carries shapes what each project must provide. Each adoption task then waits for its project's accepted outcome and a released, immutable package that contains that accepted work. astrid-dev never pins a branch or an unreleased wheel. The lane brief records these as external joins.
 
 | Task | Starts after |
 |---|---|
@@ -55,7 +57,7 @@ AD-1 starts with the other inventories, because what astrid-dev carries shapes w
 | AD-4 (delivery) | delivery's release-ready R and Otto dev's own RD-7 transfer, which proves the method first |
 | AD-5 | M2 and CI-4 |
 
-- **Astrid's releases.** Adoption PRs land on astrid-dev main between Astrid releases, never during a freeze. Each one is coordinated with the Astrid release lead and with the owners of Plans 114, 117 and 119.
+- **Landing windows.** Each adoption PR lands in a window approved by astrid-dev's owner, coordinated with the Astrid release lead and with the owners of Plans 114, 117 and 119. AD-1 checks which live release, lane and plan state AD-4's proof can use.
 - **Merging.** Changes under `agent/` need the owner's merge.
 
 See [tasks.md](tasks.md). Recording this plan authorizes no implementation, pin change or tag.
@@ -80,10 +82,10 @@ See [tasks.md](tasks.md). Recording this plan authorizes no implementation, pin 
 - **The pin.** astrid-dev's `otto.toml` pins the released M2 package, or a later immutable one.
 - **Checks and proof.**
   - Its check, skills, views and unit tests pass on that pin.
-  - Its agent tests pass on their original behavioural expectations for Lead check-in, worker hand-off, owner-go refusal and review-stop selection.
+  - Its agent tests pass on their original behavioural expectations. AD-1 names the actual case IDs; a scenario with no case yet, such as Lead check-in, worker hand-off, owner-go refusal or review-stop selection, is labelled proposed work until a case exists.
   - A fresh session started from astrid-dev's front door reaches the inherited rule each case needs.
 - **Nothing generic left.**
-  - For every generic file AD-1 listed, astrid-dev has deleted it or recorded why it is genuinely local. Nothing links to a deleted file.
-  - No local Python remains for a function Otto covers. Each remaining script is local, with a reason.
+  - For every generic file AD-1 listed as replaced by an accepted project, astrid-dev has deleted it or recorded why it is genuinely local. Nothing links to a deleted file.
+  - No local Python remains for a function those projects ship. Each remaining script is local, with a reason, or is named in declared transitions' DT-8.
 - **Live state.** The live release, lane and plan state moved in place. A second run of the transfer changes nothing.
-- **Negative cases.** A deliberately reintroduced copy of an inherited rule fails astrid-dev's check. An unreleased pin is refused.
+- **Negative cases.** A deliberately reintroduced copy of an inherited rule fails astrid-dev's check, and an unreleased pin is refused. AD-1 names the check that enforces each; one that does not exist yet is labelled proposed work, with its owning project, before it becomes a closure gate.

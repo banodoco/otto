@@ -36,8 +36,9 @@ Capture this inventory from the actual current workspace, not the original plann
 | [Validation project](../change-aware-validation/plan.md) with inputs, tasks, costs and evidence | [ ] | Same preservation manifest, including actual measurements and unresolved decisions. |
 | [Contribution project](../contribution-automation/plan.md) with inputs, tasks, inventory and evidence | [ ] | Same preservation manifest, including permission/live-proof limits. |
 | [Delivery project](plan.md) with inputs, tasks, adoption contract, this checklist and evidence | [ ] | Same preservation manifest; retain RD-7's actual in-progress state until its evidence is complete. |
+| [astrid-dev adoption project](../astrid-dev-adoption/plan.md) with its inputs, tasks and evidence | [ ] | Same preservation manifest. It is still in flight at RD-7: transfer its live task state, holds and custody as they stand. |
 | Front doors, local authored guidance, configuration, pipeline and generated-output ownership | [ ] | Reviewed update set, unchanged local-policy hashes, old/new pin and generated provenance. |
-| Existing boards #56/#57/#58/#59/#61, cursors, branches/heads, active writers, holds and review consumption | [ ] | Actual current identities and custody; reuse external boards/refs, do not recreate or duplicate them. |
+| Existing boards #56/#57/#58/#59/#61 and the adoption board once opened, cursors, branches/heads, active writers, holds and review consumption | [ ] | Actual current identities and custody; reuse external boards/refs, do not recreate or duplicate them. |
 
 Gate B is ready when the release, lane and all lane project packs are accounted for, the exact transfer delta is reviewable and no outstanding work can be lost. Preserve prior state and evidence; normal new RD-7 proof/progress is an intentional recorded addition, not a preservation failure. Preserve canonical paths by default. Any necessary relocation needs an explicit old-to-new mapping with the same project identity, evidence and repaired references; it is not permission to regenerate authored plans from templates.
 
@@ -55,4 +56,4 @@ Default rehearsal venue: a clean clone of the existing Otto repository at the ac
 | Switch active references and retire the temporary Astrid bootstrap after equivalent inherited behavior succeeds. | [ ] | Reviewed cutover, remaining local bindings and no hidden Astrid dependency. |
 | Land the accepted adoption and verify the resulting authoritative checkout; retain an honest rollback and remaining-claims receipt. | [ ] | Merged head/tree, applicable post-merge proof, preservation result and accountable next action. |
 
-Only Gate C's actual receipts close RD-7 and the organizational release. Gate A proves the reusable capability; Gate B accounts for existing work; a rehearsal or fresh clone alone does not prove the real adoption completed.
+Only Gate C's actual receipts close RD-7. The organizational release also needs the accepted astrid-dev adoption, which starts after RD-7. Gate A proves the reusable capability; Gate B accounts for existing work; a rehearsal or fresh clone alone does not prove the real adoption completed.
