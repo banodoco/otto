@@ -43,6 +43,7 @@ Inventories can proceed together after the first real handoff succeeds. Foundati
 | --- | --- |
 | F-1, RD-1, CI-1, CA-1 | Launch preflight passes. F-1/RD-1 agree setup/template/guidance requirements before either contract is finalized. Pin actual sources and reserve shared surfaces. |
 | F-2, F-3, F-4 | Foundation RS1 accepted, including the delivery interface requirements. Parallel only on disjoint functions. |
+| F-6 and guidance publication | F-6 drafts after foundation RS1 and lands its metadata after F-2. The final guidance publication of RD-3, CA-5 and DT-4 uses the [operating-layer](../../../projects/complete-workspace-foundation/evidence/operating-layer.md) shape accepted at foundation RS1: no new text in `guidance/run-contract.md`. Drafts may start earlier. Declared transitions is not yet a lane project; this row binds only its guidance page. |
 | RD-2 structure/setup | Delivery RS1 plus accepted F-3/F-4 interfaces. Use the foundation path; no second importer/template engine. |
 | RD-3 procedures | Draft after delivery RS1; final publication uses accepted F-2/F-3 and RD-2's concrete structure. Coordinate CA-5 content ownership. |
 | RD-4, RD-5 | RD-4 joins RD-2/RD-3; RD-5 consumes its actual guard behavior and binds qualification/publication/carry. |
