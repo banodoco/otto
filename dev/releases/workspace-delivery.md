@@ -22,9 +22,9 @@ This master owns release scope, package/adoption gates, qualification and releas
 
 ## Included projects
 
-The included set is the four canonical projects in the [lane's membership table](workspace-delivery/briefs/workspace-delivery.md#relationships). That table is the one authored lane-to-project relationship source; this release reaches those projects through its lane relationship below. The lane's [project registry](workspace-delivery/briefs/workspace-delivery.md#projects-and-roles) links their plans, queues, managers and branches.
+The included set is the five canonical projects in the [lane's membership table](workspace-delivery/briefs/workspace-delivery.md#relationships). That table is the one authored lane-to-project relationship source; this release reaches those projects through its lane relationship below. The lane's [project registry](workspace-delivery/briefs/workspace-delivery.md#projects-and-roles) links their plans, queues, managers and branches.
 
-Together they deliver foundation, release/lane delivery, contribution automation and change-aware validation. Existing projects keep their paths and identities. The fourth project adds the missing complete delivery outcome; it does not replace the others.
+Together they deliver foundation, release/lane delivery, contribution automation and change-aware validation. The fifth, [astrid-dev adoption](../projects/astrid-dev-adoption/plan.md), carries each of them into astrid-dev, because the owner set the end state on 2 December 2026: everything ends adopted properly in astrid-dev. Existing projects keep their paths and identities. The fourth project adds the missing complete delivery outcome; it does not replace the others.
 
 ## Lanes
 
@@ -36,7 +36,7 @@ One lane is appropriate because the projects share guidance, setup, CLI/configur
 
 ## Cut line
 
-- Required: complete release/lane/project structure and inherited procedures; truthful required proof; preservation of existing work; actual RD-7 adoption and second-run idempotence; an explicit remaining-claims disposition.
+- Required: complete release/lane/project structure and inherited procedures; truthful required proof; preservation of existing work; actual RD-7 adoption and second-run idempotence; astrid-dev adopted on a released package with its generic copies deleted (adoption AD-5 and R); an explicit remaining-claims disposition.
 - Optional extraction remains optional: extra project-template types, automatic claims and generated refresh. Their omission must follow the owning project's scope decision and preserve ordinary contribution paths.
 - Missing host capability is reported with the supported manual handoff; it is not disguised as unattended execution. A new scheduler is not a completion prerequisite.
 - The lead may coordinate in-scope order and reservations. Moving a promised outcome out of the release, changing completion or accepting an unresolved consequential limitation goes to the owner.
@@ -47,7 +47,7 @@ One lane is appropriate because the projects share guidance, setup, CLI/configur
 | --- | --- | --- | --- |
 | M1 — prerequisite selector package | CI-3 and its accepted RS1, the exact selected implementation and dependencies qualified for publication; publication decision naming the immutable tag/commit | CI-4 can adopt the released selector in Dev after the existing Plan 114/117 gates; CI-5/CI-6 follow | Validation project complete, final four-project integration, or Otto dev adoption |
 | M2 — integrated delivery package | Foundation R, contribution R, validation R, and delivery's release-ready R on the actual joined package candidate; installed RD-6 rehearsal and reviewed adoption delta; exact publication decision | RD-7 can install the released package and rerun adoption on the existing Otto workspace | RD-7 ran, consumers adopted it, or this organizational release is complete |
-| Final organizational acceptance | Actual RD-7 preservation/installed-handoff receipt, second-run no-op, bootstrap retirement, all project completion evidence and resolved qualification claims | Close this release and hand off remaining local consumer actions | Unperformed external consumer pin changes or unsupported unattended operation |
+| Final organizational acceptance | Accepted astrid-dev adoption (AD-5 and R), actual RD-7 preservation/installed-handoff receipt, second-run no-op, bootstrap retirement, all project completion evidence and resolved qualification claims | Close this release and hand off remaining local consumer actions | Astrid Marketing's pin change, which its owner makes, or unsupported unattended operation |
 
 M1 may use immutable successor packages if later selector fixes require another real consumer pin. Never move a tag. Package numbers are chosen at publication, not invented here. A package milestone cannot wait for the consumer/adoption proof that needs that very package. Existing owner/delegated authority is reused; missing reserved publication decisions are brought with exact candidates and evidence.
 
@@ -62,6 +62,7 @@ The release lead receives every project's claims left and maps them to a covered
 | Safe contribution handling | Contribution CA-6/R: preserved regression guarantees, per-repository policy and setup proof, separately reported actual live claims |
 | Efficient complete proof | Validation CI-5/CI-6/R: full/selected parity and measured result on actual integrated inputs, complete census and missing-result refusal |
 | Whole workflow is usable | Delivery RD-6/R: installed release-to-task handoff, replacement, independent declared review, qualification of exact candidate and remaining-claims receiver |
+| astrid-dev runs on the release | Adoption AD-5/R: astrid-dev pinned to a released package, checks and agent tests green on their original expectations, every generic copy deleted or kept with a recorded local reason, no local Python for functions Otto covers |
 | Existing projects actually transfer | Delivery RD-7: [transfer checklist](../projects/release-lane-delivery/transfer-checklist.md) and [adoption contract](../projects/release-lane-delivery/adoption.md), exact M2 installed, same release/lane/project/task state and boards/branches, clean-clone rehearsal, second import no-op, inherited-only live references |
 
 Today the declared graph checks record existence and release/lane/project relationship bounds. It does not yet verify owner-go authenticity, active-only ownership, run-pointer consistency or release qualification; until RD-4, those remain explicit launch/review checks under the [bootstrap](workspace-delivery/references/astrid-execution.md). Do not report the generic graph check as full workflow proof.
@@ -78,7 +79,7 @@ Today the declared graph checks record existence and release/lane/project relati
 
 If the owner moves work, retain its canonical project/task identity, accepted evidence and consumed review budget; record the exact continuation branch/head, remaining scope and receiving owner, or explicitly unassigned state. Keep one canonical lane brief when it continues; another release can link it. Do not copy a same-named lane into another release directory and create a duplicate record.
 
-Before closure, reconcile every included project's actual completion and every open qualification claim. Keep the final evidence snapshot as historical evidence; later project progress does not retroactively rewrite what this release proved. External Dev/Marketing adoption uses coordinated exact pins with the existing owners; it is not silently performed by RD-7's Otto dev adoption.
+Before closure, reconcile every included project's actual completion and every open qualification claim. Keep the final evidence snapshot as historical evidence; later project progress does not retroactively rewrite what this release proved. astrid-dev adoption is part of this release, through its own project, not RD-7. Astrid Marketing adopts by a coordinated exact pin with its owner.
 
 ## Relationships
 

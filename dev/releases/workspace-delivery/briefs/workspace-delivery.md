@@ -10,7 +10,7 @@
 
 **State:** prepared — records, boards and execution handoffs are established; persistent orchestrator/manager hosts have not been launched or rehearsed.
 
-**Go:** Owner accepted this release-scoped four-project setup and final existing-project import on 2 December 2026. Record actual session start and successful preflight before dispatch; unresolved design/publication decisions remain at their named gates.
+**Go:** Owner accepted this release-scoped four-project setup and final existing-project import on 2 December 2026, then added astrid-dev adoption as a fifth project the same day. The lane is not to launch yet. Record actual session start and successful preflight before dispatch; unresolved design/publication decisions remain at their named gates.
 
 **Orchestrator:** planned otto-workspace-orchestrator, route S for cross-project integration and proof judgment; also holds the release-lead responsibility for this one lane. Actual session pending.
 
@@ -20,7 +20,7 @@ The [release master](../../workspace-delivery.md) owns scope, package milestones
 
 ## Outcome
 
-Deliver inherited workspace guidance/setup, a complete release/lane workflow, safe contribution automation and trustworthy change-aware validation. Then follow the [transfer checklist](../../../projects/release-lane-delivery/transfer-checklist.md), rehearse in a clean clone of the existing Otto repo, and rerun the accepted import/adoption to transfer the same release, lane and four projects into the finished workflow. Preserve their identity, current progress, decisions, holds, reviews, evidence, boards, branches and custody. The final gate is actual adoption and a second-run no-op, not merely a package build.
+Deliver inherited workspace guidance/setup, a complete release/lane workflow, safe contribution automation and trustworthy change-aware validation. Then follow the [transfer checklist](../../../projects/release-lane-delivery/transfer-checklist.md), rehearse in a clean clone of the existing Otto repo, and rerun the accepted import/adoption to transfer the same release, lane and projects into the finished workflow. Preserve their identity, current progress, decisions, holds, reviews, evidence, boards, branches and custody. The final gate is actual adoption and a second-run no-op, not merely a package build. Every project then ends adopted in astrid-dev (owner, 2 December 2026): the [astrid-dev adoption project](../../../projects/astrid-dev-adoption/plan.md) carries each one into astrid-dev on a released package.
 
 ## Projects and roles
 
@@ -32,6 +32,7 @@ All existing project packs stay canonical. Navigation [PR #53](https://github.co
 | [Release/lane delivery](../../../projects/release-lane-delivery/plan.md) · [tasks](../../../projects/release-lane-delivery/tasks.md) | otto-delivery-manager · [#61](https://github.com/banodoco/otto/issues/61) | project/release-lane-delivery | RD-1: complete delivery/adoption contract |
 | [Contribution automation](../../../projects/contribution-automation/plan.md) · [tasks](../../../projects/contribution-automation/tasks.md) | otto-contribution-manager · [#59](https://github.com/banodoco/otto/issues/59) | project/contribution-automation | CA-1: extraction and trust contract |
 | [Change-aware validation](../../../projects/change-aware-validation/plan.md) · [tasks](../../../projects/change-aware-validation/tasks.md) | otto-validation-manager · [#58](https://github.com/banodoco/otto/issues/58) | project/change-aware-validation | CI-1: measured dependency and test census |
+| [astrid-dev adoption](../../../projects/astrid-dev-adoption/plan.md) · [tasks](../../../projects/astrid-dev-adoption/tasks.md) | otto-adoption-manager · board opened at launch | project/astrid-dev-adoption | AD-1: astrid-dev inventory and adoption contract, beside the other inventories |
 
 Each continuing manager answers for its project and integrates bounded workers. The orchestrator coordinates lane order and reservations; in its explicitly assigned release-lead role it owns release-wide qualification and package/adoption handoffs. Declared reviews use an independent nonauthor. Bind actual available models/effort and hosts at launch; route labels are capability choices, not running sessions or model identities.
 
@@ -41,7 +42,7 @@ Inventories can proceed together after the first real handoff succeeds. Foundati
 
 | Work | Starts when / required join |
 | --- | --- |
-| F-1, RD-1, CI-1, CA-1 | Launch preflight passes. F-1/RD-1 agree setup/template/guidance requirements before either contract is finalized. Pin actual sources and reserve shared surfaces. |
+| F-1, RD-1, CI-1, CA-1, AD-1 | Launch preflight passes. AD-1 tells each inventory what astrid-dev needs from it. F-1/RD-1 agree setup/template/guidance requirements before either contract is finalized. Pin actual sources and reserve shared surfaces. |
 | F-2, F-3, F-4 | Foundation RS1 accepted, including the delivery interface requirements. Parallel only on disjoint functions. |
 | F-6 and guidance publication | F-6 drafts after foundation RS1 and lands its metadata after F-2. The final guidance publication of RD-3 and CA-5 uses the [operating-layer](../../../projects/complete-workspace-foundation/evidence/operating-layer.md) shape accepted at foundation RS1: no new text in `guidance/run-contract.md`. Drafts may start earlier. Declared transitions is outside this lane; its DT-4 page is asked to use the same shape, as a coordination request recorded in its own project, not a gate. |
 | RD-2 structure/setup | Delivery RS1 plus accepted F-3/F-4 interfaces. Use the foundation path; no second importer/template engine. |
@@ -56,7 +57,9 @@ Inventories can proceed together after the first real handoff succeeds. Foundati
 | CI-5, CI-6 and validation R | Actual CI-4 adoption; refresh the census against the candidate, including any landed foundation/contribution/delivery changes. Full/selected parity precedes enforcement. Later changes require affected proof, not a stale census. |
 | RD-6 and release-ready R | Rehearsal can begin once implementation pieces exist. Final proof joins foundation R, contribution R and validation R on the exact integrated candidate and a fresh snapshot of actual Otto dev. R reviews implementation plus the precise adoption proposal; it does not claim RD-7 ran. |
 | M2 then RD-7 | The release master records accepted integrated package M2 after component reviews and exact publication decision. RD-7 installs that released identity, refreshes current workspace custody, applies only the reviewed adoption delta and reruns it for a no-op. |
-| Organizational release completion | RD-7's actual preservation/installed-handoff/no-op receipt, bootstrap retirement, all project completion evidence and qualification dispositions. |
+| AD-2, AD-3, AD-4 | In parallel. Each waits for its project's accepted R and an immutable released package that contains that work: AD-2 for foundation, AD-3 for contribution (via CA-6's handoff), and AD-4 for delivery's release-ready R plus RD-7's proven transfer. Each lands on astrid-dev main in a window approved by astrid-dev's owner, coordinated with Plans 114, 117 and 119. |
+| AD-5 and adoption R | M2 released, CI-4 adopted, and AD-2 to AD-4 merged on astrid-dev. |
+| Organizational release completion | Adoption R's accepted astrid-dev adoption, RD-7's actual preservation/installed-handoff/no-op receipt, bootstrap retirement, all project completion evidence and qualification dispositions. |
 
 These are external readiness gates, not foreign IDs in a project's local Depends on column. Read both before dispatch. [M1/M2](../../workspace-delivery.md#package-milestones) are package milestones within one organizational release; neither depends on the adoption it enables.
 
@@ -98,7 +101,7 @@ python3 -m otto.cli --root dev pipeline show delivery release:workspace-delivery
 git diff --check
 ~~~
 
-The pipeline should resolve four existing project identities through this release/lane. From dev with the declared released package installed, use the installed Otto commands instead. Source proof, candidate-wheel proof and released-package proof are separate. The [dev workspace workflow](../../../../.github/workflows/dev-workspace.yml) checks pinned/source behavior, and [Tests](../../../../.github/workflows/test.yml) provides Python 3.11/3.13 tests and installed-starter controls on PRs. Task pushes do not trigger them; open a task-to-project proof PR or name an actual execution host. Do not claim unavailable dispatch.
+The pipeline should resolve the lane's project identities through this release/lane. From dev with the declared released package installed, use the installed Otto commands instead. Source proof, candidate-wheel proof and released-package proof are separate. The [dev workspace workflow](../../../../.github/workflows/dev-workspace.yml) checks pinned/source behavior, and [Tests](../../../../.github/workflows/test.yml) provides Python 3.11/3.13 tests and installed-starter controls on PRs. Task pushes do not trigger them; open a task-to-project proof PR or name an actual execution host. Do not claim unavailable dispatch.
 
 Use card-focused selectors locally. Full baselines and integrated suites, including CI-1's census, run at the named load-bearing hosted moments. Record actual IDs/results, expected omissions, input identity and environment. Missing/zero results and changed oracles are not a pass. Existing assertion/fixture changes need explicit before/after disposition; a wheel version is not a verified release pin.
 
@@ -117,12 +120,13 @@ Each project retains its proposed finite RS1/R stops; confirm the actual allowan
 | Selection/census/result receipts | CI-3; new delivery and contribution inputs join the actual census. |
 | Contribution decisions/transport/reconciliation | CA-2/3/4; consumes delivery identities without taking release authority. |
 | Final existing-workspace adoption and bootstrap retirement | RD-7 after M2; exact reviewed delta, preserved custody and second-run no-op. |
+| astrid-dev adoption | AD-2 to AD-5 on astrid-dev, each after its project's accepted outcome; coordinate with the astrid-dev surfaces in the next row. |
 | Shared CLI/config/packaging/workflows | Function-level reservations across affected managers; no blanket file lock. |
 | Astrid paths, runner, transitions and pins | Existing [workspaces board #2357](https://github.com/banodoco/astrid-dev/issues/2357), Plans 114/117 and [adoption #2597](https://github.com/banodoco/astrid-dev/issues/2597); reverify heads and reservations, no takeover. |
 
 ## End-to-end acceptance and remaining setup
 
-The [release qualification bar](../../workspace-delivery.md#qualification) joins the four project Completion sections. Delivery's [adoption contract](../../../projects/release-lane-delivery/adoption.md) requires the same four packs, IDs, live task state, evidence, boards and branches after actual import. Keep the bootstrap until RD-7 proves full inherited procedures and supported handoff; F-5 alone is insufficient.
+The [release qualification bar](../../workspace-delivery.md#qualification) joins the lane's project Completion sections. Delivery's [adoption contract](../../../projects/release-lane-delivery/adoption.md) requires the same project packs, IDs, live task state, evidence, boards and branches after actual import. Keep the bootstrap until RD-7 proves full inherited procedures and supported handoff; F-5 alone is insufficient.
 
 Remaining operational inputs are actual persistent hosts/start/resume, manager bindings, bounded design decisions/review allowances, publication identities, coordinated Dev landing/pins and any live proof venues. Resolve them at their gates with precise candidates and next actions. Report unsupported host/live claims explicitly.
 
@@ -135,7 +139,7 @@ Bring changed scope/completion, unresolved consequential design choices, additio
 Use this in the persistent orchestrator host:
 
 ~~~text
-You are otto-workspace-orchestrator, the release lead and lane orchestrator for workspace-delivery in banodoco/otto. Read dev/releases/workspace-delivery.md on main, then dev/releases/workspace-delivery/briefs/workspace-delivery.md, its pinned bootstrap and the four project packs. Your board is https://github.com/banodoco/otto/issues/56. Complete launch preflight, record actual sessions/heads/start authority, prove the first F-1 handoff, then advance ready work through the lane's joins and finite review gates. Reuse manager boards #57 foundation, #61 release/lane delivery, #59 contribution and #58 validation. Coordinate Astrid Plans 114/117 without taking their reservations. Preserve all assertions, holds and custody. Respect prerequisite package M1 before CI-4 and integrated M2 before RD-7. Finish with RD-7's real re-import of the existing projects, preservation proof and second-run no-op before release closure. If this host cannot launch/resume managers, provide the exact runnable handoffs and name that blocker; do not claim the lane is running.
+You are otto-workspace-orchestrator, the release lead and lane orchestrator for workspace-delivery in banodoco/otto. Read dev/releases/workspace-delivery.md on main, then dev/releases/workspace-delivery/briefs/workspace-delivery.md, its pinned bootstrap and the lane's project packs. Your board is https://github.com/banodoco/otto/issues/56. Complete launch preflight, record actual sessions/heads/start authority, prove the first F-1 handoff, then advance ready work through the lane's joins and finite review gates. Reuse manager boards #57 foundation, #61 release/lane delivery, #59 contribution and #58 validation. Coordinate Astrid Plans 114/117 without taking their reservations. Preserve all assertions, holds and custody. Respect prerequisite package M1 before CI-4 and integrated M2 before RD-7. Finish with astrid-dev's adoption on the released package, after RD-7's real re-import of the existing projects, preservation proof and second-run no-op before release closure. If this host cannot launch/resume managers, provide the exact runnable handoffs and name that blocker; do not claim the lane is running.
 ~~~
 
 Each manager launch binds its row above, first card, actual branch/base, project inputs, owner limits, proof venue and advisor otto-workspace-orchestrator. Use the existing manager/worker procedures; do not duplicate task cards into prompts.
@@ -148,3 +152,4 @@ Each manager launch binds its row above, first card, actual branch/base, project
 | includes-project | project:release-lane-delivery | included |
 | includes-project | project:contribution-automation | included |
 | includes-project | project:change-aware-validation | included |
+| includes-project | project:astrid-dev-adoption | included |

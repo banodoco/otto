@@ -16,6 +16,7 @@ None.
 
 ### Open decisions
 
+- [Adopt the workspace delivery release in astrid-dev](projects/astrid-dev-adoption/inputs.md#owner-decisions): D1 — Landing windows. Each adoption PR lands in a window approved by astrid-dev's owner. Recommend that the Astrid release lead proposes windows between releases, avoiding freezes. Pending the owner's confirmation.
 - [Fast, change-aware workspace checks](projects/change-aware-validation/inputs.md#owner-decisions): D1 — Architecture: reuse Otto's registry/runner and put only generic impact selection in Otto; Dev declares local input dependencies. Recommend this over a second framework or independent YAML routing. Pending independent critique and scope decision.
 - [Fast, change-aware workspace checks](projects/change-aware-validation/inputs.md#owner-decisions): D2 — Budget: propose &lt;=45 s planning-only and &lt;=90 s representative affected-code gate; full suite remains a control and is parallelized where worthwhile. Report cold/warm latency, queue and runner minutes; do not trade a guarantee for speed. Pending measurement and acceptance.
 - [Fast, change-aware workspace checks](projects/change-aware-validation/inputs.md#owner-decisions): D3 — Gate policy: recommend trusted base policy, full fallback on routing/config/unknown changes, stable aggregate required result, shadow comparison before enforcement and periodic full controls. Pending review. No branch protection changes proposed.
