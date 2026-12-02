@@ -1,6 +1,19 @@
 # Otto
 
-An importable framework for Markdown-first organisations. Otto owns the shared records, templates, checks, views and skill tooling; a workspace owns its direction and work.
+A minimal structure for building agentic organisations. Otto owns the shared records, primitives, checks, views and skill tooling; a workspace owns its direction and work. Read the [vision](dev/vision.md) for the driving principles and how progress is measured.
+
+## Four pillars
+
+<!-- generated:pillars:start -->
+1. **A minimal structure for agentic organisations** — A small, fixed set of records and relations that any organisation can build on. [Read more →](dev/vision.md#1-a-minimal-structure-for-agentic-organisations)
+2. **General primitives that guide agents** — Roles, workstreams and the operating contract shape how agents behave, whatever the organisation. [Read more →](dev/vision.md#2-general-primitives-that-guide-agents)
+3. **Enforced by CI** — Guidance says what should happen; checks and guards make it true. [Read more →](dev/vision.md#3-enforced-by-ci)
+4. **Optimisation at every level** — Workflows that keep improving the organisation itself: its guidance, primitives, checks, routing and speed. [Read more →](dev/vision.md#4-optimisation-at-every-level)
+<!-- generated:pillars:end -->
+
+## Example: astrid-dev
+
+[astrid-dev](https://github.com/banodoco/astrid-dev) is the primary real workspace built on Otto: the development workspace for Astrid, an open-source creative tool. It runs releases, lanes, plans and agent sessions on Otto's records, roles, workstreams and checks, and it is where most of Otto's primitives were first proved. Otto's own [development workspace](dev/README.md) is a second, smaller example.
 
 ## Install
 
@@ -31,4 +44,4 @@ Licence: MIT.
 
 ## Development
 
-Otto's own plans live in [Otto development](dev/README.md). The [workspace delivery lane](dev/lanes/workspace-delivery.md) coordinates the foundation, change-aware validation and contribution automation projects. Agents start at [AGENTS.md](AGENTS.md).
+Otto's own plans live in [Otto development](dev/README.md). The [workspace delivery release](dev/releases/workspace-delivery.md) coordinates the foundation, release and lane delivery, contribution automation, change-aware validation and astrid-dev adoption projects. Agents start at [AGENTS.md](AGENTS.md).
