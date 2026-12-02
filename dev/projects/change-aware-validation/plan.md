@@ -6,11 +6,11 @@
 
 **Status:** queued
 
-**Owner:** Unassigned
+**Owner:** POM; manager slot `otto-validation-manager` (launch pending)
 
 **Estimate:** Proposed 4–5 engineering days: 1–2 for measurement and conservative CI concurrency, 2–3 for the common selection seam, Dev adoption and proof; re-estimate from the measured floor.
 
-**Waiting on:** Independent planning sense check and scope approval; coordinate the Dev CLI, configured paths and Otto pin with Plans 114 and 117 before touching their surfaces.
+**Waiting on:** [Lane launch preflight](../../lanes/workspace-delivery.md#launch-preflight), measured scope/budget and selector contract decisions; coordinate the Dev CLI, configured paths and Otto pin with Plans 114 and 117 before touching their surfaces.
 
 ## Outcome and scope
 
@@ -41,6 +41,8 @@ Out of scope: changes to Astrid product tests, paid/GPU runs, branch-protection 
 [Plan 114 DD-8](https://github.com/banodoco/astrid-dev/blob/4d9a9781e595c21fc56c5b54db427986c0756b85/plans/114-dev-declares-its-structure-once/tasks.md) already owns adopting Otto's agent-test runner. [Plan 117 WF-4](https://github.com/banodoco/astrid-dev/blob/4d9a9781e595c21fc56c5b54db427986c0756b85/plans/117-workflow-cli/tasks.md) owns the ongoing Otto pin/CLI transition. Reuse these contracts rather than making a third runner. Source findings, alternatives and unconfirmed decisions are in [inputs.md](inputs.md#planning-evidence).
 
 ## Sequence and readiness
+
+The [workspace delivery lane](../../lanes/workspace-delivery.md#order-and-joins) owns cross-project starts and joins. Measurement and shadow-mode selection can proceed beside foundation and contribution work; enforcement refreshes the test/dependency census on the actual integrated candidate. Contribution automation can retain full required checks without waiting for selection.
 
 Measure first. Introduce a non-authoritative selection report and establish exact test IDs, dependency inputs and timings. Parallelize genuinely independent jobs without changing the existing required result. Review the small Otto selector contract before it can govern CI. Prove the generic mechanism on Dev and a second workspace fixture, then adopt the pinned mechanism in Dev after the overlapping workspace/CLI changes are reconciled. Use [tasks.md](tasks.md) and the [measurement record](costs.md) to measure and repair remaining costs.
 

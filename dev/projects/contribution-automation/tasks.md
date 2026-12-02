@@ -4,6 +4,8 @@
 
 Draft bounded cards. All common implementation is in Otto. Preserve existing exact test IDs, assertions, required gates and ownership boundaries. Coordinate active foundation and validation writers before reservations; no consumer pin, tag, repository administration, product edits or real bot activation within these cards unless separately authorized.
 
+**Lane:** [Workspace delivery](../../lanes/workspace-delivery.md); manager [#59](https://github.com/banodoco/otto/issues/59). Apply its external foundation gates before CA-4 setup, CA-5 inherited publication and CA-6 integrated proof; local dependency IDs remain local. First launch card: CA-1. Proposed review limits: RS1 at most one round and R at most one, zero consumed; confirm in Run start before dispatch.
+
 **Task ids:** CA-1 through CA-6, RS1 and R.
 
 **Critical path:** CA-1 → RS1 → CA-2 → CA-4 → CA-6 → R. CA-3 follows CA-2; CA-5 can begin after RS1, joining the accepted CA-2 through CA-4 interfaces before CA-6. Order overlapping functions at dispatch.

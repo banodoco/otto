@@ -14,19 +14,22 @@
 
 **Proof and limits:** The exact fixture, timing boundaries, budgets and prior observations are in [costs.md](costs.md). Use actual test IDs and verdicts rather than summary counts. Compare full and affected results on the same verified candidate; inject relevant faults and missing receipts. Include planning-only, progress-only, role/case, template/pipeline, Python, export, delete/rename, shared policy, mixed and unknown/control-input changes. The proof does not establish that cold-read tests execute tools or that every arbitrary future dependency is mapped.
 
-**Review rounds:** Pending — recommend at most one round at RS1 (the selector/gate contract before adoption) and at most one final R round (actual required-gate integration and parity). Next: owner confirms.
+**Review rounds:** Proposed — at most one RS1 round for the selector/gate contract and at most one final R round for actual required-gate integration and parity. Zero consumed. Record the actual accepted budget at launch under the [lane review rule](../../lanes/workspace-delivery.md#reviews-and-decisions).
 
-**Run start:** Pending — No implementation or release authorized. Next: resolve scope, coordinate the overlapping owners, name accountable manager and exact sources/branches, agree the review rounds and authorize the run separately.
+**Run start:** Prepared, not launched — the owner's 2 December 2026 request establishes the [workspace delivery lane](../../lanes/workspace-delivery.md). Manager slot `otto-validation-manager`, board [#58](https://github.com/banodoco/otto/issues/58), advisor `otto-workspace-orchestrator`, destination `project/change-aware-validation`. First card CI-1, after the lane's preflight; record actual host/session, exact sources, start authority, review budget and hosted census venue before dispatch. Scope/budget and selector decisions remain open; consumer changes retain Plans 114/117 coordination. No release or uncoordinated pin change is authorized by setup.
 
 ## Owner decisions
 
 - [x] D0 — Project home: Otto dev/projects owns the overarching project; Dev tracks consumer adoption in its issue. Owner, 2 December 2026: “move it there please”, following the proposed move. No implementation go.
+- [x] D-lane — Owner requested one lane for the three projects with Astrid-style skills, managers and an orchestrator, 2 December 2026. Lane setup and launch preparation are recorded in the [canonical brief](../../lanes/workspace-delivery.md); this does not accept a selector contract, timing result or live run.
 - [ ] D1 — Architecture: reuse Otto's registry/runner and put only generic impact selection in Otto; Dev declares local input dependencies. Recommend this over a second framework or independent YAML routing. Pending independent critique and scope decision.
 - [ ] D2 — Budget: propose <=45 s planning-only and <=90 s representative affected-code gate; full suite remains a control and is parallelized where worthwhile. Report cold/warm latency, queue and runner minutes; do not trade a guarantee for speed. Pending measurement and acceptance.
 - [ ] D3 — Gate policy: recommend trusted base policy, full fallback on routing/config/unknown changes, stable aggregate required result, shadow comparison before enforcement and periodic full controls. Pending review. No branch protection changes proposed.
 - [ ] D4 — Integration: recommend one Otto release and a Dev adoption issue; independent measurement can proceed once authorized, but consumer CLI and pin work waits for coordinated predecessors. No product release or priority assignment.
 
 ## Source identities
+
+Lane setup starts from Otto `3e3c628701a65457b578cfa9c8608b3c349f1200`, after contribution planning #55. Actual implementation bases and accepted Dev successors are pinned at launch. Foundation/contribution changes that land before CI-5 become inputs to its refreshed census; historical timings below remain baseline observations, not current proof.
 
 Relocation read: [Otto main 5ca0852c](https://github.com/banodoco/otto/tree/5ca0852c47a5691d1ee4c23fb1e98ab7ff5c498d), with its own standard project templates and pinned v0.3.0 workspace. The complete original draft is preserved at [Astrid Dev PR #2600, exact head](https://github.com/banodoco/astrid-dev/tree/35ae8459c4aefd3342fc3e3b020ab5733aebec77/plans/120-fast-workspace-ci). Use Otto's standard pack plus the supporting costs record rather than adding an Astrid-specific template to Otto.
 

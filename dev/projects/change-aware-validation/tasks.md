@@ -2,6 +2,8 @@
 
 [Plan](plan.md) · [Inputs](inputs.md)
 
+**Lane:** [Workspace delivery](../../lanes/workspace-delivery.md); manager [#58](https://github.com/banodoco/otto/issues/58). Apply its external starts/joins and shared-file reservations. First launch card: CI-1. Its full serial baseline/census command below runs on the named hosted proof venue, not as an unscoped local suite. Before CI-5 enforcement, refresh the exact census against the accepted foundation/contribution changes present in the candidate.
+
 This file is the manager's master document ([manager](https://github.com/banodoco/otto/blob/5ca0852c47a5691d1ee4c23fb1e98ab7ff5c498d/guidance/roles/manager.md)). Draft cards; before dispatch pin exact inputs, check active reservations, and resolve the review budgets. Preserve all existing assertions, test IDs, current skip semantics, protected gates and actor/judge independence. The measurement record owns timing evidence, not task state. Otto owns the common contract; Dev-specific execution remains tracked in [astrid-dev#2597](https://github.com/banodoco/astrid-dev/issues/2597), not a duplicate plan.
 
 **Task ids:** `CI-1`–`CI-6`. **Critical path:** CI-1 → CI-3 → RS1 → CI-4 → CI-5 → CI-6 → R. CI-2 can proceed beside CI-3 after CI-1. **Test inventory:** Dev `scripts/test_*.py` (especially `test_checks.py`, `test_agent_documents.py`, `test_agent_tests.py`, `test_views.py`, `test_golden.py`, `test_renamed_paths.py`, `test_export_public_vision.py`, `test_otto_delivery_pipelines.py`); Otto existing `tests/test_checks.py`, `tests/test_check_policy.py`, `tests/test_agent_tests.py`, `tests/test_views.py`, `tests/test_cli.py`; exact discovery and dependencies from CI-1 govern. New test files named below are proposed deliverables, not existing files.

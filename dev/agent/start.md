@@ -7,6 +7,8 @@ skill: true
 
 Read the [workspace README](../README.md), its [vision](../vision.md) and the project relevant to the request. If the direction or first project is not yet written, start with Otto's stand-up interview below. Do not treat a plan, issue or skill as permission to act.
 
+For the three workspace delivery projects, start with the [lane brief](../lanes/workspace-delivery.md) and its pinned execution bootstrap. It supplies Otto-specific paths, boards, branch and proof bindings for the existing Astrid procedures while the inherited foundation is built.
+
 ## What lives here
 
 The direction says where we are going; a gap says what is in the way. A project has a bounded outcome; its plan explains the approach and its tasks divide up the work. An issue brings something to our attention; a board carries messages between sessions. A grouping, such as a campaign or release, connects projects around a larger outcome only when needed.

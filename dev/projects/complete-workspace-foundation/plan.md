@@ -6,11 +6,11 @@
 
 **Status:** queued
 
-**Owner:** Unassigned
+**Owner:** POM; manager slot `otto-foundation-manager` (launch pending)
 
 **Estimate:** Pending exact inventory and independent critique; aim for small separately provable tasks.
 
-**Waiting on:** Scope detail and implementation start; coordinate open Otto PR #53 and Astrid-dev Plans 114 and 117.
+**Waiting on:** [Lane launch preflight](../../lanes/workspace-delivery.md#launch-preflight), F-1 and RS1 contract decisions; coordinate Astrid-dev Plans 114 and 117. Otto PR #53 is already merged.
 
 ## Outcome and scope
 
@@ -26,13 +26,13 @@ Out of scope: broader state-machine/authority engine, new model-execution servic
 
 ## Existing work and decision
 
-[Plan 113](https://github.com/banodoco/astrid-dev/blob/main/plans/113-cloneable-workspace-template/plan.md) delivered the starter and common agent-test runner, but its first-hour proof did not require inherited role/workstream discovery and publication. Otto's dev workspace was created by `otto new dev`, not by cloning Astrid-dev ([creation commit](https://github.com/banodoco/otto/commit/062b4a6ee2418acf857c4093618a78cd730ef9de)). Its v0.3.0 pin contains shared guidance; its local agent tree contains no role definitions or discoverable workstreams. The local-only resolver is the missing seam, not a bad tag. [PR #53](https://github.com/banodoco/otto/pull/53) already owns common generated navigation; consume it rather than implement a second index.
+[Plan 113](https://github.com/banodoco/astrid-dev/blob/main/plans/113-cloneable-workspace-template/plan.md) delivered the starter and common agent-test runner, but its first-hour proof did not require inherited role/workstream discovery and publication. Otto's dev workspace was created by `otto new dev`, not by cloning Astrid-dev ([creation commit](https://github.com/banodoco/otto/commit/062b4a6ee2418acf857c4093618a78cd730ef9de)). Its v0.3.0 pin contains shared guidance; its local agent tree contains no role definitions or discoverable workstreams. The local-only resolver is the missing seam, not a bad tag. [PR #53](https://github.com/banodoco/otto/pull/53) merged common generated navigation as `e19b0857c89daa8685c691d54934dd97de8991c4`; consume its implementation and tests rather than implement a second index.
 
 The owner requested the foundation in Otto itself, including roles, skills, workstreams, session startup, setup and templates. [inputs.md](inputs.md) records exact sources, scope boundaries and the pending design choices. Prefer one common implementation over a copy or independent Astrid-dev implementation.
 
 ## Sequence and readiness
 
-Inventory and resolve the shared guidance identity contract first. The setup and template work can proceed on disjoint surfaces once the common interface is agreed; integrate the actual PR #53 result and coordinate with Plans 114 and 117 before touching consumer pins or wrappers. Reuse existing runner and validation work. Run the clean-wheel and existing-workspace upgrade proof before proposing a release. See [tasks.md](tasks.md). This planning record does not start implementation or authorize a tag.
+Inventory and resolve the shared guidance identity contract first. The setup and template work can proceed on disjoint surfaces once the common interface is agreed; build on merged PR #53 and coordinate with Plans 114 and 117 before touching consumer pins or wrappers. The [workspace delivery lane](../../lanes/workspace-delivery.md) coordinates the three projects and their shared-file reservations. Reuse existing runner and validation work. Run the clean-wheel and existing-workspace upgrade proof before proposing a release. See [tasks.md](tasks.md). This planning record does not start implementation or authorize a tag.
 
 ## Interfaces and handoff
 

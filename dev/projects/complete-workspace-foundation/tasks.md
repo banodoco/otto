@@ -4,11 +4,13 @@
 
 Draft bounded cards. All implementation is in Otto. Pin exact inputs, coordinate existing owners, reserve exact paths/functions and agree proof/authority before dispatch. No consumer pin or product edits by these tasks.
 
+**Lane:** [Workspace delivery](../../lanes/workspace-delivery.md); manager [#57](https://github.com/banodoco/otto/issues/57). The lane's external readiness gates and bootstrap bindings apply alongside this queue. First launch card: F-1. PR #53 is merged; consume its accepted navigation tests. Proposed review limits: RS1 at most one round and R at most one, zero consumed; confirm in Run start before dispatch.
+
 **Task ids:** F-1 through F-5, RS1 and R.
 
 **Critical path:** F-1 → RS1 → F-2 → F-5 → R. F-3 and F-4 can run after RS1, subject to exact shared-file reservations; F-5 joins all.
 
-**Test inventory:** `tests/test_workstreams.py`, `tests/skills/`, `tests/test_skill_config.py`, `tests/test_skills_seams.py`, `tests/test_packaging.py`, `tests/test_starter.py`, `tests/test_starter_wheel.py`, `tests/test_starter_upgrade.py`, `tests/test_builtin_templates.py`, `tests/test_templates.py`, `tests/test_agent_tests.py`, `tests/test_boards.py`, `tests/test_cli.py`, and the actual PR #53 tests after integration. Existing assertion changes require explicit review and preservation of the underlying guarantees.
+**Test inventory:** `tests/test_workstreams.py`, `tests/skills/`, `tests/test_skill_config.py`, `tests/test_skills_seams.py`, `tests/test_packaging.py`, `tests/test_starter.py`, `tests/test_starter_wheel.py`, `tests/test_starter_upgrade.py`, `tests/test_builtin_templates.py`, `tests/test_templates.py`, `tests/test_agent_tests.py`, `tests/test_boards.py`, `tests/test_cli.py`, and the merged PR #53 navigation tests. Existing assertion changes require explicit review and preservation of the underlying guarantees.
 
 | Task / outcome | Route | Depends on | Scope | Focused proof | Progress |
 | --- | --- | --- | --- | --- | --- |
