@@ -2,13 +2,13 @@
 
 [Plan](plan.md) · [RD-6 rehearsal and RD-7 execution](tasks.md) · [Transfer checklist](transfer-checklist.md)
 
-The owner's requested final step is to rerun the completed Otto import/setup/adoption and transfer the existing four projects plus their existing release and lane into it. Use the transfer checklist after implementation/templates land: prove installed capability first, inventory the current records, then perform and verify adoption. Preserve the same canonical work, rather than creating empty replacement projects or treating today's snapshot as the final source.
+The owner's requested final step is to rerun the completed Otto import/setup/adoption and transfer the lane's existing projects plus their existing release and lane into it. Use the transfer checklist after implementation/templates land: prove installed capability first, inventory the current records, then perform and verify adoption. Preserve the same canonical work, rather than creating empty replacement projects or treating today's snapshot as the final source.
 
 Default rehearsal venue is a clean clone of the existing Otto repository at the accepted current source, with the exact Otto distribution installed outside the source import path. Re-cloning retains the committed release, lane and project history and removes reliance on stale local generated output. Account for uncommitted/unpushed work and active custody before using that clone as the real working copy; keep the original until preservation is verified. The accepted adoption mechanism then updates the populated copy to the new workflow. It does not clone Astrid or regenerate authored plans from fresh templates.
 
 ## Canonical projects to retain
 
-Transfer the existing [release master](../../releases/workspace-delivery.md) and [lane brief](../../releases/workspace-delivery/briefs/workspace-delivery.md), including their identities, membership, current rulings, qualification and run bindings, together with the four project packs below. [Checklist Gate B](transfer-checklist.md#gate-b--inventory-the-existing-release-lane-and-four-projects) is their complete preservation inventory.
+Transfer the existing [release master](../../releases/workspace-delivery.md) and [lane brief](../../releases/workspace-delivery/briefs/workspace-delivery.md), including their identities, membership, current rulings, qualification and run bindings, together with the project packs below. [Checklist Gate B](transfer-checklist.md#gate-b--inventory-the-existing-release-lane-and-projects) is their complete preservation inventory.
 
 | Project identity and current pack | Manager board | Project branch |
 | --- | --- | --- |
@@ -16,6 +16,7 @@ Transfer the existing [release master](../../releases/workspace-delivery.md) and
 | [change-aware-validation](../change-aware-validation/plan.md) | [#58](https://github.com/banodoco/otto/issues/58) | project/change-aware-validation |
 | [contribution-automation](../contribution-automation/plan.md) | [#59](https://github.com/banodoco/otto/issues/59) | project/contribution-automation |
 | [release-lane-delivery](plan.md) | [#61](https://github.com/banodoco/otto/issues/61) | project/release-lane-delivery |
+| [astrid-dev-adoption](../astrid-dev-adoption/plan.md) | opened at launch | project/astrid-dev-adoption (still in flight at RD-7: transfer its live state as it stands) |
 
 The release and orchestrator use [board #56](https://github.com/banodoco/otto/issues/56). Reuse it and the manager boards. Do not copy their comments into a second progress ledger.
 
@@ -29,7 +30,7 @@ The release and orchestrator use [board #56](https://github.com/banodoco/otto/is
 ## Apply and verify
 
 - Verify the actual immutable tag-to-commit mapping and installed artifact. A candidate wheel version alone cannot establish a release identity. Apply the reviewed adoption delta through the accepted interface and land the bounded change by the ordinary reviewed PR route.
-- Verify release → lane → the same four projects → the same task queues, current run bindings and inherited procedure provenance. Check all active navigation, skill references and generated output. Run the exact installed checks plus a supported real manager/worker/proof-owner handoff; report cold-read and wake/resume limits separately.
+- Verify release → lane → the same lane projects → the same task queues, current run bindings and inherited procedure provenance. Check all active navigation, skill references and generated output. Run the exact installed checks plus a supported real manager/worker/proof-owner handoff; report cold-read and wake/resume limits separately.
 - Rerun the same import/adoption on the resulting workspace. It must create no duplicate records, roles, skills or boards, reset no progress, and make no unintended authored or generated change.
 - Remove the active temporary Astrid bootstrap and switch all its live callers only after equivalent full inherited guidance and handoff proof succeed. Git retains historical provenance. A discovery list alone is insufficient.
 - Record the actual old/new identities, preservation comparison, reviewed changed paths, commands/results, second-run result, bootstrap retirement, remaining claims and next accountable action. RD-7 and organizational release closure require this receipt; a package tag or pre-adoption review alone is insufficient.
