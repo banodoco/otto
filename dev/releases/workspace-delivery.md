@@ -62,7 +62,7 @@ The release lead receives every project's claims left and maps them to a covered
 | Safe contribution handling | Contribution CA-6/R: preserved regression guarantees, per-repository policy and setup proof, separately reported actual live claims |
 | Efficient complete proof | Validation CI-5/CI-6/R: full/selected parity and measured result on actual integrated inputs, complete census and missing-result refusal |
 | Whole workflow is usable | Delivery RD-6/R: installed release-to-task handoff, replacement, independent declared review, qualification of exact candidate and remaining-claims receiver |
-| Existing projects actually transfer | Delivery RD-7: [adoption contract](../projects/release-lane-delivery/adoption.md), exact M2 installed, same project/task state and boards/branches, second import no-op, inherited-only live references |
+| Existing projects actually transfer | Delivery RD-7: [transfer checklist](../projects/release-lane-delivery/transfer-checklist.md) and [adoption contract](../projects/release-lane-delivery/adoption.md), exact M2 installed, same release/lane/project/task state and boards/branches, clean-clone rehearsal, second import no-op, inherited-only live references |
 
 Today the declared graph checks record existence and release/lane/project relationship bounds. It does not yet verify owner-go authenticity, active-only ownership, run-pointer consistency or release qualification; until RD-4, those remain explicit launch/review checks under the [bootstrap](workspace-delivery/references/astrid-execution.md). Do not report the generic graph check as full workflow proof.
 

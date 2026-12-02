@@ -1,10 +1,14 @@
 # Final import and adoption contract
 
-[Plan](plan.md) · [RD-6 rehearsal and RD-7 execution](tasks.md)
+[Plan](plan.md) · [RD-6 rehearsal and RD-7 execution](tasks.md) · [Transfer checklist](transfer-checklist.md)
 
-The owner's requested final step is to rerun the completed Otto import/setup/adoption and transfer the existing projects into it. This means adopting the populated workspace in place. It does not mean creating empty replacement projects, copying Astrid's repository, resetting progress or treating today's snapshot as the final source.
+The owner's requested final step is to rerun the completed Otto import/setup/adoption and transfer the existing four projects plus their existing release and lane into it. Use the transfer checklist after implementation/templates land: prove installed capability first, inventory the current records, then perform and verify adoption. Preserve the same canonical work, rather than creating empty replacement projects or treating today's snapshot as the final source.
+
+Default rehearsal venue is a clean clone of the existing Otto repository at the accepted current source, with the exact Otto distribution installed outside the source import path. Re-cloning retains the committed release, lane and project history and removes reliance on stale local generated output. Account for uncommitted/unpushed work and active custody before using that clone as the real working copy; keep the original until preservation is verified. The accepted adoption mechanism then updates the populated copy to the new workflow. It does not clone Astrid or regenerate authored plans from fresh templates.
 
 ## Canonical projects to retain
+
+Transfer the existing [release master](../../releases/workspace-delivery.md) and [lane brief](../../releases/workspace-delivery/briefs/workspace-delivery.md), including their identities, membership, current rulings, qualification and run bindings, together with the four project packs below. [Checklist Gate B](transfer-checklist.md#gate-b--inventory-the-existing-release-lane-and-four-projects) is their complete preservation inventory.
 
 | Project identity and current pack | Manager board | Project branch |
 | --- | --- | --- |
@@ -17,8 +21,8 @@ The release and orchestrator use [board #56](https://github.com/banodoco/otto/is
 
 ## Before changing the real workspace
 
-1. Capture the current source commit/tree, working-tree custody, exact old pin and proposed released pin, installed artifact identity and actual branch heads. Resolve an active writer through its manager before touching its records; preserve uncommitted work.
-2. Record a preservation manifest covering project identities, canonical paths, titles, scope/completion, task IDs/dependencies/progress/evidence, owner decisions and holds, review budgets/consumption, boards/cursors, run state, branches and custody. Hash authored local guidance and historical evidence. Capture the current state again immediately before RD-7; retain changes since RD-6's rehearsal.
+1. Complete [checklist Gate A](transfer-checklist.md#gate-a--the-reusable-workflow-actually-transferred) on the installed integrated candidate after the implementation/templates land, then capture the current source commit/tree, working-tree custody, exact old pin and proposed released pin, installed artifact identity and actual branch heads. Resolve an active writer through its manager before touching its records; preserve uncommitted work.
+2. Record a preservation manifest covering release/lane identities, relationships, rulings and qualification, plus project identities, canonical paths, titles, scope/completion, task IDs/dependencies/progress/evidence, owner decisions and holds, review budgets/consumption, boards/cursors, run state, branches and custody. Hash authored local guidance and historical evidence. Capture the current state again immediately before RD-7; retain changes since RD-6's rehearsal.
 3. Use the accepted foundation/delivery adoption interface from an installed distribution outside the Otto source checkout. Its CLI spelling is decided during implementation; this plan invents no import command. Preview exact changes and rehearse on a disposable copy of the populated workspace.
 4. Approve only the intended membership, navigation, configuration, selected pin and generated-output changes. Project links may change where necessary, but their semantic state and evidence must remain identical. Keep authored rules and explicit replacements. Identify rollback before apply.
 
