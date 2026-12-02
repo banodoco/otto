@@ -29,3 +29,8 @@ folder = "projects"
 
 # Local agent sources and generated skills use the default paths.
 # Add explicit relations or pipelines when the work needs them.
+
+[boards.types]
+READY-PROOF = "A bounded candidate is ready for its manager to inspect and prove; not a completion claim."
+READY-REVIEW = "An exact candidate and its proof are ready for a declared independent review."
+MERGED = "An accepted task was integrated and proved on the named project head."

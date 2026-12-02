@@ -25,6 +25,10 @@ None.
 - [Shared contribution automation](projects/contribution-automation/inputs.md#owner-decisions): D2 — Confirm the live proof repositories, App separation and permissions before enabling any write automation. No production settings, credentials or bypass changes authorized by this plan.
 <!-- block:now:end -->
 
+## Execution lanes
+
+The [workspace delivery lane](lanes/workspace-delivery.md) coordinates the inherited foundation, change-aware validation and contribution automation projects. Its brief records dependencies, shared ownership, the Astrid execution bootstrap, manager boards and launch preflight. It is prepared; persistent sessions have not been launched. See the [lane registry](lanes/README.md).
+
 ## Intake
 
 Ideas, bugs and friction arrive as [issues on banodoco/otto](https://github.com/banodoco/otto/issues), triaged by [agent/triage.md](agent/triage.md). Friction from Otto's first real workspaces is issues #37 to #42.

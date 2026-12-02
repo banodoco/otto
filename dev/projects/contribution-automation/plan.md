@@ -6,11 +6,11 @@
 
 **Status:** queued
 
-**Owner:** Unassigned
+**Owner:** POM; manager slot `otto-contribution-manager` (launch pending)
 
 **Estimate:** Proposed 7–9 engineering days for bounded extraction, setup, integration and proof; re-estimate at the design stop. Individual implementation cards aim for at most three days.
 
-**Waiting on:** Independent security/simplification critique, accepted implementation contract and run start; coordinate the inherited workspace foundation and change-aware validation projects.
+**Waiting on:** [Lane launch preflight](../../lanes/workspace-delivery.md#launch-preflight), CA-1 and RS1 security/simplification decisions, then the accepted foundation interfaces for setup and inherited guidance.
 
 ## Outcome and scope
 
@@ -35,6 +35,8 @@ Astrid-dev already operates separate planning auto-merge, review intake and issu
 Prefer one shared implementation, explicit opt-in repository policy and pinned thin integration over copying scripts or introducing a centralized service. Do not equate reuse with granting all repos the same privilege or merge rules.
 
 ## Sequence and readiness
+
+The [workspace delivery lane](../../lanes/workspace-delivery.md#order-and-joins) owns the external gates: CA-4 setup consumes accepted F-3, CA-5 inherited publication consumes F-2/F-3, and CA-6 uses the integrated foundation. Early policy and content work can proceed independently on reserved surfaces. Existing full required checks remain valid; change-aware enforcement is not a prerequisite for this project.
 
 Establish the source/test inventory and threat model first; independently challenge policy scope, identity, authorization, race/reconciliation and workflow trust before extraction. Reuse the current tests as controls. Extract the read-only policy and transport seam, then isolate ordinary automation, optional claims, setup and agent guidance as bounded tasks with exact reservations. Join them for a clean installed-wheel and multi-repository fixture proof; start adoption in Otto dev using a candidate and explicitly authorized scratch repositories, then propose coordinated pin adoption in Astrid-dev and Astrid Marketing. No new release or permission is inferred from this planning record.
 

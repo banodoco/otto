@@ -28,3 +28,7 @@ Read the workspace's README and its agent front door. Copy the included project 
 Run `otto --help` for the other commands. See the [contract](docs/contract.md) for workspace configuration and the [guidance](guidance/stand-up.md) for standing up a workspace.
 
 Licence: MIT.
+
+## Development
+
+Otto's own plans live in [Otto development](dev/README.md). The [workspace delivery lane](dev/lanes/workspace-delivery.md) coordinates the foundation, change-aware validation and contribution automation projects. Agents start at [AGENTS.md](AGENTS.md).
