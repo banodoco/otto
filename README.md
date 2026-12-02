@@ -4,33 +4,12 @@ A minimal structure for building agentic organisations. Otto owns the shared rec
 
 ## Four pillars
 
-<!-- block:pillars:start -->
-### 1. A minimal structure for agentic organisations
-
-**A small, fixed set of records and relations that any organisation can build on.**
-
-Vision, gaps, projects, releases, lanes and tasks are kept as files, with the relations between them declared. A workspace adds its own record kinds and relations on top. It never forks or copies Otto's. The structure stays small on purpose: a kind or relation earns its place only when real work needs it.
-
-### 2. General primitives that guide agents
-
-**Roles, workstreams and the operating contract shape how agents behave, whatever the organisation.**
-
-A role says who you are and what you may decide. A workstream says what to do when something triggers it. The operating contract says which source wins. Boards, hand-offs, check-ins, skills and declared transitions are how agents coordinate. The primitives are generic: any host or model can fill any role, and the task's difficulty chooses the model.
-
-### 3. Enforced by CI
-
-**Guidance says what should happen; checks and guards make it true.**
-
-Structure checks, generated views, guarded transitions, change-aware validation and contribution automation run where the work runs, in GitHub's CI. An agent that drifts from the guidance meets a failing check rather than a reminder. A rule that matters gets a check, and a check fails when it is unsure.
-
-### 4. Optimisation at every level
-
-**Workflows that keep improving the organisation itself: its guidance, primitives, checks, routing and speed.**
-
-Every run leaves evidence, and that evidence drives improvement. Friction becomes issues and gaps. Audits and agent tests prove guidance the way code is proved. Validation gets faster as it learns what each change can affect. Model routing follows measured difficulty. Each improvement lands at its home, in the right layer, and reaches every workspace by a pin bump. The aim is that these loops run as workflows, not as one-off efforts.
-
-*From [Four pillars](dev/vision.md#four-pillars); edit it there.*
-<!-- block:pillars:end -->
+<!-- generated:pillars:start -->
+1. **A minimal structure for agentic organisations** — A small, fixed set of records and relations that any organisation can build on. [Read more →](dev/vision.md#1-a-minimal-structure-for-agentic-organisations)
+2. **General primitives that guide agents** — Roles, workstreams and the operating contract shape how agents behave, whatever the organisation. [Read more →](dev/vision.md#2-general-primitives-that-guide-agents)
+3. **Enforced by CI** — Guidance says what should happen; checks and guards make it true. [Read more →](dev/vision.md#3-enforced-by-ci)
+4. **Optimisation at every level** — Workflows that keep improving the organisation itself: its guidance, primitives, checks, routing and speed. [Read more →](dev/vision.md#4-optimisation-at-every-level)
+<!-- generated:pillars:end -->
 
 ## Example: astrid-dev
 

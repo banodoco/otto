@@ -4,7 +4,6 @@ Otto is a minimal structure for building agentic organisations: general primitiv
 
 ## Four pillars
 
-<!-- block-source:pillars:start -->
 ### 1. A minimal structure for agentic organisations
 
 **A small, fixed set of records and relations that any organisation can build on.**
@@ -28,7 +27,6 @@ Structure checks, generated views, guarded transitions, change-aware validation 
 **Workflows that keep improving the organisation itself: its guidance, primitives, checks, routing and speed.**
 
 Every run leaves evidence, and that evidence drives improvement. Friction becomes issues and gaps. Audits and agent tests prove guidance the way code is proved. Validation gets faster as it learns what each change can affect. Model routing follows measured difficulty. Each improvement lands at its home, in the right layer, and reaches every workspace by a pin bump. The aim is that these loops run as workflows, not as one-off efforts.
-<!-- block-source:pillars:end -->
 
 ## Driving principles
 
