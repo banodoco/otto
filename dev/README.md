@@ -20,6 +20,7 @@ None.
 - [Fast, change-aware workspace checks](projects/change-aware-validation/inputs.md#owner-decisions): D2 — Budget: propose &lt;=45 s planning-only and &lt;=90 s representative affected-code gate; full suite remains a control and is parallelized where worthwhile. Report cold/warm latency, queue and runner minutes; do not trade a guarantee for speed. Pending measurement and acceptance.
 - [Fast, change-aware workspace checks](projects/change-aware-validation/inputs.md#owner-decisions): D3 — Gate policy: recommend trusted base policy, full fallback on routing/config/unknown changes, stable aggregate required result, shadow comparison before enforcement and periodic full controls. Pending review. No branch protection changes proposed.
 - [Fast, change-aware workspace checks](projects/change-aware-validation/inputs.md#owner-decisions): D4 — Integration: recommend one Otto release and a Dev adoption issue; independent measurement can proceed once authorized, but consumer CLI and pin work waits for coordinated predecessors. No product release or priority assignment.
+- [Complete the inherited workspace foundation](projects/complete-workspace-foundation/inputs.md#owner-decisions): D1 — Confirm the proposed resolved guidance and skill identity contract, template upgrade behavior, and one focused review before releasing. Owner requested the outcome; detailed implementation and run authority remain pending.
 <!-- block:now:end -->
 
 ## Intake
