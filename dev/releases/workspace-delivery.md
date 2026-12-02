@@ -2,11 +2,11 @@
 
 **Release:** workspace-delivery
 
-**Status:** prepared
+**Status:** active
 
 **Owner:** POM
 
-**Release lead:** planned otto-workspace-orchestrator, also the single lane's orchestrator; actual host/session pending
+**Release lead:** otto-workspace-orchestrator, also the single lane's orchestrator; actual session [session_011EzfW1Lc24EARJQsmbgNfo](https://claude.ai/code/session_011EzfW1Lc24EARJQsmbgNfo) (2 December 2026)
 
 **Board:** [#56](https://github.com/banodoco/otto/issues/56)
 
@@ -30,7 +30,7 @@ Together they deliver foundation, release/lane delivery, contribution automation
 
 | Lane | Brief and order | Board | Orchestrator |
 | --- | --- | --- | --- |
-| workspace-delivery | [Canonical brief](workspace-delivery/briefs/workspace-delivery.md); inventories together, foundation interfaces first, dependent joins and final adoption | [#56](https://github.com/banodoco/otto/issues/56) | planned otto-workspace-orchestrator; actual session pending |
+| workspace-delivery | [Canonical brief](workspace-delivery/briefs/workspace-delivery.md); inventories together, foundation interfaces first, dependent joins and final adoption | [#56](https://github.com/banodoco/otto/issues/56) | otto-workspace-orchestrator; launched 2 December 2026 on the [ChatGPT option](workspace-delivery/briefs/workspace-delivery.md#chatgpt-option) |
 
 One lane is appropriate because the projects share guidance, setup, CLI/configuration, packaging and proof. Separate managers reserve functions and advance independent work; the lane resolves joins. No second lane or duplicate project queue is created.
 
