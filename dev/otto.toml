@@ -27,8 +27,36 @@ files = ["gaps/*.md"]
 name = "projects"
 folder = "projects"
 
-# Local agent sources and generated skills use the default paths.
-# Add explicit relations or pipelines when the work needs them.
+[kinds.release]
+name = "releases"
+# Lowercase slug records; the uppercase README.md index is not a release.
+files = ["releases/[a-z0-9]*.md"]
+
+[kinds.lane]
+name = "lanes"
+# Supporting references stay outside briefs/; each lane has one canonical file.
+files = ["releases/*/briefs/*.md"]
+
+[[relation_kinds]]
+name = "has-lane"
+sources = ["release"]
+targets = ["lane"]
+roles = ["delivery"]
+per_source = "any"
+# A lane needs a release; a continuing lane can be referenced by later releases.
+per_target = "one-or-more"
+
+[[relation_kinds]]
+name = "includes-project"
+sources = ["lane"]
+targets = ["project"]
+roles = ["included"]
+per_source = "one-or-more"
+# Unassigned backlog and historical projects remain valid.
+per_target = "any"
+
+# The delivery pipeline checks structure. Active ownership, run authority and
+# qualification remain manual until release-lane-delivery supplies its guards.
 
 [boards.types]
 READY-PROOF = "A bounded candidate is ready for its manager to inspect and prove; not a completion claim."

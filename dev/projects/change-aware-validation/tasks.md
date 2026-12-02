@@ -2,7 +2,7 @@
 
 [Plan](plan.md) · [Inputs](inputs.md)
 
-**Lane:** [Workspace delivery](../../lanes/workspace-delivery.md); manager [#58](https://github.com/banodoco/otto/issues/58). Apply its external starts/joins and shared-file reservations. First launch card: CI-1. Its full serial baseline/census command below runs on the named hosted proof venue, not as an unscoped local suite. Before CI-5 enforcement, refresh the exact census against the accepted foundation/contribution changes present in the candidate.
+**Lane:** [Workspace delivery](../../releases/workspace-delivery/briefs/workspace-delivery.md); manager [#58](https://github.com/banodoco/otto/issues/58). Apply its external starts/joins and shared-file reservations. First launch card: CI-1. Its full serial baseline/census command below runs on the named hosted proof venue, not as an unscoped local suite. Before CI-5 enforcement, refresh the exact census against the accepted foundation/contribution/delivery changes present in the candidate. Consume the release master's separately qualified M1 package before CI-4; M1 does not wait for CI-5/CI-6. Final M2 and delivery RD-7 follow this project's accepted R.
 
 This file is the manager's master document ([manager](https://github.com/banodoco/otto/blob/5ca0852c47a5691d1ee4c23fb1e98ab7ff5c498d/guidance/roles/manager.md)). Draft cards; before dispatch pin exact inputs, check active reservations, and resolve the review budgets. Preserve all existing assertions, test IDs, current skip semantics, protected gates and actor/judge independence. The measurement record owns timing evidence, not task state. Otto owns the common contract; Dev-specific execution remains tracked in [astrid-dev#2597](https://github.com/banodoco/astrid-dev/issues/2597), not a duplicate plan.
 
