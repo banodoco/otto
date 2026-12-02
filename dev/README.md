@@ -21,6 +21,8 @@ None.
 - [Fast, change-aware workspace checks](projects/change-aware-validation/inputs.md#owner-decisions): D3 — Gate policy: recommend trusted base policy, full fallback on routing/config/unknown changes, stable aggregate required result, shadow comparison before enforcement and periodic full controls. Pending review. No branch protection changes proposed.
 - [Fast, change-aware workspace checks](projects/change-aware-validation/inputs.md#owner-decisions): D4 — Integration: recommend one Otto release and a Dev adoption issue; independent measurement can proceed once authorized, but consumer CLI and pin work waits for coordinated predecessors. No product release or priority assignment.
 - [Complete the inherited workspace foundation](projects/complete-workspace-foundation/inputs.md#owner-decisions): D1 — Confirm the proposed resolved guidance and skill identity contract, template upgrade behavior, and one focused review before releasing. Owner requested the outcome; detailed implementation and run authority remain pending.
+- [Shared contribution automation](projects/contribution-automation/inputs.md#owner-decisions): D1 — Confirm the extraction boundary and opt-in per-repository policy, with read-only cross-repository PR management first. Review the privilege and reconciliation contract before implementation.
+- [Shared contribution automation](projects/contribution-automation/inputs.md#owner-decisions): D2 — Confirm the live proof repositories, App separation and permissions before enabling any write automation. No production settings, credentials or bypass changes authorized by this plan.
 <!-- block:now:end -->
 
 ## Intake
