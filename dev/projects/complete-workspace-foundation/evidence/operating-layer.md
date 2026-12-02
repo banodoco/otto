@@ -32,7 +32,7 @@ agent/
   operating-contract.md         workspace overlay only if it has local laws
   settings.md                   workspace values, by Otto's anchors
   roles/
-    leader.md                   Responsibility · Authority · Handoff, plus generated sections
+    leader.md                   Responsibility · Authority · Responsibilities · Handoff, plus generated
     leader/
       lane-orchestrators.md     a workstream only this role runs
       lane-orchestrators/       references owned by that workstream (forms, examples)
@@ -47,7 +47,7 @@ agent/
 
 This uses Otto's existing discovery rule: a role's direct folder members are its workstreams, and anything deeper is a reference ([documents.py](https://github.com/banodoco/otto/blob/598f66be/otto/skills/documents.py#L83)).
 
-- **A role page is short.** Authored sections cover responsibility, authority (what it alone decides) and handoff. Three generated sections follow:
+- **A role page is short.** Its authored sections are Otto's required four: Responsibility, Authority (what it alone decides), Responsibilities and Handoff. Three generated sections follow:
   - **your workstreams:** the role's own, plus shared ones, grouped by parent;
   - **also binds you:** operating-contract clauses and shared workstreams whose `applies_to` names this role;
   - **settings you use:** settings whose `applies_to` names this role.
@@ -99,7 +99,7 @@ This uses Otto's existing discovery rule: a role's direct folder members are its
    - Record each Otto–workspace conflict and how it is resolved. The first two were resolved in Otto with this change ([#66](https://github.com/banodoco/otto/issues/66)).
    - Record baseline actor verdicts for owner-go refusal, Lead check-in, worker hand-off and review-stop selection.
 2. **Mechanism (F-2).** Add the reader for `parent` and `applies_to`, the one selector, the generated role sections and the checks above.
-3. **Otto's own guidance (F-6).** Prove coordination first, as a vertical slice. A Lead goes from its role page to check-in, host instructions and board cursor. A worker goes from the same start to its milestone hand-off. Then move one decision at a time. Each change deletes the old text and updates every link. The run contract is deleted at the last move, with no redirect and no stub.
+3. **Otto's own guidance (F-6).** Prove coordination first, as a vertical slice. A Lead goes from its role page to check-in, host instructions and board cursor. A worker goes from the same start to its milestone hand-off. Then move one decision at a time. Each change deletes the old text and updates every link. The run contract is deleted at the last move, with no redirect and no stub. Otto dev's own front door keeps pointing at its installed pin's page until RD-7 adopts the release.
 4. **Consumers adopt at their pin bump.** astrid-dev deletes its run-contract overlay. It keeps only its setting values, local laws, local workstreams and overlays. This is an astrid-dev plan, not part of this project.
 
 **Generated copies.** A generated copy of one home is not a shim: it cannot drift, and a check fails when it is stale. Role pages still link the authority table instead of carrying a copy, because a role page is read with the repository at hand. A packet handed whole to a session that cannot open the repository may keep a generated copy. An agent test decides which packets need one.
@@ -113,10 +113,10 @@ This is not a sixth project. Foundation's goal already says agent guidance is on
 | Foundation | owns the shape (F-1), the mechanism (F-2) and Otto's own guidance (F-6) |
 | Release and lane delivery | RD-3's cross-level procedures publish into the shape, under the release parent; RD-7 imports Otto dev into the finished structure |
 | Contribution automation | CA-5's land, merge, review and green guidance publishes into the shape, under the delivery index |
-| Declared transitions | is the first reader that moves a setting into configuration; DT-4's "declare a command" page publishes into the shape |
+| Declared transitions | outside the lane (its D2). It is the first reader that moves a setting into configuration; its DT-4 page is asked, not bound, to publish into the shape |
 | Change-aware validation | independent. The guidance move changes its census, which CI-5 already refreshes against the candidate |
 
-All four content projects may draft as soon as their own review accepts their contract. Their final guidance publication joins the shape accepted at foundation RS1, and their generated sections join F-2. The lane brief records this join.
+The content projects may draft as soon as their own review accepts their contract. Their final guidance publication joins the shape accepted at foundation RS1, and their generated sections join F-2. The lane brief records this join for RD-3 and CA-5, and the declared-transitions inputs record the request.
 
 ## Review dispositions
 
@@ -135,3 +135,11 @@ The [review](operating-layer-review.md) findings, and what this version does wit
 | 9. Corrections to the helper maps | Accepted; the maps are not used as a move list |
 | 10. Marketing holds if records stay separate | Accepted |
 | 11. Migrate by decision and consumer, not by path | Accepted, as the proof order above |
+
+**Handoff check.** A second independent read of this handoff, 2 December 2026, returned HOLD with six findings. All six are fixed in the same change:
+- F-6's zero-reference check is scoped to candidate guidance, and Otto dev's own pointer moves at RD-7;
+- F-6 joins F-5 in the lane brief;
+- declared transitions receives a request, not a gate;
+- the role example keeps Otto's four required sections;
+- F-1 records the baseline actor verdicts;
+- the execution bootstrap records that the review conflict is resolved.
