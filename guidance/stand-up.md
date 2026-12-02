@@ -75,7 +75,14 @@ Defer groupings, new roles, bots and pipelines until the first work needs them. 
 
 ## Author guidance
 
-For new local guidance, use the [skill document contract](../docs/contract.md#skill-documents-build-and-installation). A document has a plain-text description and a title; `skill: true` makes it discoverable as a skill. Keep roles and workstreams in their appropriate folders with the required sections; shared policy has one home. Do not duplicate Otto's installed interview, glossary, role or run rules in local skills. A workspace-specific procedure supplies only its local decisions and instructions.
+For new local guidance, use the [skill document contract](../docs/contract.md#skill-documents-build-and-installation) and the [glossary](glossary.md). Classify by responsibility and trigger, not packaging:
+
+- A rule every holder of a role must follow belongs in the role, including its defaults, authority, selection rules and handoff.
+- A procedure triggered by an objective, condition or environment, with an independently checkable outcome, belongs in a workstream. Put it beside the role that performs it; put a procedure used by multiple roles in shared workstreams. A manager dispatching a worker does not own the worker's procedure. Link to it instead.
+- A cross-role rule belongs in shared policy; do not copy it into roles or procedures. A reference supplies facts or tools rather than another identity or procedure.
+- A skill is a publication choice: a document has a plain-text description and title; set `skill: true` only when independent discovery is useful. Role-specific workstreams may be linked without being packaged. Selecting a workstream never grants authority.
+
+Every role should have two navigation sections: its role-specific workstreams (linked title and description) and the shared workstreams (linked titles only). Derive both indexes from the authoritative files and metadata, not a second hand-maintained catalog or the packaged skill list. A default or variant is selected from the role; its detailed steps live only in its workstream. Use one canonical source and preserve working handoffs when moving instructions. Do not duplicate Otto's installed interview, glossary, role or run rules in local skills. A workspace-specific procedure supplies only its local decisions and instructions.
 
 ## Build and install skills
 

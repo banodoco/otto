@@ -52,7 +52,13 @@ A term belongs in the glossary; use judgment.
 
 **card:** the task's row in `tasks.md`, recording its ID, outcome, route, scope, dependencies, focused proof and progress; not a separate unit of work.
 
-**workstream:** an outcome-driven procedure with one structural contract. Neither a shared nor a role-specific workstream grants authority beyond the invoking role and run.
+**role:** a continuing identity, with responsibility, authority, standing obligations and handoff that apply regardless of the particular assignment.
+
+**workstream:** an outcome-driven procedure activated by a specific objective, condition or environment, with an independently checkable outcome. A role-specific workstream inherits its role's authority; a shared workstream is available to multiple roles within their existing authority. A trigger can make a procedure mandatory. Neither grants new authority.
+
+**skill:** a discovery and loading mechanism for a guidance document, selected by `skill: true`, not a separate kind of responsibility or permission.
+
+**shared policy:** a rule governing multiple roles or procedures (for example authorization, evidence or conduct), with one authoritative source.
 
 **task scope:** what a task may change: paths with their tests, shared surfaces or contracts, or `path:symbol`.
 

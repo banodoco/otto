@@ -7,11 +7,11 @@ skill: true
 
 ## When to use
 
-No generic rule yet.
+When a recorded failure or owner-authorized need calls for changing guidance, a template, a check or a generated view.
 
 ## Outcome
 
-No generic rule yet.
+The failure is corrected at the authoritative source, with consistent navigation and regression evidence.
 
 ## Inputs
 
@@ -31,7 +31,7 @@ Documentation and generated views remain consistent, original regressions are co
 
 1. Start from a recorded failure: a process ledger entry, an issue or an accepted card. No failure, no change.
 
-2. Find the rule's one authoritative home (see the [run contract](../run-contract.md) and [author guidance](../stand-up.md#author-guidance)). Change it and nothing else; replace any copy with a link to the home's heading.
+2. Classify the rule by the [author guidance](../stand-up.md#author-guidance) and [run contract](../run-contract.md). Find and change its one authoritative home; replace copies with links, update dependent navigation and handoffs, and regenerate indexes and skills when affected.
 
 3. If you add words, cut as many.
 
