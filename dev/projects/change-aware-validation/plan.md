@@ -10,7 +10,7 @@
 
 **Estimate:** Proposed 4–5 engineering days: 1–2 for measurement and conservative CI concurrency, 2–3 for the common selection seam, Dev adoption and proof; re-estimate from the measured floor.
 
-**Waiting on:** [Lane launch preflight](../../lanes/workspace-delivery.md#launch-preflight), measured scope/budget and selector contract decisions; coordinate the Dev CLI, configured paths and Otto pin with Plans 114 and 117 before touching their surfaces.
+**Waiting on:** [Lane launch preflight](../../releases/workspace-delivery/briefs/workspace-delivery.md#launch-preflight), measured scope/budget and selector contract decisions; coordinate the Dev CLI, configured paths and Otto pin with Plans 114 and 117 before touching their surfaces.
 
 ## Outcome and scope
 
@@ -42,7 +42,7 @@ Out of scope: changes to Astrid product tests, paid/GPU runs, branch-protection 
 
 ## Sequence and readiness
 
-The [workspace delivery lane](../../lanes/workspace-delivery.md#order-and-joins) owns cross-project starts and joins. Measurement and shadow-mode selection can proceed beside foundation and contribution work; enforcement refreshes the test/dependency census on the actual integrated candidate. Contribution automation can retain full required checks without waiting for selection.
+The [workspace delivery lane](../../releases/workspace-delivery/briefs/workspace-delivery.md#order-and-joins) owns cross-project starts and joins. Measurement and shadow-mode selection can proceed beside foundation and contribution work; enforcement refreshes the test/dependency census on the actual integrated candidate. Contribution automation can retain full required checks without waiting for selection. The new [release/lane delivery](../release-lane-delivery/plan.md) owns its structural/readiness checks; include their actual inputs in the census when they land, rather than expecting selection to define them. The [release master](../../releases/workspace-delivery.md#package-milestones) provides prerequisite package M1 before CI-4 and integrated M2 before delivery RD-7; final organizational closure waits for actual adoption, avoiding a single-terminal-tag cycle.
 
 Measure first. Introduce a non-authoritative selection report and establish exact test IDs, dependency inputs and timings. Parallelize genuinely independent jobs without changing the existing required result. Review the small Otto selector contract before it can govern CI. Prove the generic mechanism on Dev and a second workspace fixture, then adopt the pinned mechanism in Dev after the overlapping workspace/CLI changes are reconciled. Use [tasks.md](tasks.md) and the [measurement record](costs.md) to measure and repair remaining costs.
 

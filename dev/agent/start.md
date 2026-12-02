@@ -7,15 +7,15 @@ skill: true
 
 Read the [workspace README](../README.md), its [vision](../vision.md) and the project relevant to the request. If the direction or first project is not yet written, start with Otto's stand-up interview below. Do not treat a plan, issue or skill as permission to act.
 
-For the three workspace delivery projects, start with the [lane brief](../lanes/workspace-delivery.md) and its pinned execution bootstrap. It supplies Otto-specific paths, boards, branch and proof bindings for the existing Astrid procedures while the inherited foundation is built.
+For the four workspace delivery projects, start with the [release master](../releases/workspace-delivery.md), then its [lane brief](../releases/workspace-delivery/briefs/workspace-delivery.md) and pinned execution bootstrap. They bind the complete release → lane → project → task workflow to Otto paths, boards, branches and proof. Delivery RD-7 reruns the completed import/adoption on these existing projects and retires the bootstrap only after installed proof.
 
 ## What lives here
 
 The direction says where we are going; a gap says what is in the way. A project has a bounded outcome; its plan explains the approach and its tasks divide up the work. An issue brings something to our attention; a board carries messages between sessions. A grouping, such as a campaign or release, connects projects around a larger outcome only when needed.
 
-Read [otto.toml](../otto.toml) for the actual names and paths of the records. The stable kinds `vision`, `gap` and `project` mean direction, gap and project; their `name` fields are this workspace's words for them (initially vision, gaps and projects). For example, a project may be called a brief without changing its stable kind. The [project pack](../projects/README.md) contains `plan.md`, `inputs.md` and `tasks.md`.
+Read [otto.toml](../otto.toml) for the actual names and paths of the records. The stable kinds `vision`, `gap` and `project` mean direction, gap and project; this workspace also declares `release` and `lane` for its delivery workflow. Their names and paths are in the configuration, and the delivery pipeline checks declared membership. For example, a project may be called a brief without changing its stable kind. The [project pack](../projects/README.md) contains `plan.md`, `inputs.md` and `tasks.md`.
 
-Our other local names are initially: plan → plan; task → task; issue → issue; board → board; grouping → not yet used. During stand-up, replace these local names with the person's choices. Do not invent a record kind for a task or add a grouping or pipeline just because it has a name.
+Our local names are plan → plan; task → task; issue → issue; board → board; grouping → release, with lanes coordinating projects. Tasks remain cards inside canonical project packs. A release can be prepared before its lanes; a declared lane needs a release and projects, while unassigned backlog projects remain valid. Full active-run and qualification guards are delivery-project work; the current graph check proves structure only.
 
 Use [triage](triage.md) for issue intake. Keep decisions and task progress in their project files; a board can point to them but is not their home. Refresh the README's now view with `otto views generate` after changing records.
 
