@@ -60,6 +60,8 @@ A term belongs in the glossary; use judgment.
 
 **shared policy:** a rule governing multiple roles or procedures (for example authorization, evidence or conduct), with one authoritative source.
 
+**reference:** knowledge, criteria, record formats, examples or tool mechanics loaded when needed by a role or workstream. A reference is not another role or an independently activated procedure; its placement identifies its owner, and it need not be a published skill.
+
 **task scope:** what a task may change: paths with their tests, shared surfaces or contracts, or `path:symbol`.
 
 **project scope:** the outcome and work the owner accepted; adding to it needs her decision.
