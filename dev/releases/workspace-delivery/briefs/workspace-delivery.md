@@ -20,7 +20,7 @@ The [release master](../../workspace-delivery.md) owns scope, package milestones
 
 ## Outcome
 
-Deliver inherited workspace guidance/setup, a complete release/lane workflow, safe contribution automation and trustworthy change-aware validation. Then complete the [transfer checklist](../../../projects/release-lane-delivery/transfer-checklist.md), rehearse in a clean clone of the existing Otto repo, and rerun the accepted import/adoption to transfer the same release, lane and four projects into the finished workflow. Preserve their identity, current progress, decisions, holds, reviews, evidence, boards, branches and custody. The final gate is actual adoption and a second-run no-op, not merely a package build.
+Deliver inherited workspace guidance/setup, a complete release/lane workflow, safe contribution automation and trustworthy change-aware validation. Then follow the [transfer checklist](../../../projects/release-lane-delivery/transfer-checklist.md), rehearse in a clean clone of the existing Otto repo, and rerun the accepted import/adoption to transfer the same release, lane and four projects into the finished workflow. Preserve their identity, current progress, decisions, holds, reviews, evidence, boards, branches and custody. The final gate is actual adoption and a second-run no-op, not merely a package build.
 
 ## Projects and roles
 
