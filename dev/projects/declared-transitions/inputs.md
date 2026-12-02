@@ -6,54 +6,93 @@
 
 **Scope decision:** Owner, 2 December 2026, in session_011EzfW1Lc24EARJQsmbgNfo:
 - "could you add a plan for this? And this should involve migrating the Astra-dev one as well, and then get Astra to sense check this";
-- "the end goal is the goal, but it's a question of like how do we kind of like streamline this and make it be like a proven part of it, while also allowing it to be very kind of like flexible".
+- "the end goal is the goal, but it's a question of like how do we kind of like streamline this and make it be like a proven part of it, while also allowing it to be very kind of like flexible";
+- for the sense check: "I GIVE YOU CODEX PERMISSION".
 
-The worked examples come from the same conversation: astrid-dev's `task close`, and a Marketing campaign launch that triggers an X post and a Discord message and is valid only on a Friday. The end state is fixed. The approach is open to the sense check.
+The worked examples come from the same conversation: astrid-dev's `task close`, and a Marketing campaign launch that sends an X post and a Discord message and is valid only on a Friday. The end state is fixed. The approach below was revised after the sense check.
 
-**Prior art:**
-
-- **Otto `v0.3.0` (`2c444949`):** `otto/transitions.py` (guards before effects, receipt, dry-run, idempotence) and `otto/effects.py` (`record_from_template`, table-row update and tick, `create_issue` and `comment_issue` with markers, REST-only `gh api`).
-- **astrid-dev Plan 117:** plan branch `project/117-workflow-cli` at `04016c34`. `scripts/otto_dev.py` is about 2,725 lines; its transitions are module-level data tables plus named resolvers, by WF-3's condition. `scripts/test_dev_transitions.py` is about 1,560 lines and 26 tests. `templates/submit-formats.json` declares formats as data (R1.9). The final review HOLD #7334783679 lists the guard semantics the vocabulary must keep: R1.1 to R1.5, R1.8, R1.9, R1.13 and R1.16.
-- **Astrid Marketing `main` (`c9a62f9a`):** `scripts/workspace.py`, about 350 lines: header-line relations, field and table rules, views.
-- **Otto issues:** #40 (header-line relations and views), #45 (field and table rules), #48 (transition state and authority), #44 (guidance reach), #46 (starter pin and CI).
-- **Otto `dev/projects/release-lane-delivery` RD-4:** delivery invariants "with existing checks and guards … no workspace-specific framework Python".
-- **Negative finding:** no Otto primitive today reads a declaration, a role record, Actions job and step evidence, a weekday, or an outbound non-GitHub channel.
+**Prior art.** Each item is labelled by how it is known.
+- **Observed in code, Otto `v0.3.0` (`2c444949`):**
+  - `otto/transitions.py` aggregates guards, preflights all effects, supports dry-run and returns an immutable `Receipt` that the CLI prints. Each effect owns its idempotence through `needed()` and `apply()`; there is no durable ledger or rollback.
+  - `[transitions].register` returns complete Python `Transition` objects (`otto/config.py:766–771`).
+  - `Guard.from_check` resolves registered checks.
+  - `otto/effects.py` posts to GitHub with markers and requires one writer per marker.
+  - `otto/pipelines.py` already reads TOML declarations; what is missing is a configuration-only command body.
+  - `docs/contract.md:16` lists transitions as a non-goal.
+- **Observed in code, astrid-dev Plan 117 plan branch (`04016c34`):**
+  - `scripts/otto_dev.py` is 2,725 lines in all. Its transition section starts at line 351, and its command table (lines 2681–2715) registers eleven commands, including an alias, as Python callbacks. The module also supplies records, checks and views that stay registered.
+  - `scripts/test_dev_transitions.py` is 1,563 lines with 25 `test_*` methods in three classes.
+  - `templates/submit-formats.json` carries conditional fields, patterns and placeholder rejection.
+- **Upstream dispositions:** Plan 117's final review HOLD (#7334783679). R1.1 to R1.5, R1.8, R1.9 and R1.12 are merged. R1.13 and R1.16 are in merge. R1.10 and R1.11 are open. R1.6 and R1.7 were declined for scope (astrid-dev #2619).
+- **Observed in code, Astrid Marketing (`c9a62f9a`):** `scripts/workspace.py` is 351 lines. It is a relationship reader, three checks and generated views, and never posts. There is no `piece post` command. Every channel handle is a placeholder, and there is no Discord channel record yet.
+- **Planning documents:** Otto `dev/projects/release-lane-delivery` (RD-1 to RD-7) and `complete-workspace-foundation` (F-1 to F-5). Issues #40, #44, #45, #46 and #48 were read as summaries; re-check them at dispatch.
+- **Unverified external claims:** X posting access and its tier, re-checked before any live X claim.
 
 **Approach.** Alternatives considered:
+- **(a) Keep per-workspace Python on the engine.** Proven but heavy.
+- **(b) Ship astrid-dev's transitions as Otto defaults.** This imposes astrid-dev's board process.
+- **(c) An expression language.** A weaker Python.
+- **(d) Chosen: opt-in declaration bodies over a minimal built-in set,** with bindings and named local rules that keep each workspace's policy local, a safe-send contract for outbound effects, and consumer trials on one candidate before any tag.
 
-- **(a) Keep per-workspace Python on the engine.** This is the status quo. It is proven but heavy: every workspace rewrites the same guards.
-- **(b) Ship astrid-dev's transitions as Otto defaults.** This imposes astrid-dev's board process on workspaces that don't use it, Marketing included, which the 1 December critique flagged.
-- **(c) A general rules or expression language.** Maximally flexible, but it is a weaker Python and splits each rule across two files.
-- **(d) Recommended: declarations over a fixed, parameterised, tested vocabulary, plus named local rules for anything conditional.** Flexibility comes from composition and parameters. Proof comes from each primitive's own tests and from the astrid-dev parity test. Growth is gated by principle 8: two consumers or a recorded failure.
+The admission rule for growing the vocabulary is this project's proposal, applying principle 8: a built-in needs a concrete failure or an independent second use.
 
-**Challenge:** A sense check by Codex Astra on this plan is required before the owner's go: it reverses the 1 December critique and changes a cross-repository contract. The request is in [sense-check-request.md](sense-check-request.md), and the report lands at `evidence/sense-check.md`. RS1 then reviews the actual DT-1 contract.
+**Challenge:**
+- **1 December 2026:** an independent critique advised against declarative transitions while there was one consumer.
+- **2 December 2026:** a Codex Astra sense check of commit `c96a23cf` returned HOLD with 19 findings, 17 of them blocking ([report](evidence/sense-check.md)). All were accepted; see the dispositions below.
 
-**Proof and limits:** In summary:
-- the fresh-workspace declaration journey;
-- astrid-dev parity with assertions unchanged, and its Python deleted;
-- a Marketing launch, refused and accepted, with a live Discord scratch post;
-- retries that do nothing.
+A fresh session re-checks this revision before the owner's go, without reopening settled points. RS1 then reviews the actual DT-1 contract.
 
-See plan Completion. Limits: recorded identity, not authentication; no concurrency safety within one checkout; adapters proven only on the named channels. Setting up a channel is not a marketing result.
+**Proof and limits:** See plan Completion. The proof is on one integrated candidate before the tag:
+- a fresh agent writes a declaration that is then executed;
+- astrid-dev `task close` passes its frozen assertions and smoke tests through both entry points;
+- Marketing's launch refuses on every consent mismatch with zero sends, handles partial failure and recovery without a double send, and makes one live scratch Discord send.
 
-**Review rounds:** Recommend RS1, at most 1 round, on the DT-1 contract, because DT-2 to DT-6 build on it and a late finding would mean redoing them. Then one final R, at most 1 round, at the end, covering the Otto layer, both migrations and the live proof. Next: the owner confirms.
+Limits: identity is recorded, not authenticated; no concurrency safety within one checkout; sends are proven only on the named destination.
 
-**Run start:** Pending — No run is authorized. Next: after the sense check and D1–D4, the owner records the go, the accountable session and the manager, and decides whether this joins the workspace-delivery lane or runs alongside it.
+**Review rounds:** RS1 (at most 1) on the contract and the two worked declarations; R (at most 1) on the integrated candidate before the tag. Next: the owner confirms.
+
+**Run start:** Pending — No run is authorized. Next: after the re-check and D2–D4, the owner records the go, the accountable session and the manager.
+
+## Sense-check dispositions
+
+All 19 findings were accepted; none was declined. Each is changed in the plan and tasks as shown.
+
+| # | Finding | Disposition |
+|---|---|---|
+| 1 | Separate project; no assumed RD-4 dependency | Changed: D2(a) recommended. Plan Interfaces invite, rather than require, RD adoption. |
+| 2 | Line counts do not establish savings | Changed: counts corrected (25 tests; transition section from line 351). Acceptance is preserved behaviour and fewer duplicated rules, with Python, declaration and new Otto code reported separately. |
+| 3 | Core vocabulary contained astrid-dev policy | Changed: astrid-dev policy stays as named local rules. Built-ins are only those DT-1 admits with a source and justification. |
+| 4 | Missing bindings | Changed: DT-2 adds argument-to-record or row binding, a registered-check reference, and confirmed-result recording with a resume test. |
+| 5 | Named-rule escape hatch unowned | Changed: DT-2 owns the registration contract and its mixed, unknown, duplicate and wrong-shape tests. |
+| 6 | Migration specification still on HOLD | Changed: DT-1 records Plan 117 finding dispositions. DT-5 starts from the landed SHA; the plan branch is used for inventory only. |
+| 7 | astrid-dev evidence alternatives | Changed: DT-1 proof lists each alternative; named local rules preserve the readers. |
+| 8 | Format behaviour in the JSON | Changed: one authored format source, reused through a named rule first. |
+| 9 | Runner receipt and idempotence overstated | Changed: the claims are corrected, and DT-3's safe-send contract covers lost acknowledgement, restart, conflict, two callers and unknown outcome. |
+| 10 | Consent must bind the exact item | Changed: the check before sending covers content and version, channel and account, and poster. DT-6 tests every mismatch with zero sends. |
+| 11 | Providers stay with the consumer | Changed: D3(c) recommended. Adapters live in Marketing on `Effect`; secrets are scoped and redacted; X access is verified before any live claim. |
+| 12 | Mixed live and dry-run cannot prove two channels | Changed: disposable records, fake transports and an injected clock. Activation only after confirmed sends. Friday-to-Saturday reconciliation. A separate live Discord scratch send. |
+| 13 | No `piece post` to replace | Changed: removed. Checks and views stay; the launch records the piece's Posts row. |
+| 14 | Public contract and compatibility | Changed: DT-2 owns the `docs/contract.md` amendment, opt-in discovery, coexistence, legacy `list` and `show`, and inputs that trigger no runtime probe. |
+| 15 | Unchanged assertions are not parity | Changed: frozen assertions plus smoke tests through both entry points, a restart, and proof that the retired registration cannot supply the result. |
+| 16 | Discovery proof conflated rehearsal and execution | Changed: DT-4 executes the actor's declaration separately, starting from the installed starter. |
+| 17 | Release before integrated review | Changed: the candidate is built with guidance, both consumers trial it, R runs on it, and only then is it tagged. Adoption has a recovery pin; DT-8 follows. |
+| 18 (non-blocking) | Estimate unsupported | Changed: provisional 5–8 days for the first slice; the remainder re-estimated after DT-5; external waits listed separately. |
+| 19 (non-blocking) | Evidence overstated | Changed: the "reads a declaration" claim is narrowed, and every source is labelled by how it is known. |
 
 ## Owner decisions
 
 - [ ] **D1 Where declarations live.**
-  - **Options:** (a) `transitions/*.toml`, one file per command; (b) `[transitions.<name>]` tables in `otto.toml`.
-  - **Recommendation:** (a). Commands stay readable, reviewable and individually linkable, and `otto.toml` stays small.
+  - **Options:** (a) `transitions/*.toml`, one file per command, opt-in; (b) tables in `otto.toml`.
+  - **Recommendation:** (a). The sense check found it a reasonable default.
 - [ ] **D2 Relationship to release-lane-delivery.**
-  - **Options:** (a) its own project, which RD-4 consumes; (b) folded into RD-2 to RD-4.
-  - **Recommendation:** (a). It has two consumers beyond delivery (astrid-dev and Marketing) and its own proof, and RD-4 declares its guards through it. Join the workspace-delivery lane if the lane's orchestrator and the owner agree.
-- [ ] **D3 Where outbound adapters live.**
-  - **Options:** (a) in Otto core, standard library only (`urllib`), with Discord webhook and X; (b) an optional extras package; (c) workspace-registered only.
-  - **Recommendation:** (a), with the adapter seam public so a workspace can register others. Two adapters cover the worked example and keep Otto dependency-free.
+  - **Options:** (a) its own project, with no dependency created on RD-4; (b) folded into the workspace-delivery release.
+  - **Recommendation:** (a). Folding it in would widen an accepted four-project release. RD owners may adopt the facility for a specific shared operation.
+- [ ] **D3 Where outbound providers live.**
+  - **Options:** (a) Otto core; (b) an optional package with a named maintainer; (c) Marketing, on Otto's `Effect` and safe-send helper.
+  - **Recommendation:** (c). Promote common behaviour into Otto only after proven reuse.
 - [ ] **D4 Live proof scope.**
-  - **Options:** (a) a live post to a scratch Discord channel, with X proven in dry-run plus fake transport; (b) also a live X post, which needs API access on a paid tier and a scratch or real account.
-  - **Recommendation:** (a). Every live post needs the owner's approval of that exact post.
+  - **Options:** (a) one owner-approved live send to a scratch Discord destination, with X fake; (b) also a live X send, after verifying access for the actual proof account.
+  - **Recommendation:** (a). Every live send needs the owner's approval of that exact post.
 
 ## Source identities
 
@@ -61,7 +100,7 @@ Planning snapshot, 2 December 2026:
 
 | Source | Identity |
 |---|---|
-| Otto `main` | `3d1bf1661732c0a8d096a7fe901f6a864df3a434`; released `v0.3.0` = `2c444949cf8a691431345c2199ca7df08ca8b65c` |
+| Otto `main` | `3d1bf1661732c0a8d096a7fe901f6a864df3a434`; `v0.3.0` = `2c444949cf8a691431345c2199ca7df08ca8b65c` (verified with `git ls-remote --tags` on 1 December) |
 | astrid-dev `main` | `c1561bea6874c411f541755097db4526bc131465` |
 | Plan 117 plan branch | `04016c34f7433c825e9065dd571d73e182cc4f4e` (not yet landed) |
 | Astrid Marketing `main` | `c9a62f9a1add8f298c00b090d0a94fab8f43eb87` |
@@ -70,6 +109,7 @@ Re-pin every source at DT-1 dispatch, and DT-5's astrid-dev source to Plan 117's
 
 ## References
 
-- [Otto design principles](../../../guidance/principles.md): 2 (one home per fact), 7 (checks see structure, people decide), 8 (subtract before adding).
+- [Otto design principles](../../../guidance/principles.md): 2, 7 and 8.
+- [Sense-check request](sense-check-request.md) and [report](evidence/sense-check.md).
 - [release-lane-delivery](../release-lane-delivery/plan.md) and [foundation](../complete-workspace-foundation/plan.md).
 - astrid-dev Plan 117 [plan](https://github.com/banodoco/astrid-dev/blob/main/plans/117-workflow-cli/plan.md) and board [#2498](https://github.com/banodoco/astrid-dev/issues/2498).

@@ -2,70 +2,87 @@
 
 **Project:** Declared transitions
 
-**Goal:** Any Otto workspace declares its guarded commands in configuration, built from Otto's proven primitives: what must be true, what changes, what gets posted. astrid-dev's workflow commands and an Astrid Marketing campaign launch both run that way, with workspace Python only for genuinely local named rules.
+**Goal:** Any Otto workspace declares its guarded commands as configuration over Otto's transition engine: what must be true, what changes, what is sent. Workspace Python is kept only for genuinely local named rules. astrid-dev's workflow commands and an Astrid Marketing campaign launch both run that way on one released Otto.
 
 **Status:** queued
 
 **Owner:** POM; manager not yet assigned
 
-**Estimate:** About 6 engineering days (5–8): 1 for the inventory and contract, 3 for the Otto layer and adapters, 1.5 for the astrid-dev migration, 0.5 for Marketing; re-estimate after RS1.
+**Estimate:** Provisional 5–8 engineering days for the first slice: the contract, declaration bodies, one astrid-dev command family and the Marketing launch, all against one integrated candidate. The remaining astrid-dev commands are re-estimated after DT-5 from the callbacks that actually remain. External waits are separate from effort: Plan 117 landing, the owner's approvals, a Friday, and credentials.
 
-**Waiting on:** astrid-dev Plan 117 landing on astrid-dev `main` (its transitions are this project's specification); the owner's decisions D1–D4 in [inputs](inputs.md#owner-decisions); an Astra sense check of this plan.
+**Waiting on:** owner decisions D2–D4 ([inputs](inputs.md#owner-decisions)); astrid-dev Plan 117 landing on `main` before DT-5 (inventory and trials may use its plan branch earlier).
 
 ## Outcome and scope
 
-Today a workspace that wants a checked command ("close this task", "launch this campaign") writes Python against Otto's transition engine (v0.3.0). astrid-dev's Plan 117 did that and needed about 2,700 lines in `scripts/otto_dev.py`; Astrid Marketing needed about 350 lines in `scripts/workspace.py` for rules and views. This project makes such commands declarations over a fixed, tested vocabulary, so a new workspace gets them by configuration and every improvement reaches it by a pin bump.
+Otto v0.3.0 already checks guards before any effect, preflights every effect, supports dry-run and returns a receipt. A workspace registers each transition as a Python `Transition` through `[transitions].register`. Otto also already reads TOML declarations for pipelines. What is missing is a **configuration-only command body**: arguments bound to records, references to registered checks and rules, ordinary record effects, and the recording of a confirmed send. Without it, astrid-dev wrote its eleven command registrations as Python callbacks, and every new workspace would do the same.
 
 **Included:**
 
-- **A declaration format.** One file per transition under a configured folder (default `transitions/*.toml`). Each declares name, description, arguments and the record they select, the role that may run it, guards, effects and the receipt. `otto transition list` and `show` read them; a malformed declaration fails `otto check`.
-- **A fixed vocabulary of primitives.** Each one is documented in Otto's contract, has its own tests and takes parameters only. There are no expressions.
-  - **Selectors:** a plan, a task row, a campaign or piece record, and a field or table row of one of them.
-  - **Roles:** where a role's holder is recorded, and a guard that the running session is that holder. This is recorded, not authenticated.
-  - **Guards:** record state and fields (`status`, `fields-present`, `row-open`, `holder-free`), declared formats (`format-complete`), approvals (`approved`), time (`weekday`, `date-window`), and evidence:
-    - a board comment by the holder;
-    - an Actions run that proves named selectors on an exact SHA;
-    - git ancestry against a recorded branch;
-    - a merged PR that contains a SHA;
-    - a verdict with its findings;
-    - the reviewed tree equal to the merged tree.
-  - **Effects:** Otto's existing create-from-template, table-row update and tick, and board issue and comment with markers, plus set-field, append-row, closed-line and catalog refresh.
-  - **Outbound posts:** a small adapter seam with two first adapters, a Discord webhook and X. Credentials come only from named environment variables or CI secrets, never Git. Each post carries an idempotence marker or a recorded result, so a retry never posts twice.
-  - **Formats:** message formats declared as data (fields, governing rule, example), generalising Plan 117's `templates/submit-formats.json`.
-- **Named local rules.** A workspace can register a Python predicate or effect by name and call it from a declaration. This is the escape hatch for genuinely local policy, such as astrid-dev's `release-carry` and `review-limits`. It is not a second engine.
-- **Migrate astrid-dev.** Plan 117's commands become declarations: `plan new`, `plan ready`, `plan claim` and its alias, `task claim`, `task close`, `submit`, `review start`, `review verdict`, `plan complete` and `plan move`. The Python they replace is deleted; what remains is local named rules only. The same transition test file passes with its assertions unchanged, which is the parity proof.
-- **Adopt it in Astrid Marketing.** A `campaign-launch` transition that only runs on a Friday, requires the recorded approval and a real channel handle, posts to X and Discord, marks the campaign active and records the posts. Also a `piece post` transition replacing the matching part of `scripts/workspace.py`.
-- **Guidance.** An Otto guidance page, "declare a command", plus a stand-up pointer. The principle-8 rule for growing the vocabulary: a new primitive needs two consumers or a recorded failure.
+- **Declaration bodies, opt-in.** One file per command in a configured folder (D1: `transitions/*.toml`). Each declares:
+  - its arguments, and how each binds to a record or a uniquely keyed table row;
+  - the recorded role allowed to run it;
+  - guards: built-ins, registered checks by name, or named local rules;
+  - effects: built-ins, named local effects, and the binding of a confirmed effect result (an issue number or post URL) into a record by stable identity.
+
+  There is no expression language. Discovery and structural validation never contact a provider, never modify records and never run callbacks. Declarations and legacy `[transitions].register` coexist, with defined duplicate-name behaviour and a preserved way to invoke legacy commands named `list` or `show`. The public `docs/contract.md` is amended to match.
+- **Named local rules.** One workspace-local registration contract on the existing trusted module provides named predicates and effects that a declaration calls. Arbitrary import paths and shell fragments stay out of command files. This is where astrid-dev keeps its policy: evidence readers, the closed line, verdict-to-finding rules, release carry, role parsing and runner-specific proof.
+- **A minimal set of built-ins,** each admitted by DT-1 with its source and a concrete failure or second use:
+  - record status and fields;
+  - uniquely keyed rows;
+  - set-field, append-row and tick;
+  - Otto's existing board issue and comment effects;
+  - view refresh through registered views.
+
+  A time guard such as `weekday` or `date-window` is admitted only with that justification; otherwise it stays a Marketing rule.
+- **A safe-send contract for outbound effects.** This is a generic helper, not provider adapters in core. Each send has:
+  - a stable operation identity bound to its exact content and target;
+  - a single writer, or the provider's own idempotency where it has one;
+  - a confirmed lookup, or an explicit reconciliation path.
+
+  An unknown outcome stops any automatic resend. Credentials come from destination-scoped secrets, available only to an authorized live invocation, and are redacted in errors and redirects. Provider adapters (Discord, X) start in Marketing, built on the existing `Effect` interface (D3).
+- **Publication consent bound to the exact item.** A live send is checked again just before sending, against the owner's recorded approval of the exact content and version, the channel and account, and the permitted poster.
+- **Consumer trials against one installable candidate,** before any tag:
+  - **astrid-dev:** the `task close` family migrated on the landed Plan 117 commit, with behavioural assertions frozen, smoke tests through `otto` and `scripts/astrid_dev.py`, and proof that the retired Python cannot supply the result;
+  - **Marketing:** `campaign-launch`, on disposable records, with fake two-channel transports, an injected clock, partial-failure recovery and a separate live scratch Discord send.
+- **Guidance and a discovery proof.** A "declare a command" page, reachable from the installed starter. A fresh low-cost actor writes a declaration from the front door, and that exact file is then executed. The actor's judgement and the execution receipts are kept as separate evidence.
+- **Publication and adoption, then the rest of astrid-dev:**
+  - R reviews the integrated candidate;
+  - the owner tags it;
+  - both consumers pin it, re-run their smoke tests and keep a recovery pin;
+  - astrid-dev's remaining commands migrate on a re-estimate.
 
 **Not included:**
 
-- An expression or conditional language. Anything conditional is a named local rule.
-- A scheduler. A CI cron that runs a transition is documented as an example only.
-- Concurrency safety within one checkout (astrid-dev #2619).
+- An expression or conditional language.
+- Provider adapters in Otto core: they are promoted later only on proven reuse.
+- A scheduler (a CI cron example only).
 - Session authentication.
-- Platform-specific campaign tooling beyond the two adapters.
-- Granting any posting authority: the `approved` guard checks a recorded go, it does not give one.
+- Concurrency within one checkout (astrid-dev #2619).
+- A Marketing `piece post` command: Marketing posts nothing today, and its checks and views stay.
+- Any change to release-lane-delivery's scope or critical path (D2).
+- Granting posting authority.
 
 ## Existing work and decision
 
-The engine already exists: Otto v0.3.0's runner checks every guard before any effect, then writes a receipt, supports dry-run and is idempotent (Plan 117 WF-1, WF-2, RS1). Plan 117 WF-3 deliberately wrote astrid-dev's transitions as module-level data tables plus named resolvers, so extraction moves data, not logic. Its final review (round 1, HOLD #7334783679) hardened exactly the guards this vocabulary needs. Astrid Marketing's `scripts/workspace.py` and Otto issues #40, #45 and #48 record the same gaps from a non-code workspace. Otto's release-lane-delivery RD-4 needs "registered transitions" for every workspace "without workspace-specific framework Python".
+On 1 December an independent critique advised against declarative transitions while astrid-dev was the only consumer. The owner has now set the goal with two consumers: astrid-dev, and Marketing's launch. The 2 December Astra sense check ([report](evidence/sense-check.md), HOLD with 19 findings) kept the core idea of a fixed parameterised vocabulary plus named local rules, but narrowed it in three ways:
 
-**The key decision, and why now.** On 1 December an independent critique advised against a declarative format, because astrid-dev was the only consumer and TOML would drift toward an expression language. That has changed: astrid-dev, Astrid Marketing, Otto's own `dev/` and RD-4 now need the same commands. The critique's risk is answered by a fixed parameterised vocabulary plus named local rules, with no expressions. See [inputs](inputs.md#planning-evidence) for the alternatives.
+- **Policy stays local.** Otto gains the bindings that actually remove Python, not astrid-dev's policy.
+- **Sends are safe.** Outbound effects carry an exact-item consent and idempotence contract.
+- **Review before publication.** The integrated candidate is reviewed before any tag.
+
+Every finding was accepted; see [dispositions](inputs.md#sense-check-dispositions).
 
 ## Sequence and readiness
 
-**DT-1 inventory and contract** (read-only), then **RS1**, which reviews the contract because everything after builds on it. Then three tasks in parallel on disjoint modules:
+1. **DT-1, inventory and contract.** Read-only.
+2. **RS1,** reviewing the contract and the two worked declarations.
+3. **DT-2 (declaration bodies, bindings and named rules) and DT-3 (built-ins and the safe-send contract),** sequenced because both touch the loader. DT-4 (guidance and the discovery proof) follows DT-2.
+4. **DT-5 (astrid-dev `task close` trial) and DT-6 (Marketing launch trial),** run in parallel against the same installable candidate.
+5. **R** on that exact integrated candidate.
+6. **DT-7: publication and adoption,** after the owner's tag.
+7. **DT-8: the remaining astrid-dev commands,** after re-estimation.
 
-- **DT-2:** loader and schema.
-- **DT-3:** guards and evidence.
-- **DT-4:** effects and outbound adapters.
-
-An Otto release follows, and the owner pushes the tag. Then **DT-5** (astrid-dev migration) and **DT-6** (Marketing) run in parallel, **DT-7** adds guidance, and the final **R** closes the plan. See [tasks](tasks.md).
-
-Prerequisites:
-
-- **DT-5** waits for Plan 117 to land on astrid-dev `main`.
-- **DT-6** needs a Discord webhook for a scratch channel. X stays dry-run unless the owner provides API access (D4).
+A product defect found by a consumer goes back to its owning card and produces a successor candidate. See [tasks](tasks.md).
 
 Recording this plan authorizes no implementation, release, post or repository change.
 
@@ -73,25 +90,41 @@ Recording this plan authorizes no implementation, release, post or repository ch
 
 **Consumes:**
 
-- Otto `v0.3.0` (`2c444949`): transitions and effects.
-- astrid-dev Plan 117's merged transition tables and tests, at the landed `main` SHA recorded at DT-5 dispatch.
-- Astrid Marketing `main` (`c9a62f9a`) records and `scripts/workspace.py`.
-- RD-4's delivery invariants.
+- Otto `v0.3.0` (`2c444949`): `otto/transitions.py`, `otto/effects.py`, `otto/pipelines.py` (the TOML declaration precedent) and `docs/contract.md`;
+- astrid-dev Plan 117, at the landed `main` SHA recorded at DT-5 dispatch, with its open, closed and declined finding dispositions;
+- Astrid Marketing `main`: its records, checks, views and approval rules.
 
 **Produces:**
 
-- The declaration format and vocabulary in Otto's contract and guidance, in a released Otto version.
-- astrid-dev and Astrid Marketing pinned to that version, with declarations in place of the Python they replace.
-- The vocabulary that release-lane-delivery RD-4 consumes for its delivery guards. RD-4 should declare through it rather than add its own registration path; coordinate with that lane.
+- the amended public contract, the declaration loader and named-rule contract, the built-ins and the safe-send helper, in a reviewed and released Otto;
+- both consumers pinned to it, each with a recovery pin;
+- an inventory showing which astrid-dev callbacks were retained, reused, moved or deleted.
+
+release-lane-delivery may adopt the facility for a specific shared operation if its RD-1 or RD-4 owners identify one. That is their decision, not a dependency created here.
 
 ## Completion
 
-1. In a fresh `otto new` workspace, an agent declares a new guarded command without writing Python. The command refuses with every missing item and makes no change, previews in dry-run, applies once and is a no-op on retry. A malformed declaration fails `otto check`.
-2. **astrid-dev parity:** its transition tests pass against the declarations with unchanged assertions, and the replaced Python is deleted. The final line count of local rules is recorded; the target is under 500 lines, from about 2,700.
-3. **Astrid Marketing `campaign-launch`:**
-   - it refuses on a non-Friday, without recorded approval, and on a placeholder handle;
-   - on an approved Friday it posts to a scratch Discord channel live (X live only if D4 allows), records the post links and marks the campaign active;
-   - a retry posts nothing.
-4. Otto's suite and the agent-test cases for "declare a command" pass. One final review accepts, or closes at its limit with blocking rows done.
+1. **A fresh agent can declare a command.** Given only an installed starter and a small unfamiliar workspace, a low-cost actor finds the guide and writes a declaration. That exact file then passes `otto check`, previews, applies once, does nothing on retry, and refuses with two independently missing items named, each with its source or rule location. An action beyond the recorded authority is refused.
+2. **astrid-dev `task close` runs from a declaration** on the landed Plan 117 commit:
+   - the behavioural assertions are frozen, and only reviewed fixture plumbing changes;
+   - smoke tests pass through both entry points, covering the alias, argument errors, dry-run, exit status, receipts and a restart;
+   - changing the declaration changes behaviour;
+   - the retired registration cannot supply the result;
+   - the inventory reports transition-only Python, declaration size and newly maintained Otto code separately.
 
-**Limits:** recorded identity, not authentication; no concurrency safety within one checkout; outbound adapters are proven only against the channels named in the proof.
+   Acceptance is preserved behaviour and fewer duplicated rules, not a line-count target.
+3. **Marketing `campaign-launch`, on disposable records:**
+   - it refuses with zero sends on a non-Friday, with no approval, on a placeholder handle, with changed copy, a changed destination or poster, and with withdrawn approval;
+   - with fake transports it confirms both sends, records them on the piece's Posts rows, refreshes views, and activates only once every required send is confirmed;
+   - a partial failure (Discord sent, X failed) reconciles on Saturday without a new send;
+   - a lost acknowledgement, a restart before the record write and two independent callers never double-send;
+   - one owner-approved live send to a scratch Discord destination succeeds;
+   - a hand-edited invalid record still fails `otto check`.
+4. **Release and adoption:** R accepts the integrated candidate, or closes at its limit with blocking rows done. After the owner's tag, the published identity is verified, both consumers pin it and re-run their smoke tests, and the previous pin stays available for recovery.
+
+**Limits:**
+
+- identity is recorded, not authenticated;
+- no concurrency safety within one checkout;
+- outbound sends are proven only on the named scratch destination;
+- the remaining astrid-dev commands are covered by DT-8's own proof.
