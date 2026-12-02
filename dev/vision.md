@@ -47,6 +47,7 @@ Otto is **how any workspace works**: the structure, guidance and machinery every
 - A new workspace, made with `otto new`, is useful within its first hour: a stand-up interview, a first project and a fresh agent who can pick it up from the files alone.
 - Real workspaces (astrid-dev, Astrid Marketing, this one) need no local Python for the things Otto claims to cover.
 - A change to Otto's guidance, checks or engine reaches those workspaces by bumping one pin.
+- A new workspace gets every structure a real workspace has proved generic, such as the vision with its pillars, principles and gaps, by default and without copying it.
 - An improvement loop runs as a workflow, not by hand: friction becomes a gap, a fix lands at its home and a re-run proves it.
 - astrid-dev keeps only what is its own: every generic rule, procedure, template and script it once carried is deleted, and it runs on a released Otto package.
 
