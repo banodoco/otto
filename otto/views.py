@@ -266,6 +266,95 @@ def _index_parts(text: str, target: str, region: str) -> tuple[str, str]:
     return before, after
 
 
+
+def workstream_index_views(root: Path, config, *, marker_prefix: str | None = None,
+                           required: bool = False) -> tuple[tuple[View, ...], list[str]]:
+    """Generate navigation from canonical role and workstream documents.
+
+    A real index marker in the source README or a role opts in the workspace.
+    An adopting adapter may require the indexes even if all markers were lost.
+    The existing role files define the targets; there is no role-name registry.
+    All marker pairs and source documents are checked before any writes.
+    """
+    from .skills.documents import discover_documents
+
+    root = Path(root).resolve()
+    source = root / config.source_root
+    catalog = source / "README.md"
+    markers = ("<!-- workstreams:start -->", "<!-- workstreams:end -->",
+               "<!-- shared-workstreams:start -->", "<!-- shared-workstreams:end -->")
+    try:
+        # Never inspect a symlinked candidate to decide whether to opt in.
+        if any(path.is_symlink() for path in (source, *source.parents)
+               if path != root and path.is_relative_to(root)):
+            raise ValueError(f"{config.source_root.as_posix()}/ must be a real directory")
+        if not required:
+            role_dir = source / "roles"
+            if role_dir.is_symlink():
+                raise ValueError(f"{role_dir.relative_to(root)} must be a real directory")
+            candidates = (catalog, *sorted(role_dir.glob("*.md")))
+            if not any(path.is_file() and not path.is_symlink()
+                       and any(marker in _blank_fences(path.read_text(encoding="utf-8"))
+                               for marker in markers) for path in candidates):
+                return (), []
+        documents = discover_documents(root, config)
+        roles = tuple(doc for doc in documents if doc.kind == "role")
+        # Otto's authored guidance has its established flat shared layout;
+        # ordinary workspaces use the shared/workstreams directory.
+        shared_folder = (Path("workstreams") if config.source_root == Path("guidance")
+                         else Path("shared/workstreams"))
+
+        def render(root: Path, target: str, folder: Path, shared: bool) -> str:
+            root = root.resolve()
+            region = "shared-workstreams" if shared else "workstreams"
+            before, after = _index_parts((root / target).read_text(encoding="utf-8"), target, region)
+            rows = []
+            for doc in discover_documents(root, config):
+                if doc.kind != "workstream" or doc.relative.parent != folder:
+                    continue
+                title = re.sub(r"([\\\[\]])", r"\\\1", doc.title)
+                link = quote(Path(os.path.relpath(doc.path, (root / target).parent)).as_posix(), safe="/")
+                row = f"- [{title}]({link})"
+                rows.append(row if shared else row + f" — {doc.description}")
+            return (before + f"<!-- {region}:start -->\n" + "\n".join(rows)
+                    + f"\n<!-- {region}:end -->" + after)
+
+        def declaration(name: str, target: Path, folder: Path, shared: bool) -> View:
+            target_name = target.as_posix()
+            return View(name, ((config.source_root / folder / "*.md").as_posix(),),
+                        target_name,
+                        lambda root: render(root, target_name, folder, shared),
+                        "shared-workstreams" if shared else "workstreams",
+                        marker_prefix=marker_prefix)
+
+        views = []
+        for doc in roles:
+            target = config.source_root / doc.relative
+            role = doc.relative.stem
+            views.append(declaration(f"workstream-index-{role}", target,
+                                     doc.relative.with_suffix(""), False))
+        for doc in roles:
+            target = config.source_root / doc.relative
+            views.append(declaration(f"shared-workstream-index-{doc.relative.stem}",
+                                     target, shared_folder, True))
+        views.append(declaration("shared-workstream-index", config.source_root / "README.md",
+                                 shared_folder, True))
+        errors = []
+        for view in views:
+            try:
+                path = root / view.target
+                if path.is_symlink() or not path.is_file():
+                    raise ValueError(f"{view.target}: index target must be an authored regular file")
+                text = path.read_text(encoding="utf-8")
+                _index_parts(_blank_fences(text), view.target, view.region)
+                _index_parts(text, view.target, view.region)
+            except (OSError, UnicodeError, ValueError) as exc:
+                errors.append(str(exc))
+        return tuple(views), errors
+    except (OSError, UnicodeError, ValueError) as exc:
+        return (), [f"agent indexes: {exc}"]
+
+
 def _now_label(value: str) -> str:
     """Keep authored labels readable without embedding their Markdown or HTML."""
     escaped = html.escape(value, quote=False)
@@ -351,10 +440,13 @@ def _builtin_views(workspace) -> tuple[View, ...]:
 
 def load_views(workspace) -> tuple[tuple[View, ...], list[str]]:
     """Resolve built-in views and the declared trusted adapter factory."""
-    builtins = _builtin_views(workspace)
     registration = workspace.config.views
+    indexes, index_errors = workstream_index_views(
+        workspace.root, workspace.skill_config,
+        marker_prefix=registration.marker_prefix if registration else None)
+    builtins = _builtin_views(workspace) + indexes
     if registration is None:
-        return builtins, []
+        return builtins, index_errors
     declaration = ("views", "register")
     error = lambda message: workspace.source_map.error(declaration, message)
     factory = workspace.export(registration.register, declaration=declaration)
@@ -383,7 +475,7 @@ def load_views(workspace) -> tuple[tuple[View, ...], list[str]]:
             raise error(f"duplicate view name {view.name!r}")
         names.add(view.name)
         configured.append(replace(view, marker_prefix=registration.marker_prefix))
-    return tuple(configured), errors
+    return tuple(configured), [*index_errors, *errors]
 
 
 def check_registered(workspace, declared, errors) -> list[str]:
