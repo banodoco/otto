@@ -40,3 +40,11 @@ Observed Otto main [2c7f60e7](https://github.com/banodoco/otto/tree/2c7f60e73b2b
 - [Plan 117](https://github.com/banodoco/astrid-dev/blob/main/plans/117-workflow-cli/tasks.md), WF-4/5/6 own Dev transition/pin, role guidance and transition case proof. Do not take over those reservations.
 - [Change-aware validation](../change-aware-validation/plan.md) owns test selection and CI speed; [Dev #2597](https://github.com/banodoco/astrid-dev/issues/2597) tracks adoption.
 - [Otto #32](https://github.com/banodoco/otto/issues/32), [#38](https://github.com/banodoco/otto/issues/38), [#44](https://github.com/banodoco/otto/issues/44), [#46](https://github.com/banodoco/otto/issues/46), [#47](https://github.com/banodoco/otto/issues/47), [#48](https://github.com/banodoco/otto/issues/48), [#53](https://github.com/banodoco/otto/pull/53). Recheck each issue against current source; do not silently expand this project's scope to all of them.
+
+## F-1 inventory and interface handoff
+
+F-1 is assigned to `otto-foundation-f1-author` under [GO F-1](https://github.com/banodoco/otto/issues/57#issuecomment-7361043743), from `project/complete-workspace-foundation@67502ac087263b859605f64278458abacc9cab20`, on `task/complete-workspace-foundation/F-1`. Its source inventory, proposed shared identity and migration map are in [evidence/f1-inventory.md](evidence/f1-inventory.md). This current assignment supersedes the earlier planning-only launch observations above; it grants no implementation or publication authority.
+
+The author uses the GitHub connector only. The manager owns the actual lane proof and local-only search/build reproduction in its [recorded Otto checkout](https://github.com/banodoco/otto/issues/57#issuecomment-7362090766). Author local commands/tests: not run; no exit or CI run ID claimed. Baseline actor/judge verdicts for Lead check-in, worker hand-off, owner-go refusal and review-stop selection are **actor-run authority pending** before any migration.
+
+F-1/RD-1 must reconcile release/lane context and setup/template requirements before F-3/F-4 interfaces finalize; AD-1 supplies further generic structure candidates. First handoff proof and those join responses are pending. Foundation RS1 remains unconsumed (0/1), as does R (0/1); read-only inventory assistance is not a review round. D1 remains open.
