@@ -14,7 +14,20 @@
 
 **Proof and limits:** The exact fixture, timing boundaries, budgets and prior observations are in [costs.md](costs.md). Use actual test IDs and verdicts rather than summary counts. Compare full and affected results on the same verified candidate; inject relevant faults and missing receipts. Include planning-only, progress-only, role/case, template/pipeline, Python, export, delete/rename, shared policy, mixed and unknown/control-input changes. The proof does not establish that cold-read tests execute tools or that every arbitrary future dependency is mapped.
 
-**Review rounds:** Proposed — at most one RS1 round for the selector/gate contract and at most one final R round for actual required-gate integration and parity. Zero consumed. Record the actual accepted budget at launch under the [lane review rule](../../releases/workspace-delivery/briefs/workspace-delivery.md#reviews-and-decisions).
+**Review rounds:** RS1 allowance was one round and is now consumed (1/1); final R remains at most one round (0/1). RS1 ran in GPT-6.2 / Extra High because Pro was unavailable due to the usage limit. Record the actual accepted budget at launch under the [lane review rule](../../releases/workspace-delivery/briefs/workspace-delivery.md#reviews-and-decisions).
+
+### RS1 verdict and dispositions
+
+[RS1 report](evidence/rs1-selection-contract-review.md), report commit [1aa77e6](https://github.com/banodoco/otto/commit/1aa77e6d54ef96b231e640b1f8614ac683841203), reviewed the exact integrated CI-3 candidate `ac5015d5fde67c7d412a706ee6362b864785d971`. **Accepted for the non-authoritative shadow contract only.** The current report leaves `authoritative=false`, `proof=not-run` and `full_check_required=true`; the ordinary full-check path is unchanged. No CI-3 code fix blocks this bounded shadow outcome. This does not resolve D3 for enforcement, authorize skipped work, or qualify a package.
+
+Keep all four findings as adoption gates on the existing CI-4/CI-5 scope:
+
+- **F1, incomplete declared dependency:** CI-4 must map actual live-tree reads, test groups and family closure and treat unresolved inputs as full; CI-5 must inject a silent missing-edge case and prove the trusted full control catches the omission. Structural `complete` metadata is not semantic completeness.
+- **F2, selector/policy self-exemption:** CI-4/CI-5 must bind an independently trusted selector and policy to the exact base, candidate/merge tree, event/body, pin and workflow; real selector or routing changes cannot weaken the required result.
+- **F3, missing group result:** retain CI-2's full-census shard parity and missing/failed/duplicate/mismatched-tree refusal criteria; CI-4 stays shadow with no skipped required work, and CI-5 must reconcile expected IDs/groups to same-candidate receipts before any enforcement.
+- **F4, case/registry provenance:** CI-4/CI-5 must bind installed runner/guidance and case/export artifact identities and dependencies; declared metadata or blob lists alone are not actor/judge freshness, sandboxing or execution proof.
+
+CI-2 remains held for owner approval. Therefore CI-4 is not ready to start until CI-2 and its other stated prerequisites are satisfied and the orchestrator issues its GO. No new selector framework or automatic model execution is authorized by this review.
 
 **Run start:** Prepared, not launched — the owner's 2 December 2026 request establishes the [workspace delivery lane](../../releases/workspace-delivery/briefs/workspace-delivery.md). Manager slot `otto-validation-manager`, board [#58](https://github.com/banodoco/otto/issues/58), advisor `otto-workspace-orchestrator`, destination `project/change-aware-validation`. First card CI-1, after the lane's preflight; record actual host/session, exact sources, start authority, review budget and hosted census venue before dispatch. Scope/budget and selector decisions remain open; consumer changes retain Plans 114/117 coordination. No release or uncoordinated pin change is authorized by setup.
 
