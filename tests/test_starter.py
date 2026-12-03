@@ -195,6 +195,7 @@ class StarterTests(unittest.TestCase):
             path = self.root / relative
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(content)
+        (self.root / "otto-version.txt").write_text(__version__ + "\n", encoding="utf-8")
         # Match the existing new-workspace prerequisites, without using the
         # shared CLI setup function reserved to F-3.
         views.sync(self.root, vision_summary_view(load_workspace(self.root)))
