@@ -79,6 +79,7 @@ class AgentDocument:
     root: Path | None = None
     source_root: Path | None = None
     content_sha256: str = ""
+    source_text: str = ""
     parent: str | None = None
     parent_id: str | None = None
     applies_to: tuple[str, ...] = ()
@@ -159,7 +160,8 @@ def parse_document(root: Path, path: Path, config: SkillConfig, *,
         raise ValueError(f"source resolves outside {config.source_root.as_posix()}/")
 
     raw = path.read_bytes()
-    metadata, body = frontmatter(raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n"))
+    source_text = raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+    metadata, body = frontmatter(source_text)
     if set(metadata) - {"description", "skill", "parent", "applies_to"}:
         raise ValueError("only description, optional skill, parent and applies_to metadata are supported")
     description = metadata.get("description", "")
@@ -213,7 +215,7 @@ def parse_document(root: Path, path: Path, config: SkillConfig, *,
     origin = origin or f"workspace:{config.workspace_name}"
     return AgentDocument(path, relative, title[2:].strip(), description,
                          body, kind, flag == "true", config.namespace,
-                         origin, root, config.source_root, sha256(raw).hexdigest(),
+                         origin, root, config.source_root, sha256(raw).hexdigest(), source_text,
                          parent=parent, applies_to=audience,
                          package_version=__version__ if origin == "otto" else None,
                          declared_pin=config.declared_pin)
@@ -287,7 +289,8 @@ def _bindings(document: AgentDocument) -> tuple[RoleBinding, ...]:
         raise ValueError(f"{document.canonical_id}: cannot resolve heading anchors")
     seen: set[str] = set()
     rows: list[RoleBinding] = []
-    for index, (_, title, anchor) in zip(headings_by_line, anchors):
+    annotated: set[int] = set()
+    for index, (level, title, anchor) in zip(headings_by_line, anchors):
         raw = markdown_heading_anchors(visible[index])[0][2]
         if not raw or raw in seen:
             raise ValueError(f"{document.canonical_id}: duplicate or empty stable anchor {raw!r}")
@@ -297,8 +300,14 @@ def _bindings(document: AgentDocument) -> tuple[RoleBinding, ...]:
             continue
         annotation = re.fullmatch(r"<!-- applies_to: (.+) -->[ \t]*\r?\n?", visible[following])
         if annotation:
+            if level == 1:
+                raise ValueError(f"{document.canonical_id}: applies_to must name a clause or setting")
+            annotated.add(following)
             rows.append(RoleBinding(document, title, anchor, _audience(annotation[1]),
                                     "setting" if document.relative.name == "settings.md" else "clause"))
+    if any(re.search(r"<!--\s*applies_to\b", line) and index not in annotated
+           for index, line in enumerate(visible)):
+        raise ValueError(f"{document.canonical_id}: malformed or misplaced applies_to annotation")
     return tuple(rows)
 
 
@@ -307,15 +316,17 @@ def role_bindings(documents: tuple[AgentDocument, ...]) -> tuple[RoleBinding, ..
     common = next((doc for doc in documents if doc.origin == "otto"
                    and doc.relative == Path("settings.md")), None)
     if common is not None:
-        from .builder import _real_anchors
-        anchors = _real_anchors(common.body)
+        from .builder import _active_lines
+        common_lines = common.body.splitlines(keepends=True)
+        visible_common = "".join(line if active else "\n"
+                                 for line, active in zip(common_lines, _active_lines(common_lines)))
+        anchors = {anchor for level, _, anchor in markdown_heading_anchors(visible_common) if level > 1}
         defaults = {binding.anchor: binding for binding in bindings
                     if binding.kind == "setting" and binding.document == common}
         for doc in documents:
             if doc.origin == "otto" or doc.relative != Path("settings.md"):
                 continue
             # The H1 names the page; subsequent headings identify overrides.
-            from .builder import _active_lines
             lines = doc.body.splitlines(keepends=True)
             visible = "".join(line if active else "\n"
                               for line, active in zip(lines, _active_lines(lines)))
@@ -327,14 +338,15 @@ def role_bindings(documents: tuple[AgentDocument, ...]) -> tuple[RoleBinding, ..
             explicit = {binding.anchor: binding for binding in bindings
                         if binding.document == doc}
             for anchor, title in overrides.items():
-                if anchor in defaults and anchor not in explicit:
-                    bindings.append(RoleBinding(doc, title, anchor, defaults[anchor].roles, "setting"))
+                if anchor in defaults:
+                    if anchor in explicit and set(explicit[anchor].roles) != set(defaults[anchor].roles):
+                        raise ValueError(f"{doc.canonical_id}#{anchor}: a setting override cannot change its audience")
+                    if anchor not in explicit:
+                        bindings.append(RoleBinding(doc, title, anchor, defaults[anchor].roles, "setting"))
     return tuple(bindings)
 
 
 def _lookup(documents: tuple[AgentDocument, ...], identity: str) -> AgentDocument:
-    from urllib.parse import unquote
-    identity = unquote(identity)
     if ":" in identity:
         matches = [doc for doc in documents if doc.canonical_id == identity]
     else:
@@ -453,7 +465,9 @@ def document_provenance(doc: AgentDocument) -> dict:
         "kind": doc.kind, "owner": doc.owner, "title": doc.title,
         "description": doc.description, "skill": doc.skill,
         "skill_name": doc.skill_name, "effective": doc.effective,
-        "package_version": doc.package_version, "declared_pin": doc.declared_pin,
+        "package_version": doc.package_version,
+        "declared_pin": ({"commit": doc.declared_pin[0], "tag": doc.declared_pin[1]}
+                         if doc.declared_pin else None),
         "verified_commit": None, "content_sha256": doc.content_sha256,
         "replaces": doc.replaces, "replaced_by": doc.replaced_by,
         "parent": doc.parent, "parent_id": doc.parent_id,
@@ -462,7 +476,11 @@ def document_provenance(doc: AgentDocument) -> dict:
 
 
 def read_document(root: Path, config: SkillConfig, identity: str) -> AgentDocument:
-    return _lookup(discover_documents(root, config, include_replaced=True), identity)
+    inventory = discover_documents(root, config, include_replaced=True)
+    doc = _lookup(inventory, identity)
+    from .builder import _rewrite_links
+    _rewrite_links(doc, doc.root, inventory=inventory)
+    return doc
 
 
 def validate_documents(root: Path, config: SkillConfig) -> list[str]:

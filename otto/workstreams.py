@@ -25,6 +25,11 @@ class Workstream:
     parent: str | None = None
     parent_id: str | None = None
     applies_to: tuple[str, ...] = ()
+    skill: bool = False
+    skill_name: str | None = None
+    package_version: str | None = None
+    content_sha256: str = ""
+    replaces: str | None = None
 
 
 @dataclass(frozen=True)
@@ -92,6 +97,7 @@ def select_workstreams(documents: tuple[AgentDocument, ...], *,
     if not include_shared:
         scope += "-no-shared"
     matches = []
+    by_id = {doc.canonical_id: doc for doc in documents}
     for doc in documents:
         if doc.kind != "workstream":
             continue
@@ -112,8 +118,14 @@ def select_workstreams(documents: tuple[AgentDocument, ...], *,
         path = doc.source_path
         workstream = Workstream(doc.relative.stem, doc.title, doc.description,
                                 path, owner, category, doc.canonical_id, doc.origin,
-                                doc.parent, doc.parent_id, doc.applies_to)
-        matches.append((group, tuple(-value for value in relevance), path, workstream))
+                                doc.parent, doc.parent_id, doc.applies_to,
+                                doc.skill, doc.skill_name, doc.package_version, doc.content_sha256,
+                                doc.replaces)
+        # Keep the existing query ranking. For equal relevance, parent and
+        # child share one key and the parent precedes its children.
+        parent_path = by_id[doc.parent_id].source_path if doc.parent_id else path
+        ordering = (parent_path, bool(doc.parent_id), path, doc.canonical_id)
+        matches.append((group, tuple(-value for value in relevance), ordering, workstream))
     matches.sort(key=lambda item: item[:3])
     return SearchResult(role, query, scope, tuple(item[3] for item in matches))
 
@@ -149,6 +161,11 @@ def render_workstreams(result: SearchResult, format: str = "text") -> str:
                 "canonical-id": _xml_safe(item.canonical_id), "origin": _xml_safe(item.origin),
                 "parent": _xml_safe(item.parent or ""), "parent-id": _xml_safe(item.parent_id or ""),
                 "applies-to": _xml_safe(",".join(item.applies_to)),
+                "skill": "true" if item.skill else "false",
+                "skill-name": _xml_safe(item.skill_name or ""),
+                "package-version": _xml_safe(item.package_version or ""),
+                "content-sha256": item.content_sha256,
+                "replaces": _xml_safe(item.replaces or ""),
             })
             ET.SubElement(node, "title").text = _xml_safe(item.title)
             ET.SubElement(node, "description").text = _xml_safe(item.description)
@@ -215,6 +232,10 @@ def role_sections(role: str | None, documents: tuple[AgentDocument, ...], *, lin
             continue
         target = link(binding.document) + "#" + binding.anchor
         entry = f"- [{_label(binding.title)}]({target})"
+        if binding.kind == "setting" and sum(
+                other.kind == "setting" and other.anchor == binding.anchor
+                and role in other.roles for other in bindings) > 1:
+            entry += " (default)" if binding.document.origin == "otto" else " (workspace override)"
         (settings if binding.kind == "setting" else binds).append(entry)
     own = [item for item in result.workstreams if item.owner == role]
     shared = [item for item in result.workstreams if item.owner is None]

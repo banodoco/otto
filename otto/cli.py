@@ -23,7 +23,8 @@ def _parser() -> argparse.ArgumentParser:
         description="An importable framework for Markdown-first organisations.",
         epilog=(
             "Commands: new, list, check, views generate, skills build, "
-            "skills check, skills install, pipeline list, pipeline show, workstreams, agent-test, transition."
+            "skills check, skills install, pipeline list, pipeline show, guidance list, guidance show, "
+            "workstreams, agent-test, transition."
         ),
     )
     parser.add_argument("--version", action="store_true", help="show Otto's version")
@@ -206,8 +207,8 @@ def _guidance(args) -> int:
     effective = tuple(item for item in inventory if item.effective)
     # Keep both the authored source and the derived role view available. Links
     # are resolved from the actual source before rendering cross-origin IDs.
-    original = doc.path.read_text(encoding="utf-8")
-    portable = _rewrite_links(doc, doc.root, portable=True)
+    original = doc.source_text
+    portable = _rewrite_links(doc, doc.root, portable=True, inventory=inventory)
     body = render_role_document(replace(doc, body=portable), effective)
     if args.json:
         print(json.dumps({**document_provenance(doc), "source": original,
@@ -215,6 +216,7 @@ def _guidance(args) -> int:
     else:
         print(f"{doc.canonical_id} — {doc.source_path}")
         print(f"Source SHA-256: {doc.content_sha256}")
+        print(original.split("\n---\n", 1)[0] + "\n---\n")
         print(body, end="" if body.endswith("\n") else "\n")
     return 0
 

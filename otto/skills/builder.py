@@ -162,7 +162,8 @@ def _mask_code_spans(line: str) -> str:
     return _CODE_SPAN.sub(lambda match: "".join("\n" if ch == "\n" else "\r" if ch == "\r" else " " for ch in match.group(0)), line)
 
 
-def _rewrite_links(source: AgentDocument, root: Path, *, portable: bool = False) -> str:
+def _rewrite_links(source: AgentDocument, root: Path, *, portable: bool = False,
+                   inventory: tuple[AgentDocument, ...] | None = None) -> str:
     """Validate and rewrite inline and full/collapsed/shortcut reference links."""
     lines = source.body.splitlines(keepends=True)
     active = _active_lines(lines)
@@ -189,6 +190,20 @@ def _rewrite_links(source: AgentDocument, root: Path, *, portable: bool = False)
                 f"{source.relative}: file: or absolute filesystem link is not portable: {address}"
             )
         if _SCHEME.match(address):
+            # Canonical guidance links emitted by the role views are not
+            # arbitrary external URLs. Verify exact source identity/fragment
+            # against the same complete inventory, without following an edge.
+            if address.startswith(("otto:", "workspace:")):
+                identity, _, fragment = address.partition("#")
+                identity, _, _ = identity.partition("?")
+                identity = unquote(identity)
+                if inventory is None:
+                    raise ValueError(f"{source.relative}: guidance link needs the resolved inventory: {address}")
+                matches = [doc for doc in inventory if doc.canonical_id == identity]
+                if len(matches) != 1:
+                    raise ValueError(f"{source.relative}: missing or ambiguous guidance link: {address}")
+                if fragment and unquote(fragment) not in _real_anchors(matches[0].body):
+                    raise ValueError(f"{source.relative}: missing heading in {address}")
             return address
         pathpart, sep, anchor = address.partition("#")
         pathpart, _, query = pathpart.partition("?")
@@ -316,7 +331,7 @@ def render_skill(doc: AgentDocument, root: Path, *, config: SkillConfig | None =
     if not doc.skill or doc.skill_name is None:
         raise ValueError(f"{doc.relative}: not opted in as a skill")
     from dataclasses import replace
-    content = _rewrite_links(doc, doc.root or Path(root).resolve())
+    content = _rewrite_links(doc, doc.root or Path(root).resolve(), inventory=inventory)
     if doc.origin == "otto" and doc.kind == "role" and inventory is not None:
         from otto.workstreams import render_role_document
         content = render_role_document(replace(doc, body=content), inventory)
@@ -341,7 +356,7 @@ def expected_packages(root: Path, config: SkillConfig) -> dict[str, tuple[str, s
     # follow a local replacement.
     for doc in inventory:
         if doc.origin == "otto":
-            _rewrite_links(doc, doc.root)
+            _rewrite_links(doc, doc.root, inventory=inventory)
     effective = tuple(doc for doc in inventory if doc.effective)
     for doc in effective:
         if doc.skill:
@@ -350,7 +365,7 @@ def expected_packages(root: Path, config: SkillConfig) -> dict[str, tuple[str, s
                 source = (f"otto:{doc.source_path}\nversion: {doc.package_version}\n"
                           f"sha256: {doc.content_sha256}\n")
             result[doc.skill_name] = (
-                render_skill(doc, root, config=config, inventory=effective),
+                render_skill(doc, root, config=config, inventory=inventory),
                 source,
             )
     return dict(sorted(result.items()))
@@ -368,7 +383,7 @@ def _output_root(root: Path, config: SkillConfig) -> Path:
 
 
 def _inherited_marker(source: str) -> bool:
-    return source.startswith("otto:")
+    return source.startswith("otto:guidance/")
 
 
 def _repo_link(config: SkillConfig, source: str) -> str:
