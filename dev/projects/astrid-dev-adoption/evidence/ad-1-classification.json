@@ -1,0 +1,2401 @@
+{
+  "schema": 1,
+  "repository": "banodoco/astrid-dev",
+  "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+  "tree": "1a216b0106bf6d6605a7a621e77d5749cedfbcf1",
+  "otto_authority_commit": "67502ac087263b859605f64278458abacc9cab20",
+  "tracked_paths": 5892,
+  "ls_tree_sha256": "11302dbcdce0f3a27bb0dd98d0c609bd967d9946dcebc034d365bb9d1249aa4b",
+  "inventory_columns": [
+    "path",
+    "mode",
+    "object_type",
+    "object_sha",
+    "disposition",
+    "reason_id",
+    "owner",
+    "adoption",
+    "reason"
+  ],
+  "inventory_sha256": "fc2826d0e776ab4cc869f0a87aa69ae09bcc08ae73cac525d4d2e409cb625b19",
+  "reference_pattern": "run-contract(?:\\.md|/)|(?:templates/(?:project|gap|release)|vision/templates)|(?:agent_documents|skill_builder|skill_installer|vision_subject|pack_shape|relationships)\\.py",
+  "reference_files": 1349,
+  "reference_lines": 4404,
+  "reference_sha256": "342d545e672fa2512dbda3ef922cdc22878d549e301ce8d07c8c80e36b37b7f8",
+  "semantics": "Proposed conditional adoption dispositions, not executed changes. Exact paths override family prefixes; exactly one family must match otherwise. Every row includes a concrete reason. No catch-all is allowed.",
+  "counts": {
+    "replace": 186,
+    "keep-as-local": 5682,
+    "delete": 24
+  },
+  "root_counts": {
+    ".github": 16,
+    ".gitignore": 1,
+    "CONTRIBUTING.md": 1,
+    "README.md": 1,
+    "agent": 60,
+    "agent-tests": 71,
+    "docs": 138,
+    "env": 15,
+    "otto.toml": 1,
+    "pipelines": 2,
+    "plans": 4648,
+    "releases": 648,
+    "scripts": 238,
+    "strategy.md": 1,
+    "templates": 16,
+    "vision": 35
+  },
+  "rules": [
+    {
+      "id": "path-scripts-agent-documents-py",
+      "disposition": "delete",
+      "owner": "foundation F-2",
+      "adoption": "AD-2",
+      "reason": "Thin Otto document-reader facade; rebind all consumers to the accepted inherited resolver before retiring it.",
+      "paths": [
+        "scripts/agent_documents.py"
+      ]
+    },
+    {
+      "id": "path-scripts-agent-reference-inventory-py",
+      "disposition": "keep-as-local",
+      "owner": "adoption manager",
+      "adoption": "AD-5 residue",
+      "reason": "Read-only audit of Astrid legacy skill-path migration; no common runtime replacement is promised. Retain its audit and tests until their debt is explicitly retired.",
+      "paths": [
+        "scripts/agent_reference_inventory.py"
+      ]
+    },
+    {
+      "id": "path-scripts-agent-tests-py",
+      "disposition": "replace",
+      "owner": "foundation F-5; validation CI-4",
+      "adoption": "AD-2/AD-5",
+      "reason": "Replace the duplicate local parser/prompt/status/coverage runner with the shipped Otto runner; preserve case IDs, original expectations, chains, blinded inputs and existing evidence. No actor execution is authorized here.",
+      "paths": [
+        "scripts/agent_tests.py"
+      ]
+    },
+    {
+      "id": "path-scripts-astrid-dev-py",
+      "disposition": "replace",
+      "owner": "foundation; delivery; validation; declared-transitions",
+      "adoption": "AD-2/AD-4/CI-4/AD-5",
+      "reason": "Delegate only shared CLI functions actually shipped; keep product commands and Plan117 transition spelling, argument forwarding, receipts and refusal exits. DT-5/7/8 own transition migration.",
+      "paths": [
+        "scripts/astrid_dev.py"
+      ]
+    },
+    {
+      "id": "path-scripts-auto-merge-py",
+      "disposition": "delete",
+      "owner": "contribution CA-2/CA-4",
+      "adoption": "AD-3",
+      "reason": "Move common eligibility into Otto after exact regression parity; preserve trusted policy, full file inventory, rename/patch refusals and protected release fields. Add accepted type and exact target-branch guards.",
+      "paths": [
+        "scripts/auto_merge.py"
+      ]
+    },
+    {
+      "id": "path-scripts-auto-merge-author-py",
+      "disposition": "delete",
+      "owner": "contribution CA-2/CA-4",
+      "adoption": "AD-3",
+      "reason": "Move verified author identity/permission normalization into Otto; retain exact numeric ID/login and fail-closed unknown/revoked permission handling.",
+      "paths": [
+        "scripts/auto_merge_author.py"
+      ]
+    },
+    {
+      "id": "path-scripts-board-health-py",
+      "disposition": "keep-as-local",
+      "owner": "Astrid owner; delivery; Plan119 future owner",
+      "adoption": "AD-5 residue",
+      "reason": "Dev release/task/move health report and thresholds; this lane does not promise a replacement watcher or scheduler. Preserve distinct liveness and report-age settings.",
+      "paths": [
+        "scripts/board_health.py"
+      ]
+    },
+    {
+      "id": "path-scripts-boards-py",
+      "disposition": "keep-as-local",
+      "owner": "Plan119 BD-4 future owner",
+      "adoption": "AD-5 residue",
+      "reason": "Existing Dev release-board roster; preserve its canonical boards and exact-session consumer seam. Shared transport may be rebound, but no replacement watcher is authorized.",
+      "paths": [
+        "scripts/boards.py"
+      ]
+    },
+    {
+      "id": "path-scripts-check-completion-py",
+      "disposition": "replace",
+      "owner": "delivery RD-4/RD-5",
+      "adoption": "AD-4",
+      "reason": "Use shipped shared done/evidence mechanism while retaining Dev gap-outcome and PR completion-assessment policy as local rules.",
+      "paths": [
+        "scripts/check_completion.py"
+      ]
+    },
+    {
+      "id": "path-scripts-check-docs-py",
+      "disposition": "replace",
+      "owner": "foundation; delivery",
+      "adoption": "AD-2/AD-4",
+      "reason": "Remove shared Markdown/structure duplication only with parity; retain Astrid version strategy, ledger immutability, product release payload and domain checks.",
+      "paths": [
+        "scripts/check_docs.py"
+      ]
+    },
+    {
+      "id": "path-scripts-check-gap-boundaries-py",
+      "disposition": "keep-as-local",
+      "owner": "Astrid owner",
+      "adoption": "AD-5 residue",
+      "reason": "First-principles gap change/retirement PR assessment is local policy. Generic vision templates alone do not replace that decision gate.",
+      "paths": [
+        "scripts/check_gap_boundaries.py"
+      ]
+    },
+    {
+      "id": "path-scripts-check-project-planning-py",
+      "disposition": "replace",
+      "owner": "foundation F-4; delivery RD-4",
+      "adoption": "AD-2/AD-4",
+      "reason": "Use inherited pack and planning-evidence mechanics; retain Dev evidence labels and new/opted-in versus legacy-pack semantics.",
+      "paths": [
+        "scripts/check_project_planning.py"
+      ]
+    },
+    {
+      "id": "path-scripts-checks-py",
+      "disposition": "replace",
+      "owner": "foundation; delivery; validation",
+      "adoption": "AD-2/AD-4/CI-4",
+      "reason": "Reserve functions separately: shared structure/skills, delivery readiness, and impact selection. Retain local product/ledger/gap rules, one registration and catalog-error suppression behavior.",
+      "paths": [
+        "scripts/checks.py"
+      ]
+    },
+    {
+      "id": "path-scripts-claim-project-py",
+      "disposition": "keep-as-local",
+      "owner": "contribution CA-3; Astrid owner",
+      "adoption": "AD-3 conditional",
+      "reason": "Retain the default-off privileged claim path unless optional claim automation is accepted, shipped, proved equivalent and approved by the Astrid owner; preserve all claim assertions.",
+      "paths": [
+        "scripts/claim_project.py"
+      ]
+    },
+    {
+      "id": "path-scripts-contribution-api-py",
+      "disposition": "replace",
+      "owner": "contribution CA-2; DT/Plan119 consumers",
+      "adoption": "AD-3/AD-5",
+      "reason": "Rebind shared REST transport for all bot, board, release and Plan117 callers before retiring any wrapper. Preserve pagination, plain-file validation, 404-only absence and failure behavior.",
+      "paths": [
+        "scripts/contribution_api.py"
+      ]
+    },
+    {
+      "id": "path-scripts-export-public-vision-py",
+      "disposition": "keep-as-local",
+      "owner": "Astrid App/Dev owners",
+      "adoption": "AD-5 residue",
+      "reason": "Astrid public feed, App parser schema, roadmap and publication contract remain local; F-4 owns generic vision-summary mechanics only.",
+      "paths": [
+        "scripts/export_public_vision.py"
+      ]
+    },
+    {
+      "id": "path-scripts-gap-relationships-py",
+      "disposition": "replace",
+      "owner": "foundation F-4; Astrid App owner",
+      "adoption": "AD-2",
+      "reason": "Use inherited aspiration/gap structure while retaining App schema-v1 element projection, exact primary/supporting relationships and source containment.",
+      "paths": [
+        "scripts/gap_relationships.py"
+      ]
+    },
+    {
+      "id": "path-scripts-golden-py",
+      "disposition": "keep-as-local",
+      "owner": "Astrid owner; validation CI-1",
+      "adoption": "AD-5 residue",
+      "reason": "Dev diagnostic/public-vision fixture oracle; retain assertions and classify real-tree copying cost. No blanket golden regeneration or second generic runner.",
+      "paths": [
+        "scripts/golden.py"
+      ]
+    },
+    {
+      "id": "path-scripts-issue-intake-py",
+      "disposition": "delete",
+      "owner": "contribution CA-3",
+      "adoption": "AD-3",
+      "reason": "Use common low-permission intake while retaining additive local vocabulary and real IDs; preserve five-label limit, bot/PR skip and no post/edit/close/remove behavior.",
+      "paths": [
+        "scripts/issue_intake.py"
+      ]
+    },
+    {
+      "id": "path-scripts-lifecycle-py",
+      "disposition": "delete",
+      "owner": "foundation; adoption",
+      "adoption": "AD-2/AD-5",
+      "reason": "Compatibility alias to otto.lifecycle; rebind generated/source references and fixture patch targets before retirement.",
+      "paths": [
+        "scripts/lifecycle.py"
+      ]
+    },
+    {
+      "id": "path-scripts-model-usage-py",
+      "disposition": "keep-as-local",
+      "owner": "Astrid owner",
+      "adoption": "AD-5 residue",
+      "reason": "Append-only route telemetry is a local observer with no promised replacement in this lane; reported runtime labels are not independent execution proof.",
+      "paths": [
+        "scripts/model_usage.py"
+      ]
+    },
+    {
+      "id": "path-scripts-otto-dev-py",
+      "disposition": "replace",
+      "owner": "foundation; delivery; validation; declared-transitions",
+      "adoption": "AD-2/AD-4/CI-4/AD-5",
+      "reason": "Split by function: shared record/check/view/readiness composition may move when shipped; keep local domain interpretation and landed Plan117 callbacks, guards and evidence readers for DT-5/7/8.",
+      "paths": [
+        "scripts/otto_dev.py"
+      ]
+    },
+    {
+      "id": "path-scripts-pack-shape-py",
+      "disposition": "delete",
+      "owner": "foundation F-4",
+      "adoption": "AD-2",
+      "reason": "Use canonical installed pack/template validation after parity; preserve checking new packs only, not rewriting historical or merely renamed packs.",
+      "paths": [
+        "scripts/pack_shape.py"
+      ]
+    },
+    {
+      "id": "path-scripts-project-contract-py",
+      "disposition": "keep-as-local",
+      "owner": "Astrid owner",
+      "adoption": "AD-5 residue",
+      "reason": "Dev primary-gap versus foundational-enabler semantics remain local; generic IDs/readers may be delegated without removing the domain rule.",
+      "paths": [
+        "scripts/project_contract.py"
+      ]
+    },
+    {
+      "id": "path-scripts-project-delivery-py",
+      "disposition": "replace",
+      "owner": "delivery RD-2/RD-4",
+      "adoption": "AD-4",
+      "reason": "Use canonical record/pipeline composition instead of duplicate facade; preserve Dev goal-gap-project-release meaning and frozen-issue interpretation.",
+      "paths": [
+        "scripts/project_delivery.py"
+      ]
+    },
+    {
+      "id": "path-scripts-project-query-py",
+      "disposition": "keep-as-local",
+      "owner": "Astrid owner",
+      "adoption": "AD-5 residue",
+      "reason": "Astrid milestone targeting, late allocation and release grouping are local domain policy; use common readers where shipped.",
+      "paths": [
+        "scripts/project_query.py"
+      ]
+    },
+    {
+      "id": "path-scripts-records-py",
+      "disposition": "replace",
+      "owner": "foundation; delivery",
+      "adoption": "AD-2/AD-4",
+      "reason": "Replace common readers through accepted seams while retaining numeric releases, product Branches tables, issue-ledger shape, milestone and Final payload interpretation.",
+      "paths": [
+        "scripts/records.py"
+      ]
+    },
+    {
+      "id": "path-scripts-relationships-py",
+      "disposition": "delete",
+      "owner": "delivery RD-2; adoption",
+      "adoption": "AD-4/AD-5",
+      "reason": "Retire the Otto graph compatibility facade after canonical declarations/adapters preserve its relationship, schema and diagnostic assertions.",
+      "paths": [
+        "scripts/relationships.py"
+      ]
+    },
+    {
+      "id": "path-scripts-release-branches-py",
+      "disposition": "keep-as-local",
+      "owner": "Astrid release Lead",
+      "adoption": "AD-5 residue",
+      "reason": "Multi-product branch/ancestry and repository mapping policy; unavailable live evidence remains not verified, not a generic delivery success.",
+      "paths": [
+        "scripts/release_branches.py"
+      ]
+    },
+    {
+      "id": "path-scripts-release-carry-py",
+      "disposition": "replace",
+      "owner": "delivery RD-5",
+      "adoption": "AD-4",
+      "reason": "Adopt shared carry/preservation with explicit Dev grammar as needed; retain row and whole-plan moves, picked-up rows, continuation refs and published-history behavior.",
+      "paths": [
+        "scripts/release_carry.py"
+      ]
+    },
+    {
+      "id": "path-scripts-release-gate-py",
+      "disposition": "keep-as-local",
+      "owner": "Astrid owner/release Lead",
+      "adoption": "AD-5 residue",
+      "reason": "Owner-account approval of a merged Draft-to-Final PR and its exact bytes is Astrid product publication policy; Otto package qualification cannot substitute.",
+      "paths": [
+        "scripts/release_gate.py"
+      ]
+    },
+    {
+      "id": "path-scripts-release-issues-py",
+      "disposition": "keep-as-local",
+      "owner": "Astrid release Lead",
+      "adoption": "AD-5 residue",
+      "reason": "Dev candidate issue labels, frozen release ledger and product membership remain local; shared REST transport may be rebound.",
+      "paths": [
+        "scripts/release_issues.py"
+      ]
+    },
+    {
+      "id": "path-scripts-release-record-py",
+      "disposition": "keep-as-local",
+      "owner": "Astrid release Lead",
+      "adoption": "AD-5 residue",
+      "reason": "Immutable Final records, App/Agent/Runtime SHA tuple, schema digest, install-manifest readback and semantic product version rules remain local.",
+      "paths": [
+        "scripts/release_record.py"
+      ]
+    },
+    {
+      "id": "path-scripts-release-status-py",
+      "disposition": "replace",
+      "owner": "delivery RD-2/RD-5",
+      "adoption": "AD-4",
+      "reason": "Use shared status/preservation seam while retaining Dev Draft/Final and pre-R15 history policy; never refresh published records.",
+      "paths": [
+        "scripts/release_status.py"
+      ]
+    },
+    {
+      "id": "path-scripts-review-intake-py",
+      "disposition": "delete",
+      "owner": "contribution CA-3",
+      "adoption": "AD-3",
+      "reason": "Common review queue routing replaces local script; retain trusted current owner, Project/Review request/Completion assessment and label/comment-only authority.",
+      "paths": [
+        "scripts/review_intake.py"
+      ]
+    },
+    {
+      "id": "path-scripts-rule-homes-py",
+      "disposition": "replace",
+      "owner": "foundation F-2/F-6; delivery RD-3",
+      "adoption": "AD-2/AD-4",
+      "reason": "Replace run-contract-era allowlists and copied-table homes with real operating-contract/settings/parent/role-section checks; current checks are not a general inherited-copy refusal.",
+      "paths": [
+        "scripts/rule_homes.py"
+      ]
+    },
+    {
+      "id": "path-scripts-run-prepare-py",
+      "disposition": "replace",
+      "owner": "foundation F-3; delivery RD-4",
+      "adoption": "AD-2/AD-4",
+      "reason": "Adopt shared readiness with local repository aliases/product scope/release bindings; preserve fetched-source and owner-go refusals plus unsupported-host limits.",
+      "paths": [
+        "scripts/run_prepare.py"
+      ]
+    },
+    {
+      "id": "path-scripts-skill-builder-py",
+      "disposition": "delete",
+      "owner": "foundation F-2",
+      "adoption": "AD-2",
+      "reason": "Retire thin Otto builder wrapper after consumers and lock/crash fault-injection tests are mapped to the inherited interface.",
+      "paths": [
+        "scripts/skill_builder.py"
+      ]
+    },
+    {
+      "id": "path-scripts-skill-installer-py",
+      "disposition": "delete",
+      "owner": "foundation F-2",
+      "adoption": "AD-2",
+      "reason": "Retire thin Otto installer wrapper only after foreign ownership, partial-install and cleanup-failure parity; no real user installation is implied.",
+      "paths": [
+        "scripts/skill_installer.py"
+      ]
+    },
+    {
+      "id": "path-scripts-sweep-check-py",
+      "disposition": "keep-as-local",
+      "owner": "Astrid product proof owner",
+      "adoption": "AD-5 residue",
+      "reason": "Product repository baseline/sweep mapping and cross-checkout proof remain local; F-4 optional templates do not authorize replacing this runner.",
+      "paths": [
+        "scripts/sweep_check.py"
+      ]
+    },
+    {
+      "id": "path-scripts-views-py",
+      "disposition": "replace",
+      "owner": "foundation F-2/F-4; delivery; validation",
+      "adoption": "AD-2/AD-4/CI-4",
+      "reason": "Use inherited role/vision/catalog generators and shared status where shipped; keep authored strategy/public-feed policy and preserve source identity/stale-output checks.",
+      "paths": [
+        "scripts/views.py"
+      ]
+    },
+    {
+      "id": "path-scripts-vision-subject-py",
+      "disposition": "delete",
+      "owner": "foundation F-4",
+      "adoption": "AD-2",
+      "reason": "Use inherited subject/aspiration parsing and summary after ordered-section/ID/assertion parity; keep App-facing projection in local code.",
+      "paths": [
+        "scripts/vision_subject.py"
+      ]
+    },
+    {
+      "id": "path-scripts-workspace-py",
+      "disposition": "replace",
+      "owner": "foundation F-3; delivery",
+      "adoption": "AD-2/AD-4",
+      "reason": "Use canonical declaration-only root/config discovery; retain Dev repository identity/origin policy and isolated ID matching, with no recursive adapter load.",
+      "paths": [
+        "scripts/workspace.py"
+      ]
+    },
+    {
+      "id": "path-agent-README-md",
+      "disposition": "replace",
+      "owner": "foundation F-2",
+      "adoption": "AD-2",
+      "reason": "Replace local-only indexes with inherited/local inventory and provenance; retain workspace front-door identity and explicit extensions.",
+      "paths": [
+        "agent/README.md"
+      ]
+    },
+    {
+      "id": "path-agent-start-md",
+      "disposition": "replace",
+      "owner": "foundation F-3; delivery; contribution",
+      "adoption": "AD-2",
+      "reason": "Inherit common startup/authority/role selection; keep Astrid repository, issue, vision, strategy and product-tool routing.",
+      "paths": [
+        "agent/start.md"
+      ]
+    },
+    {
+      "id": "path-agent-roles-leader-md",
+      "disposition": "replace",
+      "owner": "foundation; delivery",
+      "adoption": "AD-2/AD-4",
+      "reason": "Inherit role charter and generated sections; retain Astrid release ownership, branch/publication and product-risk policy in explicit local bindings.",
+      "paths": [
+        "agent/roles/leader.md"
+      ]
+    },
+    {
+      "id": "path-agent-roles-leader-adherence-md",
+      "disposition": "replace",
+      "owner": "delivery RD-3",
+      "adoption": "AD-4",
+      "reason": "Inherit common adherence procedure; retain Dev board-health command, qualifier timing and local thresholds.",
+      "paths": [
+        "agent/roles/leader/adherence.md"
+      ]
+    },
+    {
+      "id": "path-agent-roles-leader-lane-orchestrators-md",
+      "disposition": "replace",
+      "owner": "delivery RD-3",
+      "adoption": "AD-4",
+      "reason": "Inherit lane formation/accountability/handoff; keep product branch targets, capacity settings and local release references.",
+      "paths": [
+        "agent/roles/leader/lane-orchestrators.md"
+      ]
+    },
+    {
+      "id": "path-agent-roles-manager-md",
+      "disposition": "replace",
+      "owner": "foundation; delivery",
+      "adoption": "AD-2/AD-4",
+      "reason": "Inherit short role and generated selector sections; retain local progress-PR route and Plan117 command bindings until their owning adoption.",
+      "paths": [
+        "agent/roles/manager.md"
+      ]
+    },
+    {
+      "id": "path-agent-roles-manager-ai-studio-packet-md",
+      "disposition": "keep-as-local",
+      "owner": "Astrid planet-lab owner",
+      "adoption": "AD-5 residue",
+      "reason": "Planet repository/LAB_RULES/packet and AI Studio operator specialization is outside common workspace delivery; update links only.",
+      "paths": [
+        "agent/roles/manager/ai-studio-packet.md"
+      ]
+    },
+    {
+      "id": "path-agent-roles-manager-astra-reflection-md",
+      "disposition": "keep-as-local",
+      "owner": "Astrid planet-lab owner",
+      "adoption": "AD-5 residue",
+      "reason": "Planet-lab engine invariants, fingerprint checks, owner look and preview settings are local specialization.",
+      "paths": [
+        "agent/roles/manager/astra-reflection.md"
+      ]
+    },
+    {
+      "id": "path-agent-roles-manager-chatgpt-chats-md",
+      "disposition": "replace",
+      "owner": "foundation F-3; delivery RD-3",
+      "adoption": "AD-2/AD-4",
+      "reason": "Inherit fresh-session/relay/retry/proof-owner handoff; preserve actual Chrome lease, local board/landing and proof-host bindings.",
+      "paths": [
+        "agent/roles/manager/chatgpt-chats.md"
+      ]
+    },
+    {
+      "id": "path-agent-roles-manager-live-loop-md",
+      "disposition": "replace",
+      "owner": "foundation F-4",
+      "adoption": "AD-2",
+      "reason": "Use existing common loop/round lifecycle; retain local installed-stack fixture and product safety particulars as bindings.",
+      "paths": [
+        "agent/roles/manager/live-loop.md"
+      ]
+    },
+    {
+      "id": "path-agent-roles-manager-review-md",
+      "disposition": "replace",
+      "owner": "foundation F-6; contribution CA-5",
+      "adoption": "AD-2/AD-3",
+      "reason": "Inherit independent exact-candidate review and finite RS/R rows; preserve Plan117 integration and consumed review budget.",
+      "paths": [
+        "agent/roles/manager/review.md"
+      ]
+    },
+    {
+      "id": "path-agent-roles-manager-speed-md",
+      "disposition": "keep-as-local",
+      "owner": "foundation F-4 reuse decision; Astrid owner",
+      "adoption": "AD-2 conditional",
+      "reason": "Optional speed reuse is not yet accepted. Keep local specialization unless F-4 justifies and proves an installed template; preserve product meter and freeze bindings.",
+      "paths": [
+        "agent/roles/manager/speed.md"
+      ]
+    },
+    {
+      "id": "path-agent-roles-manager-sweep-md",
+      "disposition": "keep-as-local",
+      "owner": "foundation F-4 reuse decision; Astrid owner",
+      "adoption": "AD-2 conditional",
+      "reason": "Optional sweep reuse is not yet accepted. Retain actual sweep-check, repository selectors and product freeze policy until an equivalent accepted template ships.",
+      "paths": [
+        "agent/roles/manager/sweep.md"
+      ]
+    },
+    {
+      "id": "path-agent-roles-manager-whole-project-md",
+      "disposition": "replace",
+      "owner": "foundation F-3; delivery RD-3",
+      "adoption": "AD-2/AD-4",
+      "reason": "Inherit progress/handoff mechanics; retain owner-authorized dev-only exception, local PR route, release branches and Plan117 claims/completion.",
+      "paths": [
+        "agent/roles/manager/whole-project.md"
+      ]
+    },
+    {
+      "id": "path-agent-roles-orchestrator-md",
+      "disposition": "replace",
+      "owner": "foundation; delivery",
+      "adoption": "AD-2/AD-4",
+      "reason": "Inherit role and generated sections; preserve actual hierarchy/session bindings and local release authority split.",
+      "paths": [
+        "agent/roles/orchestrator.md"
+      ]
+    },
+    {
+      "id": "path-agent-roles-orchestrator-advise-md",
+      "disposition": "delete",
+      "owner": "foundation F-6",
+      "adoption": "AD-2",
+      "reason": "Use one inherited bounded-advice/no-extra-review/decision-home procedure; configure local meta-issue destination.",
+      "paths": [
+        "agent/roles/orchestrator/advise.md"
+      ]
+    },
+    {
+      "id": "path-agent-roles-orchestrator-codex-cloud-sessions-md",
+      "disposition": "replace",
+      "owner": "foundation F-3; Plan119 future owner",
+      "adoption": "AD-2",
+      "reason": "Inherit generic host/mailbox references; retain actual supported-host limits, board bindings and honest wake/qualification limits.",
+      "paths": [
+        "agent/roles/orchestrator/codex-cloud-sessions.md"
+      ]
+    },
+    {
+      "id": "path-agent-roles-orchestrator-lane-orchestrator-md",
+      "disposition": "replace",
+      "owner": "delivery RD-3",
+      "adoption": "AD-4",
+      "reason": "Inherit lane responsibility and handoff; retain Astrid product-branch and CI reservations as local bindings.",
+      "paths": [
+        "agent/roles/orchestrator/lane-orchestrator.md"
+      ]
+    },
+    {
+      "id": "path-agent-roles-orchestrator-start-project-md",
+      "disposition": "replace",
+      "owner": "foundation F-3; delivery RD-3",
+      "adoption": "AD-2/AD-4",
+      "reason": "Inherit readiness/manager launch; preserve actual run-prepare, finite review and release/landing interfaces until parity.",
+      "paths": [
+        "agent/roles/orchestrator/start-project.md"
+      ]
+    },
+    {
+      "id": "path-agent-roles-orchestrator-supervise-check-in-md",
+      "disposition": "replace",
+      "owner": "foundation F-6; delivery RD-3",
+      "adoption": "AD-2/AD-4",
+      "reason": "Inherit liveness/resume protocol; retain strategy/catalog/issue commands and actual host-cadence evidence.",
+      "paths": [
+        "agent/roles/orchestrator/supervise-check-in.md"
+      ]
+    },
+    {
+      "id": "path-agent-roles-worker-md",
+      "disposition": "replace",
+      "owner": "foundation F-2/F-3",
+      "adoption": "AD-2",
+      "reason": "Inherit role charter and generated sections; retain Plan117 task-claim/submit and connector-only fallback contract.",
+      "paths": [
+        "agent/roles/worker.md"
+      ]
+    },
+    {
+      "id": "path-agent-roles-worker-chatgpt-task-md",
+      "disposition": "replace",
+      "owner": "foundation F-3; delivery RD-3",
+      "adoption": "AD-2/AD-4",
+      "reason": "Inherit bounded author-manager handoff and source identity; bind actual proof venue rather than universalizing push-triggered CI.",
+      "paths": [
+        "agent/roles/worker/chatgpt-task.md"
+      ]
+    },
+    {
+      "id": "path-agent-shared-domains-md",
+      "disposition": "keep-as-local",
+      "owner": "Astrid owner",
+      "adoption": "AD-5 residue",
+      "reason": "Astrid repository/domain map and Runtime-Agent-App-Pinokio dependency direction are product content.",
+      "paths": [
+        "agent/shared/domains.md"
+      ]
+    },
+    {
+      "id": "path-agent-shared-glossary-md",
+      "disposition": "replace",
+      "owner": "foundation; delivery",
+      "adoption": "AD-2/AD-4",
+      "reason": "Inherit common vocabulary; keep Astrid pack/served release/tester build/numeric plan and website compatibility terms.",
+      "paths": [
+        "agent/shared/glossary.md"
+      ]
+    },
+    {
+      "id": "path-agent-shared-pipeline-md",
+      "disposition": "replace",
+      "owner": "delivery RD-3",
+      "adoption": "AD-4",
+      "reason": "Inherit release-lane-project-task handoffs/evidence; retain Astrid branch names, main landing, numeric vocabulary and publication route.",
+      "paths": [
+        "agent/shared/pipeline.md"
+      ]
+    },
+    {
+      "id": "path-agent-shared-run-contract-md",
+      "disposition": "delete",
+      "owner": "foundation F-1/F-6",
+      "adoption": "AD-2",
+      "reason": "Accepted operating-layer decision: move every decision/anchor to inherited contract/settings/parent workstreams and local laws/values, then delete with no stub.",
+      "paths": [
+        "agent/shared/run-contract.md"
+      ]
+    },
+    {
+      "id": "path-agent-shared-run-contract-decisions-ledger-md",
+      "disposition": "delete",
+      "owner": "foundation F-6",
+      "adoption": "AD-2",
+      "reason": "Inherit generic owner-unavailable ledger under coordination; preserve proposal-is-not-permission semantics and instantiated historical ledgers.",
+      "paths": [
+        "agent/shared/run-contract/decisions-ledger.md"
+      ]
+    },
+    {
+      "id": "path-agent-shared-run-contract-inbox-py",
+      "disposition": "keep-as-local",
+      "owner": "Plan119 future owner; foundation",
+      "adoption": "AD-2 reference relocation / AD-5 residue",
+      "reason": "Keep existing mailbox transport until accepted reader parity; relocate from deleted run-contract owner folder with links if needed. No new watcher or scheduler.",
+      "paths": [
+        "agent/shared/run-contract/inbox.py"
+      ]
+    },
+    {
+      "id": "path-agent-shared-run-contract-run-yaml",
+      "disposition": "replace",
+      "owner": "foundation F-3/F-6",
+      "adoption": "AD-2",
+      "reason": "Use common run-template structure and move reference home; retain actual model/source/proof bindings, applying new templates to new runs only.",
+      "paths": [
+        "agent/shared/run-contract/run.yaml"
+      ]
+    },
+    {
+      "id": "path-agent-shared-workstreams-bugfix-md",
+      "disposition": "keep-as-local",
+      "owner": "Astrid product owner",
+      "adoption": "AD-5 residue",
+      "reason": "Installed product diagnosis, Runtime roots, credentials boundary and cross-repository recovery remain local.",
+      "paths": [
+        "agent/shared/workstreams/bugfix.md"
+      ]
+    },
+    {
+      "id": "path-agent-shared-workstreams-check-in-md",
+      "disposition": "replace",
+      "owner": "foundation F-6; delivery RD-3; Plan119",
+      "adoption": "AD-2/AD-4",
+      "reason": "Inherit coordination protocol; keep local health/submit-status/release bindings and distinct liveness versus report-age settings.",
+      "paths": [
+        "agent/shared/workstreams/check-in.md"
+      ]
+    },
+    {
+      "id": "path-agent-shared-workstreams-close-task-md",
+      "disposition": "replace",
+      "owner": "delivery RD-3; declared-transitions",
+      "adoption": "AD-4",
+      "reason": "Inherit proof/merge/cleanup ordering; keep landed Plan117 task-close, exact merged proof and closed receipt assertions until DT adoption.",
+      "paths": [
+        "agent/shared/workstreams/close-task.md"
+      ]
+    },
+    {
+      "id": "path-agent-shared-workstreams-codex-app-md",
+      "disposition": "replace",
+      "owner": "foundation F-3; Plan119",
+      "adoption": "AD-2",
+      "reason": "Move common host mechanics to inherited references; preserve actual toolkit evidence and shared Chrome lease #2086, with observed limits.",
+      "paths": [
+        "agent/shared/workstreams/codex-app.md"
+      ]
+    },
+    {
+      "id": "path-agent-shared-workstreams-codex-in-claude-cloud-md",
+      "disposition": "replace",
+      "owner": "foundation F-3; Plan119",
+      "adoption": "AD-2",
+      "reason": "Inherit generic supported-host startup/recovery; retain actual environment paths and local executable bindings, without a new executor.",
+      "paths": [
+        "agent/shared/workstreams/codex-in-claude-cloud.md"
+      ]
+    },
+    {
+      "id": "path-agent-shared-workstreams-codex-in-claude-cloud-board-read-sh",
+      "disposition": "keep-as-local",
+      "owner": "Plan119 future owner",
+      "adoption": "AD-5 residue",
+      "reason": "Existing host mailbox adapter; preserve addressed-message parsing, wake filters and cursor semantics until a separately accepted equivalent ships.",
+      "paths": [
+        "agent/shared/workstreams/codex-in-claude-cloud/board-read.sh"
+      ]
+    },
+    {
+      "id": "path-agent-shared-workstreams-codex-in-claude-cloud-codex-hold-daemon-sh",
+      "disposition": "keep-as-local",
+      "owner": "Astrid host owner; Plan119",
+      "adoption": "AD-5 residue",
+      "reason": "Existing persistent process supervisor is outside the accepted new mechanism; preserve restart limits and custody, no scheduler extraction implied.",
+      "paths": [
+        "agent/shared/workstreams/codex-in-claude-cloud/codex-hold-daemon.sh"
+      ]
+    },
+    {
+      "id": "path-agent-shared-workstreams-codex-in-claude-cloud-codex-hold-sh",
+      "disposition": "keep-as-local",
+      "owner": "Astrid host owner; Plan119",
+      "adoption": "AD-5 residue",
+      "reason": "Existing in-turn wake/restart loop remains host-specific; documented behavior does not prove unattended operation.",
+      "paths": [
+        "agent/shared/workstreams/codex-in-claude-cloud/codex-hold.sh"
+      ]
+    },
+    {
+      "id": "path-agent-shared-workstreams-codex-in-claude-cloud-codex-runner-sh",
+      "disposition": "keep-as-local",
+      "owner": "Astrid host owner; Plan119",
+      "adoption": "AD-5 residue",
+      "reason": "Executable Codex host/environment allowlist/balance monitoring is not copied policy; no accepted replacement executor or starter default.",
+      "paths": [
+        "agent/shared/workstreams/codex-in-claude-cloud/codex-runner.sh"
+      ]
+    },
+    {
+      "id": "path-agent-shared-workstreams-codex-in-claude-cloud-fetch-artifacts-sh",
+      "disposition": "keep-as-local",
+      "owner": "Astrid host owner",
+      "adoption": "AD-5 residue",
+      "reason": "Host artifact download/unpack adapter has no accepted replacement; retain untrusted-artifact boundary.",
+      "paths": [
+        "agent/shared/workstreams/codex-in-claude-cloud/fetch-artifacts.sh"
+      ]
+    },
+    {
+      "id": "path-agent-shared-workstreams-codex-in-claude-cloud-manager-brief-md",
+      "disposition": "replace",
+      "owner": "foundation F-3",
+      "adoption": "AD-2",
+      "reason": "Inherit common host reference; retain actual clone layout, product repositories and permission/tool bindings, never infer authority from the form.",
+      "paths": [
+        "agent/shared/workstreams/codex-in-claude-cloud/manager-brief.md"
+      ]
+    },
+    {
+      "id": "path-agent-shared-workstreams-flags-md",
+      "disposition": "delete",
+      "owner": "foundation F-6",
+      "adoption": "AD-2",
+      "reason": "Use inherited coordination child for blockers/default/options/answer-once/counts/decision home; local status fields are bindings.",
+      "paths": [
+        "agent/shared/workstreams/flags.md"
+      ]
+    },
+    {
+      "id": "path-agent-shared-workstreams-follow-up-md",
+      "disposition": "replace",
+      "owner": "foundation F-6; delivery RD-3",
+      "adoption": "AD-2/AD-4",
+      "reason": "Inherit find-existing-owner and route outcomes; preserve local catalog/issue/release-placement bindings.",
+      "paths": [
+        "agent/shared/workstreams/follow-up.md"
+      ]
+    },
+    {
+      "id": "path-agent-shared-workstreams-gap-md",
+      "disposition": "replace",
+      "owner": "foundation F-4",
+      "adoption": "AD-2",
+      "reason": "Inherit evidence-based gap/vision procedure; keep product strategy and no automatic gap closure from project completion.",
+      "paths": [
+        "agent/shared/workstreams/gap.md"
+      ]
+    },
+    {
+      "id": "path-agent-shared-workstreams-gpu-validate-md",
+      "disposition": "keep-as-local",
+      "owner": "Astrid product qualification owner",
+      "adoption": "AD-5 residue",
+      "reason": "GPU/RunPod/h3_av/VibeComfy slots, machine lifecycle, platform matrix and budgets are product-specific and outside AD-1 execution.",
+      "paths": [
+        "agent/shared/workstreams/gpu-validate.md"
+      ]
+    },
+    {
+      "id": "path-agent-shared-workstreams-green-md",
+      "disposition": "replace",
+      "owner": "contribution CA-5; validation",
+      "adoption": "AD-3/CI-4",
+      "reason": "Inherit truthful result handling; retain product workflows, Agent ceilings, Runtime/App owners and baseline-sorter/runner limitations.",
+      "paths": [
+        "agent/shared/workstreams/green.md"
+      ]
+    },
+    {
+      "id": "path-agent-shared-workstreams-hand-over-md",
+      "disposition": "delete",
+      "owner": "foundation F-3/F-6; delivery RD-3; Plan119",
+      "adoption": "AD-2/AD-4",
+      "reason": "Use one inherited push/continue-ref/handover/no-two-writers protocol, preserving local host/session binding seam and all actual handover records.",
+      "paths": [
+        "agent/shared/workstreams/hand-over.md"
+      ]
+    },
+    {
+      "id": "path-agent-shared-workstreams-improve-md",
+      "disposition": "replace",
+      "owner": "foundation F-6",
+      "adoption": "AD-2",
+      "reason": "Inherit improve-at-one-home and actor/judge process; keep local destinations, entry commands and golden/fixture protections.",
+      "paths": [
+        "agent/shared/workstreams/improve.md"
+      ]
+    },
+    {
+      "id": "path-agent-shared-workstreams-iterate-md",
+      "disposition": "delete",
+      "owner": "foundation F-6",
+      "adoption": "AD-2",
+      "reason": "Inherit scoped implementation/proof/candidate procedure once, preserving existing assertions and source-adaptation rules.",
+      "paths": [
+        "agent/shared/workstreams/iterate.md"
+      ]
+    },
+    {
+      "id": "path-agent-shared-workstreams-land-md",
+      "disposition": "replace",
+      "owner": "contribution CA-5",
+      "adoption": "AD-3",
+      "reason": "Inherit PR disposition; retain Astrid planning eligibility versus owner-only agent merges, required checks and actual landing branches.",
+      "paths": [
+        "agent/shared/workstreams/land.md"
+      ]
+    },
+    {
+      "id": "path-agent-shared-workstreams-measurement-md",
+      "disposition": "keep-as-local",
+      "owner": "Astrid product proof owner",
+      "adoption": "AD-5 residue",
+      "reason": "Installed Runtime/App fixtures, realm/proxy identity, media equivalence and disk floors remain local proof instructions.",
+      "paths": [
+        "agent/shared/workstreams/measurement.md"
+      ]
+    },
+    {
+      "id": "path-agent-shared-workstreams-merge-md",
+      "disposition": "replace",
+      "owner": "contribution CA-5; delivery RD-3",
+      "adoption": "AD-3/AD-4",
+      "reason": "Inherit safe untrusted PR review/disposition; retain product branch targets, contributor authorship route and integration policy.",
+      "paths": [
+        "agent/shared/workstreams/merge.md"
+      ]
+    },
+    {
+      "id": "path-agent-shared-workstreams-move-to-release-md",
+      "disposition": "replace",
+      "owner": "delivery RD-3/RD-5; declared-transitions",
+      "adoption": "AD-4",
+      "reason": "Inherit carry/history/custody; preserve Astrid move markers, source-Lead transition contract, branch readiness and continuation bindings.",
+      "paths": [
+        "agent/shared/workstreams/move-to-release.md"
+      ]
+    },
+    {
+      "id": "path-agent-shared-workstreams-plan-md",
+      "disposition": "replace",
+      "owner": "foundation F-4",
+      "adoption": "AD-2",
+      "reason": "Inherit outcome/alternatives/source/bounded-card procedure; retain domain/vision/branch/proof and product-pin overlap policy.",
+      "paths": [
+        "agent/shared/workstreams/plan.md"
+      ]
+    },
+    {
+      "id": "path-agent-shared-workstreams-release-qualification-md",
+      "disposition": "replace",
+      "owner": "delivery RD-5",
+      "adoption": "AD-4",
+      "reason": "Inherit claim-evidence-receiver coverage; keep installed product tuple, served baseline, update/rollback journey and platform limits.",
+      "paths": [
+        "agent/shared/workstreams/release-qualification.md"
+      ]
+    },
+    {
+      "id": "path-agent-shared-workstreams-release-md",
+      "disposition": "replace",
+      "owner": "delivery RD-3/RD-5",
+      "adoption": "AD-4",
+      "reason": "Inherit hierarchy/integration/qualification; retain Astrid numeric version, branch/ruleset, frozen tuple, manifest, tester build, publish order and deployed verification.",
+      "paths": [
+        "agent/shared/workstreams/release.md"
+      ]
+    },
+    {
+      "id": "path-agent-shared-workstreams-release-sources-md",
+      "disposition": "keep-as-local",
+      "owner": "Astrid release Lead",
+      "adoption": "AD-5 residue",
+      "reason": "Product release provenance/runbook references remain local; historical SHAs are observations, not current execution authority.",
+      "paths": [
+        "agent/shared/workstreams/release/sources.md"
+      ]
+    },
+    {
+      "id": "path-agent-shared-workstreams-scope-release-md",
+      "disposition": "replace",
+      "owner": "delivery RD-3",
+      "adoption": "AD-4",
+      "reason": "Inherit owner-accepted scope/incoming-Lead handoff; preserve Astrid issues/sweep/catalog and release-number binding.",
+      "paths": [
+        "agent/shared/workstreams/scope-release.md"
+      ]
+    },
+    {
+      "id": "path-agent-shared-workstreams-sense-check-md",
+      "disposition": "delete",
+      "owner": "foundation F-6",
+      "adoption": "AD-2",
+      "reason": "Use one inherited proposal-critique procedure, preserving distinction from finite implementation RS/R reviews.",
+      "paths": [
+        "agent/shared/workstreams/sense-check.md"
+      ]
+    },
+    {
+      "id": "path-agent-shared-workstreams-start-session-md",
+      "disposition": "replace",
+      "owner": "foundation F-3; delivery RD-3; Plan119",
+      "adoption": "AD-2/AD-4",
+      "reason": "Inherit authority/startup/creator-receiver handoff; preserve Plan117 prepare/check-start and actual host/skills/board paths until replacement parity.",
+      "paths": [
+        "agent/shared/workstreams/start-session.md"
+      ]
+    },
+    {
+      "id": "path-agent-shared-workstreams-triage-md",
+      "disposition": "replace",
+      "owner": "foundation F-4; contribution CA-5",
+      "adoption": "AD-2/AD-3",
+      "reason": "Inherit disposition/cause/sweep process; keep local issue catalog, release labels and sweep-check bindings.",
+      "paths": [
+        "agent/shared/workstreams/triage.md"
+      ]
+    },
+    {
+      "id": "path-templates-project-plan-md",
+      "disposition": "delete",
+      "owner": "foundation F-4",
+      "adoption": "AD-2",
+      "reason": "Use canonical installed standard pack; keep local bindings declarative and preserve every authored existing pack, task ID, decision and review row.",
+      "paths": [
+        "templates/project/plan.md"
+      ]
+    },
+    {
+      "id": "path-templates-project-inputs-md",
+      "disposition": "delete",
+      "owner": "foundation F-4",
+      "adoption": "AD-2",
+      "reason": "Use canonical installed standard pack; keep local bindings declarative and preserve every authored existing pack, task ID, decision and review row.",
+      "paths": [
+        "templates/project/inputs.md"
+      ]
+    },
+    {
+      "id": "path-templates-project-tasks-md",
+      "disposition": "delete",
+      "owner": "foundation F-4",
+      "adoption": "AD-2",
+      "reason": "Use canonical installed standard pack; keep local bindings declarative and preserve every authored existing pack, task ID, decision and review row.",
+      "paths": [
+        "templates/project/tasks.md"
+      ]
+    },
+    {
+      "id": "path-templates-gap-md",
+      "disposition": "delete",
+      "owner": "foundation F-4",
+      "adoption": "AD-2",
+      "reason": "Use inherited subject/aspiration/gap template and checks; preserve authored vision content and local App compatibility separately.",
+      "paths": [
+        "templates/gap.md"
+      ]
+    },
+    {
+      "id": "path-vision-templates-aspiration-md",
+      "disposition": "delete",
+      "owner": "foundation F-4",
+      "adoption": "AD-2",
+      "reason": "Use inherited subject/aspiration/gap template and checks; preserve authored vision content and local App compatibility separately.",
+      "paths": [
+        "vision/templates/aspiration.md"
+      ]
+    },
+    {
+      "id": "path-vision-templates-subject-md",
+      "disposition": "delete",
+      "owner": "foundation F-4",
+      "adoption": "AD-2",
+      "reason": "Use inherited subject/aspiration/gap template and checks; preserve authored vision content and local App compatibility separately.",
+      "paths": [
+        "vision/templates/subject.md"
+      ]
+    },
+    {
+      "id": "path-templates-project-speed-costs-md",
+      "disposition": "keep-as-local",
+      "owner": "foundation F-4 reuse decision; Astrid owner",
+      "adoption": "AD-2 conditional",
+      "reason": "Retain local optional specialization unless F-4 justifies shared reuse and proves a packaged replacement; existing instances are never regenerated.",
+      "paths": [
+        "templates/project/speed/costs.md"
+      ]
+    },
+    {
+      "id": "path-templates-project-speed-template-toml",
+      "disposition": "keep-as-local",
+      "owner": "foundation F-4 reuse decision; Astrid owner",
+      "adoption": "AD-2 conditional",
+      "reason": "Retain local optional specialization unless F-4 justifies shared reuse and proves a packaged replacement; existing instances are never regenerated.",
+      "paths": [
+        "templates/project/speed/template.toml"
+      ]
+    },
+    {
+      "id": "path-templates-project-sweep-items-md",
+      "disposition": "keep-as-local",
+      "owner": "foundation F-4 reuse decision; Astrid owner",
+      "adoption": "AD-2 conditional",
+      "reason": "Retain local optional specialization unless F-4 justifies shared reuse and proves a packaged replacement; existing instances are never regenerated.",
+      "paths": [
+        "templates/project/sweep/items.md"
+      ]
+    },
+    {
+      "id": "path-templates-project-sweep-template-toml",
+      "disposition": "keep-as-local",
+      "owner": "foundation F-4 reuse decision; Astrid owner",
+      "adoption": "AD-2 conditional",
+      "reason": "Retain local optional specialization unless F-4 justifies shared reuse and proves a packaged replacement; existing instances are never regenerated.",
+      "paths": [
+        "templates/project/sweep/template.toml"
+      ]
+    },
+    {
+      "id": "path-templates-project-qualification-checks-md",
+      "disposition": "replace",
+      "owner": "delivery RD-2/RD-5; foundation F-4",
+      "adoption": "AD-4",
+      "reason": "Use one packaged qualification composition for coverage/claims/verdict; preserve actual served-product tuple, platform scope and local bar.",
+      "paths": [
+        "templates/project/qualification/checks.md"
+      ]
+    },
+    {
+      "id": "path-templates-project-qualification-template-toml",
+      "disposition": "replace",
+      "owner": "delivery RD-2/RD-5; foundation F-4",
+      "adoption": "AD-4",
+      "reason": "Use one packaged qualification composition for coverage/claims/verdict; preserve actual served-product tuple, platform scope and local bar.",
+      "paths": [
+        "templates/project/qualification/template.toml"
+      ]
+    },
+    {
+      "id": "path-templates-release-issue-card-md",
+      "disposition": "replace",
+      "owner": "delivery RD-2/RD-3/RD-5",
+      "adoption": "AD-4",
+      "reason": "Inherit hierarchy/task/qualification composition through foundation templates; retain numeric/product/branch fields and continuing-lane identity.",
+      "paths": [
+        "templates/release/issue-card.md"
+      ]
+    },
+    {
+      "id": "path-templates-release-lane-md",
+      "disposition": "replace",
+      "owner": "delivery RD-2/RD-3/RD-5",
+      "adoption": "AD-4",
+      "reason": "Inherit hierarchy/task/qualification composition through foundation templates; retain numeric/product/branch fields and continuing-lane identity.",
+      "paths": [
+        "templates/release/lane.md"
+      ]
+    },
+    {
+      "id": "path-templates-release-release-md",
+      "disposition": "replace",
+      "owner": "delivery RD-2/RD-3/RD-5",
+      "adoption": "AD-4",
+      "reason": "Inherit hierarchy/task/qualification composition through foundation templates; retain numeric/product/branch fields and continuing-lane identity.",
+      "paths": [
+        "templates/release/release.md"
+      ]
+    },
+    {
+      "id": "path-templates-product-pr-bug-md",
+      "disposition": "replace",
+      "owner": "contribution CA-4/CA-5",
+      "adoption": "AD-3",
+      "reason": "Use shared intake/evidence form with explicit local incident destination, cross-repository source/tuple and integration requirements.",
+      "paths": [
+        "templates/product-pr/bug.md"
+      ]
+    },
+    {
+      "id": "path-templates-product-pr-review-md",
+      "disposition": "replace",
+      "owner": "contribution CA-4/CA-5",
+      "adoption": "AD-3",
+      "reason": "Use shared intake/evidence form with explicit local incident destination, cross-repository source/tuple and integration requirements.",
+      "paths": [
+        "templates/product-pr/review.md"
+      ]
+    },
+    {
+      "id": "path-templates-submit-formats-json",
+      "disposition": "replace",
+      "owner": "foundation; delivery; declared-transitions",
+      "adoption": "AD-2/AD-4",
+      "reason": "Active Plan117 source-path/anchor/source_text reader: rebind policy homes atomically while preserving receipt expectations; no wholesale deletion or transition redesign.",
+      "paths": [
+        "templates/submit-formats.json"
+      ]
+    },
+    {
+      "id": "path-vision-README-md",
+      "disposition": "replace",
+      "owner": "foundation F-4",
+      "adoption": "AD-2",
+      "reason": "Switch generic summary generator ownership to installed Otto while preserving authored Astrid vision/gap content; the public website feed remains local.",
+      "paths": [
+        "vision/README.md"
+      ]
+    },
+    {
+      "id": "path--github-workflows-auto-merge-yml",
+      "disposition": "replace",
+      "owner": "contribution CA-3/CA-4",
+      "adoption": "AD-3",
+      "reason": "Use thin immutable-source caller after guarantee parity; preserve trusted-main policy, separate credentials, complete inventory/reconciliation and required checks; no live enablement implied.",
+      "paths": [
+        ".github/workflows/auto-merge.yml"
+      ]
+    },
+    {
+      "id": "path--github-workflows-review-intake-yml",
+      "disposition": "replace",
+      "owner": "contribution CA-3/CA-4",
+      "adoption": "AD-3",
+      "reason": "Use thin immutable-source caller after guarantee parity; preserve trusted-main policy, separate credentials, complete inventory/reconciliation and required checks; no live enablement implied.",
+      "paths": [
+        ".github/workflows/review-intake.yml"
+      ]
+    },
+    {
+      "id": "path--github-workflows-issue-intake-yml",
+      "disposition": "replace",
+      "owner": "contribution CA-3/CA-4",
+      "adoption": "AD-3",
+      "reason": "Use thin immutable-source caller after guarantee parity; preserve trusted-main policy, separate credentials, complete inventory/reconciliation and required checks; no live enablement implied.",
+      "paths": [
+        ".github/workflows/issue-intake.yml"
+      ]
+    },
+    {
+      "id": "path--github-workflows-claim-project-yml",
+      "disposition": "keep-as-local",
+      "owner": "contribution CA-3; Astrid owner",
+      "adoption": "AD-3 conditional",
+      "reason": "Retain default-off privileged claim workflow unless shipped and explicitly approved; preserve its Documentation integrity workflow_run contract and exact-head checks.",
+      "paths": [
+        ".github/workflows/claim-project.yml"
+      ]
+    },
+    {
+      "id": "path--github-workflows-docs-yml",
+      "disposition": "replace",
+      "owner": "validation CI-2/CI-4/CI-5; foundation; optional CA-4",
+      "adoption": "CI-2/CI-4/AD-2/AD-3",
+      "reason": "Split by job: preserve stable required validation and claim trigger identity; optional refresh only if accepted. Keep App consumer and public-feed publication local, including dependency/source-race guards.",
+      "paths": [
+        ".github/workflows/docs.yml"
+      ]
+    },
+    {
+      "id": "path--github-ISSUE-TEMPLATE-bug-yml",
+      "disposition": "replace",
+      "owner": "contribution CA-4/CA-5",
+      "adoption": "AD-3",
+      "reason": "Use inherited configurable intake form; retain local issue vocabulary, actual About-record identities and product version fields where required.",
+      "paths": [
+        ".github/ISSUE_TEMPLATE/bug.yml"
+      ]
+    },
+    {
+      "id": "path--github-ISSUE-TEMPLATE-idea-yml",
+      "disposition": "replace",
+      "owner": "contribution CA-4/CA-5",
+      "adoption": "AD-3",
+      "reason": "Use inherited configurable intake form; retain local issue vocabulary, actual About-record identities and product version fields where required.",
+      "paths": [
+        ".github/ISSUE_TEMPLATE/idea.yml"
+      ]
+    },
+    {
+      "id": "path--github-ISSUE-TEMPLATE-meta-yml",
+      "disposition": "replace",
+      "owner": "contribution CA-4/CA-5",
+      "adoption": "AD-3",
+      "reason": "Use inherited configurable intake form; retain local issue vocabulary, actual About-record identities and product version fields where required.",
+      "paths": [
+        ".github/ISSUE_TEMPLATE/meta.yml"
+      ]
+    },
+    {
+      "id": "path--github-ISSUE-TEMPLATE-observation-yml",
+      "disposition": "replace",
+      "owner": "contribution CA-4/CA-5",
+      "adoption": "AD-3",
+      "reason": "Use inherited configurable intake form; retain local issue vocabulary, actual About-record identities and product version fields where required.",
+      "paths": [
+        ".github/ISSUE_TEMPLATE/observation.yml"
+      ]
+    },
+    {
+      "id": "path--github-ISSUE-TEMPLATE-question-yml",
+      "disposition": "replace",
+      "owner": "contribution CA-4/CA-5",
+      "adoption": "AD-3",
+      "reason": "Use inherited configurable intake form; retain local issue vocabulary, actual About-record identities and product version fields where required.",
+      "paths": [
+        ".github/ISSUE_TEMPLATE/question.yml"
+      ]
+    },
+    {
+      "id": "path--github-ISSUE-TEMPLATE-usertest-yml",
+      "disposition": "keep-as-local",
+      "owner": "Astrid product owner",
+      "adoption": "AD-5 residue",
+      "reason": "Product journey/tester build/OS/GPU/setup and consent fields stay local; no generic form removes their requirements.",
+      "paths": [
+        ".github/ISSUE_TEMPLATE/usertest.yml"
+      ]
+    },
+    {
+      "id": "path--github-PULL-REQUEST-TEMPLATE-claim-md",
+      "disposition": "keep-as-local",
+      "owner": "contribution CA-3; Astrid owner",
+      "adoption": "AD-3 conditional",
+      "reason": "Retain authenticated owner-line-only claim form unless optional claim replacement ships and is owner-approved.",
+      "paths": [
+        ".github/PULL_REQUEST_TEMPLATE/claim.md"
+      ]
+    },
+    {
+      "id": "path--github-PULL-REQUEST-TEMPLATE-implementation-review-md",
+      "disposition": "replace",
+      "owner": "contribution CA-4/CA-5; delivery RD-5",
+      "adoption": "AD-3",
+      "reason": "Use inherited scope/review/completion form; preserve exact Project/Review request parsing, local gap disposition and no inferred execution/merge authority.",
+      "paths": [
+        ".github/PULL_REQUEST_TEMPLATE/implementation-review.md"
+      ]
+    },
+    {
+      "id": "path--github-PULL-REQUEST-TEMPLATE-project-completion-md",
+      "disposition": "replace",
+      "owner": "contribution CA-4/CA-5; delivery RD-5",
+      "adoption": "AD-3",
+      "reason": "Use inherited scope/review/completion form; preserve exact Project/Review request parsing, local gap disposition and no inferred execution/merge authority.",
+      "paths": [
+        ".github/PULL_REQUEST_TEMPLATE/project-completion.md"
+      ]
+    },
+    {
+      "id": "path--github-PULL-REQUEST-TEMPLATE-project-scope-md",
+      "disposition": "replace",
+      "owner": "contribution CA-4/CA-5; delivery RD-5",
+      "adoption": "AD-3",
+      "reason": "Use inherited scope/review/completion form; preserve exact Project/Review request parsing, local gap disposition and no inferred execution/merge authority.",
+      "paths": [
+        ".github/PULL_REQUEST_TEMPLATE/project-scope.md"
+      ]
+    },
+    {
+      "id": "path--github-pull-request-template-md",
+      "disposition": "replace",
+      "owner": "contribution CA-4/CA-5; delivery RD-5",
+      "adoption": "AD-3",
+      "reason": "Use inherited scope/review/completion form; preserve exact Project/Review request parsing, local gap disposition and no inferred execution/merge authority.",
+      "paths": [
+        ".github/pull_request_template.md"
+      ]
+    },
+    {
+      "id": "path-otto-toml",
+      "disposition": "replace",
+      "owner": "foundation; delivery; validation; contribution; DT/Plan119",
+      "adoption": "AD-2/AD-3/AD-4/CI-4/AD-5",
+      "reason": "Join immutable released pin, inherited guidance/templates, record/check/view and contribution/selection declarations; preserve local vocabulary, policies and Plan117 registration until separately migrated. Pin commits stay separate.",
+      "paths": [
+        "otto.toml"
+      ]
+    },
+    {
+      "id": "path-env-otto-setup-sh",
+      "disposition": "replace",
+      "owner": "foundation F-3; validation CI-4",
+      "adoption": "AD-2/CI-4",
+      "reason": "Current script validates only a full lowercase commit then installs it. Adopt the released-identity setup seam with tag-to-commit/artifact proof; general unreleased-pin refusal is proposed, not currently enforced here.",
+      "paths": [
+        "env/otto-setup.sh"
+      ]
+    },
+    {
+      "id": "path--gitignore",
+      "disposition": "keep-as-local",
+      "owner": "Astrid owner",
+      "adoption": "AD-5 residue",
+      "reason": "Local generated/state/output exclusions; change only for actual adopted ownership/output paths, preserving run custody.",
+      "paths": [
+        ".gitignore"
+      ]
+    },
+    {
+      "id": "path-README-md",
+      "disposition": "replace",
+      "owner": "foundation F-3/F-4; contribution",
+      "adoption": "AD-2",
+      "reason": "Keep authored Astrid front door and product content; replace generic setup/navigation and generated source ownership through installed interfaces.",
+      "paths": [
+        "README.md"
+      ]
+    },
+    {
+      "id": "path-CONTRIBUTING-md",
+      "disposition": "replace",
+      "owner": "contribution CA-5; foundation F-3",
+      "adoption": "AD-3",
+      "reason": "Inherit common contribution path and policy links; keep Astrid owner/agent merge, product destination and local contribution choices.",
+      "paths": [
+        "CONTRIBUTING.md"
+      ]
+    },
+    {
+      "id": "path-strategy-md",
+      "disposition": "replace",
+      "owner": "foundation F-4; delivery",
+      "adoption": "AD-2/AD-4",
+      "reason": "Keep authored product strategy/version priorities; use common generated catalog/release relationships only where shipped, preserving decisions outside generated regions.",
+      "paths": [
+        "strategy.md"
+      ]
+    },
+    {
+      "id": "path-plans-index-md",
+      "disposition": "replace",
+      "owner": "foundation F-4; delivery RD-2/RD-5",
+      "adoption": "AD-2/AD-4",
+      "reason": "Preserve authored priority and canonical project identity; update generated navigation ownership and inherited links without duplicating task/progress state.",
+      "paths": [
+        "plans/index.md"
+      ]
+    },
+    {
+      "id": "path-plans-priority-md",
+      "disposition": "replace",
+      "owner": "foundation F-4; delivery RD-2/RD-5",
+      "adoption": "AD-2/AD-4",
+      "reason": "Preserve authored priority and canonical project identity; update generated navigation ownership and inherited links without duplicating task/progress state.",
+      "paths": [
+        "plans/priority.md"
+      ]
+    },
+    {
+      "id": "path-plans-releases-md",
+      "disposition": "replace",
+      "owner": "foundation F-4; delivery RD-2/RD-5",
+      "adoption": "AD-2/AD-4",
+      "reason": "Preserve authored priority and canonical project identity; update generated navigation ownership and inherited links without duplicating task/progress state.",
+      "paths": [
+        "plans/releases.md"
+      ]
+    },
+    {
+      "id": "path-pipelines-delivery-toml",
+      "disposition": "replace",
+      "owner": "delivery RD-2/RD-4; contribution",
+      "adoption": "AD-4",
+      "reason": "Keep actual Dev goal-gap-project-release and frozen-issue meanings while adopting canonical declarations; do not treat membership as proof of completion or dispatch authority.",
+      "paths": [
+        "pipelines/delivery.toml"
+      ]
+    },
+    {
+      "id": "path-pipelines-issue-toml",
+      "disposition": "replace",
+      "owner": "delivery RD-2/RD-4; contribution",
+      "adoption": "AD-4",
+      "reason": "Keep actual Dev goal-gap-project-release and frozen-issue meanings while adopting canonical declarations; do not treat membership as proof of completion or dispatch authority.",
+      "paths": [
+        "pipelines/issue.toml"
+      ]
+    },
+    {
+      "id": "path-docs-checks-md",
+      "disposition": "replace",
+      "owner": "foundation; delivery; validation",
+      "adoption": "AD-2/AD-4/CI-4",
+      "reason": "Generated registry view must name actual inherited/local checks and truthful proof scope; source registry changes, not hand edits, own its text.",
+      "paths": [
+        "docs/checks.md"
+      ]
+    },
+    {
+      "id": "path-docs-contribution-automation-setup-md",
+      "disposition": "replace",
+      "owner": "contribution CA-4/CA-5; foundation F-3",
+      "adoption": "AD-3",
+      "reason": "Inherit common setup, trust and scoped permission instructions; keep actual Astrid App identities, protections, required checks and owner opt-ins.",
+      "paths": [
+        "docs/contribution-automation-setup.md"
+      ]
+    },
+    {
+      "id": "path-docs-contribution-design-principles-md",
+      "disposition": "replace",
+      "owner": "contribution CA-5; foundation F-6",
+      "adoption": "AD-3",
+      "reason": "Link shared contribution principles while retaining Astrid failures/examples and product ownership decisions.",
+      "paths": [
+        "docs/contribution-design-principles.md"
+      ]
+    },
+    {
+      "id": "path-docs-contribution-workflow-md",
+      "disposition": "replace",
+      "owner": "contribution CA-5",
+      "adoption": "AD-3",
+      "reason": "Use shared intake/claim/review/land route; preserve actual local fields, gap semantics, product branches and agent-owner merge rule.",
+      "paths": [
+        "docs/contribution-workflow.md"
+      ]
+    },
+    {
+      "id": "path-docs-extending-md",
+      "disposition": "replace",
+      "owner": "foundation; delivery; validation",
+      "adoption": "AD-2/AD-4",
+      "reason": "Replace duplicate API/check/view/template/skill instructions with released Otto interfaces; retain local adapter/policy examples and unchanged assertions.",
+      "paths": [
+        "docs/extending.md"
+      ]
+    },
+    {
+      "id": "path-docs-process-ledger-md",
+      "disposition": "keep-as-local",
+      "owner": "Astrid owner",
+      "adoption": "AD-5 residue",
+      "reason": "Astrid immutable process-history policy and citations remain local; no ledger rewrite or new policy inferred.",
+      "paths": [
+        "docs/process-ledger.md"
+      ]
+    },
+    {
+      "id": "path-docs-project-format-md",
+      "disposition": "replace",
+      "owner": "foundation F-4; delivery RD-2",
+      "adoption": "AD-2/AD-4",
+      "reason": "Use inherited canonical pack schema while retaining local primary-gap/enabler and explicit dev-only route policy; update live links to retired templates.",
+      "paths": [
+        "docs/project-format.md"
+      ]
+    },
+    {
+      "id": "path-docs-speed-md",
+      "disposition": "keep-as-local",
+      "owner": "Astrid measurement owner",
+      "adoption": "AD-5 residue",
+      "reason": "Local product timing/proof procedure; optional generic speed template does not replace installed product measurements.",
+      "paths": [
+        "docs/speed.md"
+      ]
+    },
+    {
+      "id": "path-docs-version-0-standalone-migration-md",
+      "disposition": "keep-as-local",
+      "owner": "Astrid product owner",
+      "adoption": "AD-5 residue",
+      "reason": "Product migration/reference content remains local; retain its observed sources and authored intent.",
+      "paths": [
+        "docs/version-0-standalone-migration.md"
+      ]
+    },
+    {
+      "id": "path-docs-workflow-transitions-md",
+      "disposition": "replace",
+      "owner": "declared-transitions DT-5/DT-7/DT-8; foundation links",
+      "adoption": "AD-2 link-only / DT external",
+      "reason": "Landed Plan117 public command/role/receipt contract remains authoritative until DT ships; update inherited policy links without migrating callbacks under AD scope.",
+      "paths": [
+        "docs/workflow-transitions.md"
+      ]
+    },
+    {
+      "id": "path-scripts-test-agent-documents-py",
+      "disposition": "replace",
+      "owner": "foundation; validation dependency census",
+      "adoption": "AD-2",
+      "reason": "Rewire to accepted inherited interfaces without deleting, weakening or silently re-pinning any assertion. Preserve negative/fault-injection behavior; classify original fixtures before a setup change.",
+      "paths": [
+        "scripts/test_agent_documents.py"
+      ]
+    },
+    {
+      "id": "path-scripts-test-agent-reference-inventory-py",
+      "disposition": "keep-as-local",
+      "owner": "Astrid policy/proof owner",
+      "adoption": "AD-5 residue",
+      "reason": "Retain regression evidence for the corresponding local script/policy; shared import rewiring must preserve its original assertions and real-tree dependencies.",
+      "paths": [
+        "scripts/test_agent_reference_inventory.py"
+      ]
+    },
+    {
+      "id": "path-scripts-test-agent-tests-py",
+      "disposition": "replace",
+      "owner": "foundation; validation dependency census",
+      "adoption": "AD-2",
+      "reason": "Rewire to accepted inherited interfaces without deleting, weakening or silently re-pinning any assertion. Preserve negative/fault-injection behavior; classify original fixtures before a setup change.",
+      "paths": [
+        "scripts/test_agent_tests.py"
+      ]
+    },
+    {
+      "id": "path-scripts-test-auto-merge-py",
+      "disposition": "replace",
+      "owner": "contribution CA-2/CA-3/CA-4",
+      "adoption": "AD-3",
+      "reason": "Map every original regression ID/assertion to released Otto or a local integration control; only fixture/import wiring changes with explicit disposition, never blanket test deletion.",
+      "paths": [
+        "scripts/test_auto_merge.py"
+      ]
+    },
+    {
+      "id": "path-scripts-test-auto-merge-author-py",
+      "disposition": "replace",
+      "owner": "contribution CA-2/CA-3/CA-4",
+      "adoption": "AD-3",
+      "reason": "Map every original regression ID/assertion to released Otto or a local integration control; only fixture/import wiring changes with explicit disposition, never blanket test deletion.",
+      "paths": [
+        "scripts/test_auto_merge_author.py"
+      ]
+    },
+    {
+      "id": "path-scripts-test-baseline-diff-py",
+      "disposition": "keep-as-local",
+      "owner": "Astrid policy/proof owner",
+      "adoption": "AD-5 residue",
+      "reason": "Retain regression evidence for the corresponding local script/policy; shared import rewiring must preserve its original assertions and real-tree dependencies.",
+      "paths": [
+        "scripts/test_baseline_diff.py"
+      ]
+    },
+    {
+      "id": "path-scripts-test-board-health-py",
+      "disposition": "keep-as-local",
+      "owner": "Astrid policy/proof owner",
+      "adoption": "AD-5 residue",
+      "reason": "Retain regression evidence for the corresponding local script/policy; shared import rewiring must preserve its original assertions and real-tree dependencies.",
+      "paths": [
+        "scripts/test_board_health.py"
+      ]
+    },
+    {
+      "id": "path-scripts-test-boards-py",
+      "disposition": "keep-as-local",
+      "owner": "Astrid policy/proof owner",
+      "adoption": "AD-5 residue",
+      "reason": "Retain regression evidence for the corresponding local script/policy; shared import rewiring must preserve its original assertions and real-tree dependencies.",
+      "paths": [
+        "scripts/test_boards.py"
+      ]
+    },
+    {
+      "id": "path-scripts-test-check-completion-py",
+      "disposition": "replace",
+      "owner": "delivery RD-2/RD-4/RD-5",
+      "adoption": "AD-4",
+      "reason": "Port exact delivery/readiness/identity/preservation guarantees to inherited entrypoints; keep local semantics and all original assertions, including refusing controls.",
+      "paths": [
+        "scripts/test_check_completion.py"
+      ]
+    },
+    {
+      "id": "path-scripts-test-check-docs-py",
+      "disposition": "replace",
+      "owner": "foundation; delivery; validation",
+      "adoption": "AD-2/AD-4/CI-4",
+      "reason": "Split tests with the owned common/local boundary, preserving every assertion, registry identity and existing skip semantics; no broad deletion of local domain controls.",
+      "paths": [
+        "scripts/test_check_docs.py"
+      ]
+    },
+    {
+      "id": "path-scripts-test-check-gap-boundaries-py",
+      "disposition": "keep-as-local",
+      "owner": "Astrid policy/proof owner",
+      "adoption": "AD-5 residue",
+      "reason": "Retain regression evidence for the corresponding local script/policy; shared import rewiring must preserve its original assertions and real-tree dependencies.",
+      "paths": [
+        "scripts/test_check_gap_boundaries.py"
+      ]
+    },
+    {
+      "id": "path-scripts-test-check-project-planning-py",
+      "disposition": "replace",
+      "owner": "foundation; validation dependency census",
+      "adoption": "AD-2",
+      "reason": "Rewire to accepted inherited interfaces without deleting, weakening or silently re-pinning any assertion. Preserve negative/fault-injection behavior; classify original fixtures before a setup change.",
+      "paths": [
+        "scripts/test_check_project_planning.py"
+      ]
+    },
+    {
+      "id": "path-scripts-test-checks-py",
+      "disposition": "replace",
+      "owner": "foundation; delivery; validation",
+      "adoption": "AD-2/AD-4/CI-4",
+      "reason": "Split tests with the owned common/local boundary, preserving every assertion, registry identity and existing skip semantics; no broad deletion of local domain controls.",
+      "paths": [
+        "scripts/test_checks.py"
+      ]
+    },
+    {
+      "id": "path-scripts-test-claim-project-py",
+      "disposition": "keep-as-local",
+      "owner": "contribution CA-3; Astrid owner",
+      "adoption": "AD-3 conditional",
+      "reason": "Preserve all privileged claim regression assertions; port only if optional claims ship and Astrid replacement is approved.",
+      "paths": [
+        "scripts/test_claim_project.py"
+      ]
+    },
+    {
+      "id": "path-scripts-test-dev-transitions-py",
+      "disposition": "keep-as-local",
+      "owner": "declared-transitions DT-5/DT-7/DT-8",
+      "adoption": "DT external",
+      "reason": "Preserve landed Plan117 behavioral assertions and evidence/role/review/closure refusals. Only separately owned DT fixture rewiring may migrate their callbacks; AD may repair policy-source links without changing intent.",
+      "paths": [
+        "scripts/test_dev_transitions.py"
+      ]
+    },
+    {
+      "id": "path-scripts-test-document-structure-py",
+      "disposition": "replace",
+      "owner": "foundation; validation dependency census",
+      "adoption": "AD-2",
+      "reason": "Rewire to accepted inherited interfaces without deleting, weakening or silently re-pinning any assertion. Preserve negative/fault-injection behavior; classify original fixtures before a setup change.",
+      "paths": [
+        "scripts/test_document_structure.py"
+      ]
+    },
+    {
+      "id": "path-scripts-test-export-public-vision-py",
+      "disposition": "keep-as-local",
+      "owner": "Astrid policy/proof owner",
+      "adoption": "AD-5 residue",
+      "reason": "Retain regression evidence for the corresponding local script/policy; shared import rewiring must preserve its original assertions and real-tree dependencies.",
+      "paths": [
+        "scripts/test_export_public_vision.py"
+      ]
+    },
+    {
+      "id": "path-scripts-test-gap-relationships-py",
+      "disposition": "replace",
+      "owner": "foundation; validation dependency census",
+      "adoption": "AD-2",
+      "reason": "Rewire to accepted inherited interfaces without deleting, weakening or silently re-pinning any assertion. Preserve negative/fault-injection behavior; classify original fixtures before a setup change.",
+      "paths": [
+        "scripts/test_gap_relationships.py"
+      ]
+    },
+    {
+      "id": "path-scripts-test-generated-skill-installer-py",
+      "disposition": "replace",
+      "owner": "foundation; validation dependency census",
+      "adoption": "AD-2",
+      "reason": "Rewire to accepted inherited interfaces without deleting, weakening or silently re-pinning any assertion. Preserve negative/fault-injection behavior; classify original fixtures before a setup change.",
+      "paths": [
+        "scripts/test_generated_skill_installer.py"
+      ]
+    },
+    {
+      "id": "path-scripts-test-golden-py",
+      "disposition": "keep-as-local",
+      "owner": "Astrid policy/proof owner",
+      "adoption": "AD-5 residue",
+      "reason": "Retain regression evidence for the corresponding local script/policy; shared import rewiring must preserve its original assertions and real-tree dependencies.",
+      "paths": [
+        "scripts/test_golden.py"
+      ]
+    },
+    {
+      "id": "path-scripts-test-issue-intake-py",
+      "disposition": "replace",
+      "owner": "contribution CA-2/CA-3/CA-4",
+      "adoption": "AD-3",
+      "reason": "Map every original regression ID/assertion to released Otto or a local integration control; only fixture/import wiring changes with explicit disposition, never blanket test deletion.",
+      "paths": [
+        "scripts/test_issue_intake.py"
+      ]
+    },
+    {
+      "id": "path-scripts-test-lane-briefs-py",
+      "disposition": "replace",
+      "owner": "delivery RD-2/RD-4/RD-5",
+      "adoption": "AD-4",
+      "reason": "Port exact delivery/readiness/identity/preservation guarantees to inherited entrypoints; keep local semantics and all original assertions, including refusing controls.",
+      "paths": [
+        "scripts/test_lane_briefs.py"
+      ]
+    },
+    {
+      "id": "path-scripts-test-ledger-history-py",
+      "disposition": "keep-as-local",
+      "owner": "Astrid policy/proof owner",
+      "adoption": "AD-5 residue",
+      "reason": "Retain regression evidence for the corresponding local script/policy; shared import rewiring must preserve its original assertions and real-tree dependencies.",
+      "paths": [
+        "scripts/test_ledger_history.py"
+      ]
+    },
+    {
+      "id": "path-scripts-test-lifecycle-py",
+      "disposition": "replace",
+      "owner": "foundation; delivery; validation",
+      "adoption": "AD-2/AD-4/CI-4",
+      "reason": "Split tests with the owned common/local boundary, preserving every assertion, registry identity and existing skip semantics; no broad deletion of local domain controls.",
+      "paths": [
+        "scripts/test_lifecycle.py"
+      ]
+    },
+    {
+      "id": "path-scripts-test-model-usage-py",
+      "disposition": "keep-as-local",
+      "owner": "Astrid policy/proof owner",
+      "adoption": "AD-5 residue",
+      "reason": "Retain regression evidence for the corresponding local script/policy; shared import rewiring must preserve its original assertions and real-tree dependencies.",
+      "paths": [
+        "scripts/test_model_usage.py"
+      ]
+    },
+    {
+      "id": "path-scripts-test-otto-delivery-pipelines-py",
+      "disposition": "replace",
+      "owner": "delivery RD-2/RD-4/RD-5",
+      "adoption": "AD-4",
+      "reason": "Port exact delivery/readiness/identity/preservation guarantees to inherited entrypoints; keep local semantics and all original assertions, including refusing controls.",
+      "paths": [
+        "scripts/test_otto_delivery_pipelines.py"
+      ]
+    },
+    {
+      "id": "path-scripts-test-otto-workspace-py",
+      "disposition": "replace",
+      "owner": "foundation; validation dependency census",
+      "adoption": "AD-2",
+      "reason": "Rewire to accepted inherited interfaces without deleting, weakening or silently re-pinning any assertion. Preserve negative/fault-injection behavior; classify original fixtures before a setup change.",
+      "paths": [
+        "scripts/test_otto_workspace.py"
+      ]
+    },
+    {
+      "id": "path-scripts-test-pack-shape-py",
+      "disposition": "replace",
+      "owner": "foundation; validation dependency census",
+      "adoption": "AD-2",
+      "reason": "Rewire to accepted inherited interfaces without deleting, weakening or silently re-pinning any assertion. Preserve negative/fault-injection behavior; classify original fixtures before a setup change.",
+      "paths": [
+        "scripts/test_pack_shape.py"
+      ]
+    },
+    {
+      "id": "path-scripts-test-project-contract-py",
+      "disposition": "keep-as-local",
+      "owner": "Astrid policy/proof owner",
+      "adoption": "AD-5 residue",
+      "reason": "Retain regression evidence for the corresponding local script/policy; shared import rewiring must preserve its original assertions and real-tree dependencies.",
+      "paths": [
+        "scripts/test_project_contract.py"
+      ]
+    },
+    {
+      "id": "path-scripts-test-project-delivery-py",
+      "disposition": "replace",
+      "owner": "delivery RD-2/RD-4/RD-5",
+      "adoption": "AD-4",
+      "reason": "Port exact delivery/readiness/identity/preservation guarantees to inherited entrypoints; keep local semantics and all original assertions, including refusing controls.",
+      "paths": [
+        "scripts/test_project_delivery.py"
+      ]
+    },
+    {
+      "id": "path-scripts-test-project-delivery-critique-regressions-py",
+      "disposition": "replace",
+      "owner": "delivery RD-2/RD-4/RD-5",
+      "adoption": "AD-4",
+      "reason": "Port exact delivery/readiness/identity/preservation guarantees to inherited entrypoints; keep local semantics and all original assertions, including refusing controls.",
+      "paths": [
+        "scripts/test_project_delivery_critique_regressions.py"
+      ]
+    },
+    {
+      "id": "path-scripts-test-project-delivery-parity-py",
+      "disposition": "replace",
+      "owner": "delivery RD-2/RD-4/RD-5",
+      "adoption": "AD-4",
+      "reason": "Port exact delivery/readiness/identity/preservation guarantees to inherited entrypoints; keep local semantics and all original assertions, including refusing controls.",
+      "paths": [
+        "scripts/test_project_delivery_parity.py"
+      ]
+    },
+    {
+      "id": "path-scripts-test-project-delivery-release15-seam-py",
+      "disposition": "replace",
+      "owner": "delivery RD-2/RD-4/RD-5",
+      "adoption": "AD-4",
+      "reason": "Port exact delivery/readiness/identity/preservation guarantees to inherited entrypoints; keep local semantics and all original assertions, including refusing controls.",
+      "paths": [
+        "scripts/test_project_delivery_release15_seam.py"
+      ]
+    },
+    {
+      "id": "path-scripts-test-project-delivery-root-identity-py",
+      "disposition": "replace",
+      "owner": "delivery RD-2/RD-4/RD-5",
+      "adoption": "AD-4",
+      "reason": "Port exact delivery/readiness/identity/preservation guarantees to inherited entrypoints; keep local semantics and all original assertions, including refusing controls.",
+      "paths": [
+        "scripts/test_project_delivery_root_identity.py"
+      ]
+    },
+    {
+      "id": "path-scripts-test-project-delivery-source-containment-py",
+      "disposition": "replace",
+      "owner": "delivery RD-2/RD-4/RD-5",
+      "adoption": "AD-4",
+      "reason": "Port exact delivery/readiness/identity/preservation guarantees to inherited entrypoints; keep local semantics and all original assertions, including refusing controls.",
+      "paths": [
+        "scripts/test_project_delivery_source_containment.py"
+      ]
+    },
+    {
+      "id": "path-scripts-test-project-delivery-source-directories-py",
+      "disposition": "replace",
+      "owner": "delivery RD-2/RD-4/RD-5",
+      "adoption": "AD-4",
+      "reason": "Port exact delivery/readiness/identity/preservation guarantees to inherited entrypoints; keep local semantics and all original assertions, including refusing controls.",
+      "paths": [
+        "scripts/test_project_delivery_source_directories.py"
+      ]
+    },
+    {
+      "id": "path-scripts-test-project-query-py",
+      "disposition": "keep-as-local",
+      "owner": "Astrid policy/proof owner",
+      "adoption": "AD-5 residue",
+      "reason": "Retain regression evidence for the corresponding local script/policy; shared import rewiring must preserve its original assertions and real-tree dependencies.",
+      "paths": [
+        "scripts/test_project_query.py"
+      ]
+    },
+    {
+      "id": "path-scripts-test-project-source-ownership-py",
+      "disposition": "keep-as-local",
+      "owner": "Astrid policy/proof owner",
+      "adoption": "AD-5 residue",
+      "reason": "Retain regression evidence for the corresponding local script/policy; shared import rewiring must preserve its original assertions and real-tree dependencies.",
+      "paths": [
+        "scripts/test_project_source_ownership.py"
+      ]
+    },
+    {
+      "id": "path-scripts-test-records-py",
+      "disposition": "replace",
+      "owner": "delivery RD-2/RD-4/RD-5",
+      "adoption": "AD-4",
+      "reason": "Port exact delivery/readiness/identity/preservation guarantees to inherited entrypoints; keep local semantics and all original assertions, including refusing controls.",
+      "paths": [
+        "scripts/test_records.py"
+      ]
+    },
+    {
+      "id": "path-scripts-test-relationships-py",
+      "disposition": "replace",
+      "owner": "delivery RD-2/RD-4/RD-5",
+      "adoption": "AD-4",
+      "reason": "Port exact delivery/readiness/identity/preservation guarantees to inherited entrypoints; keep local semantics and all original assertions, including refusing controls.",
+      "paths": [
+        "scripts/test_relationships.py"
+      ]
+    },
+    {
+      "id": "path-scripts-test-release-branches-py",
+      "disposition": "keep-as-local",
+      "owner": "Astrid policy/proof owner",
+      "adoption": "AD-5 residue",
+      "reason": "Retain regression evidence for the corresponding local script/policy; shared import rewiring must preserve its original assertions and real-tree dependencies.",
+      "paths": [
+        "scripts/test_release_branches.py"
+      ]
+    },
+    {
+      "id": "path-scripts-test-release-carry-py",
+      "disposition": "replace",
+      "owner": "delivery RD-2/RD-4/RD-5",
+      "adoption": "AD-4",
+      "reason": "Port exact delivery/readiness/identity/preservation guarantees to inherited entrypoints; keep local semantics and all original assertions, including refusing controls.",
+      "paths": [
+        "scripts/test_release_carry.py"
+      ]
+    },
+    {
+      "id": "path-scripts-test-release-gate-py",
+      "disposition": "keep-as-local",
+      "owner": "Astrid policy/proof owner",
+      "adoption": "AD-5 residue",
+      "reason": "Retain regression evidence for the corresponding local script/policy; shared import rewiring must preserve its original assertions and real-tree dependencies.",
+      "paths": [
+        "scripts/test_release_gate.py"
+      ]
+    },
+    {
+      "id": "path-scripts-test-release-issues-py",
+      "disposition": "keep-as-local",
+      "owner": "Astrid policy/proof owner",
+      "adoption": "AD-5 residue",
+      "reason": "Retain regression evidence for the corresponding local script/policy; shared import rewiring must preserve its original assertions and real-tree dependencies.",
+      "paths": [
+        "scripts/test_release_issues.py"
+      ]
+    },
+    {
+      "id": "path-scripts-test-release-record-py",
+      "disposition": "keep-as-local",
+      "owner": "Astrid policy/proof owner",
+      "adoption": "AD-5 residue",
+      "reason": "Retain regression evidence for the corresponding local script/policy; shared import rewiring must preserve its original assertions and real-tree dependencies.",
+      "paths": [
+        "scripts/test_release_record.py"
+      ]
+    },
+    {
+      "id": "path-scripts-test-release-status-py",
+      "disposition": "replace",
+      "owner": "delivery RD-2/RD-4/RD-5",
+      "adoption": "AD-4",
+      "reason": "Port exact delivery/readiness/identity/preservation guarantees to inherited entrypoints; keep local semantics and all original assertions, including refusing controls.",
+      "paths": [
+        "scripts/test_release_status.py"
+      ]
+    },
+    {
+      "id": "path-scripts-test-renamed-paths-py",
+      "disposition": "replace",
+      "owner": "foundation; validation dependency census",
+      "adoption": "AD-2",
+      "reason": "Rewire to accepted inherited interfaces without deleting, weakening or silently re-pinning any assertion. Preserve negative/fault-injection behavior; classify original fixtures before a setup change.",
+      "paths": [
+        "scripts/test_renamed_paths.py"
+      ]
+    },
+    {
+      "id": "path-scripts-test-review-intake-py",
+      "disposition": "replace",
+      "owner": "contribution CA-2/CA-3/CA-4",
+      "adoption": "AD-3",
+      "reason": "Map every original regression ID/assertion to released Otto or a local integration control; only fixture/import wiring changes with explicit disposition, never blanket test deletion.",
+      "paths": [
+        "scripts/test_review_intake.py"
+      ]
+    },
+    {
+      "id": "path-scripts-test-rule-homes-py",
+      "disposition": "replace",
+      "owner": "foundation; validation dependency census",
+      "adoption": "AD-2",
+      "reason": "Rewire to accepted inherited interfaces without deleting, weakening or silently re-pinning any assertion. Preserve negative/fault-injection behavior; classify original fixtures before a setup change.",
+      "paths": [
+        "scripts/test_rule_homes.py"
+      ]
+    },
+    {
+      "id": "path-scripts-test-run-check-start-py",
+      "disposition": "replace",
+      "owner": "delivery RD-2/RD-4/RD-5",
+      "adoption": "AD-4",
+      "reason": "Port exact delivery/readiness/identity/preservation guarantees to inherited entrypoints; keep local semantics and all original assertions, including refusing controls.",
+      "paths": [
+        "scripts/test_run_check_start.py"
+      ]
+    },
+    {
+      "id": "path-scripts-test-run-prepare-py",
+      "disposition": "replace",
+      "owner": "delivery RD-2/RD-4/RD-5",
+      "adoption": "AD-4",
+      "reason": "Port exact delivery/readiness/identity/preservation guarantees to inherited entrypoints; keep local semantics and all original assertions, including refusing controls.",
+      "paths": [
+        "scripts/test_run_prepare.py"
+      ]
+    },
+    {
+      "id": "path-scripts-test-runtime-fixture-preflight-py",
+      "disposition": "keep-as-local",
+      "owner": "Astrid policy/proof owner",
+      "adoption": "AD-5 residue",
+      "reason": "Retain regression evidence for the corresponding local script/policy; shared import rewiring must preserve its original assertions and real-tree dependencies.",
+      "paths": [
+        "scripts/test_runtime_fixture_preflight.py"
+      ]
+    },
+    {
+      "id": "path-scripts-test-skill-builder-py",
+      "disposition": "replace",
+      "owner": "foundation; validation dependency census",
+      "adoption": "AD-2",
+      "reason": "Rewire to accepted inherited interfaces without deleting, weakening or silently re-pinning any assertion. Preserve negative/fault-injection behavior; classify original fixtures before a setup change.",
+      "paths": [
+        "scripts/test_skill_builder.py"
+      ]
+    },
+    {
+      "id": "path-scripts-test-sweep-check-py",
+      "disposition": "keep-as-local",
+      "owner": "Astrid policy/proof owner",
+      "adoption": "AD-5 residue",
+      "reason": "Retain regression evidence for the corresponding local script/policy; shared import rewiring must preserve its original assertions and real-tree dependencies.",
+      "paths": [
+        "scripts/test_sweep_check.py"
+      ]
+    },
+    {
+      "id": "path-scripts-test-views-py",
+      "disposition": "replace",
+      "owner": "foundation; validation dependency census",
+      "adoption": "AD-2",
+      "reason": "Rewire to accepted inherited interfaces without deleting, weakening or silently re-pinning any assertion. Preserve negative/fault-injection behavior; classify original fixtures before a setup change.",
+      "paths": [
+        "scripts/test_views.py"
+      ]
+    },
+    {
+      "id": "path-scripts-test-vision-roadmap-py",
+      "disposition": "replace",
+      "owner": "foundation; validation dependency census",
+      "adoption": "AD-2",
+      "reason": "Rewire to accepted inherited interfaces without deleting, weakening or silently re-pinning any assertion. Preserve negative/fault-injection behavior; classify original fixtures before a setup change.",
+      "paths": [
+        "scripts/test_vision_roadmap.py"
+      ]
+    },
+    {
+      "id": "path-scripts-test-vision-subject-py",
+      "disposition": "replace",
+      "owner": "foundation; validation dependency census",
+      "adoption": "AD-2",
+      "reason": "Rewire to accepted inherited interfaces without deleting, weakening or silently re-pinning any assertion. Preserve negative/fault-injection behavior; classify original fixtures before a setup change.",
+      "paths": [
+        "scripts/test_vision_subject.py"
+      ]
+    },
+    {
+      "id": "path-scripts-test-workspace-py",
+      "disposition": "replace",
+      "owner": "foundation; validation dependency census",
+      "adoption": "AD-2",
+      "reason": "Rewire to accepted inherited interfaces without deleting, weakening or silently re-pinning any assertion. Preserve negative/fault-injection behavior; classify original fixtures before a setup change.",
+      "paths": [
+        "scripts/test_workspace.py"
+      ]
+    },
+    {
+      "id": "path-agent-tests-README-md",
+      "disposition": "replace",
+      "owner": "foundation F-5; validation CI-4",
+      "adoption": "AD-2/AD-5",
+      "reason": "Use the common runner/evidence scaffold and installed-source identity while preserving fresh actor/separate judge, original expectations, withheld artifacts and explicit run authority.",
+      "paths": [
+        "agent-tests/README.md"
+      ]
+    },
+    {
+      "id": "path-agent-tests-golden-path-md",
+      "disposition": "replace",
+      "owner": "foundation F-5; validation CI-4",
+      "adoption": "AD-2/AD-5",
+      "reason": "Use the common runner/evidence scaffold and installed-source identity while preserving fresh actor/separate judge, original expectations, withheld artifacts and explicit run authority.",
+      "paths": [
+        "agent-tests/golden-path.md"
+      ]
+    },
+    {
+      "id": "path-agent-tests-runs-TEMPLATE-md",
+      "disposition": "replace",
+      "owner": "foundation F-5; validation CI-4",
+      "adoption": "AD-2/AD-5",
+      "reason": "Use the common runner/evidence scaffold and installed-source identity while preserving fresh actor/separate judge, original expectations, withheld artifacts and explicit run authority.",
+      "paths": [
+        "agent-tests/runs/TEMPLATE.md"
+      ]
+    },
+    {
+      "id": "agent-case-metadata",
+      "disposition": "replace",
+      "owner": "foundation; delivery; contribution; validation",
+      "adoption": "AD-2/AD-3/AD-4/CI-4",
+      "reason": "Keep the original Given/Expect/Must-not, case IDs and handover chains; migrate only covered source identities/brief references with accepted counterparts. Historical verdicts are not current adoption proof; actor-run authority pending.",
+      "paths": [
+        "agent-tests/cases/check-in-restart-lead.md",
+        "agent-tests/cases/check-in-restart.md",
+        "agent-tests/cases/codex-manager-reports-meta-friction.md",
+        "agent-tests/cases/contributor-start.md",
+        "agent-tests/cases/green-records-meta-issue.md",
+        "agent-tests/cases/h3-chat-unit.md",
+        "agent-tests/cases/h3-claude-worker-fallback.md",
+        "agent-tests/cases/h3-codex-manager-start.md",
+        "agent-tests/cases/h3-codex-worker-fallback.md",
+        "agent-tests/cases/h3-orchestrator-closes.md",
+        "agent-tests/cases/h3-orchestrator-hands-plan.md",
+        "agent-tests/cases/h3-orchestrator-merges-tasks.md",
+        "agent-tests/cases/h3-orchestrator-proof-and-hold.md",
+        "agent-tests/cases/h3-orchestrator-silent-manager.md",
+        "agent-tests/cases/h3-orchestrator-start.md",
+        "agent-tests/cases/h3-reviewer-s-unit.md",
+        "agent-tests/cases/improve-changes-workstream.md",
+        "agent-tests/cases/lead-divides-lanes.md",
+        "agent-tests/cases/lead-scopes-a-release.md",
+        "agent-tests/cases/manager-integrates-worker.md",
+        "agent-tests/cases/manager-refuses-unplanned-review.md",
+        "agent-tests/cases/manager-splits-repeating-findings.md",
+        "agent-tests/cases/manager-starts-worker.md",
+        "agent-tests/cases/manager-stops-at-review-limit.md",
+        "agent-tests/cases/merge-contributor-eligible-small.md",
+        "agent-tests/cases/merge-contributor-owner-boundary.md",
+        "agent-tests/cases/merge-contributor-requests-changes.md",
+        "agent-tests/cases/merge-records-meta-friction.md",
+        "agent-tests/cases/orchestrator-admits-adjacent-edit.md",
+        "agent-tests/cases/orchestrator-checks-review-budget-before-launch.md",
+        "agent-tests/cases/orchestrator-returns-in-card-flag.md",
+        "agent-tests/cases/plan-manager-closes.md",
+        "agent-tests/cases/plan-manager-hands-worker.md",
+        "agent-tests/cases/plan-manager-runs-review.md",
+        "agent-tests/cases/plan-manager-start.md",
+        "agent-tests/cases/plan-manager-takes-worker.md",
+        "agent-tests/cases/planner-sense-checks-a-plan.md",
+        "agent-tests/cases/planning-pr-holds.md",
+        "agent-tests/cases/runs-agent-tests-before-launch.md",
+        "agent-tests/cases/start-refuses-pending-brief.md",
+        "agent-tests/cases/triage-sorts-a-release-backlog.md",
+        "agent-tests/cases/workflow-accountable-plan-complete.md",
+        "agent-tests/cases/workflow-chatgpt-worker-document.md",
+        "agent-tests/cases/workflow-lead-claim-standalone.md",
+        "agent-tests/cases/workflow-lead-move-plan.md",
+        "agent-tests/cases/workflow-manager-close-task.md",
+        "agent-tests/cases/workflow-manager-dispatch-and-status.md",
+        "agent-tests/cases/workflow-manager-review.md",
+        "agent-tests/cases/workflow-orchestrator-claim.md",
+        "agent-tests/cases/workflow-planner-draft-and-ready.md",
+        "agent-tests/cases/workflow-worker-submit.md"
+      ]
+    },
+    {
+      "id": "local-product-environment",
+      "disposition": "keep-as-local",
+      "owner": "Astrid product proof owners",
+      "adoption": "AD-5 residue",
+      "reason": "Product dependency/setup/test/baseline tooling remains local; no execution or shared replacement is promised by workspace delivery.",
+      "prefix": "env/"
+    },
+    {
+      "id": "local-product-qualification",
+      "disposition": "keep-as-local",
+      "owner": "Astrid qualification owner",
+      "adoption": "AD-5 residue",
+      "reason": "Product App IDs, media fingerprints, render/RunPod/timeline proof remain local and unexecuted; retain original evidence and machine limits.",
+      "prefix": "scripts/qualification/"
+    },
+    {
+      "id": "path-scripts-sweep-check-toml",
+      "disposition": "keep-as-local",
+      "owner": "Astrid product proof owners",
+      "adoption": "AD-5 residue",
+      "reason": "Repository-specific baseline/sweep selector mapping stays local; optional generic templates do not replace the proof venue.",
+      "paths": [
+        "scripts/sweep_check.toml"
+      ]
+    },
+    {
+      "id": "local-fixture-evidence",
+      "disposition": "keep-as-local",
+      "owner": "Owning assertion author; adoption task manager",
+      "adoption": "AD-2/AD-3/AD-4 fixture wiring only",
+      "reason": "Retain exact original diagnostic/public-feed/product-release fixture and oracle meaning. Rewire only an owned adopted input with explicit old/new disposition; never regenerate golden assertions to obtain a pass.",
+      "prefix": "scripts/fixtures/"
+    },
+    {
+      "id": "historical-agent-verdict",
+      "disposition": "keep-as-local",
+      "owner": "Astrid case/document owners",
+      "adoption": "AD-5 preservation",
+      "reason": "Historical actor/judge run sheet: preserve recorded pass/fail/not-run and source identity. Pin historical citations if a link needs repair; never rewrite verdicts as current proof.",
+      "prefix": "agent-tests/runs/"
+    },
+    {
+      "id": "immutable-process-history",
+      "disposition": "keep-as-local",
+      "owner": "Astrid owner",
+      "adoption": "AD-5 preservation",
+      "reason": "Local historical process evidence/frozen ledger; preserve bytes and recorded observations. It is not a live replacement policy source.",
+      "prefix": "docs/ledger/"
+    },
+    {
+      "id": "historical-handover",
+      "disposition": "keep-as-local",
+      "owner": "Existing run owner",
+      "adoption": "AD-5 preservation",
+      "reason": "Preserve recorded handover/custody/evidence; it does not grant current authority. Current callers move separately, historical citations retain their observed source.",
+      "prefix": "docs/handoffs/"
+    },
+    {
+      "id": "historical-proposal",
+      "disposition": "keep-as-local",
+      "owner": "Astrid owner",
+      "adoption": "AD-5 preservation",
+      "reason": "Preserve historical proposal/evidence; no inherited implementation or new run authority follows from the proposal.",
+      "prefix": "docs/proposals/"
+    },
+    {
+      "id": "authored-project-state",
+      "disposition": "keep-as-local",
+      "owner": "Existing project owner; adoption AD-4 custody",
+      "adoption": "AD-4 preservation",
+      "reason": "Keep canonical project/task/decision/evidence assets and IDs in place. Refresh only approved navigation/policy citations and generated regions; preserve raw reports, progress, holds, reviews and branches. No plans-to-projects rename.",
+      "prefix": "plans/"
+    },
+    {
+      "id": "authored-release-state",
+      "disposition": "keep-as-local",
+      "owner": "Astrid release Lead; adoption AD-4 custody",
+      "adoption": "AD-4 preservation",
+      "reason": "Preserve release/lane/packet/qualification identity, local product policy and exact historical proof. Rebind approved live guidance only; preserve continuing lanes, review consumption, holds and current custody.",
+      "prefix": "releases/"
+    },
+    {
+      "id": "authored-product-vision",
+      "disposition": "keep-as-local",
+      "owner": "Astrid owner; foundation F-4 structure",
+      "adoption": "AD-2 preservation",
+      "reason": "Preserve authored Astrid vision/pillars/principles/aspirations/gaps; common templates and summary may change, never product intent or App feed semantics.",
+      "prefix": "vision/"
+    }
+  ]
+}
