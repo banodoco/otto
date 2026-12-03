@@ -451,6 +451,16 @@ def discover_documents(root: Path, config: SkillConfig, *,
                                  f"{names[doc.skill_name]} and {doc.canonical_id}")
             names[doc.skill_name] = doc.canonical_id
 
+    # A renamed or differently opted-in byte-equivalent body is still an
+    # authored copy, not a local policy overlay. This is a narrow exact-body
+    # guard, not a semantic similarity or authority checker.
+    package_bodies = {doc.body.strip(): doc.canonical_id
+                      for doc in inherited}
+    for doc in local:
+        original_id = package_bodies.get(doc.body.strip())
+        if original_id is not None:
+            raise ValueError(f"copied inherited guidance: {doc.canonical_id} duplicates {original_id}")
+
     edges: dict[str, str] = {}
     for doc in effective:
         if doc.kind == "workstream" and doc.owner is not None:

@@ -324,6 +324,13 @@ class ResolutionTests(unittest.TestCase):
             discover_documents(self.root, replace(self.config, replacements=(
                 ("otto:operating-contract", "workspace:studio:operating-contract"),)))
 
+    def test_exact_copied_common_body_refuses_even_with_different_publication(self):
+        copy = self.root / "agent/shared/workstreams/copied.md"
+        copy.write_text(self.original.read_text().replace("skill: true", "skill: false"),
+                        encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "copied inherited guidance"):
+            discover_documents(self.root, self.config)
+
     def test_implicit_duplicate_role_and_unsafe_links(self):
         role = write(self.package, "guidance/roles/producer.md", ROLE)
         with self.assertRaisesRegex(ValueError, "duplicate role"):

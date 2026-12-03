@@ -206,8 +206,9 @@ def _guidance(args) -> int:
     # Supporting Markdown resources linked by a guidance document are
     # readable through the same explicit origin and contained target rule.
     from urllib.parse import unquote
-    identity = unquote(args.identity)
-    if ":resource/" in identity:
+    identity = (args.identity if any(doc.canonical_id == args.identity for doc in inventory)
+                else unquote(args.identity))
+    if ":resource/" in identity and not any(doc.canonical_id == identity for doc in inventory):
         from hashlib import sha256
         target = qualified_source_target(inventory, identity)
         if not target.is_file() or target.suffix.lower() != ".md":
