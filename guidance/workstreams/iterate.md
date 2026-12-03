@@ -39,13 +39,13 @@ Each single fix is one Iterate card.
 
 - Use the cheapest venue that can prove the stated claim. A higher venue alone does not make proof stronger.
 
-Two different activities share the word "test". Keep iteration separate from qualifying proof (see the [run contract](../run-contract.md#when-a-test-run-is-load-bearing)).
+Two different activities share the word "test". Keep iteration separate from qualifying proof (see the [load-bearing moments](green.md#load-bearing-moments)).
 
 - **Iterating** is getting one red test to green. It is cheap and disposable. Reproduce the failing test with its exact command, keep the full raw output in your workdir, read the first error before forming a hypothesis, fix the cause, and rerun that test as often as you need. Reruns on a new commit need no permission, no review and no committed record. Stop at the worker threshold in the [worker-stop setting](../settings.md#worker-stop) and hand the manager the raw output, what you tried and your best guess.
 
 ## Prove and hand off
 
-Record each check's proof, repair its failures and carry proof forward exactly as the [run contract](../run-contract.md#checks-and-failure-repair) says.
+Record each check's proof, repair its failures and carry proof forward exactly as the [proof and repair workstream](green.md) says.
 
 Return the exact candidate SHA/tree and source identity, changed paths, mapped behavior, focused commands and inner exits, proof carried forward with its unchanged-input basis, first failures and reruns, remaining claims/gaps, and any dependency or scope issue. A candidate is a [feature handoff only](../run-contract.md#review-and-promotion-boundaries).
 

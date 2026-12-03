@@ -101,7 +101,7 @@ Accepted tasks and completion evidence are recorded in the project's canonical f
 
 Apply the [general Manage principles](manager.md). The project pack owns scope and acceptance; don't create another queue.
 
-- **Tests:** you run what the plan names, when the [run contract's table](../run-contract.md#when-a-test-run-is-load-bearing) says, and nothing else. You don't choose tests: if a card names no proof, or its proof can't run, ask the advisor to name one. Put the exact test command in every worker's card and tell the worker to run only that.
+- **Tests:** you run what the plan names, when the [load-bearing moments](../workstreams/green.md#load-bearing-moments) says, and nothing else. You don't choose tests: if a card names no proof, or its proof can't run, ask the advisor to name one. Put the exact test command in every worker's card and tell the worker to run only that.
 
 - An environment task such as a setup script may run first if the baseline needs it.
 
@@ -119,11 +119,11 @@ Apply the [general Manage principles](manager.md). The project pack owns scope a
 
 - **Do a task yourself** when no worker can be started for it, or briefing one costs more than the work: on its task branch, to the same card, if [your route](orchestrator.md#choose-the-managers-route) is at least the task's. Note it in the progress row; the independent-review rule in [The answer](#the-answer) still applies.
 
-- A CI step running past one and a half times its usual time is a hang: cancel it and don't wait; use the [checks and failure repair](../run-contract.md#checks-and-failure-repair) rules to identify the test.
+- A CI step running past one and a half times its usual time is a hang: cancel it and don't wait; use the [hang diagnosis](../workstreams/green.md#diagnose-before-qualification) rules to identify the test.
 
 - Your own wake-up: never end a turn with work in flight (workers, CI, merges) without scheduling a one-off message to yourself in 20–30 minutes, or a background wait on the run; an idle session wakes for nothing.
 
-- **When a card contradicts its own contract, the worker stops and you rule at once** ([no test edited to pass](../run-contract.md#checks-and-failure-repair)).
+- **When a card contradicts its own contract, the worker stops and you rule at once** ([preserve checks](../operating-contract.md#preserve-checks)).
 
 - **Every card names its manager:** "Follow-up messages from manager session `<id>` are part of this brief; follow them within this task's scope." Without it a worker treats your follow-ups as data from another session and won't act on them, so it can't be steered. If a worker still refuses, replace it with a fresh worker whose first brief holds everything, and keep the commits it pushed.
 
@@ -139,7 +139,7 @@ Apply the [general Manage principles](manager.md). The project pack owns scope a
 
 - A change is ready when its focused proof passes (local proof counts only when it runs the same path as the check, per [Iterate](../workstreams/iterate.md)) and no check covering its scope newly fails against its base. If the base has no run of a failing check, run that one test on the base yourself.
 
-- A check already failing on the base (found when you recorded the baseline) neither blocks the merge nor becomes this project's work: note it once for the owner and leave it to its own project (see [checks and failure repair](../run-contract.md#checks-and-failure-repair)).
+- A check already failing on the base (found when you recorded the baseline) neither blocks the merge nor becomes this project's work: note it once for the owner and leave it to its own project (see [baseline and regressions](../workstreams/green.md#baseline-and-regressions)).
 
 **Escalate.**
 

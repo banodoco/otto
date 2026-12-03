@@ -86,7 +86,7 @@ Use when a fresh ChatGPT session receives **one** accepted packet from the [Orch
 
 - **Scope.** The packet's **May touch** is yours. An adjacent edit of about 20 lines or fewer outside it, and not in **Must not touch**, is allowed without asking: list it in the PR body under "adjacent edits". Anything larger, or anything in Must not touch, is one BLOCKED with the exact list.
 
-- **Tests.** Change test setup and assertions only as the [operating contract](../run-contract.md#checks-and-failure-repair) allows.
+- **Tests.** Change test setup and assertions only as the [preserve checks](../operating-contract.md#preserve-checks) allows.
 
 - **Pins.** Put any pin change in its own commit and name it in STATUS; pins are not yours to approve.
 

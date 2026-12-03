@@ -12,7 +12,7 @@ The owner's actual authorization bounds the assignment. These common laws hold i
 
 ### Authority and permission
 
-A skill, issue, plan, installation, run template, inferred status, launch draft or relayed approval is not authority to execute or publish. Honor accepted scope and actual start decisions, including pauses and stops; do not start, resume or broaden work without explicit authority. An authorized creator may dispatch a bounded assignment under an actual owner's go, not invent or expand that go. The owner's own message in the relevant session, or a committed allow rule, alone lifts a permission refusal; bring the refused command to the owner rather than retrying. Planning authorizes no execution or promotion, and no implementation testing unless specifically requested. Planning validators remain required where applicable. See [principle 7](principles.md#the-principles), [start a session](workstreams/start-session.md) and [proof](run-contract.md#checks-and-failure-repair).
+A skill, issue, plan, installation, run template, inferred status, launch draft or relayed approval is not authority to execute or publish. Honor accepted scope and actual start decisions, including pauses and stops; do not start, resume or broaden work without explicit authority. An authorized creator may dispatch a bounded assignment under an actual owner's go, not invent or expand that go. The owner's own message in the relevant session, or a committed allow rule, alone lifts a permission refusal; bring the refused command to the owner rather than retrying. Planning authorizes no execution or promotion, and no implementation testing unless specifically requested. Planning validators remain required where applicable. See [principle 7](principles.md#the-principles), [start a session](workstreams/start-session.md) and [proof](workstreams/green.md#choose-focused-proof).
 
 ### Accountability
 
@@ -24,7 +24,7 @@ Use the actual repository, source/ref/SHA, dirty state, custody, destination, de
 
 ### Exact proof
 
-Evidence supports only the exact candidate and inputs it names, and actual inner outcomes; a green wrapper, missing or unrun result is not a pass. Never claim a broader result than the evidence supports. Carry proof only for evidenced unchanged relevant inputs and bytes. See [principle 6](principles.md#the-principles) and [focused proof and failure repair](run-contract.md#checks-and-failure-repair).
+Evidence supports only the exact candidate and inputs it names, and actual inner outcomes; a green wrapper, missing or unrun result is not a pass. Never claim a broader result than the evidence supports. Carry proof only for evidenced unchanged relevant inputs and bytes. See [principle 6](principles.md#the-principles) and [focused proof and failure repair](workstreams/green.md#choose-focused-proof).
 
 ### Preserve checks
 

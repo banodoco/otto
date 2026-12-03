@@ -63,7 +63,7 @@ Report where managers stand and who must act next.
 3. **Farm it out.** Create one manager session per project, and one project per manager at a time. Give it:
 
    - the plan's path;
-   - **the tests, already chosen.** Check that `tasks.md` names the test inventory and each task's exact proof files; if any are missing, you or the planner name them now, because choosing tests is judgment. Tell the manager to run only those, at the [load-bearing moments](../run-contract.md#when-a-test-run-is-load-bearing), and never a full suite locally;
+   - **the tests, already chosen.** Check that `tasks.md` names the test inventory and each task's exact proof files; if any are missing, you or the planner name them now, because choosing tests is judgment. Tell the manager to run only those, at the [load-bearing moments](../workstreams/green.md#load-bearing-moments), and never a full suite locally;
    - your session id for questions, as its advisor;
    - its route, [chosen below](#choose-the-managers-route).
 
@@ -191,7 +191,7 @@ Answer the one bounded question you were given: a genuine blocker, conflicting e
 
 - **Return one concrete next action,** with its route, focused acceptance check, dependencies and return condition. For a high-judgment choice, give the simplest viable option, its trade-off, and a challenge against over-engineering.
 
-- **Stay inside the run contract's limits** ([review and promotion boundaries](../run-contract.md#review-and-promotion-boundaries), [checks and failure repair](../run-contract.md#checks-and-failure-repair)), and never invent a model ID.
+- **Stay inside the run contract's limits** ([review and promotion boundaries](../run-contract.md#review-and-promotion-boundaries), [preserve checks](../operating-contract.md#preserve-checks)), and never invent a model ID.
 
 ## Path 3: check in (only when the owner asks)
 

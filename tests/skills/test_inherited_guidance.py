@@ -28,6 +28,7 @@ SOURCE = Path(__file__).resolve().parents[2]
 PACKAGE_DOCUMENTS = {
     "glossary", "principles", "operating-contract", "run-contract", "settings", "stand-up",
     "workstreams/start-session/run-bindings",
+    "workstreams/green", "workstreams/green/proof-receipt",
     "workstreams/coordination", "workstreams/check-in", "workstreams/owner-unavailable",
     "workstreams/owner-unavailable/decisions-ledger", "references/environments/session-liveness",
     "roles/leader", "roles/manager", "roles/orchestrator", "roles/worker",

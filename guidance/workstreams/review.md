@@ -50,7 +50,7 @@ Never merge on a helper's summary without reading the diff yourself.
 
 Never merge something the suspicious-content pass flagged, however small.
 
-Never [weaken or skip a failing check](../run-contract.md#checks-and-failure-repair) to get a PR in.
+Never [weaken or skip a failing check](../operating-contract.md#preserve-checks) to get a PR in.
 
 **For Codex-hosted reviews:** choose and escalate routes as the [route escalation rules](../workstreams/iterate.md#select-and-escalate-route) say. Reviews go to the high-judgment role's Codex model, run read-only (`-s read-only`) on the exact commit range and given the previous round's report. See [Routing and bindings](../settings.md#route-model-families) for the canonical taste-task binding.
 

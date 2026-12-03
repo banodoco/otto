@@ -60,3 +60,7 @@ Two misses or twenty minutes without progress, or returned work wrong in a way a
 ## Worker stop
 <!-- applies_to: worker -->
 Three attempts or 45 minutes without progress on one failure. Return the raw output, what you tried and your best guess to the manager, as in [route escalation](workstreams/iterate.md#select-and-escalate-route).
+
+## Same-signature limit
+<!-- applies_to: manager, worker -->
+Two failures with the same signature. Diagnose or change the cause, fixture, environment or input before another unchanged attempt; see [diagnose and repair](workstreams/green.md#diagnose-and-repair).

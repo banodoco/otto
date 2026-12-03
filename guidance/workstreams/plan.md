@@ -91,7 +91,7 @@ In the workspace tasks template, every task has a **scope** (the paths, and any 
 
 - **Before implementation:** its actual base and dependency revisions, exact focused checks and authority.
 
-- **Tests only at load-bearing moments,** per the [run contract's table](../run-contract.md#when-a-test-run-is-load-bearing).
+- **Tests only at load-bearing moments,** per the [load-bearing moments](green.md#load-bearing-moments).
 
 - **A test inventory and focused proofs.** `tasks.md` names the existing tests the plan affects (its test inventory) and, for each task, the exact test files that prove it. The manager's local baseline runs only these.
 
@@ -100,3 +100,7 @@ In the workspace tasks template, every task has a **scope** (the paths, and any 
 - **A card's proof is evidence, not a review.** Tests, a measurement, a render or a read-back; never "an independent review". Reviews live only in the `R` row and any agreed `RS` stop, and a per-card high-judgment review follows the [run contract's per-card rule](../run-contract.md#review-and-promotion-boundaries).
 
 - **A contract card lists what it makes untrue.** A card that changes a contract, a check's trigger or a message names every existing pinned test, fixture and oracle line the change invalidates, and says how each may change. A card whose proof is a `grep` or a list of pinned tests says "re-check against the code at dispatch", because an earlier card may have moved what it names.
+
+## Name focused proof and joins
+
+A plan names its load-bearing moments in `tasks.md`: the test inventory, each task's focused proof, and any join that needs the shared part re-proven. Use [load-bearing moments](green.md#load-bearing-moments), including the cheap-whole-inventory exception. Pure planning uses the applicable doc validators and focused unit tests, not unauthorized implementation tests.
