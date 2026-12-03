@@ -52,6 +52,10 @@ def _parser() -> argparse.ArgumentParser:
     body.add_argument("--event", type=Path)
     body.add_argument("--body-file", type=Path)
 
+    impact = commands.add_parser("impact", help="describe affected proof in shadow mode")
+    from .impact import add_arguments
+    add_arguments(impact)
+
     transition = commands.add_parser("transition", help="validate and apply a named transition")
     transition.add_argument("--dry-run", action="store_true", help="show edits and posts without applying")
     transition.add_argument("name", help="registered transition name")
@@ -206,6 +210,9 @@ def main(argv: list[str] | None = None) -> int:
                                         include_shared=not args.no_shared)
             print(render_workstreams(result, args.format), end="")
             return 0
+        if args.command == "impact":
+            from .impact import run
+            return run(args.root, args, registry_factory=_workspace_registry)
         workspace = load_workspace(args.root, validate_registrations=False)
         return _dispatch(args, workspace)
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as exc:
