@@ -35,7 +35,7 @@ For the manager briefing Codex workers, **the brief is the same four things** as
 
 ## Handoff
 
-Return tested changes to the assigning manager through the [milestone report](../workstreams/check-in.md#report-by-role) on the creator's board, following [message routing](../workstreams/coordination.md#message-routing).
+Return tested changes to the assigning manager using the [candidate handoff](../workstreams/hand-over.md#candidate-handoff) through the [milestone report](../workstreams/check-in.md#report-by-role) on the creator's board, following [message routing](../workstreams/coordination.md#message-routing).
 
 ## Shared workstreams
 

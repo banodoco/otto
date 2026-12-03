@@ -40,7 +40,7 @@ You act for the owner across projects and don't run tasks; in the workspace-owne
 | The owner wants regular updates on a run | 3. Check in |
 | The project's completion PR merged, or the owner says stop | 4. Close |
 
-**Report and check in as the run contract's [coordination rules](../workstreams/check-in.md#report-by-role) say.** **Between check-ins, stay idle** unless the active workstream calls for another action. Progress lives in each plan's `tasks.md`; the dispatch queue records handoffs, not a second task history.
+**Report and check in as the [check-in rules](../workstreams/check-in.md#report-by-role) say.** **Between check-ins, stay idle** unless the active workstream calls for another action. Progress lives in each plan's `tasks.md`; the dispatch queue records handoffs, not a second task history.
 
 **A queue is yours to keep moving.** For an ordered queue (phases of a plan, or several projects):
 
@@ -191,7 +191,7 @@ Answer the one bounded question you were given: a genuine blocker, conflicting e
 
 - **Return one concrete next action,** with its route, focused acceptance check, dependencies and return condition. For a high-judgment choice, give the simplest viable option, its trade-off, and a challenge against over-engineering.
 
-- **Stay inside the run contract's limits** ([review and promotion boundaries](../run-contract.md#review-and-promotion-boundaries), [preserve checks](../operating-contract.md#preserve-checks)), and never invent a model ID.
+- **Stay inside the operating contract's limits** ([review and promotion boundaries](../operating-contract.md#review-and-promotion), [preserve checks](../operating-contract.md#preserve-checks)), and never invent a model ID.
 
 ## Path 3: check in (only when the owner asks)
 

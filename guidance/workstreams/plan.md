@@ -47,7 +47,7 @@ Trace input → actual implementation → user-visible result, noting useful sou
 
 **Pick the smallest complete result.** Justify placement and tradeoffs from evidence, not architectural preference.
 
-**Challenge in proportion to consequence.** See the [run contract](../run-contract.md#review-and-promotion-boundaries). Where an independent critique is required and there is no standing advisor, use a fresh high-judgment subagent with no stake in your draft. Record its findings and what you accepted, rejected or left to the owner. A simple bounded project needs only a concise alternatives review and a reason to skip the critique.
+**Challenge in proportion to consequence.** See [review-stop selection](review.md#select-review-stop). Where an independent critique is required and there is no standing advisor, use a fresh high-judgment subagent with no stake in your draft. Record its findings and what you accepted, rejected or left to the owner. A simple bounded project needs only a concise alternatives review and a reason to skip the critique.
 
 **Agree the outcome.** Present the real options (as many as the owner needs; ten is a useful technique, not a quota), their user-facing tradeoffs and a testable end state. When the change is complex, or the owner has to picture it to decide, offer ten vivid statements as described below.
 
@@ -97,10 +97,20 @@ In the workspace tasks template, every task has a **scope** (the paths, and any 
 
 - **Proofs run on inputs any session can rebuild.** A card's proof uses a generated fixture or a structure-only export (no media), never the owner's own project or media. When a real project surfaces a bug, record its shape: add a minimal reproduction to the fixture builder and file an issue, so the fix is proved and guarded on the fixture; a workaround made in the real project is the owner's to undo, not a card.
 
-- **A card's proof is evidence, not a review.** Tests, a measurement, a render or a read-back; never "an independent review". Reviews live only in the `R` row and any agreed `RS` stop, and a per-card high-judgment review follows the [run contract's per-card rule](../run-contract.md#review-and-promotion-boundaries).
+- **A card's proof is evidence, not a review.** Tests, a measurement, a render or a read-back; never "an independent review". Reviews live only in the `R` row and any agreed `RS` stop, and a per-card high-judgment review follows the [per-card review rule](review.md#select-review-stop).
 
 - **A contract card lists what it makes untrue.** A card that changes a contract, a check's trigger or a message names every existing pinned test, fixture and oracle line the change invalidates, and says how each may change. A card whose proof is a `grep` or a list of pinned tests says "re-check against the code at dispatch", because an earlier card may have moved what it names.
 
 ## Name focused proof and joins
 
 A plan names its load-bearing moments in `tasks.md`: the test inventory, each task's focused proof, and any join that needs the shared part re-proven. Use [load-bearing moments](green.md#load-bearing-moments), including the cheap-whole-inventory exception. Pure planning uses the applicable doc validators and focused unit tests, not unauthorized implementation tests.
+
+## Choose review stops
+
+**Suggest reviews only where they earn their cost.** State your recommendation in every plan, including when it is none; don't wait to be asked.
+
+- **A simple, bounded project needs no review rounds,** so leave the review row out. For meaningful complexity, recommend one round at the end, before any publishing task, which depends on it. Recommend more only as the [review-round guidance](../settings.md#review-round-guidance) says, say why, and record the recommendation and the owner's agreed number on the `Review rounds` line in `inputs.md`.
+
+- **Add a review stop after a load-bearing part** of a significant project: a contract, data model, protocol, security boundary or shared interface that later tasks build on, where a mistake found only at the end would mean redoing those tasks or would reach users. Put it right after that part, as its own row (`RS<n>`, named for what it reviews), with the later tasks that build on it depending on it. It uses the same protocol as the final review: rounds at most _n_, findings as task cards, done before the stop clears. Use it sparingly, typically only on larger projects (above about five days, or cross-repository) and at most one or two per plan. Each stop needs a stated reason: which later tasks it protects and what a late finding would cost. Record each stop and its agreed rounds in `inputs.md`, alongside the final review.
+
+The approved review stage and allowance, not a model route, select [the review stop](review.md#select-review-stop).

@@ -82,7 +82,7 @@ Use when a fresh ChatGPT session receives **one** accepted packet from the [Orch
 
 2. **Implement.** Work directly, and link the plan/task IDs.
 
-- **Proof.** Write the code and its tests; the orchestrator runs proof as stated in the start-message excerpt. Before `READY-PROOF`, merge the destination's current head into the packet branch ([integration boundaries](../run-contract.md#review-and-promotion-boundaries)) and name it in STATUS.
+- **Proof.** Write the code and its tests; the orchestrator runs proof as stated in the start-message excerpt. Before `READY-PROOF`, merge the destination's current head into the packet branch ([integration boundaries](../operating-contract.md#review-and-promotion)) and name it in STATUS.
 
 - **Scope.** The packet's **May touch** is yours. An adjacent edit of about 20 lines or fewer outside it, and not in **Must not touch**, is allowed without asking: list it in the PR body under "adjacent edits". Anything larger, or anything in Must not touch, is one BLOCKED with the exact list.
 

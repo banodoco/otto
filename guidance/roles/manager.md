@@ -153,7 +153,7 @@ Apply the [general Manage principles](manager.md). The project pack owns scope a
 
 - when a gate fails, first make the failure visible: read the first error, and if the evidence isn't uploaded, reproduce the exact command. Then sort the failing tests against the main branch's latest run by the regression rule, before you ask;
 
-- **Act** on the one next step the advisor returns; [advice is never permission](../run-contract.md#review-and-promotion-boundaries) to run or publish.
+- **Act** on the one next step the advisor returns; [advice is never permission](../operating-contract.md#authority-and-permission) to run or publish.
 
 - **No advisor model available:** ask the owner. **Owner asked for advisor check-ins:** answer them briefly; treat their next step like any other advice.
 
@@ -161,9 +161,9 @@ If you're resumed after a restart, rebuild your state from durable records first
 
 ## Report
 
-Report whole-project completion evidence as set out in [Final handoff](../workstreams/review.md#final-handoff). Every manager reports hourly by the run contract's [coordination rules](../workstreams/check-in.md#report-by-role); packet sessions submit PRs/proof on their board and stop.
+Report whole-project completion evidence as set out in [Final handoff](../workstreams/review.md#final-handoff). Every manager reports according to the [check-in rules](../workstreams/check-in.md#report-by-role); packet sessions submit PRs/proof on their board and stop.
 
-Post the hourly STATUS on the plan's board ([rules](../workstreams/check-in.md#report-by-role)).
+Post STATUS on the plan's board under the [check-in rules](../workstreams/check-in.md#report-by-role).
 
 ## Workstreams
 

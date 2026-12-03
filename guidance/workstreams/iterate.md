@@ -47,7 +47,7 @@ Two different activities share the word "test". Keep iteration separate from qua
 
 Record each check's proof, repair its failures and carry proof forward exactly as the [proof and repair workstream](green.md) says.
 
-Return the exact candidate SHA/tree and source identity, changed paths, mapped behavior, focused commands and inner exits, proof carried forward with its unchanged-input basis, first failures and reruns, remaining claims/gaps, and any dependency or scope issue. A candidate is a [feature handoff only](../run-contract.md#review-and-promotion-boundaries).
+Return the exact candidate SHA/tree and source identity, changed paths, mapped behavior, focused commands and inner exits, proof carried forward with its unchanged-input basis, first failures and reruns, remaining claims/gaps, and any dependency or scope issue. A candidate is a [feature handoff only](../operating-contract.md#review-and-promotion).
 
 ## Live loops
 

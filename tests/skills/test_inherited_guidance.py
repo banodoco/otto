@@ -26,7 +26,7 @@ from skills.empty_package import empty_package
 
 SOURCE = Path(__file__).resolve().parents[2]
 PACKAGE_DOCUMENTS = {
-    "glossary", "principles", "operating-contract", "run-contract", "settings", "stand-up",
+    "glossary", "principles", "operating-contract", "settings", "stand-up",
     "workstreams/start-session/run-bindings",
     "workstreams/green", "workstreams/green/proof-receipt",
     "workstreams/coordination", "workstreams/check-in", "workstreams/owner-unavailable",

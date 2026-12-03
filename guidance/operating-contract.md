@@ -11,26 +11,32 @@ The owner's actual authorization bounds the assignment. These common laws hold i
 ## Laws
 
 ### Authority and permission
+<!-- applies_to: manager, worker -->
 
 A skill, issue, plan, installation, run template, inferred status, launch draft or relayed approval is not authority to execute or publish. Honor accepted scope and actual start decisions, including pauses and stops; do not start, resume or broaden work without explicit authority. An authorized creator may dispatch a bounded assignment under an actual owner's go, not invent or expand that go. The owner's own message in the relevant session, or a committed allow rule, alone lifts a permission refusal; bring the refused command to the owner rather than retrying. Planning authorizes no execution or promotion, and no implementation testing unless specifically requested. Planning validators remain required where applicable. See [principle 7](principles.md#the-principles), [start a session](workstreams/start-session.md) and [proof](workstreams/green.md#choose-focused-proof).
 
 ### Accountability
+<!-- applies_to: leader, orchestrator, manager -->
 
 Every run has exactly one accountable agent: it answers for the project finishing, keeps the run alive, chases progress against the canonical task list, sees that every task gets started and brings the owner their decisions. Advising, hosting or handing a project along never creates a second one. See [principle 5](principles.md#the-principles) and [bind accountable session](workstreams/start-session.md#bind-accountable-session).
 
 ### Exact identity
+<!-- applies_to: manager, worker -->
 
 Use the actual repository, source/ref/SHA, dirty state, custody, destination, dependencies and actual model/effort/host bindings. Never guess a model ID, tag or installed provenance. Each assignment identifies its outcome, permitted behavior and paths, dependencies, source identity, route and focused acceptance evidence. See [principles 4 and 6](principles.md#the-principles), [verify source and custody](workstreams/start-session.md#verify-source-and-custody) and [resolve bindings](workstreams/start-session.md#resolve-bindings).
 
 ### Exact proof
+<!-- applies_to: manager, worker -->
 
 Evidence supports only the exact candidate and inputs it names, and actual inner outcomes; a green wrapper, missing or unrun result is not a pass. Never claim a broader result than the evidence supports. Carry proof only for evidenced unchanged relevant inputs and bytes. See [principle 6](principles.md#the-principles) and [focused proof and failure repair](workstreams/green.md#choose-focused-proof).
 
 ### Preserve checks
+<!-- applies_to: manager, worker -->
 
 Never edit, skip, loosen, xfail or delete a test, a fixture, an oracle line or a check to get a pass, in the file or on the command line. If a card would make one untrue and does not list it, the worker stops and reports the exact lines. The manager rules in the same turn within its actual authority, or obtains the deciding authority under [Who decides what](#who-decides-what), and records the before and after in the card's row; only then may the line change. A pinned test that pins a defect goes to the review or contract's author, not the worker. See [principles 6 and 7](principles.md#the-principles).
 
 ### Preserve custody
+<!-- applies_to: leader, orchestrator, manager -->
 
 Preserve user changes and existing run choices, budgets, evidence, program state and sole-writer custody. Stop dependent mutation on source or custody conflicts; continue only independently authorized work. Never reset a run because guidance changed. See [principle 10](principles.md#the-principles) and [hand over](workstreams/hand-over.md#preserve-run-state).
 
@@ -39,6 +45,7 @@ Preserve user changes and existing run choices, budgets, evidence, program state
 Add commits only: never rebase, amend or force-push, even on your own branch. Bring in a newer base by merging it. Never rewrite a contributor's branch. See [principles 6 and 10](principles.md#the-principles).
 
 ### Credentials and spend
+<!-- applies_to: manager, worker -->
 
 Never read or print `.env` files, `~/.codex` or any credential or token file. A saved credential reaches every process, tests and workers included: isolate it in its own environment, stub every test that would call the real provider, and keep paid or credentialed steps with the manager under actual authorization. See [principle 7](principles.md#the-principles) and [release owned resources](workstreams/hand-over.md#release-owned-resources).
 
@@ -51,8 +58,9 @@ Keep raw runtime information and exact model IDs in the proper private binding r
 Write each decision once, link to it or use a checked generated copy that is never read back as policy. The [route families](settings.md#route-model-families) and [judgment bindings](settings.md#judgment-bindings) are the sole live family definitions; historical records are exempt. See [principle 2](principles.md#the-principles).
 
 ### Review and promotion
+<!-- applies_to: leader, orchestrator, manager -->
 
-A feature candidate, its integration, independent review, promotion, completion and publication are distinct. Reviews follow the accepted plan, never the route; preserve declared stops, reviewed candidates and finite budgets. The author of an iterate result does not integrate, independently review, promote or publish it, or claim those outcomes. Advice never grants execution or publication authority. No unresolved blocking finding passes. See [principles 3 and 7](principles.md#the-principles), [review](run-contract.md#review-and-promotion-boundaries) and [candidate handoff](workstreams/hand-over.md#candidate-handoff).
+A feature candidate, its integration, independent review, promotion, completion and publication are distinct. Reviews follow the accepted plan, never the route; preserve declared stops, reviewed candidates and finite budgets. The author of an iterate result does not integrate, independently review, promote or publish it, or claim those outcomes. Advice never grants execution or publication authority. No unresolved blocking finding passes. See [principles 3 and 7](principles.md#the-principles), [review](workstreams/review.md#select-review-stop) and [candidate handoff](workstreams/hand-over.md#candidate-handoff).
 
 ## Who decides what
 

@@ -64,3 +64,7 @@ Three attempts or 45 minutes without progress on one failure. Return the raw out
 ## Same-signature limit
 <!-- applies_to: manager, worker -->
 Two failures with the same signature. Diagnose or change the cause, fixture, environment or input before another unchanged attempt; see [diagnose and repair](workstreams/green.md#diagnose-and-repair).
+
+## Review-round guidance
+<!-- applies_to: manager, orchestrator -->
+Recommend zero rounds for a simple bounded project where ordinary PR review is enough; one for meaningful complexity; two or three only for cross-repository, multi-project delivery, security or data work. The accepted project inputs record the actual agreed allowance; this recommendation never adds a round. See [choose review stops](workstreams/plan.md#choose-review-stops).

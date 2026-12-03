@@ -6,23 +6,23 @@ description: Review an exact candidate range independently and return evidence-b
 
 ## When to use
 
-No generic rule yet.
+When the accepted plan declares an independent review stop or final round, or ordinary contribution review is authorized. [Select the review stop](#select-review-stop); a route never creates one.
 
 ## Outcome
 
-No generic rule yet.
+Evidence-backed independent verdict on the exact authorized candidate, with every blocking finding and remaining claim visible.
 
 ## Inputs
 
-No generic rule yet.
+Accepted review stage, exact candidate/range, scope, required proof, remaining allowance, actual reviewer binding and previous findings.
 
 ## Procedure
 
-No generic rule yet.
+[Choose review evidence](#choose-review-evidence), [run the declared round](#run-declared-round) and [close or escalate](#close-or-escalate-round). Use the exact-range procedure below for ordinary PR review without expanding its authority.
 
 ## Completion
 
-No generic rule yet.
+Record the verdict, exact scope and candidate, findings, consumed rounds and remaining claims. No unresolved blocker passes; review itself grants no promotion permission.
 
 ## Exact-range review
 
@@ -58,7 +58,7 @@ Never [weaken or skip a failing check](../operating-contract.md#preserve-checks)
 
 ## Findings and dispositions
 
-**For the Lead's packet Review:** accept, merge within existing authority, open the `tasks.md` progress PR and post DONE; or list the rework on the PR and post a DECISION. Accept a gate only after the reviewer injects the realistic failures in its brief and sees the gate reject them. Judge against that threat model and leave crafted bypasses out of the findings. Route each reviewer by the [run contract](../settings.md#route-model-families).
+**For the Lead's packet Review:** accept, merge within existing authority, open the `tasks.md` progress PR and post DONE; or list the rework on the PR and post a DECISION. Accept a gate only after the reviewer injects the realistic failures in its brief and sees the gate reject them. Judge against that threat model and leave crafted bypasses out of the findings. Route each reviewer by the [route families](../settings.md#route-model-families).
 
 One of three outcomes, said plainly on the PR: **merged**, **changes requested** (each finding with its file and line and what would fix it), or **brought to the owner** with a recommendation.
 
@@ -72,10 +72,24 @@ For whole-project completion, **review** once every task before the review row i
 
 - give the integrated candidate to the `completion_reviewer` for a round;
 
-- add each finding as a row directly below the review row (`R<round>.<n>`, or the plan's prefix); rounds, stopping and a blocking finding left after the last round follow the [run contract](../run-contract.md#review-and-promotion-boundaries).
+- add each finding as a row directly below the review row (`R<round>.<n>`, or the plan's prefix); rounds, stopping and a blocking finding left after the last round follow the [close or escalate round](#close-or-escalate-round).
 
 ## Choose review evidence
 
-**Reviews.** A review's verdict runs on the high-judgment role. A check of a bounded fix against a named oracle (its failing case or probe) may run on `X`. `N` may gather facts for a review (check status, failure IDs, diff scope) but never gives the verdict. Check a pure sync by tree equality. A bounded-fix check runs the focused tests on both base and head. A bounded-fix check goes to the high-judgment role only when its own tests cannot show it is right (see the [per-card review rule](../run-contract.md#review-and-promotion-boundaries)); size alone is not a reason. A meter, gate or check is reviewed by injecting the failures it must catch. The run names the actual reviewer model, flags and permissions where it records its bindings (the workspace-owned binding record, or the run board for a dispatch run).
+**Reviews.** A review's verdict runs on the high-judgment role. A check of a bounded fix against a named oracle (its failing case or probe) may run on `X`. `N` may gather facts for a review (check status, failure IDs, diff scope) but never gives the verdict. Check a pure sync by tree equality. A bounded-fix check runs the focused tests on both base and head. A bounded-fix check goes to the high-judgment role only when its own tests cannot show it is right (see the [per-card review rule](#select-review-stop)); size alone is not a reason. A meter, gate or check is reviewed by injecting the failures it must catch. The run names the actual reviewer model, flags and permissions where it records its bindings (the workspace-owned binding record, or the run board for a dispatch run).
 
 Use [judgment bindings](../settings.md#judgment-bindings) and [bounded fact delegation](iterate.md#delegate-bounded-facts). The verdict is the reviewer's; an N helper never gives it.
+
+## Select review stop
+
+Review rounds are proportional, not a default ritual: where the accepted plan sets any, end with them on the integrated candidate. **Reviews follow what the plan needs, never a route** (owner, 2 December 2026). A route label (`N`, `X`, `S`, `T`) chooses only the model and effort that do a card; it never adds or removes a review. A card gets a review of its own only where the accepted plan declares a review stop for it, because it changes what the work accepts, refuses or publishes (an integrity rule, a fence, a contract) or brings in code that a review has already judged unsound. Every other card, whatever its route, is proved by its own focused tests and waits for the next review stop or the final round. An early review costs a round now to save untangling later; spend it only where a late finding would be expensive.
+
+Follow [review and promotion](../operating-contract.md#review-and-promotion) and the plan's [chosen stops](plan.md#choose-review-stops).
+
+## Run declared round
+
+An accepted plan may also set a review stop after a load-bearing part (see [choose review stops](plan.md#choose-review-stops)); a stop follows this same protocol on that part's integrated result, with its own agreed rounds, and the tasks built on it wait for it. The declared final review runs after required scoped checks and before publishing or closing, by the `completion_reviewer`. The plan records how many rounds at most; use [review-round guidance](../settings.md#review-round-guidance) for the recommendation and the owner's actual agreement. Each finding comes back as a task card (outcome, route, scope, dependencies, focused proof) and is done before the next round.
+
+## Close or escalate round
+
+Stop after a round with no blocking findings; a blocking finding still open after the last agreed round goes straight to the orchestrator, who rules under the owner's delegation or takes it to the owner; a run with no orchestrator, or under fresh-packet dispatch, takes it to the owner. Do not pass with an unresolved blocking finding. Preserve an existing run's exact accepted review scope, stage, candidate, remaining rounds, and consumed count; never add stages, reset counts, silently change the reviewed candidate, or ask for sign-off after every task. Planning-only runs have no active review stage by default.
