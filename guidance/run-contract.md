@@ -57,6 +57,8 @@ The accountable agent can execute a scoped task directly; use a manager and boun
 
 ## Who answers for a run
 
+For an actual start or replacement, use [Start a session](workstreams/start-session.md) and [Hand over work](workstreams/hand-over.md). They consume this authority; they do not establish it.
+
 **Every run has exactly one accountable agent,** and it answers for the project finishing: it keeps the run alive, chases progress against `tasks.md`, sees that every task gets started, and brings the owner their decisions. Advising, hosting or handing a project along never makes a second one.
 
 | Setup | Accountable agent | Others |

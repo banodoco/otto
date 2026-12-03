@@ -167,6 +167,8 @@ Post the hourly STATUS on the plan's board ([rules](../run-contract.md#coordinat
 
 ## Workstreams
 
+For authorized starts and replacements, use [Start a session](../workstreams/start-session.md) and [Hand over work](../workstreams/hand-over.md).
+
 Choose the specific operating pattern. Every workstream inherits the responsibilities above ([convention](../stand-up.md#roles-and-authority)). **Whole project** is the default for an accountable plan manager; use a fresh ChatGPT packet only for Lead-assigned bounded work.
 
 ## Shared workstreams
