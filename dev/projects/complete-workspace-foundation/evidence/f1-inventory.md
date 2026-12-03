@@ -614,7 +614,7 @@ Additional Otto callers and test references:
 | Source path / line | Disposition and decision |
 | --- | --- |
 | dev/agent/start.md:30 | Bare installed run-contract locator. Keep current released/bootstrap target until the supported inherited handoff exists; RD-7 retires bootstrap |
-| starter/agent/start.md:28 | F-3/F-6 change generated startup to full supported read surface; preserve exact installed identity |
+| otto/starter/agent/start.md:28 | F-3/F-6 change generated startup to full supported read surface; preserve exact installed identity |
 | tests/test_starter_wheel.py:99 | Preserve installed-byte/package-content oracle; update expected file only with accepted new shipped home |
 | dev/releases/workspace-delivery/references/astrid-execution.md:32 | Pinned Dev bootstrap contract remains exact historical/runtime procedure until RD-7 |
 | Same binding file:53 | Relative Otto review-policy link follows the specific accepted review decision while bootstrap remains in force |
@@ -753,11 +753,11 @@ These consumers are easy to miss in a Markdown-link-only search. Preserve their 
 | scripts/otto_dev.py:2887,2896,2918 | RV source-text pins for review submissions → accepted review-stop/budget/promotion decisions, keeping Plan117/DT callback ownership |
 | scripts/otto_dev.py:2928 | CB source-text pin → coordination/board procedure |
 | templates/submit-formats.json:4,9,22,109 | CB source_text policy references → same canonical home as the callback that consumes the format |
-| scripts/views.py:285 | Sole-owner rule-table reference → OC4, generated from the same authoritative selector |
+| scripts/views.py:285 | Sole-owner route-to-model-family table → guidance/settings.md#route-model-families (§5.2) under OC12 (one authoritative home); preserve refusal of competing authored tables and permit only checked generated copies from that owner |
 | scripts/rule_homes.py:26,71 | Allowed-reference filename and RV diagnostic → new layout plus equivalent rule; not an already-existing general inherited-copy detector |
 | scripts/agent_reference_inventory.py:79,81,82,109 | Legacy run-contract/run.yaml/ledger/inbox mapping keys; preserve historical identities while mapping live reference homes |
 | scripts/test_dev_transitions.py:591,1407 | RV / CB expected policy source strings; preserve transition assertions |
-| scripts/test_views.py:842 | Sole-owner rule expectation → OC4 |
+| scripts/test_views.py:842 | Sole-owner route-to-model-family table expectation → guidance/settings.md#route-model-families (§5.2) under OC12; preserve exactly one authoritative table and the checked-copy/direct-link guarantees |
 | scripts/test_views.py:844–850 | RB generated rule destinations for manager-brief, lane-orchestrators, astra-reflection, orchestrator, codex-in-claude-cloud, improve and plan; update each decision, not a second hand-coded route table |
 | scripts/test_views.py:856,1155,1390,1423 | Fixture policy paths; retain generated/read behavior under accepted identity |
 | scripts/test_agent_documents.py:223–224 | run-contract and decisions-ledger inventory assumptions; keep layout/reference coverage |
@@ -767,7 +767,7 @@ These consumers are easy to miss in a Markdown-link-only search. Preserve their 
 | scripts/fixtures/plan-110-tasks-at-run-start.txt:22 | Frozen Run-start task snapshot; preserve historical bytes/identity |
 | agent/README.md:17 | Reference-folder ownership rule |
 | agent/roles/manager/whole-project.md:56 | run.yaml reference → new binding-field reference, preserving required actual values |
-| agent/roles/orchestrator/codex-cloud-sessions.md:78,81,91 | inbox.md reference → coordination/mailbox reference, preserving cursor and recipient semantics |
+| agent/roles/orchestrator/codex-cloud-sessions.md:78,81,91 | inbox.py reference → coordination/mailbox reference, preserving cursor and recipient semantics |
 | agent/shared/run-contract.md:28,115,131,169 | Run-template provenance, ledger, inbox and run.yaml → respective single reference homes in §5 |
 
 The 26 vision-fixture files below are historical transformation inputs, not live policy authorities. Preserve the transformation/obsolete-reference oracle; any expected-output changes require an explicit old/new assertion rationale. All paths are under `scripts/fixtures/vision/`:
