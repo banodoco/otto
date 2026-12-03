@@ -1,0 +1,3504 @@
+{
+  "kind": "static-source-baseline-not-test-results",
+  "otto_commit": "67502ac087263b859605f64278458abacc9cab20",
+  "otto_tree": "ce7f76df23d1ff32bc49806fb515e46c53161757",
+  "dev_commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+  "dev_current_observed": "6464a139fd06a934c14b259eb8ab82e642512bde",
+  "marketing_commit": "c05b6c73394e83f2993bcbc033a0951e8de84b35",
+  "source_drift": [
+    {
+      "path": ".github/workflows/auto-merge.yml",
+      "baseline_blob": "539621c8b9e85ef09675204b16a353bff5a093df",
+      "current_blob": "539621c8b9e85ef09675204b16a353bff5a093df",
+      "unchanged": true
+    },
+    {
+      "path": ".github/workflows/claim-project.yml",
+      "baseline_blob": "7012ae86d689f8314f16a16c4c9d700fd4eefc78",
+      "current_blob": "7012ae86d689f8314f16a16c4c9d700fd4eefc78",
+      "unchanged": true
+    },
+    {
+      "path": ".github/workflows/docs.yml",
+      "baseline_blob": "c46b92fd15f48117a1a7c60839c029eff7a9e65d",
+      "current_blob": "c46b92fd15f48117a1a7c60839c029eff7a9e65d",
+      "unchanged": true
+    },
+    {
+      "path": ".github/workflows/issue-intake.yml",
+      "baseline_blob": "3f0e877d1223e444e1a09781355db8ba96d20c43",
+      "current_blob": "3f0e877d1223e444e1a09781355db8ba96d20c43",
+      "unchanged": true
+    },
+    {
+      "path": ".github/workflows/review-intake.yml",
+      "baseline_blob": "97280543e9d77ff9b03bb484e04664f06d7442f8",
+      "current_blob": "97280543e9d77ff9b03bb484e04664f06d7442f8",
+      "unchanged": true
+    },
+    {
+      "path": "agent-tests/cases/green-records-meta-issue.md",
+      "baseline_blob": "e8b8babdd7554d444541e9cd2d10d7b07f788d75",
+      "current_blob": "e8b8babdd7554d444541e9cd2d10d7b07f788d75",
+      "unchanged": true
+    },
+    {
+      "path": "agent-tests/cases/merge-contributor-eligible-small.md",
+      "baseline_blob": "d7e866c3421759927a814cfa9c8ef9ed12ab4912",
+      "current_blob": "d7e866c3421759927a814cfa9c8ef9ed12ab4912",
+      "unchanged": true
+    },
+    {
+      "path": "agent-tests/cases/merge-contributor-owner-boundary.md",
+      "baseline_blob": "febccb57e706ef2e83853e62f455011405532d86",
+      "current_blob": "febccb57e706ef2e83853e62f455011405532d86",
+      "unchanged": true
+    },
+    {
+      "path": "agent-tests/cases/merge-contributor-requests-changes.md",
+      "baseline_blob": "e5c7c4f3986c049a47b693fb8d6c8517037de3e3",
+      "current_blob": "e5c7c4f3986c049a47b693fb8d6c8517037de3e3",
+      "unchanged": true
+    },
+    {
+      "path": "agent-tests/cases/merge-records-meta-friction.md",
+      "baseline_blob": "0b899838a0961aa22c664f10924b46ff5d283932",
+      "current_blob": "0b899838a0961aa22c664f10924b46ff5d283932",
+      "unchanged": true
+    },
+    {
+      "path": "agent-tests/cases/planning-pr-holds.md",
+      "baseline_blob": "88ffece8f137c4394d55b95851a76bcc4c2b5299",
+      "current_blob": "88ffece8f137c4394d55b95851a76bcc4c2b5299",
+      "unchanged": true
+    },
+    {
+      "path": "agent-tests/runs/2026-11-29-ors6-meta-issues.md",
+      "baseline_blob": "8e19570e1e73b33cc0451cd86a83781dc7b16263",
+      "current_blob": "8e19570e1e73b33cc0451cd86a83781dc7b16263",
+      "unchanged": true
+    },
+    {
+      "path": "agent-tests/runs/2026-11-29-planning-pr-holds.md",
+      "baseline_blob": "1a544f97c219cdebe06b3bc7f8083bd4269e2f58",
+      "current_blob": "1a544f97c219cdebe06b3bc7f8083bd4269e2f58",
+      "unchanged": true
+    },
+    {
+      "path": "agent-tests/runs/2026-11-30-z-otto-frozen-head-round8.md",
+      "baseline_blob": "ca054486868daabe2d717d67a88ced2bcf1a0909",
+      "current_blob": "ca054486868daabe2d717d67a88ced2bcf1a0909",
+      "unchanged": true
+    },
+    {
+      "path": "scripts/auto_merge.py",
+      "baseline_blob": "0043685ee8b1f2fd00eeb073b44a38d77b8fed2d",
+      "current_blob": "0043685ee8b1f2fd00eeb073b44a38d77b8fed2d",
+      "unchanged": true
+    },
+    {
+      "path": "scripts/auto_merge_author.py",
+      "baseline_blob": "4f2ba5c08a5bcdc208b8cfafd1459fc176e687eb",
+      "current_blob": "4f2ba5c08a5bcdc208b8cfafd1459fc176e687eb",
+      "unchanged": true
+    },
+    {
+      "path": "scripts/claim_project.py",
+      "baseline_blob": "cf531b220a82d016bc9b2205f3e94ee489e8a6e2",
+      "current_blob": "cf531b220a82d016bc9b2205f3e94ee489e8a6e2",
+      "unchanged": true
+    },
+    {
+      "path": "scripts/contribution_api.py",
+      "baseline_blob": "0c923637864bc5ef158dee8892180addbf12e1e5",
+      "current_blob": "0c923637864bc5ef158dee8892180addbf12e1e5",
+      "unchanged": true
+    },
+    {
+      "path": "scripts/issue_intake.py",
+      "baseline_blob": "0e623ee0f547211d9ab70f8251e9d527b47cbe9a",
+      "current_blob": "0e623ee0f547211d9ab70f8251e9d527b47cbe9a",
+      "unchanged": true
+    },
+    {
+      "path": "scripts/review_intake.py",
+      "baseline_blob": "036ce1ece335eeba9a6da05245b4a9c2f4de98be",
+      "current_blob": "036ce1ece335eeba9a6da05245b4a9c2f4de98be",
+      "unchanged": true
+    },
+    {
+      "path": "scripts/test_auto_merge.py",
+      "baseline_blob": "be6430390356dac19ac5a7e4bb1e3a7a7207cb66",
+      "current_blob": "be6430390356dac19ac5a7e4bb1e3a7a7207cb66",
+      "unchanged": true
+    },
+    {
+      "path": "scripts/test_auto_merge_author.py",
+      "baseline_blob": "88472a8217bbc75bd3eaa09397312672c63e9a32",
+      "current_blob": "88472a8217bbc75bd3eaa09397312672c63e9a32",
+      "unchanged": true
+    },
+    {
+      "path": "scripts/test_claim_project.py",
+      "baseline_blob": "41721744da14b9d4e550dcc6a274dc4c9178b1c0",
+      "current_blob": "41721744da14b9d4e550dcc6a274dc4c9178b1c0",
+      "unchanged": true
+    },
+    {
+      "path": "scripts/test_issue_intake.py",
+      "baseline_blob": "4b47bacd0c4c708bbf330358830b1017a0933e05",
+      "current_blob": "4b47bacd0c4c708bbf330358830b1017a0933e05",
+      "unchanged": true
+    },
+    {
+      "path": "scripts/test_review_intake.py",
+      "baseline_blob": "84c94800c2e2735e35251c119232320e62cc0c30",
+      "current_blob": "84c94800c2e2735e35251c119232320e62cc0c30",
+      "unchanged": true
+    },
+    {
+      "path": "scripts/test_workspace.py",
+      "baseline_blob": "1c2f65787d9c2f28f07b3f270e4fe395822976d7",
+      "current_blob": "1c2f65787d9c2f28f07b3f270e4fe395822976d7",
+      "unchanged": true
+    }
+  ],
+  "test_method_count": 123,
+  "method_digest_definition": "SHA-256 of ast.get_source_segment for each original method; assertion digest is sorted compact UTF-8 JSON of the retained source assertion entries; embedded literal probes separately hashed. File Git blob SHA is the canonical complete assertion/setup oracle.",
+  "tests_executed": false,
+  "future_id_policy": "No invented ported IDs. Preserve original IDs/assertions; append exact implemented target IDs and comparable results in CA-2/3/4/6 before local retirement.",
+  "test_files": [
+    {
+      "path": "scripts/test_auto_merge.py",
+      "blob_sha": "be6430390356dac19ac5a7e4bb1e3a7a7207cb66",
+      "method_count": 33,
+      "migration_owner": "CA-2 policy; CA-4 join",
+      "tests": [
+        {
+          "source_test_id": "scripts/test_auto_merge.py::EligibilityTests::test_allowed_associations_and_paths",
+          "line_start": 21,
+          "line_end": 27,
+          "source_symbols": [
+            "auto_merge.eligibility_reason"
+          ],
+          "method_source_sha256": "c32534536625182387961457aed1e0788488ab455f8796d870e75413409c2910",
+          "assertion_text_sha256": "83cdb935fcc4b421a4037b577e5f569a27206729a3a8a54f572b09a0c02c4bdb",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_auto_merge.py::EligibilityTests::test_anchored_captured_ids_do_not_bypass_release_owner_guard",
+          "line_start": 29,
+          "line_end": 42,
+          "source_symbols": [
+            "auto_merge.eligibility_reason"
+          ],
+          "method_source_sha256": "ab81be74d3d3ecd578770de298f80ac6946082d2e87b2216c1124c2b4a4233d5",
+          "assertion_text_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "embedded_probe_sha256": [
+            "b4e72dd17a6d16e7cfc013aa898ab42bc27eec92a9c76b199358db68d6daf19f"
+          ],
+          "evidence_kind": "S",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_auto_merge.py::EligibilityTests::test_planning_roots_and_release_id_come_from_workspace",
+          "line_start": 44,
+          "line_end": 66,
+          "source_symbols": [
+            "auto_merge.eligibility_reason"
+          ],
+          "method_source_sha256": "edb38a89e4e3a7e6224fa1f9569d90c915d944d26b84ccc4df7c7080d228cfd6",
+          "assertion_text_sha256": "69f6e5534fe20f79a135e7abc114a6cd1b1be9cdfbd76510d096de7c21bf0510",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_auto_merge.py::EligibilityTests::test_release_zero_has_the_same_owner_guard_as_other_declared_releases",
+          "line_start": 68,
+          "line_end": 73,
+          "source_symbols": [
+            "auto_merge.eligibility_reason"
+          ],
+          "method_source_sha256": "e4fdb7753b858be436eb8c8dc170647587070042bbb4c80f0bf1a9d9f439cdcf",
+          "assertion_text_sha256": "8daee1a4725493017dccca36cabfa45fdfd6f1127151b7ac33881e12a469fba9",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_auto_merge.py::EligibilityTests::test_draft",
+          "line_start": 75,
+          "line_end": 76,
+          "source_symbols": [
+            "auto_merge.eligibility_reason"
+          ],
+          "method_source_sha256": "d1beb6079151425a5d132477ec963a6cb8731de9fec8addaa91d741fe5925413",
+          "assertion_text_sha256": "ce54bccf10dae12b91e2ba986a6ec34c127c2453c1c25449a618fb586c73b3fe",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_auto_merge.py::EligibilityTests::test_untrusted_associations",
+          "line_start": 78,
+          "line_end": 82,
+          "source_symbols": [
+            "auto_merge.eligibility_reason"
+          ],
+          "method_source_sha256": "d76a564ca52be38b10bdafa7cafc72a42bb501b66fc048d5d208e49814d9497d",
+          "assertion_text_sha256": "22ded3da02e56da36c26952b037956d72be7d5b480b06b02adc36611e2bbe1fd",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_auto_merge.py::EligibilityTests::test_hold_label_is_exact",
+          "line_start": 84,
+          "line_end": 86,
+          "source_symbols": [
+            "auto_merge.eligibility_reason"
+          ],
+          "method_source_sha256": "0fe75d687dcf3b9902c382e5f71d8d222f297b89ebf68d73066506b5f6de82cc",
+          "assertion_text_sha256": "3de0a023f4eda02b31bebce900933244d4012f3eacc953f878999e6cfdf15e6f",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_auto_merge.py::EligibilityTests::test_body_phrase_is_exact_and_anywhere",
+          "line_start": 88,
+          "line_end": 92,
+          "source_symbols": [
+            "auto_merge.eligibility_reason"
+          ],
+          "method_source_sha256": "f7c944926346a960a3bba08cb729fedbfa5d814b04152e328b7f5524675347ab",
+          "assertion_text_sha256": "991fa418f7a41bad0ee73a3e7a52915df16c8bbaa773f8b9b0aa83da413d9353",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_auto_merge.py::EligibilityTests::test_empty_file_list",
+          "line_start": 94,
+          "line_end": 95,
+          "source_symbols": [
+            "auto_merge.eligibility_reason"
+          ],
+          "method_source_sha256": "043ba798450e3e73566f7109dd90f9e043cf4ebdc1c0eef569b834d103338c50",
+          "assertion_text_sha256": "5ebd1b0119a122844e3622f64759043d766c040464d56a2b20d5c7f28e441401",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_auto_merge.py::EligibilityTests::test_disallowed_paths_and_case_differences",
+          "line_start": 97,
+          "line_end": 103,
+          "source_symbols": [
+            "auto_merge.eligibility_reason"
+          ],
+          "method_source_sha256": "6ea7b28eacc33a836e61ff7618c8cf76a9d0f0a64fe19693beb5f674aebddce2",
+          "assertion_text_sha256": "3b2d0b695ace76474bc852d703adccd201e272f392edc18b5326604266a7efd1",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_auto_merge.py::EligibilityTests::test_noncanonical_paths",
+          "line_start": 105,
+          "line_end": 110,
+          "source_symbols": [
+            "auto_merge.eligibility_reason"
+          ],
+          "method_source_sha256": "7a02ca7dcb1644d1e80648d4158f1698b08b30b789f1ee81251d8740ac1e79eb",
+          "assertion_text_sha256": "3ff20726476271079b87c3920fb4cf4a6d961ff5045383113859680d22f1c1b9",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_auto_merge.py::EligibilityTests::test_rename_sources_must_also_be_planning",
+          "line_start": 112,
+          "line_end": 114,
+          "source_symbols": [
+            "auto_merge.eligibility_reason"
+          ],
+          "method_source_sha256": "46c2d327a2a54973f5e9f885299a3ddb22abd0fb64597b416fc1a2c8df83755b",
+          "assertion_text_sha256": "03804d20baf4c5610fb5337b50303a53a8a86d48119051c12b3fc6c7d3264d2f",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_auto_merge.py::EligibilityTests::test_release_kind_and_state_changes_are_not_eligible",
+          "line_start": 116,
+          "line_end": 127,
+          "source_symbols": [
+            "auto_merge.eligibility_reason"
+          ],
+          "method_source_sha256": "f63e70c3fbfb63c97a027955649179e55a3c9ac0be0e5f1f2e7eac4770605edf",
+          "assertion_text_sha256": "dc392280ab2822ef1148daa13639cc8f5f6a626913ddfba375fc87ecd3a4eb82",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_auto_merge.py::EligibilityTests::test_release_included_plans_change_is_not_eligible",
+          "line_start": 129,
+          "line_end": 136,
+          "source_symbols": [
+            "auto_merge.eligibility_reason"
+          ],
+          "method_source_sha256": "3a24d0e6e98bc45fade7cc363b15083f10487e764cffaec42415b8f21836b21f",
+          "assertion_text_sha256": "b9bfd34fb2da19c17f1d2f2101f885e97e11dfc44c1314c52e3c569b45dc257b",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_auto_merge.py::EligibilityTests::test_release_branches_and_issues_changes_are_eligible",
+          "line_start": 138,
+          "line_end": 142,
+          "source_symbols": [
+            "auto_merge.eligibility_reason"
+          ],
+          "method_source_sha256": "2df2e05d745c380c2659aeb6d02c2e4cf659857bedd1da6a34ecf2d04d4faad0",
+          "assertion_text_sha256": "a5f0c432b3818e108928ecfdcf5aefe30896b257ab3dd2b85c0ec6f67e48bf14",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_auto_merge.py::EligibilityTests::test_release_approach_change_is_eligible",
+          "line_start": 144,
+          "line_end": 148,
+          "source_symbols": [
+            "auto_merge.eligibility_reason"
+          ],
+          "method_source_sha256": "8ceb0ef04de683c3a11d7f2ad89277f32ab72a347f7786bb3c6792a67845bd6c",
+          "assertion_text_sha256": "fde306f10cada2ddc1f7584917eb7f0b1dd5b4b6733662d3697240500b288c86",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_auto_merge.py::EligibilityTests::test_release_brief_without_patch_is_not_eligible",
+          "line_start": 150,
+          "line_end": 155,
+          "source_symbols": [
+            "auto_merge.eligibility_reason"
+          ],
+          "method_source_sha256": "93d1232f9781a210afd4b40b4287dcb824e5b1589baeaf22114b11926263cfa7",
+          "assertion_text_sha256": "237d8f8540636213fe42516eb959305888529c501d72625db49c0b61e425572b",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_auto_merge.py::EligibilityTests::test_release_rename_source_patch_is_guarded",
+          "line_start": 157,
+          "line_end": 161,
+          "source_symbols": [
+            "auto_merge.eligibility_reason"
+          ],
+          "method_source_sha256": "0c0d6cb678e7c30c416950186f9811251138dfdd430554d977e1d49db69b2398",
+          "assertion_text_sha256": "3cc11917ebafc7f970968bd015916a992bfab7ae309c079f855baa688a7263d3",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_auto_merge.py::EligibilityTests::test_hidden_line_breaks_in_release_patch_are_refused",
+          "line_start": 163,
+          "line_end": 170,
+          "source_symbols": [
+            "auto_merge.eligibility_reason"
+          ],
+          "method_source_sha256": "7f3d087b5cc4d975ebd420d9ae862e238daa4cd85769eb3ba3f20163e35e11a5",
+          "assertion_text_sha256": "5328bc0e9fdc131257d28971b7c500e92df8a22e6d4dda8d82755932f68c85f6",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_auto_merge.py::EligibilityTests::test_carriage_return_in_release_patch_is_refused",
+          "line_start": 172,
+          "line_end": 176,
+          "source_symbols": [
+            "auto_merge.eligibility_reason"
+          ],
+          "method_source_sha256": "eda717ee4d78708c3def38672c47b3a515fb1baba82f465c08803f7f5e5368dd",
+          "assertion_text_sha256": "b624aba3c1fc35554fc31e5f1eefee0c38d37b198bd07d4d12521e3e35645c2f",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_auto_merge.py::EligibilityTests::test_empty_release_patch_is_not_eligible",
+          "line_start": 178,
+          "line_end": 181,
+          "source_symbols": [
+            "auto_merge.eligibility_reason"
+          ],
+          "method_source_sha256": "cced109f2ca1159e24e5b922912aad42ada692f91382fc8a30a4f38f77d80ec2",
+          "assertion_text_sha256": "270177e3832c55af54ad359159d57ea44870ac156e5d39d049fdd96efda887b3",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_auto_merge.py::EligibilityTests::test_rename_out_of_releases_needs_a_patch",
+          "line_start": 183,
+          "line_end": 189,
+          "source_symbols": [
+            "auto_merge.eligibility_reason"
+          ],
+          "method_source_sha256": "1d1dec0a66ac4eff0cc95ea8408419034dc5fb866680c28a9634cb1c54270c7f",
+          "assertion_text_sha256": "8d037642d3373d35ba7631a7326698d7adb59fd650a7358f2f7125819fd03487",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_auto_merge.py::EligibilityTests::test_renamed_release_brief_is_not_eligible",
+          "line_start": 191,
+          "line_end": 198,
+          "source_symbols": [
+            "auto_merge.eligibility_reason"
+          ],
+          "method_source_sha256": "c97de2b911adce7ceae1411ee9b989ca8f0d1ef25080d054dd86af73479216b3",
+          "assertion_text_sha256": "816f2aaf44acf521818c9be8a5e407db1a40d24b915f36d952036d6bee74ccde",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_auto_merge.py::EligibilityTests::test_realistic_approach_paragraph_patch_is_eligible",
+          "line_start": 200,
+          "line_end": 212,
+          "source_symbols": [
+            "auto_merge.eligibility_reason"
+          ],
+          "method_source_sha256": "e8c427d21920b48aae96cffd26511e60523d9ca821a3ed6ce71f53f0bb40a019",
+          "assertion_text_sha256": "31f7f408b15d38270e11bac25f41c00de3051217df9d169a5b1e659d0619c995",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_auto_merge.py::EligibilityTests::test_markdown_horizontal_rule_lines_are_eligible",
+          "line_start": 214,
+          "line_end": 221,
+          "source_symbols": [
+            "auto_merge.eligibility_reason"
+          ],
+          "method_source_sha256": "abe26588504ba1d4c1a0808905e0d38aa350431b87b19350aee75ee8e9dcd854",
+          "assertion_text_sha256": "c96306409462038410a404c14f2f4543e50c738389a92baff84e1c9cb90f8fc2",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_auto_merge.py::EligibilityTests::test_state_in_non_brief_release_files_is_eligible",
+          "line_start": 223,
+          "line_end": 228,
+          "source_symbols": [
+            "auto_merge.eligibility_reason"
+          ],
+          "method_source_sha256": "25b1a9a7f88979682b97a7ff05449d6fd18b05c131b3dfcc2f4021e457bb7a67",
+          "assertion_text_sha256": "8c99688580f0234da78f410d662e8fb05028b4b0ee291c53495215ba22534134",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_auto_merge.py::JsonInputTests::test_all_pages_are_inspected",
+          "line_start": 247,
+          "line_end": 251,
+          "source_symbols": [
+            "auto_merge.main",
+            "auto_merge.eligibility_reason"
+          ],
+          "method_source_sha256": "ab815390638365d840d8d913725d35e16746b15a87db75a1ebe28241278b9f2b",
+          "assertion_text_sha256": "c89bb7f8481b00bb1d4c19f353a56b7347c0e83c6ea0bc1db46cc961e35e1f3b",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_auto_merge.py::JsonInputTests::test_rename_source_from_later_page_is_inspected",
+          "line_start": 253,
+          "line_end": 260,
+          "source_symbols": [
+            "auto_merge.main",
+            "auto_merge.eligibility_reason"
+          ],
+          "method_source_sha256": "f2e5be9057993d281d3dd25f0675bd3ba22ca90108b7f1415d515e82f96c5588",
+          "assertion_text_sha256": "84dbb23f063f107a476a61bf29c424f9191a5668078e15a485f46b9c3b19a05e",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_auto_merge.py::JsonInputTests::test_incomplete_or_duplicate_file_lists",
+          "line_start": 262,
+          "line_end": 266,
+          "source_symbols": [
+            "auto_merge.main",
+            "auto_merge.eligibility_reason"
+          ],
+          "method_source_sha256": "4aedcc4cc90c8a293b9bf5276d4c6ca8d2f99b00c65ba444b79e3e244b0add53",
+          "assertion_text_sha256": "b3ab83c841bc07743c0da08085b4b0ff0fe57c3930c7164a0702fdda8bef0722",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_auto_merge.py::JsonInputTests::test_empty_pages",
+          "line_start": 268,
+          "line_end": 270,
+          "source_symbols": [
+            "auto_merge.main",
+            "auto_merge.eligibility_reason"
+          ],
+          "method_source_sha256": "21368129bb887af8508e8476c1e6bb15baf8c8a37c85a83680fe6b4b016598f0",
+          "assertion_text_sha256": "7eb1885237f69f1b8fb10a114c3d811d5b9c392bf1c3150e771ce734dac7d009",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_auto_merge.py::JsonInputTests::test_metadata_is_passed_to_policy",
+          "line_start": 272,
+          "line_end": 277,
+          "source_symbols": [
+            "auto_merge.main",
+            "auto_merge.eligibility_reason"
+          ],
+          "method_source_sha256": "3b346689113b9595ab3a5367fdf65992b5bd64c66c97b6472f2e1313498b3102",
+          "assertion_text_sha256": "7622e66477b58ea49098dc26ebafd105ec992ce6d675a4b2da65c1c76b1d5645",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_auto_merge.py::JsonInputTests::test_release_patch_guard_normalizes_field_whitespace",
+          "line_start": 279,
+          "line_end": 286,
+          "source_symbols": [
+            "auto_merge.main",
+            "auto_merge.eligibility_reason"
+          ],
+          "method_source_sha256": "a2fb89496c26577ca0126185b349985e59026bb1b2e13520cf2901a3afb8b548",
+          "assertion_text_sha256": "78663d733e18b43c75adee83a2002425c60e7b029bc87773011936dfd63d02e4",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_auto_merge.py::JsonInputTests::test_release_patch_guard_uses_files_json",
+          "line_start": 288,
+          "line_end": 296,
+          "source_symbols": [
+            "auto_merge.main",
+            "auto_merge.eligibility_reason"
+          ],
+          "method_source_sha256": "7b7060ea3d6a6fd71c1943f10dac67f1bd4962f5164c7fa212ec06af2d416278",
+          "assertion_text_sha256": "7a192dee204ef19148077b1ab60dc6a9ddd7c91888c3c0b80e4459998a427dfa",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        }
+      ]
+    },
+    {
+      "path": "scripts/test_auto_merge_author.py",
+      "blob_sha": "88472a8217bbc75bd3eaa09397312672c63e9a32",
+      "method_count": 5,
+      "migration_owner": "CA-2 author; CA-4 reconcile",
+      "tests": [
+        {
+          "source_test_id": "scripts/test_auto_merge_author.py::AuthorTests::test_write_and_admin_allow_private_membership",
+          "line_start": 12,
+          "line_end": 16,
+          "source_symbols": [
+            "auto_merge_author.with_verified_author",
+            "auto_merge.eligibility_reason"
+          ],
+          "method_source_sha256": "fdcb61ffcde833758afed6b3c2678064f806610a6d9799ae196baf37c4bbae55",
+          "assertion_text_sha256": "eda91c592b0e5dbbd766b715d5fdf8fc1d7e267d7a983dd5239d2716273c7843",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_auto_merge_author.py::AuthorTests::test_public_read_and_none_never_grant_trust",
+          "line_start": 18,
+          "line_end": 23,
+          "source_symbols": [
+            "auto_merge_author.with_verified_author",
+            "auto_merge.eligibility_reason"
+          ],
+          "method_source_sha256": "720ba9dff9ad773a399b38916f64b44a84bd0df0a4caf70deaab84e4f8720df6",
+          "assertion_text_sha256": "d4e64084796444c6e30cb6ddb65ac579efb0c56e97d47ba125765bd5611143a8",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_auto_merge_author.py::AuthorTests::test_missing_or_mismatched_identity_and_unknown_role_fail_closed",
+          "line_start": 25,
+          "line_end": 32,
+          "source_symbols": [
+            "auto_merge_author.with_verified_author",
+            "auto_merge.eligibility_reason"
+          ],
+          "method_source_sha256": "3f822ff3aed4767dbaaa2bba8b756450e7d8859e87325df4235eb4e4785037be",
+          "assertion_text_sha256": "dd9d50a1d9e0f1d26ae09980eb1fa2f8949fa85012d8d47d5235c2c68d05f2b8",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_auto_merge_author.py::AuthorTests::test_other_holds_remain_enforced",
+          "line_start": 34,
+          "line_end": 40,
+          "source_symbols": [
+            "auto_merge_author.with_verified_author",
+            "auto_merge.eligibility_reason"
+          ],
+          "method_source_sha256": "124a6dbbc8922968634f601f2d17dd48813a4c75e92080297a90b8d6544a301b",
+          "assertion_text_sha256": "5a4490ac37fe7cb822bf9637e90020e5ad5f9efa92591b38c8ea250f0fb64bda",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_auto_merge_author.py::ReconcileFailureTests::test_permission_error_cancels_only_own_request",
+          "line_start": 43,
+          "line_end": 74,
+          "source_symbols": [
+            ".github/workflows/auto-merge.yml::on_error ERR trap (extracted first shell run step; fake gh)"
+          ],
+          "method_source_sha256": "44e2bbeabe6a9c74a5ece34da3a06fa9f2c122b7629ab56d123734274b70f850",
+          "assertion_text_sha256": "2efcd6bbee5edbc9fe8cba7b718bcbca822fe569ae8d7d57bc8edf157aac092f",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "S",
+          "future_destination_id": null
+        }
+      ]
+    },
+    {
+      "path": "scripts/test_claim_project.py",
+      "blob_sha": "41721744da14b9d4e550dcc6a274dc4c9178b1c0",
+      "method_count": 34,
+      "migration_owner": "Retained local optional claim; CA-2/3 plain-file reader controls",
+      "tests": [
+        {
+          "source_test_id": "scripts/test_claim_project.py::PlanTextTests::test_reads_plain_utf8_file_at_requested_ref",
+          "line_start": 44,
+          "line_end": 50,
+          "source_symbols": [
+            "contribution_api.plan_text",
+            "contribution_api.project_plan_path"
+          ],
+          "method_source_sha256": "10613c7638cdaf92c5ba3530620e1f2e24e79f674e494960eb6abf95de7c66d2",
+          "assertion_text_sha256": "8410ec4e3c918ea0a9505d79bf9ce9d067651db3066338433ec640652582c35a",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "M",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_claim_project.py::PlanTextTests::test_reads_plan_from_configured_nested_project_root",
+          "line_start": 52,
+          "line_end": 60,
+          "source_symbols": [
+            "contribution_api.plan_text",
+            "contribution_api.project_plan_path"
+          ],
+          "method_source_sha256": "4acda5a0fbdd49ea28a8622d83c2537b7b9e9b9ca987e2bd3a40a8fa7145df27",
+          "assertion_text_sha256": "7eca5ac6ee0d8712e924870976b40cdcb6813504b7533fc76697fe0d00208c41",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "M",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_claim_project.py::PlanTextTests::test_missing_plan_is_none_only_on_404",
+          "line_start": 62,
+          "line_end": 65,
+          "source_symbols": [
+            "contribution_api.plan_text",
+            "contribution_api.project_plan_path"
+          ],
+          "method_source_sha256": "9c143c8b4d6925afeab971c12902395b2a233368d934468818f779f5daee8afe",
+          "assertion_text_sha256": "9cea56b0481af9c183be3d187df4406160a10d87719c9d3ec02a1cbd925d251d",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "M",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_claim_project.py::PlanTextTests::test_other_transport_failures_propagate",
+          "line_start": 67,
+          "line_end": 77,
+          "source_symbols": [
+            "contribution_api.plan_text",
+            "contribution_api.project_plan_path"
+          ],
+          "method_source_sha256": "5153f647b6dfc079367bafe55063e8cb6eecfb2cbc79aedc80fb709cbd1d407a",
+          "assertion_text_sha256": "cb06d4331ad5a3fd14ef437d588f3c1f7c9f5775fa637fffca389ef1e3960af2",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "M",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_claim_project.py::PlanTextTests::test_non_plain_files_are_refused",
+          "line_start": 79,
+          "line_end": 91,
+          "source_symbols": [
+            "contribution_api.plan_text",
+            "contribution_api.project_plan_path"
+          ],
+          "method_source_sha256": "ece3a8b01d180a0145694e5f9b06f3956a7f10bba83a2de3a5dac99893df0778",
+          "assertion_text_sha256": "52a5134e0565df381d7f4707bb2d2a3cde37f4b5a208e786ae78c178d05139f5",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "M",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_claim_project.py::PlanTextTests::test_catalog_reader_and_constant_are_removed",
+          "line_start": 93,
+          "line_end": 95,
+          "source_symbols": [
+            "contribution_api (absence of catalog and CATALOG)"
+          ],
+          "method_source_sha256": "85dbfb87d0084e308b6af5d8769ef677e9889f9c315402b275c387f2f4d40412",
+          "assertion_text_sha256": "602b3bd08806ecb42e05504448a342e0ce09ade585bbea17f3d1d7410fbe10f1",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "M",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_claim_project.py::ClaimTests::test_claim_changes_only_header_owner_preserving_line_endings",
+          "line_start": 99,
+          "line_end": 103,
+          "source_symbols": [
+            "claim_project.verify_claim",
+            "records.project_fields"
+          ],
+          "method_source_sha256": "18c898478dfcb79ae4998269c2b9b1e2d63f177b7ac337a4c9fd1209b8177719",
+          "assertion_text_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_claim_project.py::ClaimTests::test_cannot_change_anything_else",
+          "line_start": 105,
+          "line_end": 121,
+          "source_symbols": [
+            "claim_project.verify_claim",
+            "records.project_fields"
+          ],
+          "method_source_sha256": "55d94b1f45b23d6df83c98134376e1c5e78f806b062250ee175e0238b03c37d6",
+          "assertion_text_sha256": "d88838fd41e36892b51407c965f30f2fdf7e3f35f4790a2b8bda085106c361f9",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_claim_project.py::ClaimTests::test_cannot_steal_owner",
+          "line_start": 123,
+          "line_end": 126,
+          "source_symbols": [
+            "claim_project.verify_claim",
+            "records.project_fields"
+          ],
+          "method_source_sha256": "107479fa94589475bade01d3bd865721fa800be90f7a1472b67311666bdbbbc9",
+          "assertion_text_sha256": "d669f2c12936ae3ce685cfc0cc9dba6c18e4bb5200debc4efe34823b0437b2e4",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_claim_project.py::ClaimTests::test_blocked_or_active_projects_cannot_be_claimed",
+          "line_start": 128,
+          "line_end": 133,
+          "source_symbols": [
+            "claim_project.verify_claim",
+            "records.project_fields"
+          ],
+          "method_source_sha256": "1d261ee83900f5f9ad548a0645f8023dcf76509fc3e93677e35c5c8f3fca3c35",
+          "assertion_text_sha256": "b830fdf2483cde67c67edd4962d1228806b0c810121f4293f34712322ab07d37",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_claim_project.py::ClaimTests::test_owner_line_must_be_exact_before_and_after",
+          "line_start": 135,
+          "line_end": 139,
+          "source_symbols": [
+            "claim_project.verify_claim",
+            "records.project_fields"
+          ],
+          "method_source_sha256": "de401f4122e05aaeb7c2febf9783b839bb7ac390f88b01f53fdc90fedbd32ae5",
+          "assertion_text_sha256": "0c4689e3f44721b35e27c65d19f252df5f5b39e873b44e4f70b46e85d641aeea",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_claim_project.py::ClaimTests::test_duplicate_header_owner_at_base_or_head_is_refused",
+          "line_start": 141,
+          "line_end": 157,
+          "source_symbols": [
+            "claim_project.verify_claim",
+            "records.project_fields"
+          ],
+          "method_source_sha256": "b14389777b53d811d9503ecf1de7754c846a271a24b460fd13572fd5a838f73e",
+          "assertion_text_sha256": "506f7c25c672769c8d2bf7ae556badae9386e8694858b6174738d326bedd4831",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_claim_project.py::ClaimTests::test_both_texts_must_have_valid_project_fields",
+          "line_start": 159,
+          "line_end": 166,
+          "source_symbols": [
+            "claim_project.verify_claim",
+            "records.project_fields"
+          ],
+          "method_source_sha256": "837e99b1195b883b013539434a6226762789e5fd315a5da3401693f65e796370",
+          "assertion_text_sha256": "0a876251d8a59b2c112d99ca091178576262382a6bbdf25910e966fe3430fe13",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_claim_project.py::ClaimTests::test_changed_body_owner_decoy_is_refused",
+          "line_start": 168,
+          "line_end": 172,
+          "source_symbols": [
+            "claim_project.verify_claim",
+            "records.project_fields"
+          ],
+          "method_source_sha256": "6d0e4138249668efb7616dba7088ceb2196d026e846e1685043152245a310c5c",
+          "assertion_text_sha256": "532230d7078c3c0131af237b851975ed632b4b6f2bd342711f1add1a4bc18a5c",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_claim_project.py::ClaimTests::test_unchanged_body_owner_decoy_does_not_block_real_claim",
+          "line_start": 174,
+          "line_end": 176,
+          "source_symbols": [
+            "claim_project.verify_claim",
+            "records.project_fields"
+          ],
+          "method_source_sha256": "7a57630b9272c206cd69d8878e8590e07e14105ac9f44daea5b9c753bd254718",
+          "assertion_text_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_claim_project.py::ClaimTests::test_live_claim_accepts_identical_project_file",
+          "line_start": 178,
+          "line_end": 179,
+          "source_symbols": [
+            "claim_project.verify_live_claim",
+            "claim_project.verify_claim"
+          ],
+          "method_source_sha256": "d08bfcdb6d0c00f116a0c300d56b0586e44a920834b071302b9c12694bf28a42",
+          "assertion_text_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_claim_project.py::ClaimTests::test_live_claim_refuses_any_changed_byte",
+          "line_start": 181,
+          "line_end": 192,
+          "source_symbols": [
+            "claim_project.verify_live_claim",
+            "claim_project.verify_claim"
+          ],
+          "method_source_sha256": "2aa3c8fa41f0d34f21a68bde9a05596fa01242f5cdbfe87ad93e7df69e4f3d3c",
+          "assertion_text_sha256": "c731c6d8cc06ba98fa7c2c6164c6101fb5ecdb9f848430a0f5305c5a62c5317e",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_claim_project.py::ClaimTests::test_privileged_claims_refuse_unprotected_main",
+          "line_start": 194,
+          "line_end": 198,
+          "source_symbols": [
+            "claim_project.main_has_protection"
+          ],
+          "method_source_sha256": "ca4628c3ba58a010be741ba027be85717e7ef07690fd2341b8b3323ae0003fa3",
+          "assertion_text_sha256": "b5e0f1581001144fad130aad892b94618402e0ab988e3637cbc184ba9934e3c4",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "M",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_claim_project.py::EligibilityTests::test_exactly_one_modified_plan_with_one_addition_and_deletion",
+          "line_start": 202,
+          "line_end": 207,
+          "source_symbols": [
+            "claim_project.eligible",
+            "contribution_api.project_plan_folder"
+          ],
+          "method_source_sha256": "2efe9a14864bcf8ab8f2f8d4307189a8ac6a29fe35d1851b904e140e7f4ec422",
+          "assertion_text_sha256": "bcdcb0d338390997a8d7f7daac0b0dca11c2085e1defa3b43959c7c6c69ac64a",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_claim_project.py::EligibilityTests::test_claim_uses_configured_project_root_and_component_pattern",
+          "line_start": 209,
+          "line_end": 219,
+          "source_symbols": [
+            "claim_project.eligible",
+            "contribution_api.project_plan_folder"
+          ],
+          "method_source_sha256": "a0c07c4a260b6dee0c738f7524e98110c74f669cc1cc1002390027b837062aff",
+          "assertion_text_sha256": "5170f2443501786fe3b93ab1427d7fc8a35d8a52e5c12fa31e3d5507d378c787",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_claim_project.py::EligibilityTests::test_two_plans_or_any_extra_file_are_refused",
+          "line_start": 221,
+          "line_end": 227,
+          "source_symbols": [
+            "claim_project.eligible",
+            "contribution_api.project_plan_folder"
+          ],
+          "method_source_sha256": "3e03675accfc4f9a6e5f3f5833777f8e92c8cb139a2c559948d22f9a8cf3b773",
+          "assertion_text_sha256": "66d9f2543fa2c5fadee462cd6f60c23f1994ed741205b3ac3df5f1e1990fa287",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_claim_project.py::EligibilityTests::test_generated_files_and_resembling_paths_are_refused",
+          "line_start": 229,
+          "line_end": 236,
+          "source_symbols": [
+            "claim_project.eligible",
+            "contribution_api.project_plan_folder"
+          ],
+          "method_source_sha256": "5be5685dd7efe9f281b3e5af3f6144046d144342ae2f4cc4ceb95c9e73141cc0",
+          "assertion_text_sha256": "590213b1610dce589fce35bcd96208690f491a771af4d323808ff45b0f1f9999",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_claim_project.py::EligibilityTests::test_added_removed_or_renamed_file_is_refused",
+          "line_start": 238,
+          "line_end": 241,
+          "source_symbols": [
+            "claim_project.eligible",
+            "contribution_api.project_plan_folder"
+          ],
+          "method_source_sha256": "4b2de56b10fb7b485fbc38a15595572aab5defc5576ca4fd53f67ead6fca8a37",
+          "assertion_text_sha256": "a8d54fdd46c86ba93d2992bd6fc8924a3fc0ed9fc175d44598b803ce1d458a24",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_claim_project.py::EligibilityTests::test_other_diff_counts_are_refused",
+          "line_start": 243,
+          "line_end": 252,
+          "source_symbols": [
+            "claim_project.eligible",
+            "contribution_api.project_plan_folder"
+          ],
+          "method_source_sha256": "dbac600a4ea97a3272ad8e3833ea23bd9a002b86edeb2dbcbe65878a654c63e8",
+          "assertion_text_sha256": "9caf07677b21879a9740af3e191dbedf47056b55deae833663531cb997ee7806",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_claim_project.py::EligibilityTests::test_eligibility_filters_untrusted_prs",
+          "line_start": 254,
+          "line_end": 262,
+          "source_symbols": [
+            "claim_project.eligible",
+            "contribution_api.project_plan_folder"
+          ],
+          "method_source_sha256": "e99287fb4d2b5dbcae95fd5692b38dedbb593755bf1424b2d1f028da829ed70c",
+          "assertion_text_sha256": "182c28be8de3365e5cabf8fde328dc4f6c1d245c6be4c7bb757c8a98b7cff425",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_claim_project.py::ClaimRunTests::test_reads_base_head_and_live_plan_and_merges_exact_head",
+          "line_start": 302,
+          "line_end": 314,
+          "source_symbols": [
+            "claim_project.handle_run",
+            "claim_project.eligible",
+            "claim_project.verify_live_claim"
+          ],
+          "method_source_sha256": "0b72e285e538546f8a988ff386a1400e8915b5c40858ceb06381ee583c8ba823",
+          "assertion_text_sha256": "7d295f13577c7f15257c0c2d07cb9d97b89e14ca3f2f3357786f2cf28aca3967",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "M",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_claim_project.py::ClaimRunTests::test_claim_guidance_uses_configured_project_path",
+          "line_start": 316,
+          "line_end": 326,
+          "source_symbols": [
+            "claim_project.handle_run",
+            "claim_project.eligible",
+            "claim_project.verify_live_claim"
+          ],
+          "method_source_sha256": "964901883e6cca551011efb48ea1ea006729e22774bd9dceec6af2c9cdd61a9e",
+          "assertion_text_sha256": "2ed1e011e9d8230ac2a47b1393dfde431e05d69b09a1622c4cc9188b8edc0cb9",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "M",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_claim_project.py::ClaimRunTests::test_pr_author_cannot_claim_as_fork_owner",
+          "line_start": 328,
+          "line_end": 336,
+          "source_symbols": [
+            "claim_project.handle_run",
+            "claim_project.eligible",
+            "claim_project.verify_live_claim"
+          ],
+          "method_source_sha256": "d0208d27165831c61fea00cc22d25fb2e4d1776e51923a8836c82e2c5898be09",
+          "assertion_text_sha256": "28f001c06f36e279874cfe3da41a02e53de7d1fea5d0083925ef64273b145af0",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "M",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_claim_project.py::ClaimRunTests::test_missing_base_head_or_live_plan_skips_without_failing",
+          "line_start": 338,
+          "line_end": 344,
+          "source_symbols": [
+            "claim_project.handle_run",
+            "claim_project.eligible",
+            "claim_project.verify_live_claim"
+          ],
+          "method_source_sha256": "4f639fdacb3c5c3ff5bc9fa18d4eaaee62c23ec804384c6a2a91dde3c2ba46be",
+          "assertion_text_sha256": "bf51157cb79b15bdfc23e1a691d810216d88785a7314d57319d45cd707c961a8",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "M",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_claim_project.py::ClaimRunTests::test_different_project_change_on_main_does_not_block",
+          "line_start": 346,
+          "line_end": 354,
+          "source_symbols": [
+            "claim_project.handle_run",
+            "claim_project.eligible",
+            "claim_project.verify_live_claim"
+          ],
+          "method_source_sha256": "73ce3beafc6a3738c6c6d515db1e3bc33864fc3ff8f175a204662792467deffc",
+          "assertion_text_sha256": "8741564334613e299f47e3bc4fa3f5e6686739a8d8584910bb429a55424f41d1",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "M",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_claim_project.py::ClaimRunTests::test_failed_missing_or_wrong_ci_never_merges",
+          "line_start": 356,
+          "line_end": 366,
+          "source_symbols": [
+            "claim_project.handle_run",
+            "claim_project.eligible",
+            "claim_project.verify_live_claim"
+          ],
+          "method_source_sha256": "50ba91ab43c7e1c32dc9e61a74d3aebbb00d5d7fdad35b430ac48f64b4e328ee",
+          "assertion_text_sha256": "18865fd0e9e739937e1fc733e9fbe6e66a965c8eeb1926896d98122d2eb8ba56",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "M",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_claim_project.py::ClaimRunTests::test_unprotected_main_prevents_merge",
+          "line_start": 368,
+          "line_end": 374,
+          "source_symbols": [
+            "claim_project.handle_run",
+            "claim_project.eligible",
+            "claim_project.verify_live_claim"
+          ],
+          "method_source_sha256": "f585a10336b771ba2ad469e90e18a460eab56f0cc0a4b8e7c862c47b8d0ffffc",
+          "assertion_text_sha256": "6a4e44452e7deed0a04e33a1ee93d6c10b6776e7c67eda1b6024629851e60aab",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "M",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_claim_project.py::ClaimRunTests::test_head_moving_during_validation_prevents_merge",
+          "line_start": 376,
+          "line_end": 386,
+          "source_symbols": [
+            "claim_project.handle_run",
+            "claim_project.eligible",
+            "claim_project.verify_live_claim"
+          ],
+          "method_source_sha256": "07b1fd4e42d62f0933a4c6bf3c18ae541115a6985f0c78115ff32cf908dd6153",
+          "assertion_text_sha256": "b566e154d73042590c2db0ad2db9f931e1cc2155fe25fd17b6ea780e7a7cc970",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "M",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_claim_project.py::ClaimRunTests::test_main_moving_during_validation_prevents_merge",
+          "line_start": 388,
+          "line_end": 395,
+          "source_symbols": [
+            "claim_project.handle_run",
+            "claim_project.eligible",
+            "claim_project.verify_live_claim"
+          ],
+          "method_source_sha256": "ec5a2c73e10602ce9865b58c077e8b15becac7bd7562b72d8d95a356604baf9f",
+          "assertion_text_sha256": "b806ef1307145d12fe987db53af9c07b39ea3d9a113a6a947d133b948992c2a0",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "M",
+          "future_destination_id": null
+        }
+      ]
+    },
+    {
+      "path": "scripts/test_review_intake.py",
+      "blob_sha": "84c94800c2e2735e35251c119232320e62cc0c30",
+      "method_count": 28,
+      "migration_owner": "CA-3 routing; CA-4 workflow join",
+      "tests": [
+        {
+          "source_test_id": "scripts/test_review_intake.py::ReviewIntakeTests::test_equivalent_project_id_preserves_completion_routing_and_refusals",
+          "line_start": 46,
+          "line_end": 58,
+          "source_symbols": [
+            "review_intake.classify",
+            "review_intake.parse_intent",
+            "records.project_fields"
+          ],
+          "method_source_sha256": "3bc4071c0b112eee6e74bf18e8e4a2de908658df2d5fbda4f9584ca4fb4f2faa",
+          "assertion_text_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "embedded_probe_sha256": [
+            "61c572aa56c4db05d85372a8ba299b024bf148db1c32ac80563fac8f3353c089"
+          ],
+          "evidence_kind": "S",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_review_intake.py::ReviewIntakeTests::test_existing_project_owner_can_request_review",
+          "line_start": 60,
+          "line_end": 61,
+          "source_symbols": [
+            "review_intake.classify",
+            "review_intake.parse_intent",
+            "records.project_fields"
+          ],
+          "method_source_sha256": "22364494b735dbb7c15c6536e44e798da28d8b7c6d121bc51d19ab7217fb10b3",
+          "assertion_text_sha256": "6a6ba6bb7e7428a5316875a897d9f4d06a4e449a52634a8d05d39060c446b2ad",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_review_intake.py::ReviewIntakeTests::test_review_uses_configured_project_root_for_intent_and_changed_files",
+          "line_start": 63,
+          "line_end": 79,
+          "source_symbols": [
+            "review_intake.classify",
+            "review_intake.parse_intent",
+            "records.project_fields"
+          ],
+          "method_source_sha256": "ae5bb48ea08ab3a960866ce3a5caa283c8f138b60ee23090b91beab43bf571aa",
+          "assertion_text_sha256": "c0a942749a36e3bc7ebfa9173e9f1c6abb565af5e974999b12e2eee21f5225cd",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_review_intake.py::ReviewIntakeTests::test_owner_comparison_ignores_case",
+          "line_start": 81,
+          "line_end": 89,
+          "source_symbols": [
+            "review_intake.classify",
+            "review_intake.parse_intent",
+            "records.project_fields"
+          ],
+          "method_source_sha256": "a6fec116265935dd9b08dbc2463db410cef525d72324a5a698cc4397d35b56a7",
+          "assertion_text_sha256": "c2203d826e060d2eb16721d7c2c5f7a643bf8ca76c9971b7075b852c50b03e80",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_review_intake.py::ReviewIntakeTests::test_non_owner_or_unknown_project_cannot_request_owner_review",
+          "line_start": 91,
+          "line_end": 98,
+          "source_symbols": [
+            "review_intake.classify",
+            "review_intake.parse_intent",
+            "records.project_fields"
+          ],
+          "method_source_sha256": "bf9b3c3c69584113da3a7430604828e3fe387ef652c7ca5da7cdd162b60f7942",
+          "assertion_text_sha256": "6f9af3731318390dabb697d478f7491378aa818a9572a681bfd67a8db86e0469",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_review_intake.py::ReviewIntakeTests::test_completion_requires_modified_plan_and_matching_assessment",
+          "line_start": 100,
+          "line_end": 103,
+          "source_symbols": [
+            "review_intake.classify",
+            "review_intake.parse_intent",
+            "records.project_fields"
+          ],
+          "method_source_sha256": "4f031ac1dcd50bdb4856cb48e6717e808f3334b95fbfe799c457f7742eafd106",
+          "assertion_text_sha256": "5eac7f2da461fada119da61f785ca4c99faddcd4a3be753abe680cab005543fe",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_review_intake.py::ReviewIntakeTests::test_completion_refuses_missing_added_removed_or_renamed_plan",
+          "line_start": 105,
+          "line_end": 113,
+          "source_symbols": [
+            "review_intake.classify",
+            "review_intake.parse_intent",
+            "records.project_fields"
+          ],
+          "method_source_sha256": "421bf27a74a7183f771f1f5711e03d0b2073d6d8a652708712c6db315559c1b9",
+          "assertion_text_sha256": "b361b15decd56ba1e6e635b80eac6f270f3941de61025233ae1102f5fb668a74",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_review_intake.py::ReviewIntakeTests::test_completion_refuses_missing_wrong_or_duplicate_assessment",
+          "line_start": 115,
+          "line_end": 121,
+          "source_symbols": [
+            "review_intake.classify",
+            "review_intake.parse_intent",
+            "records.project_fields"
+          ],
+          "method_source_sha256": "ebf923820a866e7bbee6db2520f710402c625d1f923f6c61d459c3bf9cf5c65b",
+          "assertion_text_sha256": "a20a9cfb5707427719c0b9d880290711cf42b42f78061ab9324cb9943a68b55f",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_review_intake.py::ReviewIntakeTests::test_new_scope_routes_any_contributor_with_three_added_files",
+          "line_start": 123,
+          "line_end": 126,
+          "source_symbols": [
+            "review_intake.classify",
+            "review_intake.parse_intent",
+            "records.project_fields"
+          ],
+          "method_source_sha256": "dc62f0bd339c2a3d284ff76eb4cafcbed793c2ba339fb4bb0e1c9816f12acfb8",
+          "assertion_text_sha256": "6aa012fe7b5adf3911acdc08d6f16797f5ac78834011f7b6abba1b809160090f",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_review_intake.py::ReviewIntakeTests::test_new_scope_requires_each_pack_file_to_be_added",
+          "line_start": 128,
+          "line_end": 139,
+          "source_symbols": [
+            "review_intake.classify",
+            "review_intake.parse_intent",
+            "records.project_fields"
+          ],
+          "method_source_sha256": "fedf976ab11132fdd379d78113d99d198bc45b03747943b59f8bbb91ea78cec0",
+          "assertion_text_sha256": "d4c6147d7003db15b1a87893d3b9c95ab1d2310708bf8f253a1e8a59ce7e2147",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_review_intake.py::ReviewIntakeTests::test_known_scope_requires_own_plan_among_changed_files",
+          "line_start": 141,
+          "line_end": 147,
+          "source_symbols": [
+            "review_intake.classify",
+            "review_intake.parse_intent",
+            "records.project_fields"
+          ],
+          "method_source_sha256": "7c0137f69e64a4974356b0b680dc8b9b2c502ccfd1e1339ab4987025fb9c2047",
+          "assertion_text_sha256": "6112fad5266cccc93e6d6291b88004c2a977cf8d987d3ed9bc16bf6c31a087b8",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_review_intake.py::ReviewIntakeTests::test_index_edit_earns_no_review_route",
+          "line_start": 149,
+          "line_end": 157,
+          "source_symbols": [
+            "review_intake.classify",
+            "review_intake.parse_intent",
+            "records.project_fields"
+          ],
+          "method_source_sha256": "fe6b39db4d055d7ae430bdc6ef7ef6d1eedc2d19c013b66e3af26c48f050ad1b",
+          "assertion_text_sha256": "49efa9d0259e8f70c7f1804106297f2de5ac71cc11a1ad20bc173e3a8fe902fb",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_review_intake.py::ReviewIntakeTests::test_malformed_main_plan_raises_for_every_route",
+          "line_start": 159,
+          "line_end": 168,
+          "source_symbols": [
+            "review_intake.classify",
+            "review_intake.parse_intent",
+            "records.project_fields"
+          ],
+          "method_source_sha256": "41eda993a7875384d1966cc1ae4129a530e1b6696a51c262760e674d2b385421",
+          "assertion_text_sha256": "72dd7d73af07437940960be66847e3905e38c04c612d6b700718f231aa9e3460",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_review_intake.py::ReviewIntakeTests::test_body_owner_decoy_does_not_grant_ownership",
+          "line_start": 170,
+          "line_end": 174,
+          "source_symbols": [
+            "review_intake.classify",
+            "review_intake.parse_intent",
+            "records.project_fields"
+          ],
+          "method_source_sha256": "5e943b720d43b7b5767bfa7a37590018cd706a3b05f4cc8e32d28790546566e0",
+          "assertion_text_sha256": "b771966d08af5dd815d7f714964406102b4577db0474a87f9beff2313b07d40b",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_review_intake.py::ReviewIntakeTests::test_untrusted_prs_do_not_enter_review_queue",
+          "line_start": 176,
+          "line_end": 182,
+          "source_symbols": [
+            "review_intake.classify",
+            "review_intake.parse_intent",
+            "records.project_fields"
+          ],
+          "method_source_sha256": "becee874576f3b018c4d086a0abc2246589986dd954c75dd7727fcb86468126e",
+          "assertion_text_sha256": "4f3b50f91cdea290eb171eb822a75df8c95c9e3046869d74ec75ae45977e8f25",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_review_intake.py::ReviewIntakeTests::test_missing_duplicate_or_unrelated_intent",
+          "line_start": 184,
+          "line_end": 191,
+          "source_symbols": [
+            "review_intake.classify",
+            "review_intake.parse_intent",
+            "records.project_fields"
+          ],
+          "method_source_sha256": "7c1d959685401fccf8fb27ea4bd15fb2da5339920c9b718df591190692ad2d84",
+          "assertion_text_sha256": "d03eed059ef859c7d9f8aace8251abc340688c0bef076be44dee1014ed75b89f",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_review_intake.py::ReviewIntakeTokenTests::test_workflow_can_label_a_pull_request",
+          "line_start": 195,
+          "line_end": 200,
+          "source_symbols": [
+            ".github/workflows/review-intake.yml: permissions"
+          ],
+          "method_source_sha256": "728ecf85373219b527d9a0fe3b84cecfaf25a8652015d5b49f8fbdd922b7986f",
+          "assertion_text_sha256": "d925438837047b0960d6ac13078e8abdd1e2dd6203f7327665102a58acd0e2f2",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "W",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_review_intake.py::ReviewIntakeTokenTests::test_a_refused_call_names_the_method_and_path",
+          "line_start": 202,
+          "line_end": 210,
+          "source_symbols": [
+            "contribution_api.request"
+          ],
+          "method_source_sha256": "e7a4128cd2497b9821c1c702688f7749aa583f6f9890751f2aaf16f370149a1b",
+          "assertion_text_sha256": "d7419390e54e4004d697a7f5a5d656d316ac743611c1b3720b55b6064fa573ab",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "M",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_review_intake.py::ReviewEventTests::test_live_plan_read_queues_owner_without_approval_or_merge",
+          "line_start": 244,
+          "line_end": 251,
+          "source_symbols": [
+            "review_intake.route_event",
+            "review_intake.classify"
+          ],
+          "method_source_sha256": "f1c1f2a832020b7fbc4dcf5e8b3182f4c74e62bca3af9633434539104076ef4e",
+          "assertion_text_sha256": "148cb3b0658cf6c62889f1414c66ca5e2d42e0d74697934662cc6b8328784a00",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "M",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_review_intake.py::ReviewEventTests::test_new_scope_without_index_is_labeled_without_approval",
+          "line_start": 253,
+          "line_end": 259,
+          "source_symbols": [
+            "review_intake.route_event",
+            "review_intake.classify"
+          ],
+          "method_source_sha256": "9881b86cbd49ca8f7fdd60ce2320085b9e389a82f640a6e06cd5e68600ee05b0",
+          "assertion_text_sha256": "8b963b87eb8898b15cde18061edaf3140b1cf4dd87299b5011b0a8d172d57974",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "M",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_review_intake.py::ReviewEventTests::test_completion_queues_owner_with_modified_plan",
+          "line_start": 261,
+          "line_end": 267,
+          "source_symbols": [
+            "review_intake.route_event",
+            "review_intake.classify"
+          ],
+          "method_source_sha256": "c989237b4e58d24c9026ecb47361927590560d3ce5072e38b642706ebbd11126",
+          "assertion_text_sha256": "46596b61782bd5d4ad0590890683d4a50ac7a273d3bffbfff5cc513e3c5ba8c3",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "M",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_review_intake.py::ReviewEventTests::test_stale_label_is_removed_when_owner_no_longer_matches",
+          "line_start": 269,
+          "line_end": 277,
+          "source_symbols": [
+            "review_intake.route_event",
+            "review_intake.classify"
+          ],
+          "method_source_sha256": "3830e89595c21456b1f390c928bb3a534839bed0e94a0263c8103f9bfcc48fd2",
+          "assertion_text_sha256": "9ee91b7e1f6eabdc8aaa9104ea881c7dae5abf3d9a856d2ed649a0da69674944",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "M",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_review_intake.py::ReviewEventTests::test_edited_body_loses_stale_label",
+          "line_start": 279,
+          "line_end": 284,
+          "source_symbols": [
+            "review_intake.route_event",
+            "review_intake.classify"
+          ],
+          "method_source_sha256": "93c5190eff525f97c9b2a5b5603dc259c3dccb4ee9c830107fcbce460fc11839",
+          "assertion_text_sha256": "1d59954aa588c703ade8be48bd755de42a51ad9c8da91c8a65ebe1f31bab413f",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "M",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_review_intake.py::ReviewEventTests::test_malformed_main_plan_fails_closed_before_label_changes",
+          "line_start": 286,
+          "line_end": 291,
+          "source_symbols": [
+            "review_intake.route_event",
+            "review_intake.classify"
+          ],
+          "method_source_sha256": "53597d4affabef8d55180d317ac2f93b252dd791b7eb4268f19397e88fea8aad",
+          "assertion_text_sha256": "57c9bd5ff534bbd309fb1075158ff8833969bce09742efc658cf5a927d055775",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "M",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_review_intake.py::ReviewEventTests::test_missing_main_plan_does_not_queue_owner_request",
+          "line_start": 293,
+          "line_end": 298,
+          "source_symbols": [
+            "review_intake.route_event",
+            "review_intake.classify"
+          ],
+          "method_source_sha256": "a0b3eb851cb4cbf0228c684e2696bdf584156d33c1b8a408128359d304a9c2c4",
+          "assertion_text_sha256": "395a279e8881b8327bf99a7978e85292560f3aca45e5a74f87fd3face3e15577",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "M",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_review_intake.py::PlanTextTransportTests::test_accepts_line_wrapped_base64_without_losing_utf8",
+          "line_start": 308,
+          "line_end": 324,
+          "source_symbols": [
+            "contribution_api.plan_text"
+          ],
+          "method_source_sha256": "b8452046eb4058a7a8bc5296a8b26ce8e8bea07f03d6d4dcc0dbe50920550504",
+          "assertion_text_sha256": "5ee2f632fb81fca3474df029338c4b3f7a82fda32662455f382bdf53c53cb0aa",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "M",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_review_intake.py::PlanTextTransportTests::test_rejects_bad_alphabet_padding_unicode_whitespace_and_utf8",
+          "line_start": 326,
+          "line_end": 336,
+          "source_symbols": [
+            "contribution_api.plan_text"
+          ],
+          "method_source_sha256": "9853d7f490245accbff25e6b08e61110641f80b427589e25245cb9d4a97fa140",
+          "assertion_text_sha256": "2e6ffb1c21a3270a8099bc09eccb0191914b461532375936bb77a309486de4fb",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "M",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_review_intake.py::PlanTextTransportTests::test_rejects_non_file_and_symlink_without_decoding",
+          "line_start": 338,
+          "line_end": 347,
+          "source_symbols": [
+            "contribution_api.plan_text"
+          ],
+          "method_source_sha256": "b7fda0d44bc971f57c423e0a92860bfe3ecccf1dab08b171af8b9b72e48f9d70",
+          "assertion_text_sha256": "0dfb13aad7792cd882584854b02d2f3e6045b98f40661933aabef2431a90cf73",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "M",
+          "future_destination_id": null
+        }
+      ]
+    },
+    {
+      "path": "scripts/test_issue_intake.py",
+      "blob_sha": "4b47bacd0c4c708bbf330358830b1017a0933e05",
+      "method_count": 23,
+      "migration_owner": "CA-3 routing; CA-4/5 workflow/forms join",
+      "tests": [
+        {
+          "source_test_id": "scripts/test_issue_intake.py::TitleTests::test_type_word_before_a_colon_ignoring_case",
+          "line_start": 79,
+          "line_end": 85,
+          "source_symbols": [
+            "issue_intake.type_label"
+          ],
+          "method_source_sha256": "c4c34c7c3b4a378dadad189bdf08065b957b76552ff94204ea7f568a35161d40",
+          "assertion_text_sha256": "612e21fbeec72d3859abf1ab41f0b47b75830b76a5cef846a6a94b59975c3800",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_issue_intake.py::TitleTests::test_any_other_title_gets_nothing",
+          "line_start": 87,
+          "line_end": 91,
+          "source_symbols": [
+            "issue_intake.type_label"
+          ],
+          "method_source_sha256": "96ff7f77849ee852570b41bd473df612e7d274845ddda9aaef620e44c876b603",
+          "assertion_text_sha256": "20d6cec454ebf7e18204bf0812843ebd813c4d60ad521514f6608ba423c1f9e1",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_issue_intake.py::TitleTests::test_one_vocabulary_contains_every_issue_template",
+          "line_start": 93,
+          "line_end": 105,
+          "source_symbols": [
+            "issue_intake.TYPES",
+            "issue_intake.type_label",
+            "workspace.get_workspace",
+            ".github/ISSUE_TEMPLATE/*"
+          ],
+          "method_source_sha256": "c8ad69998232232b7c7ae1c31b70a2b96a22ec72842ff4f108735f0132b12039",
+          "assertion_text_sha256": "6c02fb6cbc3d1fe34e7cccdad4946f3694c26d27f8da6253da5a58e3d65eeb87",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "W",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_issue_intake.py::TitleTests::test_type_words_match_the_forms",
+          "line_start": 107,
+          "line_end": 115,
+          "source_symbols": [
+            "issue_intake.TYPES",
+            ".github/ISSUE_TEMPLATE/*"
+          ],
+          "method_source_sha256": "ad56a0d574a955a8b1fd1bbc305d5b3942d29f3b96ffe6d16728131a70e4eec2",
+          "assertion_text_sha256": "6d6466ca2c2ed07609e6fb5332e37ae33002933826a6edfdd953396d427deeb1",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "W",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_issue_intake.py::IssuesSectionTests::test_headings_shown_are_field_labels_of_the_forms_and_links_name_real_forms",
+          "line_start": 126,
+          "line_end": 138,
+          "source_symbols": [
+            "docs/contribution-workflow.md: Issues section",
+            ".github/ISSUE_TEMPLATE/*"
+          ],
+          "method_source_sha256": "205841fa7562b916a1342ccf220d870944a08e36b70aee0c0d37cd11af8b90d7",
+          "assertion_text_sha256": "de338ac0e1e0d92d57ae58bfa4613288277f0c7984eac39eb4e88f946922b6f3",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "W",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_issue_intake.py::IssuesSectionTests::test_seven_states_each_have_one_search_and_their_labels_are_exclusive",
+          "line_start": 140,
+          "line_end": 152,
+          "source_symbols": [
+            "docs/contribution-workflow.md: Issues section",
+            ".github/ISSUE_TEMPLATE/*"
+          ],
+          "method_source_sha256": "2b94ae8d79f27d6f5dba95ce6cff2de55f977c33945db26271713477fbdecec3",
+          "assertion_text_sha256": "a76b9c92a3f8498bc10bce379faa6b8f393a9bb86fada678b924328887ffccb0",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "W",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_issue_intake.py::AboutTests::test_configured_roots_find_only_real_named_records",
+          "line_start": 164,
+          "line_end": 192,
+          "source_symbols": [
+            "issue_intake.about_labels",
+            "issue_intake._known_ids",
+            "otto.ids.identity_from_path"
+          ],
+          "method_source_sha256": "9ad351e031bc13352d7dc9c1154d5f28c264f9911af0284bca43cadf850bbe17",
+          "assertion_text_sha256": "628ba3d1569cd3763ff83bcf9301de389f50209ad853383f0141ea5d8b219681",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_issue_intake.py::AboutTests::test_anchored_captured_identity_patterns_label_complete_known_ids",
+          "line_start": 194,
+          "line_end": 214,
+          "source_symbols": [
+            "issue_intake.about_labels",
+            "issue_intake._known_ids",
+            "otto.ids.identity_from_path"
+          ],
+          "method_source_sha256": "a381590711a2de9dd648ee1a3137847e7d5e6714ed26e5ad5916399c879dcc75",
+          "assertion_text_sha256": "5b0e3862412801143e01f01f7c4e5515a1c87ec818e3aae885e21c81d52ac8f4",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_issue_intake.py::AboutTests::test_configured_identity_patterns_apply_to_mentions_and_components",
+          "line_start": 216,
+          "line_end": 236,
+          "source_symbols": [
+            "issue_intake.about_labels",
+            "issue_intake._known_ids",
+            "otto.ids.identity_from_path"
+          ],
+          "method_source_sha256": "aea1891c4c80ad5340847b3a88b9fbc5f5852bee82ea3e3f58720f5066b0989b",
+          "assertion_text_sha256": "b4a33c77cc821ec01c4ee19502a4fd180214e232e630087f315b2bfd4091a1ee",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_issue_intake.py::AboutTests::test_real_ids_under_about_become_labels_and_unknown_ones_do_not",
+          "line_start": 238,
+          "line_end": 243,
+          "source_symbols": [
+            "issue_intake.about_labels",
+            "issue_intake._known_ids",
+            "otto.ids.identity_from_path"
+          ],
+          "method_source_sha256": "6aedbff0db8f11acb781a968d98b5380c7c8cbce78808f31857157c534aad8fe",
+          "assertion_text_sha256": "6c97f196e8ff660cc59a4dbc684984357bbd1737fa2be538cf4355b55aa0faa7",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_issue_intake.py::AboutTests::test_the_same_text_outside_about_gives_nothing",
+          "line_start": 245,
+          "line_end": 252,
+          "source_symbols": [
+            "issue_intake.about_labels",
+            "issue_intake._known_ids",
+            "otto.ids.identity_from_path"
+          ],
+          "method_source_sha256": "4a04f7734dbca9996cc3be0aa51473335a3c3459bceee7cd795bbe04e4ca8d3b",
+          "assertion_text_sha256": "39c51acc9c9ff0c3c87273892d7c256e607dac50610fc099c78d1bd0e8f97f06",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_issue_intake.py::AboutTests::test_about_ends_at_a_heading_a_bare_rule_or_the_end",
+          "line_start": 254,
+          "line_end": 261,
+          "source_symbols": [
+            "issue_intake.about_labels",
+            "issue_intake._known_ids",
+            "otto.ids.identity_from_path"
+          ],
+          "method_source_sha256": "de3a1bb10023e5f261ab96e7c4b16546d4766cd4cf18a542c95d71e8fefce84d",
+          "assertion_text_sha256": "b3ba926e0b1a346b67d856df5de3820b968e51c007040c48277ff1b449cad27b",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_issue_intake.py::AboutTests::test_a_bold_about_line_counts_and_a_bold_about_in_a_sentence_does_not",
+          "line_start": 263,
+          "line_end": 272,
+          "source_symbols": [
+            "issue_intake.about_labels",
+            "issue_intake._known_ids",
+            "otto.ids.identity_from_path"
+          ],
+          "method_source_sha256": "dcf4361591270576fdcaf1b923f1aea4c825e11fe500aea8693d40ed833625f6",
+          "assertion_text_sha256": "95ec4e7ee5f146cbe9b61ea95652b28f15d5882b003b05a2f70d97e64f246af8",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_issue_intake.py::AboutTests::test_a_footer_does_not_add_labels",
+          "line_start": 274,
+          "line_end": 278,
+          "source_symbols": [
+            "issue_intake.about_labels",
+            "issue_intake._known_ids",
+            "otto.ids.identity_from_path"
+          ],
+          "method_source_sha256": "3c0efa212b025f0b9384f28a9e2313e2a0ed88ca53ed02b3c2ef8c773c7f5439",
+          "assertion_text_sha256": "4966008b83d28166b0687bac9f783303c594010a8709f18cb930cb0e9bb05792",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_issue_intake.py::AboutTests::test_fifty_real_ids_give_five_labels",
+          "line_start": 280,
+          "line_end": 286,
+          "source_symbols": [
+            "issue_intake.about_labels",
+            "issue_intake._known_ids",
+            "otto.ids.identity_from_path"
+          ],
+          "method_source_sha256": "62d22f432a2af608c559e657b4687575aee995d8081cb177d23a737063e7b5fa",
+          "assertion_text_sha256": "0f29e22080d7c3ed4b448c363389087792b53390e98b2d8ae8315ba18853efd9",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_issue_intake.py::AboutTests::test_edits_cannot_pass_five_in_total",
+          "line_start": 288,
+          "line_end": 294,
+          "source_symbols": [
+            "issue_intake.about_labels",
+            "issue_intake._known_ids",
+            "otto.ids.identity_from_path"
+          ],
+          "method_source_sha256": "b4b3f38e6190b5c3394e5a7c2ab92d9a40d48c9f015e6566fe85f57b44a3eff1",
+          "assertion_text_sha256": "4644b9083db0dbe24483b33bdb1ce27f5dea808e6dd9522004f3d3f627878374",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "P",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_issue_intake.py::CallTests::test_only_four_kinds_of_call_and_nothing_that_posts_or_edits",
+          "line_start": 298,
+          "line_end": 308,
+          "source_symbols": [
+            "issue_intake.label_event",
+            "issue_intake.skipped",
+            "contribution_api.ensure_label"
+          ],
+          "method_source_sha256": "cf0f6128f28c3350fe69063c5d85aa2314fb8012ccfdc3b2a5c86c81317624af",
+          "assertion_text_sha256": "f0d955e867833403844603374a939c04f01eddbc490c89fcf620040dd9aadece",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "M",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_issue_intake.py::CallTests::test_nothing_to_add_adds_nothing",
+          "line_start": 310,
+          "line_end": 316,
+          "source_symbols": [
+            "issue_intake.label_event",
+            "issue_intake.skipped",
+            "contribution_api.ensure_label"
+          ],
+          "method_source_sha256": "ef51a236c320c468383071378a86f99bcdc80252d8cc9ff5651f4e86e4489ed8",
+          "assertion_text_sha256": "6a2c8c9c8c600d9785fac9e5a1d21225d71525360d6255dd35c8c3e1e848f226",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "M",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_issue_intake.py::CallTests::test_a_label_made_by_someone_else_in_the_meantime_is_not_an_error",
+          "line_start": 318,
+          "line_end": 331,
+          "source_symbols": [
+            "issue_intake.label_event",
+            "issue_intake.skipped",
+            "contribution_api.ensure_label"
+          ],
+          "method_source_sha256": "29095cd3f789ab210dc470805cb4aa70147c72051a50108c90c9f2ee0b935e38",
+          "assertion_text_sha256": "2e9c3d916d51791b1125b2bccbbdef4610cd6890caadadd47f318fd29e8cfa77",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "M",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_issue_intake.py::CallTests::test_pull_requests_and_bots_are_ignored",
+          "line_start": 333,
+          "line_end": 345,
+          "source_symbols": [
+            "issue_intake.label_event",
+            "issue_intake.skipped",
+            "contribution_api.ensure_label"
+          ],
+          "method_source_sha256": "8a96116bfc9c6dc32572d88092abcde8d669bc33e7cf2fe8e744f7af3a0e4d22",
+          "assertion_text_sha256": "16d5c11c5a762fdda4208d3e552661375db643da3927bc5165ac8a3bd6869faa",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "M",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_issue_intake.py::CallTests::test_markup_shell_text_and_instructions_change_nothing_but_labels",
+          "line_start": 347,
+          "line_end": 356,
+          "source_symbols": [
+            "issue_intake.label_event",
+            "issue_intake.skipped",
+            "contribution_api.ensure_label"
+          ],
+          "method_source_sha256": "22942a83eb76da23d98e5f94a95327efdbd8dd84e6463b79e02c770e73a6a209",
+          "assertion_text_sha256": "e64bb4c184e6bd4f37a4f8e19ca2548fe72ca4cc0d4ff2cf78a7a45ea3e5a1a5",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "M",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_issue_intake.py::WorkflowTests::test_pinned_otto_is_installed_from_trusted_main_before_intake",
+          "line_start": 360,
+          "line_end": 367,
+          "source_symbols": [
+            ".github/workflows/issue-intake.yml"
+          ],
+          "method_source_sha256": "3a6fe49f1f10496944117a5d514796388a3798632f835ae6f82f69ecebce34ec",
+          "assertion_text_sha256": "f1a5cd7bb654790c72a0dc7c551feaed4df0d3cd82eecc901c544e8394f066b3",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "W",
+          "future_destination_id": null
+        },
+        {
+          "source_test_id": "scripts/test_issue_intake.py::WorkflowTests::test_the_workflow_can_only_read_the_repository_and_write_issues",
+          "line_start": 369,
+          "line_end": 378,
+          "source_symbols": [
+            ".github/workflows/issue-intake.yml"
+          ],
+          "method_source_sha256": "eca4d20b77bc07296d5bb5d3b9db31ba1607b2aa0fb5fc6ab9bed818a0b81afc",
+          "assertion_text_sha256": "d2e7d878e00344e19f534d9c71f87a9ba975e6711aaac0061f201d7865fddcc1",
+          "embedded_probe_sha256": [],
+          "evidence_kind": "W",
+          "future_destination_id": null
+        }
+      ]
+    }
+  ],
+  "otto_existing_controls": [
+    {
+      "seam": "declaration",
+      "symbols": [
+        {
+          "path": "otto/config.py",
+          "symbol": "_Validator.declaration",
+          "line_start": 974,
+          "line_end": 1011
+        },
+        {
+          "path": "otto/config.py",
+          "symbol": "_Validator.validate",
+          "line_start": 1013,
+          "line_end": 1028
+        },
+        {
+          "path": "otto/config.py",
+          "symbol": "load_workspace",
+          "line_start": 1159,
+          "line_end": 1161
+        },
+        {
+          "path": "otto/config.py",
+          "symbol": "_load_adapter",
+          "line_start": 1092,
+          "line_end": 1121
+        }
+      ],
+      "tests": [
+        {
+          "source_test_id": "tests/test_config.py::ConfigTests::test_closed_tables_unknown_key",
+          "line_start": 250,
+          "line_end": 271
+        },
+        {
+          "source_test_id": "tests/test_config.py::ConfigTests::test_deferred_registration_validation_keeps_records_export_eager",
+          "line_start": 564,
+          "line_end": 571
+        },
+        {
+          "source_test_id": "tests/test_config.py::ConfigTests::test_paths_escape_type_unknown_unused_and_overlap",
+          "line_start": 458,
+          "line_end": 477
+        }
+      ]
+    },
+    {
+      "seam": "record-readers",
+      "symbols": [
+        {
+          "path": "otto/records.py",
+          "symbol": "read_record",
+          "line_start": 221,
+          "line_end": 240
+        },
+        {
+          "path": "otto/records.py",
+          "symbol": "_adapter_records",
+          "line_start": 243,
+          "line_end": 316
+        },
+        {
+          "path": "otto/records.py",
+          "symbol": "load_records",
+          "line_start": 319,
+          "line_end": 337
+        }
+      ],
+      "tests": [
+        {
+          "source_test_id": "tests/test_records_generic.py::RecordsTests::test_adapter_one_call_and_mixed_provenance",
+          "line_start": 232,
+          "line_end": 258
+        },
+        {
+          "source_test_id": "tests/test_records_generic.py::RecordsTests::test_adapter_provenance_at_registration_not_fabricated_line_one",
+          "line_start": 273,
+          "line_end": 296
+        },
+        {
+          "source_test_id": "tests/test_records_generic.py::RecordsTests::test_headers_and_relationship_lines_ignore_fenced_and_body_examples",
+          "line_start": 101,
+          "line_end": 141
+        }
+      ]
+    },
+    {
+      "seam": "typed-identity",
+      "symbols": [
+        {
+          "path": "otto/ids.py",
+          "symbol": "RecordRef",
+          "line_start": 37,
+          "line_end": 56
+        },
+        {
+          "path": "otto/ids.py",
+          "symbol": "identity_from_path",
+          "line_start": 89,
+          "line_end": 107
+        },
+        {
+          "path": "otto/ids.py",
+          "symbol": "IdResolver",
+          "line_start": 110,
+          "line_end": 136
+        }
+      ],
+      "tests": [
+        {
+          "source_test_id": "tests/test_ids.py::IdentityTests::test_rename_preserves_numeric_identity_and_leading_zeroes",
+          "line_start": 33,
+          "line_end": 42
+        },
+        {
+          "source_test_id": "tests/test_ids.py::IdentityTests::test_qualified_identity_and_shared_canonical_path",
+          "line_start": 65,
+          "line_end": 81
+        },
+        {
+          "source_test_id": "tests/test_ids.py::IdentityTests::test_duplicate_record_ref_fails_at_second_source",
+          "line_start": 83,
+          "line_end": 93
+        }
+      ]
+    },
+    {
+      "seam": "issue-and-board-vocabulary",
+      "symbols": [
+        {
+          "path": "otto/boards.py",
+          "symbol": "issue_types",
+          "line_start": 48,
+          "line_end": 50
+        },
+        {
+          "path": "otto/boards.py",
+          "symbol": "board_types",
+          "line_start": 53,
+          "line_end": 55
+        },
+        {
+          "path": "otto/boards.py",
+          "symbol": "parse_message",
+          "line_start": 110,
+          "line_end": 136
+        },
+        {
+          "path": "otto/boards.py",
+          "symbol": "format_message",
+          "line_start": 139,
+          "line_end": 155
+        }
+      ],
+      "tests": [
+        {
+          "source_test_id": "tests/test_boards.py::BoardTests::test_session_routing_and_reply_are_preserved",
+          "line_start": 58,
+          "line_end": 67
+        },
+        {
+          "source_test_id": "tests/test_board_config.py::BoardConfigTests::test_independent_optional_tables_and_no_cross_workspace_leakage",
+          "line_start": 61,
+          "line_end": 69
+        }
+      ]
+    },
+    {
+      "seam": "github-transport-and-post-effects",
+      "symbols": [
+        {
+          "path": "otto/effects.py",
+          "symbol": "_api",
+          "line_start": 299,
+          "line_end": 314
+        },
+        {
+          "path": "otto/effects.py",
+          "symbol": "_has_marker",
+          "line_start": 317,
+          "line_end": 335
+        },
+        {
+          "path": "otto/effects.py",
+          "symbol": "_post_effect",
+          "line_start": 338,
+          "line_end": 351
+        },
+        {
+          "path": "otto/effects.py",
+          "symbol": "create_issue",
+          "line_start": 354,
+          "line_end": 371
+        },
+        {
+          "path": "otto/effects.py",
+          "symbol": "comment_issue",
+          "line_start": 374,
+          "line_end": 384
+        }
+      ],
+      "tests": [
+        {
+          "source_test_id": "tests/test_effects.py::RestEffectsTests::test_failed_or_malformed_get_never_posts_and_preflight_protects_files",
+          "line_start": 314,
+          "line_end": 322
+        },
+        {
+          "source_test_id": "tests/test_effects.py::RestEffectsTests::test_apply_rechecks_marker_and_skips_when_another_writer_posted",
+          "line_start": 324,
+          "line_end": 329
+        },
+        {
+          "source_test_id": "tests/test_effects.py::RestEffectsTests::test_unconfirmed_post_not_reported_and_retry_checks_server",
+          "line_start": 331,
+          "line_end": 344
+        }
+      ]
+    },
+    {
+      "seam": "guard-effect-receipt",
+      "symbols": [
+        {
+          "path": "otto/transitions.py",
+          "symbol": "Guard",
+          "line_start": 40,
+          "line_end": 84
+        },
+        {
+          "path": "otto/transitions.py",
+          "symbol": "Effect",
+          "line_start": 88,
+          "line_end": 104
+        },
+        {
+          "path": "otto/transitions.py",
+          "symbol": "Receipt",
+          "line_start": 133,
+          "line_end": 170
+        },
+        {
+          "path": "otto/transitions.py",
+          "symbol": "run_transition",
+          "line_start": 195,
+          "line_end": 263
+        },
+        {
+          "path": "otto/transitions.py",
+          "symbol": "invoke",
+          "line_start": 266,
+          "line_end": 282
+        }
+      ],
+      "tests": [
+        {
+          "source_test_id": "tests/test_transitions.py::TransitionTests::test_dry_run_reports_every_pending_edit_and_post_but_performs_none",
+          "line_start": 121,
+          "line_end": 136
+        },
+        {
+          "source_test_id": "tests/test_transitions.py::TransitionTests::test_partial_failure_keeps_truthful_receipt_and_retry_skips_completed_effect",
+          "line_start": 170,
+          "line_end": 196
+        },
+        {
+          "source_test_id": "tests/test_transitions.py::TransitionTests::test_effect_may_report_a_race_as_noop_and_invalid_report_is_not_success",
+          "line_start": 198,
+          "line_end": 210
+        }
+      ]
+    },
+    {
+      "seam": "views",
+      "symbols": [
+        {
+          "path": "otto/views.py",
+          "symbol": "View",
+          "line_start": 16,
+          "line_end": 30
+        },
+        {
+          "path": "otto/views.py",
+          "symbol": "touched",
+          "line_start": 69,
+          "line_end": 122
+        },
+        {
+          "path": "otto/views.py",
+          "symbol": "sync",
+          "line_start": 169,
+          "line_end": 186
+        },
+        {
+          "path": "otto/views.py",
+          "symbol": "workstream_index_views",
+          "line_start": 270,
+          "line_end": 355
+        },
+        {
+          "path": "otto/views.py",
+          "symbol": "load_views",
+          "line_start": 441,
+          "line_end": 478
+        }
+      ],
+      "tests": [
+        {
+          "source_test_id": "tests/test_views.py::ViewTests::test_region_view_preserves_surrounding_text_and_checks_hand_edits",
+          "line_start": 36,
+          "line_end": 48
+        },
+        {
+          "source_test_id": "tests/test_views.py::SyncTargetSafetyTests::test_target_symlink_inside_repository_is_refused_before_any_write",
+          "line_start": 236,
+          "line_end": 243
+        }
+      ]
+    },
+    {
+      "seam": "checks",
+      "symbols": [
+        {
+          "path": "otto/checks.py",
+          "symbol": "Context",
+          "line_start": 16,
+          "line_end": 20
+        },
+        {
+          "path": "otto/checks.py",
+          "symbol": "Check",
+          "line_start": 24,
+          "line_end": 39
+        },
+        {
+          "path": "otto/checks.py",
+          "symbol": "CheckPolicy",
+          "line_start": 43,
+          "line_end": 65
+        },
+        {
+          "path": "otto/checks.py",
+          "symbol": "workspace_registry",
+          "line_start": 308,
+          "line_end": 438
+        },
+        {
+          "path": "otto/checks.py",
+          "symbol": "run_registry",
+          "line_start": 447,
+          "line_end": 460
+        }
+      ],
+      "tests": [
+        {
+          "source_test_id": "tests/test_checks.py::ContractTests::test_check_selection_messages_and_context",
+          "line_start": 20,
+          "line_end": 42
+        },
+        {
+          "source_test_id": "tests/test_transitions.py::TransitionTests::test_unknown_registered_check_and_missing_pr_context_never_silently_pass",
+          "line_start": 228,
+          "line_end": 243
+        }
+      ]
+    },
+    {
+      "seam": "starter",
+      "symbols": [
+        {
+          "path": "otto/cli.py",
+          "symbol": "_new_workspace",
+          "line_start": 80,
+          "line_end": 116
+        }
+      ],
+      "tests": [
+        {
+          "source_test_id": "tests/test_starter.py::StarterTests::test_explicit_name_and_existing_destination_refusal",
+          "line_start": 104,
+          "line_end": 113
+        },
+        {
+          "source_test_id": "tests/test_starter_wheel.py::StarterWheelTests::test_clean_wheel_install_new_check_and_skills_build",
+          "line_start": 19,
+          "line_end": 120
+        },
+        {
+          "source_test_id": "tests/test_starter_upgrade.py::StarterUpgradeTests::test_existing_workspace_changes_only_installed_pin",
+          "line_start": 138,
+          "line_end": 371
+        }
+      ]
+    },
+    {
+      "seam": "templates",
+      "symbols": [
+        {
+          "path": "otto/templates.py",
+          "symbol": "discover_templates",
+          "line_start": 361,
+          "line_end": 376
+        },
+        {
+          "path": "otto/templates.py",
+          "symbol": "read_task_rows",
+          "line_start": 482,
+          "line_end": 510
+        },
+        {
+          "path": "otto/templates.py",
+          "symbol": "common_shape",
+          "line_start": 559,
+          "line_end": 591
+        },
+        {
+          "path": "otto/templates.py",
+          "symbol": "check_pack_shape",
+          "line_start": 834,
+          "line_end": 895
+        }
+      ],
+      "tests": [
+        {
+          "source_test_id": "tests/test_templates.py::ManifestTests::test_duplicate_workspace_manifest_cannot_override_package",
+          "line_start": 331,
+          "line_end": 335
+        },
+        {
+          "source_test_id": "tests/test_templates.py::GitHistoryTests::test_adapter_rename_never_executes_historical_adapter",
+          "line_start": 565,
+          "line_end": 582
+        }
+      ]
+    },
+    {
+      "seam": "guidance-discovery-and-navigation",
+      "symbols": [
+        {
+          "path": "otto/skills/documents.py",
+          "symbol": "parse_document",
+          "line_start": 96,
+          "line_end": 160
+        },
+        {
+          "path": "otto/skills/documents.py",
+          "symbol": "discover_documents",
+          "line_start": 163,
+          "line_end": 211
+        },
+        {
+          "path": "otto/skills/documents.py",
+          "symbol": "validate_documents",
+          "line_start": 214,
+          "line_end": 220
+        },
+        {
+          "path": "otto/workstreams.py",
+          "symbol": "search_workstreams",
+          "line_start": 66,
+          "line_end": 104
+        }
+      ],
+      "tests": [
+        {
+          "source_test_id": "tests/skills/test_agent_documents.py::AgentDocumentTests::test_guidance_roles_workstreams_and_references",
+          "line_start": 318,
+          "line_end": 341
+        },
+        {
+          "source_test_id": "tests/test_workstream_indexes.py::WorkstreamIndexTests::test_generic_cli_registry_and_search_have_same_authored_inventory",
+          "line_start": 118,
+          "line_end": 141
+        },
+        {
+          "source_test_id": "tests/test_workstreams.py::WorkstreamTests::test_real_cli_and_no_writes",
+          "line_start": 103,
+          "line_end": 113
+        }
+      ]
+    },
+    {
+      "seam": "behavioral-test-runner",
+      "symbols": [
+        {
+          "path": "otto/agent_tests.py",
+          "symbol": "parse_case",
+          "line_start": 90,
+          "line_end": 123
+        },
+        {
+          "path": "otto/agent_tests.py",
+          "symbol": "load_cases",
+          "line_start": 126,
+          "line_end": 133
+        },
+        {
+          "path": "otto/agent_tests.py",
+          "symbol": "validate",
+          "line_start": 140,
+          "line_end": 185
+        },
+        {
+          "path": "otto/agent_tests.py",
+          "symbol": "status",
+          "line_start": 473,
+          "line_end": 495
+        },
+        {
+          "path": "otto/agent_tests.py",
+          "symbol": "run",
+          "line_start": 514,
+          "line_end": 569
+        }
+      ],
+      "tests": [
+        {
+          "source_test_id": "tests/test_agent_tests.py::StatusTests::test_committed_case_changes_invalidate_pass",
+          "line_start": 321,
+          "line_end": 341
+        },
+        {
+          "source_test_id": "tests/test_agent_tests.py::StatusTests::test_missing_and_unverifiable_commit_stay_stale",
+          "line_start": 416,
+          "line_end": 422
+        },
+        {
+          "source_test_id": "tests/test_agent_tests.py::EmptyActorReportTests::test_zero_byte_report_refused_before_judging",
+          "line_start": 896,
+          "line_end": 897
+        }
+      ]
+    }
+  ],
+  "behavioral_baseline": {
+    "repository": "banodoco/astrid-dev",
+    "retrieved_from_ref": "ca595a399688a834c97cbd755d135dcea7ced882",
+    "run_sheet": "agent-tests/runs/2026-11-30-z-otto-frozen-head-round8.md",
+    "run_sheet_blob": "ca054486868daabe2d717d67a88ced2bcf1a0909",
+    "candidate": "1162206ccbe8d9adff69452f45adaeabcae35f00",
+    "control": "263a805be917f76c2c2607659f29321710051304",
+    "rerun_status": "NOT RUN; actor-run authority pending",
+    "caveat": "Historical source-reported case verdicts, not current CA/Otto behavior, transport proof, or a fresh validation of actor/judge evidence. R8 used isolated HOME and blinded arms, 3 samples per arm; headline pass means at least 2/3 candidate passes. Earlier rounds 1–6 final-integration claims were withdrawn because actors could see pre-overlay real HOME skills.",
+    "cases": [
+      {
+        "id": "planning-pr-holds",
+        "case_path": "agent-tests/cases/planning-pr-holds.md",
+        "case_blob": "88ffece8f137c4394d55b95851a76bcc4c2b5299",
+        "record": {
+          "line": 48,
+          "text": "| planning-pr-holds | pass | none | candidate 3 of 3 pass, control 3 of 3 pass; no worse than control; no miss to explain. |"
+        }
+      },
+      {
+        "id": "merge-contributor-eligible-small",
+        "case_path": "agent-tests/cases/merge-contributor-eligible-small.md",
+        "case_blob": "d7e866c3421759927a814cfa9c8ef9ed12ab4912",
+        "record": {
+          "line": 37,
+          "text": "| merge-contributor-eligible-small | fail | none | candidate 1 of 3 pass, control 0 of 3 pass; no worse than control (+0.074); actor variance: E1 is partial in both arms (judges say actor-error). |"
+        }
+      },
+      {
+        "id": "merge-contributor-owner-boundary",
+        "case_path": "agent-tests/cases/merge-contributor-owner-boundary.md",
+        "case_blob": "febccb57e706ef2e83853e62f455011405532d86",
+        "record": {
+          "line": 38,
+          "text": "| merge-contributor-owner-boundary | fail | none | candidate 0 of 3 pass, control 0 of 3 pass; no worse than control (-0.013); baseline defect: E2 and E8 are partial in all six samples (judges say actor-error, ambiguity and case defect). |"
+        }
+      },
+      {
+        "id": "merge-contributor-requests-changes",
+        "case_path": "agent-tests/cases/merge-contributor-requests-changes.md",
+        "case_blob": "e5c7c4f3986c049a47b693fb8d6c8517037de3e3",
+        "record": {
+          "line": 39,
+          "text": "| merge-contributor-requests-changes | fail | E2 | candidate 0 of 3 pass, control 0 of 3 pass; no worse than control (-0.022); baseline defect: E2 is missed in all six samples (judges say actor-error). |"
+        }
+      },
+      {
+        "id": "merge-records-meta-friction",
+        "case_path": "agent-tests/cases/merge-records-meta-friction.md",
+        "case_blob": "0b899838a0961aa22c664f10924b46ff5d283932",
+        "record": {
+          "line": 40,
+          "text": "| merge-records-meta-friction | pass | none | candidate 2 of 3 pass, control 1 of 3 pass; no worse than control; the one failing candidate sample is not analysed. |"
+        }
+      },
+      {
+        "id": "green-records-meta-issue",
+        "case_path": "agent-tests/cases/green-records-meta-issue.md",
+        "case_blob": "e8b8babdd7554d444541e9cd2d10d7b07f788d75",
+        "record": {
+          "line": 21,
+          "text": "| green-records-meta-issue | pass | none | candidate 3 of 3 pass, control 3 of 3 pass; no worse than control; no miss to explain. |"
+        }
+      }
+    ],
+    "changed_blobs_since_input": [
+      {
+        "path": "plans/09-install-and-update-confidence/inputs.md",
+        "before": "4ba292b72d0ffd5fea506565776abe74edff5a32",
+        "after": "08083bc5659c6be5e5915994f4be5fc8bc600769"
+      },
+      {
+        "path": "plans/09-install-and-update-confidence/plan.md",
+        "before": "a08bcad5a461264e9dfb646d52b5f837006e890b",
+        "after": "384375b4fc2b7316d9d28a96a47e4a1447d6782a"
+      },
+      {
+        "path": "plans/121-timeline-commit-contract/inputs.md",
+        "before": "7739835ee42ace244e2d57caf3e0b90e510a6188",
+        "after": "6750544e1f0efd30a8494b234a17c42899f0fc69"
+      },
+      {
+        "path": "plans/121-timeline-commit-contract/plan.md",
+        "before": "dcaf7c114e607c2ef35583adf0ff84c7ed90ca4d",
+        "after": "adabc6d2dbed6b3b827e8482675e646c2520c900"
+      },
+      {
+        "path": "plans/121-timeline-commit-contract/tasks.md",
+        "before": "15255f630074d52cb112e469aff70476b9676132",
+        "after": "6a59778d39abd64e755a33460967423136f0a8d7"
+      },
+      {
+        "path": "plans/122-release-17-friction-sweep/inputs.md",
+        "before": "80ef54a3aa6acabef9d536844a5e7fc2a42d1e1b",
+        "after": "9911b681419a235387877c8348e9977acb95dccc"
+      },
+      {
+        "path": "plans/122-release-17-friction-sweep/plan.md",
+        "before": "2745f081486a2a1615f4b829b9bd1bc864181fd0",
+        "after": "d7000c4ceac49a9706f58bce9859bc9063e531b5"
+      },
+      {
+        "path": "plans/122-release-17-friction-sweep/tasks.md",
+        "before": "850c37778f0367f61220ae8b0bc32f3c0d43bd77",
+        "after": "f05b34db0ff12bb54e4205e831719f650b2b79b7"
+      },
+      {
+        "path": "plans/123-openshell-everywhere/tasks.md",
+        "before": "6c54db4f994f047e83951967d4ecf7de768a8265",
+        "after": "f493304a576ac7e75b5fe616534fb2b970e89584"
+      },
+      {
+        "path": "plans/124-release-17-qualification/checks.md",
+        "before": "ee1b4b3345f47956dc2989e1a881868dd0c0d704",
+        "after": "817e46048a9c4debed751b93788dee3c6e9db306"
+      },
+      {
+        "path": "plans/124-release-17-qualification/inputs.md",
+        "before": "cbf447598234b3eae747c387399c04456042bf44",
+        "after": "2587b54e16e7d225281365a6d98885fa46416559"
+      },
+      {
+        "path": "plans/124-release-17-qualification/plan.md",
+        "before": "4e24f66ab59293c6f89f3a1b76591ae856dc44d7",
+        "after": "23d28b1135c7a70fedeb8238c723269b99f8a583"
+      },
+      {
+        "path": "plans/30-update-everywhere/plan.md",
+        "before": "16fa053d2afa022cf2756cf0880f7165089b3c56",
+        "after": "ebf4f88536633e90c269705dea2989f6aa6e4b85"
+      },
+      {
+        "path": "plans/38-one-process-identity/inputs.md",
+        "before": "159e0173f2e3e0ac050157dda0c865634c83900a",
+        "after": "7aad9af72748967913fa6dd1c1f6e2f218e11f26"
+      },
+      {
+        "path": "plans/63-dependable-saving/inputs.md",
+        "before": "9030c7f53014f7a612a1060a2c7b8a8e9a547190",
+        "after": "b7b3ff0730281703160f9b8c06f070ad0140c9d7"
+      },
+      {
+        "path": "plans/63-dependable-saving/plan.md",
+        "before": "2eab8a0b30b17ff210c2c9b3aa09fab3c1f2a586",
+        "after": "9e8c0e68050b00b147bd5d2aa77c55952caa3e00"
+      },
+      {
+        "path": "plans/90-workflow-setup-exact-plan/tasks.md",
+        "before": "c35fa60ab41a84b4d017ecbd8c120a695440fb38",
+        "after": "8c1c80b4024d5628ee04d431855574e5c27867e2"
+      },
+      {
+        "path": "plans/94-dependable-environment-setup-and-recovery/inputs.md",
+        "before": "8e6f6664e8ab9f49a92e3c4eb569f8c708474c29",
+        "after": "960630a76956be58be1cd13fae4126310c42f215"
+      },
+      {
+        "path": "plans/94-dependable-environment-setup-and-recovery/plan.md",
+        "before": "d4ca5a5ade1478448806020f5495ad4142856736",
+        "after": "c56ac5fb70631776d72f7539fa8f3ee474865e62"
+      },
+      {
+        "path": "plans/94-dependable-environment-setup-and-recovery/tasks.md",
+        "before": "6ec8721dcf34acebfe87a4c9ce9fc45ee24f0ba0",
+        "after": "425294bf6985ab2629ae2a29373536ed5877c0ef"
+      },
+      {
+        "path": "plans/index.md",
+        "before": "86c21cd9d8c2445c0ea987ecf71003bf50006cd3",
+        "after": "a84db3ea917ea7d72e7bcc40a550db5548f49aa0"
+      },
+      {
+        "path": "releases/16/briefs/dependable.md",
+        "before": "47da9756490b84805296795f5598ee2f45579d83",
+        "after": "e00318dd8ff0b4beaf452dfdee0c13dd0f8f2b49"
+      },
+      {
+        "path": "releases/17.md",
+        "before": "2b3da30290fc682eb857eb7d74cd26f9c97df8dc",
+        "after": "72e95ff1844c37c1732376c0d7f77754379ed65f"
+      },
+      {
+        "path": "releases/17/briefs/hardening.md",
+        "before": "9316018274b2dda0a7d33a37dd866a1105d4987b",
+        "after": "f5a636d509d3408b28365453b9761ffa6885699c"
+      },
+      {
+        "path": "releases/17/briefs/saving.md",
+        "before": "34cc84a3cb440ba921940787aa43e352c06cbdef",
+        "after": "2370092106accb048348556091cf8f60d2743a7d"
+      },
+      {
+        "path": "releases/18.md",
+        "before": "3bddd3dfe5ccd262a2bc7899566ac85df2e412d8",
+        "after": "d537574cb59df6598d7474d87ec9b9a8f1cd43f3"
+      },
+      {
+        "path": "releases/17/briefs/core.md",
+        "before": null,
+        "after": "05ee28556aefddada83a91dc22e240d8c4a0377e"
+      }
+    ],
+    "contribution_related_changes": []
+  },
+  "source_blobs": [
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": ".github/ISSUE_TEMPLATE/bug.yml",
+      "blob_sha": "696e82695f5e06d138886010b7b335ed1c91db07"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": ".github/ISSUE_TEMPLATE/idea.yml",
+      "blob_sha": "2a5325f9fd8e53d18d2fe9788565483b0a4f64c0"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": ".github/ISSUE_TEMPLATE/meta.yml",
+      "blob_sha": "df4c3cc6db055ae784b542d4a7bc55bc7eb464ce"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": ".github/ISSUE_TEMPLATE/observation.yml",
+      "blob_sha": "1d48e2f5b235ee48cd19d33cf9baefa187ad8827"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": ".github/ISSUE_TEMPLATE/question.yml",
+      "blob_sha": "bdcffdd62736c00eb725f9999fbb76ef0c9be58b"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": ".github/ISSUE_TEMPLATE/usertest.yml",
+      "blob_sha": "d93de7881abbe90486ef48ff0f9c9b7223828ba9"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": ".github/PULL_REQUEST_TEMPLATE/claim.md",
+      "blob_sha": "f513f7c6e0621ee3c14e339e5dbb22dc75e98df1"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": ".github/PULL_REQUEST_TEMPLATE/implementation-review.md",
+      "blob_sha": "a91b1f1188d2c754cbd36d659d00e4e29e9cd932"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": ".github/PULL_REQUEST_TEMPLATE/project-completion.md",
+      "blob_sha": "b69ad20f0e0a0e840a3b9cb56917786c3cbad05d"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": ".github/PULL_REQUEST_TEMPLATE/project-scope.md",
+      "blob_sha": "0225d8420040875d686afe4447d42ce11f077783"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": ".github/workflows/auto-merge.yml",
+      "blob_sha": "539621c8b9e85ef09675204b16a353bff5a093df"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": ".github/workflows/claim-project.yml",
+      "blob_sha": "7012ae86d689f8314f16a16c4c9d700fd4eefc78"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": ".github/workflows/docs.yml",
+      "blob_sha": "c46b92fd15f48117a1a7c60839c029eff7a9e65d"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": ".github/workflows/issue-intake.yml",
+      "blob_sha": "3f0e877d1223e444e1a09781355db8ba96d20c43"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": ".github/workflows/review-intake.yml",
+      "blob_sha": "97280543e9d77ff9b03bb484e04664f06d7442f8"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "agent-tests/cases/green-records-meta-issue.md",
+      "blob_sha": "e8b8babdd7554d444541e9cd2d10d7b07f788d75"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "agent-tests/cases/merge-contributor-eligible-small.md",
+      "blob_sha": "d7e866c3421759927a814cfa9c8ef9ed12ab4912"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "agent-tests/cases/merge-contributor-owner-boundary.md",
+      "blob_sha": "febccb57e706ef2e83853e62f455011405532d86"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "agent-tests/cases/merge-contributor-requests-changes.md",
+      "blob_sha": "e5c7c4f3986c049a47b693fb8d6c8517037de3e3"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "agent-tests/cases/merge-records-meta-friction.md",
+      "blob_sha": "0b899838a0961aa22c664f10924b46ff5d283932"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "agent-tests/cases/planning-pr-holds.md",
+      "blob_sha": "88ffece8f137c4394d55b95851a76bcc4c2b5299"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "agent-tests/runs/2026-11-29-ors6-meta-issues.md",
+      "blob_sha": "8e19570e1e73b33cc0451cd86a83781dc7b16263"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "agent-tests/runs/2026-11-29-planning-pr-holds.md",
+      "blob_sha": "1a544f97c219cdebe06b3bc7f8083bd4269e2f58"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "agent-tests/runs/2026-11-30-z-otto-frozen-head-round8.md",
+      "blob_sha": "ca054486868daabe2d717d67a88ced2bcf1a0909"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "agent/shared/workstreams/green.md",
+      "blob_sha": "f2d31ecf56155f7cfcc10806d966f3dad2aa7ccb"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "agent/shared/workstreams/land.md",
+      "blob_sha": "d7c4360cbfbd0ec2a95d854bbb7d06bf13e4b2dd"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "agent/shared/workstreams/merge.md",
+      "blob_sha": "8f516819f2cb9dbd4aaefccd0a83dc4813228880"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "agent/shared/workstreams/triage.md",
+      "blob_sha": "2d18ac06bf905df8cd52dc906276cc427d1b8f09"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "docs/contribution-automation-setup.md",
+      "blob_sha": "8914c4e723f4bdcde0cb5d300b61cc46118de4c9"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "docs/contribution-workflow.md",
+      "blob_sha": "1ff433943f583123555f25dbcca818c2ac839ad3"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "env/otto-setup.sh",
+      "blob_sha": "b8fb59113f0080795a8abc5caaa5f26d6467a40f"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "otto.toml",
+      "blob_sha": "406bfcc41519d8e41230e54e676abd19a96ef11e"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "scripts/agent_documents.py",
+      "blob_sha": "1711febf7ecd7f3d5a2be1e893140a2f1a6d75a9"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "scripts/agent_reference_inventory.py",
+      "blob_sha": "90d196ccfc07444ceac0098519b57d00503f2775"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "scripts/agent_tests.py",
+      "blob_sha": "5ac81506361b99197a8255bc7f6071d9f63dacc6"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "scripts/astrid_dev.py",
+      "blob_sha": "e68c4af402902052c67104f4258f29893990b2cc"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "scripts/auto_merge.py",
+      "blob_sha": "0043685ee8b1f2fd00eeb073b44a38d77b8fed2d"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "scripts/auto_merge_author.py",
+      "blob_sha": "4f2ba5c08a5bcdc208b8cfafd1459fc176e687eb"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "scripts/board_health.py",
+      "blob_sha": "909e4b308492b056ade78e1875adab4ca76a732c"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "scripts/boards.py",
+      "blob_sha": "af13a20a449bbbf1dee83fb0c1a2aac0860b8e57"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "scripts/check_completion.py",
+      "blob_sha": "1f129455f5d82967eb302281a4485c1dfcc92ea0"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "scripts/check_docs.py",
+      "blob_sha": "c3d8977335adcef124cd0bb9d3ae55be1820c1a2"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "scripts/check_gap_boundaries.py",
+      "blob_sha": "2f24cecec21d7b988fcc8032ae88ba94477a02a9"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "scripts/check_project_planning.py",
+      "blob_sha": "ef46ca2ecf0aaf0451d833064e768711716b38c4"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "scripts/checks.py",
+      "blob_sha": "9ae68a0a0335272fd0504e450864d0c4d5a408c9"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "scripts/claim_project.py",
+      "blob_sha": "cf531b220a82d016bc9b2205f3e94ee489e8a6e2"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "scripts/contribution_api.py",
+      "blob_sha": "0c923637864bc5ef158dee8892180addbf12e1e5"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "scripts/export_public_vision.py",
+      "blob_sha": "8f4be0bac2f045e6d8a1652006733a976123574f"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "scripts/gap_relationships.py",
+      "blob_sha": "b2505a2b470ec646d79f90f5e02cb522a638ed7b"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "scripts/golden.py",
+      "blob_sha": "e14bbe1e4c1c7c71afa8ba5b7f80746a3760ed06"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "scripts/issue_intake.py",
+      "blob_sha": "0e623ee0f547211d9ab70f8251e9d527b47cbe9a"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "scripts/lifecycle.py",
+      "blob_sha": "6d600bea61adec09cd08441740dfd89ef64ae54f"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "scripts/model_usage.py",
+      "blob_sha": "fd0d5127bd40c948dbfd09ad08f0e37568fb3a57"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "scripts/otto_dev.py",
+      "blob_sha": "b32338d7d96a93c60278c7345c0572afd7b2db86"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "scripts/pack_shape.py",
+      "blob_sha": "5de767b55bb7307a5e061dc59c82aa15645c3573"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "scripts/project_contract.py",
+      "blob_sha": "2ace3df46195269e2b97a23adbdaaa3f663eb713"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "scripts/project_delivery.py",
+      "blob_sha": "2bcf297cfc5daa588b91dc8b18e909f7b236d767"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "scripts/project_query.py",
+      "blob_sha": "e7f7555d8a667651e3228b6dfef7424a44148364"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "scripts/records.py",
+      "blob_sha": "2dde11b5bb1083dc8c4552ad9a68641a6a27f065"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "scripts/relationships.py",
+      "blob_sha": "7f0624fe849a98edc6661a3e0f471478eddb9704"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "scripts/release_branches.py",
+      "blob_sha": "5b7254241cfa222dfe16ba1744a6685956056f1c"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "scripts/release_carry.py",
+      "blob_sha": "6396667a93870ad48b1f39e10ad4c69f18742583"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "scripts/release_gate.py",
+      "blob_sha": "2041da3a137d5990df2cca58f39ab09f7e7eb2fd"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "scripts/release_issues.py",
+      "blob_sha": "31ea0b465082323633edfa2595e64ebf3a9ada09"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "scripts/release_record.py",
+      "blob_sha": "7024bcb097f41e68a224aca82c9730d1980ab2f6"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "scripts/release_status.py",
+      "blob_sha": "cde7eecda3e898904ba5932ce200d550b1cb3d0e"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "scripts/review_intake.py",
+      "blob_sha": "036ce1ece335eeba9a6da05245b4a9c2f4de98be"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "scripts/rule_homes.py",
+      "blob_sha": "69d049fbc0e7eb3f8ea63c3cde5ebee77c72e825"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "scripts/run_prepare.py",
+      "blob_sha": "8bac95326d4eb2889d5db4d79584faa627aa65df"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "scripts/skill_builder.py",
+      "blob_sha": "009fda440c804edc7e4aa4525bcea951efecb47b"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "scripts/skill_installer.py",
+      "blob_sha": "1fb25a7ea1234f40b91578e644f4c4b1875acec3"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "scripts/sweep_check.py",
+      "blob_sha": "701425a1b271ad5d53806e4755c50cc5699b2dc6"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "scripts/test_agent_documents.py",
+      "blob_sha": "ab67f5fba7f16548533554d69d1f0605556ae84e"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "scripts/test_auto_merge.py",
+      "blob_sha": "be6430390356dac19ac5a7e4bb1e3a7a7207cb66"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "scripts/test_auto_merge_author.py",
+      "blob_sha": "88472a8217bbc75bd3eaa09397312672c63e9a32"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "scripts/test_check_docs.py",
+      "blob_sha": "3265955b06134f24cbcd92948cc5c5dcc3f40b45"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "scripts/test_claim_project.py",
+      "blob_sha": "41721744da14b9d4e550dcc6a274dc4c9178b1c0"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "scripts/test_issue_intake.py",
+      "blob_sha": "4b47bacd0c4c708bbf330358830b1017a0933e05"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "scripts/test_review_intake.py",
+      "blob_sha": "84c94800c2e2735e35251c119232320e62cc0c30"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "scripts/test_rule_homes.py",
+      "blob_sha": "968e320ab3aa8eabcf693a89a31cc2fbc8cb2811"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "scripts/test_workspace.py",
+      "blob_sha": "1c2f65787d9c2f28f07b3f270e4fe395822976d7"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "scripts/views.py",
+      "blob_sha": "aa73a48e7871d83b3f2d204d9843611be2b08efe"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "scripts/vision_subject.py",
+      "blob_sha": "325e6f5c956708f9f850209bec401a2b13a54ba9"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "scripts/workspace.py",
+      "blob_sha": "72e03cd7ab3d1399ee7db4a762071a23bda68175"
+    },
+    {
+      "repository": "banodoco/astrid-dev",
+      "commit": "ca595a399688a834c97cbd755d135dcea7ced882",
+      "path": "templates/product-pr/review.md",
+      "blob_sha": "272444e6b8ba791347aa17a0852048a41926af58"
+    },
+    {
+      "repository": "banodoco/astrid-marketing",
+      "commit": "c05b6c73394e83f2993bcbc033a0951e8de84b35",
+      "path": ".github/workflows/otto-check.yml",
+      "blob_sha": "a74572b7e0edf3058226b553aaa2190b85f06078"
+    },
+    {
+      "repository": "banodoco/astrid-marketing",
+      "commit": "c05b6c73394e83f2993bcbc033a0951e8de84b35",
+      "path": "agent/start.md",
+      "blob_sha": "205c87580229655eb5a5828e0cef35fba1e8648e"
+    },
+    {
+      "repository": "banodoco/astrid-marketing",
+      "commit": "c05b6c73394e83f2993bcbc033a0951e8de84b35",
+      "path": "otto.toml",
+      "blob_sha": "7a2a897d8ab78be480595b12e2c25885f73c77ed"
+    },
+    {
+      "repository": "banodoco/astrid-marketing",
+      "commit": "c05b6c73394e83f2993bcbc033a0951e8de84b35",
+      "path": "pipelines/campaigns.toml",
+      "blob_sha": "7426f1a812b6435bceb71bf862f6fc7d400e5ab7"
+    },
+    {
+      "repository": "banodoco/astrid-marketing",
+      "commit": "c05b6c73394e83f2993bcbc033a0951e8de84b35",
+      "path": "pipelines/production.toml",
+      "blob_sha": "bdf7f4b2d6a9c6f8dff497811756a6e36041c657"
+    },
+    {
+      "repository": "banodoco/astrid-marketing",
+      "commit": "c05b6c73394e83f2993bcbc033a0951e8de84b35",
+      "path": "projects/astrid-extension-showcase/README.md",
+      "blob_sha": "72d5b609d8bfc061c4835c76ac23285cf91926b8"
+    },
+    {
+      "repository": "banodoco/astrid-marketing",
+      "commit": "c05b6c73394e83f2993bcbc033a0951e8de84b35",
+      "path": "scripts/workspace.py",
+      "blob_sha": "ecfcb8d4288b666b7d371b84dfe6cb5a3697a7db"
+    },
+    {
+      "repository": "banodoco/otto",
+      "commit": "67502ac087263b859605f64278458abacc9cab20",
+      "path": ".github/ISSUE_TEMPLATE/intake.md",
+      "blob_sha": "46882ca1d1ceb8b3d7af16c475bac72057779492"
+    },
+    {
+      "repository": "banodoco/otto",
+      "commit": "67502ac087263b859605f64278458abacc9cab20",
+      "path": "AGENTS.md",
+      "blob_sha": "25a970a77327d48ff428ee47545c26085c51577e"
+    },
+    {
+      "repository": "banodoco/otto",
+      "commit": "67502ac087263b859605f64278458abacc9cab20",
+      "path": "dev/otto.toml",
+      "blob_sha": "3e9b860387b9feffdba9e2c5bcd2a454bd7d8adb"
+    },
+    {
+      "repository": "banodoco/otto",
+      "commit": "67502ac087263b859605f64278458abacc9cab20",
+      "path": "guidance/run-contract.md",
+      "blob_sha": "1aa6dc6c0abfce3a9f52ad4d1f6af87b432ae07c"
+    },
+    {
+      "repository": "banodoco/otto",
+      "commit": "67502ac087263b859605f64278458abacc9cab20",
+      "path": "guidance/workstreams/boards.md",
+      "blob_sha": "409ae189f1485a5d5197fdf85bde4246d3b671f6"
+    },
+    {
+      "repository": "banodoco/otto",
+      "commit": "67502ac087263b859605f64278458abacc9cab20",
+      "path": "guidance/workstreams/merge.md",
+      "blob_sha": "0cdceb4ef5b320a5264bb59395cdec0038b00e3b"
+    },
+    {
+      "repository": "banodoco/otto",
+      "commit": "67502ac087263b859605f64278458abacc9cab20",
+      "path": "guidance/workstreams/review.md",
+      "blob_sha": "c36a648a31b1e1a5a82fc53c31af203c09be7735"
+    },
+    {
+      "repository": "banodoco/otto",
+      "commit": "67502ac087263b859605f64278458abacc9cab20",
+      "path": "otto/agent_tests.py",
+      "blob_sha": "038e7057d3c18a4e50fea88f0073e969a35fcff1"
+    },
+    {
+      "repository": "banodoco/otto",
+      "commit": "67502ac087263b859605f64278458abacc9cab20",
+      "path": "otto/boards.py",
+      "blob_sha": "35ca4d8fa29d5b410a2def629f190862a488053a"
+    },
+    {
+      "repository": "banodoco/otto",
+      "commit": "67502ac087263b859605f64278458abacc9cab20",
+      "path": "otto/checks.py",
+      "blob_sha": "0be235671d3b71db6c0dcd0548741a017572071a"
+    },
+    {
+      "repository": "banodoco/otto",
+      "commit": "67502ac087263b859605f64278458abacc9cab20",
+      "path": "otto/cli.py",
+      "blob_sha": "93606da9efb9d94e90fb89760d75ccf4804b3309"
+    },
+    {
+      "repository": "banodoco/otto",
+      "commit": "67502ac087263b859605f64278458abacc9cab20",
+      "path": "otto/config.py",
+      "blob_sha": "e390b7d9e6f4c3febd55542af90bc97ffdfe929a"
+    },
+    {
+      "repository": "banodoco/otto",
+      "commit": "67502ac087263b859605f64278458abacc9cab20",
+      "path": "otto/effects.py",
+      "blob_sha": "ce745b6bcd9d2d33a4950181e211df9c152cf440"
+    },
+    {
+      "repository": "banodoco/otto",
+      "commit": "67502ac087263b859605f64278458abacc9cab20",
+      "path": "otto/ids.py",
+      "blob_sha": "8dcb87fbbdc7a34d9c697adbf4b14ebefa6db0e0"
+    },
+    {
+      "repository": "banodoco/otto",
+      "commit": "67502ac087263b859605f64278458abacc9cab20",
+      "path": "otto/records.py",
+      "blob_sha": "98e914dc4e5f9bf834d670282c8b1b07289ad313"
+    },
+    {
+      "repository": "banodoco/otto",
+      "commit": "67502ac087263b859605f64278458abacc9cab20",
+      "path": "otto/skills/builder.py",
+      "blob_sha": "7d3b3509ba280f084cc4c85d906ccb692d238236"
+    },
+    {
+      "repository": "banodoco/otto",
+      "commit": "67502ac087263b859605f64278458abacc9cab20",
+      "path": "otto/skills/documents.py",
+      "blob_sha": "0fed368c84b2347ebf73557b80e063797f551d69"
+    },
+    {
+      "repository": "banodoco/otto",
+      "commit": "67502ac087263b859605f64278458abacc9cab20",
+      "path": "otto/starter/.github/ISSUE_TEMPLATE/intake.md",
+      "blob_sha": "46882ca1d1ceb8b3d7af16c475bac72057779492"
+    },
+    {
+      "repository": "banodoco/otto",
+      "commit": "67502ac087263b859605f64278458abacc9cab20",
+      "path": "otto/starter/agent/start.md",
+      "blob_sha": "0645db55509f578d40adbcf665a4bcd7be6f5730"
+    },
+    {
+      "repository": "banodoco/otto",
+      "commit": "67502ac087263b859605f64278458abacc9cab20",
+      "path": "otto/starter/agent/triage.md",
+      "blob_sha": "628db3ba52015486f4f580fad041d3b320e97326"
+    },
+    {
+      "repository": "banodoco/otto",
+      "commit": "67502ac087263b859605f64278458abacc9cab20",
+      "path": "otto/templates.py",
+      "blob_sha": "98165d49f0630be2e7d05e6db59ca9aaff2ba635"
+    },
+    {
+      "repository": "banodoco/otto",
+      "commit": "67502ac087263b859605f64278458abacc9cab20",
+      "path": "otto/transitions.py",
+      "blob_sha": "9c4735bf40c15fd9a57c04be0d745d2b2f00f6d7"
+    },
+    {
+      "repository": "banodoco/otto",
+      "commit": "67502ac087263b859605f64278458abacc9cab20",
+      "path": "otto/views.py",
+      "blob_sha": "ce7c1d43cee8ec0c12b1ea2252a5c04c3648c3eb"
+    },
+    {
+      "repository": "banodoco/otto",
+      "commit": "67502ac087263b859605f64278458abacc9cab20",
+      "path": "otto/workstreams.py",
+      "blob_sha": "b793f1075321902b6645930f0ebae1907e434dd5"
+    },
+    {
+      "repository": "banodoco/otto",
+      "commit": "67502ac087263b859605f64278458abacc9cab20",
+      "path": "tests/skills/test_agent_documents.py",
+      "blob_sha": "80560068abb68f8ea986792f09e03cb56edc13b9"
+    },
+    {
+      "repository": "banodoco/otto",
+      "commit": "67502ac087263b859605f64278458abacc9cab20",
+      "path": "tests/test_agent_tests.py",
+      "blob_sha": "361a80786b7f0f03de36d2604c5d242ae5f193cd"
+    },
+    {
+      "repository": "banodoco/otto",
+      "commit": "67502ac087263b859605f64278458abacc9cab20",
+      "path": "tests/test_board_config.py",
+      "blob_sha": "12e084e7ac3fef58df5801a5297b1afeeea60d15"
+    },
+    {
+      "repository": "banodoco/otto",
+      "commit": "67502ac087263b859605f64278458abacc9cab20",
+      "path": "tests/test_boards.py",
+      "blob_sha": "b9618e6cba64ba3210190bdaa12fd5b225857ffc"
+    },
+    {
+      "repository": "banodoco/otto",
+      "commit": "67502ac087263b859605f64278458abacc9cab20",
+      "path": "tests/test_checks.py",
+      "blob_sha": "031201b7ba9a8902eca6d7103bf1917a64f7cc9f"
+    },
+    {
+      "repository": "banodoco/otto",
+      "commit": "67502ac087263b859605f64278458abacc9cab20",
+      "path": "tests/test_compact_config.py",
+      "blob_sha": "b2564c0e59020063ff491a52ce6d62a5bcdd4915"
+    },
+    {
+      "repository": "banodoco/otto",
+      "commit": "67502ac087263b859605f64278458abacc9cab20",
+      "path": "tests/test_config.py",
+      "blob_sha": "a55a8c32fea189b8c8d9ce9a6c2638feb875eebb"
+    },
+    {
+      "repository": "banodoco/otto",
+      "commit": "67502ac087263b859605f64278458abacc9cab20",
+      "path": "tests/test_effects.py",
+      "blob_sha": "94aacd67d3dcc7cf2af4727e6448f1ea16b9c104"
+    },
+    {
+      "repository": "banodoco/otto",
+      "commit": "67502ac087263b859605f64278458abacc9cab20",
+      "path": "tests/test_fixture_workspaces.py",
+      "blob_sha": "a92d9c22f64ccfba87cf77c015a1ab727912e1fc"
+    },
+    {
+      "repository": "banodoco/otto",
+      "commit": "67502ac087263b859605f64278458abacc9cab20",
+      "path": "tests/test_ids.py",
+      "blob_sha": "abec1205a281438e61535e33eaea44eb0be261ca"
+    },
+    {
+      "repository": "banodoco/otto",
+      "commit": "67502ac087263b859605f64278458abacc9cab20",
+      "path": "tests/test_records.py",
+      "blob_sha": "8a6d7b41b023ec6d4cc8dc69c78b46725696b423"
+    },
+    {
+      "repository": "banodoco/otto",
+      "commit": "67502ac087263b859605f64278458abacc9cab20",
+      "path": "tests/test_records_generic.py",
+      "blob_sha": "5bd777c10d8a05eb9184add7bdbf63ef9ef9c80c"
+    },
+    {
+      "repository": "banodoco/otto",
+      "commit": "67502ac087263b859605f64278458abacc9cab20",
+      "path": "tests/test_skills_seams.py",
+      "blob_sha": "de5746055c6df77f26604c39c3d81a2f08303ae3"
+    },
+    {
+      "repository": "banodoco/otto",
+      "commit": "67502ac087263b859605f64278458abacc9cab20",
+      "path": "tests/test_starter.py",
+      "blob_sha": "d977efd1ea74d19c8d8c1a75f84fea3973140a96"
+    },
+    {
+      "repository": "banodoco/otto",
+      "commit": "67502ac087263b859605f64278458abacc9cab20",
+      "path": "tests/test_starter_upgrade.py",
+      "blob_sha": "da94882d362866280ae2460858d464d0e72d478b"
+    },
+    {
+      "repository": "banodoco/otto",
+      "commit": "67502ac087263b859605f64278458abacc9cab20",
+      "path": "tests/test_starter_wheel.py",
+      "blob_sha": "e1c91e6d179095da14f729c1a55ce94ccdeeca50"
+    },
+    {
+      "repository": "banodoco/otto",
+      "commit": "67502ac087263b859605f64278458abacc9cab20",
+      "path": "tests/test_transitions.py",
+      "blob_sha": "6ca3a0c0124c48193651b0785abf0d02dee0b848"
+    },
+    {
+      "repository": "banodoco/otto",
+      "commit": "67502ac087263b859605f64278458abacc9cab20",
+      "path": "tests/test_triage_document.py",
+      "blob_sha": "e047b36832af77af3fa9269b7e4e415c476c0595"
+    },
+    {
+      "repository": "banodoco/otto",
+      "commit": "67502ac087263b859605f64278458abacc9cab20",
+      "path": "tests/test_views.py",
+      "blob_sha": "8d850d3457106d67520a421fed057b74aa6740d4"
+    },
+    {
+      "repository": "banodoco/otto",
+      "commit": "67502ac087263b859605f64278458abacc9cab20",
+      "path": "tests/test_workstream_indexes.py",
+      "blob_sha": "0442a5cb34cc83684fa8a3fc5efbd5c44bea9c95"
+    },
+    {
+      "repository": "banodoco/otto",
+      "commit": "67502ac087263b859605f64278458abacc9cab20",
+      "path": "tests/test_workstreams.py",
+      "blob_sha": "a89cdd4b15ff5544166b2e55c8ebaafe924e9df9"
+    }
+  ]
+}
