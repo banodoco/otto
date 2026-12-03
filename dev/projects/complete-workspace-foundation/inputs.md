@@ -90,4 +90,19 @@ That receipt is not author execution and does not prove the final evidence head.
 
 All four requested baselines — Lead check-in, worker hand-off, owner-go refusal and review-stop selection — are **NOT RUN: actor-run authority pending before migration**. Exact existing cases/blobs and historical-receipt limits are in evidence §9.2. No retrospective verdict or all-green behavior is inferred.
 
-Claims left at handoff: final-head manager proof and measured local-only reproduction; both RS1 dispositions on the agreed interface; later implementation/installed-release parity and fresh adoption custody; actor-run authority and baseline verdicts before migration. Reviews remain RS1 0/1 and R 0/1. This author stops at READY-PROOF; the manager owns integration and any task tick.
+Claims left at handoff: final-head manager proof and measured local-only reproduction; both RS1 dispositions on the agreed interface; later implementation/installed-release parity and fresh adoption custody; actor-run authority and baseline verdicts before migration. At this F-1 handoff, RS1 and R were 0/1 each. This author stopped at READY-PROOF; the manager owns integration and any task tick.
+
+## RS1 — Report and disposition
+
+**Verdict: HOLD.** Round 1 of 1 is consumed; no second independent review round is opened. The report-only review is [evidence/rs1-review.md](evidence/rs1-review.md), commit `5ab901b21267c517429bafaff4ee693f1bbf1acc`, fast-forwarded into `project/complete-workspace-foundation` from `review/complete-workspace-foundation/RS1`. Verified parent is the reviewed project head `dae8de72557f2c698b6d7c6ddda703ca7e272c4b`; the report branch changed only this report file.
+
+**Manager dispositions and bounded follow-up requests:**
+
+1. **Blocking, accepted.** Record the joint F-1/RD-1 interface and selected-current-state mapping owner/source without granting implementation authority. Requested as RS1-F1, route S, on [board #57](https://github.com/banodoco/otto/issues/57#issuecomment-7365119048); coordinate with delivery.
+2. **Blocking for F-4, accepted.** Bound each AD-1 generic starter candidate to reuse, a missing common increment and owner/join, or a reasoned deferral. Preserve the existing vision default-on/off decision and conditional speed/sweep. Requested as RS1-F2, route S, on [board #57](https://github.com/banodoco/otto/issues/57#issuecomment-7365119396); open requirement ownership remains to be named with AD-1, contribution and delivery managers.
+3. **Blocking, accepted.** Correct the route-table crosswalk to its sole-home rule while keeping OC4 for accountable-session selection. Requested as RS1-F3, route N, with the two nonblocking source-locator corrections, on [board #57](https://github.com/banodoco/otto/issues/57#issuecomment-7365119755).
+4. **Blocking for the F-2 handoff, accepted.** Define semantic parent resolution when a qualified parent is replaced and give the positive/refusal case; ordinary Markdown links keep their source origin. Requested as RS1-F4, route S, on [board #57](https://github.com/banodoco/otto/issues/57#issuecomment-7365120108).
+5. **Nonblocking, accepted as a later F-2/AD-2 acceptance detail.** Name the protected common-law replacement targets and bounded refusal controls, distinguish setting overlays from whole-document replacement, and retain the limit that no general semantic-copy detector is proved today.
+6. **Nonblocking, accepted.** Correct the starter path and mailbox locator as part of RS1-F3; these do not change implementation or test assertions.
+
+The report's four blocking findings remain open pending their bounded dispositions and fix checks. F-2/F-3/F-4 joins remain held as specified by the lane. Report integration and these requests do not settle D1 or authorize implementation, actor/judge runs, installation, publication or consumer promotion.
