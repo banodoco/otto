@@ -15,7 +15,7 @@ import tempfile
 from urllib.parse import quote, unquote
 
 from otto.markdown import markdown_heading_anchors
-from . import SkillConfig
+from . import SkillConfig, documents
 from .documents import AgentDocument, discover_documents
 
 # The angle form is a destination only when it starts one (CommonMark); elsewhere "<" and ">" are ordinary
@@ -162,7 +162,8 @@ def _mask_code_spans(line: str) -> str:
     return _CODE_SPAN.sub(lambda match: "".join("\n" if ch == "\n" else "\r" if ch == "\r" else " " for ch in match.group(0)), line)
 
 
-def _rewrite_links(source: AgentDocument, root: Path) -> str:
+def _rewrite_links(source: AgentDocument, root: Path, *, portable: bool = False,
+                   inventory: tuple[AgentDocument, ...] | None = None) -> str:
     """Validate and rewrite inline and full/collapsed/shortcut reference links."""
     lines = source.body.splitlines(keepends=True)
     active = _active_lines(lines)
@@ -189,10 +190,24 @@ def _rewrite_links(source: AgentDocument, root: Path) -> str:
                 f"{source.relative}: file: or absolute filesystem link is not portable: {address}"
             )
         if _SCHEME.match(address):
+            # Canonical guidance links emitted by the role views are not
+            # arbitrary external URLs. Verify exact source identity/fragment
+            # against the same complete inventory, without following an edge.
+            if address.startswith(("otto:", "workspace:")):
+                identity, _, fragment = address.partition("#")
+                identity, _, _ = identity.partition("?")
+                identity = unquote(identity)
+                if inventory is None:
+                    raise ValueError(f"{source.relative}: guidance link needs the resolved inventory: {address}")
+                target = documents.qualified_source_target(inventory, identity)
+                if fragment and target.is_file() and target.suffix.lower() == ".md":
+                    if unquote(fragment) not in _real_anchors(target.read_text(encoding="utf-8")):
+                        raise ValueError(f"{source.relative}: missing heading in {address}")
             return address
         pathpart, sep, anchor = address.partition("#")
         pathpart, _, query = pathpart.partition("?")
-        target = (source.path.parent / unquote(pathpart)).resolve()
+        unresolved = source.path.parent / unquote(pathpart)
+        target = unresolved.resolve()
         if not target.is_relative_to(root):
             raise ValueError(f"{source.relative}: link escapes checkout: {address}")
         if not target.exists():
@@ -200,7 +215,15 @@ def _rewrite_links(source: AgentDocument, root: Path) -> str:
         if anchor and target.is_file() and target.suffix.lower() == ".md":
             if unquote(anchor) not in _real_anchors(target.read_text(encoding="utf-8")):
                 raise ValueError(f"{source.relative}: missing heading in {address}")
-        result = "repo/" + quote(target.relative_to(root).as_posix(), safe="/-._~")
+        relative = target.relative_to(root)
+        if portable:
+            if source.source_root and relative.is_relative_to(source.source_root) and target.suffix == ".md":
+                result = source.origin + ":" + quote(
+                    relative.relative_to(source.source_root).with_suffix("").as_posix(), safe="/-._~")
+            else:
+                result = source.origin + ":resource/" + quote(relative.as_posix(), safe="/-._~")
+        else:
+            result = "repo/" + quote(relative.as_posix(), safe="/-._~")
         if query:
             result += "?" + query
         if sep:
@@ -302,13 +325,20 @@ def _rewrite_links(source: AgentDocument, root: Path) -> str:
     return "".join(lines)
 
 
-def render_skill(doc: AgentDocument, root: Path, *, config: SkillConfig | None = None) -> str:
+def render_skill(doc: AgentDocument, root: Path, *, config: SkillConfig | None = None,
+                 inventory: tuple[AgentDocument, ...] | None = None) -> str:
     if not doc.skill or doc.skill_name is None:
         raise ValueError(f"{doc.relative}: not opted in as a skill")
-    content = _rewrite_links(doc, Path(root).resolve())
+    from dataclasses import replace
+    content = _rewrite_links(doc, doc.root or Path(root).resolve(), inventory=inventory)
+    if doc.origin == "otto" and doc.kind == "role" and inventory is not None:
+        from otto.workstreams import render_role_document
+        content = render_role_document(replace(doc, body=content), inventory)
     header = ""
-    if config is not None and config.generated_header is not None:
-        source = (config.source_root / doc.relative).as_posix()
+    if doc.origin == "otto":
+        header = f"<!-- Generated from {doc.canonical_id}; Otto {doc.package_version}. -->\n\n"
+    elif config is not None and config.generated_header is not None:
+        source = doc.source_path
         header = config.generated_header.replace("{source}", source) + "\n\n"
     return ("---\n"
             f"name: {doc.skill_name}\n"
@@ -319,11 +349,23 @@ def render_skill(doc: AgentDocument, root: Path, *, config: SkillConfig | None =
 def expected_packages(root: Path, config: SkillConfig) -> dict[str, tuple[str, str]]:
     root = Path(root).resolve()
     result = {}
-    for doc in discover_documents(root, config):
+    inventory = discover_documents(root, config, include_replaced=True)
+    # Validate the original package links before any retirement, including
+    # non-published documents and replaced originals. Ordinary links do not
+    # follow a local replacement.
+    for doc in inventory:
+        if doc.origin == "otto":
+            _rewrite_links(doc, doc.root, inventory=inventory)
+    effective = tuple(doc for doc in inventory if doc.effective)
+    for doc in effective:
         if doc.skill:
+            source = doc.source_path + "\n"
+            if doc.origin == "otto":
+                source = (f"otto:{doc.source_path}\nversion: {doc.package_version}\n"
+                          f"sha256: {doc.content_sha256}\n")
             result[doc.skill_name] = (
-                render_skill(doc, root, config=config),
-                (config.source_root / doc.relative).as_posix() + "\n",
+                render_skill(doc, root, config=config, inventory=inventory),
+                source,
             )
     return dict(sorted(result.items()))
 
@@ -339,6 +381,16 @@ def _output_root(root: Path, config: SkillConfig) -> Path:
     return path
 
 
+def _inherited_marker(source: str) -> bool:
+    return source.startswith("otto:guidance/")
+
+
+def _repo_link(config: SkillConfig, source: str) -> str:
+    if _inherited_marker(source):
+        return os.fspath(documents.package_resource_root().resolve())
+    return config.repo_link
+
+
 def _assert_package_dir(package: Path, config: SkillConfig, *, stale: bool = False) -> None:
     if package.is_symlink() or not package.is_dir():
         raise ValueError(f"package must be a real directory: {package}")
@@ -346,10 +398,20 @@ def _assert_package_dir(package: Path, config: SkillConfig, *, stale: bool = Fal
     if not marker.is_file() or marker.is_symlink():
         raise ValueError(f"refusing unmanaged generated package: {package}")
     source = marker.read_text(encoding="utf-8")
-    marker_source = re.compile(re.escape(config.source_root.as_posix()) + r"/(?:[^/\\\r\n]+/)*([a-z0-9]+(?:-[a-z0-9]+)*)\.md\n\Z")
+    if _inherited_marker(source):
+        marker_source = re.compile(
+            r"otto:guidance/(?:[^/\\\r\n]+/)*([a-z0-9]+(?:-[a-z0-9]+)*)\.md\n"
+            r"version: [a-zA-Z0-9.+!_-]+\nsha256: [0-9a-f]{64}\n\Z")
+        namespace = "otto-"
+        source_path = source.splitlines()[0].removeprefix("otto:")
+    else:
+        marker_source = re.compile(re.escape(config.source_root.as_posix()) +
+                                   r"/(?:[^/\\\r\n]+/)*([a-z0-9]+(?:-[a-z0-9]+)*)\.md\n\Z")
+        namespace = config.namespace
+        source_path = source.strip()
     match = marker_source.fullmatch(source)
-    if (match is None or any(part in (".", "..") for part in source.strip().split("/"))
-            or package.name != config.namespace + match.group(1)):
+    if (match is None or any(part in (".", "..") for part in source_path.split("/"))
+            or package.name != namespace + match.group(1)):
         raise ValueError(f"invalid ownership marker: {package}")
     # Verify every package's SKILL.md before build_packages can retire anything.
     # A symlink with matching bytes is still foreign content and must be refused.
@@ -366,7 +428,7 @@ def _assert_package_dir(package: Path, config: SkillConfig, *, stale: bool = Fal
     # Even obsolete packages must retain an owned, canonical repo entry.
     # Check every member of every package before retiring any stale package.
     link = package / "repo"
-    if not link.is_symlink() or os.readlink(link) != config.repo_link:
+    if not link.is_symlink() or os.readlink(link) != _repo_link(config, source):
         raise ValueError(f"{package}: expected canonical repo link")
 
 
@@ -411,10 +473,12 @@ def _build_output(output: Path, expected: dict[str, tuple[str, str]], config: Sk
         package = output / name
         if package.exists() or package.is_symlink():
             _assert_package_dir(package, config)
+            if _inherited_marker((package / config.marker).read_text(encoding="utf-8")) != _inherited_marker(source):
+                raise ValueError(f"{name}: refusing a change of package origin")
         else:
             package.mkdir()
             (package / config.marker).write_text(source, encoding="utf-8")
-            (package / "repo").symlink_to(config.repo_link, target_is_directory=True)
+            (package / "repo").symlink_to(_repo_link(config, source), target_is_directory=True)
             actions.append(f"created {name}")
         skill = package / "SKILL.md"
         if skill.is_symlink():
@@ -566,7 +630,10 @@ def _build_packages(root: Path, published: list[bool], config: SkillConfig) -> l
                 with skill.open("r+", encoding="utf-8"):
                     pass
             marker = package / config.marker
-            if marker.read_text(encoding="utf-8") != source:
+            prior_source = marker.read_text(encoding="utf-8")
+            if _inherited_marker(prior_source) != _inherited_marker(source):
+                raise ValueError(f"{name}: refusing a change of package origin")
+            if prior_source != source:
                 with marker.open("r+", encoding="utf-8"):
                     pass
         _probe_exchange(output.parent, config)

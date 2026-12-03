@@ -5,6 +5,8 @@ import shutil
 import io
 import tempfile
 import unittest
+
+from skills.empty_package import empty_package
 from pathlib import Path
 
 from otto import agent_tests, checks
@@ -813,6 +815,7 @@ class RegistryTests(unittest.TestCase):
 
 class RealRepositoryTests(unittest.TestCase):
     def test_coverage_uncovered_entries_are_agent_markdown_paths(self):
+        empty_package(self)
         with tempfile.TemporaryDirectory() as tmp:
             root = marketing_root(tmp)
             by_doc, uncovered = agent_tests.coverage(root)
@@ -837,6 +840,7 @@ class RealRepositoryTests(unittest.TestCase):
             self.assertEqual(output.getvalue(), "sample-case\tclaude-cloud\tresearcher\n")
 
     def test_coverage_respects_configured_agent_source(self):
+        empty_package(self)
         with tempfile.TemporaryDirectory() as tmp:
             root = marketing_root(tmp)
             (root / "agent").rename(root / "playbook")

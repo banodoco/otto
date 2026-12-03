@@ -5,6 +5,8 @@ from pathlib import Path
 import tempfile
 import unittest
 
+from skills.empty_package import empty_package
+
 from otto.cli import main
 
 
@@ -46,6 +48,7 @@ def register_transitions(workspace):
 
 class TransitionCliTests(unittest.TestCase):
     def setUp(self):
+        empty_package(self)
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name).resolve()

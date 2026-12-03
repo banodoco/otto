@@ -6,6 +6,7 @@ import sys
 import subprocess
 import re
 import shutil
+import json
 
 from . import __version__, agent_tests, checks, transitions, views
 from .config import load_skill_config, load_workspace
@@ -22,7 +23,8 @@ def _parser() -> argparse.ArgumentParser:
         description="An importable framework for Markdown-first organisations.",
         epilog=(
             "Commands: new, list, check, views generate, skills build, "
-            "skills check, skills install, pipeline list, pipeline show, workstreams, agent-test, transition."
+            "skills check, skills install, pipeline list, pipeline show, guidance list, guidance show, "
+            "workstreams, agent-test, transition."
         ),
     )
     parser.add_argument("--version", action="store_true", help="show Otto's version")
@@ -34,6 +36,13 @@ def _parser() -> argparse.ArgumentParser:
     new.add_argument("--name", help="workspace name (lowercase kebab-case)")
 
     commands.add_parser("list", help="list workspace contents")
+    guidance = commands.add_parser("guidance", help="read packaged and local guidance")
+    guidance_commands = guidance.add_subparsers(dest="guidance_command", required=True)
+    guide_list = guidance_commands.add_parser("list", help="list source identities and provenance")
+    guide_list.add_argument("--json", action="store_true")
+    guide_show = guidance_commands.add_parser("show", help="read a full source document by ID")
+    guide_show.add_argument("identity")
+    guide_show.add_argument("--json", action="store_true")
     workstreams = commands.add_parser("workstreams", help="find authored workstreams")
     workstreams.add_argument("--role", help="assigned role (filename stem)")
     workstreams.add_argument("--search", default="", help="search names, descriptions and discovery sections")
@@ -177,6 +186,63 @@ def _dispatch(args, workspace) -> int:
     raise AssertionError("unhandled command")
 
 
+def _guidance(args) -> int:
+    from dataclasses import replace
+    from .skills.documents import discover_documents, document_provenance, _lookup, qualified_source_target
+    from .skills.builder import _rewrite_links
+    from .workstreams import render_role_document
+
+    config = load_skill_config(args.root)
+    inventory = discover_documents(args.root, config, include_replaced=True)
+    if args.guidance_command == "list":
+        records = [document_provenance(doc) for doc in inventory]
+        if args.json:
+            print(json.dumps(records, ensure_ascii=False, indent=2))
+        else:
+            for record in records:
+                status = "effective" if record["effective"] else "replaced"
+                print(f"{record['id']} [{status}; {record['kind']}] — {record['title']}")
+        return 0
+    # Supporting Markdown resources linked by a guidance document are
+    # readable through the same explicit origin and contained target rule.
+    from urllib.parse import unquote
+    identity = (args.identity if any(doc.canonical_id == args.identity for doc in inventory)
+                else unquote(args.identity))
+    if ":resource/" in identity and not any(doc.canonical_id == identity for doc in inventory):
+        from hashlib import sha256
+        target = qualified_source_target(inventory, identity)
+        if not target.is_file() or target.suffix.lower() != ".md":
+            raise ValueError(f"guidance show needs a Markdown resource: {identity}")
+        raw = target.read_bytes()
+        source = raw.decode("utf-8")
+        origin, path = identity.split(":resource/", 1)
+        record = {"id": identity, "origin": origin, "path": path, "kind": "resource",
+                  "content_sha256": sha256(raw).hexdigest(), "source": source}
+        if args.json:
+            print(json.dumps(record, ensure_ascii=False, indent=2))
+        else:
+            print(f"{identity} — {path}")
+            print(f"Source SHA-256: {record['content_sha256']}")
+            print(source, end="" if source.endswith("\n") else "\n")
+        return 0
+    doc = _lookup(inventory, identity)
+    effective = tuple(item for item in inventory if item.effective)
+    # Keep both the authored source and the derived role view available. Links
+    # are resolved from the actual source before rendering cross-origin IDs.
+    original = doc.source_text
+    portable = _rewrite_links(doc, doc.root, portable=True, inventory=inventory)
+    body = render_role_document(replace(doc, body=portable), effective)
+    if args.json:
+        print(json.dumps({**document_provenance(doc), "source": original,
+                          "body": body}, ensure_ascii=False, indent=2))
+    else:
+        print(f"{doc.canonical_id} — {doc.source_path}")
+        print(f"Source SHA-256: {doc.content_sha256}")
+        print(original.split("\n---\n", 1)[0] + "\n---\n")
+        print(body, end="" if body.endswith("\n") else "\n")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     """Dispatch an Otto command and return its exit status."""
     parser = _parser()
@@ -199,6 +265,8 @@ def main(argv: list[str] | None = None) -> int:
                 return 0
         if args.command == "agent-test":
             return agent_tests.run(args.root, args)
+        if args.command == "guidance":
+            return _guidance(args)
         if args.command == "workstreams":
             result = search_workstreams(args.root, load_skill_config(args.root),
                                         role=args.role, query=args.search,

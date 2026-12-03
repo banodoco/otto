@@ -5,6 +5,8 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+
+from skills.empty_package import empty_package
 from xml.etree import ElementTree as ET
 
 from otto.cli import main
@@ -14,6 +16,7 @@ from otto.workstreams import render_workstreams, search_workstreams
 
 class WorkstreamTests(unittest.TestCase):
     def setUp(self):
+        empty_package(self)
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)

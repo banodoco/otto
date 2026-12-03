@@ -7,6 +7,8 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+
+from skills.empty_package import empty_package
 from unittest.mock import patch
 
 from otto import checks
@@ -70,6 +72,7 @@ def snapshot(root):
 
 class WorkspaceSkillConfigTests(unittest.TestCase):
     def setUp(self):
+        empty_package(self)
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.parent = Path(temporary.name).resolve()

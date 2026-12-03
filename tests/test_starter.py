@@ -7,6 +7,8 @@ import shutil
 import tempfile
 import unittest
 
+from skills.empty_package import empty_package
+
 from otto import __version__
 from otto.cli import main
 from otto.config import load_workspace
@@ -177,6 +179,7 @@ class StarterTests(unittest.TestCase):
         self.assertEqual(readme.read_text(encoding="utf-8"), text)
 
     def test_plain_readme_in_existing_workspace_is_not_a_view(self):
+        empty_package(self)
         self.root.mkdir()
         (self.root / "otto.toml").write_text(
             'version = 1\n[workspace]\nname = "old"\nskill_namespace = "old-"\n',

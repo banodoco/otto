@@ -7,11 +7,16 @@ from pathlib import Path
 import tempfile
 import unittest
 
+from skills.empty_package import empty_package
+
 from otto import __version__
 from otto.cli import main
 
 
 class CliTests(unittest.TestCase):
+    def setUp(self):
+        empty_package(self)
+
     def invoke(self, *args):
         stdout, stderr = io.StringIO(), io.StringIO()
         with redirect_stdout(stdout), redirect_stderr(stderr):
