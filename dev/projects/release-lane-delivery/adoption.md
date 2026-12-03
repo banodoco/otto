@@ -16,7 +16,7 @@ Transfer the existing [release master](../../releases/workspace-delivery.md) and
 | [change-aware-validation](../change-aware-validation/plan.md) | [#58](https://github.com/banodoco/otto/issues/58) | project/change-aware-validation |
 | [contribution-automation](../contribution-automation/plan.md) | [#59](https://github.com/banodoco/otto/issues/59) | project/contribution-automation |
 | [release-lane-delivery](plan.md) | [#61](https://github.com/banodoco/otto/issues/61) | project/release-lane-delivery |
-| [astrid-dev-adoption](../astrid-dev-adoption/plan.md) | opened at launch | project/astrid-dev-adoption (still in flight at RD-7: transfer its live state as it stands) |
+| [astrid-dev-adoption](../astrid-dev-adoption/plan.md) | [#72](https://github.com/banodoco/otto/issues/72) | project/astrid-dev-adoption (still in flight at RD-7: transfer its live state as it stands) |
 
 The release and orchestrator use [board #56](https://github.com/banodoco/otto/issues/56). Reuse it and the manager boards. Do not copy their comments into a second progress ledger.
 
@@ -42,3 +42,52 @@ Ambiguous identity, conflicting local content, foreign ownership or unavailable 
 For a failed adoption, restore the previous accepted pin and revert only the reviewed adoption changes, retaining new task history and other people's later work. Do not imply that reverting files erases GitHub comments, published tags or enabled bots. Those effects have separate authority and receipts; this adoption does not enable them.
 
 Any common implementation defect returns to its owning card and qualification. RD-7 cannot silently fix the package it is supposed to be proving.
+
+## RD-1 proposed setup and adoption boundary
+
+**Draft pending F-1 agreement and delivery RS1.** The [source trace](evidence/rd1-delivery-contract.md) and [interface request](https://github.com/banodoco/otto/issues/56#issuecomment-7362464435) define the minimal join. This section states required behavior, not an already implemented import command or a new serialized contract.
+
+### One mechanism and one canonical inventory
+
+Foundation F-3 owns generic setup/adoption, destination ownership and preview/apply behavior. F-4 owns canonical standard/loop project creation; F-2 owns inherited/local guidance identity and complete reading. Delivery RD-2 composes release/lane templates, relationships and navigation through those accepted interfaces. It must not add a second importer, resolver, template engine, authority ledger or runner.
+
+Existing `otto new` refuses an existing destination. That refusal stays intact; it is not the final populated adoption mechanism. Existing `test_starter_upgrade.py` proves that changing an installed package can expose new common behavior while workspace bytes stay fixed; it does not prove an import. RD-6/RD-7 must supply the actual installed populated-workspace evidence.
+
+Release delivery is selected explicitly. Ordinary release-less workspaces and unassigned backlog remain valid. A selected run names one current governing release and continuing lane while retaining historical memberships; no global exactly-one-release rule is imposed on every project.
+
+### Preview inputs and preservation evidence
+
+The accepted implementation may reuse existing records and receipts instead of inventing new storage. Its reviewable preview must establish:
+
+| Input or observation | Required treatment |
+| --- | --- |
+| Exact source/destination and package | Workspace/repository root, source commit/tree, current pin, proposed immutable tag/commit and installed artifact/import origin. A version string alone is insufficient. |
+| Canonical identities | The existing release, continuing lane, all five current project packs and each project's task IDs; preserve paths by default and record any necessary old-to-new mapping. |
+| Current run and custody | Actual manager/author/proof owner, board/session/cursor, branch/head, holds, start authority, review consumption and uncommitted/unpushed work. The rehearsal snapshot must be refreshed before apply. |
+| Authored data | Scope/completion, decisions, dependencies, progress/evidence, continuation and local policy; preserve semantic state and bytes outside the reviewed delta. Hash local authored guidance and historical evidence. |
+| Proposed modifications | Exact bounded membership/configuration/navigation/pin/entrypoint/generated changes, their ownership and expected prior content. No regeneration of plans/tasks from today's templates. |
+| Capability and review | Gate A installed proof, Gate B current inventory, exact accepted adoption delta, release-ready R and actual M2 identity. Unsupported host/actor claims remain explicit. |
+
+The five packs include `astrid-dev-adoption`, with its live progress and board #72. RD-7 does not wait for that project to be complete before preserving it: AD-4 consumes RD-7, and accepted AD-5/R later participates in organizational release closure. This preserves the release's dependency order without a cycle.
+
+### Apply, repeat and refusal discriminators
+
+| Scenario | Required result |
+| --- | --- |
+| Clean populated clone at reviewed source and current custody | Preview is inert, identifies only intended owned changes and retains all current records. |
+| Task progress, review consumption, branch head or local authored bytes changed since rehearsal | Refresh and reconcile before apply; refuse a conflicting stale proposal. Never restore the old rehearsal snapshot over live work. |
+| Duplicate identity, foreign destination/install owner, ambiguous replacement or unsafe target | Refuse before destructive effects; preserve the original and identify the conflicting path/owner. |
+| Later effect preflight fails | No earlier effects apply. Use the existing runner's complete preflight boundary. |
+| An effect fails during application | Report completed effects and the uncertain failing target honestly; stop subsequent effects, inspect before retry, and do not claim atomic rollback. |
+| Exact same installed package and adoption applied again | No unintended authored/generated delta, progress reset, duplicate records/boards/messages/roles/skills or replaced branch identity. |
+| Common package/guidance changes after proof | Show new provenance and refresh affected installed proof; stale generated output or earlier evidence cannot qualify the new input. |
+| Installed guidance resolves, but full procedure or supported handoff is missing | Keep bootstrap and live callers; list the exact blocked claim. F-5 or a discovery list cannot authorize retirement. |
+| Equivalent inherited workflow and supported handoff succeed | Switch active callers and remove bootstrap in the same reviewed cutover; retain historical source/evidence in git. |
+
+The current effect seam supports exact previous-content updates, rereads concurrent rows and reports partial failure; the adoption design must preserve those guarantees. It must not claim that a file revert removes external comments/tags or other people's subsequent work.
+
+### Qualification and operational receipt
+
+RD-6 supplies a rehearsal and reviewed proposal; R reviews that candidate and cannot certify a future apply. RD-7's receipt must record current old/new package/source/workspace identities, custody, exact proposed and actual changed paths, preservation comparison, installed checks and supported handoff, second-run result, bootstrap cutover, rollback disposition and every remaining claim's receiver. The manager verifies the actual operational head.
+
+A defect requiring common code changes returns to its owning card and qualification, followed by a new immutable package identity where necessary. RD-7 cannot repair the package under test, widen scope, fabricate a release pin or silently adopt another workspace. Astrid-dev consumer adoption belongs to its own project; Astrid Marketing remains its owner's separate pin decision.
