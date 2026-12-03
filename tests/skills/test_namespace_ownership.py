@@ -4,6 +4,8 @@ from tempfile import TemporaryDirectory
 import errno
 import os
 import unittest
+
+from skills.empty_package import empty_package
 from unittest.mock import patch
 
 from otto.skills import SkillConfig
@@ -24,6 +26,7 @@ Begin with the accepted task.
 
 class NamespaceOwnershipTests(unittest.TestCase):
     def setUp(self):
+        empty_package(self)
         self.temp = TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name).resolve()

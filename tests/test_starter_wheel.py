@@ -83,6 +83,19 @@ class StarterWheelTests(unittest.TestCase):
             self.assertEqual((workspace / "otto-version.txt").read_text(encoding="utf-8"),
                              __version__ + "\n")
             self.assertEqual(run(otto, "check", cwd=workspace), "")
+            # Both new instances consume the same installed manifest path;
+            # no checkout or starter copy is the authority for their contents.
+            run(python, "-I", "-c",
+                "from otto.config import load_workspace; "
+                "from otto.templates import create_project; "
+                "create_project(load_workspace('.'), 'standard-draft'); "
+                "create_project(load_workspace('.'), 'loop-draft', template='loop')",
+                cwd=workspace)
+            self.assertFalse((workspace / "projects/standard-draft/rounds.md").exists())
+            self.assertTrue((workspace / "projects/loop-draft/rounds.md").is_file())
+            self.assertIn("LOOP-1", (workspace / "projects/loop-draft/tasks.md").read_text(encoding="utf-8"))
+            run(otto, "views", "generate", cwd=workspace)
+            self.assertEqual(run(otto, "check", cwd=workspace), "")
             output = workspace / ".generated/skills"
             shutil.rmtree(output)
             run(otto, "skills", "build", cwd=workspace)

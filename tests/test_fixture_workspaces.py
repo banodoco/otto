@@ -7,6 +7,8 @@ import shutil
 import tempfile
 import unittest
 
+from skills.empty_package import empty_package
+
 from otto.cli import main
 from otto.config import load_workspace
 from otto.records import load_records
@@ -88,6 +90,7 @@ class FixtureWorkspaceTests(unittest.TestCase):
         return f"{path}:{lines.index(row) + 1}"
 
     def test_blank_workspace(self):
+        empty_package(self)
         self.copy_fixture("blank")
         workspace = load_workspace(self.root)
         self.assertEqual(workspace.record_kinds, ())

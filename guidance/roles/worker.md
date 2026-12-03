@@ -39,4 +39,6 @@ Return tested changes to the assigning manager.
 
 ## Shared workstreams
 
+For authorized starts and replacements, use [Start a session](../workstreams/start-session.md) and [Hand over work](../workstreams/hand-over.md).
+
 See [Authority](leader.md#authority).

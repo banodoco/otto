@@ -223,6 +223,8 @@ When the project is complete, cancel every check-in you scheduled. Do the same w
 
 ## Workstreams
 
+For authorized starts and replacements, use [Start a session](../workstreams/start-session.md) and [Hand over work](../workstreams/hand-over.md).
+
 Choose the workstream that fits the environment and assignment; these are **paths within this role**, not sub-skills or new authorities ([convention](../stand-up.md#roles-and-authority)).
 
 **Standard project handoff** is the default: [start and advise one accepted plan manager](#path-1-start-a-project).

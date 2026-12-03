@@ -3,6 +3,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
+from skills.empty_package import empty_package
+
 from otto.skills import SkillConfig
 from otto.skills.builder import build_packages
 from otto.skills.installer import install_packages
@@ -33,6 +35,7 @@ Report the result.
 
 class InstallTests(unittest.TestCase):
     def setUp(self):
+        empty_package(self)
         self.temp = TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
