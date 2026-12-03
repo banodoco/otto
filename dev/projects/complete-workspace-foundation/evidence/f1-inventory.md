@@ -6,6 +6,8 @@
 
 **RS1-F1 correction, 3 December 2026:** [§9.1.1](#911-rs1-f1-interface-disposition) records the bounded finding-1 input/result and current-custody proposal, its deciding owners and actual acceptance status. The source inventories and F-1 author-time receipts below remain their original observations; the current RS1 HOLD and consumed round are recorded in [inputs](../inputs.md#rs1--report-and-disposition). This correction is neither a fresh review nor implementation-start authority.
 
+**RS1-F4 correction, 3 December 2026:** [§4.4.1](#441-rs1-f4-semantic-parent-resolution) settles the qualified-parent/replacement rule and names its prospective positive/refusal cases. [Inputs](../inputs.md#rs1-f4--semantic-parent-disposition) records this bounded candidate's authority and verification boundary. Its local documentation-check receipt is separate from the original F-1 author-time receipts below; no resolver behavior is implemented or proved here.
+
 F-1 defines the shared identity contract and inventories its migration consumers. The [operating-layer decision](operating-layer.md) supplies the accepted shape; this document proposes the smallest concrete names, metadata and interfaces for foundation RS1. **No implementation or guidance migration is performed here.** Delivery content/rules remain RD-1/RD-2/RD-3 work, and F-3/F-4 interfaces remain draft until the F-1/RD-1 join and foundation RS1 accept them.
 
 Author: `otto-foundation-f1-author`, one connector-only ChatGPT task under [GO F-1](https://github.com/banodoco/otto/issues/57#issuecomment-7361043743). Write scope is this evidence file and this project's inputs.md, from `67502ac087263b859605f64278458abacc9cab20` on `task/complete-workspace-foundation/F-1`. Implementations, tasks.md, other projects, consumer pins, publication settings and live/paid work remain untouched. Read-only research helpers supplied source inventories; they were not task authors, actor/judge runs or independent reviews. RS1 and R remain unconsumed.
@@ -215,7 +217,7 @@ applies_to: leader, orchestrator, manager
 ---
 ~~~
 
-`parent` is optional and resolves one workstream/index identity through the effective inventory. A short ID is legal only if unique. It adds grouping, not authority or path movement. The accepted tree is one level deep: a parent has no parent; reject self-parenting, missing/ambiguous targets, cycles and deeper nesting. An index's prose routes to children; it does not invent an execution procedure. A shared procedure with several callers remains independently callable.
+`parent` is optional and resolves one workstream/index identity through the effective inventory, using [§4.4.1](#441-rs1-f4-semantic-parent-resolution) when a qualified source is replaced. A short ID is legal only if unique. It adds grouping, not authority or path movement. The accepted tree is one level deep: a parent has no parent; reject self-parenting, missing/ambiguous targets, cycles and deeper nesting. An index's prose routes to children; it does not invent an execution procedure. A shared procedure with several callers remains independently callable.
 
 `applies_to` is optional, a comma-separated nonempty set of discovered role IDs with whitespace trimmed. Reject duplicates, unknown roles, malformed entries and the token `all`. Ownership remains folder-derived; a role-owned workstream cannot use applies_to to impersonate shared ownership. If a second role actually runs it, promote it to shared in one reviewed change and update all consumers.
 
@@ -233,6 +235,31 @@ This is a proposed reader convention, not parsed in the base. Metadata applies o
 Stable heading slugs are the anchors. Reject duplicate clause/setting anchors and broken links. Settings hold value, meaning and reason; only an actual consumer/check/guard can move a value into configuration, with its reader in the same change.
 
 One selector feeds `otto workstreams --role` and generated role sections: **your workstreams** (own plus shared, grouped by parent), **also binds you** (targeted clauses/shared procedures), **settings you use**. All shared procedures remain discoverable under existing search semantics; applies_to adds role attention, not permission or hidden removal. Existing --all/--shared/--no-shared scope remains meaningful. Unknown role, stale generated sections and disagreement between navigation/search refuse. Preserve the four authored role sections and PR #53's marker preflight/byte preservation.
+
+#### 4.4.1 RS1-F4 semantic parent resolution
+
+**Rule:** a qualified `parent` names a source document whose *selected effective identity* is the graph target. Require that exact qualified source to exist in the complete provenance inventory, including replaced rows. If it has a valid explicit package-to-local replacement under §4.2, follow that one edge to the selected local workstream/index. Otherwise use the named source itself, which must be an effective workstream/index. A same-named local document never substitutes for an absent source or an undeclared replacement. Short IDs retain the existing unique-effective-target requirement; this rule adds no aliases or fallback lookup.
+
+Validate the replacement mapping under every existing §4.2 constraint before resolving parent edges: exactly one existing package source and one existing local target of the same kind and preserved owner/identity where applicable; no missing target, duplicate claim, wrong kind/owner, local-to-local chain or cycle. An invalid mapping refuses; it cannot be ignored to recover the package parent or followed for a second hop. Original-source reading, namespace ownership, protected operating laws and settings overlays keep their existing contracts.
+
+The parent graph contains only selected effective documents, keyed by their actual canonical source IDs. Each effective child contributes its selected document's own `parent` metadata; do not merge in metadata from a replaced source or retain that source as another graph node. Resolve every edge before checking self-parenting, missing/ambiguous targets, cycles and the one-parent-level limit. In particular, a local replacement that names its replaced package source as parent resolves to itself and refuses. A selected parent with its own parent still creates forbidden deeper nesting. Search grouping and generated parent/role lists use this same validated graph and report the selected source. Retain the declared qualified parent ID, selected target ID and replacement edge as provenance; no authored metadata or source ID is rewritten.
+
+This is a semantic rule for `parent` metadata only. Ordinary Markdown links, including relative links in unchanged packaged children and historical or explicitly pinned links, still resolve at their actual source origin under §§4.2–4.3. Selecting a local parent does not retarget those links or excuse a missing original file/anchor. No general read-command redirection, new resolver, role assignment or execution authority follows.
+
+**Discriminating contract cases.** These are prospective fixtures for F-2, not existing documents, executable test selectors or run receipts. Let `P = otto:workstreams/coordination`, `L = workspace:astrid-dev:shared/workstreams/coordination` and `C = otto:workstreams/check-in`. Unless a row says otherwise, these are existing same-kind shared workstream/index sources, `C` is effective with `parent: P`, `P` and `L` have no parent, and any declared `P → L` replacement passes §4.2. Additional `Q` and `M` below are distinct package and local shared sources of the same kind.
+
+| Case / existing control | Input | Required result |
+| --- | --- | --- |
+| Unreplaced parent control | No replacement for `P` | The graph edge is `C → P`; the qualified source remains the effective parent. |
+| Replaced parent positive | Valid `P → L`; the unchanged child still declares `parent: P` | The graph edge is `C → L`, exactly as for an explicit `parent: L`. Grouping reports `L`; provenance retains `P`, `L` and their edge. There is no second `P` graph node and no edit to the child's authored bytes. |
+| F1-N3 invalid-replacement | `P → L` has a missing endpoint, duplicate claimant, wrong kind/owner, chain or cycle | Refuse before graph generation under §4.2; do not fall back to `P` or pick another same-named source. |
+| F1-N6 bad-parent: missing identity | `P` is absent, while a same-named `L` exists without a valid replacement | Refuse the missing qualified parent; basename equality cannot repair it. Existing ambiguous short-parent refusal is unchanged. |
+| F1-N6 bad-parent: effective self | Valid `P → L`, but `L` itself declares `parent: P` | Resolve `L → L` and refuse self-parenting even though the two authored qualified IDs differ. |
+| F1-N6 bad-parent: effective cycle | Valid `P → L` and `Q → M`; `L` declares `parent: Q`, and `M` declares `parent: P` | Resolve `L → M → L` and refuse the cycle; removed package nodes cannot conceal it. |
+| F1-N6 bad-parent: effective depth | Valid `P → L`; `L` declares an unreplaced effective parent `Q`, which has no parent | Resolve `C → L → Q` and refuse the extra level even though original `P` had no parent. |
+| F1-N5 unsafe-cross-origin-link control | Valid `P → L`; `C` also has a relative Markdown link to `coordination.md` | The metadata edge selects `L`, but the ordinary link still targets package source `P` and its original anchor. A missing package file/anchor refuses under §4.3 even if `L` offers the same title/anchor. |
+
+These cases preserve F1-N3/F1-N5/F1-N6/F1-N8 and the accepted shallow-parent operating layer. They settle the ambiguity identified by [RS1 finding 4](rs1-review.md#4-blocking-for-the-f-2-contract-handoff--qualified-parent-references-through-replacements-are-unspecified), within [the bounded request](https://github.com/banodoco/otto/issues/57#issuecomment-7365120108) and [GO RS1-F4](https://github.com/banodoco/otto/issues/57#issuecomment-7367960423). The base reader still rejects `parent` metadata; future implementation and source/installed proof remain F-2 work after its existing gates.
 
 ### 4.5 Templates, setup and upgrade semantics
 
@@ -491,7 +518,7 @@ Future inherited-resolution cases (not yet implemented/proved) are separately na
 | F1-N3 invalid-replacement | Missing version/source, wrong kind/owner, two claimants or replacement chain/cycle: refuse before generation. |
 | F1-N4 incomplete-origin | Installed asset absent/unreadable/symlink escape: no fallback to another checkout and no stale-output retirement. |
 | F1-N5 unsafe-cross-origin-link | Missing package target/anchor or escape after link rebase: source and installed read/build both refuse. |
-| F1-N6 bad-parent | Unknown, ambiguous, cyclic, self or deeper-than-one-level parent: refuse. |
+| F1-N6 bad-parent | Unknown, ambiguous, cyclic, self or deeper-than-one-level parent: refuse on the selected effective graph, including the replacement-induced cases and paired positive in [§4.4.1](#441-rs1-f4-semantic-parent-resolution). |
 | F1-N7 wrong-audience | Unknown role/all/duplicate audience: deterministic refusal; valid-but-wrong role requires future authorized actor/judge proof. |
 | F1-N8 stale-role-view | Search/role generated sections disagree or old output survives changed metadata: check fails before installation. |
 | F1-N9 foreign-version-install | Same otto-* name owned by another workspace/version in destination: no namespace-prefix takeover; separate destination or accepted upgrade required. |
