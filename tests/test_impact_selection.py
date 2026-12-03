@@ -175,6 +175,8 @@ A case.
         self.assertEqual(self.ids(result, "cases"), set())
         self.assertEqual(result["candidate_tree"], self.git("rev-parse", "HEAD^{tree}"))
         self.assertEqual(result["base_tree"], self.git("rev-parse", self.base + "^{tree}"))
+        self.assertEqual(result["declaration"], "impact.json")
+        self.assertEqual(result["policy_blobs"]["base"], result["policy_blobs"]["candidate"])
         self.assertEqual(self.invoke("list"), before)
         self.assertEqual(self.git("status", "--porcelain"), "")
 
@@ -247,6 +249,8 @@ A case.
         self.assertEqual(result["mode"], "affected", result)
         self.assertEqual(self.ids(result, "cases"), {"first", "second", "third"})
         self.assertEqual(self.ids(result, "groups"), {"cases", "whole"})
+        self.assertNotEqual(result["case_input_blobs"]["base"]["artifacts"],
+                            result["case_input_blobs"]["candidate"]["artifacts"])
 
     def test_unknown_path_and_explicit_full(self):
         self.fixture()
@@ -278,6 +282,30 @@ A case.
         self.write("untracked.txt", "uncommitted\n")
         self.assert_full(self.impact(), "dirty")
 
+    def test_ignored_input_does_not_count_as_verified_tree(self):
+        self.fixture()
+        self.write(".gitignore", "hidden/\n")
+        self.base = self.commit()
+        self.write("notes/a.md", "# Edited\n")
+        self.commit()
+        self.write("hidden/unknown.txt", "unverified runtime input\n")
+        self.assert_full(self.impact(), "ignored")
+
+    def test_catchall_group_cannot_certify_unknown_input(self):
+        self.fixture()
+        self.declaration["groups"]["broad"] = {"inputs": ["**"]}
+        self.policy()
+        self.base = self.commit()
+        self.write("unknown.txt", "unknown\n")
+        self.commit()
+        self.assert_full(self.impact(), "unknown or incomplete test-group mapping")
+
+    def test_removed_shared_case_identity_forces_full(self):
+        self.fixture()
+        (self.root / "proof/artifact.txt").unlink()
+        self.commit()
+        self.assert_full(self.impact(), "case shared input unverified in one tree")
+
     def test_candidate_policy_cannot_remove_a_group_or_exempt_itself(self):
         self.fixture()
         old_groups = set(self.declaration["groups"])
@@ -298,6 +326,16 @@ A case.
         self.write("otto.toml", (self.root / "otto.toml").read_text() + "\n# edit\n")
         self.commit()
         self.assert_full(self.impact(), "configuration, pin or workflow control changed")
+
+    def test_selector_implementation_edit_is_full_even_with_explicit_group(self):
+        self.fixture()
+        self.write("tooling/selector.py", "# original\n")
+        self.declaration["groups"]["tool"] = {"inputs": ["tooling/**"]}
+        self.policy()
+        self.base = self.commit()
+        self.write("tooling/selector.py", "# candidate\n")
+        self.commit()
+        self.assert_full(self.impact(), "implementation, configuration, pin or workflow control changed")
 
     def test_unverified_dependency_and_unknown_dependency(self):
         self.fixture()

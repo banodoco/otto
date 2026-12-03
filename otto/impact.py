@@ -34,9 +34,11 @@ def _clean(repo, head):
     if (_identity(repo, "HEAD^{commit}") != head
             or _git(repo, "status", "--porcelain=v1", "-z",
                     "--untracked-files=all", "--ignore-submodules=none")
+            or _git(repo, "ls-files", "--others", "--ignored", "--exclude-standard",
+                    "--directory", "--no-empty-directory", "-z")
             or any(not entry.startswith(b"H ") for entry in
                    _git(repo, "ls-files", "-v", "-z").split(b"\0") if entry)):
-        raise ValueError("candidate checkout is dirty, changed, or hides tracked inputs")
+        raise ValueError("candidate checkout is dirty, changed, ignored, or hides tracked inputs")
 
 
 @dataclass(frozen=True)
@@ -76,6 +78,7 @@ def _path(value, *, pattern=False):
     if (not isinstance(value, str) or not value
             or any(part in ("", ".", "..") for part in value.split("/"))
             or any(ord(char) < 32 or char in "\\:" for char in value)
+            or (pattern and any("**" in part and part != "**" for part in value.split("/")))
             or (not pattern and any(char in value for char in "*?[]"))):
         raise ValueError(f"unsafe or ambiguous input path: {value!r}")
     return value
@@ -90,6 +93,13 @@ def _strings(value, *, patterns=False):
 
 def _matches(path, patterns):
     return any(checks._matches(Path(path), pattern) for pattern in patterns)
+
+
+def _mapped(path, patterns):
+    # Broad glob groups can be selected, but a catch-all is not evidence that
+    # an otherwise unknown input has a specifically declared dependency.
+    return any(not any(char in pattern.split("/")[0] for char in "*?[]")
+               and _matches(path, (pattern,)) for pattern in patterns)
 
 
 def _unique(pairs):
@@ -226,6 +236,7 @@ def plan(root, base, candidate, declaration, *, registry_factory, force_full=Fal
               "full_check_required": True, "base": base,
               "requested_candidate": candidate, "candidate": None, "candidate_tree": None,
               "base_tree": None, "workspace_prefix": None, "changes": [],
+              "declaration": declaration, "policy_blobs": {}, "case_input_blobs": {},
               "checks": [], "views": [], "cases": [], "groups": [],
               "inventory_complete": False, "fallback_reasons": []}
     failures = report["fallback_reasons"]
@@ -297,6 +308,7 @@ def plan(root, base, candidate, declaration, *, registry_factory, force_full=Fal
             if declaration is None:
                 raise ValueError("no valid local test-group declaration")
             raw = snapshot.blob(declaration, prefix)
+            report["policy_blobs"][side] = entries[declaration][2]
             policy = _policy(raw)
             policies[side] = (raw, policy)
             all_groups.update(policy[0])
@@ -341,7 +353,8 @@ def plan(root, base, candidate, declaration, *, registry_factory, force_full=Fal
                     for path in changed):
                 failures.append("possible change to built-in view registration")
             _clean(head.repo, head.commit)
-        except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as exc:
+        except (OSError, ValueError, RuntimeError, TypeError, AttributeError,
+                subprocess.CalledProcessError) as exc:
             failures.append(f"registry metadata unavailable: {exc}")
 
     if not failures and len(policies) == 2 and old is not None and head is not None:
@@ -364,10 +377,15 @@ def plan(root, base, candidate, declaration, *, registry_factory, force_full=Fal
             shared = tuple(pattern for paths in shared_cases.values() for pattern in paths)
             verified(shared)
             if all_cases:
-                for pattern in shared:
-                    if not all(any(_matches(path, (pattern,)) for path in snapshot.workspace(prefix))
-                               for snapshot in (old, head)):
-                        raise ValueError(f"case shared input unverified in one tree: {pattern}")
+                for side, snapshot in (("base", old), ("candidate", head)):
+                    entries = snapshot.workspace(prefix)
+                    report["case_input_blobs"][side] = {
+                        name: {path: entries[path][2] for path in sorted(entries)
+                               if _matches(path, patterns)}
+                        for name, patterns in shared_cases.items()}
+                    for pattern in shared:
+                        if not any(_matches(path, (pattern,)) for path in entries):
+                            raise ValueError(f"case shared input unverified in one tree: {pattern}")
             for view in declared_views:
                 _path(view.target)
                 if view.target not in known or not view.sources:
@@ -404,7 +422,8 @@ def plan(root, base, candidate, declaration, *, registry_factory, force_full=Fal
             for path in sorted(impacted):
                 hits = [name for name, group in groups.items()
                         if _matches(path, group["inputs"])]
-                if not hits or not any(not groups[name].get("always", False) for name in hits):
+                if not any(not groups[name].get("always", False)
+                           and _mapped(path, groups[name]["inputs"]) for name in hits):
                     raise ValueError(f"unknown or incomplete test-group mapping: {path}")
                 for name in hits:
                     _mark(selected, name, f"changed or affected input {path}")
