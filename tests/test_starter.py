@@ -11,7 +11,8 @@ from otto import __version__
 from otto.cli import main
 from otto.config import load_workspace
 from otto.records import load_records
-from otto.templates import PACKAGE_ROOT
+from otto.templates import PACKAGE_ROOT, starter_files, vision_summary_view
+from otto import views
 
 
 class StarterTests(unittest.TestCase):
@@ -186,6 +187,81 @@ class StarterTests(unittest.TestCase):
         self.assertEqual(self.command("check"), (0, "", ""))
         self.assertEqual(readme.read_text(encoding="utf-8"),
                          "# My own README\n\nNo generated block.\n")
+
+
+    def write_selected_starter(self, **selection):
+        self.root.mkdir()
+        for relative, content in starter_files(**selection).items():
+            path = self.root / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+        (self.root / "otto-version.txt").write_text(__version__ + "\n", encoding="utf-8")
+        # Match the existing new-workspace prerequisites, without using the
+        # shared CLI setup function reserved to F-3.
+        views.sync(self.root, vision_summary_view(load_workspace(self.root)))
+        self.assertEqual(self.command("views", "generate")[0], 0)
+        result = self.command("skills", "build")
+        self.assertEqual(result[0], 0, result)
+
+    def test_selected_vision_scaffold_and_summary(self):
+        self.write_selected_starter()
+        workspace = load_workspace(self.root)
+        self.assertEqual({kind.name for kind in workspace.record_kinds},
+                         {"vision", "pillar", "principle", "gap", "project"})
+        self.assertTrue((self.root / "vision/templates/subject.md").is_file())
+        self.assertTrue((self.root / "vision/templates/aspiration.md").is_file())
+        self.assertEqual(len(vision_summary_view(workspace)), 1)
+        views.sync(self.root, vision_summary_view(workspace))
+        self.assertEqual(self.command("views", "generate")[0], 0)
+        self.assertEqual(self.command("check"), (0, "", ""))
+
+        subject = self.root / "vision/pillars/quality.md"
+        subject.write_text("# Quality\n\n## Statement\n\nMake work dependable.\n\n"
+                           "## Explanation\n\nPreserve evidence.\n\n## Aspirations\n\n"
+                           "### Reliable output\n\nIt stays available.\n", encoding="utf-8")
+        principle = self.root / "vision/principles/control.md"
+        principle.write_text("# Control\n\n## Statement\n\nKeep decisions explicit.\n\n"
+                             "## Explanation\n\nPreserve ownership.\n\n## Aspirations\n\n"
+                             "### Clear choices\n\nKeep decisions findable.\n", encoding="utf-8")
+        gap = self.root / "gaps/output.md"
+        gap.write_text("# Output gap\n\n**Status:** open\n\n"
+                       "**Primary aspiration:** [Reliable output](../vision/pillars/quality.md#reliable-output)\n\n"
+                       "## Relationships\n\n| Relation | Target | Role |\n| --- | --- | --- |\n"
+                       "| gap-pillar | pillar:quality | primary |\n", encoding="utf-8")
+        declared = vision_summary_view(load_workspace(self.root))
+        self.assertTrue(views.check_registered(load_workspace(self.root), declared, []))
+        authored = {path: path.read_bytes() for path in (subject, principle, gap)}
+        self.assertEqual(views.sync(self.root, declared), ["vision/summary.md"])
+        summary = (self.root / "vision/summary.md").read_text(encoding="utf-8")
+        self.assertIn("[Quality](pillars/quality.md) — Make work dependable.", summary)
+        self.assertIn("[Reliable output](pillars/quality.md#reliable-output)", summary)
+        self.assertIn("[Control](principles/control.md)", summary)
+        self.assertIn("[Output gap](../gaps/output.md) — open; primary: [Quality]", summary)
+        self.assertEqual(views.check_registered(load_workspace(self.root), declared, []), [])
+        self.assertEqual(views.sync(self.root, declared), [])
+        self.assertEqual({path: path.read_bytes() for path in authored}, authored)
+        self.assertEqual(self.command("check"), (0, "", ""))
+
+    def test_selected_vision_off_preserves_other_scaffolds(self):
+        self.write_selected_starter(vision=False)
+        workspace = load_workspace(self.root)
+        self.assertEqual({kind.name for kind in workspace.record_kinds}, {"gap", "project"})
+        self.assertEqual(vision_summary_view(workspace), ())
+        self.assertFalse((self.root / "vision.md").exists())
+        self.assertFalse((self.root / "vision").exists())
+        self.assertFalse(workspace.relation_kinds)
+        self.assertTrue((self.root / "gaps/templates/gap.md").is_file())
+        self.assertTrue((self.root / ".github/ISSUE_TEMPLATE/intake.md").is_file())
+        self.assertTrue((self.root / "agent-tests/cases/start-here.md").is_file())
+        self.assertNotIn("vision.md", (self.root / "README.md").read_text(encoding="utf-8"))
+        self.assertNotIn("vision.md", (self.root / "agent/start.md").read_text(encoding="utf-8"))
+        self.assertFalse((self.root / "releases").exists())
+        self.assertFalse((self.root / ".github/workflows").exists())
+        self.assertEqual(self.command("views", "generate")[0], 0)
+        self.assertEqual(self.command("check"), (0, "", ""))
+        self.assertFalse((self.root / "vision").exists())
+        with self.assertRaisesRegex(ValueError, "boolean"):
+            starter_files(vision="off")
 
 
 if __name__ == "__main__":
