@@ -168,14 +168,13 @@ def _label(title: str) -> str:
     return re.sub(r"([\\\[\]])", r"\\\1", title)
 
 
-def role_sections(role: str, documents: tuple[AgentDocument, ...], *, link=None) -> dict[str, str]:
+def role_sections(role: str | None, documents: tuple[AgentDocument, ...], *, link=None) -> dict[str, str]:
     """Render role attention and the selected workstream graph without assigning a role."""
     from urllib.parse import quote
     by_id = {doc.canonical_id: doc for doc in documents if doc.effective}
     result = select_workstreams(tuple(by_id.values()), role=role)
     if link is None:
         link = lambda doc: quote(doc.canonical_id, safe=":/-._~")
-    selected = {item.canonical_id: item for item in result.workstreams}
 
     def row(item: Workstream, *, describe=True) -> str:
         doc = by_id[item.canonical_id]

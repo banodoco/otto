@@ -303,10 +303,38 @@ def _bindings(document: AgentDocument) -> tuple[RoleBinding, ...]:
 
 
 def role_bindings(documents: tuple[AgentDocument, ...]) -> tuple[RoleBinding, ...]:
-    return tuple(binding for doc in documents for binding in _bindings(doc))
+    bindings = [binding for doc in documents for binding in _bindings(doc)]
+    common = next((doc for doc in documents if doc.origin == "otto"
+                   and doc.relative == Path("settings.md")), None)
+    if common is not None:
+        from .builder import _real_anchors
+        anchors = _real_anchors(common.body)
+        defaults = {binding.anchor: binding for binding in bindings
+                    if binding.kind == "setting" and binding.document == common}
+        for doc in documents:
+            if doc.origin == "otto" or doc.relative != Path("settings.md"):
+                continue
+            # The H1 names the page; subsequent headings identify overrides.
+            from .builder import _active_lines
+            lines = doc.body.splitlines(keepends=True)
+            visible = "".join(line if active else "\n"
+                              for line, active in zip(lines, _active_lines(lines)))
+            overrides = {anchor: title for level, title, anchor in markdown_heading_anchors(visible)
+                         if level > 1}
+            unknown = overrides.keys() - anchors
+            if unknown:
+                raise ValueError(f"{doc.canonical_id}: unknown setting anchors: {', '.join(sorted(unknown))}")
+            explicit = {binding.anchor: binding for binding in bindings
+                        if binding.document == doc}
+            for anchor, title in overrides.items():
+                if anchor in defaults and anchor not in explicit:
+                    bindings.append(RoleBinding(doc, title, anchor, defaults[anchor].roles, "setting"))
+    return tuple(bindings)
 
 
 def _lookup(documents: tuple[AgentDocument, ...], identity: str) -> AgentDocument:
+    from urllib.parse import unquote
+    identity = unquote(identity)
     if ":" in identity:
         matches = [doc for doc in documents if doc.canonical_id == identity]
     else:

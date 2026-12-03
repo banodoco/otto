@@ -316,10 +316,10 @@ def render_skill(doc: AgentDocument, root: Path, *, config: SkillConfig | None =
     if not doc.skill or doc.skill_name is None:
         raise ValueError(f"{doc.relative}: not opted in as a skill")
     from dataclasses import replace
+    content = _rewrite_links(doc, doc.root or Path(root).resolve())
     if doc.origin == "otto" and doc.kind == "role" and inventory is not None:
         from otto.workstreams import render_role_document
-        doc = replace(doc, body=render_role_document(doc, inventory))
-    content = _rewrite_links(doc, doc.root or Path(root).resolve())
+        content = render_role_document(replace(doc, body=content), inventory)
     header = ""
     if doc.origin == "otto":
         header = f"<!-- Generated from {doc.canonical_id}; Otto {doc.package_version}. -->\n\n"
