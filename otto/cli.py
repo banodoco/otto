@@ -35,6 +35,10 @@ def _parser() -> argparse.ArgumentParser:
     new.add_argument("directory", type=Path)
     new.add_argument("--name", help="workspace name (lowercase kebab-case)")
     new.add_argument("--without-vision", action="store_true", help="omit the structured vision scaffold")
+    new.add_argument("--repo-root", type=Path, help="existing Git repository root for a fresh nested workspace")
+    new.add_argument("--pin-commit", help="exact Otto commit for a new workspace declaration")
+    new.add_argument("--pin-tag", help="matching Otto release tag")
+    new.add_argument("--ci", action="store_true", help="propose root CI using a verified release pin")
     new_mode = new.add_mutually_exclusive_group()
     new_mode.add_argument("--preview", action="store_true", help="show exact proposed files without creating the workspace")
     new_mode.add_argument("--apply", metavar="PREVIEW_ID", help="require an exact earlier preview")
@@ -155,14 +159,14 @@ def _setup_desired(content: bytes | str) -> dict:
     return {"kind": "file", "sha256": _setup_hash(content), "executable": False}
 
 
-def _setup_git(root: Path, *args, optional=False) -> str:
+def _setup_git(root: Path, *args, optional=False, raw=False) -> str:
     result = subprocess.run(["git", "-C", str(root), *args], capture_output=True,
                             text=True, check=False)
     if result.returncode:
         if optional:
             return ""
         raise ValueError(f"cannot observe repository ({' '.join(args)}): {result.stderr.strip()}")
-    return result.stdout.strip()
+    return result.stdout if raw else result.stdout.strip()
 
 
 def _setup_source(root: Path) -> tuple[dict, dict]:
@@ -173,8 +177,10 @@ def _setup_source(root: Path) -> tuple[dict, dict]:
     source = {"head": head or None,
               "tree": _setup_git(root, "rev-parse", "HEAD^{tree}") if head else None,
               "ref": _setup_git(root, "symbolic-ref", "-q", "HEAD", optional=True) or None,
+              "index_sha256": _setup_hash(_setup_git(root, "ls-files", "-z", "--stage",
+                                                    raw=True).encode("utf-8")),
               "scope": "tracked and non-ignored untracked paths; remote and other-host custody unverified"}
-    paths = _setup_git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+    paths = _setup_git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", raw=True)
     observed = {}
     for relative in sorted(set(paths.split("\0")) - {""}):
         observed[relative] = _setup_observe(_setup_path(root, relative))
@@ -205,8 +211,26 @@ def _setup_package(pin: dict | None = None, *, candidate: bool = True) -> dict:
     from importlib.metadata import PackageNotFoundError, distribution
     from . import __file__ as module_file
     module = Path(module_file).resolve()
+    # Fingerprint the actual code and package assets used for this proposal,
+    # including candidate changes not represented by the package version.
+    resources = {}
+    for folder in (module.parent, PACKAGE_ROOT / "guidance", PACKAGE_ROOT / "templates"):
+        for path in sorted(folder.rglob("*")):
+            if (path.is_file() and not path.is_symlink() and "__pycache__" not in path.parts
+                    and path.suffix != ".pyc"):
+                resources[str(path)] = _setup_hash(path.read_bytes())
+    checkout = _setup_git(module.parent, "rev-parse", "--show-toplevel", optional=True)
+    source = None
+    if checkout and Path(checkout) / "otto/__init__.py" == module:
+        source_root = Path(checkout)
+        head = _setup_git(source_root, "rev-parse", "--verify", "HEAD", optional=True)
+        source = {"head": head or None,
+                  "tree": _setup_git(source_root, "rev-parse", "HEAD^{tree}") if head else None,
+                  "note": "resource digest binds current bytes, which may differ from the committed tree"}
     evidence = {"version": __version__, "import_origin": str(module),
                 "module_sha256": _setup_hash(module.read_bytes()),
+                "resources_sha256": _setup_hash(json.dumps(resources, sort_keys=True).encode("utf-8")),
+                "source_checkout": source,
                 "declared_pin": pin, "verified_tag_commit": None,
                 "installed_vcs_commit": None, "distribution_record_sha256": None,
                 "artifact_sha256": None, "qualification": "candidate"}
@@ -222,7 +246,8 @@ def _setup_package(pin: dict | None = None, *, candidate: bool = True) -> dict:
                 evidence["distribution_record_sha256"] = _setup_hash(record.encode("utf-8"))
             direct = json.loads(dist.read_text("direct_url.json") or "{}")
             vcs = direct.get("vcs_info", {})
-            if direct.get("url") in (_OTTO_REPOSITORY, _OTTO_REPOSITORY + ".git") and vcs.get("vcs") == "git":
+            if (record and direct.get("url") in (_OTTO_REPOSITORY, _OTTO_REPOSITORY + ".git")
+                    and not direct.get("dir_info", {}).get("editable") and vcs.get("vcs") == "git"):
                 evidence["installed_vcs_commit"] = vcs.get("commit_id")
     except PackageNotFoundError:
         pass
@@ -246,17 +271,23 @@ def preview_setup(repo_root: Path, workspace_root: Path, files: dict[str, bytes 
     if not workspace_root.is_relative_to(repo_root):
         raise ValueError("workspace must be within its repository root")
     if fresh:
-        if repo_root != workspace_root:
-            raise ValueError("fresh creation is rooted at its new workspace; use setup for repository wiring")
-        if repo_root.exists() or repo_root.is_symlink():
-            raise ValueError(f"workspace destination already exists: {repo_root}")
-        source, observed = {"head": None, "tree": None, "ref": None,
-                            "scope": "new workspace; no repository identity yet"}, {}
+        if workspace_root.exists() or workspace_root.is_symlink():
+            raise ValueError(f"workspace destination already exists: {workspace_root}")
+        if repo_root == workspace_root:
+            source, observed = {"head": None, "tree": None, "ref": None,
+                                "scope": "new workspace; no repository identity yet"}, {}
+        else:
+            source, observed = _setup_source(repo_root)
     else:
         if not workspace_root.is_dir() or not (workspace_root / "otto.toml").is_file():
             raise ValueError("setup adoption requires an existing workspace declaration")
         source, observed = _setup_source(repo_root)
     effects, refusals = [], []
+    for relative in files:
+        target = _setup_path(repo_root, relative)
+        if any(parent.relative_to(repo_root).as_posix() in files
+               for parent in target.parents if parent.is_relative_to(repo_root)):
+            raise ValueError(f"overlapping setup destinations: {relative}")
     for relative, content in sorted(files.items()):
         if not fresh and isinstance(content, str):
             raise ValueError("adoption accepts regular file bytes only")
@@ -269,9 +300,19 @@ def preview_setup(repo_root: Path, workspace_root: Path, files: dict[str, bytes 
                         "after": after, "state": state})
     # The caller supplies canonical references and fresh accepted custody
     # evidence. Echo and bind them; never invent their validation or ownership.
+    references = {}
+    if not fresh:
+        for reference in (owner, intake):
+            if reference is not None:
+                target = _setup_path(workspace_root, reference.split("#", 1)[0])
+                identity = _setup_observe(target)
+                if not identity or identity["kind"] != "file":
+                    raise ValueError(f"owner/intake must name an existing regular record: {reference}")
+                references[reference] = identity
     proposed = {"operation": "fresh" if fresh else "adopt", "repository_root": str(repo_root),
                 "workspace_root": str(workspace_root), "source": source, "package": package,
-                "owner_record": owner, "intake_record": intake, "context": context or {},
+                "owner_record": owner, "intake_record": intake, "record_identities": references,
+                "context": context or {},
                 "effects": effects, "preserved": {p: v for p, v in observed.items() if p not in files},
                 "refusals": refusals,
                 "rollback": "no automatic undo; inspect actual results, remove only reviewed unchanged creations",
@@ -320,7 +361,13 @@ def apply_setup(repo_root: Path, workspace_root: Path, files: dict[str, bytes | 
     root = Path(preview["repository_root"])
     if fresh:
         # A concurrent creator must not be adopted or overwritten.
-        root.mkdir(parents=True, exist_ok=False)
+        try:
+            workspace_root.mkdir(parents=True, exist_ok=False)
+        except OSError as exc:
+            result["status"] = "refused"
+            result["reason"] = f"fresh destination could not be reserved: {exc}"
+            return result
+        result["created_workspace"] = str(workspace_root)
     for effect in preview["effects"]:
         relative = effect["path"]
         if effect["state"] != "create":
@@ -363,7 +410,15 @@ def _setup_workflow(workspace_relative: str) -> bytes:
                  + "\npin = tomllib.loads(Path('otto.toml').read_text(encoding='utf-8'))['otto']\n"
                  "_verify_release_pin(pin.get('commit'), pin.get('tag'))\n"
                  "subprocess.run([sys.executable, '-m', 'pip', 'install', '--no-deps', "
-                 "'banodoco-otto @ git+' + _OTTO_REPOSITORY + '@' + pin['commit']], check=True)\n")
+                 "'banodoco-otto @ git+' + _OTTO_REPOSITORY + '@' + pin['commit']], check=True)\n"
+                 "from importlib.metadata import distribution\n"
+                 "import json\n"
+                 "dist = distribution('banodoco-otto')\n"
+                 "direct = json.loads(dist.read_text('direct_url.json') or '{}')\n"
+                 "if (direct.get('url') not in (_OTTO_REPOSITORY, _OTTO_REPOSITORY + '.git')\n"
+                 "        or direct.get('vcs_info', {}).get('vcs') != 'git'\n"
+                 "        or direct.get('vcs_info', {}).get('commit_id') != pin['commit']):\n"
+                 "    raise SystemExit('installed Otto VCS provenance does not match the pin')\n")
     from textwrap import indent
     return ("name: Otto workspace\n"
             "on: [push, pull_request]\npermissions:\n  contents: read\n"
@@ -417,7 +472,9 @@ def _setup_command(args) -> int:
 
 
 def _new_workspace(directory: Path, name: str | None, *, vision: bool = True,
-                   preview_only: bool = False, preview_id: str | None = None) -> int:
+                   preview_only: bool = False, preview_id: str | None = None,
+                   repo_root: Path | None = None, pin_commit: str | None = None,
+                   pin_tag: str | None = None, ci: bool = False) -> int:
     """Create a fresh workspace without a checkout or adapter."""
     import os
     import tempfile
@@ -433,11 +490,24 @@ def _new_workspace(directory: Path, name: str | None, *, vision: bool = True,
     if target.exists() or target.is_symlink():
         raise ValueError(f"workspace destination already exists: {target}")
 
+    repo = _setup_root(repo_root) if repo_root is not None else target
+    if not target.is_relative_to(repo):
+        raise ValueError("workspace must be within its repository root")
+    if bool(pin_commit) != bool(pin_tag):
+        raise ValueError("supply both --pin-commit and --pin-tag")
+    pin = {"commit": pin_commit, "tag": pin_tag} if pin_commit and pin_tag else None
+    package = _setup_package(pin, candidate=True)
+    if ci and not package["verified_tag_commit"]:
+        raise ValueError("CI setup requires an exact verified release pin")
+    if repo != target:
+        _setup_source(repo)  # Refuse the wrong Git root before generating.
     files = dict(starter_files(vision=vision))
     files["otto.toml"] = (files["otto.toml"].decode("utf-8")
                           .replace('name = "workspace"', f'name = "{name}"')
                           .replace('skill_namespace = "workspace-"', f'skill_namespace = "{name}-"')
                           .encode("utf-8"))
+    if pin:
+        files["otto.toml"] += (f'\n[otto]\ncommit = "{pin_commit}"\ntag = "{pin_tag}"\n').encode("utf-8")
     # Generate the exact candidate in scratch, without a live skill install.
     # Relative workspace links and absolute package resource links keep their
     # meaning after publication; the scratch directory itself is not recorded.
@@ -461,15 +531,25 @@ def _new_workspace(directory: Path, name: str | None, *, vision: bool = True,
                 proposed_files[relative] = os.readlink(path)
             elif path.is_file():
                 proposed_files[relative] = path.read_bytes()
-        options = dict(owner=None, intake=None, package=_setup_package(), fresh=True,
+        if repo != target:
+            # GitHub consumes these at repository root, not under a workspace.
+            prefix = target.relative_to(repo).as_posix()
+            proposed_files = {
+                path if path.startswith(".github/") else f"{prefix}/{path}": content
+                for path, content in proposed_files.items()
+            }
+        if ci:
+            proposed_files[".github/workflows/otto-workspace.yml"] = _setup_workflow(
+                target.relative_to(repo).as_posix())
+        options = dict(owner=None, intake=None, package=package, fresh=True,
                        context={"name": name, "vision": vision, "owner_go": "not established"})
-        preview = preview_setup(target, target, proposed_files, **options)
+        preview = preview_setup(repo, target, proposed_files, **options)
         if preview_only:
             print(json.dumps(preview, indent=2, sort_keys=True))
-            return 0
+            return int(bool(preview["refusals"]))
         # The existing explicit 'new' operation accepts its immediately
         # observed preview; callers can instead require a previously reviewed ID.
-        result = apply_setup(target, target, proposed_files,
+        result = apply_setup(repo, target, proposed_files,
                              preview_id=preview_id or preview["preview_id"], **options)
         if preview_id or result["status"] != "applied":
             print(json.dumps(result, indent=2, sort_keys=True))
@@ -609,7 +689,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "new":
             return _new_workspace(args.directory, args.name, vision=not args.without_vision,
-                                  preview_only=args.preview, preview_id=args.apply)
+                                  preview_only=args.preview, preview_id=args.apply,
+                                  repo_root=args.repo_root, pin_commit=args.pin_commit,
+                                  pin_tag=args.pin_tag, ci=args.ci)
         if args.command == "setup":
             return _setup_command(args)
         if args.command == "list" and args.root.is_dir():
