@@ -167,7 +167,7 @@ Task base is `5a5b0f00ca80ba72bbfc9ab3d6953af6e9fa601f`, branch `task/complete-w
 
 ## RS1 closure at the one-round limit
 
-**Disposition:** the independent report's original verdict remains **HOLD**; round 1 of 1 is consumed and no second review is issued. At that limit, all four blocking findings are closed through the bounded corrections and owner decisions below. Findings 5–6 remain accepted as bounded evidence limitations/follow-up, not blockers. The RS1 slot is released by [RELEASE #57/7370148609](https://github.com/banodoco/otto/issues/57#issuecomment-7370148609); implementation requires separate task requests and GOs.
+**Disposition:** the independent report's original verdict remains **HOLD**; round 1 of 1 is consumed and no second review is issued. At that limit, all four blocking findings are closed through the bounded corrections and owner decisions below. Findings 5–6 remain accepted as bounded evidence limitations/follow-up, not blockers. The manager releases the RS1 slot by posting `RELEASE RS1` on #57 after this record is verified; implementation requires separate task requests and GOs.
 
 | Finding | Closure record |
 | --- | --- |
