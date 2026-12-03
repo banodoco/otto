@@ -21,6 +21,8 @@ The version file is creation evidence only, not a verified release commit. Befor
 
 ## Repository setup
 
+Read `otto guidance show otto:workstreams/workspace-setup` for the common setup and recovery contract.
+
 For fresh creation, use `otto new PATH --preview` to inspect the proposed bytes, then `otto new PATH --apply PREVIEW_ID` with the same options. `--without-vision` omits the structured direction scaffold. The ordinary explicit `otto new PATH` command accepts its immediately observed preview. It never adopts an existing destination. For a fresh nested workspace in an existing Git repository, supply its actual `--repo-root REPOSITORY`; the GitHub intake form and an explicitly selected CI workflow go to the repository root. `--pin-commit SHA --pin-tag TAG` declares a verified advertised tag target without claiming the local candidate is installed from that commit; `--ci` requires this pin. For an existing Git repository at the workspace root, use populated setup rather than fresh creation.
 
 For a populated Git repository, select its actual repository root separately from the workspace. Identify the existing governing owner record and intake record (workspace-relative paths, optionally with a heading). After recording the authority separately, preview:

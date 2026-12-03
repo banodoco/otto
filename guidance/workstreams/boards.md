@@ -26,6 +26,8 @@ The recipient can find the request, its disposition, and the durable evidence or
 
 ## Establish the mailbox
 
+Bind a new recipient using [Start a session](start-session.md); on replacement preserve the original board, cursor and evidence using [Hand over work](hand-over.md). A board post never releases custody by itself.
+
 For a continuing plan manager in a separate Codex Cloud session, start from an accepted plan and its authorized `Run start`; name **one accountable plan manager**. Use the plan's board ([rules](../run-contract.md#coordination-boards-and-check-ins)) and agree durable per-session identities and cursors.
 
 Give each session the plan/task links, exact proof, branches, limits and its manager/advisor roles. Follow [Manage](../roles/manager.md) inside the accountable manager session.
