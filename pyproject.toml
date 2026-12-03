@@ -37,7 +37,7 @@ include-package-data = false
     "templates/*/*.toml",
     "templates/*/*.md",
     "guidance/*.md",
-    "guidance/*/*.md",
+    "guidance/**/*.md",
     "docs/contract.md",
 ]
 
