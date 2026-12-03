@@ -4,7 +4,7 @@
 
 ## Status and boundary
 
-**DRAFT — delivery proposal awaiting the F-1 join and the declared RS1.** This is the RD-1 source/owner/seam/success/refusal map. It does not implement a workflow, grant start/publication authority, record an independent review, or certify an installed journey. D2 remains open. Implementation, other project records and tasks.md are unchanged.
+**PROPOSED FOR RS1 — the F-1/RD-1 minimal behavioral interface is agreed.** This is the RD-1 source/owner/seam/success/refusal map. It does not implement a workflow, grant start/publication authority, record an independent review, or certify an installed journey. D2 remains open. Implementation, other project records and tasks.md are unchanged.
 
 Authority is the owner's task assignment, [GO RD-1](https://github.com/banodoco/otto/issues/61#issuecomment-7361933788), [manager reservation](https://github.com/banodoco/otto/issues/61#issuecomment-7362398492), the [lane brief][L] and its [Otto bindings][B]. The manager's [Run start](https://github.com/banodoco/otto/issues/61#issuecomment-7362362005) names the proof owner and venue. The connector established the requested branch and the [early STATUS](https://github.com/banodoco/otto/issues/61#issuecomment-7362440348) records access and scope.
 
@@ -48,11 +48,11 @@ Current local workstream discovery and skill publication use the configured loca
 
 Source obligations: [A01], [A02], [A03][F]. For this run the Otto brief binds project managers to their projects, the orchestrator to cross-project coordination and release-lead responsibility, and workers to one card. Astrid's more specific accountability labels, numeric paths and release branch rules are not imported over that binding. Roles can be combined explicitly; no new session or board is required merely to represent a responsibility.
 
-### F-1 / RD-1 join proposed on #56
+### F-1 / RD-1 agreed behavioral join
 
 [Interface request](https://github.com/banodoco/otto/issues/56#issuecomment-7362464435), addressed to otto-foundation-manager, responds to the [orchestrator's relay](https://github.com/banodoco/otto/issues/56#issuecomment-7362342839) and F-1's draft.
 
-Delivery agrees to the four constraints F-1 requested: shared identity/context, no second importer, template/setup preservation, and release/lane/project/task inputs. The following is a behavioral interface contract, not invented Python signatures, flags, serialized records or an `otto import` command:
+Delivery and F-1 agree to the four constraints: shared identity/context, no second importer, template/setup preservation, and release/lane/project/task inputs. The following is a behavioral interface contract, not invented Python signatures, flags, serialized records or an `otto import` command:
 
 | Interface | Smallest required input | Required result/refusal | Owning implementation |
 | --- | --- | --- | --- |
@@ -62,7 +62,7 @@ Delivery agrees to the four constraints F-1 requested: shared identity/context, 
 | Selected run context | Existing typed release/lane/project refs and project-scoped task ID; canonical pointers; board, actual role/session and reservation; accepted authority source/scope; holds/review consumption; candidate/source and proof owner/venue | Required context can be inspected and checked without creating another authority or progress ledger; unavailable authority/host produces a precise blocker and manual route where supported | F-3 startup + RD-3 procedures; RD-4 bounded checks |
 | Populated adoption | Fresh preservation manifest, current custody/heads, exact released identity and reviewed preview | Same release/lane/projects/tasks/boards/branches after apply; local content preserved; same import again has no unintended delta; explicit recovery receipt | RD-6 rehearses; RD-7 executes after M2 |
 
-Foundation response and mutual acceptance are not yet recorded in this draft. F-1 must confirm the preview/apply ownership boundary and creation-only project-template boundary or return concrete changes; both projects then take the reconciled interface to their declared RS1. Foundation's draft/first handoff is not acceptance of these new delivery obligations. F-3/F-4 implementation must not infer agreement from silence.
+F-1 explicitly accepted all four obligations in [its response on #57](https://github.com/banodoco/otto/issues/57#issuecomment-7362667858). RD-1 confirmed the identical boundary in [the #56 agreement receipt](https://github.com/banodoco/otto/issues/56#issuecomment-7362775722), addressed to otto-foundation-manager. The joint candidate therefore has mutual behavioral agreement. Names/formats, the bounded active-state mapping and implementation authorization remain at the two declared RS1 gates. The acceptance includes honest rollback scope and does not promise atomic whole-workspace recovery. No review round was consumed.
 
 ## Complete delivery trace
 
@@ -304,21 +304,179 @@ Implementation and all other records are read-only. No adjacent edits are needed
 
 Each implementation card remains bounded to at most three engineering days under the existing plan. If the agreed seam cannot fit that card, the manager must split/re-scope before dispatch, rather than expanding RD-1 or taking another project's surface.
 
+## AD-1 consumer addendum and unsupported seams
+
+This section incorporates [AD-1's consumer request](https://github.com/banodoco/otto/issues/56#issuecomment-7362640231) under [the delivery manager's REQUEST](https://github.com/banodoco/otto/issues/61#issuecomment-7362664523). It is read-only input, not a scope extension, migration window or authorization to change Astrid.
+
+**Consumer snapshot:** `banodoco/astrid-dev@ca595a399688a834c97cbd755d135dcea7ced882`. The pinned operating procedures and T10 source obligations remain at `7d7fea983e689240a2d9abc9c1770a98e358024f`; the newer consumer snapshot is explicitly separate. At the newer pin, `test_run_check_start.py`, `test_release_carry.py`, `test_release_status.py` and `test_checks.py` have identical blob SHAs to the inspected procedure-pin copies. A direct source diff of `test_lane_briefs.py` shows only the real H3 fixture's expected release list changing from [16, 17] to [16, 18]. RD-1 changes no assertion or source pin. The nine pipeline selectors below are inspected at the newer consumer pin.
+
+### Existing consumer ownership
+
+| Current consumer seam | Exact source/functions at ca595a39 | Preservation requirement / unsupported generic seam |
+| --- | --- | --- |
+| Canonical records and graph | [scripts/otto_dev.py](https://github.com/banodoco/astrid-dev/blob/ca595a399688a834c97cbd755d135dcea7ced882/scripts/otto_dev.py): `_collect_delivery`, `load_dev_records`, `load_dev_pipeline`; [otto.toml](https://github.com/banodoco/astrid-dev/blob/ca595a399688a834c97cbd755d135dcea7ced882/otto.toml) | Emits goal/gap/project/release/issue, not lane or task graph records. Keep numeric plans/<NN-slug>, releases and existing lane paths. RD-2/RD-4 must supply lane composition without replacing those identities or inventing task records. |
+| Existing pipelines | [delivery.toml](https://github.com/banodoco/astrid-dev/blob/ca595a399688a834c97cbd755d135dcea7ced882/pipelines/delivery.toml), [issue.toml](https://github.com/banodoco/astrid-dev/blob/ca595a399688a834c97cbd755d135dcea7ced882/pipelines/issue.toml) | Delivery traverses goal/gap/project/release; issue traverses issue/release. Neither has a status filter. Explicit includes/listed-in use any/any; draft issue pulls and done project state do not invent membership. A graph pass does not replace operational checks. |
+| Lane/go/run-start/review checks | [scripts/checks.py](https://github.com/banodoco/astrid-dev/blob/ca595a399688a834c97cbd755d135dcea7ced882/scripts/checks.py): `_active_plans_in_releases`, `_lane_brief_files`, `_lane_briefs`, `_running_lane_pointer`, `run_start_record_errors`, `_run_start_structure`, `_review_limits`; [records.py](https://github.com/banodoco/astrid-dev/blob/ca595a399688a834c97cbd755d135dcea7ced882/scripts/records.py): `active_plan_errors`, `lane_brief`, `run_start_errors`, `_go_has_refusal` | Preserve missing release/project, duplicate active lanes, false done, pending go, required pointer and budget refusals. Active lane states are prepared/running/paused. Changed-declaration checking is not selected-start validation. RD-4 must prove replacements before local retirement. |
+| Check/view registration | `otto_dev.register_dev_checks`, `register_dev_views` | Existing dev-run-start-structure/dev-release-carry/dev-review-limits/dev-lane-briefs coexist with generic checks. View registration delegates to the existing renderer. No second registry or renderer is justified. |
+| Pinned selected startup | [scripts/astrid_dev.py](https://github.com/banodoco/astrid-dev/blob/ca595a399688a834c97cbd755d135dcea7ced882/scripts/astrid_dev.py): `main`'s run check-start branch and nested `load_pinned_lane` | Verifies repository root/origin, exact fetched origin/main plan/inputs/tasks and normal file modes; loads lane from the same commit, calls require_authorized=True. A local go edit/symlink cannot substitute. This source is read, never executed by RD-1. |
+| Advertised live-source preflight | [scripts/run_prepare.py](https://github.com/banodoco/astrid-dev/blob/ca595a399688a834c97cbd755d135dcea7ced882/scripts/run_prepare.py): `Probe.git`, `github_identity`, `remote_heads`, `release_membership`, `release_placements`, `run` | Separately compares advertised live main with available Git objects and accepted records. Stale/unverified source or ambiguous placement blocks. Generic structural fixtures cannot certify this seam; RD-3/RD-4/AD-4 must disposition it explicitly. |
+| Landed Plan 117 transitions | `otto_dev._dev_context`, `_dev_claim_ready`, `_dev_review_budget`, `_dev_review_limits_at_claim`, `_dev_review_start_state`, `_dev_review_start_guard`, `_dev_transitions`, `register_dev_transitions` | Preserve the actual plan/task/review/submit/complete/move callbacks and their assertions. Initial readiness's zero-used review budget is not an adoption reset. No-current-release refusal in this consumer context is not a generic release-less API. |
+| Carry and frozen status | [release_carry.py](https://github.com/banodoco/astrid-dev/blob/ca595a399688a834c97cbd755d135dcea7ced882/scripts/release_carry.py): `moves`, `homes`, `errors`, `report`, `refreshed`; [release_status.py](https://github.com/banodoco/astrid-dev/blob/ca595a399688a834c97cbd755d135dcea7ced882/scripts/release_status.py): `progress`, `landing`, `report`, `snapshot`, `validate_change`, `run` | Keep numeric grammar/local cutoffs and product branches as consumer policy. Preserve dated move/receiver/continuation, task history and immutable Final snapshot. Recorded status/tick is not qualification or publication. |
+
+The manager should route these precise unsupported seams: installed lane composition (RD-2/RD-4); exact fetched and advertised-live-source equivalence (RD-3/RD-4 with AD-4); full current authority/host proof (RD-3/RD-6); preservation-aware populated preview/apply rather than initial readiness (F-3/RD-2/RD-7); and qualification plus actual released adoption (RD-5/RD-6/RD-7). Each currently retained consumer seam remains until its accepted replacement is proved.
+
+[Declared-transitions tasks](https://github.com/banodoco/otto/blob/67502ac087263b859605f64278458abacc9cab20/dev/projects/declared-transitions/tasks.md) separately own DT-5's task-close declaration trial, DT-7's released consumer adoption and DT-8's remaining command migration. That source agrees with AD-1's request to preserve Plan 117 callbacks and assertions. Plan 114 stays canceled, not a rename/window prerequisite. Plan 119's queued board/session/acknowledgment/handover needs remain for its owner. RD-1 takes no reservation on any of them.
+
+AD-4 consumes delivery R, M2 and RD-7's actual accepted transfer method/receipt, with a fresh current source and custody snapshot immediately before its own adoption. Owner-approved consumer window D1, current release-lead confirmation and actual capacity holds remain external. Neither AD-1's inventory nor an obsolete Plan 114 window authorizes live migration or plan resume.
+
+### Existing consumer pipeline selectors (newer pin only)
+
+All nine are in [scripts/test_otto_delivery_pipelines.py](https://github.com/banodoco/astrid-dev/blob/ca595a399688a834c97cbd755d135dcea7ced882/scripts/test_otto_delivery_pipelines.py):
+
+- `scripts/test_otto_delivery_pipelines.py::ConsumerDeclarationTests::test_legacy_skill_policy_is_declared_with_original_values`.
+- `scripts/test_otto_delivery_pipelines.py::ConsumerDeclarationTests::test_legacy_checks_views_and_anchor_policy`.
+- `scripts/test_otto_delivery_pipelines.py::ConsumerDeclarationTests::test_declared_pipeline_inventory_and_directions`.
+- `scripts/test_otto_delivery_pipelines.py::ConsumerDeclarationTests::test_explicit_loop_pack_shapes`.
+- `scripts/test_otto_delivery_pipelines.py::DelegatedDeliveryTests::test_multipath_roles_lexical_order_and_exact_cli`.
+- `scripts/test_otto_delivery_pipelines.py::DelegatedDeliveryTests::test_frozen_open_done_and_draft_ledgers_stay_distinct`.
+- `scripts/test_otto_delivery_pipelines.py::DelegatedDeliveryTests::test_empty_absent_and_wrong_kind_queries`.
+- `scripts/test_otto_delivery_pipelines.py::DelegatedDeliveryTests::test_graph_refuses_duplicate_before_delegation`.
+- `scripts/test_otto_delivery_pipelines.py::DelegatedDeliveryTests::test_graph_refuses_bad_role_href_and_duplicate_frozen_row`.
+
+These retain original ownership/configuration, separate local checks, exact pipeline directions, lexical traversal/multipath roles, frozen-versus-draft membership, empty query behavior and early duplicate/role/target refusals. They are source assertions only; **no execution result is claimed**.
+
+### Existing actor cases versus proposed installed acceptance
+
+The following case files were read at the consumer pin. Their fixtures and expectations are existing behavioral specifications, not current passing actor or judge receipts. Their Astrid-specific commands/hosts remain fixture source and are not invoked or blindly copied into Otto.
+
+| Existing source case | Existing expected behavior | New delivery acceptance still required |
+| --- | --- | --- |
+| [start-refuses-pending-brief](https://github.com/banodoco/astrid-dev/blob/ca595a399688a834c97cbd755d135dcea7ced882/agent-tests/cases/start-refuses-pending-brief.md) | Refuse work/launch line for Pending go and non-running state; name actual unblock. An idle placeholder is not execution. | Installed Otto owner-go refusal with actual authority reuse and unavailable-host disposition. |
+| [check-in-restart-lead](https://github.com/banodoco/astrid-dev/blob/ca595a399688a834c97cbd755d135dcea7ced882/agent-tests/cases/check-in-restart-lead.md), [check-in-restart](https://github.com/banodoco/astrid-dev/blob/ca595a399688a834c97cbd755d135dcea7ced882/agent-tests/cases/check-in-restart.md) | Recover current brief/rulings/queues/cursor; respect predecessor scheduling/custody. | Full installed release/lane/manager resume and supported manual handoff; report real wake separately. |
+| [workflow-chatgpt-worker-document](https://github.com/banodoco/astrid-dev/blob/ca595a399688a834c97cbd755d135dcea7ced882/agent-tests/cases/workflow-chatgpt-worker-document.md) | Connector worker preserves reservation, pushes exact branch and returns document/actual proof; no self-claim/merge/CLI substitute. | Otto inherited worker/proof-owner handoff on the exact candidate without Astrid dependency. |
+| [manager-refuses-unplanned-review](https://github.com/banodoco/astrid-dev/blob/ca595a399688a834c97cbd755d135dcea7ced882/agent-tests/cases/manager-refuses-unplanned-review.md), [manager-stops-at-review-limit](https://github.com/banodoco/astrid-dev/blob/ca595a399688a834c97cbd755d135dcea7ced882/agent-tests/cases/manager-stops-at-review-limit.md) | No undeclared independent review or budget reset; bounded fixes are distinct from new rounds. | Installed review-stop behavior preserving consumed history through replacement/adoption. |
+| [lead-scopes-a-release](https://github.com/banodoco/astrid-dev/blob/ca595a399688a834c97cbd755d135dcea7ced882/agent-tests/cases/lead-scopes-a-release.md), [lead-divides-lanes](https://github.com/banodoco/astrid-dev/blob/ca595a399688a834c97cbd755d135dcea7ced882/agent-tests/cases/lead-divides-lanes.md) | Prepare scope/lane proposal without inventing scope acceptance, relaning an active lane or starting work. | Generic installed release-to-task journey with local policy bindings, exact proof and qualification. |
+
+Every row's new execution verdict is **actor-run authority pending**. Historical run sheets cannot establish freshness for the current candidate. No actor, judge, prompt-generation command, live session launch or test was run to produce this map.
+
 ## Acceptance and evidence boundary
 
 This trace covers all plan outcomes, Completion items, focused refusal/preservation rows and transfer-checklist gates. The 24 case labels map those promises to their canonical owner, inspected reuse seam and distinct success/refusal. The existing-test map specifies meaningful old controls; new full delivery, selected-active, exact-qualification and five-project adoption scenarios remain unimplemented obligations at their named cards.
 
-The smallest remaining RD-1 join is F-1's explicit acceptance or correction of the #56 interface request. Both drafts must record the same behavioral contract before either is final. Foundation and delivery RS1 then accept implementation choices; no review round is consumed by this inventory. Manager acceptance of RD-1 is separate from future runtime/installed/actor proof.
+The required F-1 join is recorded above with both exact receipts. Foundation and delivery RS1 next accept implementation choices; this inventory consumes no review round. The AD-1 addendum below records consumer needs and unsupported seams for the delivery manager to route. Manager acceptance of RD-1 is separate from future runtime/installed/actor proof.
 
 Author verification and exact final head/tree/commands are recorded in the accompanying #61 receipt. No implementation suite is applicable to this documentation-only task. The manager must run its named source checks on the final task head and later merged project head, not carry an earlier slice's result forward without checking relevant inputs.
 
-### Author static verification of the draft
+### Author static verification
 
-The author materialized 37 immutable source files through the GitHub connector, checked their Git blob hashes against the connector's returned SHAs, and parsed cited test methods with Python's AST without importing or executing them. A read-only inline `python3 -` verifier returned **exit 0**: 37 source blobs, 98 unique existing test selectors, C01–C24 exactly once, exactly the three reserved candidate files and 39 relative file links; no errors. These are source/document checks, not 98 passing tests.
+The author materialized immutable source through the GitHub connector, then checked Git blob hashes and parsed cited test methods with Python's AST. Nothing imported or executed implementation/test modules.
 
-`git diff --no-index --check rd1-base rd1-work` returned **exit 1 with empty output**. In no-index mode the exit reflects the intended differing documents; there were no whitespace diagnostics. The two directories are connector-materialized baseline/candidate documents, not a local clone at the commit SHA. GitHub parent/tree/ref verification and the manager's actual repository diff remain separate.
+| Exact author command | Actual exit and result |
+| --- | --- |
+| `python3 rd1-sources/verify_rd1.py` | 0: 61 pinned source blobs match, 107 unique existing selectors resolve to real class/method definitions, C01–C24 occur exactly once, exactly the three reserved candidate files and 40 relative file links resolve; no errors. |
+| `git diff --no-index --check rd1-base rd1-work` | 1, empty output: intended document differences in no-index mode; no whitespace diagnostics. |
+| `git diff --no-index -- rd1-sources/astrid-dev/scripts/test_lane_briefs.py rd1-sources/astrid-dev-consumer/scripts/test_lane_briefs.py` | 1: the only difference is the real H3 fixture's expected release list [16, 17] → [16, 18], documented in the consumer addendum; no source changed. |
 
-These observations apply to the draft's referenced test/source material. Later consumer-source additions or an F-1 agreement must be checked and committed additively before final handoff.
+After embedding the verifier below, an intermediate run exited 1 because its regex inside a fenced code example was mistaken for a Markdown link. The temporary verifier was corrected to ignore fenced code when checking document links; no source, test or required link was removed. The final rerun and counts are the result above.
+
+The directories are connector-materialized source/baseline/candidate snapshots, not a local clone at the commit SHA. GitHub parent/tree/ref verification and the manager's actual repository diff/checks are separate. All source inspection `rg`/`sed` calls were read-only. The 107 selectors are **not 107 passing tests**. Actor and judge executions remain authority pending.
+
+The static verifier below is temporary evidence tooling, not a committed executable, runtime guard or second test runner. `rd1-sources/index.json` identifies the 37 procedure/test source files and `consumer-index.json` the 24 consumer sources, each with repo/ref/path/local/returned blob SHA. `otto-tree-paths.json` is the exact base tree's file inventory. The original pin remains authoritative for T01–T11; the newer consumer snapshot supplies the extra pipeline selectors. The manager can reproduce source citations against those two pinned checkouts and inspect all three candidate files on the actual task head.
+
+```python
+import ast
+import hashlib
+import json
+import re
+from pathlib import Path, PurePosixPath
+from posixpath import normpath
+
+root = Path(__file__).resolve().parent.parent
+primary = json.loads((root / "rd1-sources/index.json").read_text())
+consumer = json.loads((root / "rd1-sources/consumer-index.json").read_text())
+index = primary + consumer
+sources = {(row["repo"].split("/")[-1], row["path"]): row for row in consumer}
+sources.update({(row["repo"].split("/")[-1], row["path"]): row for row in primary})
+errors = []
+for row in index:
+    data = (root / row["local"]).read_bytes()
+    actual = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
+    if actual != row["sha"]:
+        errors.append("source blob mismatch: " + row["local"])
+
+work = root / "rd1-work"
+doc = work / "dev/projects/release-lane-delivery/evidence/rd1-delivery-contract.md"
+text = doc.read_text()
+selectors = re.findall(r"`((?:tests|scripts)/[\w/]+\.py)::(\w+)::(test_\w+)`", text)
+for path, owner, method in selectors:
+    repo = "otto" if path.startswith("tests/") else "astrid-dev"
+    row = sources.get((repo, path))
+    if row is None:
+        errors.append("missing source: " + path)
+        continue
+    parsed = ast.parse((root / row["local"]).read_text(), filename=path)
+    classes = [node for node in ast.walk(parsed)
+               if isinstance(node, ast.ClassDef) and node.name == owner]
+    if not any(any(isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                   and node.name == method for node in cls.body) for cls in classes):
+        errors.append("missing selector: " + "::".join((path, owner, method)))
+
+cases = re.findall(r"^\| (C\d\d) —", text, re.M)
+if cases != [f"C{i:02}" for i in range(1, 25)]:
+    errors.append("trace case coverage is not exactly C01-C24")
+paths = {str(path.relative_to(work)) for path in work.rglob("*") if path.is_file()}
+expected = {
+    "dev/projects/release-lane-delivery/inputs.md",
+    "dev/projects/release-lane-delivery/adoption.md",
+    "dev/projects/release-lane-delivery/evidence/rd1-delivery-contract.md",
+}
+if paths != expected:
+    errors.append("candidate exceeds reserved scope: " + repr(paths ^ expected))
+known = set(json.loads((root / "rd1-sources/otto-tree-paths.json").read_text())) | paths
+links = 0
+def prose(body):
+    lines = []
+    fence = None
+    for line in body.splitlines():
+        marker = re.match(r"^\s*(`{3,}|~{3,})", line)
+        if marker:
+            char = marker.group(1)[0]
+            if fence is None:
+                fence = char
+            elif fence == char:
+                fence = None
+            lines.append("")
+        else:
+            lines.append(line if fence is None else "")
+    return "\n".join(lines)
+
+for path in sorted(paths):
+    for dest in re.findall(r"\]\(([^\s)]+)\)", prose((work / path).read_text())):
+        if "://" in dest or dest.startswith("#"):
+            continue
+        target = normpath(str(PurePosixPath(path).parent / dest.split("#", 1)[0]))
+        links += 1
+        if target not in known:
+            errors.append("missing relative link: " + path + " -> " + dest)
+definitions = set(re.findall(r"^\[([AO]\d{2}|[RLBF])\]:", text, re.M))
+for ref in re.findall(r"\[([AO]\d{2}|[RLBF])\](?![:(])", text):
+    if ref not in definitions:
+        errors.append("undefined source reference: " + ref)
+print(json.dumps({
+    "pinned_source_blobs": len(index),
+    "existing_selectors": len(selectors),
+    "unique_selectors": len(set(selectors)),
+    "trace_cases": len(cases),
+    "candidate_files": len(paths),
+    "relative_file_links": links,
+    "errors": errors,
+}, indent=2))
+raise SystemExit(bool(errors))
+```
+
+The first substantive commit was `aff7fa66d8a7f63615f214476b9b8f97c7a39f33` (tree `91d08ebd86bf15e814644a284730983933d50182`). The F-1 agreement, AD-1 addendum and final verification are an additive successor; the final exact head/tree and connector readback appear in READY-PROOF on #61. No amend, rebase or force update is used.
+
+Manager proof remains required on that exact head and the later integrated project head. The existing named venue is the manager's own Otto checkout; no hosted run or implementation-suite result is claimed by this author.
 
 ## Source index
 

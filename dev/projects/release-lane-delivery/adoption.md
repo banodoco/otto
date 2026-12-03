@@ -43,9 +43,9 @@ For a failed adoption, restore the previous accepted pin and revert only the rev
 
 Any common implementation defect returns to its owning card and qualification. RD-7 cannot silently fix the package it is supposed to be proving.
 
-## RD-1 proposed setup and adoption boundary
+## RD-1 setup and adoption boundary for RS1
 
-**Draft pending F-1 agreement and delivery RS1.** The [source trace](evidence/rd1-delivery-contract.md) and [interface request](https://github.com/banodoco/otto/issues/56#issuecomment-7362464435) define the minimal join. This section states required behavior, not an already implemented import command or a new serialized contract.
+**Behavioral boundary agreed with F-1; implementation design remains for the declared RS1 gates.** The [source trace](evidence/rd1-delivery-contract.md) and [interface request](https://github.com/banodoco/otto/issues/56#issuecomment-7362464435) define the minimal join. [F-1 accepted it](https://github.com/banodoco/otto/issues/57#issuecomment-7362667858), and [RD-1 confirmed the agreement](https://github.com/banodoco/otto/issues/56#issuecomment-7362775722). This section states required behavior, not an already implemented import command or a new serialized contract.
 
 ### One mechanism and one canonical inventory
 
@@ -91,3 +91,5 @@ The current effect seam supports exact previous-content updates, rereads concurr
 RD-6 supplies a rehearsal and reviewed proposal; R reviews that candidate and cannot certify a future apply. RD-7's receipt must record current old/new package/source/workspace identities, custody, exact proposed and actual changed paths, preservation comparison, installed checks and supported handoff, second-run result, bootstrap cutover, rollback disposition and every remaining claim's receiver. The manager verifies the actual operational head.
 
 A defect requiring common code changes returns to its owning card and qualification, followed by a new immutable package identity where necessary. RD-7 cannot repair the package under test, widen scope, fabricate a release pin or silently adopt another workspace. Astrid-dev consumer adoption belongs to its own project; Astrid Marketing remains its owner's separate pin decision.
+
+The [AD-1 consumer addendum](evidence/rd1-delivery-contract.md#ad-1-consumer-addendum-and-unsupported-seams) identifies retained local source/authority checks and the producer handoff AD-4 needs. AD-4 must preserve its numeric plans/releases/lane identities, Plan 117 transition behavior and consumed review history, adopt in its separately approved current window, and reuse this method only after the actual RD-7 receipt. It cannot infer a passing full workflow from the existing goal/gap/project/release/issue graph or from historical actor sheets.
