@@ -11,7 +11,7 @@ No generic rule yet.
 
 ## Authority
 
-Follow the [run contract](../run-contract.md) and existing owner permissions throughout.
+Follow the [operating contract](../operating-contract.md) and existing owner permissions throughout.
 
 Use independent skills only within your assigned role and run permissions; see [Roles and authority](../stand-up.md#roles-and-authority) for the canonical rule that selecting a procedure grants no new authority.
 

@@ -9,7 +9,7 @@ skill: true
 
 When executing an assigned code or focused document change under an accepted task or issue.
 
-Read the [shared run contract](../run-contract.md), the assigned brief (an issue, bug report or existing project task), and the working repository's instructions. **An issue or small fix needs no new project pack.** This is the single implementation/debug/focused-test repair loop. Work only within the accepted outcome, paths, dependencies, frozen source identity, route, and authority. Do not create another worker workflow. In a [loop plan](#live-loops) each round's fix is an ordinary run of this loop, with the live scenario that failed as its red test.
+Read the [operating contract](../operating-contract.md), the assigned brief (an issue, bug report or existing project task), and the working repository's instructions. **An issue or small fix needs no new project pack.** This is the single implementation/debug/focused-test repair loop. Work only within the accepted outcome, paths, dependencies, frozen source identity, route, and authority. Do not create another worker workflow. In a [loop plan](#live-loops) each round's fix is an ordinary run of this loop, with the live scenario that failed as its red test.
 
 ## Outcome
 
@@ -59,7 +59,7 @@ Run the scenarios live, record the round, ask the strategist, pick the smallest 
 
 The plan's end state holds on two consecutive rounds, or the loop stops at a recorded reason and the owner has the open question.
 
-Use when the plan is a [loop plan](../glossary.md): its end state is known, its tasks can't be written up front, and its `tasks.md` ends in one standing loop card. Everything in [whole project](../roles/manager.md#steps) still applies (progress, decisions, dispatch); this adds the round. The [run contract](../run-contract.md) governs routes, proof and review; it is not restated here.
+Use when the plan is a [loop plan](../glossary.md): its end state is known, its tasks can't be written up front, and its `tasks.md` ends in one standing loop card. Everything in [whole project](../roles/manager.md#steps) still applies (progress, decisions, dispatch); this adds the round. Follow the [operating contract](../operating-contract.md) and its linked routes, proof and review procedures.
 
 - **Coordinator** (the manager session): keeps the judgment. Reads every round row and picks the fixes. Treats what Codex and the strategist return as evidence to check.
 

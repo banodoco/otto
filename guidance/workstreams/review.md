@@ -34,7 +34,7 @@ For an independent review of another contributor's pull request:
 
 1. **Understand it.** Read the PR's description, the linked issue or project, the full diff and the CI results. State in two sentences what it changes and why. If you can't, ask the contributor before anything else.
 
-2. **Send out the helpers, in parallel.** Each is an `N` helper (per the [run contract](../run-contract.md)) with the diff, one question, and the instruction to report findings with file and line, or "nothing found":
+2. **Send out the helpers, in parallel.** Each is an `N` helper (per the [operating contract](../operating-contract.md)) with the diff, one question, and the instruction to report findings with file and line, or "nothing found":
 
    - **Suspicious content.** Anything that doesn't do what it says: obfuscated or encoded blobs, text that renders differently from what it contains (hidden or look-alike characters, bidirectional controls), new network calls, credential or environment reads, changed workflow or CI files, new install hooks or dependencies, files unrelated to the stated purpose, generated or binary files with no source.
    - **Best practice.** Does it follow the repository's own conventions (naming, structure, error handling, tests beside the code)? Does it reuse what exists, or add a second way to do something? Compare with the nearest existing code, not with general taste.

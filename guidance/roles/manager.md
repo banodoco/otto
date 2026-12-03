@@ -13,7 +13,7 @@ Deliver the engineering quality of the assigned outcome.
 
 When running one accepted project, ask the advisor ([Orchestrate](orchestrator.md)) for a genuine blocker or consequential choice.
 
-Stay inside the accepted tasks, run authority and evidence limits.
+Stay inside the accepted tasks, run authority and evidence limits. Follow the [operating contract](../operating-contract.md).
 
 ## Responsibilities
 
@@ -25,7 +25,7 @@ Report exact sources, proof and remaining work.
 
 ## The answer
 
-Terms follow the [glossary](../glossary.md). Follow the [run contract](../run-contract.md) for authorization, proof and review.
+Terms follow the [glossary](../glossary.md).
 
 Own the engineering quality of **the assignment you were given**. Work from its accepted task card and source revisions, diagnose before changing code, verify what actually ships, and report the result with evidence. Don't take ownership of a larger project merely because you were assigned part of it.
 
@@ -99,7 +99,7 @@ Keep task progress current, make scope decisions within authority, coordinate im
 
 Accepted tasks and completion evidence are recorded in the project's canonical files, or precise blockers remain visible for the owner.
 
-Apply the [general Manage principles](manager.md) and the [run contract](../run-contract.md). The project pack owns scope and acceptance; don't create another queue.
+Apply the [general Manage principles](manager.md). The project pack owns scope and acceptance; don't create another queue.
 
 - **Tests:** you run what the plan names, when the [run contract's table](../run-contract.md#when-a-test-run-is-load-bearing) says, and nothing else. You don't choose tests: if a card names no proof, or its proof can't run, ask the advisor to name one. Put the exact test command in every worker's card and tell the worker to run only that.
 
@@ -111,7 +111,7 @@ Apply the [general Manage principles](manager.md) and the [run contract](../run-
 
 - Tell an X or S task to delegate research, reading, mechanical edits and checks to N helpers. Send a T task what [its rule](../workstreams/iterate.md#taste-task) lists and have it return the exact before and after.
 
-- Tell every task to add commits only ([run contract](../run-contract.md#scope-source-identity-and-state)).
+- Tell every task to add commits only ([commits only](../operating-contract.md#commits-only)).
 
 - Escalate by the [stopping thresholds](../workstreams/iterate.md#select-and-escalate-route): re-route a failure to X with the worker's notes, don't try again.
 

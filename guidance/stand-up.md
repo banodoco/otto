@@ -9,7 +9,7 @@ skill: true
 
 Use this guide when a person and an agent are setting up a workspace. The aim is useful work and a handoff, not a fully configured organisation. If the folder does not yet exist, run `otto new <dir>` with the person's agreed destination and open that workspace. Otherwise read its README, existing records and `otto.toml`; do not recreate or overwrite them.
 
-Read the [design principles](principles.md), the [shared run contract](run-contract.md#shared-run-contract) and the relevant parts of [Otto's contract](../docs/contract.md#13-amendments-from-the-rs1-review-25-november-2026). Start with the existing facts. Interview the person in the order below: ask one useful question at a time, summarize your understanding, suggest sensible defaults and confirm important choices. Do not ask again for answers already in the files or conversation. Use the person's words rather than making them learn Otto's vocabulary.
+Read the [design principles](principles.md), the [operating contract](operating-contract.md#operating-contract) and the relevant parts of [Otto's contract](../docs/contract.md#13-amendments-from-the-rs1-review-25-november-2026). Start with the existing facts. Interview the person in the order below: ask one useful question at a time, summarize your understanding, suggest sensible defaults and confirm important choices. Do not ask again for answers already in the files or conversation. Use the person's words rather than making them learn Otto's vocabulary.
 
 ## Strategy
 
@@ -61,7 +61,7 @@ Keep the accepted project and task small. Additional tasks are added when their 
 
 Ask the person to identify who can decide scope, start work, spend, publish or accept the result. Name the accountable agent for the first run. Read the relevant [Leader](roles/leader.md#leader), [Orchestrator](roles/orchestrator.md#orchestrator), [Manager](roles/manager.md#manager) or [Worker](roles/worker.md#worker) document. A small project can have one accountable agent acting directly; no need to create all the roles.
 
-The [shared run rules](run-contract.md#shared-run-contract) apply to both code and non-code: accepted scope and actual authority, source identity and limits, routing, focused proof, preserving existing evidence, review and honest handoff. Choosing a role or workstream grants no permission. A workstream is a procedure used within the current assignment. For source changes use the relevant [Iterate](workstreams/iterate.md#implement) steps; for other work use the procedure that fits the deliverable. A known small task need not revisit the entire plan.
+The [operating contract](operating-contract.md#operating-contract) apply to both code and non-code: accepted scope and actual authority, source identity and limits, routing, focused proof, preserving existing evidence, review and honest handoff. Choosing a role or workstream grants no permission. A workstream is a procedure used within the current assignment. For source changes use the relevant [Iterate](workstreams/iterate.md#implement) steps; for other work use the procedure that fits the deliverable. A known small task need not revisit the entire plan.
 
 Record the actual start decision, accountable session, scope, permissions, limits, and advisor if any in the project's `inputs.md` Run start field. If authority is missing, record the blocker and ask the person who can decide. Do not start implementation on the strength of a draft, issue or skill.
 

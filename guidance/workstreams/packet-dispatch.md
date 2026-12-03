@@ -78,7 +78,7 @@ Use when a fresh ChatGPT session receives **one** accepted packet from the [Orch
 
 0. **Check your mode** against your packet's Route ([ChatGPT session modes](../settings.md#chatgpt-session-modes)); if it differs, say so in your first STATUS.
 
-1. **Receive.** Read your board and the Lead board ([rules](boards.md#read-by-cursor)) for messages to you; do so again on every resume and before finishing. Confirm scope, proof, dependencies, working repository, base and **PR target**, limits and authorization. Startup confirms only what the connector does: read files, push a branch, open a draft PR, comment. The start message is the owner's; the board's Authority section bounds it and its Standing rulings bind you ([run contract](../run-contract.md#who-answers-for-a-run)).
+1. **Receive.** Read your board and the Lead board ([rules](boards.md#read-by-cursor)) for messages to you; do so again on every resume and before finishing. Confirm scope, proof, dependencies, working repository, base and **PR target**, limits and authorization. Startup confirms only what the connector does: read files, push a branch, open a draft PR, comment. The start message is the owner's; the board's Authority section bounds it and its Standing rulings bind you ([operating contract](../operating-contract.md#authority-and-permission)).
 
 2. **Implement.** Work directly, and link the plan/task IDs.
 
@@ -86,7 +86,7 @@ Use when a fresh ChatGPT session receives **one** accepted packet from the [Orch
 
 - **Scope.** The packet's **May touch** is yours. An adjacent edit of about 20 lines or fewer outside it, and not in **Must not touch**, is allowed without asking: list it in the PR body under "adjacent edits". Anything larger, or anything in Must not touch, is one BLOCKED with the exact list.
 
-- **Tests.** Change test setup and assertions only as the [run contract](../run-contract.md#checks-and-failure-repair) allows.
+- **Tests.** Change test setup and assertions only as the [operating contract](../run-contract.md#checks-and-failure-repair) allows.
 
 - **Pins.** Put any pin change in its own commit and name it in STATUS; pins are not yours to approve.
 
