@@ -28,6 +28,14 @@ class SetupTests(unittest.TestCase):
             code = cli.main(list(map(str, args)))
         return code, out.getvalue(), err.getvalue()
 
+    def test_setup_root_rejects_caller_supplied_symlink(self):
+        target = self.outer / "target"
+        target.mkdir()
+        link = self.outer / "linked-root"
+        link.symlink_to(target, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "must not traverse symlinks"):
+            cli._setup_root(link / "workspace")
+
     def ok(self, *args):
         result = self.invoke(*args)
         self.assertEqual(result[0], 0, result)

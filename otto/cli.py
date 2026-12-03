@@ -116,9 +116,22 @@ def _setup_hash(content: bytes) -> str:
 
 def _setup_root(path: Path) -> Path:
     path = path.absolute()
-    if path.resolve() != path or any(p.is_symlink() for p in (path, *path.parents)):
+    resolved = path.resolve()
+    # macOS exposes temporary directories through /var, a system alias for
+    # /private/var. Accept that one exact prefix rewrite while continuing to
+    # reject caller supplied symlink traversal anywhere else in the path.
+    var_alias = (
+        path.parts[1:2] == ("var",)
+        and Path("/var").is_symlink()
+        and Path("/var").resolve() == Path("/private/var")
+        and resolved == Path("/private").joinpath(*path.parts[1:])
+    )
+    if (resolved != path and not var_alias) or any(
+        p.is_symlink() and not (var_alias and p == Path("/var"))
+        for p in (path, *path.parents)
+    ):
         raise ValueError(f"setup root must not traverse symlinks or '..': {path}")
-    return path
+    return resolved if var_alias else path
 
 
 def _setup_path(root: Path, relative: str) -> Path:

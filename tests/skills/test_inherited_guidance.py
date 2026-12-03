@@ -30,7 +30,8 @@ PACKAGE_DOCUMENTS = {
     "roles/leader", "roles/manager", "roles/orchestrator", "roles/worker",
     "workstreams/boards", "workstreams/find-workstream", "workstreams/improve",
     "workstreams/iterate", "workstreams/merge", "workstreams/packet-dispatch",
-    "workstreams/plan", "workstreams/review",
+    "workstreams/plan", "workstreams/review", "workstreams/start-session",
+    "workstreams/hand-over", "workstreams/workspace-setup",
 }
 PACKAGE_SKILLS = {
     "otto-leader", "otto-manager", "otto-orchestrator", "otto-worker",

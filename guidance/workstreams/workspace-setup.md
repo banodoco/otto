@@ -8,6 +8,10 @@ description: Preview and apply bounded fresh or populated workspace file setup u
 
 Create a new workspace from the canonical package or explicitly propose bounded repository wiring for an existing workspace. Use the actual repository and workspace roots. This procedure does not enroll a project, start an agent, attest another host, install a release or publish.
 
+## Outcome
+
+A read-only preview names the bounded file effects and exact source evidence; apply records every outcome and preserves caller-owned bytes. Refusals and partial effects have a safe, inspectable recovery path without implying authority, custody or live installation.
+
 ## Inputs
 
 The exact authorized local file delta, the package and source identity, actual owner and intake record references (not a fabricated owner GO), selected optional structures, and the consumer's independently confirmed canonical context and current custody evidence. The owner of delivery resolves actual receipt and custody references; this setup boundary transports those references unchanged.
