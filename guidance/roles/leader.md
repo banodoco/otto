@@ -45,4 +45,6 @@ When the Lead's own session may stop without warning (a usage allowance, a lost 
 
 ## Workstreams
 
+For authorized starts and replacements, use [Start a session](../workstreams/start-session.md) and [Hand over work](../workstreams/hand-over.md).
+
 A [workstream](../stand-up.md#roles-and-authority) adds situation-specific steps **under this role**, not another role or approval system.

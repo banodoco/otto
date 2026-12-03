@@ -19,7 +19,7 @@ Use [triage](triage.md) for issue intake. Keep decisions and task progress in th
 
 ## Get the guidance
 
-Otto's shared roles, workstreams, glossary and run contract come with the installed Otto version. Read them there rather than maintaining copies in each workspace. To locate them even without an Otto checkout, run this with Python from the environment in which Otto is installed:
+Otto's shared roles, workstreams, glossary and run contract come with the installed Otto version. Read them there rather than maintaining copies in each workspace. Use the installed reader: `otto guidance list`, `otto guidance show otto:workstreams/start-session`, and `otto guidance show otto:workstreams/hand-over`. Use `otto guidance show otto:roles/worker` (or your assigned role) and `otto guidance show otto:run-contract` for the governing rules. A connector-only host reads these sources at the exact accepted package/source identity and names its proof owner; do not ask it to run shell commands it cannot run.\n\nFor a shell-capable reader that needs the physical location, this diagnostic uses Python from the environment in which Otto is installed:
 
 ~~~sh
 python3 -c 'from otto.templates import PACKAGE_ROOT; print(PACKAGE_ROOT / "guidance")'
@@ -27,7 +27,7 @@ python3 -c 'from otto.templates import PACKAGE_ROOT; print(PACKAGE_ROOT / "guida
 
 Read `stand-up.md` in that directory for the interview, `principles.md` for the reasons behind the rules, `run-contract.md` for the rules, `glossary.md` for terms, the appropriate document under `roles/` for your assigned role, and its linked procedures under `workstreams/`. Follow links relative to the actual guidance files, not this workspace.
 
-For this workspace's local agent documents, run `otto skills build` from the workspace. If authorized to install them for your agent, run `otto skills install --destination <directory>` with its actual skill directory. You can instead read the local source files under the configured agent source root (initially `agent/`) or read the generated `SKILL.md` directly when the agent does not list it. `otto workstreams --role <role> --search <words>` searches the configured local source root, not the installed guidance directory. No installation or role change is implied by reading these files.
+For this workspace's local agent documents, run `otto skills build` from the workspace. If authorized to install them for your agent, run `otto skills install --destination <directory>` with its actual skill directory. You can instead read the local source files under the configured agent source root (initially `agent/`) or read the generated `SKILL.md` directly when the agent does not list it. `otto workstreams --role <role> --search <words>` searches the effective inherited and configured local guidance. No installation or role change is implied by reading these files.
 
 ## The rules also apply to non-code work
 
