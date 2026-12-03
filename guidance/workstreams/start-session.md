@@ -42,6 +42,15 @@ This is an illustrative connector-only worker, not a running session or a new le
 - Return: early STATUS after push, then READY-PROOF with exact repository/branch/SHA, actual tests (or not run with reason), and remaining claims. No merge or task tick by the worker.
 - Refusal: if the owner decision is missing or the earlier writer retains custody, do not start. If only the shell is unavailable, the bounded connector path is usable only with the named proof owner and actual authorization.
 
+## Focused decision cases (planning only)
+
+| Selected evidence | Required disposition |
+| --- | --- |
+| Exact accepted brief and GO, resolved dependencies, one reserved holder, supported host and confirmed proof receiver | Prepare the bounded launch for its authorized sender; confirm actual first STATUS before reporting running. |
+| Same valid context, connector-only host with verified read/push/comment and a named manager-side proof venue | Prepare the same scoped task without invented shell execution; hand back the exact candidate and actual test claims. |
+| Missing owner GO, conflicting authority, missing brief or retained competing writer | Refuse work and name the decision receiver; a prepared fixture or role skill is not permission. |
+| No verified wake capability on a continuing role | Provide a manual handoff and identify the receiver; do not report unattended operation. |
+
 ## Source trace
 
 Generalized from Astrid-dev's [start-session](https://github.com/banodoco/astrid-dev/blob/7d7fea983e689240a2d9abc9c1770a98e358024f/agent/shared/workstreams/start-session.md), [ChatGPT task procedure](https://github.com/banodoco/astrid-dev/blob/7d7fea983e689240a2d9abc9c1770a98e358024f/agent/roles/worker/chatgpt-task.md), [manager chat procedure](https://github.com/banodoco/astrid-dev/blob/7d7fea983e689240a2d9abc9c1770a98e358024f/agent/roles/manager/chatgpt-chats.md), and [run contract](https://github.com/banodoco/astrid-dev/blob/7d7fea983e689240a2d9abc9c1770a98e358024f/agent/shared/run-contract.md). The start-session and manager-chat source blobs also match the F-3 requested comparison at [4e3c2b0d](https://github.com/banodoco/astrid-dev/tree/4e3c2b0d). Product paths, actual route settings, release placement, authorization transitions and tool commands remain local bindings.

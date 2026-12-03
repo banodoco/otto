@@ -28,6 +28,14 @@ The governing brief/card, [run contract](../run-contract.md#who-answers-for-a-ru
 
 The old holder has actually stopped writing or released the assignment, the new holder has acknowledged the exact continuation, and preserved records, evidence and claims remain traceable. Where confirmation is missing, the result is BLOCKED, never two writers.
 
+## Focused decision cases (planning only)
+
+| Selected evidence | Required disposition |
+| --- | --- |
+| Actual prior holder stopped/released; all committed, unpushed and uncommitted state accounted for; current exact head and accepted transfer | Replace with one new session at the same head, same task scope and inherited cursor/receipts. |
+| Prior writer silent but actual stop or local state unverified | Hold the reservation and refuse replacement; escalate to the actual custody owner. |
+| Prior holder stopped, but remote head differs from the accepted handoff | Refuse the stale continuation; return the exact mismatch to the owner rather than force-pushing or starting another branch. |
+
 ## Source trace
 
 Generalized from Astrid-dev's [hand-over](https://github.com/banodoco/astrid-dev/blob/7d7fea983e689240a2d9abc9c1770a98e358024f/agent/shared/workstreams/hand-over.md) (same blob at comparison [4e3c2b0d](https://github.com/banodoco/astrid-dev/tree/4e3c2b0d)) and [mailbox and wake limits](https://github.com/banodoco/astrid-dev/blob/7d7fea983e689240a2d9abc9c1770a98e358024f/agent/roles/orchestrator/codex-cloud-sessions.md#establish-the-mailbox). Timing, active-state projection, release carry and host-specific actions remain governed by the selected workspace/run.

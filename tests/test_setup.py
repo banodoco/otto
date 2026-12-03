@@ -266,6 +266,7 @@ class SetupTests(unittest.TestCase):
         intake = repo / ".github/ISSUE_TEMPLATE/intake.md"
         intake.write_bytes(b"our authored issue intake and vocabulary\n")
         config = root / "otto.toml"
+        config.chmod(0o600)
         initial_config = config.read_bytes()
         new_config = initial_config + b"\n# fixture: explicitly selected contribution mapping\n"
         options = dict(owner="README.md", intake="agent/triage.md",
@@ -295,6 +296,7 @@ class SetupTests(unittest.TestCase):
         result = cli.apply_setup(repo, root, files, preview_id=preview["preview_id"], **options)
         self.assertEqual(result["status"], "applied")
         self.assertEqual(config.read_bytes(), new_config)
+        self.assertEqual(cli._setup_observe(config)["mode"], 0o600)
         self.assertEqual(intake.read_bytes(), b"our authored issue intake and vocabulary\n")
         self.assertEqual(result["preservation_changes"], [])
         repeat = cli.preview_setup(repo, root, files, **options)

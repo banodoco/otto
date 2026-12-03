@@ -132,7 +132,8 @@ def _setup_path(root: Path, relative: str) -> Path:
     for parent in target.parents:
         if parent == root:
             break
-        if parent.is_symlink() or (parent.exists() and not parent.is_dir()):
+        if (parent.is_symlink() or (parent.exists() and not parent.is_dir())
+                or (parent / ".git").exists() or (parent / ".git").is_symlink()):
             raise ValueError(f"foreign setup parent: {parent}")
     return target
 
@@ -141,14 +142,30 @@ def _setup_observe(path: Path) -> dict | None:
     import os
     import stat
     try:
-        mode = path.lstat().st_mode
+        initial = path.lstat()
     except FileNotFoundError:
         return None
+    mode = initial.st_mode
     if stat.S_ISLNK(mode):
         return {"kind": "symlink", "sha256": _setup_hash(os.fsencode(os.readlink(path)))}
     if stat.S_ISREG(mode):
-        return {"kind": "file", "sha256": _setup_hash(path.read_bytes()),
-                "executable": bool(mode & 0o111)}
+        # Do not follow a link swapped in between the initial observation
+        # and the read. The caller still owns cooperative filesystem custody.
+        if not hasattr(os, "O_NOFOLLOW"):
+            raise ValueError("safe setup observation requires no-follow file access")
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        with os.fdopen(descriptor, "rb") as stream:
+            observed = os.fstat(stream.fileno())
+            if (not stat.S_ISREG(observed.st_mode)
+                    or (initial.st_dev, initial.st_ino) != (observed.st_dev, observed.st_ino)):
+                raise ValueError(f"setup file changed during observation: {path}")
+            content = stream.read()
+            final = os.fstat(stream.fileno())
+            if (observed.st_size, observed.st_mtime_ns, observed.st_mode) != (
+                    final.st_size, final.st_mtime_ns, final.st_mode):
+                raise ValueError(f"setup file changed during observation: {path}")
+        return {"kind": "file", "sha256": _setup_hash(content),
+                "mode": stat.S_IMODE(observed.st_mode), "executable": bool(observed.st_mode & 0o111)}
     return {"kind": "directory" if stat.S_ISDIR(mode) else "foreign"}
 
 
@@ -156,7 +173,7 @@ def _setup_desired(content: bytes | str) -> dict:
     import os
     if isinstance(content, str):
         return {"kind": "symlink", "sha256": _setup_hash(os.fsencode(content))}
-    return {"kind": "file", "sha256": _setup_hash(content), "executable": False}
+    return {"kind": "file", "sha256": _setup_hash(content), "mode": 0o644, "executable": False}
 
 
 def _setup_git(root: Path, *args, optional=False, raw=False) -> str:
@@ -179,7 +196,12 @@ def _setup_source(root: Path) -> tuple[dict, dict]:
     if Path(_setup_git(root, "rev-parse", "--show-toplevel")).resolve() != root:
         raise ValueError("setup requires the actual Git repository root")
     head = _setup_git(root, "rev-parse", "--verify", "HEAD", optional=True)
+    origin = _setup_git(root, "config", "--get", "remote.origin.url", optional=True)
+    identity = re.fullmatch(r"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)"
+                            r"([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?", origin)
+    # Never echo an arbitrary remote URL: it may contain credentials.
     source = {"head": head or None,
+              "origin_identity": identity.group(1) if identity else None,
               "tree": _setup_git(root, "rev-parse", "HEAD^{tree}") if head else None,
               "ref": _setup_git(root, "symbolic-ref", "-q", "HEAD", optional=True) or None,
               "index_sha256": _setup_hash(_setup_git(root, "ls-files", "-z", "--stage",
@@ -280,6 +302,8 @@ def preview_setup(repo_root: Path, workspace_root: Path, files: dict[str, bytes 
     if not workspace_root.is_relative_to(repo_root):
         raise ValueError("workspace must be within its repository root")
     if fresh:
+        if repo_root == workspace_root and not repo_root.parent.is_dir():
+            raise ValueError("fresh standalone workspace requires an existing parent directory")
         if workspace_root.exists() or workspace_root.is_symlink():
             raise ValueError(f"workspace destination already exists: {workspace_root}")
         if repo_root == workspace_root:
@@ -290,6 +314,10 @@ def preview_setup(repo_root: Path, workspace_root: Path, files: dict[str, bytes 
     else:
         if not workspace_root.is_dir() or not (workspace_root / "otto.toml").is_file():
             raise ValueError("setup adoption requires an existing workspace declaration")
+        if not owner or not intake:
+            raise ValueError("populated setup requires the actual owner and intake record references")
+        if Path(_setup_git(workspace_root, "rev-parse", "--show-toplevel")).resolve() != repo_root:
+            raise ValueError("workspace is in a different Git repository")
         source, observed = _setup_source(repo_root)
     # Do not let a caller-supplied package dictionary attest stale or
     # fabricated local package evidence; re-observe the actual package.
@@ -315,9 +343,12 @@ def preview_setup(repo_root: Path, workspace_root: Path, files: dict[str, bytes 
                     or not isinstance(reviewed["before"], dict)
                     or reviewed["before"].get("kind") != "file"
                     or reviewed["before"].get("executable") is not False
+                    or not isinstance(reviewed["before"].get("mode"), int)
+                    or reviewed["before"]["mode"] & ~0o666
                     or not isinstance(reviewed["owner"], str) or not reviewed["owner"].strip()
                     or not isinstance(reviewed["authority"], str) or not reviewed["authority"].strip()):
                 raise ValueError(f"reviewed update requires exact non-executable file identity, owner and authority: {relative}")
+            after["mode"] = reviewed["before"]["mode"]
             state = ("unchanged" if before == after else
                      "update" if before == reviewed["before"] else "refused")
         else:
@@ -339,11 +370,18 @@ def preview_setup(repo_root: Path, workspace_root: Path, files: dict[str, bytes 
                 if not identity or identity["kind"] != "file":
                     raise ValueError(f"owner/intake must name an existing regular record: {reference}")
                 references[reference] = identity
+    directories = set()
+    for effect in effects:
+        if effect["state"] == "create":
+            target = _setup_path(repo_root, effect["path"])
+            directories.update(p.relative_to(repo_root).as_posix() for p in target.parents
+                               if p != repo_root and p.is_relative_to(repo_root) and not p.exists())
     proposed = {"operation": "fresh" if fresh else "adopt", "repository_root": str(repo_root),
                 "workspace_root": str(workspace_root), "source": source, "package": package,
                 "owner_record": owner, "intake_record": intake, "record_identities": references,
                 "context": context or {},
-                "effects": effects, "preserved": {p: v for p, v in observed.items() if p not in files},
+                "effects": effects, "planned_directories": sorted(directories),
+                "preserved": {p: v for p, v in observed.items() if p not in files},
                 "refusals": refusals,
                 "rollback": ("no automatic undo; inspect actual results, remove only reviewed unchanged creations "
                              "or restore retained reviewed prior bytes only while the result still matches"),
@@ -392,7 +430,7 @@ def _setup_update(root: Path, relative: str, content: bytes, before: dict) -> No
         try:
             pending.write(content)
             pending.close()
-            os.chmod(temporary, 0o644)
+            os.chmod(temporary, before["mode"])
             path = _setup_path(root, relative)
             if _setup_observe(path) != before:
                 raise ValueError(f"reviewed update changed before publication: {relative}")
@@ -454,7 +492,26 @@ def apply_setup(repo_root: Path, workspace_root: Path, files: dict[str, bytes | 
             if current != effect["before"]:
                 result["uncertain"].append({"path": relative, "observed": current})
             result["status"] = "partial" if result["completed"] or result["uncertain"] else "failed"
+            _setup_account(root, preview, result)
             return result
+    _setup_account(root, preview, result)
+    if result["preservation_changes"] or result["uncertain"]:
+        result["status"] = "partial" if result["completed"] else "refused"
+        result["reason"] = "preserved source changed during application; inspect custody"
+    else:
+        result["status"] = "applied" if result["completed"] else "no-op"
+    return result
+
+
+def _setup_account(root: Path, preview: dict, result: dict) -> None:
+    result["observed_new_directories"] = []
+    for relative in preview["planned_directories"]:
+        try:
+            path = _setup_path(root, relative)
+            if path.is_dir() and not path.is_symlink():
+                result["observed_new_directories"].append(relative)
+        except (OSError, ValueError):
+            result["uncertain"].append({"path": relative, "observed": {"kind": "unknown"}})
     result["preservation_changes"] = []
     for relative, expected in preview["preserved"].items():
         try:
@@ -463,12 +520,16 @@ def apply_setup(repo_root: Path, workspace_root: Path, files: dict[str, bytes | 
             observed = {"kind": "unknown"}
         if observed != expected:
             result["preservation_changes"].append({"path": relative, "before": expected, "after": observed})
-    if result["preservation_changes"]:
-        result["status"] = "partial" if result["completed"] else "refused"
-        result["reason"] = "preserved source changed during application; inspect custody"
-    else:
-        result["status"] = "applied" if result["completed"] else "no-op"
-    return result
+    # A new standalone workspace has no repository source yet. In a real
+    # repository, report source or index drift as an uncertain custody event.
+    if preview["operation"] == "adopt" or preview["repository_root"] != preview["workspace_root"]:
+        try:
+            source, _ = _setup_source(root)
+            if source != preview["source"]:
+                result["preservation_changes"].append({"source_before": preview["source"],
+                                                       "source_after": source})
+        except (OSError, ValueError, RuntimeError) as exc:
+            result["preservation_changes"].append({"source_observation_error": str(exc)})
 
 
 def _setup_workflow(workspace_relative: str) -> bytes:
