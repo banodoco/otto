@@ -34,6 +34,7 @@ def _parser() -> argparse.ArgumentParser:
     new = commands.add_parser("new", help="create a starter workspace")
     new.add_argument("directory", type=Path)
     new.add_argument("--name", help="workspace name (lowercase kebab-case)")
+    new.add_argument("--without-vision", action="store_true", help="omit the structured vision scaffold")
 
     commands.add_parser("list", help="list workspace contents")
     guidance = commands.add_parser("guidance", help="read packaged and local guidance")
@@ -86,7 +87,7 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _new_workspace(directory: Path, name: str | None) -> int:
+def _new_workspace(directory: Path, name: str | None, *, vision: bool = True) -> int:
     """Create a fresh workspace without a checkout or an adapter."""
     target = directory.absolute()
     if name is None:
@@ -99,17 +100,20 @@ def _new_workspace(directory: Path, name: str | None) -> int:
     if target.exists() or target.is_symlink():
         raise ValueError(f"workspace destination already exists: {target}")
 
-    starter = Path(__file__).resolve().parent / "starter"
-    # copytree refuses an existing destination, including a race with mkdir.
-    # Do not silently overwrite an existing workspace or copy from the CWD.
-    shutil.copytree(starter, target)
-    config_path = target / "otto.toml"
-    config_path.write_text(
-        config_path.read_text(encoding="utf-8")
-        .replace('name = "workspace"', f'name = "{name}"')
-        .replace('skill_namespace = "workspace-"', f'skill_namespace = "{name}-"'),
-        encoding="utf-8",
-    )
+    from .templates import starter_files
+
+    files = dict(starter_files(vision=vision))
+    files["otto.toml"] = (files["otto.toml"].decode("utf-8")
+                          .replace('name = "workspace"', f'name = "{name}"')
+                          .replace('skill_namespace = "workspace-"', f'skill_namespace = "{name}-"')
+                          .encode("utf-8"))
+    # Reserve the destination exclusively, including a race with mkdir.
+    target.mkdir(parents=True, exist_ok=False)
+    for relative, content in sorted(files.items()):
+        path = target / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("xb") as stream:
+            stream.write(content)
     # Reuse the packaged common pack, so TP-5's template is the one source.
     shutil.copytree(PACKAGE_ROOT / "templates" / "project",
                     target / "projects" / "templates" / "project")
@@ -256,7 +260,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--base and one of --event or --body-file must be supplied together")
     try:
         if args.command == "new":
-            return _new_workspace(args.directory, args.name)
+            return _new_workspace(args.directory, args.name, vision=not args.without_vision)
         if args.command == "list" and args.root.is_dir():
             try:
                 (args.root / "otto.toml").lstat()

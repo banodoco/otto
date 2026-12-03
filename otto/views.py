@@ -457,7 +457,8 @@ def load_views(workspace) -> tuple[tuple[View, ...], list[str]]:
     indexes, index_errors = workstream_index_views(
         workspace.root, workspace.skill_config,
         marker_prefix=registration.marker_prefix if registration else None)
-    builtins = _builtin_views(workspace) + indexes
+    from .templates import vision_summary_view
+    builtins = _builtin_views(workspace) + indexes + vision_summary_view(workspace)
     if registration is None:
         return builtins, index_errors
     declaration = ("views", "register")

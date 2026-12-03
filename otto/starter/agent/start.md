@@ -19,7 +19,9 @@ Use [triage](triage.md) for issue intake. Keep decisions and task progress in th
 
 ## Get the guidance
 
-Otto's shared roles, workstreams, glossary and run contract come with the installed Otto version. Read them there rather than maintaining copies in each workspace. Use the installed reader: `otto guidance list`, `otto guidance show otto:workstreams/start-session`, and `otto guidance show otto:workstreams/hand-over`. Use `otto guidance show otto:roles/worker` (or your assigned role) and `otto guidance show otto:run-contract` for the governing rules. A connector-only host reads these sources at the exact accepted package/source identity and names its proof owner; do not ask it to run shell commands it cannot run.\n\nFor a shell-capable reader that needs the physical location, this diagnostic uses Python from the environment in which Otto is installed:
+Otto's shared roles, workstreams, glossary and run contract come with the installed Otto version. Read them there rather than maintaining copies in each workspace. Use the installed reader: `otto guidance list`, `otto guidance show otto:workstreams/start-session`, and `otto guidance show otto:workstreams/hand-over`. Use `otto guidance show otto:roles/worker` (or your assigned role) and `otto guidance show otto:run-contract` for the governing rules. A connector-only host reads these sources at the exact accepted package/source identity and names its proof owner; do not ask it to run shell commands it cannot run.
+
+For a shell-capable reader that needs the physical location, this diagnostic uses Python from the environment in which Otto is installed:
 
 ~~~sh
 python3 -c 'from otto.templates import PACKAGE_ROOT; print(PACKAGE_ROOT / "guidance")'
