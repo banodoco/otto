@@ -140,7 +140,7 @@ A Claude cloud session can run Codex in its own container (see the workspace-own
 
 **Codex workers (default):** The Claude session manages: it briefs each card, starts one `codex exec` per card on the card's route, checks the result, commits and integrates. Use for a project run from a task list. This is what "Codex does the bulk of the work" means unless the owner says otherwise.
 
-This section is the home of the default Codex worker choice; other documents link here. Each route's model is in the [run contract's table](../run-contract.md#routing-and-bindings). Don't add a separate Codex manager by default, and never tell a session to "run the Codex manager" when you mean "send the cards to Codex".
+This section is the home of the default Codex worker choice; other documents link here. Each route's model is in the [route family table](../settings.md#route-model-families). Don't add a separate Codex manager by default, and never tell a session to "run the Codex manager" when you mean "send the cards to Codex".
 
 **The following instructions apply only when you have chosen a Codex manager.**
 
@@ -157,7 +157,7 @@ This section is the home of the default Codex worker choice; other documents lin
 
 **For Codex workers under a Claude manager:** You stay the manager: check each result is inside the card's scope, re-run every proof the card names, then commit and integrate. Don't start a Codex manager unless your `Run start` line says to.
 
-The choice between the two shapes is made in this section. The worker instructions are for Codex workers under a Claude manager; the instructions on briefing and hosting a manager are for a Codex manager. Which model each route uses is the run contract's [table](../run-contract.md#routing-and-bindings).
+The choice between the two shapes is made in this section. The worker instructions are for Codex workers under a Claude manager; the instructions on briefing and hosting a manager are for a Codex manager. Which model each route uses is the [route family table](../settings.md#route-model-families).
 
 Use this when a Claude manager session keeps managing (briefing, checking diffs, ruling, integrating) and its workers run on Codex. It needs no runner, keep-alive or mailbox: each task is one `codex exec` call that returns when the task is done.
 

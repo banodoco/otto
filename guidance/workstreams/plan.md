@@ -81,7 +81,7 @@ In the workspace tasks template, every task has a **scope** (the paths, and any 
 
 - **Scope detail:** name the functions or classes too (`path:symbol`) when the task changes only part of a file.
 
-- **A route:** `N`, `X`, `S` or `T`, as the [run contract](../run-contract.md#routing-and-bindings) defines them. Use `S` where correctness needs the deepest reasoning (a protocol never run end to end, security, data safety, migration). Split taste out of larger tasks, so the functional change is `N`, `X` or `S` and the wording or polish is its own small `T` task.
+- **A route:** `N`, `X`, `S` or `T`, as [settings](../settings.md#route-model-families) defines them. Use `S` where correctness needs the deepest reasoning (a protocol never run end to end, security, data safety, migration). Split taste out of larger tasks, so the functional change is `N`, `X` or `S` and the wording or polish is its own small `T` task.
 
 ## Dependencies and proof
 

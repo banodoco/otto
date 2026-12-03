@@ -31,7 +31,7 @@ A **worker** owns a bounded assignment; see [Authority](#authority) for the owne
 
 Workers need no extra workstream merely to change tool or environment; the chosen workstream and task brief supply that detail. A fresh ChatGPT **packet manager** instead follows [Manage's packet workstream](../workstreams/packet-dispatch.md#receive-implement-submit).
 
-For the manager briefing Codex workers, **the brief is the same four things** as for any worker: one outcome, the exact repository, branch and files or selectors, what done looks like, and what to return. Add the run contract's rules that Codex cannot infer: [commits only](../run-contract.md#scope-source-identity-and-state), no model names in commit messages, [never edit, skip or weaken a test or check to get a pass](../run-contract.md#checks-and-failure-repair), and [stop after three attempts or 45 minutes](../run-contract.md#cheapest-model-first).
+For the manager briefing Codex workers, **the brief is the same four things** as for any worker: one outcome, the exact repository, branch and files or selectors, what done looks like, and what to return. Add the run contract's rules that Codex cannot infer: [commits only](../run-contract.md#scope-source-identity-and-state), no model names in commit messages, [never edit, skip or weaken a test or check to get a pass](../run-contract.md#checks-and-failure-repair), and [worker stop](../settings.md#worker-stop).
 
 ## Handoff
 

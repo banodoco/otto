@@ -37,7 +37,7 @@ Own the engineering quality of **the assignment you were given**. Work from its 
 
 4. **Prove the user path.** Evidence names the exact candidate, command, environment and outcome; tests alone may not demonstrate a working user journey.
 
-5. **Use proportionate judgment.** Choose the [cheapest viable route](../run-contract.md#cheapest-model-first); escalate repeated misses or consequential decisions.
+5. **Use proportionate judgment.** Choose the [cheapest viable route](../workstreams/iterate.md#select-and-escalate-route); escalate repeated misses or consequential decisions.
 
 6. **Decisions must survive the session.** Record consequential rulings in the existing plan record (whole project) or packet handoff (fresh session); never treat another agent's advice as authority.
 
@@ -109,11 +109,11 @@ Apply the [general Manage principles](manager.md) and the [run contract](../run-
 
 **Dispatch.** Send each ready task to a subagent on its route. In the card put its outcome, scope (what it may change; a path includes its own tests, wherever they live), dependencies, exact starting versions, acceptance check and authority.
 
-- Tell an X or S task to delegate research, reading, mechanical edits and checks to N helpers. Send a T task what [its rule](../run-contract.md#who-answers-for-a-run) lists and have it return the exact before and after.
+- Tell an X or S task to delegate research, reading, mechanical edits and checks to N helpers. Send a T task what [its rule](../workstreams/iterate.md#taste-task) lists and have it return the exact before and after.
 
 - Tell every task to add commits only ([run contract](../run-contract.md#scope-source-identity-and-state)).
 
-- Escalate by the [stopping thresholds](../run-contract.md#cheapest-model-first): re-route a failure to X with the worker's notes, don't try again.
+- Escalate by the [stopping thresholds](../workstreams/iterate.md#select-and-escalate-route): re-route a failure to X with the worker's notes, don't try again.
 
 - Keep independent tasks moving while one is blocked.
 

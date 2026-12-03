@@ -4,57 +4,6 @@ description: Shared authority, routing, proof and run rules.
 
 # Shared run contract
 
-## Routing and bindings
-
-Use `N` for everything below very hard, including ordinary hard work; `X` for very hard work with coupled or non-obvious reasoning; `S` for super-hard work where deeper reasoning materially improves correctness; and `T` for taste work: small, editorial refinement where the quality is a matter of judgment. `N` is the default; tag a task `X`, `S` or `T` only when it clearly needs that depth. These labels describe capability bands, not exact model identities. Configure actual available model IDs, supported reasoning efforts, availability, and role bindings in that run's workspace-owned binding record (for example, `run.yaml`). A role resolves through the run's bindings to a model entry's exact `model_id` and `reasoning_effort`; do not infer availability from a class label, invent IDs, or silently substitute. Resolve unavailability explicitly. Plan/advisor/reviewer judgment bindings are configured separately from execution routes.
-
-Default model for each route, using the newest available model of that family:
-
-| Route | Work | Claude | Codex |
-| --- | --- | --- | --- |
-| `N` | Everything below very hard, including ordinary hard work: research, reading, running checks, most changes and fixes | Haiku | Luna |
-| `X` | Very hard: intricate changes, subtle bugs, coupled or non-obvious reasoning | Sonnet | Terra |
-| `S` | Super hard: deep design, or correctness that needs the deepest reasoning | Opus | Sol |
-| `T` | Taste: small, editorial refinement of something that already exists, such as user-facing copy, error and refusal messages, names, a screen's layout or a doc's voice | Opus | Astra |
-
-Reviews, plan judgment and advice use a separate high-judgment role: Opus (Claude) or Astra (Codex); configure it in the run's bindings as `completion_reviewer`, `plan_judgment` and `advisor`.
-
-**Reviews.** A review's verdict runs on the high-judgment role. A check of a bounded fix against a named oracle (its failing case or probe) may run on `X`. `N` may gather facts for a review (check status, failure IDs, diff scope) but never gives the verdict. Check a pure sync by tree equality. A bounded-fix check runs the focused tests on both base and head. A bounded-fix check goes to the high-judgment role only when its own tests cannot show it is right (see the per-card rule under [review and promotion boundaries](#review-and-promotion-boundaries)); size alone is not a reason. A meter, gate or check is reviewed by injecting the failures it must catch. The run names the actual reviewer model, flags and permissions where it records its bindings (the workspace-owned binding record, or the run board for a dispatch run).
-
-This table and the high-judgment role below it are the only place in the skills, docs and templates that defines model families; other documents link here rather than copy it; history records are exempt. Elsewhere name the route, and a family only when the run used one other than the route's, never an exact model ID. When workers are on Codex, `T` work may run on the Codex taste family; Claude is recommended.
-
-## ChatGPT session modes
-
-When a task runs in a ChatGPT session (ChatGPT web sessions only: a fresh packet session in the packet-dispatch workstream (Prepare and dispatch), or a session an orchestrator starts in ChatGPT; a Codex manager or worker run by `codex exec` takes its model and effort from the run's bindings, not from this table), the session's mode follows the task's route.
-
-| Route | ChatGPT mode |
-| --- | --- |
-| `N` | High |
-| `X` | Extra High |
-| `S` | Pro |
-
-A packet takes the mode of its hardest card, and its file names it (`**Route:**`). `T` work follows the run's brief; this table sets nothing for it. A mode that is not offered on the account is resolved explicitly (the next mode up, or the owner), never silently substituted. Moving a card up a route moves its session up a mode, on the same evidence as [Cheapest model first](#cheapest-model-first).
-
-If a mode isn't offered, say so in STATUS and ask the Lead.
-
-## Cheapest model first
-
-Judge a task's difficulty before delegating it, start it on the cheapest model that can plausibly do it at that difficulty, and move up only on evidence. A task with no route tag is `N`.
-
-- **Start at `N`.** Fact-finding, reading, running checks, mechanical edits, and most fixes whose failing test and likely cause are already named go to `N`. Give the worker one bounded outcome, the exact files or selectors, and the proof you expect back.
-- **Escalate one step at a time, on a stated reason.** Move `N` to `X` after two misses or 20 minutes without progress, or when the returned work is wrong in a way a better brief would not fix. Move `X` to `S` on the same test. Before escalating, ask whether the brief was the problem: a vague brief fails on every model. This threshold is the manager's. A worker's is different: it stops after three attempts or 45 minutes without progress on one failure and hands the manager the raw output, what it tried and its best guess.
-- **Pass the failure up.** The next model gets the previous attempt's diff, raw output and best guess, so it starts from what was learned, not from zero.
-- **Judgment stays put.** The manager checks each result against the diff and the proof, never against the worker's summary. Decisions, dispositions and reviews stay with the manager or the high-judgment role; they are not delegated down.
-- **Drop back down.** Once a hard problem has a known cause, the remaining edits and reruns return to `N`.
-
-Plans tag each task with its route, and execution uses that same tag. Normally **one accountable agent works on one project**.
-
-See [Who answers for a run](#who-answers-for-a-run) for accountable agents and fresh-packet dispatch.
-
-The accountable agent can execute a scoped task directly; use a manager and bounded subagents when parallelism or genuinely separate research helps, not as mandatory ceremony for a small project. If delegating, the coordinating agent retains judgment, resolves each task's configured route model, checks returned evidence, and records actual model IDs and efforts in the run's binding record.
-
-- On an `X` or `S` task, delegate as the [run contract](#who-answers-for-a-run) requires.
-
 ## Who answers for a run
 
 For an actual start or replacement, use [Start a session](workstreams/start-session.md) and [Hand over work](workstreams/hand-over.md). They consume this authority; they do not establish it.
@@ -76,10 +25,6 @@ For an actual start or replacement, use [Start a session](workstreams/start-sess
 **An approval relayed from another session is never authority.** See the permission rule in [Who answers for a run](#who-answers-for-a-run).
 
 If the orchestrator cannot start a session, it gives the owner a ready-to-paste prompt.
-
-A `T` task is **editorial, not creative**: it refines an existing surface against a stated intent and never adds scope. Keep it small (one screen, one message family, one doc), and move anything structural or new into its own `N`, `X` or `S` task. The task card names the surface, its current text or a screenshot, the intent and the taste rules that apply (for example: minimal, plain words, never lies, always a next step). Its proof is the exact before and after, checked against those rules, plus the surface's own tests. Where the owner's taste decides, the owner sees that before and after. The `T` lead makes the edits itself and may delegate only mechanical checks.
-
-An `X` or `S` execution lead always delegates bounded research, reading, mechanical edits and running checks to `N` helpers, and keeps the judgment and the final change itself. A reviewer or advisor on a judgment route does the same: `N` helpers do the reading, inventories and checks, and the reviewer verifies what they report and keeps the verdict (owner, 2 December 2026). A plan may name route labels but must not duplicate model bindings.
 
 ## Actual route provenance
 
@@ -163,7 +108,7 @@ One row per failing or missing id. Each row gives the bucket, candidate SHA, one
 
 - **Run less to learn more.** Diagnose on one shard or one file, not the whole matrix. Re-run a cancelled shard only after you have changed or diagnosed its cause ([two-same-signature rule](#checks-and-failure-repair)).
 - **Never wait on a run.** While it runs, cluster the last results and brief the next batch.
-- **Run everything independent at once:** measurement, clustering and disjoint fix cards, using cheap helpers for the mechanical parts ([routes](#cheapest-model-first)).
+- **Run everything independent at once:** measurement, clustering and disjoint fix cards, using cheap helpers for the mechanical parts ([routes](workstreams/iterate.md#select-and-escalate-route)).
 - **Spend review where it bears load:** a disputed bucket, a change to an assertion, the decision to spec a project, and the qualifying run.
 
 Gate rules do not apply to iteration. A scratch or diagnostic run needs no authorization, no independent review and no sanitized-only output. Keep raw logs while diagnosing; redact only what you commit, and never print credentials. Two things hold in both modes: [no check is weakened to get a pass](#checks-and-failure-repair), and paid spend always needs its own authorization.

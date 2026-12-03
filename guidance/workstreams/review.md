@@ -52,13 +52,13 @@ Never merge something the suspicious-content pass flagged, however small.
 
 Never [weaken or skip a failing check](../run-contract.md#checks-and-failure-repair) to get a PR in.
 
-**For Codex-hosted reviews:** choose and escalate routes as the run contract's [cheapest-model-first rules](../run-contract.md#cheapest-model-first) say. Reviews go to the high-judgment role's Codex model, run read-only (`-s read-only`) on the exact commit range and given the previous round's report. See [Routing and bindings](../run-contract.md#routing-and-bindings) for the canonical taste-task binding.
+**For Codex-hosted reviews:** choose and escalate routes as the [route escalation rules](../workstreams/iterate.md#select-and-escalate-route) say. Reviews go to the high-judgment role's Codex model, run read-only (`-s read-only`) on the exact commit range and given the previous round's report. See [Routing and bindings](../settings.md#route-model-families) for the canonical taste-task binding.
 
 - **A review is independent of the work it reviews.** The reviewer is never the worker that wrote the change and is not briefed with the author's conclusions, only the commit range, the rules that apply and the questions to press on.
 
 ## Findings and dispositions
 
-**For the Lead's packet Review:** accept, merge within existing authority, open the `tasks.md` progress PR and post DONE; or list the rework on the PR and post a DECISION. Accept a gate only after the reviewer injects the realistic failures in its brief and sees the gate reject them. Judge against that threat model and leave crafted bypasses out of the findings. Route each reviewer by the [run contract](../run-contract.md#routing-and-bindings).
+**For the Lead's packet Review:** accept, merge within existing authority, open the `tasks.md` progress PR and post DONE; or list the rework on the PR and post a DECISION. Accept a gate only after the reviewer injects the realistic failures in its brief and sees the gate reject them. Judge against that threat model and leave crafted bypasses out of the findings. Route each reviewer by the [run contract](../settings.md#route-model-families).
 
 One of three outcomes, said plainly on the PR: **merged**, **changes requested** (each finding with its file and line and what would fix it), or **brought to the owner** with a recommendation.
 
@@ -73,3 +73,9 @@ For whole-project completion, **review** once every task before the review row i
 - give the integrated candidate to the `completion_reviewer` for a round;
 
 - add each finding as a row directly below the review row (`R<round>.<n>`, or the plan's prefix); rounds, stopping and a blocking finding left after the last round follow the [run contract](../run-contract.md#review-and-promotion-boundaries).
+
+## Choose review evidence
+
+**Reviews.** A review's verdict runs on the high-judgment role. A check of a bounded fix against a named oracle (its failing case or probe) may run on `X`. `N` may gather facts for a review (check status, failure IDs, diff scope) but never gives the verdict. Check a pure sync by tree equality. A bounded-fix check runs the focused tests on both base and head. A bounded-fix check goes to the high-judgment role only when its own tests cannot show it is right (see the [per-card review rule](../run-contract.md#review-and-promotion-boundaries)); size alone is not a reason. A meter, gate or check is reviewed by injecting the failures it must catch. The run names the actual reviewer model, flags and permissions where it records its bindings (the workspace-owned binding record, or the run board for a dispatch run).
+
+Use [judgment bindings](../settings.md#judgment-bindings) and [bounded fact delegation](iterate.md#delegate-bounded-facts). The verdict is the reviewer's; an N helper never gives it.
