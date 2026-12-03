@@ -103,34 +103,6 @@ Put no model name in a commit message.
 
 **Planning authorizes no execution or promotion** ([run contract](#scope-source-identity-and-state)), and performs no implementation testing unless specifically requested; planning-document PRs still run relevant doc validators and focused unit tests ([checks](#checks-and-failure-repair)).
 
-## Decisions ledger when the owner is unavailable
-
-When work proceeds without the owner (for example, a contributor or agent helping while the owner is offline or out of quota), keep a decisions ledger from the template below. Record any proposed change to the written plan, an in-scope best guess where it is silent, any stop-and-ask decision awaiting authority (such as a conflict where both sides change one statement), the trajectory inferred, and improvements not built. Include evidence, the candidate SHA when one exists, and how to revert. A provisional proposal is never permission to execute work outside the accepted scope or bypass a stop. This is the concrete need under [Scope, source identity, and state](#scope-source-identity-and-state): it lets the owner accept, change or revert each call later, without rereading the run. A ledger entry is never authorization: stop-and-ask boundaries remain stops, and anything that lands still needs the owner's go.
-
-Keep one ledger per run, next to the run's evidence. The owner reconciles it later, row by row: accept, change or revert.
-
-Types:
-- **override**: deviated from the written plan.
-- **guess**: the plan was silent or ambiguous, and we picked.
-- **STOP-proposal**: the plan says stop and ask; we recorded both sides, chose a proposed resolution and kept going only on independent authorized work.
-- **improvement**: a suggested change to a plan or process; not built unless approved.
-
-| # | Type | Plan / task | What we did | Why (evidence: file:line, log, SHA) | Candidate SHA | How to revert | Owner verdict |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | | | | | | | |
-
-**Inferred trajectory:** What the recent plan and owner decisions suggest the owner is steering toward, and how that shaped the guesses above. Keep it short; it is the tie-breaker you used, stated so the owner can correct it.
-
-**Not built (ideas for approval):** What, why, rough cost.
-
-## Coordination: boards and check-ins
-
-- **Where to post.** Your own updates go on your own board. A message about a plan goes on that plan's board. Reply where the message was posted.
-- **Chain.** The Lead addresses orchestrators. An orchestrator addresses its manager. A manager relays to packet sessions. Peer orchestrators may post on each other's boards about shared code.
-- **Hourly update.** Leads, orchestrators and managers post one STATUS an hour on their own board, in 10 lines or fewer ("no change" is one line). It lists what was acted on since the last update, which replaces standalone ACKs. Packets post only milestones: early STATUS, READY-*, BLOCKED and DONE. Post each message once, to one addressee.
-- **Read by cursor.** Read your board after your last processed cursor, putting the cursor in your STATUS. Read your parent's board for messages addressed to you. Re-read `run.md` Standing rulings only when it has a newer commit.
-- **Waking and urgency.** Every Claude role and every manager creates its own hourly scheduled task at start-up, at a minute other than :30, checks that it fires, and never disables another session's task. A Claude cloud session also keeps a keep-awake loop. `send_message` is a Claude-to-Claude doorbell for what can't wait an hour. ChatGPT sessions post BLOCKED instead.
-
 ## Checks and failure repair
 
 **Prove:** Record proof as this section and [Actual route provenance](#actual-route-provenance) say. A green wrapper is not proof of the work itself.

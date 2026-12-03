@@ -1,5 +1,6 @@
 ---
 description: Prepare and receive one authorized session using the governing brief, actual host capabilities and verified source identity.
+parent: otto:workstreams/coordination
 ---
 
 # Start a session

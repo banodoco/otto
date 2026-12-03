@@ -78,7 +78,7 @@ Use when a fresh ChatGPT session receives **one** accepted packet from the [Orch
 
 0. **Check your mode** against your packet's Route ([ChatGPT session modes](../run-contract.md#chatgpt-session-modes)); if it differs, say so in your first STATUS.
 
-1. **Receive.** Read your board and the Lead board ([rules](../run-contract.md#coordination-boards-and-check-ins)) for messages to you; do so again on every resume and before finishing. Confirm scope, proof, dependencies, working repository, base and **PR target**, limits and authorization. Startup confirms only what the connector does: read files, push a branch, open a draft PR, comment. The start message is the owner's; the board's Authority section bounds it and its Standing rulings bind you ([run contract](../run-contract.md#who-answers-for-a-run)).
+1. **Receive.** Read your board and the Lead board ([rules](boards.md#read-by-cursor)) for messages to you; do so again on every resume and before finishing. Confirm scope, proof, dependencies, working repository, base and **PR target**, limits and authorization. Startup confirms only what the connector does: read files, push a branch, open a draft PR, comment. The start message is the owner's; the board's Authority section bounds it and its Standing rulings bind you ([run contract](../run-contract.md#who-answers-for-a-run)).
 
 2. **Implement.** Work directly, and link the plan/task IDs.
 

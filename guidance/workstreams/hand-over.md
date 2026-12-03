@@ -1,5 +1,6 @@
 ---
 description: Preserve the sole writer and exact continuation evidence when a session or bounded task author is replaced.
+parent: otto:workstreams/coordination
 ---
 
 # Hand over work

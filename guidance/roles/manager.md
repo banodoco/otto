@@ -161,9 +161,9 @@ If you're resumed after a restart, rebuild your state from durable records first
 
 ## Report
 
-Report whole-project completion evidence as set out in [Final handoff](../workstreams/review.md#final-handoff). Every manager reports hourly by the run contract's [coordination rules](../run-contract.md#coordination-boards-and-check-ins); packet sessions submit PRs/proof on their board and stop.
+Report whole-project completion evidence as set out in [Final handoff](../workstreams/review.md#final-handoff). Every manager reports hourly by the run contract's [coordination rules](../workstreams/check-in.md#report-by-role); packet sessions submit PRs/proof on their board and stop.
 
-Post the hourly STATUS on the plan's board ([rules](../run-contract.md#coordination-boards-and-check-ins)).
+Post the hourly STATUS on the plan's board ([rules](../workstreams/check-in.md#report-by-role)).
 
 ## Workstreams
 
