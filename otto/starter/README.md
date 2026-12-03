@@ -36,3 +36,13 @@ This does not create owner authority, start work, enroll delivery, install skill
 To propose a root CI workflow, use `--ci` with an exact Otto release pin already declared in the workspace configuration: `[otto]`, `commit` (full SHA) and `tag`. Setup compares the exact advertised tag with the commit, never a version string. CI independently verifies the tag, installs by immutable commit, builds local skills and checks. With a nested workspace the workflow and issue template are still at the Git repository root. Without `--candidate`, setup requires matching installed VCS provenance. No setup command installs a package or changes live settings.
 
 If apply fails, inspect the completed, failed, uncertain and unattempted effects. Never remove someone else's content or retry uncertain effects blindly. For adoption, refresh the preview: exact equal bytes are skipped, different bytes refuse. For a partially created new workspace, inspect the reviewed creations before any separately authorized cleanup; another `new` refuses that destination. There is no global rollback.
+
+## Release delivery (optional)
+
+Ordinary project-only workspaces need no release. For explicit release → lane → existing-project composition, locate the installed delivery resource instructions with:
+
+~~~sh
+python3 -c 'from otto.delivery import RESOURCES; print(RESOURCES / "README.md")'
+~~~
+
+The delivery composer uses the same reviewed preview/apply boundary above, preserves existing records and local policy, and does not start a run. Do not recreate existing packs or treat structural membership as authority.

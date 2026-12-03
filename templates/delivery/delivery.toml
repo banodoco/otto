@@ -1,0 +1,28 @@
+version = 1
+id = "delivery"
+
+[[stages]]
+id = "release"
+kinds = ["release"]
+
+[[stages]]
+id = "lane"
+kinds = ["lane"]
+
+[[stages]]
+id = "project"
+kinds = ["project"]
+
+[[links]]
+relation = "has-lane"
+from = "release"
+to = "lane"
+per_source = "any"
+per_target = "one-or-more"
+
+[[links]]
+relation = "includes-project"
+from = "lane"
+to = "project"
+per_source = "one-or-more"
+per_target = "any"

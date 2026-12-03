@@ -1,0 +1,23 @@
+[kinds.release]
+name = "releases"
+files = ["releases/[a-z0-9]*.md"]
+
+[kinds.lane]
+name = "lanes"
+files = ["releases/*/briefs/*.md"]
+
+[[relation_kinds]]
+name = "has-lane"
+sources = ["release"]
+targets = ["lane"]
+roles = ["delivery"]
+per_source = "any"
+per_target = "one-or-more"
+
+[[relation_kinds]]
+name = "includes-project"
+sources = ["lane"]
+targets = ["project"]
+roles = ["included"]
+per_source = "one-or-more"
+per_target = "any"
