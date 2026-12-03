@@ -259,6 +259,56 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(result["status"], "refused")
         self.assertEqual(self.snapshot(root), current)
 
+    def test_nested_contribution_join_explicit_update_preserves_local_intake(self):
+        repo = self.repo(self.outer / "contribution")
+        root = repo / "work"
+        self.ok("new", root, "--repo-root", repo)
+        intake = repo / ".github/ISSUE_TEMPLATE/intake.md"
+        intake.write_bytes(b"our authored issue intake and vocabulary\n")
+        config = root / "otto.toml"
+        initial_config = config.read_bytes()
+        new_config = initial_config + b"\n# fixture: explicitly selected contribution mapping\n"
+        options = dict(owner="README.md", intake="agent/triage.md",
+                       package=cli._setup_package(), context={
+                           "repository": "scratch contribution repository",
+                           "target_branch": self.git(repo, "symbolic-ref", "--short", "HEAD"),
+                           "selected_features": ["form fixture only"],
+                           "planning_auto_merge": "unavailable for activation",
+                           "custody": {"state": "fixture-local", "receiver": "fixture owner"},
+                       })
+        files = {"work/otto.toml": new_config,
+                 ".github/PULL_REQUEST_TEMPLATE/implementation.md": b"fixture review form\n"}
+        # An existing local config is foreign to a create-only proposal.
+        before = self.snapshot(repo)
+        refused = cli.preview_setup(repo, root, files, **options)
+        self.assertTrue(refused["refusals"])
+        self.assertEqual(self.snapshot(repo), before)
+        updates = {"work/otto.toml": {
+            "before": cli._setup_observe(config), "owner": "work/README.md",
+            "authority": "fixture reviewed configuration delta only",
+        }}
+        options["reviewed_updates"] = updates
+        preview = cli.preview_setup(repo, root, files, **options)
+        self.assertFalse(preview["refusals"])
+        self.assertEqual([e["state"] for e in preview["effects"]], ["create", "update"])
+        self.assertEqual(self.snapshot(repo), before)
+        result = cli.apply_setup(repo, root, files, preview_id=preview["preview_id"], **options)
+        self.assertEqual(result["status"], "applied")
+        self.assertEqual(config.read_bytes(), new_config)
+        self.assertEqual(intake.read_bytes(), b"our authored issue intake and vocabulary\n")
+        self.assertEqual(result["preservation_changes"], [])
+        repeat = cli.preview_setup(repo, root, files, **options)
+        self.assertTrue(all(e["state"] == "unchanged" for e in repeat["effects"]))
+        result = cli.apply_setup(repo, root, files, preview_id=repeat["preview_id"], **options)
+        self.assertEqual(result["status"], "no-op")
+        config.write_bytes(new_config + b"# later local edit\n")
+        later = self.snapshot(repo)
+        refusal = cli.preview_setup(repo, root, files, **options)
+        self.assertTrue(refusal["refusals"])
+        self.assertEqual(cli.apply_setup(repo, root, files, preview_id=refusal["preview_id"],
+                                         **options)["status"], "refused")
+        self.assertEqual(self.snapshot(repo), later)
+
     def test_foreign_symlink_and_overlapping_targets_refuse(self):
         root = self.populated()
         outside = self.outer / "outside"

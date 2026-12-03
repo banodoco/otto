@@ -160,8 +160,13 @@ def _setup_desired(content: bytes | str) -> dict:
 
 
 def _setup_git(root: Path, *args, optional=False, raw=False) -> str:
-    result = subprocess.run(["git", "-C", str(root), *args], capture_output=True,
-                            text=True, check=False)
+    try:
+        result = subprocess.run(["git", "-C", str(root), *args], capture_output=True,
+                                text=True, check=False)
+    except FileNotFoundError:
+        if optional:
+            return ""
+        raise
     if result.returncode:
         if optional:
             return ""
@@ -260,12 +265,16 @@ def _setup_package(pin: dict | None = None, *, candidate: bool = True) -> dict:
 
 def preview_setup(repo_root: Path, workspace_root: Path, files: dict[str, bytes | str],
                   *, owner: str | None, intake: str | None, package: dict,
-                  context: dict | None = None, fresh: bool = False) -> dict:
+                  context: dict | None = None, fresh: bool = False,
+                  reviewed_updates: dict[str, dict] | None = None) -> dict:
     """One local preview boundary for starter and consuming setup composers.
 
     Files are repository-relative exact desired bytes (generated starter links
     only for fresh creation). No arbitrary update or deletion is inferred from
     an owner's name, matching bytes, a declaration or supplied custody evidence.
+    A consumer may explicitly request an owned update by supplying its exact
+    reviewed before identity, owner record and authority receipt reference.
+    The actual owner/custody confirmation remains with that consumer.
     """
     repo_root, workspace_root = _setup_root(repo_root), _setup_root(workspace_root)
     if not workspace_root.is_relative_to(repo_root):
@@ -282,6 +291,13 @@ def preview_setup(repo_root: Path, workspace_root: Path, files: dict[str, bytes 
         if not workspace_root.is_dir() or not (workspace_root / "otto.toml").is_file():
             raise ValueError("setup adoption requires an existing workspace declaration")
         source, observed = _setup_source(repo_root)
+    # Do not let a caller-supplied package dictionary attest stale or
+    # fabricated local package evidence; re-observe the actual package.
+    if _setup_package(package.get("declared_pin"), candidate=True) != package:
+        raise ValueError("setup package evidence has changed or is not the observed package")
+    updates = reviewed_updates or {}
+    if set(updates) - set(files) or (fresh and updates):
+        raise ValueError("reviewed updates must be selected populated setup targets")
     effects, refusals = [], []
     for relative in files:
         target = _setup_path(repo_root, relative)
@@ -293,11 +309,25 @@ def preview_setup(repo_root: Path, workspace_root: Path, files: dict[str, bytes 
             raise ValueError("adoption accepts regular file bytes only")
         target = _setup_path(repo_root, relative)
         before, after = _setup_observe(target), _setup_desired(content)
-        state = "create" if before is None else "unchanged" if before == after else "refused"
+        reviewed = updates.get(relative)
+        if reviewed is not None:
+            if (not isinstance(reviewed, dict) or set(reviewed) != {"before", "owner", "authority"}
+                    or not isinstance(reviewed["before"], dict)
+                    or reviewed["before"].get("kind") != "file"
+                    or reviewed["before"].get("executable") is not False
+                    or not isinstance(reviewed["owner"], str) or not reviewed["owner"].strip()
+                    or not isinstance(reviewed["authority"], str) or not reviewed["authority"].strip()):
+                raise ValueError(f"reviewed update requires exact non-executable file identity, owner and authority: {relative}")
+            state = ("unchanged" if before == after else
+                     "update" if before == reviewed["before"] else "refused")
+        else:
+            state = "create" if before is None else "unchanged" if before == after else "refused"
         if state == "refused":
             refusals.append(f"foreign or changed destination: {relative}; preserve and resolve with its owner")
-        effects.append({"path": relative, "owner": owner, "before": before,
-                        "after": after, "state": state})
+        effects.append({"path": relative, "owner": reviewed["owner"] if reviewed else owner,
+                        "authority": reviewed["authority"] if reviewed else None,
+                        "reviewed_before": reviewed["before"] if reviewed else None,
+                        "before": before, "after": after, "state": state})
     # The caller supplies canonical references and fresh accepted custody
     # evidence. Echo and bind them; never invent their validation or ownership.
     references = {}
@@ -315,7 +345,8 @@ def preview_setup(repo_root: Path, workspace_root: Path, files: dict[str, bytes 
                 "context": context or {},
                 "effects": effects, "preserved": {p: v for p, v in observed.items() if p not in files},
                 "refusals": refusals,
-                "rollback": "no automatic undo; inspect actual results, remove only reviewed unchanged creations",
+                "rollback": ("no automatic undo; inspect actual results, remove only reviewed unchanged creations "
+                             "or restore retained reviewed prior bytes only while the result still matches"),
                 "claims_left": ["owner GO and current custody require their governing decision and receiver",
                                 "no live installation, publication, enrollment or external settings effected",
                                 "release qualification and full artifact digest are not established"]}
@@ -345,14 +376,42 @@ def _setup_create(root: Path, relative: str, content: bytes | str) -> None:
             temporary.unlink(missing_ok=True)
 
 
+def _setup_update(root: Path, relative: str, content: bytes, before: dict) -> None:
+    """An explicitly reviewed file replacement under caller-confirmed custody.
+
+    Recheck the exact regular-file identity immediately before publication.
+    This is not a lock against another independent or hostile writer.
+    """
+    import os
+    import tempfile
+    path = _setup_path(root, relative)
+    if _setup_observe(path) != before:
+        raise ValueError(f"reviewed update changed before application: {relative}")
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as pending:
+        temporary = Path(pending.name)
+        try:
+            pending.write(content)
+            pending.close()
+            os.chmod(temporary, 0o644)
+            path = _setup_path(root, relative)
+            if _setup_observe(path) != before:
+                raise ValueError(f"reviewed update changed before publication: {relative}")
+            os.replace(temporary, path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
 def apply_setup(repo_root: Path, workspace_root: Path, files: dict[str, bytes | str],
                 *, preview_id: str, owner: str | None, intake: str | None,
-                package: dict, context: dict | None = None, fresh: bool = False) -> dict:
+                package: dict, context: dict | None = None, fresh: bool = False,
+                reviewed_updates: dict[str, dict] | None = None) -> dict:
     """Re-observe before effects, stop on failure, report rather than roll back."""
     preview = preview_setup(repo_root, workspace_root, files, owner=owner, intake=intake,
-                            package=package, context=context, fresh=fresh)
+                            package=package, context=context, fresh=fresh,
+                            reviewed_updates=reviewed_updates)
     result = {"preview": preview, "completed": [], "failed": [], "uncertain": [],
-              "unattempted": [e["path"] for e in preview["effects"] if e["state"] == "create"],
+              "actual": {},
+              "unattempted": [e["path"] for e in preview["effects"] if e["state"] in ("create", "update")],
               "unchanged": [e["path"] for e in preview["effects"] if e["state"] == "unchanged"]}
     if preview["preview_id"] != preview_id or preview["refusals"]:
         result["status"] = "refused"
@@ -370,11 +429,18 @@ def apply_setup(repo_root: Path, workspace_root: Path, files: dict[str, bytes | 
         result["created_workspace"] = str(workspace_root)
     for effect in preview["effects"]:
         relative = effect["path"]
-        if effect["state"] != "create":
+        if effect["state"] not in ("create", "update"):
             continue
         result["unattempted"].remove(relative)
         try:
-            _setup_create(root, relative, files[relative])
+            if effect["state"] == "update":
+                _setup_update(root, relative, files[relative], effect["before"])
+            else:
+                _setup_create(root, relative, files[relative])
+            observed = _setup_observe(_setup_path(root, relative))
+            result["actual"][relative] = observed
+            if observed != effect["after"]:
+                raise ValueError(f"setup result identity does not match preview: {relative}")
             result["completed"].append(relative)
         except (OSError, ValueError) as exc:
             result["failed"].append({"path": relative, "error": str(exc)})
@@ -384,11 +450,24 @@ def apply_setup(repo_root: Path, workspace_root: Path, files: dict[str, bytes | 
                 current = _setup_observe(_setup_path(root, relative))
             except (OSError, ValueError):
                 current = {"kind": "unknown"}
-            if current is not None:
+            result["actual"][relative] = current
+            if current != effect["before"]:
                 result["uncertain"].append({"path": relative, "observed": current})
             result["status"] = "partial" if result["completed"] or result["uncertain"] else "failed"
             return result
-    result["status"] = "applied" if result["completed"] else "no-op"
+    result["preservation_changes"] = []
+    for relative, expected in preview["preserved"].items():
+        try:
+            observed = _setup_observe(_setup_path(root, relative))
+        except (OSError, ValueError):
+            observed = {"kind": "unknown"}
+        if observed != expected:
+            result["preservation_changes"].append({"path": relative, "before": expected, "after": observed})
+    if result["preservation_changes"]:
+        result["status"] = "partial" if result["completed"] else "refused"
+        result["reason"] = "preserved source changed during application; inspect custody"
+    else:
+        result["status"] = "applied" if result["completed"] else "no-op"
     return result
 
 
