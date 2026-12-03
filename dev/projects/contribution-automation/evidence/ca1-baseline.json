@@ -164,7 +164,7 @@
     }
   ],
   "test_method_count": 123,
-  "method_digest_definition": "SHA-256 of ast.get_source_segment for each original method; assertion digest is sorted compact UTF-8 JSON of the retained source assertion entries; embedded literal probes separately hashed. File Git blob SHA is the canonical complete assertion/setup oracle.",
+  "method_digest_definition": "SHA-256 of ast.get_source_segment for each original method; embedded literal probes separately hashed. File Git blob SHA and method source digest are the reproducible source oracles. Any supplemental assertion_digest value is diagnostic only: its entry schema/serialization is not published, so it is not independently reproducible and is not used as a verification claim.",
   "tests_executed": false,
   "future_id_policy": "No invented ported IDs. Preserve original IDs/assertions; append exact implemented target IDs and comparable results in CA-2/3/4/6 before local retirement.",
   "test_files": [
