@@ -4,7 +4,7 @@
 
 ## Planning evidence
 
-**Scope decision:** Owner requested the common foundation on 2 December 2026: skills, roles and workstreams together; session startup conventions; workspace setup; project templates; all supported by Otto rather than only Astrid-dev. Owner also requested the change-aware validation project's move to Otto. That separate move is already complete ([PR #52](https://github.com/banodoco/otto/pull/52)); no duplication. The implementation detail, exact base, manager, review budget and start remain to be established.
+**Scope decision:** Owner requested the common foundation on 2 December 2026: skills, roles and workstreams together; session startup conventions; workspace setup; project templates; all supported by Otto rather than only Astrid-dev. Owner also requested the change-aware validation project's move to Otto. That separate move is already complete ([PR #52](https://github.com/banodoco/otto/pull/52)); no duplication. Implementation details remain at RS1; the actual F-1 base, manager, review budget and start bindings are recorded below.
 
 **Prior art:** The [creation commit](https://github.com/banodoco/otto/commit/062b4a6ee2418acf857c4093618a78cd730ef9de) explicitly used v0.3.0's starter. The [pinned guidance](https://github.com/banodoco/otto/tree/v0.3.0/guidance) includes four roles and eight workstreams; the [workspace configuration](../../otto.toml) defaults to local agent sources. At the observed Otto main, [workstreams.py](https://github.com/banodoco/otto/blob/2c7f60e73b2bf6521e15a3365048d7e56e52e444/otto/workstreams.py) calls local discover_documents; [builder.py](https://github.com/banodoco/otto/blob/2c7f60e73b2bf6521e15a3365048d7e56e52e444/otto/skills/builder.py) builds from that same configured source root. The starter front door directs agents to a Python locator outside their workspace; [issue #44](https://github.com/banodoco/otto/issues/44) records a sandbox refusal. [#26](https://github.com/banodoco/otto/issues/26) records missing common skill build entry; [#27](https://github.com/banodoco/otto/issues/27) records guidance divergences. [PR #53](https://github.com/banodoco/otto/pull/53) merged navigation as `e19b0857c89daa8685c691d54934dd97de8991c4`; use its accepted implementation and tests. Astrid-dev's [start-session procedure](https://github.com/banodoco/astrid-dev/blob/main/agent/shared/workstreams/start-session.md) contains reusable launch mechanics mixed with release-specific scope; Otto already owns packet dispatch and board rules. [#46](https://github.com/banodoco/otto/issues/46) records duplicated pin/CI setup; [#38](https://github.com/banodoco/otto/issues/38) records adoption gaps. Standard and loop manifests exist in Otto; the starter copies the common project pack at creation, so a later pin is not automatically a new template selection mechanism.
 
@@ -12,11 +12,11 @@
 
 **Challenge:** The operating-layer shape had an independent review on 2 December 2026 ([review](evidence/operating-layer-review.md), ACCEPT WITH CHANGES, all eleven findings accepted). The rest of the contract still needs its independent simplification critique. Challenge the smallest viable guidance resolution, the necessity of a new public read surface versus existing CLI, version-aware generated package ownership and explicit replacement semantics, setup pin evidence and the upgrade boundary for templates. Consume merged PR #53 before changing the resolver; no foundation design review performed.
 
-**Proof and limits:** Use existing Otto clean-wheel and upgrade tests, workstream/skill tests, built-in template tests, board and runner checks. Add only missing focused regression and behavioral cases in the current runner. Preserve case/test identity, exact results and installer ownership/refusal semantics; changed tests need explicit old-to-new rationale. Actual actor/judge runs and tool rehearsal require their separate authority. No implementation or tests have run for this plan.
+**Proof and limits:** Use existing Otto clean-wheel and upgrade tests, workstream/skill tests, built-in template tests, board and runner checks. Add only missing focused regression and behavioral cases in the current runner. Preserve case/test identity, exact results and installer ownership/refusal semantics; changed tests need explicit old-to-new rationale. Actual actor/judge runs and tool rehearsal require their separate authority. F-1 ran no local commands, tests or actor/judge scenarios. The manager's first-slice proof and the still-required final-head proof are distinguished below.
 
-**Review rounds:** Proposed — RS1 at most one focused design round before changing inherited identity/installation; R at most one final round for integrated clean-install/upgrade behavior. Zero consumed. Record the actual accepted budget at launch under the [lane review rule](../../releases/workspace-delivery/briefs/workspace-delivery.md#reviews-and-decisions).
+**Review rounds:** Launch accepted RS1 at most one design round and R at most one final round, zero consumed ([GO/launch](https://github.com/banodoco/otto/issues/57#issuecomment-7361043743), [manager Run start](https://github.com/banodoco/otto/issues/57#issuecomment-7362090766)). Both are independent nonauthor reviews under the [lane rule](../../releases/workspace-delivery/briefs/workspace-delivery.md#chatgpt-option). F-1's read-only inventory helpers are not review rounds. More review needs the existing owner gate.
 
-**Run start:** Prepared, not launched — the owner's 2 December 2026 request establishes the [workspace delivery lane](../../releases/workspace-delivery/briefs/workspace-delivery.md). Manager slot `otto-foundation-manager`, board [#57](https://github.com/banodoco/otto/issues/57), advisor `otto-workspace-orchestrator`, destination `project/complete-workspace-foundation`. First card F-1, after the lane's preflight; record actual host/session, exact base, start authority, review budget and proof venue before dispatch. Pending design choices remain at RS1. No tag or consumer pin change is authorized by setup.
+**Run start:** Launched for F-1 under [GO #57/7361043743](https://github.com/banodoco/otto/issues/57#issuecomment-7361043743). Continuing manager `otto-foundation-manager` recorded the owner's local Codex-app session `01a2390c-9abe-7233-9ad3-9dc43c061daa`, clean Otto checkout `/Users/peteromalley/Documents/Codex/2026-12-03/gi/work/otto`, and main/project base `67502ac087263b859605f64278458abacc9cab20` in [Run start](https://github.com/banodoco/otto/issues/57#issuecomment-7362090766). The [author-start receipt](https://github.com/banodoco/otto/issues/57#issuecomment-7362270886) records the F-1 ChatGPT chat and visibly selected 6 Pro mode. The manager owns checkout proof, cadence and later integration; this author is connector-only. Board [#57](https://github.com/banodoco/otto/issues/57), advisor `otto-workspace-orchestrator`, destination `project/complete-workspace-foundation`. Pending design choices remain at RS1. No actor/judge, tag or consumer-pin action is granted.
 
 ## Owner decisions
 
@@ -29,6 +29,8 @@
 
 ## Source identities
 
+The following are historical planning observations; the F-1 dispatch snapshot below supersedes them for this task.
+
 Lane setup starts from Otto `3e3c628701a65457b578cfa9c8608b3c349f1200`, after contribution planning #55. Navigation #53 is already merged as `e19b0857c89daa8685c691d54934dd97de8991c4`; the initial planning assumption that navigation was still ongoing is superseded. Pin actual project/task bases after lane setup lands, and consume the merged navigation implementation and tests.
 
 Observed Otto main [2c7f60e7](https://github.com/banodoco/otto/tree/2c7f60e73b2bf6521e15a3365048d7e56e52e444); dev pin v0.3.0 [2c444949](https://github.com/banodoco/otto/tree/2c444949cf8a691431345c2199ca7df08ca8b65c). Astrid-dev observed main [dd4f4fbc](https://github.com/banodoco/astrid-dev/tree/dd4f4fbc1275ec813729dba8d480b2e9db2b5368) and Astrid Marketing [c9a62f9a](https://github.com/banodoco/astrid-marketing/tree/c9a62f9a1add8f298c00b090d0a94fab8f43eb87). Reverify at dispatch; observations are not approved implementation bases.
@@ -36,15 +38,56 @@ Observed Otto main [2c7f60e7](https://github.com/banodoco/otto/tree/2c7f60e73b2b
 ## References
 
 - [Plan 113](https://github.com/banodoco/astrid-dev/blob/main/plans/113-cloneable-workspace-template/plan.md), TP-8 already delivered the common agent-test runner.
-- [Plan 114](https://github.com/banodoco/astrid-dev/blob/main/plans/114-dev-declares-its-structure-once/tasks.md), DD-8 owns Dev runner adoption; DD-5 owns path migration.
-- [Plan 117](https://github.com/banodoco/astrid-dev/blob/main/plans/117-workflow-cli/tasks.md), WF-4/5/6 own Dev transition/pin, role guidance and transition case proof. Do not take over those reservations.
+- Plan 114 is cancelled by the [owner stop](https://github.com/banodoco/astrid-dev/issues/2360#issuecomment-7353489430). DD-5/DD-8/R and the 4 December rename are not dependencies; retain already-landed DD-1–4/DD-6/DD-7/RS1 work. The old planning references are superseded, not a reason to take over their implementation.
+- Plan 117 landed via [#2665](https://github.com/banodoco/astrid-dev/pull/2665) at `03c0903fb3b892e47d83d04a2fc92f0dc934dc4a`; [#2681](https://github.com/banodoco/astrid-dev/pull/2681) at `c9daf49b970c798d92780b94c091154113bd24e9` records completion and hand-opened-board repair. Preserve transition assertions, legacy receipt handling and exact board identity; remaining declaration callbacks belong to declared-transitions DT-5/7/8, not F-1. Plan 119 is queued/unassigned with no implementation start; preserve its future board/handover seam.
 - [Change-aware validation](../change-aware-validation/plan.md) owns test selection and CI speed; [Dev #2597](https://github.com/banodoco/astrid-dev/issues/2597) tracks adoption.
 - [Otto #32](https://github.com/banodoco/otto/issues/32), [#38](https://github.com/banodoco/otto/issues/38), [#44](https://github.com/banodoco/otto/issues/44), [#46](https://github.com/banodoco/otto/issues/46), [#47](https://github.com/banodoco/otto/issues/47), [#48](https://github.com/banodoco/otto/issues/48), [#53](https://github.com/banodoco/otto/pull/53). Recheck each issue against current source; do not silently expand this project's scope to all of them.
 
-## F-1 inventory and interface handoff
+## F-1 — Inventory and shared identity candidate
 
-F-1 is assigned to `otto-foundation-f1-author` under [GO F-1](https://github.com/banodoco/otto/issues/57#issuecomment-7361043743), from `project/complete-workspace-foundation@67502ac087263b859605f64278458abacc9cab20`, on `task/complete-workspace-foundation/F-1`. Its source inventory, proposed shared identity and migration map are in [evidence/f1-inventory.md](evidence/f1-inventory.md). This current assignment supersedes the earlier planning-only launch observations above; it grants no implementation or publication authority.
+**Evidence:** [F-1 inventory and migration contract](evidence/f1-inventory.md). It contains exact tagged/source/workspace inventories, the Dev/Marketing comparison, current local-only discovery/build analysis, one inherited/local identity contract, accepted decision-to-home and live-link-to-decision maps, ownership overlaps, named collision/unsafe-install controls and manager reproduction instructions. It is an RS1 candidate, not an implemented interface.
 
-The author uses the GitHub connector only. The manager owns the actual lane proof and local-only search/build reproduction in its [recorded Otto checkout](https://github.com/banodoco/otto/issues/57#issuecomment-7362090766). Author local commands/tests: not run; no exit or CI run ID claimed. Baseline actor/judge verdicts for Lead check-in, worker hand-off, owner-go refusal and review-stop selection are **actor-run authority pending** before any migration.
+**Authorized scope and branch:** `task/complete-workspace-foundation/F-1`, cut from `project/complete-workspace-foundation@67502ac087263b859605f64278458abacc9cab20`. [Reservation](https://github.com/banodoco/otto/issues/57#issuecomment-7362254384) is only this inputs.md and evidence/f1-inventory.md. No implementation, task row, other project, consumer pin, tag, publication setting or live/paid work changed. No PR is opened by this author.
 
-F-1/RD-1 must reconcile release/lane context and setup/template requirements before F-3/F-4 interfaces finalize; AD-1 supplies further generic structure candidates. First handoff proof and those join responses are pending. Foundation RS1 remains unconsumed (0/1), as does R (0/1); read-only inventory assistance is not a review round. D1 remains open.
+### Exact F-1 source snapshots
+
+| Surface | Immutable identity / use |
+| --- | --- |
+| Otto task/base source | 67502ac087263b859605f64278458abacc9cab20; tree ce7f76df23d1ff32bc49806fb515e46c53161757 |
+| Otto v0.3.0 tag | 2c444949cf8a691431345c2199ca7df08ca8b65c; tree 23e0e7b7f4d4e9cc6f990f9c56f2551dc9b14169 |
+| Astrid execution/comparison pin | 7d7fea983e689240a2d9abc9c1770a98e358024f; tree d4f916aa0d302e4683e42c583bd345095f0f3673 |
+| Later Dev observed main | 9fabaff341c52d63d15bd681a1cd9161b6c5dcfb; tree 776a6e97c9e15b433dc38950905bee1eb6463ff3 |
+| AD-1 consumer snapshot | ca595a399688a834c97cbd755d135dcea7ced882; tree 1a216b0106bf6d6605a7a621e77d5749cedfbcf1; unchanged guidance/config/setup/rule-homes, newer transition/release records |
+| Marketing comparison | c05b6c73394e83f2993bcbc033a0951e8de84b35; tree ca27ff62eb269eaf6d0df037fc0fe563772dbc1c |
+
+The tag, source version text, configured pin and actual installed artifact are separate identities. No runtime installation or uncommitted workspace state was observed by the author. All three required repositories were readable; Otto reported push permission and accepted branch creation/fast-forward evidence commits. The evidence's §2 includes the blob/source trace and bounded later delta.
+
+### Proposed contract and join disposition
+
+F-2 should use one canonical reader for package and configured local guidance, expose complete source/provenance, retain stable namespaces, and refuse collisions unless an explicit same-kind replacement is declared. Metadata ties shallow workstream parents and role/setting applicability to one selector used by discovery and generated role views. The accepted short operating contract, settings, procedures and references each have one authoritative home; no redirect/stub or extra run-contract content is proposed.
+
+F-3 owns the single setup/adoption preview/apply and ownership boundary. Its result must identify exact changed paths/identities, refusals, preserved state, rollback scope and repeat no-op. F-4 creates new canonical standard/loop instances from the current package; authored existing packs are preserved. Vision structure is default-on with an off control. Current parser/CLI/setup do not yet implement the proposed new metadata, full inherited reader, general unreleased-pin refusal or general inherited-copy detector; those need implementation and named proof.
+
+The [orchestrator relay](https://github.com/banodoco/otto/issues/56#issuecomment-7362342839) delivered F-1's four interface questions. [RD-1's response](https://github.com/banodoco/otto/issues/56#issuecomment-7362464435) accepts identity/context, one mechanism, creation-only templates and guidance/adoption boundaries. F-1 [accepted those behavioral obligations](https://github.com/banodoco/otto/issues/57#issuecomment-7362667858) for the joint RS1 candidate, explicitly answering that bounded preview/apply/no-op and creation-only packs are required interfaces. The manager relays this addressed receipt; both RS1 dispositions still govern names/formats and finalization before F-3/F-4.
+
+[AD-1 requirements](https://github.com/banodoco/otto/issues/56#issuecomment-7362631112) are incorporated in evidence §9.1: retain Dev paths/vocabulary, local product laws/model/host settings/procedures and complete consumers (rule-homes, views, cases/covers/brief hashing, submit policy pins, live records). Generic contribution forms, case/run-sheet structure and generated navigation are bounded starter candidates with their existing owners; speed/sweep are conditional, not mandatory new scope. Local public feeds, deployment/GPU qualification, provider secrets and publication permission remain local. Every live path and decision must map before AD-2 removes generic copies.
+
+RD-2 composes opt-in release/lane structure through F-3/F-4 without a second importer or task-record system. Preserve all five lane projects, existing queues, holds, finite review consumption, decisions/evidence, boards/cursors, branches and writers. F-5 finishes independently; only RD-7, after M2 and fresh custody, performs actual populated transfer/no-op and retires bootstrap.
+
+### Proof receipts and claims left
+
+The first evidence head was `af62cc2b7730500fd24fd95a50e626642610e949`, tree `a32c8654f8153a3cee0df007df67ea19b80fb44e`. [Manager proof #57/7362410632](https://github.com/banodoco/otto/issues/57#issuecomment-7362410632) records these actual results in its own clean checkout:
+
+| Command on the first head | Manager exit |
+| --- | --- |
+| python3 -m otto.cli --root dev skills build | 0 |
+| python3 -m otto.cli --root dev views generate | 0 |
+| python3 -m otto.cli --root dev check | 0 |
+| python3 -m otto.cli --root dev pipeline show delivery release:workspace-delivery | 0 |
+| git diff --check | 0 |
+
+That receipt is not author execution and does not prove the final evidence head. The final candidate SHA/tree is the author's READY-PROOF board receipt. The manager must run the same five commands on that exact head, then on its integrated project head, and record actual results. Evidence §3 additionally specifies the local-only reproduction: unfiltered workstreams JSON (source predicts exit 0/empty), manager-role JSON (source predicts exit 1/unknown role), build and skills check. Those predictions are not measured exits. No Astrid command or actor/judge scenario is part of that block.
+
+All four requested baselines — Lead check-in, worker hand-off, owner-go refusal and review-stop selection — are **NOT RUN: actor-run authority pending before migration**. Exact existing cases/blobs and historical-receipt limits are in evidence §9.2. No retrospective verdict or all-green behavior is inferred.
+
+Claims left at handoff: final-head manager proof and measured local-only reproduction; manager relay and both RS1 dispositions; later implementation/installed-release parity and fresh adoption custody; actor-run authority and baseline verdicts before migration. Reviews remain RS1 0/1 and R 0/1. This author stops at READY-PROOF; the manager owns integration and any task tick.
