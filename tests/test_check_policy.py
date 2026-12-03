@@ -7,6 +7,8 @@ import subprocess
 import tempfile
 import unittest
 
+from skills.empty_package import empty_package
+
 from otto import checks
 from otto.cli import main
 from otto.config import load_workspace
@@ -18,6 +20,7 @@ SKILL = "---\ndescription: An example instruction.\nskill: true\n---\n# Example\
 
 class CheckPolicyTests(unittest.TestCase):
     def setUp(self):
+        empty_package(self)
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name).resolve()
