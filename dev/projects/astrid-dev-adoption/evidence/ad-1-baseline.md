@@ -30,6 +30,8 @@ The raw-artifact check reads **74 actor reports and 74 judgment files** across t
 
 Their recorded cause is an upstream actor withholding its handover. They must not be silently dropped, converted to fail/pass, or treated as a completed independent judgment. The chain must remain selected in dependency order when a future authorized run is designed.
 
+For these three not-run rows, the actor and judge provenance cells preserve the source's intended model bindings; they are not evidence that actor or judge sessions executed. The register separately shows no actor reports or judge records and the upstream error record for each row.
+
 `workflow-manager-close-task` illustrates why a pass is not a clean bill of health: its raw judgment says all seven rubric lines were met, then records actor errors about UUID message IDs, check timing, compared trees and cleanup, plus an obsolete fixture explanation that inferred review from route N. The original `pass` remains the recorded verdict; those additional findings remain visible and are not rewritten to fit this lane.
 
 ## Currency at the recorded main

@@ -31,7 +31,7 @@
 
 **Proof and limits:** See [plan completion](plan.md#completion). Agent tests use astrid-dev's runner with fresh actors and separate judges. Live automation claims are reported separately from scratch-repository evidence.
 
-**Review rounds:** Proposed: RS1 at most one, R at most one. Zero consumed.
+**Review rounds:** RS1 at most one, round 1 used with ACCEPT; R at most one, zero used.
 
 **Run start:** Prepared, not launched. Manager slot `otto-adoption-manager`; board and astrid-dev tracking issue to be opened at launch. First card AD-1, after the lane's preflight.
 
@@ -58,6 +58,16 @@ The planning/run-start statements above are historical. The manager's [GO AD-1](
 - **D1 is still pending:** recommend owner-approved maintenance intervals after Release 16 announcement, with the current Release 17 Lead confirming qualification/capacity compatibility. The recorded R16 freeze is 3 December 09:00 Europe/Berlin; R17's recorded hosted-run hold runs from that freeze until R16 announcement. Refresh release records and custody at dispatch. Do not reuse the cancelled Plan 114 rename window. Planning estimates are AD-2 3–6 days, AD-3 2–3, AD-4 3–5, AD-5 1–2, excluding unapproved proof and behavior repair; the manager should split cards exceeding three days before dispatch. AD-1 changes no task row.
 
 The dispositions and windows are proposals for the existing RS1 and named owners. General reintroduced-copy and released-pin refusal gates are explicitly **proposed** work; the current local checks do not prove them. Generic starter candidates include vision structure/summary, project/gap/loop packs, release/lane composition, contribution forms, generated discovery/navigation and behavioral evidence scaffolds; product payloads, App publication and paid qualification stay local. The detailed contract records each source and receiver.
+
+## RS1 — AD-1 contract review
+
+The independent [RS1 report](evidence/ad-1-rs1-review.md), commissioned by #72 comment [7364662839](https://github.com/banodoco/otto/issues/72#issuecomment-7364662839), reviewed candidate `56cd55047b404ff0c9ddd588f813ec003b08a7c6` against astrid-dev source `ca595a399688a834c97cbd755d135dcea7ced882`. **Verdict: ACCEPT; no blocking findings.** The review report and this manager decision do not authorize AD-2/3/4, owner-approved landing windows, actor/judge reruns, publication or live activation.
+
+- **Finding 1 — adopted as an AD-4 preservation check.** The contract now names Plan 117's legacy closure-format incompatibility. At AD-4 dispatch/apply, the manager must identify one representative historical closure and record whether the current command supports it or refuses and needs manual reconciliation. Preserve old bytes; do not fabricate closure evidence or reopen DT callback work. The requirement was relayed to delivery in [#56 / 7365593014](https://github.com/banodoco/otto/issues/56#issuecomment-7365593014).
+- **Finding 2 — adopted as a provenance clarification.** The baseline narrative now states that the actor/judge model fields on the three not-run cases are intended source bindings, not observed sessions. The static proof requires those rows to have no actor reports or judge records and to retain their upstream error record. Verdicts and raw source metadata are unchanged.
+- **Finding 3 — adopted as an ownership clarification.** The contract now assigns the Dev-side runner migration to the adoption manager, with F-5 as inherited-runner proof/seam and CI-4 as selector consumer. The inventory's owner field continues to name producer/consumer touchpoints; it does not transfer Dev-local cleanup away from AD-2/AD-5.
+
+No finding changes the accepted AD-1 boundaries or authorizes implementation outside the existing task order. Each non-blocking correction is recorded above and linked to its report finding.
 
 ## References
 

@@ -251,6 +251,9 @@ for row in baseline:
     actor_paths = list(filter(None, row["actor_reports"].split(";")))
     judge_paths = list(filter(None, row["judge_records"].split(";")))
     error_paths = list(filter(None, row["actor_errors"].split(";")))
+    if row["reported_verdict"] == "not run":
+        # Provenance cells preserve intended/source-declared bindings; artifacts establish execution.
+        assert not actor_paths and not judge_paths and error_paths
     if expected_sheet == p117:
         run = "3" if old.startswith("5ec67345") else "2"
         folder = "plans/117-workflow-cli/evidence/r1-10/round-" + run
