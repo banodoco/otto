@@ -319,7 +319,8 @@ def workstream_index_views(root: Path, config, *, marker_prefix: str | None = No
                 # A workspace cannot link by a host-specific installed path.
                 return quote(doc.canonical_id, safe=":/-._~")
             sections = role_sections(role, discover_documents(root, config), link=link)
-            return (before + f"<!-- {region}:start -->\n" + sections[region]
+            content = sections[region] or ("None." if region in modern else "")
+            return (before + f"<!-- {region}:start -->\n" + content
                     + f"\n<!-- {region}:end -->" + after)
 
         def declaration(name: str, target: Path, folder: Path, role: str | None, region: str) -> View:

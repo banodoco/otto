@@ -199,11 +199,10 @@ def _rewrite_links(source: AgentDocument, root: Path, *, portable: bool = False,
                 identity = unquote(identity)
                 if inventory is None:
                     raise ValueError(f"{source.relative}: guidance link needs the resolved inventory: {address}")
-                matches = [doc for doc in inventory if doc.canonical_id == identity]
-                if len(matches) != 1:
-                    raise ValueError(f"{source.relative}: missing or ambiguous guidance link: {address}")
-                if fragment and unquote(fragment) not in _real_anchors(matches[0].body):
-                    raise ValueError(f"{source.relative}: missing heading in {address}")
+                target = documents.qualified_source_target(inventory, identity)
+                if fragment and target.is_file() and target.suffix.lower() == ".md":
+                    if unquote(fragment) not in _real_anchors(target.read_text(encoding="utf-8")):
+                        raise ValueError(f"{source.relative}: missing heading in {address}")
             return address
         pathpart, sep, anchor = address.partition("#")
         pathpart, _, query = pathpart.partition("?")

@@ -188,7 +188,7 @@ def _dispatch(args, workspace) -> int:
 
 def _guidance(args) -> int:
     from dataclasses import replace
-    from .skills.documents import discover_documents, document_provenance, _lookup
+    from .skills.documents import discover_documents, document_provenance, _lookup, qualified_source_target
     from .skills.builder import _rewrite_links
     from .workstreams import render_role_document
 
@@ -203,7 +203,28 @@ def _guidance(args) -> int:
                 status = "effective" if record["effective"] else "replaced"
                 print(f"{record['id']} [{status}; {record['kind']}] — {record['title']}")
         return 0
-    doc = _lookup(inventory, args.identity)
+    # Supporting Markdown resources linked by a guidance document are
+    # readable through the same explicit origin and contained target rule.
+    from urllib.parse import unquote
+    identity = unquote(args.identity)
+    if ":resource/" in identity:
+        from hashlib import sha256
+        target = qualified_source_target(inventory, identity)
+        if not target.is_file() or target.suffix.lower() != ".md":
+            raise ValueError(f"guidance show needs a Markdown resource: {identity}")
+        raw = target.read_bytes()
+        source = raw.decode("utf-8")
+        origin, path = identity.split(":resource/", 1)
+        record = {"id": identity, "origin": origin, "path": path, "kind": "resource",
+                  "content_sha256": sha256(raw).hexdigest(), "source": source}
+        if args.json:
+            print(json.dumps(record, ensure_ascii=False, indent=2))
+        else:
+            print(f"{identity} — {path}")
+            print(f"Source SHA-256: {record['content_sha256']}")
+            print(source, end="" if source.endswith("\n") else "\n")
+        return 0
+    doc = _lookup(inventory, identity)
     effective = tuple(item for item in inventory if item.effective)
     # Keep both the authored source and the derived role view available. Links
     # are resolved from the actual source before rendering cross-origin IDs.

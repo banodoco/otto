@@ -175,6 +175,9 @@ class RealPackageTests(unittest.TestCase):
         self.assertIn("## Your workstreams", record["body"])
         self.assertIn("otto:workstreams/plan", record["body"])
         self.assertIsNone(record["verified_commit"])
+        code, output, error = self.cli("guidance", "show", "otto:resource/docs/contract.md", "--json")
+        self.assertEqual((code, error), (0, ""))
+        self.assertEqual(json.loads(output)["source"], (PACKAGE_ROOT / "docs/contract.md").read_text())
         self.assertEqual(snapshot(self.root), before)
         expected = expected_packages(self.root, self.config)
         self.assertEqual(set(expected), PACKAGE_SKILLS | {"studio-local-draft", "studio-local-stand-up"})
@@ -291,6 +294,52 @@ class ResolutionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "has no definition"):
             discover_documents(self.root, self.config)
         self.assertEqual(snapshot(output), before)
+
+    def test_effective_cycle_depth_missing_parent_and_protected_replacement(self):
+        second = stream(self.package, "guidance/workstreams/other.md", "Other")
+        local_other = stream(self.root, "agent/shared/workstreams/other.md", "Local other",
+                             metadata="parent: " + self.package_id + "\n")
+        other_package_id = "otto:workstreams/other"
+        other_local_id = "workspace:studio:shared/workstreams/other"
+        initial = self.replacement.read_text()
+        self.replacement.write_text(initial.replace(
+            "---\n\n#", "parent: " + other_package_id + "\n---\n\n#"))
+        both = replace(self.config, replacements=(*self.config.replacements,
+                                                  (other_package_id, other_local_id)))
+        with self.assertRaisesRegex(ValueError, "self, cyclic or nested parent"):
+            discover_documents(self.root, both)
+        with self.assertRaisesRegex(ValueError, "self, cyclic or nested parent"):
+            discover_documents(self.root, self.config)
+        self.replacement.write_text(initial)
+        local_other.unlink()
+        second.unlink()
+        self.original.unlink()
+        with self.assertRaisesRegex(ValueError, "missing guidance identity"):
+            discover_documents(self.root, replace(self.config, replacements=()))
+        write(self.package, "guidance/operating-contract.md",
+              REFERENCE.format(metadata="", title="Laws", body="Keep existing authority."))
+        write(self.root, "agent/operating-contract.md",
+              REFERENCE.format(metadata="", title="Local laws", body="Keep existing authority."))
+        with self.assertRaisesRegex(ValueError, "invalid guidance replacement"):
+            discover_documents(self.root, replace(self.config, replacements=(
+                ("otto:operating-contract", "workspace:studio:operating-contract"),)))
+
+    def test_implicit_duplicate_role_and_unsafe_links(self):
+        role = write(self.package, "guidance/roles/producer.md", ROLE)
+        with self.assertRaisesRegex(ValueError, "duplicate role"):
+            discover_documents(self.root, self.config)
+        role.unlink()
+        original_child = self.child.read_text()
+        for address, message in (
+            ("../../../foreign.md", "link escapes checkout"),
+            ("file:/tmp/private.md", "file: or absolute filesystem link"),
+            ("otto:workstreams/coordination#absent", "missing heading"),
+            ("otto:resource/../foreign.md", "unsafe guidance resource"),
+        ):
+            with self.subTest(address=address), self.assertRaisesRegex(ValueError, message):
+                self.child.write_text(original_child.replace("coordination.md#rules", address))
+                expected_packages(self.root, self.config)
+        self.child.write_text(original_child)
 
     def test_modern_role_view_uses_selector_and_detects_stale_sections(self):
         write(self.root, "otto.toml", DECLARATION + '\n[guidance.replacements]\n'

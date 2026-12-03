@@ -358,6 +358,37 @@ def _lookup(documents: tuple[AgentDocument, ...], identity: str) -> AgentDocumen
     return matches[0]
 
 
+
+def qualified_source_target(documents: tuple[AgentDocument, ...], identity: str) -> Path:
+    """Resolve an exact original document or a contained resource of its origin.
+
+    Resource targets are links to supporting files, not effective guidance rows.
+    Neither lookup follows a replacement or guesses another source root.
+    """
+    matches = [doc for doc in documents if doc.canonical_id == identity]
+    if len(matches) == 1:
+        return matches[0].path
+    if matches:
+        raise ValueError(f"ambiguous guidance link {identity!r}")
+    origins = {doc.origin: doc.root for doc in documents}
+    for origin, root in origins.items():
+        prefix = origin + ":resource/"
+        if not identity.startswith(prefix):
+            continue
+        path = Path(identity[len(prefix):])
+        if path.is_absolute() or not path.parts or ".." in path.parts or "\\" in path.as_posix():
+            raise ValueError(f"unsafe guidance resource {identity!r}")
+        target = root / path
+        if any(part.is_symlink() for part in (target, *target.parents)
+               if part != root and part.is_relative_to(root)):
+            raise ValueError(f"unsafe guidance resource {identity!r}")
+        resolved = target.resolve()
+        if not resolved.is_relative_to(root) or not resolved.exists():
+            raise ValueError(f"missing or unsafe guidance resource {identity!r}")
+        return resolved
+    raise ValueError(f"missing guidance identity {identity!r}")
+
+
 def discover_documents(root: Path, config: SkillConfig, *,
                        include_replaced: bool = False) -> tuple[AgentDocument, ...]:
     """Resolve the one packaged/local inventory, then validate the selected graph.
