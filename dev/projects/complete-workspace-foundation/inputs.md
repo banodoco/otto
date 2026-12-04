@@ -194,3 +194,11 @@ The independent report at [r-review.md](evidence/r-review.md) was integrated on 
 | R1.6 — reconcile canonical review and authority records | Addressed here and in the current manager-board receipt: preserve RS1 HOLD/1 of 1, record RELEASE RS1, R HOLD/1 of 1, Extra High reason, report link and findings; do not infer owner authorization. |
 
 All four actor and judge cases, artifact-bound verdicts, a real handoff and owner review remain open and unauthorized. Do not mark the project complete, publish, install, or change a consumer pin on this record. The report reviewed F-3 repair and F-6 candidate source retirement within their recorded limits; RD-7 still owns actual transfer and bootstrap retirement.
+
+## Closeout record — 4 December 2026
+
+The orchestrator stood down actor/judge execution on [#57/7424209957](https://github.com/banodoco/otto/issues/57#issuecomment-7424209957), superseding the earlier isolation-work rulings. Lead check-in, worker hand-off, owner-go refusal and review-stop selection remain unrun with no verdict. The four candidate verdicts obtained before the read-scope audit are withdrawn and must not be cited: the Codex sandbox did not confine reads, and the baseline before the migration never ran. If the owner requests this evidence later, rerun the cases in isolated ChatGPT web chats before the first package is approved.
+
+R1.4's cross-resource-root relocation limitation is handed to astrid-dev adoption AD-2 under [Otto #72](https://github.com/banodoco/otto/issues/72). The adoption manager's pre-package draft already records the required changed-root preflight ([#72/7411627050](https://github.com/banodoco/otto/issues/72#issuecomment-7411627050)). A receiving consumer with a different interpreter or resource root must preflight; relocation is not claimed.
+
+No real first handoff, owner review, live installation, publication or consumer pin change is claimed. Captured local event logs remain private and untouched; no log content is reproduced here.

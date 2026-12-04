@@ -4,13 +4,13 @@
 
 **Goal:** A workspace created or upgraded with Otto can use the common roles, workstreams, skills, session-start conventions, setup and project templates from its pinned Otto version without copying Astrid-dev or writing local Python.
 
-**Status:** queued
+**Status:** closed with remaining claims; see the F-5 and R rows in [tasks.md](tasks.md).
 
-**Owner:** POM; manager slot `otto-foundation-manager` (launch pending)
+**Owner:** POM; manager slot `otto-foundation-manager` (closed 4 December 2026)
 
 **Estimate:** Pending exact inventory and independent critique; aim for small separately provable tasks.
 
-**Waiting on:** [Lane launch preflight](../../releases/workspace-delivery/briefs/workspace-delivery.md#launch-preflight), F-1 and RS1 contract decisions; coordinate Astrid-dev Plans 114 and 117. Otto PR #53 is already merged.
+**Remaining claims:** Four installed-wheel actor/judge cases remain unrun with no verdict; real first handoff and owner review remain unclaimed. R1.4 cross-resource-root relocation is handed to adoption AD-2 as a receiving-consumer preflight. No release, live install or consumer pin change is claimed.
 
 ## Outcome and scope
 
