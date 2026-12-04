@@ -57,12 +57,15 @@ print(f'CA-6 installed controls: {result.testsRun} run, 0 failures/errors/skips'
 # Keep the real installed-package fingerprint and require its refusal:
 # the locally built wheel cannot establish a released VCS identity.
 JOINED = """
-import json, subprocess, sys
+import copy, json, subprocess, sys
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
+from urllib.error import HTTPError
 import otto
 from otto import cli
 from otto.contribution import EvidenceError, inventory
+from otto.contribution_intake import IntakePolicy, route_event
 from otto.contribution_auto_merge import PlanningActor, inspect_pull, _trusted_target
 from otto.contribution_setup import (
     CALLER_PATH, FUTURE_CREDENTIAL_NAMES, SettingsObservation,
@@ -71,6 +74,7 @@ from otto.contribution_setup import (
 assert Path(otto.__file__).resolve().is_relative_to(Path(sys.prefix).resolve())
 sys.path.insert(0, sys.argv[1])
 from test_contribution import BASE, DOC, EDIT, DOC_PATH, FakeRead, fixture, permission, git_blob
+from test_contribution_intake import Remote, event
 outer = Path(sys.argv[2])
 targets, readers, repositories, heads = [], {}, {}, {}
 def git(repo, *args):
@@ -119,7 +123,13 @@ for shape in (fixture(), fixture(marketing=True)):
     else:
         declaration += ('[kinds.project]\\nname = "projects"\\nfolder = "projects"\\n'
                         '[kinds.release]\\nname = "releases"\\nfiles = ["releases/*.md"]\\n')
-        put(root, "projects/contribution-automation/plan.md", "# Contribution automation\\n")
+        # Actual authoritative fields are loaded from the committed project,
+        # not supplied as a synthetic Record or inferred from the PR body.
+        put(root, "projects/contribution-automation/plan.md",
+            "# Contribution automation\\n\\n**Project:** Contribution automation\\n\\n"
+            "**Goal:** Exercise review routing\\n\\n**Status:** queued\\n\\n"
+            "**Owner:** @trusted\\n\\n**Estimate:** one day\\n\\n"
+            "**Waiting on:** none\\n\\n## Scope\\n\\nScratch scope.\\n")
         put(root, "releases/workspace-delivery.md", "# Workspace delivery\\n")
         expected_refs = {"project:contribution-automation", "release:workspace-delivery"}
     put(root, "otto.toml", declaration)
@@ -231,6 +241,178 @@ else:
     raise AssertionError("write mode not refused")
 assert before == [len(r.calls) for r in (a, b)]
 assert all(m == "GET" for r in (a, b) for m, _ in r.calls)
+
+# R-F4: exercise the installed intake through the very same trusted targets
+# used above for inventory. Keep FakeRead's original GET-only controls intact;
+# the existing CA-3 Remote handles only simulated queue-label/comment effects.
+nested, piece = targets
+assert nested.workspace_root == "dev" and piece.workspace_root == "."
+assert nested.repository_id != piece.repository_id
+policy = IntakePolicy(nested, review_enabled=True, reviewer="nested-reviewer",
+                      assessment_word="Project")
+project_path = "projects/contribution-automation/plan.md"
+project = next(r for r in nested.records.records if str(r.ref) == "project:contribution-automation")
+assert project.source.path == project_path
+assert project.fields["Owner"] == "@trusted"
+repo = repositories[nested.repository_id]
+base = nested.source_commit
+reader = readers[nested.repository_id]
+repo_plan = nested.repo_path(project_path)
+plan_text = (repo / repo_plan).read_text(encoding="utf-8")
+plan_sha, plan_blob = git_blob(plan_text)
+assert plan_sha == git(repo, "rev-parse", base + ":" + repo_plan)
+git(repo, "checkout", "-qb", "task/CA-6-review-fixture")
+updated_plan = plan_text.replace("Scratch scope.", "Reviewed scratch scope.")
+assert updated_plan != plan_text
+put(repo, repo_plan, updated_plan)
+review_head = commit(repo)
+review_sha = git(repo, "rev-parse", review_head + ":" + repo_plan)
+assert review_sha == git_blob(updated_plan)[0]
+assert git(repo, "diff", "--name-only", base, review_head) == repo_plan
+git(repo, "checkout", "-q", nested.base_ref)
+assert git(repo, "rev-parse", "HEAD") == base
+
+def review_body(lane):
+    body = f"Project: {project_path}\\nReview request: {lane}\\n"
+    if lane == "completion":
+        body += "## Completion assessment — Project contribution-automation\\n"
+    return body
+
+def joined_remote(lane, configured=policy):
+    # Reuse the strict CA-3 effects fixture, replacing ALL its synthetic
+    # read evidence with CA-6's actual Git object-derived responses.
+    pr = copy.deepcopy(reader.pr)
+    pr["body"] = review_body(lane)
+    pr["head"].update(sha=review_head, ref="task/CA-6-review-fixture")
+    remote = Remote((configured, {}, {}), pr=pr, existing=(configured.review_label,))
+    remote.pr["changed_files"] = 1
+    remote.responses = dict(reader.responses)
+    remote.responses[remote.pr_path] = remote.pr
+    remote.responses[remote.files_path] = [
+        {"filename": repo_plan, "status": "modified", "sha": review_sha}]
+    remote.responses[remote.prefix + "/git/blobs/" + plan_sha] = plan_blob
+    add_tree(remote, repo, review_head)
+    assert remote.policy.target is nested
+    return remote
+
+def assert_incomplete(remote, lane, head, reviewer):
+    receipt = remote.review()
+    assert "Incomplete review routing for PR #7" in receipt, receipt
+    assert "Already queued" not in receipt, receipt
+    assert f"{lane} candidate {head} against {base}" in receipt, receipt
+    assert f"@{reviewer} must verify and reconcile" in receipt, receipt
+    assert not remote.writes(), remote.calls
+    assert ("GET", remote.comments_path, None) in remote.calls
+
+for lane in ("scope", "implementation", "completion"):
+    remote = joined_remote(lane)
+    assert remote.review() == f"Queued PR #7 for {lane} review"
+    assert ("GET", remote.prefix + "/git/blobs/" + plan_sha, None) in remote.calls
+    assert len(remote.comments) == 1
+    assert remote.pr["labels"] == [{"name": policy.review_label}]
+    body = remote.comments[0]["body"]
+    assert f"**{lane} review queue**" in body
+    assert "Accountable review owner: @nested-reviewer." in body
+    assert f"Review exact candidate {review_head} against {base}" in body
+    assert "not approved for merge" in body
+    assert remote.writes() == [
+        ("POST", remote.issue_path + "/labels", {"labels": [policy.review_label]}),
+        ("POST", remote.issue_path + "/comments", {"body": body})]
+    assert all(path.startswith(remote.prefix + "/") or path == remote.prefix
+               for _, path, _ in remote.calls)
+    remote.calls.clear()
+    repeat = remote.review()
+    assert f"Already queued for {lane} review; matching acknowledgement" in repeat, repeat
+    assert review_head in repeat and base in repeat and "@nested-reviewer" in repeat
+    assert not remote.writes() and len(remote.comments) == 1
+    assert ("GET", remote.comments_path, None) in remote.calls
+    print("R-F4 nested routed", lane, nested.repository, project.ref, plan_sha,
+          base, review_head, git(repo, "rev-parse", review_head + "^{tree}"))
+
+# R-F1: a case-insensitive self reviewer is unresolved, including with a label.
+for labels in ([], [{"name": policy.review_label}]):
+    remote = joined_remote("implementation", replace(policy, reviewer="TRUSTED"))
+    remote.pr["labels"] = labels
+    assert "independent reviewer required" in remote.review()
+    assert not remote.writes() and not remote.comments
+
+# R-F2: label succeeds, acknowledgement fails; retry reports the unresolved
+# exact candidate without duplicating effects or treating the label as proof.
+remote = joined_remote("implementation")
+remote.comment_error = 500
+try:
+    remote.review()
+except HTTPError as exc:
+    assert exc.code == 500 and exc.url == remote.issue_path + "/comments"
+else:
+    raise AssertionError("acknowledgement failure not surfaced")
+assert remote.pr["labels"] == [{"name": policy.review_label}]
+assert not remote.comments
+assert [path for _, path, _ in remote.writes()] == [
+    remote.issue_path + "/labels", remote.issue_path + "/comments"]
+remote.comment_error = None
+remote.calls.clear()
+assert_incomplete(remote, "implementation", review_head, policy.reviewer)
+assert not remote.comments
+
+# Existing acknowledgement must bind exact head, lane and reviewer, not just
+# PR number or queue label. The alternate head is the original CA-6 real Git
+# candidate (documentation edit), never a fabricated commit or tree.
+for changed in ("head", "lane", "reviewer"):
+    remote = joined_remote("implementation")
+    assert remote.review() == "Queued PR #7 for implementation review"
+    old = copy.deepcopy(remote.comments)
+    lane, candidate, reviewer = "implementation", review_head, policy.reviewer
+    if changed == "head":
+        candidate = heads[nested.repository_id]
+        remote.pr["head"].update(sha=candidate, ref="task/CA-6-fixture")
+        remote.responses[remote.files_path] = reader.responses[reader.files_path]
+    elif changed == "lane":
+        lane = "completion"
+        remote.pr["body"] = review_body(lane)
+    else:
+        reviewer = "other-reviewer"
+        remote.policy = replace(policy, reviewer=reviewer)
+    remote.calls.clear()
+    assert_incomplete(remote, lane, candidate, reviewer)
+    assert remote.comments == old
+
+# Reject a candidate's claimed ownership and a different repository's event.
+remote = joined_remote("implementation")
+remote.pr["user"]["login"] = "not-owner"
+assert "Not an eligible" in remote.review()
+assert not remote.writes() and not remote.comments
+remote = joined_remote("implementation")
+piece_policy = IntakePolicy(piece, reviewer="editorial-reviewer")
+try:
+    remote.review(event(piece_policy, review=True))
+except EvidenceError as exc:
+    assert str(exc) == "event repository differs from configured target"
+else:
+    raise AssertionError("wrong repository review event not refused")
+assert not remote.calls
+
+# Marketing-style root declares only a single-file piece kind, not a project
+# pack. Test both explicit review opt-in attempts, including the actual kind.
+assert {str(r.ref) for r in piece.records.records} == {"piece:astrid-extension-showcase"}
+assert not any(k.pack for k in piece.workspace.record_kinds)
+for kind in ("project", "piece"):
+    try:
+        IntakePolicy(piece, review_enabled=True, project_kind=kind, reviewer="editorial-reviewer")
+    except EvidenceError as exc:
+        assert str(exc) == "invalid review pack or label policy"
+    else:
+        raise AssertionError("piece-only workspace accepted project review opt-in")
+piece_reader = readers[piece.repository_id]
+before = len(piece_reader.calls)
+assert route_event(piece_policy, event(piece_policy, review=True),
+                   request=piece_reader) == "Review intake disabled"
+assert len(piece_reader.calls) == before
+assert all(m == "GET" for r in readers.values() for m, _ in r.calls)
+print("R-F4 nested independent reviewer and exact acknowledgement controls;"
+      " root piece-only review opt-in refused; disabled route made no calls;"
+      " wrong repository refused before transport")
+
 for target in targets:
     repo = repositories[target.repository_id]
     assert git(repo, "rev-parse", "HEAD") == target.source_commit
