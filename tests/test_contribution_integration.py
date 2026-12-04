@@ -423,11 +423,19 @@ class InstalledContributionTests(unittest.TestCase):
         print(self.command(self.python, "-I", "-c", JOINED, self.checkout / "tests", joined).decode())
         # The candidate's own nested dev and a differently shaped committed
         # workspace are scratch exports. This is not the current-dev adoption.
-        for root in (self.checkout / "dev", self.checkout / "tests/fixtures/marketing",
-                     self.checkout / "tests/fixtures/compact"):
+        for root in (self.checkout / "dev", self.checkout / "tests/fixtures/marketing"):
             self.command(self.otto, "--root", root, "skills", "build")
             self.command(self.otto, "--root", root, "views", "generate")
             self.command(self.otto, "--root", root, "check")
+        # Compact is a declaration/pipeline specimen, not a complete project
+        # pack; use its existing read-only positive control, not a new
+        # assertion that the deliberately partial corpus passes all checks.
+        compact = self.checkout / "tests/fixtures/compact"
+        self.assertEqual(self.command(self.otto, "--root", compact, "pipeline", "list"),
+                         b"editorial\npitching\n")
+        for pipeline in ("editorial", "pitching"):
+            self.assertIn(b"project:launch-note", self.command(
+                self.otto, "--root", compact, "pipeline", "show", pipeline, "project:launch-note"))
         root = self.checkout / "dev"
         for action in ("list", "coverage"):
             print(self.command(self.otto, "--root", root, "agent-test", action).decode())
