@@ -8,6 +8,7 @@ import hashlib
 from io import BytesIO
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -19,7 +20,8 @@ import venv
 import zipfile
 
 from otto import __version__
-from test_starter_upgrade import digest, snapshot
+from test_starter_upgrade import (FRONT_DOOR_SETUP, LOCAL_FRONT_DOOR_RULE, PRE_F6_START,
+                                  digest, exercise_pre_f6_front_door, snapshot)
 
 
 SOURCE = Path(__file__).resolve().parents[1]
@@ -379,6 +381,9 @@ class FoundationAcceptanceTests(unittest.TestCase):
             self.assertEqual(install(old_wheel, old_sha, OLD_VERSION), assets)
             populated = scratch / "populated"
             run(otto, "new", populated, "--name", "populated")
+            # The older package is synthetic; seed the exact historical
+            # pre-retirement front door before authoring or generation.
+            write(populated, "agent/start.md", PRE_F6_START + LOCAL_FRONT_DOOR_RULE)
             local_engineer(populated)
             create(populated, "historical-standard")
             create(populated, "historical-loop", "loop")
@@ -412,6 +417,58 @@ class FoundationAcceptanceTests(unittest.TestCase):
             self.assertEqual((populated / "projects/historical-standard/plan.md").read_bytes(),
                              local["projects/historical-standard/plan.md"][1:])
             refresh(populated)
+
+            # Preserve the original F-5 pin-only and regeneration assertions
+            # above. They deliberately do not imply that the stale front door
+            # works. Now exercise the separately reviewed R1.1 edit using the
+            # actual installed candidate, not an imported source checkout.
+            self.assertEqual((populated / "agent/start.md").read_bytes(),
+                             PRE_F6_START + LOCAL_FRONT_DOOR_RULE)
+            self.assertIn(b"otto:run-contract", PRE_F6_START)
+            self.assertFalse((assets / "guidance/run-contract.md").exists())
+            self.assertIn("missing guidance identity", installed(
+                populated, "guidance", "show", "otto:run-contract", code=1).stderr)
+            candidate_starter = candidate / "otto/starter/agent/start.md"
+            installed_starter = assets.parent / "starter/agent/start.md"
+            self.assertEqual(installed_starter.read_bytes(), candidate_starter.read_bytes())
+
+            def invoke(request, proposal):
+                return json.loads(run(python, "-I", "-c", FRONT_DOOR_SETUP,
+                                      request, proposal, cwd=populated).stdout)
+
+            repaired = exercise_pre_f6_front_door(
+                self, populated, installed_starter.read_bytes(), invoke)
+            # Follow the reader commands from the repaired front door, binding
+            # each result to actual candidate package bytes and identity.
+            identities = set(re.findall(r"otto guidance show (otto:[a-z/-]+)",
+                                        repaired.decode("utf-8")))
+            self.assertEqual(identities, {
+                "otto:workstreams/start-session", "otto:workstreams/hand-over",
+                "otto:workstreams/check-in", "otto:roles/worker",
+                "otto:operating-contract", "otto:settings",
+            })
+            for identity in sorted(identities):
+                record = read(populated, identity)
+                self.assertEqual(record["id"], identity)
+                self.assertEqual(record["origin"], "otto")
+                self.assertEqual(record["package_version"], __version__)
+                path = Path(record["path"])
+                self.assertEqual((assets / path).read_bytes(), (candidate / path).read_bytes())
+                self.assertEqual(record["content_sha256"],
+                                 hashlib.sha256((assets / path).read_bytes()).hexdigest())
+            after_edit = {name: data for name, data in authored(populated).items()
+                          if name != ".git" and not name.startswith(".git/")}
+            refresh(populated)
+            self.assertEqual({name: data for name, data in authored(populated).items()
+                              if name != ".git" and not name.startswith(".git/")}, after_edit)
+            start_skill = populated / ".generated/skills/populated-start/SKILL.md"
+            self.assertIn(b"otto:operating-contract", start_skill.read_bytes())
+            self.assertNotIn(b"otto:run-contract", start_skill.read_bytes())
+            converged = snapshot(populated)
+            refresh(populated)
+            self.assertEqual(snapshot(populated), converged)
+            print("F-5 R1.1: actual historical front door repaired by reviewed setup; "
+                  "installed candidate operating layer reached; regeneration converged")
             print("F-5 populated upgrade: local authored bytes retained, shared guidance changed, "
                   "owned skill links preserved, generation converged, new template consumed; "
                   "actor/judge and real handoff not run")
