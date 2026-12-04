@@ -26,7 +26,11 @@ from skills.empty_package import empty_package
 
 SOURCE = Path(__file__).resolve().parents[2]
 PACKAGE_DOCUMENTS = {
-    "glossary", "principles", "run-contract", "stand-up",
+    "glossary", "principles", "operating-contract", "settings", "stand-up",
+    "workstreams/start-session/run-bindings",
+    "workstreams/green", "workstreams/green/proof-receipt",
+    "workstreams/coordination", "workstreams/check-in", "workstreams/owner-unavailable",
+    "workstreams/owner-unavailable/decisions-ledger", "references/environments/session-liveness",
     "roles/leader", "roles/manager", "roles/orchestrator", "roles/worker",
     "workstreams/boards", "workstreams/find-workstream", "workstreams/improve",
     "workstreams/iterate", "workstreams/merge", "workstreams/packet-dispatch",
@@ -162,7 +166,7 @@ class RealPackageTests(unittest.TestCase):
         self.assertEqual({row.canonical_id for row in selected.workstreams},
                          {"workspace:studio:roles/producer/draft",
                           "workspace:studio:shared/workstreams/critique"} |
-                         {"otto:" + item for item in PACKAGE_DOCUMENTS if item.startswith("workstreams/")})
+                         {"otto:" + item for item in PACKAGE_DOCUMENTS if item.startswith("workstreams/") and item.count("/") == 1})
         self.assertEqual({row.owner for row in search_workstreams(
             self.root, self.config, role="manager").workstreams}, {None})
         code, output, error = self.cli("guidance", "list", "--json")

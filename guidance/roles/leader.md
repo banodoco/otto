@@ -11,7 +11,7 @@ No generic rule yet.
 
 ## Authority
 
-Follow the [run contract](../run-contract.md) and existing owner permissions throughout.
+Follow the [operating contract](../operating-contract.md) and existing owner permissions throughout.
 
 Use independent skills only within your assigned role and run permissions; see [Roles and authority](../stand-up.md#roles-and-authority) for the canonical rule that selecting a procedure grants no new authority.
 
@@ -35,7 +35,7 @@ Report tested changes, decisions and blocks.
 
 When the Lead's own session may stop without warning (a usage allowance, a lost container), the owner can keep a **standby Lead** in another session, on the high-judgment role of the other family.
 
-- **Heartbeat.** The Lead posts its hourly `STATUS` ([rules](../run-contract.md#coordination-boards-and-check-ins)), even when nothing moved, with a marker the standby can recognise (for example its tool's footer).
+- **Heartbeat.** The Lead posts its hourly `STATUS` ([rules](../workstreams/check-in.md#report-by-role)), even when nothing moved, with a marker the standby can recognise (for example its tool's footer).
 
 - **Wait.** The standby checks the mailbox every hour and posts nothing while the newest Lead message is less than 3 hours old.
 
@@ -45,6 +45,6 @@ When the Lead's own session may stop without warning (a usage allowance, a lost 
 
 ## Workstreams
 
-For authorized starts and replacements, use [Start a session](../workstreams/start-session.md) and [Hand over work](../workstreams/hand-over.md).
+For continuing-role reports and wake limits, use [Check in](../workstreams/check-in.md) and its [board cursor](../workstreams/boards.md#read-by-cursor). For authorized starts and replacements, use [Start a session](../workstreams/start-session.md) and [Hand over work](../workstreams/hand-over.md).
 
 A [workstream](../stand-up.md#roles-and-authority) adds situation-specific steps **under this role**, not another role or approval system.

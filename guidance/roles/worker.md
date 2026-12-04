@@ -11,7 +11,7 @@ Complete one authorized bounded assignment.
 
 ## Authority
 
-Do not own a whole project or wider delivery, or another task.
+Do not own a whole project or wider delivery, or another task. Follow the [operating contract](../operating-contract.md).
 
 ## Responsibilities
 
@@ -21,7 +21,7 @@ Apply the scoped procedure and preserve test outcomes.
 
 A **worker** owns a bounded assignment; see [Authority](#authority) for the ownership boundary. Another agent's task list is not the worker's.
 
-1. Read the assigned task card and [run contract](../run-contract.md): outcome, permitted repository/paths, starting commit, proof, limits and manager contact.
+1. Read the assigned task card under that authority: outcome, permitted repository/paths, starting commit, proof, limits and manager contact.
 
 2. For a code change, use [Iterate](../workstreams/iterate.md). For other tasks, use the relevant shared workstream. Do not invent a second implementation workflow.
 
@@ -31,11 +31,11 @@ A **worker** owns a bounded assignment; see [Authority](#authority) for the owne
 
 Workers need no extra workstream merely to change tool or environment; the chosen workstream and task brief supply that detail. A fresh ChatGPT **packet manager** instead follows [Manage's packet workstream](../workstreams/packet-dispatch.md#receive-implement-submit).
 
-For the manager briefing Codex workers, **the brief is the same four things** as for any worker: one outcome, the exact repository, branch and files or selectors, what done looks like, and what to return. Add the run contract's rules that Codex cannot infer: [commits only](../run-contract.md#scope-source-identity-and-state), no model names in commit messages, [never edit, skip or weaken a test or check to get a pass](../run-contract.md#checks-and-failure-repair), and [stop after three attempts or 45 minutes](../run-contract.md#cheapest-model-first).
+For the manager briefing Codex workers, **the brief is the same four things** as for any worker: one outcome, the exact repository, branch and files or selectors, what done looks like, and what to return. Add the common rules that Codex cannot infer: [commits only](../operating-contract.md#commits-only), no model names in commit messages, [never edit, skip or weaken a test or check to get a pass](../operating-contract.md#preserve-checks), and [worker stop](../settings.md#worker-stop).
 
 ## Handoff
 
-Return tested changes to the assigning manager.
+Return tested changes to the assigning manager using the [candidate handoff](../workstreams/hand-over.md#candidate-handoff) through the [milestone report](../workstreams/check-in.md#report-by-role) on the creator's board, following [message routing](../workstreams/coordination.md#message-routing).
 
 ## Shared workstreams
 

@@ -1158,6 +1158,9 @@ def vision_summary_view(workspace: Workspace):
 
     F-3 registers this through the existing built-in view loader; the summary
     uses canonical records and relationships, never a separate catalog.
+    The whole-file target must be absent or explicitly designated as generated
+    by its own first-line view marker. Relation selection alone is not consent
+    to replace an existing authored summary.
     """
     from .views import View
 
@@ -1167,7 +1170,8 @@ def vision_summary_view(workspace: Workspace):
     if not {"vision", "pillar", "principle", "gap"} <= kinds:
         raise ValueError("structured vision requires vision, pillar, principle and gap kinds")
     return (View("vision-summary", ("otto.toml", "vision, pillar, principle and gap records"),
-                 "vision/summary.md", lambda root: render_vision_summary(workspace, root)),)
+                 "vision/summary.md", lambda root: render_vision_summary(workspace, root),
+                 require_owned_target=True),)
 
 
 def render_vision_summary(workspace: Workspace, root: Path) -> str:

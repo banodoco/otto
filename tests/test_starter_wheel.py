@@ -109,7 +109,7 @@ class StarterWheelTests(unittest.TestCase):
                                 'print(PACKAGE_ROOT / "guidance")',
                                 cwd=workspace).strip()).resolve()
             self.assertTrue(guidance.is_relative_to(venv_dir.resolve()), guidance)
-            for relative in ("stand-up.md", "glossary.md", "run-contract.md",
+            for relative in ("stand-up.md", "glossary.md", "operating-contract.md", "settings.md",
                              "roles/worker.md"):
                 self.assertEqual((guidance / relative).read_bytes(),
                                  (SOURCE / "guidance" / relative).read_bytes())

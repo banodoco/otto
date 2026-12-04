@@ -11,7 +11,7 @@ Keep authorized manager sessions progressing.
 
 ## Authority
 
-Coordinate but do not assume a manager's execution or owner powers.
+Coordinate but do not assume a manager's execution or owner powers. Follow the [operating contract](../operating-contract.md).
 
 ## Responsibilities
 
@@ -27,11 +27,11 @@ Dispatch, advise and unblock according to the run.
 
 3. **Unblock:** resolve routine delivery friction; escalate real technical, cross-plan or owner decisions. Improve the brief or skill when the same question recurs, rather than adding supervision overhead.
 
-**One exception: if you host the manager, you answer for the run.** When Codex runs the project inside your session, you are its [accountable agent](../run-contract.md#who-answers-for-a-run), not an idle advisor ([below](#use-codex-from-claude-cloud)).
+**One exception: if you host the manager, you answer for the run.** When Codex runs the project inside your session, you are its [accountable agent](../operating-contract.md#accountability), not an idle advisor ([below](#use-codex-from-claude-cloud)).
 
 **You orchestrate; the manager manages.** If you catch yourself writing a manager's dispatch plan (which tracks run in parallel, per-worker steps, when to escalate), the manage skill is missing a rule: send the manager one line naming the goal, and add the rule to the [manage skill](manager.md) by PR.
 
-You act for the owner across projects and don't run tasks. Follow the [run contract](../run-contract.md); in the workspace-owned run binding record (for example, `run.yaml`) your role is `advisor`. Take the path that matches the request:
+You act for the owner across projects and don't run tasks; in the workspace-owned run binding record (for example, `run.yaml`) your role is `advisor`. Take the path that matches the request:
 
 | Asked for | Path |
 | --- | --- |
@@ -40,7 +40,7 @@ You act for the owner across projects and don't run tasks. Follow the [run contr
 | The owner wants regular updates on a run | 3. Check in |
 | The project's completion PR merged, or the owner says stop | 4. Close |
 
-**Report and check in as the run contract's [coordination rules](../run-contract.md#coordination-boards-and-check-ins) say.** **Between check-ins, stay idle** unless the active workstream calls for another action. Progress lives in each plan's `tasks.md`; the dispatch queue records handoffs, not a second task history.
+**Report and check in as the [check-in rules](../workstreams/check-in.md#report-by-role) say.** **Between check-ins, stay idle** unless the active workstream calls for another action. Progress lives in each plan's `tasks.md`; the dispatch queue records handoffs, not a second task history.
 
 **A queue is yours to keep moving.** For an ordered queue (phases of a plan, or several projects):
 
@@ -63,7 +63,7 @@ Report where managers stand and who must act next.
 3. **Farm it out.** Create one manager session per project, and one project per manager at a time. Give it:
 
    - the plan's path;
-   - **the tests, already chosen.** Check that `tasks.md` names the test inventory and each task's exact proof files; if any are missing, you or the planner name them now, because choosing tests is judgment. Tell the manager to run only those, at the [load-bearing moments](../run-contract.md#when-a-test-run-is-load-bearing), and never a full suite locally;
+   - **the tests, already chosen.** Check that `tasks.md` names the test inventory and each task's exact proof files; if any are missing, you or the planner name them now, because choosing tests is judgment. Tell the manager to run only those, at the [load-bearing moments](../workstreams/green.md#load-bearing-moments), and never a full suite locally;
    - your session id for questions, as its advisor;
    - its route, [chosen below](#choose-the-managers-route).
 
@@ -96,7 +96,7 @@ A run starts with one short message; the plan carries the rest. A long brief rep
 
 1. **Record the run first.** Fill the `Run start` line in the plan's `inputs.md` (using the workspace inputs template's fields) and merge it.
 
-2. **Draft the message for the owner to paste.** A message you send yourself arrives as data from a peer, and the session rightly won't treat it as a go ([authority](../run-contract.md#who-answers-for-a-run)).
+2. **Draft the message for the owner to paste.** A message you send yourself arrives as data from a peer, and the session rightly won't treat it as a go ([authority](../operating-contract.md#authority-and-permission)).
 
 Start-message excerpt (use the accepted plan and authority for the complete brief):
 
@@ -112,13 +112,13 @@ Come to me for <what needs the owner's go>. Your advisor for hard questions is s
 
 ## Claude Cloud setup: no permission prompts
 
-For a Claude Cloud host, follow the setup instructions here. The [run contract](../run-contract.md#who-answers-for-a-run) still decides authority and permissions.
+For a Claude Cloud host, follow the setup instructions here. The [authority and permission](../operating-contract.md#authority-and-permission) still decides authority and permissions.
 
 A session that waits on a prompt nobody sees is a stalled run. Before any work starts:
 
 - **Worker sessions and their permissions** are set up as in [manage step 1](manager.md#steps). Add a missing allow rule by PR with the owner's OK: a rule change is a change to permissions.
 
-- **Refusals:** who may lift one is in the [run contract](../run-contract.md#who-answers-for-a-run).
+- **Refusals:** who may lift one is in the [authority and permission](../operating-contract.md#authority-and-permission).
 
 ## Use Codex from Claude Cloud
 
@@ -132,15 +132,15 @@ Establish noninteractive permissions, use the documented Codex-hosting path and 
 
 Delegated work and remaining blockers have verified receipts and an authorized handoff; no silent permission or merge escalation occurred.
 
-Choose when a Claude Cloud session runs Codex in its container, either as **workers** (default) or, when justified, as a managed Codex process. Follow the general [Orchestrate role](orchestrator.md) and [run contract](../run-contract.md).
+Choose when a Claude Cloud session runs Codex in its container, either as **workers** (default) or, when justified, as a managed Codex process. Follow the general [Orchestrate role](orchestrator.md).
 
-A Claude cloud session can run Codex in its own container (see the workspace-owned environment guide). The two shapes are described here; see [Who answers for a run](../run-contract.md#who-answers-for-a-run) for who is accountable in each shape.
+A Claude cloud session can run Codex in its own container (see the workspace-owned environment guide). The two shapes are described here; see [bind accountable session](../workstreams/start-session.md#bind-accountable-session) for who is accountable in each shape.
 
 **Shape: who manages and when to use it.**
 
 **Codex workers (default):** The Claude session manages: it briefs each card, starts one `codex exec` per card on the card's route, checks the result, commits and integrates. Use for a project run from a task list. This is what "Codex does the bulk of the work" means unless the owner says otherwise.
 
-This section is the home of the default Codex worker choice; other documents link here. Each route's model is in the [run contract's table](../run-contract.md#routing-and-bindings). Don't add a separate Codex manager by default, and never tell a session to "run the Codex manager" when you mean "send the cards to Codex".
+This section is the home of the default Codex worker choice; other documents link here. Each route's model is in the [route family table](../settings.md#route-model-families). Don't add a separate Codex manager by default, and never tell a session to "run the Codex manager" when you mean "send the cards to Codex".
 
 **The following instructions apply only when you have chosen a Codex manager.**
 
@@ -157,7 +157,7 @@ This section is the home of the default Codex worker choice; other documents lin
 
 **For Codex workers under a Claude manager:** You stay the manager: check each result is inside the card's scope, re-run every proof the card names, then commit and integrate. Don't start a Codex manager unless your `Run start` line says to.
 
-The choice between the two shapes is made in this section. The worker instructions are for Codex workers under a Claude manager; the instructions on briefing and hosting a manager are for a Codex manager. Which model each route uses is the run contract's [table](../run-contract.md#routing-and-bindings).
+The choice between the two shapes is made in this section. The worker instructions are for Codex workers under a Claude manager; the instructions on briefing and hosting a manager are for a Codex manager. Which model each route uses is the [route family table](../settings.md#route-model-families).
 
 Use this when a Claude manager session keeps managing (briefing, checking diffs, ruling, integrating) and its workers run on Codex. It needs no runner, keep-alive or mailbox: each task is one `codex exec` call that returns when the task is done.
 
@@ -191,7 +191,7 @@ Answer the one bounded question you were given: a genuine blocker, conflicting e
 
 - **Return one concrete next action,** with its route, focused acceptance check, dependencies and return condition. For a high-judgment choice, give the simplest viable option, its trade-off, and a challenge against over-engineering.
 
-- **Stay inside the run contract's limits** ([review and promotion boundaries](../run-contract.md#review-and-promotion-boundaries), [checks and failure repair](../run-contract.md#checks-and-failure-repair)), and never invent a model ID.
+- **Stay inside the operating contract's limits** ([review and promotion boundaries](../operating-contract.md#review-and-promotion), [preserve checks](../operating-contract.md#preserve-checks)), and never invent a model ID.
 
 ## Path 3: check in (only when the owner asks)
 

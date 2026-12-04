@@ -1,5 +1,6 @@
 ---
 description: Coordinate independently running sessions with durable mailbox messages and cursors.
+parent: otto:workstreams/coordination
 ---
 
 # Coordinate through boards
@@ -28,7 +29,7 @@ The recipient can find the request, its disposition, and the durable evidence or
 
 Bind a new recipient using [Start a session](start-session.md); on replacement preserve the original board, cursor and evidence using [Hand over work](hand-over.md). A board post never releases custody by itself.
 
-For a continuing plan manager in a separate Codex Cloud session, start from an accepted plan and its authorized `Run start`; name **one accountable plan manager**. Use the plan's board ([rules](../run-contract.md#coordination-boards-and-check-ins)) and agree durable per-session identities and cursors.
+For a continuing plan manager in a separate Codex Cloud session, start from an accepted plan and its authorized `Run start`; name **one accountable plan manager**. Use the plan's board ([routing](coordination.md#message-routing)) and agree durable per-session identities and cursors.
 
 Give each session the plan/task links, exact proof, branches, limits and its manager/advisor roles. Follow [Manage](../roles/manager.md) inside the accountable manager session.
 
@@ -63,15 +64,15 @@ Record a send as complete only after the API's successful response. GitHub rate-
 
 ## Read by cursor
 
-1. **Read by cursor** ([rules](../run-contract.md#coordination-boards-and-check-ins)): your board, and your parent's board for messages to you.
+1. **Read by cursor:** your board, and your parent's board for messages to you. Put the last processed cursor in STATUS; reread `run.md` Standing rulings only when it has a newer commit.
 
-Read **all** returned comments, including your own account's; route by `run`, `from`, `from_session`, `to` and `to_session`, not the GitHub username. Handle in order. For a message addressed to you, perform only an authorized, idempotent action, then acknowledge it referencing `message_id` and update your own durable cursor; use a declared local acknowledgment type if the workspace has one, or reference the message in STATUS under the [run contract's coordination rules](../run-contract.md#coordination-boards-and-check-ins). Process irrelevant comments too before advancing the cursor. On restart, recover the cursor and outstanding acknowledgments from durable records; if uncertain, replay and deduplicate by message ID. If a send's outcome is ambiguous, inspect the issue for that message ID before retrying. Don't use an `--after` cursor filter to skip unprocessed comments.
+Read **all** returned comments, including your own account's; route by `run`, `from`, `from_session`, `to` and `to_session`, not the GitHub username. Handle in order. For a message addressed to you, perform only an authorized, idempotent action, then acknowledge it referencing `message_id` and update your own durable cursor; use a declared local acknowledgment type if the workspace has one, or reference the message in STATUS under the [check-in rules](check-in.md#report-by-role). Process irrelevant comments too before advancing the cursor. On restart, recover the cursor and outstanding acknowledgments from durable records; if uncertain, replay and deduplicate by message ID. If a send's outcome is ambiguous, inspect the issue for that message ID before retrying. Don't use an `--after` cursor filter to skip unprocessed comments.
 
 ## Check-ins and liveness
 
 Transport, bots, polling, labels and release freezing are workspace policy, not part of Otto's message format. For separate Codex Cloud sessions, follow the agreed check-in cadence to reconcile GitHub evidence and recover stalled sessions; a GitHub comment or timer alone **cannot wake** an idle Codex Cloud chat. Do not promise unattended progress without a verified resume mechanism.
 
-For fresh-packet dispatch, **post one hourly STATUS** on your board ([rules](../run-contract.md#coordination-boards-and-check-ins)): `acted on:` and `cursor:` lines, then a line per open packet with state, session, latest evidence (or no change) and next action. That STATUS, with `cursor:` your last processed comment, is the live record of handoffs and sessions; the Lead copies it to `run.md`.
+For fresh-packet dispatch, **post one hourly STATUS** on your board ([rules](check-in.md#report-by-role)): `acted on:` and `cursor:` lines, then a line per open packet with state, session, latest evidence (or no change) and next action. That STATUS, with `cursor:` your last processed comment, is the live record of handoffs and sessions; the Lead copies it to `run.md`.
 
 - Use an agreed GitHub issue as an append-only mailbox; each session reads comments directly, including comments from the same GitHub account. This path does **not** depend on GitHub creating a self-notification. The issue is durable; delivery is at least once, not exactly once.
 

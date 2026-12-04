@@ -153,7 +153,21 @@ def validate(root: Path) -> list[str]:
     for case in cases.values():
         rel = case.path.relative_to(root).as_posix()
         for ref in case.covers + ([case.brief] if case.brief else []):
-            if not _target(root, ref).is_file():
+            if ref.startswith("otto:"):
+                # Use the same origin-qualified reader as guidance show; a
+                # workspace-relative path or copied file cannot satisfy it.
+                from .config import load_skill_config
+                from .markdown import markdown_heading_anchors
+                from .skills.documents import read_document
+                identity, separator, anchor = ref.partition("#")
+                try:
+                    document = read_document(root, load_skill_config(root), identity)
+                    if separator and anchor not in {
+                            item[2] for item in markdown_heading_anchors(document.source_text)}:
+                        raise ValueError(f"missing heading anchor {anchor!r}")
+                except (OSError, UnicodeError, ValueError) as exc:
+                    errors.append(f"{rel}: covered inherited guidance {ref}: {exc}")
+            elif not _target(root, ref).is_file():
                 errors.append(f"{rel}: covered file does not exist: {ref}")
         if case.after:
             seen, step = {case.id}, case.after
@@ -489,7 +503,12 @@ def status(root: Path) -> list[tuple[str, str, str]]:
         verdict, commit, sheet = latest[case.id]
         paths = [case.path.relative_to(root).as_posix()]
         paths += [ref.split("#", 1)[0] for ref in case.covers + ([case.brief] if case.brief else [])]
-        changed = _changed_since(root, commit, paths) if commit else None
+        # A workspace Git commit alone cannot identify the external installed
+        # package, even when its declared pin or version happens to match.
+        # Until the run receipt binds that artifact, inherited cases are stale,
+        # not current. Local-only cases keep the existing Git proof contract.
+        inherited = any(path.startswith("otto:") for path in paths)
+        changed = _changed_since(root, commit, paths) if commit and not inherited else None
         state = "stale" if changed or changed is None else verdict
         out.append((case.id, state, sheet.relative_to(root).as_posix()))
     return out
@@ -506,7 +525,7 @@ def coverage(root: Path) -> tuple[dict[str, list[str]], list[str]]:
     for case in cases.values():
         for ref in case.covers:
             by_doc.setdefault(ref.split("#", 1)[0], []).append(case.id)
-    skills = [(config.source_root / doc.relative).as_posix()
+    skills = [doc.canonical_id if doc.origin == "otto" else doc.source_path
               for doc in discover_documents(root, config) if doc.skill]
     return by_doc, [doc for doc in skills if doc not in by_doc]
 

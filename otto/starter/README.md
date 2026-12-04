@@ -46,3 +46,62 @@ python3 -c 'from otto.delivery import RESOURCES; print(RESOURCES / "README.md")'
 ~~~
 
 The delivery composer uses the same reviewed preview/apply boundary above, preserves existing records and local policy, and does not start a run. Do not recreate existing packs or treat structural membership as authority.
+
+## Updating a pre-operating-layer front door
+
+Changing the Otto pin does not rewrite a workspace's authored agent files. If an
+existing pre-F6 `agent/start.md` still sends readers to the retired contract, do
+not recreate the workspace, copy the new starter over it, or add a replacement
+page for the retired contract. Locate the starter shipped with the **selected
+installed Otto** (not a moving checkout) using that environment's Python:
+
+~~~sh
+python3 -c 'from pathlib import Path; import otto; print(Path(otto.__file__).resolve().parent / "starter/agent/start.md")'
+~~~
+
+Compare it with the local front door. Propose only the guidance paragraphs:
+replace the retired governing-reader command with `otto guidance show
+otto:operating-contract` and add `otto guidance show otto:settings`; update
+the physical-file instructions to `operating-contract.md` and `settings.md`,
+and the rules paragraph to the operating contract and settings. Carry the
+current inherited startup/handoff/check-in and role-reader instructions.
+Preserve local wording, decisions, rules, links and unrelated bytes. If the
+local text or custody differs, stop for the owner to resolve it. A known old
+starter or matching contents do not confer permission to overwrite it.
+
+For a repository consumer using the existing setup API (the ordinary
+`otto setup` CLI does not select this authored update), keep the exact prior
+and proposed bytes outside the workspace and review their minimal diff with
+the actual owner. Use the existing `otto.cli.preview_setup` and
+`otto.cli.apply_setup` boundary, not a migration importer:
+
+1. Use the actual repository and workspace roots, local owner/intake records,
+   current installed package evidence from `otto.cli._setup_package` (with the
+   actual declared pin and required qualification), and any additional
+   `protected_paths`. If these cannot be safely observed, stop. Select only
+   the repository-relative path to the workspace's `agent/start.md` in
+   `files`, with the reviewed proposed regular-file bytes. An initial
+   `preview_setup(repo, workspace, files, **options)` without
+   `reviewed_updates` refuses a different existing file. Do not apply it.
+2. Confirm that the preview's effect `before` is a non-executable regular
+   file and its SHA-256 matches the retained prior bytes, that `after` matches
+   the proposed bytes, and that no other destination is selected. After an
+   actual owner decision and custody confirmation, set
+   `reviewed_updates = {relative_path: {"before": effect["before"], "owner":
+   owner_record_reference, "authority": decision_receipt_reference}}` in
+   the options. Preview again with these options. Inspect the exact package,
+   source, effect, preservation observations and preview ID; refuse any
+   unexpected effect or refusal. A receipt reference is not itself proof of
+   authority.
+3. Only after accepting that exact preview call
+   `apply_setup(repo, workspace, files, preview_id=preview["preview_id"],
+   **options)`. It re-observes the exact identities and refuses a stale or
+   refused proposal. Inspect the result; only the selected front door may
+   change. Preview and apply the same reviewed proposal again to confirm
+   `no-op`. If any bytes or custody changed, do not renew approval
+   automatically; inspect and obtain a new decision.
+4. Follow the updated guidance reader commands in the selected installed
+   environment and verify the operating contract, settings, and linked
+   workstreams actually resolve. Rebuild local skills and check the workspace
+   only after the reviewed edit. The front-door edit does not install a pin,
+   authorize a run, qualify a release or assert an actual handoff.

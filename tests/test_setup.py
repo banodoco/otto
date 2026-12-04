@@ -212,6 +212,120 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(json.loads(out)["status"], "refused")
         self.assertEqual(self.snapshot(root), changed)
 
+    def test_protected_setup_paths_never_open_and_ordinary_preservation(self):
+        import builtins
+        import os
+
+        root = self.populated()
+        # Entirely synthetic bytes in the scratch repository. Stage the fake
+        # .env explicitly to exercise the tracked case even if ignored.
+        fake = {
+            ".env": b"FIXTURE_ONLY=not-a-real-credential\n",
+            "nested/service-token.json": b"fake token fixture\n",
+            ".codex/auth.json": b"fake auth fixture\n",
+            "vault/opaque.bin": b"explicitly protected fake bytes\n",
+        }
+        for relative, content in fake.items():
+            path = root / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+        self.git(root, "add", "-f", ".env", ".codex/auth.json", "vault/opaque.bin")
+        # Make the token fixture unignored even under a user's global excludes.
+        with (root / ".gitignore").open("a", encoding="utf-8") as stream:
+            stream.write("\n!nested/\n!nested/service-token.json\n")
+        self.assertIn("nested/service-token.json",
+                      self.git(root, "ls-files", "--others", "--exclude-standard").splitlines())
+
+        blocked = set(fake) | {"missing/.env.production", "vault/absent.bin"}
+        blocked = {root / relative for relative in blocked}
+        attempted = []
+
+        def guard(original):
+            def checked(path, *args, **kwargs):
+                if isinstance(path, (str, bytes, os.PathLike)):
+                    candidate = Path(os.fsdecode(path)).resolve()
+                    if candidate in blocked:
+                        attempted.append(candidate)
+                        self.fail(f"setup attempted to open protected fixture: {candidate.name}")
+                return original(path, *args, **kwargs)
+            return checked
+
+        options = dict(owner="README.md", intake="agent/triage.md",
+                       package=cli._setup_package(), protected_paths=("vault",))
+        files = {"fixture/ordinary.txt": b"ordinary reviewed effect\n"}
+        ordinary = "projects/sample/prior-evidence.txt"
+        ordinary_bytes = (root / ordinary).read_bytes()
+        before = self.snapshot(root)
+        cli_args = ("--root", root, "setup", "--repo-root", root, "--owner", "README.md",
+                    "--intake", "agent/triage.md", "--candidate", "--protect-path", "vault")
+        with patch("os.open", side_effect=guard(os.open)), \
+                patch("io.open", side_effect=guard(io.open)), \
+                patch("builtins.open", side_effect=guard(builtins.open)):
+            # Exercise the user-facing populated setup command as well as
+            # the shared preview/apply boundary used by consumers.
+            command_preview = json.loads(self.ok(*cli_args))
+            self.assertEqual(command_preview["source"]["unobserved_protected_paths"], sorted(fake))
+            self.assertEqual(json.loads(self.ok(*cli_args, "--apply",
+                                               command_preview["preview_id"]))["status"], "no-op")
+
+            preview = cli.preview_setup(root, root, files, **options)
+            self.assertEqual(preview["source"]["unobserved_protected_paths"], sorted(fake))
+            self.assertEqual(preview["protected_paths"], ["vault"])
+            self.assertIn("protected contents excluded", preview["source"]["scope"])
+            self.assertTrue(any("not perfect secret detection" in claim and "unverified" in claim
+                                for claim in preview["claims_left"]))
+            for relative, content in fake.items():
+                self.assertNotIn(relative, preview["preserved"])
+                self.assertNotIn(cli._setup_hash(content), json.dumps(preview))
+            self.assertEqual(preview["preserved"][ordinary]["sha256"], cli._setup_hash(ordinary_bytes))
+            self.assertIsNone(preview["effects"][0]["before"])
+            self.assertEqual(preview["effects"][0]["state"], "create")
+
+            result = cli.apply_setup(root, root, files, preview_id=preview["preview_id"], **options)
+            self.assertEqual(result["status"], "applied")
+            self.assertEqual(result["completed"], ["fixture/ordinary.txt"])
+            self.assertEqual(result["actual"]["fixture/ordinary.txt"], preview["effects"][0]["after"])
+            self.assertEqual(result["preservation_changes"], [])
+            repeat = cli.preview_setup(root, root, files, **options)
+            self.assertEqual(repeat["effects"][0]["before"], repeat["effects"][0]["after"])
+            self.assertEqual(cli.apply_setup(root, root, files, preview_id=repeat["preview_id"],
+                                             **options)["status"], "no-op")
+
+            # The protected bytes remain deliberately unverified; ordinary
+            # authored changes still invalidate an earlier preview.
+            (root / ordinary).write_bytes(b"later ordinary edit\n")
+            stale = cli.apply_setup(root, root, files, preview_id=repeat["preview_id"], **options)
+            self.assertEqual(stale["status"], "refused")
+
+            # Existing and absent protected targets must refuse before any
+            # effect, even when proposed bytes are the same as the fixture.
+            for relative in sorted(fake.keys() | {"missing/.env.production", "vault/absent.bin"}):
+                with self.subTest(target=relative):
+                    proposed = {"fixture/must-not-create.txt": b"never",
+                                relative: fake.get(relative, b"never")}
+                    with self.assertRaisesRegex(ValueError, "protected setup target"):
+                        cli.preview_setup(root, root, proposed, **options)
+                    with self.assertRaisesRegex(ValueError, "protected setup target"):
+                        cli.apply_setup(root, root, proposed, preview_id=repeat["preview_id"], **options)
+            self.assertFalse((root / "fixture/must-not-create.txt").exists())
+            self.assertFalse((root / "missing/.env.production").exists())
+            self.assertFalse((root / "vault/absent.bin").exists())
+
+            with self.assertRaisesRegex(ValueError, "protected setup owner/intake reference"):
+                cli.preview_setup(root, root, {}, **{**options, "owner": ".env"})
+            code, out, err = self.invoke(*cli_args, "--context", root / "vault/opaque.bin")
+            self.assertEqual(code, 1, (out, err))
+            self.assertIn("protected setup context input", err)
+
+        self.assertEqual(attempted, [])
+        # The instrumentation covers all setup observations. Only the test
+        # itself may inspect these synthetic bytes, here after observation.
+        after = self.snapshot(root)
+        self.assertEqual({relative: after[relative] for relative in fake},
+                         {relative: before[relative] for relative in fake})
+        self.assertEqual(after[ordinary], ("file", b"later ordinary edit\n"))
+        self.assertEqual(after["fixture/ordinary.txt"], ("file", files["fixture/ordinary.txt"]))
+
     def test_consumable_delivery_recovery_fixture(self):
         root = self.populated()
         options = dict(owner="projects/sample/inputs.md", intake="agent/triage.md",
