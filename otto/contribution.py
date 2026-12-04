@@ -328,6 +328,7 @@ def _tree(get, repo, commit):
         raise EvidenceError("malformed Git tree")
     entries = {}
     seen = set()
+    directories = set()
     for entry in items:
         path = _path(entry["path"])
         if path in seen:
@@ -338,8 +339,14 @@ def _tree(get, repo, commit):
         if (mode, kind) not in {("040000", "tree"), ("100644", "blob"), ("100755", "blob"),
                                 ("120000", "blob"), ("160000", "commit")}:
             raise EvidenceError("unknown Git tree mode")
-        if kind != "tree":
+        if kind == "tree":
+            directories.add(path)
+        else:
             entries[path] = (mode, kind, sha)
+    for path in seen:
+        parts = path.split("/")
+        if any("/".join(parts[:i]) not in directories for i in range(1, len(parts))):
+            raise EvidenceError("Git tree path ancestry incomplete or not a directory")
     return entries
 
 
@@ -348,6 +355,10 @@ def _plain(entries, path):
     if entry is None or entry[:2] != ("100644", "blob"):
         raise EvidenceError("expected exact ordinary Git blob")
     return entry[2]
+
+
+def _text_sha(raw):
+    return hashlib.sha1(b"blob " + str(len(raw)).encode() + b"\0" + raw).hexdigest()
 
 
 def _blob(get, repo, sha):
@@ -359,7 +370,7 @@ def _blob(get, repo, sha):
     raw = base64.b64decode(encoded, validate=True)
     if type(result.get("size")) is not int or result["size"] != len(raw):
         raise EvidenceError("Git blob size mismatch")
-    if hashlib.sha1(b"blob " + str(len(raw)).encode() + b"\0" + raw).hexdigest() != sha:
+    if _text_sha(raw) != sha:
         raise EvidenceError("Git blob content mismatch")
     text = raw.decode("utf-8")
     if "\0" in text or UNUSUAL_LINE_BREAKS.intersection(text):
@@ -382,9 +393,21 @@ def _editorial_only(before, after, sections):
                 cursor = headings[index + 1][1] if index + 1 < len(headings) else len(text)
         pieces.append(text[cursor:])
         return names, "".join(pieces)
-    return mask(before) == mask(after) and all(
-        markdown.headings(before, level) == markdown.headings(after, level)
-        for level in (1, 3, 4, 5, 6))
+    if mask(before) != mask(after) or any(
+            markdown.headings(before, level) != markdown.headings(after, level)
+            for level in (1, 3, 4, 5, 6)):
+        return False
+    # Until authority selectors are accepted, do not treat structured field,
+    # table, fence or delimiter edits as editorial prose even in an allowed H2.
+    for line in difflib.ndiff(before.split("\n"), after.split("\n")):
+        if not line.startswith(("+ ", "- ")):
+            continue
+        content = line[2:].strip()
+        if (markdown.key_value_lines(content, style="bold")
+                or content.startswith(("|", "\x60\x60\x60", "~~~", "---"))
+                or re.match(r"[A-Za-z][A-Za-z0-9_-]*:[ \t]", content)):
+            return False
+    return True
 
 
 def decide(target, pr, permission, files, base_tree, head_tree, read_base, read_head):
@@ -440,6 +463,15 @@ def decide(target, pr, permission, files, base_tree, head_tree, read_base, read_
         if (status == "renamed" and (old in head_tree or new in base_tree)
                 or status == "modified" and old != new):
             return "rename does not match exact Git trees", refs
+        old_rel, new_rel = relative[old], relative[new]
+        declared_record = any(resolver.refs_at(p) or any(p in sources for sources in target.workspace.sources.values())
+                              for p in (old_rel, new_rel))
+        release_record = is_release(old_rel) or is_release(new_rel)
+        sections = target.editorial_sections.get(new_rel)
+        if declared_record and not release_record:
+            return "declared authority record held pending accepted field selectors", refs
+        if not release_record and (not sections or target.editorial_sections.get(old_rel) != sections):
+            return "path lacks an explicitly eligible document class or rename rule", refs
         old_sha = _plain(base_tree, old)
         new_sha = _plain(head_tree, new)
         if _sha(f.get("sha")) != new_sha:
@@ -448,27 +480,19 @@ def decide(target, pr, permission, files, base_tree, head_tree, read_base, read_
         for text, sha in ((before, old_sha), (after, new_sha)):
             if not isinstance(text, str) or "\0" in text or UNUSUAL_LINE_BREAKS.intersection(text):
                 raise EvidenceError("non-ordinary text blob")
-            raw = text.encode("utf-8")
-            if hashlib.sha1(b"blob " + str(len(raw)).encode() + b"\0" + raw).hexdigest() != sha:
+            if _text_sha(text.encode("utf-8")) != sha:
                 raise EvidenceError("Git blob content mismatch")
-        old_rel, new_rel = relative[old], relative[new]
-        # Derive the complete patch from exact blobs even if the API omitted it.
-        patch = "\n".join(difflib.unified_diff(before.split("\n"), after.split("\n"), lineterm=""))
-        patch = "\n".join(patch.split("\n")[2:])
-        local_entry = {"filename": new_rel, "patch": patch, "status": status}
-        if old != new:
-            local_entry["previous_filename"] = old_rel
-        release_reason = planning_precheck(False, "COLLABORATOR", [], None,
-            [old_rel, new_rel], [local_entry], planning_roots=roots,
-            is_release=is_release, project_pattern=project_pattern, explicit_paths=target.editorial_sections)
-        if release_reason and (is_release(old_rel) or is_release(new_rel)):
-            return release_reason, refs
-        if any(resolver.refs_at(p) or any(p in sources for sources in target.workspace.sources.values())
-               for p in (old_rel, new_rel)):
-            return "declared authority record held pending accepted field selectors", refs
-        sections = target.editorial_sections.get(new_rel)
-        if not sections or target.editorial_sections.get(old_rel) != sections:
-            return "path lacks an explicitly eligible document class or rename rule", refs
+        if release_record:
+            # Derive the complete patch from exact blobs even if the API omitted it.
+            patch = "\n".join(difflib.unified_diff(before.split("\n"), after.split("\n"), lineterm=""))
+            patch = "\n".join(patch.split("\n")[2:])
+            local_entry = {"filename": new_rel, "patch": patch, "status": status}
+            if old != new:
+                local_entry["previous_filename"] = old_rel
+            release_reason = planning_precheck(False, "COLLABORATOR", [], None,
+                [old_rel, new_rel], [local_entry], planning_roots=roots,
+                is_release=is_release, project_pattern=project_pattern, explicit_paths=target.editorial_sections)
+            return release_reason or "declared authority record held pending accepted field selectors", refs
         if not _editorial_only(before, after, sections):
             return "change crosses explicit editorial sections", refs
     return None, refs
@@ -477,14 +501,23 @@ def decide(target, pr, permission, files, base_tree, head_tree, read_base, read_
 def _pages(get, endpoint, *, cap, key=None):
     """Read to a short page; refuse malformed, repeated and capped inventories."""
     pages = []
+    total = None
     for page in range(1, cap + 1):
         sep = "&" if "?" in endpoint else "?"
         result = get(endpoint + sep + f"per_page=100&page={page}")
+        if key:
+            if not isinstance(result, dict) or type(result.get("total_count")) is not int or result["total_count"] < 0:
+                raise EvidenceError("GitHub paginated count unavailable")
+            if total is not None and total != result["total_count"]:
+                raise EvidenceError("GitHub paginated count changed")
+            total = result["total_count"]
         items = result.get(key) if key and isinstance(result, dict) else result
         if not isinstance(items, list) or len(items) > 100 or any(not isinstance(x, dict) for x in items):
             raise EvidenceError("malformed GitHub page")
         pages.append(items)
         if len(items) < 100:
+            if total is not None and sum(map(len, pages)) != total:
+                raise EvidenceError("incomplete GitHub evidence pages")
             return pages
     raise EvidenceError("GitHub pagination limit reached")
 
@@ -495,8 +528,15 @@ def _flatten(pages):
 
 def _review_checks(get, prefix, ident):
     reviews = _flatten(_pages(get, f"{prefix}/pulls/{ident.number}/reviews", cap=101))
-    checks = _flatten(_pages(get, f"/repos/{ident.head_repository[1]}/commits/{ident.head_sha}/check-runs",
+    checks = _flatten(_pages(get, f"{prefix}/commits/{ident.head_sha}/check-runs?filter=all",
                              cap=101, key="check_runs"))
+    def status_get(endpoint):
+        response = get(endpoint)
+        if not isinstance(response, dict) or response.get("sha") != ident.head_sha:
+            raise EvidenceError("commit status identity mismatch")
+        return response
+    statuses = _flatten(_pages(status_get, f"{prefix}/commits/{ident.head_sha}/status",
+                               cap=101, key="statuses"))
     # Observations only. These are not required-check or review qualification.
     review_ids, check_ids = set(), set()
     review_rows, check_rows = [], []
@@ -520,6 +560,14 @@ def _review_checks(get, prefix, ident):
         if not isinstance(name, str) or not isinstance(result, str):
             raise EvidenceError("malformed check evidence")
         check_rows.append((name, result))
+    status_ids = set()
+    for status in statuses:
+        sid = _number(status.get("id"))
+        context, state = status.get("context"), status.get("state")
+        if sid in status_ids or not isinstance(context, str) or not isinstance(state, str):
+            raise EvidenceError("duplicate or malformed commit status evidence")
+        status_ids.add(sid)
+        check_rows.append(("status:" + context, state))
     return tuple(review_rows), tuple(check_rows)
 
 
@@ -568,7 +616,7 @@ def _inspect(target, get, number, expected):
             raise EvidenceError("author permission changed during inspection")
         if reason is None and any(state == "CHANGES_REQUESTED" and commit == identity.head_sha for _, state, commit in reviews):
             reason = "current-head review requested changes"
-        if reason is None and any(state in {"failure", "cancelled", "timed_out", "action_required"} for _, state in checks):
+        if reason is None and any(state != "success" for _, state in checks):
             reason = "observed check not successful"
         return Decision(identity, "held" if reason else "eligible",
                         reason or "read-only policy eligible; required checks and review remain authoritative",
@@ -583,7 +631,7 @@ def _inspect(target, get, number, expected):
                         refs, author, owner)
 
 
-def inventory(targets, *, request: Callable = _api, dry_run=True):
+def inventory(targets, *, request: Callable = _api, transport_by_repository=None, dry_run=True):
     """Read only explicitly configured repositories. No mutation mode exists.
 
     The caller owns repository-scoped read credentials/transport. All requests
@@ -596,13 +644,17 @@ def inventory(targets, *, request: Callable = _api, dry_run=True):
     names = [t.repository for t in targets]
     if len(set(ids)) != len(ids) or len(set(names)) != len(names):
         raise EvidenceError("duplicate configured repository")
-    def get(endpoint):
-        try:
-            return request("GET", endpoint)
-        except (ValueError, OSError) as exc:
-            raise EvidenceError("GitHub read failed; inspect scoped access") from exc
+    if transport_by_repository is not None:
+        if set(transport_by_repository) != set(ids) or not all(callable(v) for v in transport_by_repository.values()):
+            raise EvidenceError("explicit repository transport mapping is incomplete")
     results = []
     for target in targets:
+        transport = request if transport_by_repository is None else transport_by_repository[target.repository_id]
+        def get(endpoint):
+            try:
+                return transport("GET", endpoint)
+            except (ValueError, OSError) as exc:
+                raise EvidenceError("GitHub read failed; inspect scoped access") from exc
         rows, error = [], None
         try:
             prefix = f"/repos/{target.repository}"
