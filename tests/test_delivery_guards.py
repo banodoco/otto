@@ -30,6 +30,7 @@ class DeliveryGuardsTests(unittest.TestCase):
         self.repo.mkdir()
         self.root = self.repo / "nested"
         self.root.mkdir()
+        (self.root / "projects").mkdir()
         self.origin = self.outer / "advertised.git"
         self.git(self.repo, "init", "-q", "-b", "main")
         self.git(self.outer, "init", "-q", "--bare", str(self.origin))
@@ -172,6 +173,8 @@ class DeliveryGuardsTests(unittest.TestCase):
         receipt = self.invoke(authority=None, custody=None, proof_venue=None)
         self.assertIn("missing required context --custody", "\n".join(receipt.missing))
         self.assertIn("missing required context --proof-venue", "\n".join(receipt.missing))
+        self.assertRefused(self.invoke(authority="not-a-receipt"), "durable HTTPS receipt")
+        self.assertRefused(self.invoke(host="unavailable"), "missing required context --host")
         self.assertRefused(self.invoke(run_start=RECEIPT), "Run start does not bind run-start")
         self.assertRefused(self.invoke(session="other-session"), "Run start does not bind session")
         self.assertRefused(self.invoke(task="missing"), "unknown or ambiguous task")
@@ -204,6 +207,10 @@ class DeliveryGuardsTests(unittest.TestCase):
             tasks.write_text(tasks.read_text().replace("| [ ] |", f"| [x] [MERGED]({RECEIPT}) |"))
         self.publish()
         self.assertEqual(self.check(), [])
+        self.assertRefused(self.invoke("delivery-completion", completion_evidence="pending"),
+                           "missing required context --completion-evidence")
+        self.assertRefused(self.invoke("delivery-completion", completion_evidence="not-a-receipt"),
+                           "durable HTTPS receipt")
         receipt = self.invoke("delivery-completion")
         self.assertTrue(receipt.ok, receipt)
 

@@ -6,6 +6,7 @@ holds, review allowance and proof receipts before dispatch or completion.
 """
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
+from urllib.parse import urlsplit
 import os
 import re
 import subprocess
@@ -39,7 +40,10 @@ RUN_CONTEXT = ("project", "task", "run_start", "authority", "manager",
                "review_allowance", "host", "proof_owner", "proof_venue",
                "proof_command")
 PLACEHOLDERS = {"pending", "unknown", "not assigned", "unassigned", "tbd",
-                "none", "-", "—", "not available", "n/a"}
+                "none", "-", "—", "not available", "unavailable", "unverified",
+                "not verified", "refused", "not authorized", "not launched", "n/a"}
+RECEIPT_CONTEXT = ("run_start", "authority", "board", "reservation", "custody",
+                   "hold_clearance", "review_allowance")
 
 
 def _state(record):
@@ -147,8 +151,9 @@ def _source_snapshot(workspace, source, target):
     """Read the advertised commit, not origin/main, HEAD or uncommitted bytes.
 
     No fetch, checkout, ref update or execution of a different adapter. The
-    scratch directory contains only Markdown and byte-identical local policy;
-    Otto's existing discovery and readers resolve canonical record identities.
+    scratch directory contains Markdown, byte-identical declarations and an
+    inert adapter placeholder; Otto's existing discovery and readers resolve
+    canonical record identities without re-executing the adapter.
     """
     origin = _git(workspace.root, "remote", "get-url", "origin").decode().strip()
     if origin not in PLANNING_ORIGINS:
@@ -182,11 +187,11 @@ def _source_snapshot(workspace, source, target):
             raise ValueError(f"{name}: local delivery policy differs from advertised source")
         dest = target / name
         dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(content)
+        dest.write_bytes(b"" if name == workspace.config.adapters.module else content)
         copied.add(name)
     if not policy <= copied:
         raise ValueError("advertised planning source is missing the selected delivery policy")
-    return load_workspace(target)
+    return load_workspace(target, validate_registrations=False)
 
 
 def _required(args, names):
@@ -194,6 +199,22 @@ def _required(args, names):
             for name in names if not isinstance(getattr(args, name, None), str)
             or not getattr(args, name).strip()
             or getattr(args, name).strip().lower() in PLACEHOLDERS]
+
+
+def _receipt_references(args, names):
+    errors = []
+    for name in names:
+        value = getattr(args, name)
+        try:
+            url = urlsplit(value)
+            valid = (url.scheme == "https" and bool(url.hostname) and bool(url.path.strip("/"))
+                     and not url.username and not url.password
+                     and not any(char.isspace() for char in value))
+        except ValueError:
+            valid = False
+        if not valid:
+            errors.append(f"--{name.replace('_', '-')} must reference a durable HTTPS receipt")
+    return errors
 
 
 def _ref(records, kind, value):
@@ -294,6 +315,9 @@ def inspect_current_delivery(workspace, args):
     errors = _required(args, SELECTION + RUN_CONTEXT)
     if errors:
         return errors, ()
+    errors = _receipt_references(args, RECEIPT_CONTEXT)
+    if errors:
+        return errors, ()
     if not re.fullmatch(r"[0-9a-f]{40}", args.source):
         return ["--source must be an exact full planning commit SHA"], ()
     try:
@@ -322,6 +346,9 @@ def inspect_current_delivery(workspace, args):
 
 def _completion(workspace, args):
     errors = _required(args, SELECTION + ("completion_evidence",))
+    if errors:
+        return errors
+    errors = _receipt_references(args, ("completion_evidence",))
     if errors:
         return errors
     if not re.fullmatch(r"[0-9a-f]{40}", args.source):
