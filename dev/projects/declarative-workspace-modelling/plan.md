@@ -18,6 +18,8 @@ Astrid Marketing required local Python for ordinary relationships, field and tab
 
 The likely direction is declarative workspace modelling around Otto's existing records, typed graph, templates, checks and views. The project does not commit to a particular schema, query language, child-row representation, manifest shape or new record kind. Prefer existing capabilities or a simpler authored shape when they solve the actual problem; keep genuinely local business rules local. Do not add a general-purpose framework just to eliminate a few lines of code.
 
+**Real adoption is part of this project's scope.** Implement the agreed generic changes in Otto, then adopt them in [Astrid Marketing](https://github.com/banodoco/astrid-marketing) and migrate the applicable existing structures in [Astrid-dev](https://github.com/banodoco/astrid-dev). Marketing should use the supported model for its witnessed creative productions, relationships, publication records and inventories, removing redundant adapter code where justified. Astrid-dev should use the same common capabilities where they replace unnecessary engineering-specific assumptions or local duplication. The exact representation, migration boundary and local policy retained in each consumer are deliberately open until investigation. Neither consumer is a disposable fixture.
+
 ## Existing work and decision
 
 Owner requested a queued project on 4 December 2026 and asked that the concrete friction and code be recorded without over-determining the solution.
@@ -33,7 +35,7 @@ Owner requested a queued project on 4 December 2026 and asked that the concrete 
 
 ## Sequence and readiness
 
-Inventory and reproduce the concrete issues against the current accepted Otto and Marketing snapshots. Compare existing-capability-only and minimally extended approaches, including how much local code can actually disappear. Agree an outcome and acceptance controls before splitting implementation into bounded cards. Verify against existing workspaces and a real Marketing adoption candidate; package release and promotion are separately authorized.
+Inventory and reproduce the concrete issues against the current accepted Otto and Marketing snapshots. Compare existing-capability-only and minimally extended approaches, including how much local code can actually disappear. Agree an outcome and acceptance controls before splitting implementation into bounded cards. Verify compatibility and qualify the common changes through Otto's existing release process. Rehearse adoption in both populated consumer repositories, then land the reviewed changes in both main branches under their separately authorized release/pin/migration process. Coordinate with guided organisation design, foundation, existing release/lane delivery, milestones and declared transitions to avoid duplicate migrations and overlapping implementations; account for ongoing releases, task ownership, exact source custody and active runs before changing shared state.
 
 ## Interfaces and handoff
 
@@ -42,3 +44,7 @@ Reuse Otto's record resolver, relationship and pipeline machinery, checks, templ
 ## Completion
 
 The project demonstrates a materially simpler, understandable way to model the witnessed Marketing cases, with existing record identities, working views, publication state and exact-approval boundaries preserved. Valid and invalid records are distinguishable; ordinary and Creative Journey projects retain their intended behaviour. Existing Otto consumers are not broken. Record which custom code was removed, what remains local and why, with exact before/after evidence and real consumer validation. The precise solution and migration boundary are chosen after the audit, not by this draft.
+
+- Astrid Marketing has adopted the released capabilities on main, with the real witnessed project, publication and relationship cases preserved and checked. Redundant common adapter code is retired only where equivalent behaviour is proven.
+- Astrid-dev has migrated applicable existing records, templates, relationships, checks or views to the released common capabilities on main. The scope follows the actual inventory; preserve stable project/task identities, accepted scope, decisions, progress, release/lane membership, historical evidence, active custody and established workflows. Do not rewrite unrelated history or replace local product rules with generic policy.
+- Both consumers have exact before/after pin and source identities, migration receipts, checks and behavioural parity evidence, with explicit justified residual local code/policy and any inapplicable surfaces. A compatible fixture, migration proposal or unmerged PR does not satisfy consumer adoption.
