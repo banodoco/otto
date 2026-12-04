@@ -26,6 +26,7 @@ Owner requested a queued project on 4 December 2026 and asked that the concrete 
 - [#40: Relations from header lines and generated views](https://github.com/banodoco/otto/issues/40) — natural Markdown metadata requires an adapter despite Otto's existing graph support.
 - [#45: Declare field and table rules](https://github.com/banodoco/otto/issues/45) — basic validations and shape rules were implemented in local Python.
 - [#105: Creative Journey posts and incomplete active-work view](https://github.com/banodoco/otto/issues/105) — one project needs separately identifiable publications; the existing Now view excludes the four active piece records.
+- [#107: Relationships independent of pipelines](https://github.com/banodoco/otto/issues/107) — higher-level question arising from #42; investigate whether current modelling or conformance is the actual constraint.
 - [#42: Loop projects cannot name channels](https://github.com/banodoco/otto/issues/42) — related constraint to investigate; determine whether it belongs here or can be solved with the existing graph/pipeline modelling.
 
 [Adapter audit](adapter-audit.md) records which parts Otto already supports, which do not have a general declaration today, and the Marketing evidence. These issues are the input to investigation, not a fixed feature list or a requirement to accept their original proposed fixes.
