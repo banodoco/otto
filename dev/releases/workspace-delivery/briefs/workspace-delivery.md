@@ -87,21 +87,21 @@ Every `GO` names the task, its repository and its base. A manager acts only on a
 
 **Cap.** At most **four chats running at once across the lane** (owner, 3 December 2026), review chats included, and normally one per project. A `GO` is one slot: it is held from the chat's first message until its task is MERGED, its review report is merged, or its manager posts `RELEASE <task>`, so fix rounds reuse it and never need a new `GO`. A `GO` may allow two chats for one project when their tasks edit disjoint files, and then names the order. Every manager's chat shares the owner's ChatGPT account with astrid-dev's release managers, so the cap stays at four until the orchestrator records a change here. The orchestrator posts the next `GO` only when fewer than four chats are running.
 
-**Check-in cadence.** Each manager owns one Codex-app automation ([hourly automation](https://github.com/banodoco/astrid-dev/blob/7d7fea983e689240a2d9abc9c1770a98e358024f/agent/shared/workstreams/codex-app.md#hourly-automation)) and changes its schedule as its state changes:
-- **Hourly** while it has no chat running: it checks its board for a `GO` and for messages, and posts a STATUS only when something changed.
-- **Every 30 minutes** while one of its chats is running: it reads the chat's branch and posts, answers READY-PROOF within 45 minutes, and relays.
+**Check-in cadence.** Each manager owns one Codex-app automation ([hourly automation](https://github.com/banodoco/astrid-dev/blob/7d7fea983e689240a2d9abc9c1770a98e358024f/agent/shared/workstreams/codex-app.md#hourly-automation)) and changes its schedule as its state changes. **Every manager checks in every 30 minutes** (owner, 4 December 2026), whether or not a chat is running, so a merged task reaches its next `GO` within half an hour:
+- **Idle (no chat running):** it checks its board for a `GO` and for messages, and posts a STATUS only when something changed.
+- **A chat is running:** it also reads the chat's branch and posts, answers READY-PROOF within 45 minutes, and relays.
 
 The managers use these minutes, so their wakes do not collide on Chrome:
 
-| Manager | Hourly | Every 30 minutes |
-| --- | --- | --- |
-| otto-foundation-manager | :03 | :03 and :33 |
-| otto-delivery-manager | :09 | :09 and :39 |
-| otto-contribution-manager | :15 | :15 and :45 |
-| otto-validation-manager | :21 | :21 and :51 |
-| otto-adoption-manager | :27 | :27 and :57 |
+| Manager | Every 30 minutes |
+| --- | --- |
+| otto-foundation-manager | :03 and :33 |
+| otto-delivery-manager | :09 and :39 |
+| otto-contribution-manager | :15 and :45 |
+| otto-validation-manager | :21 and :51 |
+| otto-adoption-manager | :27 and :57 |
 
-The orchestrator checks the lane board and every manager board hourly.
+The orchestrator also checks the lane board and every manager board every 30 minutes, at :11 and :41, two minutes after the delivery and foundation wakes and clear of the Chrome wakes. Between a manager's merge receipt and the next check, the orchestrator may post a standing `GO` that starts on a named condition (for example "GO RD-4 when RD-3 is MERGED"), so no hand-off waits for a check-in.
 
 **Otto bindings for the ChatGPT workstream.**
 - **Records and branches.** Cards are in `dev/projects/<slug>/tasks.md` on `banodoco/otto` main. Chats cut `task/<slug>/<id>` from `project/<slug>`. The manager merges accepted tasks into `project/<slug>`.
