@@ -1,0 +1,306 @@
+"""CA-4: pinned, read-only planning request inspection.
+
+RS1-F1 is a hard boundary, not a feature flag. This module has no enable,
+disable, merge, or retry effect. Outstanding requests belong to their operator.
+CA-2 remains the sole eligibility policy and bounded GitHub evidence reader.
+"""
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass
+import json
+import os
+from pathlib import Path
+import re
+from typing import Callable
+from urllib.parse import quote
+
+from . import cli
+from .config import Workspace, _read_validator
+from .contribution import (
+    EvidenceError, PullIdentity, Target, _branch, _identity, _inspect, _number,
+    _path, _plain, _repo, _sha, _snapshot, _text_sha, _tree, _verified_author,
+)
+from .effects import _api
+from .records import load_records
+
+
+@dataclass(frozen=True)
+class PlanningActor:
+    """Trusted, repository-scoped bot *user* identity (not an App ID or token)."""
+    repository_id: int
+    user_id: int
+    login: str
+
+    def __post_init__(self):
+        _number(self.repository_id)
+        _number(self.user_id)
+        if not isinstance(self.login, str) or not re.fullmatch(
+                r"[A-Za-z0-9-]{1,39}\[bot\]", self.login):
+            raise EvidenceError("dedicated planning bot identity unavailable")
+
+
+@dataclass(frozen=True)
+class RequestObservation:
+    state: str
+    owner_id: int | None = None
+    owner_login: str | None = None
+    current: bool = False
+
+
+@dataclass(frozen=True)
+class Inspection:
+    identity: PullIdentity | None
+    policy_status: str
+    reason: str
+    request: RequestObservation
+    disposition: str
+    activation: str = "disabled by RS1-F1"
+    required_gates: str = "not qualified; required checks and independent reviews remain authoritative"
+
+
+def _request(pr, actor):
+    """Only exact observed ID, login and Bot type can identify an owned request."""
+    if "auto_merge" not in pr:
+        return RequestObservation("unknown", current=True)
+    data = pr["auto_merge"]
+    if data is None:
+        return RequestObservation("absent", current=True)
+    owner = data.get("enabled_by") if isinstance(data, dict) else None
+    if not isinstance(owner, dict):
+        return RequestObservation("unknown", current=True)
+    user_id, login, kind = owner.get("id"), owner.get("login"), owner.get("type")
+    if (type(user_id) is not int or user_id <= 0 or not isinstance(login, str)
+            or not re.fullmatch(r"[A-Za-z0-9-]{1,39}(?:\[bot\])?", login)
+            or kind not in ("User", "Bot")):
+        return RequestObservation("unknown", current=True)
+    state = ("owned" if actor is not None and kind == "Bot"
+             and (user_id, login) == (actor.user_id, actor.login)
+             else "foreign" if actor is not None else "unclassified")
+    return RequestObservation(state, user_id, login, True)
+
+
+def _receipt(identity, status, reason, observation):
+    if observation.state == "owned":
+        action = ("owned request observed; operator must verify it manually"
+                  if status == "eligible" and observation.current else
+                  "stale or unverified owned request; automatic cancellation unavailable; contact its operator")
+    elif observation.state == "foreign":
+        action = "preserve foreign request; contact its current owner/operator if needed"
+    elif observation.state in ("unknown", "unclassified"):
+        action = "preserve request; ownership unavailable or unconfigured; inspect manually"
+    elif observation.state == "absent" and observation.current:
+        action = "no request observed; automatic enable unavailable"
+    else:
+        action = "current request state unavailable; inspect manually before any action"
+    return Inspection(identity, status, reason, observation, action)
+
+
+def _read_only(request):
+    def get(endpoint):
+        try:
+            return request("GET", endpoint)
+        except (ValueError, OSError, RuntimeError) as exc:
+            # Never include transport exception text, API body, or credentials.
+            raise EvidenceError("GitHub read failed; inspect scoped access") from exc
+    return get
+
+
+def _check_destination(target, get):
+    prefix = f"/repos/{target.repository}"
+    if _repo(get(prefix)) != (target.repository_id, target.repository):
+        raise EvidenceError("configured repository identity mismatch")
+    branch = "refs/heads/" + target.base_ref
+    ref = get(prefix + "/git/ref/heads/" + quote(target.base_ref, safe="/"))
+    if (not isinstance(ref, dict) or ref.get("ref") != branch
+            or not isinstance(ref.get("object"), dict)
+            or ref["object"].get("type") != "commit"
+            or _sha(ref["object"].get("sha")) != target.source_commit):
+        raise EvidenceError("trusted base branch moved or is unavailable")
+
+
+def _exact_target(target, identity, number):
+    return (identity.number == number
+            and identity.base_repository == (target.repository_id, target.repository)
+            and identity.base_ref == target.base_ref)
+
+
+def inspect_pull(target: Target, number: int, *, request: Callable,
+                 actor: PlanningActor | None = None) -> Inspection:
+    """Inspect one exact PR using a caller-owned repository-scoped read transport.
+
+    The caller supplies the trusted CA-2 Target, not a candidate-selected
+    policy. Compare the first and final metadata/permission/source in addition
+    to CA-2's pagination-time recheck. This is observation, not an atomic gate.
+    Never assume absence when a read fails; retain last-seen ownership explicitly.
+    """
+    _number(number)
+    if actor is not None and actor.repository_id != target.repository_id:
+        raise EvidenceError("planning actor belongs to another repository")
+    get = _read_only(request)
+    prefix = f"/repos/{target.repository}"
+    endpoint = f"{prefix}/pulls/{number}"
+    identity = None
+    observation = RequestObservation("unavailable")
+    final_attempted = False
+    try:
+        # Establish repository identity before interpreting any PR or owner.
+        if _repo(get(prefix)) != (target.repository_id, target.repository):
+            raise EvidenceError("configured repository identity mismatch")
+        first = get(endpoint)
+        identity = _identity(first)
+        if not _exact_target(target, identity, number):
+            return _receipt(identity, "held", "unexpected destination repository or branch", observation)
+        observation = _request(first, actor)
+        first_snapshot = _snapshot(first)
+        _check_destination(target, get)
+        if identity.base_sha != target.source_commit:
+            return _receipt(identity, "held", "trusted workspace source differs from PR base", observation)
+        permission_path = f"{prefix}/collaborators/{quote(first['user']['login'], safe='')}/permission"
+        permission = get(permission_path)
+        _verified_author(first, permission)
+        decision = _inspect(target, get, number, identity)
+
+        # A failed middle inspection is not permission to reconcile a stale
+        # owner. Try to observe the current request even when CA-2 returned error.
+        observation = RequestObservation(observation.state, observation.owner_id,
+                                         observation.owner_login, False)
+        final_attempted = True
+        last = get(endpoint)
+        last_identity = _identity(last)
+        if not _exact_target(target, last_identity, number) or last_identity.node_id != identity.node_id:
+            return _receipt(identity, "error", "PR target or node identity changed", observation)
+        observation = _request(last, actor)
+        if first_snapshot != _snapshot(last) or decision.identity != identity:
+            return _receipt(identity, "error", "PR snapshot changed during inspection", observation)
+        latest_permission = get(permission_path)
+        _verified_author(last, latest_permission)
+        if (permission["permission"], permission["user"]["id"], permission["user"]["login"]) != (
+                latest_permission["permission"], latest_permission["user"]["id"], latest_permission["user"]["login"]):
+            return _receipt(identity, "error", "author permission changed during inspection", observation)
+        _check_destination(target, get)
+        # CA-2 reason is a policy observation, never qualification of protected
+        # checks or a release. No effect is constructed even on eligibility.
+        return _receipt(identity, decision.status, decision.reason, observation)
+    except (ValueError, KeyError, TypeError, AttributeError, OSError, RuntimeError) as exc:
+        # If authorization/source failed before the final observation, attempt
+        # exactly one fresh owner read on the same target. No retry after an
+        # unavailable final read, and no effect in either case.
+        if not final_attempted and identity is not None and _exact_target(target, identity, number):
+            observation = RequestObservation(observation.state, observation.owner_id,
+                                             observation.owner_login, False)
+            try:
+                current = get(endpoint)
+                current_identity = _identity(current)
+                if (_exact_target(target, current_identity, number)
+                        and current_identity.node_id == identity.node_id):
+                    observation = _request(current, actor)
+            except (ValueError, KeyError, TypeError, AttributeError, OSError, RuntimeError):
+                pass
+        reason = (str(exc) if isinstance(exc, EvidenceError)
+                  else "incomplete, changed or invalid inspection evidence")
+        return _receipt(identity, "error", reason, observation)
+
+
+def _trusted_target(repo_root, repository_id, repository, base_ref, source_commit,
+                    workspace_root, pin, editorial_sections, get):
+    """Resolve plain records from a clean, exact trusted-base checkout only.
+
+    Use the declaration-only validator seam; load_workspace imports adapters
+    even with validate_registrations=False. Adapter record projection is
+    explicitly unsupported here; no workspace code is imported.
+    """
+    _repo({"id": repository_id, "full_name": repository})
+    _branch(base_ref)
+    _sha(source_commit)
+    if workspace_root != ".":
+        _path(workspace_root)
+    repo_root = cli._setup_root(repo_root)
+    root = cli._setup_root(repo_root / workspace_root)
+    if (not root.is_relative_to(repo_root)
+            or Path(cli._setup_git(root, "rev-parse", "--show-toplevel")).resolve() != repo_root
+            or cli._setup_git(repo_root, "rev-parse", "HEAD") != source_commit
+            or cli._setup_git(repo_root, "status", "--porcelain", "--untracked-files=all")):
+        raise EvidenceError("trusted source checkout identity unavailable or dirty")
+    if _repo(get(f"/repos/{repository}")) != (repository_id, repository):
+        raise EvidenceError("configured repository identity mismatch")
+    entries = _tree(get, repository, source_commit)
+
+    def verify(path):
+        _path(path)
+        repo_path = path if workspace_root == "." else workspace_root + "/" + path
+        sha = _plain(entries, repo_path)
+        local = cli._setup_path(root, path)
+        if not local.is_file() or local.is_symlink() or local.resolve() != local.absolute():
+            raise EvidenceError("trusted source path is not a plain file")
+        if local.stat().st_size > 1024 * 1024 or _text_sha(local.read_bytes()) != sha:
+            raise EvidenceError("trusted source blob does not match exact tree")
+        return sha
+
+    declaration = verify("otto.toml")
+    validator = _read_validator(root)
+    config, authored, _ = validator.declaration()
+    if config.otto is None or (config.otto.commit, config.otto.tag) != pin:
+        raise EvidenceError("trusted workspace pin differs from caller pin")
+    if (config.adapters and config.adapters.records
+            or any(kind.reader == "adapter" for kind in config.record_kinds)):
+        raise EvidenceError("adapter-backed record projection unavailable")
+    sources = validator.discover(config.record_kinds, authored)
+    for paths in sources.values():
+        for path in paths:
+            verify(path)
+    workspace = Workspace(root, config, validator.source, sources)
+    records = load_records(workspace)
+    return Target(repository_id, repository, base_ref, source_commit, declaration,
+                  workspace_root, workspace, records, editorial_sections)
+
+
+def workflow_main(env=None, *, request=_api):
+    """Manual reusable-workflow entrypoint; fixed diagnostics, no secret output.
+
+    The workflow checks out only reviewed Otto and the caller's trusted base,
+    both by full SHA. It supplies its repository-scoped READ GitHub token in
+    the inspection step only. Never invoke this from a PR checkout.
+    """
+    env = os.environ if env is None else env
+    try:
+        repository = env["OTTO_REPOSITORY"]
+        repository_id = _number(int(env["OTTO_REPOSITORY_ID"]))
+        base_ref = _branch(env["OTTO_BASE_REF"])
+        if (env["GITHUB_EVENT_NAME"] != "workflow_dispatch"
+                or env["GITHUB_REPOSITORY"] != repository
+                or env["GITHUB_REPOSITORY_ID"] != str(repository_id)
+                or env["GITHUB_REF"] != "refs/heads/" + base_ref):
+            raise EvidenceError("workflow caller repository or branch mismatch")
+        number = _number(int(env["OTTO_PULL_NUMBER"]))
+        source_commit = _sha(env["GITHUB_SHA"])
+        commit, tag = _sha(env["OTTO_CODE_PIN"]), env["OTTO_CODE_TAG"]
+        checkout = Path(env["GITHUB_WORKSPACE"]) / "_otto-source"
+        if cli._setup_git(checkout, "rev-parse", "HEAD") != commit:
+            raise EvidenceError("Otto source pin mismatch")
+        # Use the foundation's release-pin verification; no moving ref install.
+        cli._verify_release_pin(commit, tag)
+        raw = json.loads(env["OTTO_EDITORIAL_SECTIONS"])
+        if not isinstance(raw, dict) or any(not isinstance(value, list) for value in raw.values()):
+            raise EvidenceError("invalid explicit editorial sections")
+        rules = {path: tuple(sections) for path, sections in raw.items()}
+        actor_id, login = env.get("OTTO_ACTOR_ID", ""), env.get("OTTO_ACTOR_LOGIN", "")
+        actor = PlanningActor(repository_id, int(actor_id), login) if actor_id or login else None
+        get = _read_only(request)
+        remote = get(f"/repos/{repository}")
+        if _repo(remote) != (repository_id, repository) or remote.get("default_branch") != base_ref:
+            raise EvidenceError("trusted caller must run on configured default branch")
+        target = _trusted_target(Path(env["GITHUB_WORKSPACE"]) / "_otto-workspace",
+                                 repository_id, repository, base_ref, source_commit,
+                                 env["OTTO_WORKSPACE_ROOT"], (commit, tag), rules, get)
+        report = inspect_pull(target, number, request=request, actor=actor)
+    except (ValueError, KeyError, TypeError, AttributeError, OSError, RuntimeError,
+            cli.subprocess.CalledProcessError):
+        # Do not log environment, raw Git stderr, exception text or API data.
+        print("Refused: trusted caller, pin, source or scoped read evidence unavailable; planning writes disabled.")
+        return 1
+    print(json.dumps(asdict(report), sort_keys=True))
+    return int(report.policy_status == "error")
+
+
+if __name__ == "__main__":
+    raise SystemExit(workflow_main())
