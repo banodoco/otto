@@ -37,6 +37,7 @@ PACKAGE_DOCUMENTS = {
     "workstreams/plan", "workstreams/review", "workstreams/start-session",
     "workstreams/hand-over", "workstreams/workspace-setup",
     "workstreams/release-lane-delivery",
+    "workstreams/release-qualification",
 }
 PACKAGE_SKILLS = {
     "otto-leader", "otto-manager", "otto-orchestrator", "otto-worker",

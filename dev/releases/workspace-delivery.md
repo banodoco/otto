@@ -99,7 +99,7 @@ The [inherited qualification workstream](../../guidance/workstreams/release-qual
 <!-- qualification-receivers:start -->
 <!-- Generated view: delivery-qualification; sources: delivery.py, releases/workspace-delivery.md. Do not edit. -->
 | Gate | Mandatory passes | Pass or accepted owner disposition |
-| --- | --- | --- | --- |
+| --- | --- | --- |
 | M1 | 3 | 0 |
 | M2 | 8 | 4 |
 | closure | 7 | 0 |
