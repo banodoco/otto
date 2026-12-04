@@ -31,6 +31,8 @@ The owner requested a project after the 4 December 2026 Astrid Marketing design 
 
 [Decision trace](decision-trace.md) records the concrete examples and source links. [Declarative workspace modelling](../declarative-workspace-modelling/plan.md) owns the separate question of how to express the resulting structures.
 
+Related: [Continuous organisational learning](../../gaps/continuous-organisational-learning.md) and its [composition audit](../../gaps/evidence/continuous-organisational-learning.md) ([#113](https://github.com/banodoco/otto/issues/113)). Investigate whether existing records, roles, workstreams and procedures can support the desired first useful handoff and continuing learning before proposing additional mechanisms. This records evidence relevant to GO-1, not a fixed interview or new execution scope.
+
 ## Sequence and readiness
 
 Investigate the cases and current installed guidance. Present the smallest viable alternatives and proof for an owner decision. Only then decompose and implement the chosen changes and rehearse the resulting guidance with fresh agents. Qualify the common changes through the existing Otto release process; rehearse each consumer's adoption on its actual populated state before landing the reviewed changes in both repositories. Coordinate with declarative workspace modelling and the existing foundation/release-lane adoption work so that shared changes are not performed twice. Preserve active work, authority, decisions and feedback history. Release, consumer pin and migration execution retain their separate authorization boundaries. The project is not assigned to a release and does not authorize implementation or agent launches.
