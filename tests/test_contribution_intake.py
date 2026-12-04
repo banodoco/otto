@@ -156,6 +156,9 @@ class Remote:
         self.calls = []
         self.sequences = {}
         self.create_error = None
+        self.comment_error = None
+        self.comments = []
+        self.comments_path = self.issue_path + "/comments?per_page=100&page=1"
         self.responses = {
             prefix: repository(target),
             self.pr_path: self.pr,
@@ -177,6 +180,8 @@ class Remote:
             if isinstance(value, Exception):
                 raise value
             return copy.deepcopy(value)
+        if method == "GET" and endpoint == self.comments_path:
+            return copy.deepcopy(self.comments)
         if method == "GET" and endpoint in self.responses:
             return copy.deepcopy(self.responses[endpoint])
         if method == "GET" and endpoint.startswith(self.prefix + "/labels/"):
@@ -193,9 +198,17 @@ class Remote:
             self.existing.add(payload["name"])
             return {}
         if method == "POST" and endpoint == self.issue_path + "/labels":
+            if self.policy.review_label in payload["labels"] and not any(
+                    label["name"] == self.policy.review_label for label in self.pr["labels"]):
+                self.pr["labels"].append({"name": self.policy.review_label})
             return {}
         if method == "POST" and endpoint == self.issue_path + "/comments":
-            return {}
+            if self.comment_error:
+                raise http(self.comment_error, endpoint)
+            comment = {"id": len(self.comments) + 1, "body": payload["body"],
+                       "user": {"id": 41898282, "login": "github-actions[bot]", "type": "Bot"}}
+            self.comments.append(comment)
+            return copy.deepcopy(comment)
         if method == "DELETE" and endpoint == self.issue_path + "/labels/" + self.policy.review_label:
             return {}
         raise AssertionError(f"unexpected API call: {method} {endpoint}")
@@ -268,6 +281,21 @@ class ReviewIntakeTests(unittest.TestCase):
             p = completion(c[0], login="Casey") if route == "completion" else submitted(c[0], login="Casey")
             with self.subTest(route=route):
                 self.assertEqual(pure(c, p, [(PATH, "modified")]), route)
+
+    def test_author_cannot_be_accountable_reviewer_even_with_case_differences(self):
+        for reviewer in ("casey", "CaSeY"):
+            c = make(reviewer=reviewer)
+            for lane in ("implementation", "completion"):
+                p = completion(c[0], login="Casey") if lane == "completion" else submitted(c[0], login="Casey")
+                head, files = changes(c[0], c[1], [(PATH, "modified")])
+                p["changed_files"] = len(files)
+                with self.subTest(reviewer=reviewer, lane=lane):
+                    decision = classify_review(c[0], p, [files], c[1], head, c[2].__getitem__)
+                    self.assertIsNone(decision.lane)
+                    self.assertIsNone(decision.reviewer)
+                    self.assertEqual(decision.record, RecordRef("project", "25"))
+                    self.assertIn("owner unresolved", decision.reason)
+                    self.assertIn("independent reviewer required", decision.reason)
 
     def test_non_owner_or_unknown_project_cannot_request_owner_review(self):
         for route in ("implementation", "completion"):
@@ -479,11 +507,90 @@ class ReviewEventTests(unittest.TestCase):
             remote.review(ev)
         self.assertEqual(remote.calls, [])
 
+    def test_self_reviewer_holds_without_acknowledgement_or_label_mutation(self):
+        for labels in ([], [{"name": "needs-review"}]):
+            c = make(reviewer="CASEY")
+            remote = Remote(c, pr=submitted(c[0], labels=labels))
+            with self.subTest(labels=labels):
+                self.assertIn("independent reviewer required", remote.review())
+                self.assertEqual(remote.writes(), [])
+                self.assertEqual(remote.comments, [])
+
+    def assert_incomplete_routing(self, remote, *, head=HEAD, lane="implementation", reviewer="reviewer"):
+        result = remote.review()
+        self.assertIn("Incomplete review routing", result)
+        self.assertNotIn("Already queued", result)
+        self.assertIn("PR #7", result)
+        self.assertIn(lane, result)
+        self.assertIn(head, result)
+        self.assertIn(BASE, result)
+        self.assertIn("@" + reviewer + " must verify and reconcile", result)
+        self.assertEqual(remote.writes(), [])
+
+    def test_label_success_acknowledgement_failure_is_incomplete_on_retry(self):
+        c = make()
+        remote = Remote(c, existing=("needs-review",))
+        remote.comment_error = 500
+        with self.assertRaises(HTTPError) as caught:
+            remote.review()
+        self.assertEqual(caught.exception.code, 500)
+        self.assertEqual(caught.exception.url, remote.issue_path + "/comments")
+        self.assertEqual(remote.pr["labels"], [{"name": "needs-review"}])
+        self.assertEqual(remote.comments, [])
+        self.assertEqual([path for _, path, _ in remote.writes()],
+                         [remote.issue_path + "/labels", remote.issue_path + "/comments"])
+        remote.comment_error = None
+        remote.calls.clear()
+        self.assert_incomplete_routing(remote)
+        self.assertEqual(remote.comments, [])
+        self.assertIn(("GET", remote.comments_path, None), remote.calls)
+
+    def test_labeled_pr_with_stale_acknowledgement_is_incomplete(self):
+        for changed in ("head", "lane", "reviewer"):
+            c = make()
+            remote = Remote(c, operations=[(PATH, "modified")], existing=("needs-review",))
+            self.assertIn("Queued", remote.review())
+            self.assertEqual(len(remote.comments), 1)
+            old_comment = copy.deepcopy(remote.comments)
+            head, lane, reviewer = HEAD, "implementation", "reviewer"
+            if changed == "head":
+                head = "9" * 40
+                remote.pr["head"]["sha"] = head
+                remote.responses[remote.prefix + "/git/commits/" + head] = {
+                    "sha": head, "tree": {"sha": HEAD_TREE}}
+            elif changed == "lane":
+                lane = "completion"
+                remote.pr["body"] = completion(c[0])["body"]
+            else:
+                reviewer = "another-reviewer"
+                remote.policy = replace(c[0], reviewer=reviewer)
+            remote.calls.clear()
+            with self.subTest(changed=changed):
+                self.assert_incomplete_routing(remote, head=head, lane=lane, reviewer=reviewer)
+                self.assertEqual(remote.comments, old_comment)
+
+    def test_copied_acknowledgement_and_unavailable_comments_are_incomplete(self):
+        c = make()
+        remote = Remote(c, existing=("needs-review",))
+        self.assertIn("Queued", remote.review())
+        remote.comments[0]["user"] = copy.deepcopy(remote.pr["user"])
+        remote.calls.clear()
+        self.assert_incomplete_routing(remote)
+        remote.sequences[remote.comments_path] = [http(403, remote.comments_path)]
+        remote.calls.clear()
+        self.assert_incomplete_routing(remote)
+
     def test_idempotent_queue_and_explicit_disabled_intake(self):
         c = make()
-        remote = Remote(c, pr=submitted(c[0], labels=[{"name": "needs-review"}]))
+        remote = Remote(c, existing=("needs-review",))
+        self.assertIn("Queued", remote.review())
+        self.assertEqual(len(remote.comments), 1)
+        self.assertEqual(remote.pr["labels"], [{"name": "needs-review"}])
+        remote.calls.clear()
         self.assertIn("Already queued", remote.review())
         self.assertEqual(remote.writes(), [])
+        self.assertEqual(len(remote.comments), 1)
+        self.assertIn(("GET", remote.comments_path, None), remote.calls)
         c = make(enabled=False)
         remote = Remote(c)
         self.assertIn("disabled", remote.review())
