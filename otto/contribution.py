@@ -7,6 +7,7 @@ approves a PR, or enables/cancels a request. Passing the precheck is not authori
 from __future__ import annotations
 
 import base64
+import copy
 from dataclasses import dataclass
 import difflib
 import hashlib
@@ -18,7 +19,7 @@ from urllib.parse import quote
 from . import markdown
 from .config import Workspace
 from .effects import _api, _repository
-from .ids import RecordRef, identity_from_path, validate_identity, SourceLocation, _IDENTITY_PATTERNS
+from .ids import RecordRef, identity_from_path, validate_identity, _IDENTITY_PATTERNS
 from .markdown import key_value_lines
 from .records import RecordBatch
 
@@ -26,7 +27,7 @@ UNUSUAL_LINE_BREAKS = frozenset("\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029")
 
 
 def planning_precheck(draft, author_association, labels, body, changed_paths, file_entries=None, *,
-                      planning_roots, is_release, project_pattern):
+                      planning_roots, is_release, project_pattern, explicit_paths=()):
     """Legacy pure refusal controls; passing is not combined-policy eligibility."""
     if draft:
         return "draft pull request"
@@ -48,7 +49,7 @@ def planning_precheck(draft, author_association, labels, body, changed_paths, fi
         if (not isinstance(path, str) or "\\" in path
                 or any(part in {"", ".", ".."} for part in path.split("/"))):
             return "non-canonical changed path"
-        if path in {"strategy.md", "README.md"}:
+        if path in {"strategy.md", "README.md"} or path in explicit_paths:
             continue
         if not any(path.startswith(prefix + "/") for prefix in planning_roots):
             return "changed path outside planning content"
@@ -111,30 +112,34 @@ def with_verified_author(pr, permission):
 
 
 
+class EvidenceError(ValueError):
+    """An inspectable refusal, with a controlled diagnostic rather than API text."""
+
+
 def _path(path):
     if (not isinstance(path, str) or not path or "\\" in path
             or any(part in {"", ".", ".."} for part in path.split("/"))
             or any(not c.isprintable() for c in path)
             or re.match(r"^[A-Za-z]:", path)):
-        raise ValueError("non-canonical changed path")
+        raise EvidenceError("non-canonical changed path")
     return path
 
 
 def _sha(value):
     if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{40}", value):
-        raise ValueError("full Git SHA unavailable")
+        raise EvidenceError("full Git SHA unavailable")
     return value
 
 
 def _number(value):
     if type(value) is not int or value <= 0:
-        raise ValueError("positive GitHub identity unavailable")
+        raise EvidenceError("positive GitHub identity unavailable")
     return value
 
 
 def _repo(obj):
     if not isinstance(obj, dict):
-        raise ValueError("repository identity unavailable")
+        raise EvidenceError("repository identity unavailable")
     name = obj.get("full_name")
     _repository(name)
     return _number(obj.get("id")), name
@@ -145,33 +150,33 @@ def _branch(value):
             or any(c.isspace() or not c.isprintable() or c in "~^:?*[\\" for c in value)
             or ".." in value or "@{" in value or value.endswith(".")
             or any(not p or p.startswith(".") or p.endswith(".lock") for p in value.split("/"))):
-        raise ValueError("invalid exact branch")
+        raise EvidenceError("invalid exact branch")
     return value
 
 
 def file_inventory(pages, changed_files):
     """Validate all pages, unique destinations and unambiguous rename sources."""
     if type(changed_files) is not int or not 0 <= changed_files <= 3000:
-        raise ValueError("incomplete file list")
+        raise EvidenceError("incomplete file list")
     files = []
     for page in pages:
         if not isinstance(page, list) or len(page) > 100 or any(not isinstance(f, dict) for f in page):
-            raise ValueError("malformed file page")
+            raise EvidenceError("malformed file page")
         files.extend(page)
     names = [_path(f.get("filename")) for f in files]
     if len(files) != changed_files or len(set(names)) != len(names):
-        raise ValueError("incomplete file list")
+        raise EvidenceError("incomplete file list")
     sources = []
     for f in files:
         previous = f.get("previous_filename")
         if f.get("status") == "renamed" and not previous:
-            raise ValueError("missing rename source")
+            raise EvidenceError("missing rename source")
         if "previous_filename" in f:
             if f.get("status") != "renamed":
-                raise ValueError("unexpected rename source")
+                raise EvidenceError("unexpected rename source")
             sources.append(_path(previous))
     if len(sources) != len(set(sources)) or set(sources).intersection(names):
-        raise ValueError("duplicate or ambiguous rename path")
+        raise EvidenceError("duplicate or ambiguous rename path")
     return files, names + sources
 
 
@@ -205,7 +210,7 @@ class Target:
                     or any(not isinstance(s, str) or not s.strip() or s != s.strip()
                            or not s.isprintable() for s in sections)
                     or len(set(sections)) != len(sections)):
-                raise ValueError("invalid explicit editorial document rule")
+                raise EvidenceError("invalid explicit editorial document rule")
             rules[path] = sections
         object.__setattr__(self, "editorial_sections", MappingProxyType(rules))
         # Verify the supplied record projection against the declared sources and
@@ -215,12 +220,12 @@ class Target:
             path = _path(record.source.path)
             kind = record.ref.kind
             if path not in self.workspace.sources.get(kind, ()):
-                raise ValueError("record is not a trusted declared source")
+                raise EvidenceError("record is not a trusted declared source")
             policy = self.workspace.ids[kind]
             if policy.source == "adapter":
                 validate_identity(kind, policy, record.ref.id, record.source)
             elif identity_from_path(kind, policy, path) != record.ref.id:
-                raise ValueError("record identity differs from declared path")
+                raise EvidenceError("record identity differs from declared path")
 
     def relative(self, path):
         _path(path)
@@ -228,7 +233,7 @@ class Target:
             return path
         prefix = self.workspace_root + "/"
         if not path.startswith(prefix):
-            raise ValueError("changed path outside configured workspace")
+            raise EvidenceError("changed path outside configured workspace")
         return path[len(prefix):]
 
     def repo_path(self, path):
@@ -255,7 +260,7 @@ class Decision:
     records: tuple[RecordRef, ...] = ()
     author: tuple[int, str] | None = None
     request_owner: str | None = None
-    reviews: tuple[tuple[str, str], ...] = ()
+    reviews: tuple[tuple[str, str, str | None], ...] = ()
     checks: tuple[tuple[str, str], ...] = ()
     next_action: str = "Inspect manually; no mutation is available"
 
@@ -272,10 +277,10 @@ class RepositoryInventory:
 
 def _identity(pr):
     if not isinstance(pr, dict):
-        raise ValueError("malformed PR")
+        raise EvidenceError("malformed PR")
     node = pr.get("node_id")
     if not isinstance(node, str) or not node or not node.isprintable():
-        raise ValueError("PR node identity unavailable")
+        raise EvidenceError("PR node identity unavailable")
     base, head = pr["base"], pr["head"]
     return PullIdentity(_number(pr.get("number")), node,
                         _repo(base["repo"]), _branch(base["ref"]), _sha(base["sha"]),
@@ -288,7 +293,7 @@ def _snapshot(pr):
     identity = _identity(pr)
     for field in ("draft", "state", "user", "labels", "body", "changed_files", "auto_merge", "updated_at"):
         if field not in pr:
-            raise ValueError("incomplete PR metadata")
+            raise EvidenceError("incomplete PR metadata")
     if (type(pr["draft"]) is not bool or pr["state"] not in ("open", "closed")
             or not isinstance(pr["labels"], list)
             or any(not isinstance(label, dict) or not isinstance(label.get("name"), str)
@@ -297,42 +302,42 @@ def _snapshot(pr):
             or not isinstance(pr["user"], dict)
             or pr["user"].get("type") not in ("User", "Bot")
             or not isinstance(pr["updated_at"], str)):
-        raise ValueError("malformed PR metadata")
+        raise EvidenceError("malformed PR metadata")
     _number(pr["user"].get("id"))
     if not isinstance(pr["user"].get("login"), str) or not re.fullmatch(
             r"[A-Za-z0-9-]+(?:\[bot\])?", pr["user"]["login"]):
-        raise ValueError("PR author login unavailable")
+        raise EvidenceError("PR author login unavailable")
     if pr["auto_merge"] is not None:
         owner = pr["auto_merge"].get("enabled_by") if isinstance(pr["auto_merge"], dict) else None
         if not isinstance(owner, dict) or not isinstance(owner.get("login"), str):
-            raise ValueError("auto-merge request owner unavailable")
-    return (identity, *(pr[k] for k in ("draft", "state", "user", "labels", "body",
+            raise EvidenceError("auto-merge request owner unavailable")
+    return (identity, *(copy.deepcopy(pr[k]) for k in ("draft", "state", "user", "labels", "body",
                                        "changed_files", "auto_merge", "updated_at")))
 
 
 def _tree(get, repo, commit):
     data = get(f"/repos/{repo}/git/commits/{_sha(commit)}")
     if data.get("sha") != commit:
-        raise ValueError("Git commit identity mismatch")
+        raise EvidenceError("Git commit identity mismatch")
     tree_sha = _sha(data["tree"]["sha"])
     result = get(f"/repos/{repo}/git/trees/{tree_sha}?recursive=1")
     if result.get("sha") != tree_sha or result.get("truncated") is not False:
-        raise ValueError("Git tree incomplete or mismatched")
+        raise EvidenceError("Git tree incomplete or mismatched")
     items = result["tree"]
     if not isinstance(items, list):
-        raise ValueError("malformed Git tree")
+        raise EvidenceError("malformed Git tree")
     entries = {}
     seen = set()
     for entry in items:
         path = _path(entry["path"])
         if path in seen:
-            raise ValueError("duplicate Git tree path")
+            raise EvidenceError("duplicate Git tree path")
         seen.add(path)
         sha = _sha(entry["sha"])
         mode, kind = entry["mode"], entry["type"]
         if (mode, kind) not in {("040000", "tree"), ("100644", "blob"), ("100755", "blob"),
                                 ("120000", "blob"), ("160000", "commit")}:
-            raise ValueError("unknown Git tree mode")
+            raise EvidenceError("unknown Git tree mode")
         if kind != "tree":
             entries[path] = (mode, kind, sha)
     return entries
@@ -341,7 +346,7 @@ def _tree(get, repo, commit):
 def _plain(entries, path):
     entry = entries.get(path)
     if entry is None or entry[:2] != ("100644", "blob"):
-        raise ValueError("expected exact ordinary Git blob at " + path)
+        raise EvidenceError("expected exact ordinary Git blob")
     return entry[2]
 
 
@@ -349,16 +354,16 @@ def _blob(get, repo, sha):
     result = get(f"/repos/{repo}/git/blobs/{_sha(sha)}")
     if (result.get("sha") != sha or result.get("encoding") != "base64"
             or not isinstance(result.get("content"), str)):
-        raise ValueError("Git blob identity or encoding mismatch")
+        raise EvidenceError("Git blob identity or encoding mismatch")
     encoded = result["content"].translate(str.maketrans("", "", " \t\r\n\v\f"))
     raw = base64.b64decode(encoded, validate=True)
     if type(result.get("size")) is not int or result["size"] != len(raw):
-        raise ValueError("Git blob size mismatch")
+        raise EvidenceError("Git blob size mismatch")
     if hashlib.sha1(b"blob " + str(len(raw)).encode() + b"\0" + raw).hexdigest() != sha:
-        raise ValueError("Git blob content mismatch")
+        raise EvidenceError("Git blob content mismatch")
     text = raw.decode("utf-8")
     if "\0" in text or UNUSUAL_LINE_BREAKS.intersection(text):
-        raise ValueError("non-ordinary text blob")
+        raise EvidenceError("non-ordinary text blob")
     return text
 
 
@@ -369,7 +374,7 @@ def _editorial_only(before, after, sections):
         headings = markdown._heading_spans(text, 2)
         names = [name for name, _, _ in headings]
         if len(set(names)) != len(names) or not set(sections).issubset(names):
-            raise ValueError("editorial sections missing or ambiguous")
+            raise EvidenceError("editorial sections missing or ambiguous")
         pieces, cursor = [], 0
         for index, (name, _, end) in enumerate(headings):
             if name in sections:
@@ -384,19 +389,22 @@ def _editorial_only(before, after, sections):
 
 def decide(target, pr, permission, files, base_tree, head_tree, read_base, read_head):
     """Pure decision on supplied exact-tree and blob evidence; no API calls here."""
-    ident = _identity(pr)
+    ident = _snapshot(pr)[0]
     if ident.base_repository != (target.repository_id, target.repository) or ident.base_ref != target.base_ref:
         return "unexpected destination repository or branch", ()
     if ident.base_sha != target.source_commit:
         return "trusted workspace source differs from PR base", ()
     if _plain(base_tree, target.repo_path("otto.toml")) != target.declaration_blob:
         return "trusted declaration blob mismatch", ()
-    verified = with_verified_author(pr, permission)
+    verified = _verified_author(pr, permission)
     if pr["state"] != "open":
         return "pull request is not open", ()
     entries, paths = file_inventory([files[i:i + 100] for i in range(0, len(files), 100)],
                                     pr["changed_files"])
-    relative = {path: target.relative(path) for path in paths}
+    try:
+        relative = {path: target.relative(path) for path in paths}
+    except EvidenceError as exc:
+        return str(exc), ()
     resolver = target.records.resolver()
     refs = tuple(sorted({ref for path in relative.values() for ref in resolver.refs_at(path)}))
     # Compare full trees, not a possibly truncated GitHub patch. A diverged base
@@ -404,15 +412,11 @@ def decide(target, pr, permission, files, base_tree, head_tree, read_base, read_
     actual = {p for p in base_tree.keys() | head_tree.keys() if base_tree.get(p) != head_tree.get(p)}
     if actual != set(paths):
         return "file inventory differs from exact tree delta", refs
-    roots = {kind.root for kind in target.workspace.record_kinds}
+    roots = {target.workspace.paths[kind.root].relative_to(target.workspace.root).as_posix()
+             for kind in target.workspace.record_kinds}
     roots.update(path.rsplit("/", 1)[0] for path in target.editorial_sections if "/" in path)
-    # Root-level explicitly declared editorial documents use the exact class
-    # check below instead of the donor's generic directory prefix.
-    legacy_paths = [p for p in relative.values() if "/" in p or p in ("README.md", "strategy.md")]
-    if not paths:
-        legacy_paths = []
-    if paths and not legacy_paths:
-        legacy_paths = ["README.md"]  # metadata precheck only; no path grant
+    if "otto.toml" in relative.values():
+        return "candidate changes trusted declaration", refs
     # Legacy release guard is keyed by real declared release identity, not a
     # hard-coded numeric folder. Authority records are held independently below.
     def is_release(path):
@@ -422,8 +426,9 @@ def decide(target, pr, permission, files, base_tree, head_tree, read_base, read_
     # Preserve exact legacy hold/draft/author and path controls. The strict
     # class and verified-blob checks below are independently necessary.
     metadata_reason = planning_precheck(pr["draft"], verified["author_association"],
-        [label["name"] for label in pr["labels"]], pr["body"], legacy_paths,
-        [], planning_roots=roots, is_release=lambda path: False, project_pattern=project_pattern)
+        [label["name"] for label in pr["labels"]], pr["body"], list(relative.values()),
+        [], planning_roots=roots, is_release=lambda path: False, project_pattern=project_pattern,
+        explicit_paths=target.editorial_sections)
     if metadata_reason:
         return metadata_reason, refs
     for f in entries:
@@ -440,6 +445,12 @@ def decide(target, pr, permission, files, base_tree, head_tree, read_base, read_
         if _sha(f.get("sha")) != new_sha:
             return "file response blob identity mismatch", refs
         before, after = read_base(old_sha), read_head(new_sha)
+        for text, sha in ((before, old_sha), (after, new_sha)):
+            if not isinstance(text, str) or "\0" in text or UNUSUAL_LINE_BREAKS.intersection(text):
+                raise EvidenceError("non-ordinary text blob")
+            raw = text.encode("utf-8")
+            if hashlib.sha1(b"blob " + str(len(raw)).encode() + b"\0" + raw).hexdigest() != sha:
+                raise EvidenceError("Git blob content mismatch")
         old_rel, new_rel = relative[old], relative[new]
         # Derive the complete patch from exact blobs even if the API omitted it.
         patch = "\n".join(difflib.unified_diff(before.split("\n"), after.split("\n"), lineterm=""))
@@ -449,7 +460,7 @@ def decide(target, pr, permission, files, base_tree, head_tree, read_base, read_
             local_entry["previous_filename"] = old_rel
         release_reason = planning_precheck(False, "COLLABORATOR", [], None,
             [old_rel, new_rel], [local_entry], planning_roots=roots,
-            is_release=is_release, project_pattern=project_pattern)
+            is_release=is_release, project_pattern=project_pattern, explicit_paths=target.editorial_sections)
         if release_reason and (is_release(old_rel) or is_release(new_rel)):
             return release_reason, refs
         if any(resolver.refs_at(p) or any(p in sources for sources in target.workspace.sources.values())
@@ -471,11 +482,11 @@ def _pages(get, endpoint, *, cap, key=None):
         result = get(endpoint + sep + f"per_page=100&page={page}")
         items = result.get(key) if key and isinstance(result, dict) else result
         if not isinstance(items, list) or len(items) > 100 or any(not isinstance(x, dict) for x in items):
-            raise ValueError("malformed GitHub page")
+            raise EvidenceError("malformed GitHub page")
         pages.append(items)
         if len(items) < 100:
             return pages
-    raise ValueError("GitHub pagination limit reached")
+    raise EvidenceError("GitHub pagination limit reached")
 
 
 def _flatten(pages):
@@ -492,23 +503,32 @@ def _review_checks(get, prefix, ident):
     for review in reviews:
         rid = _number(review.get("id"))
         if rid in review_ids:
-            raise ValueError("duplicate review evidence")
+            raise EvidenceError("duplicate review evidence")
         review_ids.add(rid)
         state, commit = review.get("state"), review.get("commit_id")
         if not isinstance(state, str):
-            raise ValueError("malformed review evidence")
-        if commit == ident.head_sha:
-            review_rows.append((str(rid), state))
+            raise EvidenceError("malformed review evidence")
+        if commit is not None:
+            _sha(commit)
+        review_rows.append((str(rid), state, commit))
     for check in checks:
         cid = _number(check.get("id"))
         if cid in check_ids or check.get("head_sha") != ident.head_sha:
-            raise ValueError("duplicate or mismatched check evidence")
+            raise EvidenceError("duplicate or mismatched check evidence")
         check_ids.add(cid)
         name, result = check.get("name"), check.get("conclusion") or check.get("status")
         if not isinstance(name, str) or not isinstance(result, str):
-            raise ValueError("malformed check evidence")
+            raise EvidenceError("malformed check evidence")
         check_rows.append((name, result))
     return tuple(review_rows), tuple(check_rows)
+
+
+def _verified_author(pr, permission):
+    try:
+        return with_verified_author(pr, permission)
+    except (ValueError, AttributeError, TypeError) as exc:
+        # Do not echo arbitrary API input. The donor diagnostics are fixed.
+        raise EvidenceError("author permission identity or role invalid") from exc
 
 
 def _inspect(target, get, number, expected):
@@ -519,7 +539,7 @@ def _inspect(target, get, number, expected):
         pr = get(endpoint)
         identity = _identity(pr)
         if identity.number != number or identity != expected:
-            raise ValueError("PR list and detail identities differ")
+            raise EvidenceError("PR list and detail identities differ")
         snapshot = _snapshot(pr)
         if identity.base_repository != (target.repository_id, target.repository) or identity.base_ref != target.base_ref:
             return Decision(identity, "held", "unexpected destination repository or branch")
@@ -527,7 +547,9 @@ def _inspect(target, get, number, expected):
         owner = pr["auto_merge"]["enabled_by"]["login"] if pr["auto_merge"] else None
         permission_path = f"{prefix}/collaborators/{quote(author[1], safe='')}/permission"
         permission = get(permission_path)
-        with_verified_author(pr, permission)
+        _verified_author(pr, permission)
+        if _repo(get(f"/repos/{identity.head_repository[1]}")) != identity.head_repository:
+            raise EvidenceError("PR head repository identity mismatch")
         pages = _pages(get, endpoint + "/files", cap=31)
         files, _ = file_inventory(pages, pr["changed_files"])
         base_tree = _tree(get, target.repository, identity.base_sha)
@@ -538,19 +560,21 @@ def _inspect(target, get, number, expected):
         reviews, checks = _review_checks(get, prefix, identity)
         latest = get(endpoint)
         if snapshot != _snapshot(latest):
-            raise ValueError("PR changed during inspection")
+            raise EvidenceError("PR changed during inspection")
         latest_permission = get(permission_path)
-        with_verified_author(latest, latest_permission)
+        _verified_author(latest, latest_permission)
         if (permission["permission"], permission["user"]["id"], permission["user"]["login"]) != (
                 latest_permission["permission"], latest_permission["user"]["id"], latest_permission["user"]["login"]):
-            raise ValueError("author permission changed during inspection")
-        if reason is None and any(state == "CHANGES_REQUESTED" for _, state in reviews):
+            raise EvidenceError("author permission changed during inspection")
+        if reason is None and any(state == "CHANGES_REQUESTED" and commit == identity.head_sha for _, state, commit in reviews):
             reason = "current-head review requested changes"
         if reason is None and any(state in {"failure", "cancelled", "timed_out", "action_required"} for _, state in checks):
             reason = "observed check not successful"
         return Decision(identity, "held" if reason else "eligible",
                         reason or "read-only policy eligible; required checks and review remain authoritative",
                         refs, author, owner, reviews, checks)
+    except EvidenceError as exc:
+        return Decision(identity, "error", str(exc), refs, author, owner)
     except (ValueError, KeyError, TypeError, AttributeError, OSError):
         # Do not expose arbitrary API response bodies, tokens or exception
         # text. A known refusal is actionable but unexpected malformed data is
@@ -566,27 +590,32 @@ def inventory(targets, *, request: Callable = _api, dry_run=True):
     use the existing GET seam. Failures stay attached to their own repository.
     """
     if dry_run is not True:
-        raise ValueError("only read-only dry-run inspection is supported")
+        raise EvidenceError("only read-only dry-run inspection is supported")
     targets = tuple(targets)
     ids = [t.repository_id for t in targets]
     names = [t.repository for t in targets]
     if len(set(ids)) != len(ids) or len(set(names)) != len(names):
-        raise ValueError("duplicate configured repository")
+        raise EvidenceError("duplicate configured repository")
     def get(endpoint):
-        return request("GET", endpoint)
+        try:
+            return request("GET", endpoint)
+        except (ValueError, OSError) as exc:
+            raise EvidenceError("GitHub read failed; inspect scoped access") from exc
     results = []
     for target in targets:
         rows, error = [], None
         try:
             prefix = f"/repos/{target.repository}"
             if _repo(get(prefix)) != (target.repository_id, target.repository):
-                raise ValueError("configured repository identity mismatch")
+                raise EvidenceError("configured repository identity mismatch")
             pulls = _flatten(_pages(get, prefix + "/pulls?state=open", cap=101))
             identities = [_identity(pr) for pr in pulls]
             if len({p.number for p in identities}) != len(identities) or len({p.node_id for p in identities}) != len(identities):
-                raise ValueError("duplicate PR identity")
+                raise EvidenceError("duplicate PR identity")
             for identity in identities:
                 rows.append(_inspect(target, get, identity.number, identity))
+        except EvidenceError as exc:
+            error = str(exc)
         except (ValueError, KeyError, TypeError, AttributeError, OSError):
             error = "repository inventory incomplete or identity mismatch"
         results.append(RepositoryInventory(target.repository_id, target.repository,
