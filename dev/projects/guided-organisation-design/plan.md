@@ -18,6 +18,8 @@ Improve the existing Otto stand-up experience so people do not need to understan
 
 This is a direction, not a prescribed interview, organisational hierarchy, data model or sequence of questions. Investigate the observed cases first; retain what already works in Otto and choose the smallest improvement that addresses the friction. Generic guidance belongs in Otto; the actual studio structure remains Marketing's.
 
+**Real adoption is part of this project's scope.** Implement the accepted improvements in Otto, adopt them in [Astrid Marketing](https://github.com/banodoco/astrid-marketing) and migrate the relevant existing guidance and operating conventions in [Astrid-dev](https://github.com/banodoco/astrid-dev). Both workspaces must actually use the accepted common capability, with unnecessary local duplication retired where the common version covers it. This is not a request to reorganise either organisation into the other's shape, recreate active assignments, or migrate unrelated surfaces. The exact changes in each consumer are to be established from its real needs and current accepted structure.
+
 ## Existing work and decision
 
 The owner requested a project after the 4 December 2026 Astrid Marketing design conversation, and explicitly asked that we capture the concrete issues rather than prematurely commit to solutions.
@@ -31,7 +33,7 @@ The owner requested a project after the 4 December 2026 Astrid Marketing design 
 
 ## Sequence and readiness
 
-Investigate the cases and current installed guidance. Present the smallest viable alternatives and proof for an owner decision. Only then decompose and implement the chosen changes and rehearse the resulting guidance with fresh agents. The project is not assigned to a release and does not authorize implementation or agent launches.
+Investigate the cases and current installed guidance. Present the smallest viable alternatives and proof for an owner decision. Only then decompose and implement the chosen changes and rehearse the resulting guidance with fresh agents. Qualify the common changes through the existing Otto release process; rehearse each consumer's adoption on its actual populated state before landing the reviewed changes in both repositories. Coordinate with declarative workspace modelling and the existing foundation/release-lane adoption work so that shared changes are not performed twice. Preserve active work, authority, decisions and feedback history. Release, consumer pin and migration execution retain their separate authorization boundaries. The project is not assigned to a release and does not authorize implementation or agent launches.
 
 ## Interfaces and handoff
 
@@ -40,3 +42,7 @@ Reuse Otto's existing stand-up, operating contract, role/workstream discovery, s
 ## Completion
 
 A fresh agent can help a person make a useful, defensible choice of minimal structure from concrete examples, including a simple solo case and the Marketing-style multi-production case. It can explain which parts are needed, which are not, and demonstrate a recoverable first authorized handoff. Existing work and decisions are preserved. Evidence shows that the guidance reduces the observed confusion without forcing the Marketing structure on other organisations. Define exact behavioural tests after the investigation.
+
+- Astrid Marketing has adopted the released improvements on its main branch and proved a fresh-agent handoff through its existing Studio Lead, Producer and Artist structure.
+- Astrid-dev has adopted the applicable improvements on its main branch and proved its established delegation and operating paths remain usable. Existing role names, releases, lanes, active projects, sessions, evidence and authority are preserved; overlapping foundation or delivery migration is reused rather than repeated.
+- Both adoption receipts identify exact old/new pins and revisions, changed or retired local guidance, preserved state, actual proof and remaining local policy. A fixture, proposed migration, unmerged consumer PR or compatibility check alone is not completion. Any genuinely inapplicable surface is documented with evidence, not migrated for its own sake.
