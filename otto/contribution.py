@@ -612,7 +612,7 @@ def _verified_author(pr, permission):
         raise EvidenceError("author permission identity or role invalid") from exc
 
 
-def _inspect(target, get, number, expected):
+def _inspect(target, get, number, expected, *, check_destination=None):
     identity, refs, author, owner = None, (), None, None
     prefix = f"/repos/{target.repository}"
     endpoint = f"{prefix}/pulls/{number}"
@@ -626,6 +626,8 @@ def _inspect(target, get, number, expected):
             return Decision(identity, "held", "unexpected destination repository or branch")
         author = (pr["user"]["id"], pr["user"]["login"])
         owner = pr["auto_merge"]["enabled_by"]["login"] if pr["auto_merge"] else None
+        if check_destination is not None:
+            check_destination(target, get)
         permission_path = f"{prefix}/collaborators/{quote(author[1], safe='')}/permission"
         permission = get(permission_path)
         _verified_author(pr, permission)
@@ -647,6 +649,8 @@ def _inspect(target, get, number, expected):
         if (permission["permission"], permission["user"]["id"], permission["user"]["login"]) != (
                 latest_permission["permission"], latest_permission["user"]["id"], latest_permission["user"]["login"]):
             raise EvidenceError("author permission changed during inspection")
+        if check_destination is not None:
+            check_destination(target, get)
         if reason is None and any(state == "CHANGES_REQUESTED" and commit == identity.head_sha for _, state, commit in reviews):
             reason = "current-head review requested changes"
         if reason is None and any(state != "success" for _, state in checks):
@@ -672,6 +676,10 @@ def inventory(targets, *, request: Callable = _api, transport_by_repository=None
     """
     if dry_run is not True:
         raise EvidenceError("only read-only dry-run inspection is supported")
+    # CA-4 already brackets its own single-PR inspection with this check.
+    # Import lazily because that module also delegates to _inspect.
+    from .contribution_auto_merge import _check_destination
+
     targets = tuple(targets)
     ids = [t.repository_id for t in targets]
     names = [t.repository for t in targets]
@@ -704,7 +712,8 @@ def inventory(targets, *, request: Callable = _api, transport_by_repository=None
             if len({p.number for p in identities}) != len(identities) or len({p.node_id for p in identities}) != len(identities):
                 raise EvidenceError("duplicate PR identity")
             for identity in identities:
-                rows.append(_inspect(target, get, identity.number, identity))
+                rows.append(_inspect(target, get, identity.number, identity,
+                                     check_destination=_check_destination))
         except EvidenceError as exc:
             error = str(exc)
         except (ValueError, KeyError, TypeError, AttributeError, OSError):

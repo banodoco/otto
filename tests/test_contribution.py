@@ -139,6 +139,7 @@ class FakeRead:
         self.prefix = prefix
         self.pr_path = prefix + "/pulls/7"
         self.permission_path = prefix + "/collaborators/trusted/permission"
+        self.destination_path = prefix + "/git/ref/heads/" + target.base_ref
         self.pr = pull(target)
         base, head, files = changed(target)
         self.files_path = self.pr_path + "/files?per_page=100&page=1"
@@ -151,6 +152,8 @@ class FakeRead:
             self.list_path: [self.pr],
             self.pr_path: self.pr,
             self.permission_path: permission(),
+            self.destination_path: {"ref": "refs/heads/" + target.base_ref,
+                                    "object": {"type": "commit", "sha": target.source_commit}},
             self.files_path: files,
             prefix + "/git/commits/" + BASE: {"sha": BASE, "tree": {"sha": BASE_TREE}},
             prefix + "/git/commits/" + HEAD: {"sha": HEAD, "tree": {"sha": HEAD_TREE}},
@@ -343,7 +346,8 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(decision.identity.head_sha, HEAD)
         self.assertIn("required checks", decision.reason)
         prefix = transport.prefix
-        expected = [prefix, transport.list_path, transport.pr_path, transport.permission_path, prefix,
+        expected = [prefix, transport.list_path, transport.pr_path, prefix, transport.destination_path,
+                    transport.permission_path, prefix,
                     transport.files_path,
                     prefix + "/git/commits/" + BASE,
                     prefix + "/git/trees/" + BASE_TREE + "?recursive=1",
@@ -352,7 +356,7 @@ class InventoryTests(unittest.TestCase):
                     prefix + "/git/blobs/" + git_blob(DOC)[0],
                     prefix + "/git/blobs/" + git_blob(EDIT)[0],
                     transport.reviews_path, transport.checks_path, transport.status_path,
-                    transport.pr_path, transport.permission_path]
+                    transport.pr_path, transport.permission_path, prefix, transport.destination_path]
         self.assertEqual(transport.calls, [("GET", endpoint) for endpoint in expected])
         with self.assertRaisesRegex(EvidenceError, "read-only"):
             inventory([target], request=transport, dry_run=False)
@@ -387,6 +391,64 @@ class InventoryTests(unittest.TestCase):
             inventory([first, second], transport_by_repository={41: a})
         with self.assertRaisesRegex(EvidenceError, "duplicate configured"):
             inventory([first, first], request=a)
+
+    def test_stale_destination_ref_refuses_stable_pr_base(self):
+        target = fixture()
+        transport = FakeRead(target)
+        transport.responses[transport.destination_path]["object"]["sha"] = "9" * 40
+        result = inventory([target], request=transport)[0]
+        self.assertIsNone(result.error)
+        decision = result.pulls[0]
+        self.assertEqual(decision.identity.base_repository, (41, "example/nested"))
+        self.assertEqual(decision.identity.base_sha, target.source_commit)
+        self.assertEqual(decision.status, "error")
+        self.assertEqual(decision.reason, "trusted base branch moved or is unavailable")
+        self.assertEqual(transport.calls, [
+            ("GET", endpoint) for endpoint in
+            (transport.prefix, transport.list_path, transport.pr_path,
+             transport.prefix, transport.destination_path)
+        ])
+
+    def test_destination_ref_movement_isolated_from_second_repository(self):
+        first, second = fixture(), fixture(marketing=True)
+        a, b = FakeRead(first), FakeRead(second)
+        current = copy.deepcopy(a.responses[a.destination_path])
+        moved = copy.deepcopy(current)
+        moved["object"]["sha"] = "9" * 40
+        a.sequences[a.destination_path] = [current, moved]
+        rows = inventory([first, second], transport_by_repository={41: a, 42: b})
+        self.assertIsNone(rows[0].error)
+        self.assertIsNone(rows[1].error)
+        stale, independent = rows[0].pulls[0], rows[1].pulls[0]
+        self.assertEqual(stale.identity.base_repository, (41, "example/nested"))
+        self.assertEqual(stale.identity.base_sha, first.source_commit)
+        self.assertEqual(stale.status, "error")
+        self.assertEqual(stale.reason, "trusted base branch moved or is unavailable")
+        self.assertEqual(a.calls.count(("GET", a.pr_path)), 2)
+        self.assertEqual(a.calls.count(("GET", a.permission_path)), 2)
+        self.assertEqual(a.calls.count(("GET", a.destination_path)), 2)
+        self.assertEqual(a.calls[-1], ("GET", a.destination_path))
+        self.assertEqual(a.sequences[a.destination_path], [])
+        self.assertEqual(independent.identity.base_repository, (42, "example/marketing"))
+        self.assertEqual(independent.identity.base_ref, "editorial/review")
+        self.assertEqual(independent.identity.base_sha, second.source_commit)
+        self.assertEqual(independent.status, "eligible")
+        self.assertEqual(b.calls.count(("GET", b.destination_path)), 2)
+        self.assertTrue(all(path.startswith(a.prefix + "/") or path == a.prefix
+                            for _, path in a.calls))
+        self.assertTrue(all(path.startswith(b.prefix + "/") or path == b.prefix
+                            for _, path in b.calls))
+
+    def test_destination_ref_requires_exact_branch_and_commit(self):
+        target = fixture()
+        for change in ({"ref": "refs/heads/other"},
+                       {"object": {"type": "tag", "sha": target.source_commit}}):
+            with self.subTest(change=change):
+                transport = FakeRead(target)
+                transport.responses[transport.destination_path].update(change)
+                decision = inventory([target], request=transport)[0].pulls[0]
+                self.assertEqual(decision.status, "error")
+                self.assertEqual(decision.reason, "trusted base branch moved or is unavailable")
 
     def test_permission_and_snapshot_changes_are_visible(self):
         target = fixture()
