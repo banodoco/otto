@@ -366,7 +366,11 @@ def _blob(get, repo, sha):
     if (result.get("sha") != sha or result.get("encoding") != "base64"
             or not isinstance(result.get("content"), str)):
         raise EvidenceError("Git blob identity or encoding mismatch")
+    if type(result.get("size")) is not int or not 0 <= result["size"] <= 1024 * 1024:
+        raise EvidenceError("Git text blob exceeds bounded inspection size or size is unknown")
     encoded = result["content"].translate(str.maketrans("", "", " \t\r\n\v\f"))
+    if len(encoded) > 4 * ((1024 * 1024 + 2) // 3):
+        raise EvidenceError("encoded Git text blob exceeds bounded inspection size")
     raw = base64.b64decode(encoded, validate=True)
     if type(result.get("size")) is not int or result["size"] != len(raw):
         raise EvidenceError("Git blob size mismatch")
@@ -399,15 +403,37 @@ def _editorial_only(before, after, sections):
         return False
     # Until authority selectors are accepted, do not treat structured field,
     # table, fence or delimiter edits as editorial prose even in an allowed H2.
-    for line in difflib.ndiff(before.split("\n"), after.split("\n")):
-        if not line.startswith(("+ ", "- ")):
+    before_lines, after_lines = before.split("\n"), after.split("\n")
+    for tag, i, j, k, l in difflib.SequenceMatcher(None, before_lines, after_lines).get_opcodes():
+        if tag == "equal":
             continue
-        content = line[2:].strip()
-        if (markdown.key_value_lines(content, style="bold")
-                or content.startswith(("|", "\x60\x60\x60", "~~~", "---"))
-                or re.match(r"[A-Za-z][A-Za-z0-9_-]*:[ \t]", content)):
-            return False
+        for line in before_lines[i:j] + after_lines[k:l]:
+            content = line.strip()
+            if (any(separator for _, separator, _ in markdown.key_value_lines(content, style="bold"))
+                    or content.startswith(("|", "\x60\x60\x60", "~~~", "---"))
+                    or re.match(r"[A-Za-z][A-Za-z0-9_-]*:[ \t]", content)):
+                return False
     return True
+
+
+def _authority_path(target, path):
+    if path == "AGENTS.md" or path.startswith((".github/", ".generated/")):
+        return True
+    for name in ("agent", "skills_output", "templates", "pack_templates", "pipelines"):
+        directory = target.workspace.paths.get(name)
+        if directory is not None:
+            relative = directory.relative_to(target.workspace.root).as_posix()
+            if relative == "." or path == relative or path.startswith(relative + "/"):
+                return True
+    for kind in target.workspace.record_kinds:
+        if not kind.pack:
+            continue
+        for source in target.workspace.sources.get(kind.name, ()):
+            parent = source.rsplit("/", 1)[0] if "/" in source else ""
+            for name in ("tasks.md", "inputs.md", "rounds.md", "assessment.md", "decisions.md", "progress.md"):
+                if path == (parent + "/" if parent else "") + name:
+                    return True
+    return False
 
 
 def decide(target, pr, permission, files, base_tree, head_tree, read_base, read_head):
@@ -470,6 +496,10 @@ def decide(target, pr, permission, files, base_tree, head_tree, read_base, read_
         sections = target.editorial_sections.get(new_rel)
         if declared_record and not release_record:
             return "declared authority record held pending accepted field selectors", refs
+        # A caller's explicit editorial rule cannot authorize source guidance,
+        # generated output, workflow or pack authority paths.
+        if any(_authority_path(target, p) for p in (old_rel, new_rel)):
+            return "source or pack authority document held", refs
         if not release_record and (not sections or target.editorial_sections.get(old_rel) != sections):
             return "path lacks an explicitly eligible document class or rename rule", refs
         old_sha = _plain(base_tree, old)
@@ -480,7 +510,10 @@ def decide(target, pr, permission, files, base_tree, head_tree, read_base, read_
         for text, sha in ((before, old_sha), (after, new_sha)):
             if not isinstance(text, str) or "\0" in text or UNUSUAL_LINE_BREAKS.intersection(text):
                 raise EvidenceError("non-ordinary text blob")
-            if _text_sha(text.encode("utf-8")) != sha:
+            raw = text.encode("utf-8")
+            if len(raw) > 1024 * 1024:
+                raise EvidenceError("Git text blob exceeds bounded inspection size")
+            if _text_sha(raw) != sha:
                 raise EvidenceError("Git blob content mismatch")
         if release_record:
             # Derive the complete patch from exact blobs even if the API omitted it.
@@ -642,7 +675,7 @@ def inventory(targets, *, request: Callable = _api, transport_by_repository=None
     targets = tuple(targets)
     ids = [t.repository_id for t in targets]
     names = [t.repository for t in targets]
-    if len(set(ids)) != len(ids) or len(set(names)) != len(names):
+    if len(set(ids)) != len(ids) or len({name.lower() for name in names}) != len(names):
         raise EvidenceError("duplicate configured repository")
     if transport_by_repository is not None:
         if set(transport_by_repository) != set(ids) or not all(callable(v) for v in transport_by_repository.values()):
@@ -661,7 +694,13 @@ def inventory(targets, *, request: Callable = _api, transport_by_repository=None
             if _repo(get(prefix)) != (target.repository_id, target.repository):
                 raise EvidenceError("configured repository identity mismatch")
             pulls = _flatten(_pages(get, prefix + "/pulls?state=open", cap=101))
-            identities = [_identity(pr) for pr in pulls]
+            identities = []
+            for pr in pulls:
+                try:
+                    identities.append(_identity(pr))
+                except (ValueError, KeyError, TypeError, AttributeError):
+                    rows.append(Decision(None, "error", "PR list entry lacked exact identity"))
+                    error = "repository inventory contains invalid PR identities"
             if len({p.number for p in identities}) != len(identities) or len({p.node_id for p in identities}) != len(identities):
                 raise EvidenceError("duplicate PR identity")
             for identity in identities:
