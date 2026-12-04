@@ -342,3 +342,41 @@ The native program above is the proposed rehearsal, not proof. For the manager's
 | Replacement and proof owner | The current replacement has an addressed GO/STATUS and exact custody reconciliation on #61, but used the bootstrap/connector route. It does not prove an installed, inherited-only journey. The deterministic setup reader replacement control does not execute a real host or prove wake. Keep the supported manual route and identify the remaining cold-read/host/proof owner claim; no model/actor/judge run. |
 
 After manager receipts, recapture current main, actual custody, accepted foundation/contribution/validation heads and merge identity. Build a fresh joined artifact and refresh affected installed proof, source map, preview and preservation results; compare new inputs against the earlier exact receipts, preserving any failures and scope dispositions. R reviews that refreshed candidate and the proposed delta. No real migration, publication, actor/judge or Gate C change is authorized by this continuation.
+
+## Manager-venue native installed and scratch receipts (2026-12-04)
+
+These later observations supersede the earlier “NOT RUN” statements above only for the specific installed-reader, focused-suite, and disposable-clone controls listed here. This is manager-executed proof, not an author claim, project join, Gate A/B closure, real transfer, or release qualification. No checklist gate was ticked.
+
+### Exact candidate and installed package
+
+- Rechecked live refs before this run: task branch `task/release-lane-delivery/RD-6` at `48f16ade9bb17e5d0428964101570274888bf906`; Otto `main` at `7624c04e367fdbc53da4b706601a7c7895ec4b8c`. Candidate tree is `3349c291369519bd83c1aa131a4d78be393bd704`. The task candidate is two commits ahead of GO base `b9ca15f77e54d6d8d359c6dc0cc0e88022dacfb3`; both candidate commits change only the reserved rehearsal evidence and transfer checklist. No implementation/package source changed from the adopted source candidate.
+- Built and installed `banodoco-otto 0.3.0` from the exact candidate into a fresh Python 3.14.3 venv. Wheel: `banodoco_otto-0.3.0-py3-none-any.whl`, SHA-256 `74e11da9d0e6b8f7b4b7b6e9e24a09bfcf1f592ad95a1b4fc04ccd522775f1d0`. Installed `otto` import: `/private/tmp/rd6-installed-proof.YVfBWt/final/venv/lib/python3.14/site-packages/otto/__init__.py`; installed `RECORD` SHA-256 `b031f0fa5686298b028e7ce11ae5d3188f4d32a8ec82933293610a27db5c9e28`. `direct_url.json` binds the local wheel and the same archive digest. The package reports version `0.3.0`; its declared `v0.3.0` pin and independently observed tag commit are `2c444949cf8a691431345c2199ca7df08ca8b65c`. The installed distribution has no VCS commit metadata; the API provenance fields `source_checkout`, `installed_vcs_commit`, and `artifact_sha256` are null. The wheel digest above is the manager's build receipt, not a claim that the declared tag was installed. API qualification remains `candidate`.
+- Installed `guidance list --json` returned 33 entries (30 packaged and 3 local). Full installed `guidance show --json` succeeded for the 15 saved resources: operating-contract; settings; roles/leader, manager, orchestrator, worker; and workstreams/boards, coordination, green, hand-over, release-lane-delivery, release-qualification, review, start-session, workspace-setup. Installed workstreams search and output were also captured. Installed `pipeline show delivery` returned the five canonical projects: complete-workspace-foundation, release-lane-delivery, contribution-automation, change-aware-validation, astrid-dev-adoption. These are installed reader observations from the candidate venv, not claims about another host's setup.
+
+### Populated-current-main dry rehearsal
+
+- Created a clean scratch clone at current main `7624c04e367fdbc53da4b706601a7c7895ec4b8c`, tree `02596d29b81f1ec0645c54fa505a0ccb5ee2088d`, `dev` subtree `0814e7c6974361f0df750422851c80546e310111`. The `dev/otto.toml` blob is `3e9b860387b9feffdba9e2c5bcd2a454bd7d8adb`; the clone started with clean status. The installed API `otto.delivery.delivery_setup` was run with release/lane `workspace-delivery`, the five canonical projects above, owner `README.md#owner-and-authority`, intake `agent/triage.md`, `candidate=True`, `create_records=False`, and explicit scratch-only/no-real-transfer context. Installed pipeline selection and API preflight agreed on all five projects.
+- Preview `274655970511d0c1f521259f2d8c32ed96e948918f7e063767674307f320d292` reported zero effects, zero refusals, zero planned directories, 210 preserved path entries, and no unobserved protected paths in this fixture. It retained claims that owner GO/custody need their governing decision, no live installation/publication/enrollment/external setting was effected, release qualification/full artifact digest are unestablished, and protected-path bytes/remote custody are not verified. Zero composer effects are not a cutover or retirement receipt.
+- Apply returned `no-op`, with completed/failed/uncertain/unattempted all empty. Fresh repeat preview returned the same preview ID and zero effects/refusals; repeat apply also returned `no-op`. The four scratch snapshots (before, after preview, after apply, after repeat) were byte-identical JSON (SHA-256 `b96a393b215a96951ab3fdc940f2beb4c9030390f690868750a7b5b2ef4668ba`): same head/tree, clean status, empty index/worktree diffs. The scratch clone remained unchanged.
+- In a separate disposable clone, changed a test-only delivery input after preview, then submitted the stale preview to the installed API. It returned `refused`, reason `stale or refused preview; inspect and preview again`, with no completed, failed, uncertain, or unattempted effects. Restored the test marker; that clone's Git status was clean. This proves this stale-preview refusal control only, not rollback or external side-effect recovery.
+
+### Focused candidate suites
+
+All commands ran against the exact `48f16ade9bb17e5d0428964101570274888bf906` checkout and exited 0:
+
+| Suite | Result |
+| --- | ---: |
+| `test_delivery_setup.py` | 4/4 |
+| `test_foundation_acceptance.py` | 1/1 |
+| `test_starter_upgrade.py` | 2/2 |
+| `skills.test_inherited_guidance` | 10/10 |
+| `test_setup.py` | 11/11 |
+| `test_delivery_guards.py` | 10/10 |
+| `test_delivery_qualification.py` | 8/8 |
+| `test_release_version.py` | 3/3 |
+| `test_builtin_templates.py` | 9/9 |
+| `test_starter_wheel.py` | 1/1 |
+| `test_packaging.py` | 2/2 |
+| **Total** | **61/61** |
+
+The starter upgrade checks use a synthetic populated fixture: its authored bytes stayed identical while installed guidance/role behavior changed, and the fixture's reviewed setup converged. The populated-current-main rehearsal above had zero structural effects because the canonical relationships and packaged/local pipeline were already present. Neither result is an actual workspace transfer, real actor/judge run, changed-common-source migration, protected-path byte verification, board custody proof, or RD-7 adoption. Foundation, contribution, validation, and adoption joins remain owned by their managers. Per the release evidence contract, refresh the installed hierarchy, qualification, rehearsal, preservation, and check census on the exact integrated candidate after all three project joins; keep Gate A/B and final completion open until then.
