@@ -251,6 +251,8 @@ def classify_review(policy, pr, pages, base, head, read_base):
             _plain(head, repo_path)
     if policy.reviewer is None:
         return ReviewDecision(None, ref, reason="Accountable review owner unresolved; manual routing required")
+    if policy.reviewer.casefold() == pr["user"]["login"].casefold():
+        return ReviewDecision(None, ref, reason="Accountable review owner unresolved; independent reviewer required (configured reviewer is PR author); manual routing required")
     return ReviewDecision(lane, ref, policy.reviewer, "Queue only; not approval")
 
 
@@ -457,15 +459,54 @@ def route_event(policy, event, *, request):
             request("DELETE", issue + "/labels/" + quote(label, safe=""))
             return "Removed stale review-intake label; " + decision.reason
         return decision.reason
+    # The same exact tuple is used for the initial acknowledgement and a repeat
+    # read. A label alone is not evidence that the subsequent POST succeeded.
+    acknowledgement = (
+        f"Accepted into the **{decision.lane} review queue**, not approved for merge. "
+        f"Accountable review owner: @{decision.reviewer}. "
+        f"Review exact candidate {ident.head_sha} against {ident.base_sha}; "
+        "scope, focused checks, negative cases and integration authority remain independent.")
     if labeled:
-        return f"Already queued for {decision.lane} review"
+        incomplete = (
+            f"Incomplete review routing for PR #{number}: {decision.lane} candidate "
+            f"{ident.head_sha} against {ident.base_sha}; accountable review owner "
+            f"@{decision.reviewer} must verify and reconcile the acknowledgement.")
+        # Read only; do not blindly repeat a possibly successful comment POST.
+        # Comment text is queue evidence, never authority or an approval. A
+        # contributor copying the acknowledgement does not count as a receipt.
+        try:
+            seen = set()
+            matched = False
+            for page in _pages(get, issue + "/comments", cap=101):
+                for comment in page:
+                    cid = _number(comment.get("id"))
+                    if cid in seen:
+                        raise EvidenceError("duplicate acknowledgement comment evidence")
+                    seen.add(cid)
+                    if comment.get("body") != acknowledgement:
+                        continue
+                    user = comment.get("user")
+                    if not isinstance(user, dict):
+                        continue
+                    login = user.get("login")
+                    if not isinstance(login, str) or login.casefold() == pr["user"]["login"].casefold():
+                        continue
+                    if user.get("type") == "Bot" or (user.get("type") == "User" and
+                                                     login.casefold() == decision.reviewer.casefold()):
+                        _number(user.get("id"))
+                        matched = True
+        except (EvidenceError, OSError):
+            recheck()
+            return incomplete + " Acknowledgement evidence unavailable."
+        recheck()
+        if matched:
+            return (f"Already queued for {decision.lane} review; matching acknowledgement "
+                    f"observed for {ident.head_sha} against {ident.base_sha}. "
+                    f"@{decision.reviewer} remains accountable for independent review, not approval.")
+        return incomplete
     _ensure_label(request, prefix, label, "fbca04", "Project review request; not approval")
     recheck()
     request("POST", issue + "/labels", {"labels": [label]})
     # Fixed trusted text only; no candidate instructions, secrets or code.
-    request("POST", issue + "/comments", {"body":
-        f"Accepted into the **{decision.lane} review queue**, not approved for merge. "
-        f"Accountable review owner: @{decision.reviewer}. "
-        f"Review exact candidate {ident.head_sha} against {ident.base_sha}; "
-        "scope, focused checks, negative cases and integration authority remain independent."})
+    request("POST", issue + "/comments", {"body": acknowledgement})
     return f"Queued PR #{number} for {decision.lane} review"
