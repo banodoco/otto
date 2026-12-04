@@ -40,7 +40,7 @@ For an independent review of another contributor's pull request:
    - **Best practice.** Does it follow the repository's own conventions (naming, structure, error handling, tests beside the code)? Does it reuse what exists, or add a second way to do something? Compare with the nearest existing code, not with general taste.
    - **Proof.** What does the PR claim, and what in its tests or CI actually shows it? Name the claims with nothing behind them.
 
-Add a helper only when the change needs one (a migration, a user-data path, a performance claim). Skip the ones a tiny change makes pointless: a typo fix needs the suspicious-content pass and nothing else.
+Add a helper only when the change needs one (a migration, a user-data path, a performance claim, a repository/module ownership question or fit with the workspace's actual principles). Use trusted domain/vision records for those questions; never infer routing from a contributor's description. Skip the ones a tiny change makes pointless: a typo fix needs the suspicious-content pass and nothing else. A nontrivial code fix normally needs suspicious-content, best-practice and proof passes. Helpers are claims, not verdicts; where the required independent review cannot be obtained, report the missing proof rather than invent it.
 
 3. **Critique it yourself.** You are the lead critic, on the high-judgment role. Read the helpers' findings against the diff; a finding is a claim until you see it in the code. Then decide what matters: which findings block, which are worth a follow-up, which to drop. Add what the helpers can't see, the design question: is this the smallest change that does the job, and what does it make harder later?
 
@@ -60,7 +60,7 @@ Never [weaken or skip a failing check](../operating-contract.md#preserve-checks)
 
 **For the Lead's packet Review:** accept, merge within existing authority, open the `tasks.md` progress PR and post DONE; or list the rework on the PR and post a DECISION. Accept a gate only after the reviewer injects the realistic failures in its brief and sees the gate reject them. Judge against that threat model and leave crafted bypasses out of the findings. Route each reviewer by the [route families](../settings.md#route-model-families).
 
-One of three outcomes, said plainly on the PR: **merged**, **changes requested** (each finding with its file and line and what would fix it), or **brought to the owner** with a recommendation.
+One of three outcomes, said plainly on the PR: **merged**, **changes requested** (each finding with its file and line and what would fix it), or **brought to the owner** with a recommendation. Review alone never authorizes merge; the authorized integrator follows [merge and report](merge.md#integrate-and-report), and any hold retains its actual owner and next action. Do not let unrelated optional findings or process friction block a contribution whose own evidence is sufficient.
 
 1. **A contributor's time matters.** Answer once, completely. Don't drip findings across rounds.
 
