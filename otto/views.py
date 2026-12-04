@@ -20,6 +20,9 @@ class View:
     render: Callable[[Path], str]
     region: str | None = None
     marker_prefix: str | None = None
+    # Opt-in for automatically registered whole-file views, where the view
+    # declaration itself does not establish custody of an existing destination.
+    require_owned_target: bool = False
 
     @property
     def _marker_prefix(self) -> str:
@@ -147,6 +150,29 @@ def check(root: Path, declarations=()) -> list[str]:
     return [*errors, *(message for view in declared for message in check_view(view, root))]
 
 
+def _require_owned_target(view: View, target: Path) -> None:
+    """An exact first-line marker is an explicit ownership declaration.
+
+    Neither the destination name nor equality with the rendered body establishes
+    ownership. Never insert this marker into an existing unselected file. Any
+    conversion is a separate, reviewed edit by the workspace owner.
+    """
+    if not view.require_owned_target or not target.exists():
+        return
+    marker = view.marker.encode("utf-8")
+    if target.is_file():
+        with target.open("rb") as stream:
+            first = stream.readline(len(marker) + 3)
+        if first.removesuffix(b"\n").removesuffix(b"\r") == marker:
+            return
+    raise ValueError(
+        f"view {view.name}: refusing existing target {view.target} without its "
+        "explicit generated-view ownership marker; preserve or relocate the authored "
+        "file, or explicitly review and select it for generation by adding this "
+        f"first-line marker: {view.marker}"
+    )
+
+
 def _safe_targets(root: Path, declared) -> list[Path]:
     targets = []
     for view in declared:
@@ -163,6 +189,16 @@ def _safe_targets(root: Path, declared) -> list[Path]:
             raise ValueError(f"view {view.name}: target outside repository: {view.target}")
         targets.append(target)
 
+    # Check every protected destination before rendering or writing ANY view.
+    # An adapter must not also claim a protected whole-file target (including
+    # equivalent relative spellings); ordinary region sharing is unaffected.
+    for view, target in zip(declared, targets):
+        if view.require_owned_target:
+            if view.region is not None or targets.count(target) != 1:
+                raise ValueError(f"view {view.name}: protected whole-file target "
+                                 f"{view.target} must have exactly one view")
+            _require_owned_target(view, target)
+
     return targets
 
 
@@ -178,11 +214,18 @@ def sync(root: Path, declarations=()) -> list[str]:
     for view, target in zip(declared, targets):
         content = expected(view, root)
         target.parent.mkdir(parents=True, exist_ok=True)
-        if not target.exists() or target.read_text(encoding="utf-8") != content:
+        if view.require_owned_target and not target.exists():
+            # Do not silently overwrite a file created after preflight.
+            with target.open("x", encoding="utf-8") as stream:
+                stream.write(content)
+        else:
+            _require_owned_target(view, target)
+            if target.exists() and target.read_text(encoding="utf-8") == content:
+                continue
             target.write_text(content, encoding="utf-8")
-            if view.target not in changed_targets:
-                changed.append(view.target)
-                changed_targets.add(view.target)
+        if view.target not in changed_targets:
+            changed.append(view.target)
+            changed_targets.add(view.target)
     return changed
 
 
@@ -269,76 +312,89 @@ def _index_parts(text: str, target: str, region: str) -> tuple[str, str]:
 
 def workstream_index_views(root: Path, config, *, marker_prefix: str | None = None,
                            required: bool = False) -> tuple[tuple[View, ...], list[str]]:
-    """Generate navigation from canonical role and workstream documents.
+    """Use one selector for role sections and the existing PR #53 indexes.
 
-    A real index marker in the source README or a role opts in the workspace.
-    An adopting adapter may require the indexes even if all markers were lost.
-    The existing role files define the targets; there is no role-name registry.
-    All marker pairs and source documents are checked before any writes.
+    Only authored targets in this workspace are ever written. Installed roles
+    expose the same sections through guidance show and generated skills.
     """
     from .skills.documents import discover_documents
+    from .workstreams import role_sections
 
     root = Path(root).resolve()
     source = root / config.source_root
     catalog = source / "README.md"
-    markers = ("<!-- workstreams:start -->", "<!-- workstreams:end -->",
-               "<!-- shared-workstreams:start -->", "<!-- shared-workstreams:end -->")
+    legacy = ("workstreams", "shared-workstreams")
+    modern = ("your-workstreams", "also-binds-you", "settings-you-use")
+
+    def contains(text, region):
+        return (f"<!-- {region}:start -->" in text
+                or f"<!-- {region}:end -->" in text)
+
     try:
-        # Never inspect a symlinked candidate to decide whether to opt in.
+        # Keep PR #53's preflight: never use a symlink to discover targets.
         if any(path.is_symlink() for path in (source, *source.parents)
                if path != root and path.is_relative_to(root)):
             raise ValueError(f"{config.source_root.as_posix()}/ must be a real directory")
-        if not required:
-            role_dir = source / "roles"
-            if role_dir.is_symlink():
-                raise ValueError(f"{role_dir.relative_to(root)} must be a real directory")
-            candidates = (catalog, *sorted(role_dir.glob("*.md")))
-            if not any(path.is_file() and not path.is_symlink()
-                       and any(marker in _blank_fences(path.read_text(encoding="utf-8"))
-                               for marker in markers) for path in candidates):
-                return (), []
+        role_dir = source / "roles"
+        if role_dir.is_symlink():
+            raise ValueError(f"{role_dir.relative_to(root)} must be a real directory")
+        candidates = (catalog, *sorted(role_dir.glob("*.md")))
+        texts = {path: _blank_fences(path.read_text(encoding="utf-8"))
+                 for path in candidates if path.is_file() and not path.is_symlink()}
+        legacy_on = required or any(contains(text, region)
+                                    for text in texts.values() for region in legacy)
+        if not legacy_on and not any(contains(text, region)
+                                     for text in texts.values() for region in modern):
+            return (), []
         documents = discover_documents(root, config)
-        roles = tuple(doc for doc in documents if doc.kind == "role")
-        # Otto's authored guidance has its established flat shared layout;
-        # ordinary workspaces use the shared/workstreams directory.
+        roles = tuple(doc for doc in documents if doc.kind == "role"
+                      and doc.root == root and doc.source_root == config.source_root)
         shared_folder = (Path("workstreams") if config.source_root == Path("guidance")
-                         else Path("shared/workstreams"))
+                          else Path("shared/workstreams"))
 
-        def render(root: Path, target: str, folder: Path, shared: bool) -> str:
+        def render(root: Path, target: str, role: str | None, region: str) -> str:
             root = root.resolve()
-            region = "shared-workstreams" if shared else "workstreams"
-            before, after = _index_parts((root / target).read_text(encoding="utf-8"), target, region)
-            rows = []
-            for doc in discover_documents(root, config):
-                if doc.kind != "workstream" or doc.relative.parent != folder:
-                    continue
-                title = re.sub(r"([\\\[\]])", r"\\\1", doc.title)
-                link = quote(Path(os.path.relpath(doc.path, (root / target).parent)).as_posix(), safe="/")
-                row = f"- [{title}]({link})"
-                rows.append(row if shared else row + f" — {doc.description}")
-            return (before + f"<!-- {region}:start -->\n" + "\n".join(rows)
+            before, after = _index_parts((root / target).read_text(encoding="utf-8"),
+                                         target, region)
+            def link(doc):
+                if doc.root == root:
+                    return quote(Path(os.path.relpath(doc.path, (root / target).parent)).as_posix(), safe="/")
+                # A workspace cannot link by a host-specific installed path.
+                return quote(doc.canonical_id, safe=":/-._~")
+            sections = role_sections(role, discover_documents(root, config), link=link)
+            content = sections[region] or ("None." if region in modern else "")
+            return (before + f"<!-- {region}:start -->\n" + content
                     + f"\n<!-- {region}:end -->" + after)
 
-        def declaration(name: str, target: Path, folder: Path, shared: bool) -> View:
+        def declaration(name: str, target: Path, folder: Path, role: str | None, region: str) -> View:
             target_name = target.as_posix()
             return View(name, ((config.source_root / folder / "*.md").as_posix(),),
                         target_name,
-                        lambda root: render(root, target_name, folder, shared),
-                        "shared-workstreams" if shared else "workstreams",
-                        marker_prefix=marker_prefix)
+                        lambda root: render(root, target_name, role, region),
+                        region, marker_prefix=marker_prefix)
 
         views = []
+        if legacy_on:
+            for doc in roles:
+                target = config.source_root / doc.relative
+                role = doc.relative.stem
+                views.append(declaration(f"workstream-index-{role}", target,
+                                         doc.relative.with_suffix(""), role, "workstreams"))
+            for doc in roles:
+                target = config.source_root / doc.relative
+                role = doc.relative.stem
+                views.append(declaration(f"shared-workstream-index-{role}", target,
+                                         shared_folder, role, "shared-workstreams"))
+            views.append(declaration("shared-workstream-index", config.source_root / "README.md",
+                                     shared_folder, None, "shared-workstreams"))
         for doc in roles:
             target = config.source_root / doc.relative
             role = doc.relative.stem
-            views.append(declaration(f"workstream-index-{role}", target,
-                                     doc.relative.with_suffix(""), False))
-        for doc in roles:
-            target = config.source_root / doc.relative
-            views.append(declaration(f"shared-workstream-index-{doc.relative.stem}",
-                                     target, shared_folder, True))
-        views.append(declaration("shared-workstream-index", config.source_root / "README.md",
-                                 shared_folder, True))
+            live = texts.get(root / target, "")
+            if any(contains(live, region) for region in modern):
+                for region in modern:
+                    views.append(declaration(f"{region}-{role}", target,
+                                             Path("."), role, region))
         errors = []
         for view in views:
             try:
@@ -444,7 +500,8 @@ def load_views(workspace) -> tuple[tuple[View, ...], list[str]]:
     indexes, index_errors = workstream_index_views(
         workspace.root, workspace.skill_config,
         marker_prefix=registration.marker_prefix if registration else None)
-    builtins = _builtin_views(workspace) + indexes
+    from .templates import vision_summary_view
+    builtins = _builtin_views(workspace) + indexes + vision_summary_view(workspace)
     if registration is None:
         return builtins, index_errors
     declaration = ("views", "register")
@@ -469,7 +526,8 @@ def load_views(workspace) -> tuple[tuple[View, ...], list[str]]:
                 or not isinstance(view.target, str) or not view.target
                 or not callable(view.render)
                 or (view.region is not None and not isinstance(view.region, str))
-                or (view.marker_prefix is not None and not isinstance(view.marker_prefix, str))):
+                or (view.marker_prefix is not None and not isinstance(view.marker_prefix, str))
+                or type(view.require_owned_target) is not bool):
             raise error(invalid)
         if view.name in names:
             raise error(f"duplicate view name {view.name!r}")

@@ -6,6 +6,7 @@ import sys
 import subprocess
 import re
 import shutil
+import json
 
 from . import __version__, agent_tests, checks, transitions, views
 from .config import load_skill_config, load_workspace
@@ -22,7 +23,8 @@ def _parser() -> argparse.ArgumentParser:
         description="An importable framework for Markdown-first organisations.",
         epilog=(
             "Commands: new, list, check, views generate, skills build, "
-            "skills check, skills install, pipeline list, pipeline show, workstreams, agent-test, transition."
+            "skills check, skills install, pipeline list, pipeline show, guidance list, guidance show, "
+            "workstreams, agent-test, transition."
         ),
     )
     parser.add_argument("--version", action="store_true", help="show Otto's version")
@@ -32,8 +34,34 @@ def _parser() -> argparse.ArgumentParser:
     new = commands.add_parser("new", help="create a starter workspace")
     new.add_argument("directory", type=Path)
     new.add_argument("--name", help="workspace name (lowercase kebab-case)")
+    new.add_argument("--without-vision", action="store_true", help="omit the structured vision scaffold")
+    new.add_argument("--repo-root", type=Path, help="existing Git repository root for a fresh nested workspace")
+    new.add_argument("--pin-commit", help="exact Otto commit for a new workspace declaration")
+    new.add_argument("--pin-tag", help="matching Otto release tag")
+    new.add_argument("--ci", action="store_true", help="propose root CI using a verified release pin")
+    new_mode = new.add_mutually_exclusive_group()
+    new_mode.add_argument("--preview", action="store_true", help="show exact proposed files without creating the workspace")
+    new_mode.add_argument("--apply", metavar="PREVIEW_ID", help="require an exact earlier preview")
+
+    setup = commands.add_parser("setup", help="preview repository setup without overwriting local files")
+    setup.add_argument("--repo-root", type=Path, required=True, help="actual Git repository root")
+    setup.add_argument("--owner", required=True, help="workspace-relative governing owner record")
+    setup.add_argument("--intake", required=True, help="workspace-relative local intake record")
+    setup.add_argument("--context", type=Path, help="JSON references to accepted context and current custody evidence")
+    setup.add_argument("--protect-path", action="append", default=[], metavar="REPO_PATH",
+                       help="exclude an additional sensitive repository-relative path or subtree from observation; repeat as needed")
+    setup.add_argument("--candidate", action="store_true", help="allow explicitly unqualified local package evidence")
+    setup.add_argument("--ci", action="store_true", help="propose a root read-only check workflow for a verified release pin")
+    setup.add_argument("--apply", metavar="PREVIEW_ID", help="apply only this exact preview; default is inert preview")
 
     commands.add_parser("list", help="list workspace contents")
+    guidance = commands.add_parser("guidance", help="read packaged and local guidance")
+    guidance_commands = guidance.add_subparsers(dest="guidance_command", required=True)
+    guide_list = guidance_commands.add_parser("list", help="list source identities and provenance")
+    guide_list.add_argument("--json", action="store_true")
+    guide_show = guidance_commands.add_parser("show", help="read a full source document by ID")
+    guide_show.add_argument("identity")
+    guide_show.add_argument("--json", action="store_true")
     workstreams = commands.add_parser("workstreams", help="find authored workstreams")
     workstreams.add_argument("--role", help="assigned role (filename stem)")
     workstreams.add_argument("--search", default="", help="search names, descriptions and discovery sections")
@@ -77,44 +105,694 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _new_workspace(directory: Path, name: str | None) -> int:
-    """Create a fresh workspace without a checkout or an adapter."""
-    target = directory.absolute()
+# Setup owns only local file effects. It deliberately does not resolve a
+# delivery's current custody, grant owner GO, install a package or change
+# repository settings. Callers must supply their actual authorized context.
+_OTTO_REPOSITORY = "https://github.com/banodoco/otto"
+
+
+def _setup_hash(content: bytes) -> str:
+    from hashlib import sha256
+    return sha256(content).hexdigest()
+
+
+def _setup_root(path: Path) -> Path:
+    path = path.absolute()
+    resolved = path.resolve()
+    # macOS exposes temporary directories through /var, a system alias for
+    # /private/var. Accept that one exact prefix rewrite while continuing to
+    # reject caller supplied symlink traversal anywhere else in the path.
+    var_alias = (
+        path.parts[1:2] == ("var",)
+        and Path("/var").is_symlink()
+        and Path("/var").resolve() == Path("/private/var")
+        and resolved == Path("/private").joinpath(*path.parts[1:])
+    )
+    if (resolved != path and not var_alias) or any(
+        p.is_symlink() and not (var_alias and p == Path("/var"))
+        for p in (path, *path.parents)
+    ):
+        raise ValueError(f"setup root must not traverse symlinks or '..': {path}")
+    return resolved if var_alias else path
+
+
+def _setup_path(root: Path, relative: str) -> Path:
+    from pathlib import PurePosixPath
+    path = PurePosixPath(relative)
+    if (not path.parts or path.is_absolute() or path.as_posix() != relative
+            or any(p in (".", "..", ".git") for p in path.parts)
+            or "\\" in relative or any(ord(c) < 32 for c in relative)):
+        raise ValueError(f"unsafe setup path: {relative!r}")
+    target = root.joinpath(*path.parts)
+    for parent in target.parents:
+        if parent == root:
+            break
+        if (parent.is_symlink() or (parent.exists() and not parent.is_dir())
+                or (parent / ".git").exists() or (parent / ".git").is_symlink()):
+            raise ValueError(f"foreign setup parent: {parent}")
+    return target
+
+
+def _setup_protected(relative: str, protected_paths: tuple[str, ...] = ()) -> bool:
+    """Conservative path names, not secret detection; never inspect content."""
+    from pathlib import PurePosixPath
+    parts = tuple(p.casefold() for p in PurePosixPath(relative).parts)
+    for protected in protected_paths:
+        prefix = tuple(p.casefold() for p in PurePosixPath(protected).parts)
+        if parts[:len(prefix)] == prefix:
+            return True
+    for part in parts:
+        if (part == ".env" or part.startswith(".env.") or part == ".envrc"
+                or part in {".codex", ".ssh", ".aws", ".gnupg", ".git-credentials",
+                            ".netrc", ".npmrc", ".pypirc", "auth.json"}
+                or part.endswith((".key", ".pem", ".p12", ".pfx"))):
+            return True
+        stem = part.lstrip(".").split(".", 1)[0]
+        if (re.search(r"(?:^|[-_])(?:credentials?|tokens?|secrets?)$", stem)
+                or stem in {"api-key", "api_key", "id_rsa", "id_ed25519"}):
+            return True
+    return False
+
+
+def _setup_protected_paths(root: Path, paths) -> tuple[str, ...]:
+    """Bind caller-declared additional paths before observing the workspace."""
+    protected = tuple(sorted(set(paths)))
+    for relative in protected:
+        target = _setup_path(root, relative)
+        # The package fingerprint is a separate trusted input and cannot omit
+        # selected resources while still attesting to the complete package.
+        for folder in (Path(__file__).resolve().parent,
+                       PACKAGE_ROOT / "guidance", PACKAGE_ROOT / "templates"):
+            folder = folder.resolve()
+            if target.is_relative_to(folder) or folder.is_relative_to(target):
+                raise ValueError(f"protected path overlaps setup package resources: {relative}")
+    return protected
+
+
+def _setup_protected_input(root: Path, path: Path, protected_paths: tuple[str, ...]) -> bool:
+    # Check both the supplied name and resolved target before reading an
+    # explicitly selected input (including a context-file symlink).
+    for candidate in (path.absolute(), path.resolve()):
+        relative = candidate.relative_to(root) if candidate.is_relative_to(root) else candidate
+        if _setup_protected(relative.as_posix(), protected_paths):
+            return True
+    return False
+
+
+def _setup_observe(path: Path) -> dict | None:
+    import os
+    import stat
+    try:
+        initial = path.lstat()
+    except FileNotFoundError:
+        return None
+    mode = initial.st_mode
+    if stat.S_ISLNK(mode):
+        return {"kind": "symlink", "sha256": _setup_hash(os.fsencode(os.readlink(path)))}
+    if stat.S_ISREG(mode):
+        # Do not follow a link swapped in between the initial observation
+        # and the read. The caller still owns cooperative filesystem custody.
+        if not hasattr(os, "O_NOFOLLOW"):
+            raise ValueError("safe setup observation requires no-follow file access")
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        with os.fdopen(descriptor, "rb") as stream:
+            observed = os.fstat(stream.fileno())
+            if (not stat.S_ISREG(observed.st_mode)
+                    or (initial.st_dev, initial.st_ino) != (observed.st_dev, observed.st_ino)):
+                raise ValueError(f"setup file changed during observation: {path}")
+            content = stream.read()
+            final = os.fstat(stream.fileno())
+            if (observed.st_size, observed.st_mtime_ns, observed.st_mode) != (
+                    final.st_size, final.st_mtime_ns, final.st_mode):
+                raise ValueError(f"setup file changed during observation: {path}")
+        return {"kind": "file", "sha256": _setup_hash(content),
+                "mode": stat.S_IMODE(observed.st_mode), "executable": bool(observed.st_mode & 0o111)}
+    return {"kind": "directory" if stat.S_ISDIR(mode) else "foreign"}
+
+
+def _setup_desired(content: bytes | str) -> dict:
+    import os
+    if isinstance(content, str):
+        return {"kind": "symlink", "sha256": _setup_hash(os.fsencode(content))}
+    return {"kind": "file", "sha256": _setup_hash(content), "mode": 0o644, "executable": False}
+
+
+def _setup_git(root: Path, *args, optional=False, raw=False) -> str:
+    try:
+        result = subprocess.run(["git", "-C", str(root), *args], capture_output=True,
+                                text=True, check=False)
+    except FileNotFoundError:
+        if optional:
+            return ""
+        raise
+    if result.returncode:
+        if optional:
+            return ""
+        raise ValueError(f"cannot observe repository ({' '.join(args)}): {result.stderr.strip()}")
+    return result.stdout if raw else result.stdout.strip()
+
+
+def _setup_source(root: Path, protected_paths: tuple[str, ...] = ()) -> tuple[dict, dict]:
+    """Observe ordinary tracked and non-ignored untracked paths, not protected bytes."""
+    if Path(_setup_git(root, "rev-parse", "--show-toplevel")).resolve() != root:
+        raise ValueError("setup requires the actual Git repository root")
+    head = _setup_git(root, "rev-parse", "--verify", "HEAD", optional=True)
+    origin = _setup_git(root, "config", "--get", "remote.origin.url", optional=True)
+    identity = re.fullmatch(r"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)"
+                            r"([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?", origin)
+    # Never echo an arbitrary remote URL: it may contain credentials.
+    source = {"head": head or None,
+              "origin_identity": identity.group(1) if identity else None,
+              "tree": _setup_git(root, "rev-parse", "HEAD^{tree}") if head else None,
+              "ref": _setup_git(root, "symbolic-ref", "-q", "HEAD", optional=True) or None,
+              "index_sha256": _setup_hash(_setup_git(root, "ls-files", "-z", "--stage",
+                                                    raw=True).encode("utf-8")),
+              "scope": ("tracked and non-ignored untracked ordinary paths; protected contents excluded; "
+                        "Git identities are metadata, not protected-byte verification; "
+                        "remote and other-host custody unverified"),
+              "unobserved_protected_paths": []}
+    paths = _setup_git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", raw=True)
+    observed = {}
+    for relative in sorted(set(paths.split("\0")) - {""}):
+        if _setup_protected(relative, protected_paths):
+            source["unobserved_protected_paths"].append(relative)
+            continue
+        observed[relative] = _setup_observe(_setup_path(root, relative))
+    return source, observed
+
+
+def _verify_release_pin(commit: str, tag: str) -> None:
+    """Compare the complete exact tag ref (peeled when annotated) before use."""
+    if (not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit)
+            or not isinstance(tag, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", tag)):
+        raise ValueError("setup requires an exact 40-hex Otto commit and a simple release tag")
+    ref = f"refs/tags/{tag}"
+    result = subprocess.run(["git", "ls-remote", "--tags", _OTTO_REPOSITORY,
+                             ref, ref + "^{}"], capture_output=True, text=True, check=True)
+    refs = {}
+    for line in result.stdout.splitlines():
+        sha, name = line.split("\t")
+        if (name not in (ref, ref + "^{}") or name in refs
+                or not re.fullmatch(r"[0-9a-f]{40}", sha)):
+            raise ValueError("ambiguous Otto release tag evidence")
+        refs[name] = sha
+    if ref not in refs or refs.get(ref + "^{}", refs[ref]) != commit:
+        raise ValueError(f"incorrect Otto release pin: {tag} does not resolve to {commit}")
+
+
+def _setup_package(pin: dict | None = None, *, candidate: bool = True) -> dict:
+    """A version/creation marker never proves a release commit."""
+    from importlib.metadata import PackageNotFoundError, distribution
+    from . import __file__ as module_file
+    module = Path(module_file).resolve()
+    # Fingerprint the actual code and package assets used for this proposal,
+    # including candidate changes not represented by the package version.
+    resources = {}
+    for folder in (module.parent, PACKAGE_ROOT / "guidance", PACKAGE_ROOT / "templates"):
+        for path in sorted(folder.rglob("*")):
+            if (path.is_file() and not path.is_symlink() and "__pycache__" not in path.parts
+                    and path.suffix != ".pyc"):
+                if _setup_protected(path.relative_to(folder).as_posix()):
+                    raise ValueError("protected path in setup package resources; cannot fingerprint safely")
+                resources[str(path)] = _setup_hash(path.read_bytes())
+    checkout = _setup_git(module.parent, "rev-parse", "--show-toplevel", optional=True)
+    source = None
+    if checkout and Path(checkout) / "otto/__init__.py" == module:
+        source_root = Path(checkout)
+        head = _setup_git(source_root, "rev-parse", "--verify", "HEAD", optional=True)
+        source = {"head": head or None,
+                  "tree": _setup_git(source_root, "rev-parse", "HEAD^{tree}") if head else None,
+                  "note": "resource digest binds current bytes, which may differ from the committed tree"}
+    evidence = {"version": __version__, "import_origin": str(module),
+                "module_sha256": _setup_hash(module.read_bytes()),
+                "resources_sha256": _setup_hash(json.dumps(resources, sort_keys=True).encode("utf-8")),
+                "source_checkout": source,
+                "declared_pin": pin, "verified_tag_commit": None,
+                "installed_vcs_commit": None, "distribution_record_sha256": None,
+                "artifact_sha256": None, "qualification": "candidate"}
+    if pin is not None:
+        _verify_release_pin(pin.get("commit"), pin.get("tag"))
+        evidence["verified_tag_commit"] = pin["commit"]
+    try:
+        dist = distribution("banodoco-otto")
+        if (Path(dist.locate_file("otto/__init__.py")).resolve() == module
+                and dist.version == __version__):
+            record = dist.read_text("RECORD")
+            if record:
+                evidence["distribution_record_sha256"] = _setup_hash(record.encode("utf-8"))
+            direct = json.loads(dist.read_text("direct_url.json") or "{}")
+            vcs = direct.get("vcs_info", {})
+            if (record and direct.get("url") in (_OTTO_REPOSITORY, _OTTO_REPOSITORY + ".git")
+                    and not direct.get("dir_info", {}).get("editable") and vcs.get("vcs") == "git"):
+                evidence["installed_vcs_commit"] = vcs.get("commit_id")
+    except PackageNotFoundError:
+        pass
+    if pin and evidence["installed_vcs_commit"] == pin["commit"]:
+        evidence["qualification"] = "tag-and-installed-vcs-match"
+    elif not candidate:
+        raise ValueError("verified release install required; current package is an unqualified candidate")
+    return evidence
+
+
+def preview_setup(repo_root: Path, workspace_root: Path, files: dict[str, bytes | str],
+                  *, owner: str | None, intake: str | None, package: dict,
+                  context: dict | None = None, fresh: bool = False,
+                  reviewed_updates: dict[str, dict] | None = None,
+                  protected_paths: tuple[str, ...] = ()) -> dict:
+    """One local preview boundary for starter and consuming setup composers.
+
+    Files are repository-relative exact desired bytes (generated starter links
+    only for fresh creation). No arbitrary update or deletion is inferred from
+    an owner's name, matching bytes, a declaration or supplied custody evidence.
+    A consumer may explicitly request an owned update by supplying its exact
+    reviewed before identity, owner record and authority receipt reference.
+    The actual owner/custody confirmation remains with that consumer.
+    Protected names and caller-declared paths/subtrees are never observed as
+    workspace contents. This is not perfect secret detection; callers must
+    declare other sensitive paths, keep credentials out of trusted package
+    inputs and Git control metadata, or refrain from setup.
+    """
+    repo_root, workspace_root = _setup_root(repo_root), _setup_root(workspace_root)
+    if not workspace_root.is_relative_to(repo_root):
+        raise ValueError("workspace must be within its repository root")
+    protected_paths = _setup_protected_paths(repo_root, protected_paths)
+    for relative in files:
+        if _setup_protected(relative, protected_paths):
+            raise ValueError(f"protected setup target: {relative}")
+    if not fresh:
+        for reference in (owner, intake):
+            if reference is not None:
+                target = _setup_path(workspace_root, reference.split("#", 1)[0])
+                if _setup_protected_input(repo_root, target, protected_paths):
+                    raise ValueError(f"protected setup owner/intake reference: {reference}")
+        if _setup_protected_input(repo_root, workspace_root / "otto.toml", protected_paths):
+            raise ValueError("protected setup workspace declaration")
+    if fresh:
+        if repo_root == workspace_root and not repo_root.parent.is_dir():
+            raise ValueError("fresh standalone workspace requires an existing parent directory")
+        if workspace_root.exists() or workspace_root.is_symlink():
+            raise ValueError(f"workspace destination already exists: {workspace_root}")
+        if repo_root == workspace_root:
+            source, observed = {"head": None, "tree": None, "ref": None,
+                                "scope": "new workspace; no repository identity yet"}, {}
+        else:
+            source, observed = _setup_source(repo_root, protected_paths)
+    else:
+        if not workspace_root.is_dir() or not (workspace_root / "otto.toml").is_file():
+            raise ValueError("setup adoption requires an existing workspace declaration")
+        if not owner or not intake:
+            raise ValueError("populated setup requires the actual owner and intake record references")
+        if Path(_setup_git(workspace_root, "rev-parse", "--show-toplevel")).resolve() != repo_root:
+            raise ValueError("workspace is in a different Git repository")
+        source, observed = _setup_source(repo_root, protected_paths)
+    # Do not let a caller-supplied package dictionary attest stale or
+    # fabricated local package evidence; re-observe the actual package.
+    if _setup_package(package.get("declared_pin"), candidate=True) != package:
+        raise ValueError("setup package evidence has changed or is not the observed package")
+    updates = reviewed_updates or {}
+    if set(updates) - set(files) or (fresh and updates):
+        raise ValueError("reviewed updates must be selected populated setup targets")
+    effects, refusals = [], []
+    for relative in files:
+        target = _setup_path(repo_root, relative)
+        if any(parent.relative_to(repo_root).as_posix() in files
+               for parent in target.parents if parent.is_relative_to(repo_root)):
+            raise ValueError(f"overlapping setup destinations: {relative}")
+    for relative, content in sorted(files.items()):
+        if not fresh and isinstance(content, str):
+            raise ValueError("adoption accepts regular file bytes only")
+        target = _setup_path(repo_root, relative)
+        before, after = _setup_observe(target), _setup_desired(content)
+        reviewed = updates.get(relative)
+        if reviewed is not None:
+            if (not isinstance(reviewed, dict) or set(reviewed) != {"before", "owner", "authority"}
+                    or not isinstance(reviewed["before"], dict)
+                    or reviewed["before"].get("kind") != "file"
+                    or reviewed["before"].get("executable") is not False
+                    or not isinstance(reviewed["before"].get("mode"), int)
+                    or reviewed["before"]["mode"] & ~0o666
+                    or not isinstance(reviewed["owner"], str) or not reviewed["owner"].strip()
+                    or not isinstance(reviewed["authority"], str) or not reviewed["authority"].strip()):
+                raise ValueError(f"reviewed update requires exact non-executable file identity, owner and authority: {relative}")
+            after["mode"] = reviewed["before"]["mode"]
+            state = ("unchanged" if before == after else
+                     "update" if before == reviewed["before"] else "refused")
+        else:
+            state = "create" if before is None else "unchanged" if before == after else "refused"
+        if state == "refused":
+            refusals.append(f"foreign or changed destination: {relative}; preserve and resolve with its owner")
+        effects.append({"path": relative, "owner": reviewed["owner"] if reviewed else owner,
+                        "authority": reviewed["authority"] if reviewed else None,
+                        "reviewed_before": reviewed["before"] if reviewed else None,
+                        "before": before, "after": after, "state": state})
+    # The caller supplies canonical references and fresh accepted custody
+    # evidence. Echo and bind them; never invent their validation or ownership.
+    references = {}
+    if not fresh:
+        for reference in (owner, intake):
+            if reference is not None:
+                target = _setup_path(workspace_root, reference.split("#", 1)[0])
+                identity = _setup_observe(target)
+                if not identity or identity["kind"] != "file":
+                    raise ValueError(f"owner/intake must name an existing regular record: {reference}")
+                references[reference] = identity
+    directories = set()
+    for effect in effects:
+        if effect["state"] == "create":
+            target = _setup_path(repo_root, effect["path"])
+            directories.update(p.relative_to(repo_root).as_posix() for p in target.parents
+                               if p != repo_root and p.is_relative_to(repo_root) and not p.exists())
+    proposed = {"operation": "fresh" if fresh else "adopt", "repository_root": str(repo_root),
+                "workspace_root": str(workspace_root), "source": source, "package": package,
+                "owner_record": owner, "intake_record": intake, "record_identities": references,
+                "context": context or {},
+                "protected_paths": list(protected_paths),
+                "effects": effects, "planned_directories": sorted(directories),
+                "preserved": {p: v for p, v in observed.items() if p not in files},
+                "refusals": refusals,
+                "rollback": ("no automatic undo; inspect actual results, remove only reviewed unchanged creations "
+                             "or restore retained reviewed prior bytes only while the result still matches"),
+                "claims_left": ["owner GO and current custody require their governing decision and receiver",
+                                "no live installation, publication, enrollment or external settings effected",
+                                "release qualification and full artifact digest are not established",
+                                "protected paths are not read or hashed; their content preservation and custody "
+                                "are unverified. Name-based exclusions are not perfect secret detection; "
+                                "declare other sensitive paths before setup or do not run it"]}
+    proposed["preview_id"] = _setup_hash(json.dumps(proposed, sort_keys=True,
+                                                    separators=(",", ":")).encode("utf-8"))
+    return proposed
+
+
+def _setup_create(root: Path, relative: str, content: bytes | str) -> None:
+    """Publish a complete file exclusively; never replace even equal bytes."""
+    import os
+    import tempfile
+    path = _setup_path(root, relative)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path = _setup_path(root, relative)
+    if isinstance(content, str):
+        path.symlink_to(content)
+        return
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as pending:
+        temporary = Path(pending.name)
+        try:
+            pending.write(content)
+            pending.close()
+            os.chmod(temporary, 0o644)
+            os.link(temporary, path)  # EEXIST, including symlinks, never replaces.
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+def _setup_update(root: Path, relative: str, content: bytes, before: dict) -> None:
+    """An explicitly reviewed file replacement under caller-confirmed custody.
+
+    Recheck the exact regular-file identity immediately before publication.
+    This is not a lock against another independent or hostile writer.
+    """
+    import os
+    import tempfile
+    path = _setup_path(root, relative)
+    if _setup_observe(path) != before:
+        raise ValueError(f"reviewed update changed before application: {relative}")
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as pending:
+        temporary = Path(pending.name)
+        try:
+            pending.write(content)
+            pending.close()
+            os.chmod(temporary, before["mode"])
+            path = _setup_path(root, relative)
+            if _setup_observe(path) != before:
+                raise ValueError(f"reviewed update changed before publication: {relative}")
+            os.replace(temporary, path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+def apply_setup(repo_root: Path, workspace_root: Path, files: dict[str, bytes | str],
+                *, preview_id: str, owner: str | None, intake: str | None,
+                package: dict, context: dict | None = None, fresh: bool = False,
+                reviewed_updates: dict[str, dict] | None = None,
+                protected_paths: tuple[str, ...] = ()) -> dict:
+    """Re-observe before effects, stop on failure, report rather than roll back."""
+    preview = preview_setup(repo_root, workspace_root, files, owner=owner, intake=intake,
+                            package=package, context=context, fresh=fresh,
+                            reviewed_updates=reviewed_updates, protected_paths=protected_paths)
+    result = {"preview": preview, "completed": [], "failed": [], "uncertain": [],
+              "actual": {},
+              "unattempted": [e["path"] for e in preview["effects"] if e["state"] in ("create", "update")],
+              "unchanged": [e["path"] for e in preview["effects"] if e["state"] == "unchanged"]}
+    if preview["preview_id"] != preview_id or preview["refusals"]:
+        result["status"] = "refused"
+        result["reason"] = "stale or refused preview; inspect and preview again"
+        return result
+    root = Path(preview["repository_root"])
+    if fresh:
+        # A concurrent creator must not be adopted or overwritten.
+        try:
+            workspace_root.mkdir(parents=True, exist_ok=False)
+        except OSError as exc:
+            result["status"] = "refused"
+            result["reason"] = f"fresh destination could not be reserved: {exc}"
+            return result
+        result["created_workspace"] = str(workspace_root)
+    for effect in preview["effects"]:
+        relative = effect["path"]
+        if effect["state"] not in ("create", "update"):
+            continue
+        result["unattempted"].remove(relative)
+        try:
+            if effect["state"] == "update":
+                _setup_update(root, relative, files[relative], effect["before"])
+            else:
+                _setup_create(root, relative, files[relative])
+            observed = _setup_observe(_setup_path(root, relative))
+            result["actual"][relative] = observed
+            if observed != effect["after"]:
+                raise ValueError(f"setup result identity does not match preview: {relative}")
+            result["completed"].append(relative)
+        except (OSError, ValueError) as exc:
+            result["failed"].append({"path": relative, "error": str(exc)})
+            # A failed effect can have been published before a later cleanup
+            # error; observed equality alone does not establish who wrote it.
+            try:
+                current = _setup_observe(_setup_path(root, relative))
+            except (OSError, ValueError):
+                current = {"kind": "unknown"}
+            result["actual"][relative] = current
+            if current != effect["before"]:
+                result["uncertain"].append({"path": relative, "observed": current})
+            result["status"] = "partial" if result["completed"] or result["uncertain"] else "failed"
+            _setup_account(root, preview, result)
+            return result
+    _setup_account(root, preview, result)
+    if result["preservation_changes"] or result["uncertain"]:
+        result["status"] = "partial" if result["completed"] else "refused"
+        result["reason"] = "preserved source changed during application; inspect custody"
+    else:
+        result["status"] = "applied" if result["completed"] else "no-op"
+    return result
+
+
+def _setup_account(root: Path, preview: dict, result: dict) -> None:
+    result["observed_new_directories"] = []
+    for relative in preview["planned_directories"]:
+        try:
+            path = _setup_path(root, relative)
+            if path.is_dir() and not path.is_symlink():
+                result["observed_new_directories"].append(relative)
+        except (OSError, ValueError):
+            result["uncertain"].append({"path": relative, "observed": {"kind": "unknown"}})
+    result["preservation_changes"] = []
+    for relative, expected in preview["preserved"].items():
+        try:
+            observed = _setup_observe(_setup_path(root, relative))
+        except (OSError, ValueError):
+            observed = {"kind": "unknown"}
+        if observed != expected:
+            result["preservation_changes"].append({"path": relative, "before": expected, "after": observed})
+    # A new standalone workspace has no repository source yet. In a real
+    # repository, report source or index drift as an uncertain custody event.
+    if preview["operation"] == "adopt" or preview["repository_root"] != preview["workspace_root"]:
+        try:
+            source, _ = _setup_source(root, tuple(preview["protected_paths"]))
+            if source != preview["source"]:
+                result["preservation_changes"].append({"source_before": preview["source"],
+                                                       "source_after": source})
+        except (OSError, ValueError, RuntimeError) as exc:
+            result["preservation_changes"].append({"source_observation_error": str(exc)})
+
+
+def _setup_workflow(workspace_relative: str) -> bytes:
+    """Root-owned generated CI; verify tag before install, install exact SHA.
+
+    This is bootstrap text, not an author-side installation. The workflow
+    only reads and checks, does not write settings or publish.
+    """
+    if not re.fullmatch(r"[A-Za-z0-9_./ -]+", workspace_relative):
+        raise ValueError("workspace path is not representable in generated CI")
+    import inspect
+    # The standalone bootstrap uses the same pin checker as setup itself.
+    # No local adapter or per-repository verification script is required.
+    verifier = inspect.getsource(_verify_release_pin)
+    bootstrap = ("import re, subprocess, sys, tomllib\nfrom pathlib import Path\n"
+                 f"_OTTO_REPOSITORY = {_OTTO_REPOSITORY!r}\n"
+                 + verifier
+                 + "\npin = tomllib.loads(Path('otto.toml').read_text(encoding='utf-8'))['otto']\n"
+                 "_verify_release_pin(pin.get('commit'), pin.get('tag'))\n"
+                 "subprocess.run([sys.executable, '-m', 'pip', 'install', '--no-deps', "
+                 "'banodoco-otto @ git+' + _OTTO_REPOSITORY + '@' + pin['commit']], check=True)\n"
+                 "from importlib.metadata import distribution\n"
+                 "import json\n"
+                 "dist = distribution('banodoco-otto')\n"
+                 "direct = json.loads(dist.read_text('direct_url.json') or '{}')\n"
+                 "if (direct.get('url') not in (_OTTO_REPOSITORY, _OTTO_REPOSITORY + '.git')\n"
+                 "        or direct.get('vcs_info', {}).get('vcs') != 'git'\n"
+                 "        or direct.get('vcs_info', {}).get('commit_id') != pin['commit']):\n"
+                 "    raise SystemExit('installed Otto VCS provenance does not match the pin')\n")
+    from textwrap import indent
+    return ("name: Otto workspace\n"
+            "on: [push, pull_request]\npermissions:\n  contents: read\n"
+            "jobs:\n  check:\n    runs-on: ubuntu-latest\n"
+            "    defaults:\n      run:\n        working-directory: " + json.dumps(workspace_relative) + "\n"
+            "    steps:\n      - uses: actions/checkout@v4\n        with:\n          persist-credentials: false\n"
+            "      - uses: actions/setup-python@v5\n        with:\n          python-version: '3.12'\n"
+            "      - name: Verify release pin and install exact commit\n        shell: bash\n"
+            "        run: |\n          python - <<'PY'\n"
+            + indent(bootstrap, "          ") + "          PY\n"
+            "      - run: otto skills build\n"
+            "      - run: otto check\n").encode("utf-8")
+
+
+def _setup_command(args) -> int:
+    import tomllib
+    root, repo = _setup_root(args.root), _setup_root(args.repo_root)
+    if not root.is_relative_to(repo):
+        raise ValueError("workspace must be inside repository root")
+    protected_paths = _setup_protected_paths(repo, args.protect_path)
+    for reference in (args.owner, args.intake):
+        if not _setup_path(root, reference.split("#", 1)[0]).is_file():
+            raise ValueError(f"local owner/intake record not found: {reference}")
+        if _setup_path(root, reference.split("#", 1)[0]).is_symlink():
+            raise ValueError(f"local owner/intake record must not be a symlink: {reference}")
+    declaration = _setup_path(root, "otto.toml")
+    if declaration.is_symlink():
+        raise ValueError("workspace declaration must not be a symlink")
+    if _setup_protected_input(repo, declaration, protected_paths):
+        raise ValueError("protected setup workspace declaration")
+    if args.context and _setup_protected_input(repo, args.context, protected_paths):
+        raise ValueError("protected setup context input")
+    config = tomllib.loads(declaration.read_text(encoding="utf-8"))
+    pin = config.get("otto")
+    if pin is not None and (not isinstance(pin, dict) or set(pin) != {"commit", "tag"}):
+        raise ValueError("setup release pin requires exactly commit and tag")
+    package = _setup_package(pin, candidate=args.candidate)
+    context = json.loads(args.context.read_text(encoding="utf-8")) if args.context else {}
+    if not isinstance(context, dict):
+        raise ValueError("setup context must be a JSON object of canonical references and observations")
+    files = {".github/ISSUE_TEMPLATE/intake.md":
+             (Path(__file__).resolve().parent / "starter/.github/ISSUE_TEMPLATE/intake.md").read_bytes()}
+    if args.ci:
+        if not package["verified_tag_commit"]:
+            raise ValueError("CI setup requires an exact verified release pin; candidate alone is not a pin")
+        relative = root.relative_to(repo).as_posix()
+        files[".github/workflows/otto-workspace.yml"] = _setup_workflow(relative)
+    options = dict(owner=args.owner, intake=args.intake, package=package, context=context,
+                   protected_paths=protected_paths)
+    if args.apply:
+        result = apply_setup(repo, root, files, preview_id=args.apply, **options)
+        print(json.dumps(result, indent=2, sort_keys=True))
+        return int(result["status"] not in ("applied", "no-op"))
+    result = preview_setup(repo, root, files, **options)
+    print(json.dumps(result, indent=2, sort_keys=True))
+    return int(bool(result["refusals"]))
+
+
+def _new_workspace(directory: Path, name: str | None, *, vision: bool = True,
+                   preview_only: bool = False, preview_id: str | None = None,
+                   repo_root: Path | None = None, pin_commit: str | None = None,
+                   pin_tag: str | None = None, ci: bool = False) -> int:
+    """Create a fresh workspace without a checkout or adapter."""
+    import os
+    import tempfile
+    from .templates import starter_files
+
+    target = _setup_root(directory)
     if name is None:
         name = re.sub(r"[^a-z0-9]+", "-", target.name.lower()).strip("-")
     if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", name):
         raise ValueError("workspace name must be lowercase kebab-case; supply --name")
-    # Leave room for the namespace hyphen and the stand-up skill's name.
     if len(name) > 55:
         raise ValueError("workspace name must be at most 55 characters; supply --name")
     if target.exists() or target.is_symlink():
         raise ValueError(f"workspace destination already exists: {target}")
 
-    starter = Path(__file__).resolve().parent / "starter"
-    # copytree refuses an existing destination, including a race with mkdir.
-    # Do not silently overwrite an existing workspace or copy from the CWD.
-    shutil.copytree(starter, target)
-    config_path = target / "otto.toml"
-    config_path.write_text(
-        config_path.read_text(encoding="utf-8")
-        .replace('name = "workspace"', f'name = "{name}"')
-        .replace('skill_namespace = "workspace-"', f'skill_namespace = "{name}-"'),
-        encoding="utf-8",
-    )
-    # Reuse the packaged common pack, so TP-5's template is the one source.
-    shutil.copytree(PACKAGE_ROOT / "templates" / "project",
-                    target / "projects" / "templates" / "project")
-    (target / "otto-version.txt").write_text(__version__ + "\n", encoding="utf-8")
-    workspace = load_workspace(target)
-    declared, errors = views.load_views(workspace)
-    if errors:
-        raise ValueError("; ".join(errors))
-    views.sync(workspace.root, declared)
-    # A new workspace must already pass check, including skill currency.
-    build_packages(workspace.root, workspace.skill_config)
-    print(f"Created {workspace.root}")
-    return 0
-
+    repo = _setup_root(repo_root) if repo_root is not None else target
+    if not target.is_relative_to(repo):
+        raise ValueError("workspace must be within its repository root")
+    if bool(pin_commit) != bool(pin_tag):
+        raise ValueError("supply both --pin-commit and --pin-tag")
+    pin = {"commit": pin_commit, "tag": pin_tag} if pin_commit and pin_tag else None
+    package = _setup_package(pin, candidate=True)
+    if ci and not package["verified_tag_commit"]:
+        raise ValueError("CI setup requires an exact verified release pin")
+    if repo != target:
+        _setup_source(repo)  # Refuse the wrong Git root before generating.
+    files = dict(starter_files(vision=vision))
+    files["otto.toml"] = (files["otto.toml"].decode("utf-8")
+                          .replace('name = "workspace"', f'name = "{name}"')
+                          .replace('skill_namespace = "workspace-"', f'skill_namespace = "{name}-"')
+                          .encode("utf-8"))
+    if pin:
+        files["otto.toml"] += (f'\n[otto]\ncommit = "{pin_commit}"\ntag = "{pin_tag}"\n').encode("utf-8")
+    # Generate the exact candidate in scratch, without a live skill install.
+    # Relative workspace links and absolute package resource links keep their
+    # meaning after publication; the scratch directory itself is not recorded.
+    with tempfile.TemporaryDirectory(prefix="otto-new-preview-") as directory:
+        stage = Path(directory).resolve()
+        for relative, content in sorted(files.items()):
+            _setup_create(stage, relative, content)
+        shutil.copytree(PACKAGE_ROOT / "templates" / "project",
+                        stage / "projects" / "templates" / "project")
+        (stage / "otto-version.txt").write_text(__version__ + "\n", encoding="utf-8")
+        workspace = load_workspace(stage)
+        declared, errors = views.load_views(workspace)
+        if errors:
+            raise ValueError("; ".join(errors))
+        views.sync(stage, declared)
+        build_packages(stage, workspace.skill_config)
+        proposed_files = {}
+        for path in sorted(stage.rglob("*")):
+            relative = path.relative_to(stage).as_posix()
+            if path.is_symlink():
+                proposed_files[relative] = os.readlink(path)
+            elif path.is_file():
+                proposed_files[relative] = path.read_bytes()
+        if repo != target:
+            # GitHub consumes these at repository root, not under a workspace.
+            prefix = target.relative_to(repo).as_posix()
+            proposed_files = {
+                path if path.startswith(".github/") else f"{prefix}/{path}": content
+                for path, content in proposed_files.items()
+            }
+        if ci:
+            proposed_files[".github/workflows/otto-workspace.yml"] = _setup_workflow(
+                target.relative_to(repo).as_posix())
+        options = dict(owner=None, intake=None, package=package, fresh=True,
+                       context={"name": name, "vision": vision, "owner_go": "not established"})
+        preview = preview_setup(repo, target, proposed_files, **options)
+        if preview_only:
+            print(json.dumps(preview, indent=2, sort_keys=True))
+            return int(bool(preview["refusals"]))
+        # The existing explicit 'new' operation accepts its immediately
+        # observed preview; callers can instead require a previously reviewed ID.
+        result = apply_setup(repo, target, proposed_files,
+                             preview_id=preview_id or preview["preview_id"], **options)
+        if preview_id or result["status"] != "applied":
+            print(json.dumps(result, indent=2, sort_keys=True))
+        else:
+            print(f"Created {target}")
+        return int(result["status"] != "applied")
 
 def _workspace_registry(workspace, *, listing=False, include_prerequisite_errors=False):
     """Assemble the checks shared by CLI discovery, full runs and guard selection.
@@ -177,6 +855,63 @@ def _dispatch(args, workspace) -> int:
     raise AssertionError("unhandled command")
 
 
+def _guidance(args) -> int:
+    from dataclasses import replace
+    from .skills.documents import discover_documents, document_provenance, _lookup, qualified_source_target
+    from .skills.builder import _rewrite_links
+    from .workstreams import render_role_document
+
+    config = load_skill_config(args.root)
+    inventory = discover_documents(args.root, config, include_replaced=True)
+    if args.guidance_command == "list":
+        records = [document_provenance(doc) for doc in inventory]
+        if args.json:
+            print(json.dumps(records, ensure_ascii=False, indent=2))
+        else:
+            for record in records:
+                status = "effective" if record["effective"] else "replaced"
+                print(f"{record['id']} [{status}; {record['kind']}] — {record['title']}")
+        return 0
+    # Supporting Markdown resources linked by a guidance document are
+    # readable through the same explicit origin and contained target rule.
+    from urllib.parse import unquote
+    identity = (args.identity if any(doc.canonical_id == args.identity for doc in inventory)
+                else unquote(args.identity))
+    if ":resource/" in identity and not any(doc.canonical_id == identity for doc in inventory):
+        from hashlib import sha256
+        target = qualified_source_target(inventory, identity)
+        if not target.is_file() or target.suffix.lower() != ".md":
+            raise ValueError(f"guidance show needs a Markdown resource: {identity}")
+        raw = target.read_bytes()
+        source = raw.decode("utf-8")
+        origin, path = identity.split(":resource/", 1)
+        record = {"id": identity, "origin": origin, "path": path, "kind": "resource",
+                  "content_sha256": sha256(raw).hexdigest(), "source": source}
+        if args.json:
+            print(json.dumps(record, ensure_ascii=False, indent=2))
+        else:
+            print(f"{identity} — {path}")
+            print(f"Source SHA-256: {record['content_sha256']}")
+            print(source, end="" if source.endswith("\n") else "\n")
+        return 0
+    doc = _lookup(inventory, identity)
+    effective = tuple(item for item in inventory if item.effective)
+    # Keep both the authored source and the derived role view available. Links
+    # are resolved from the actual source before rendering cross-origin IDs.
+    original = doc.source_text
+    portable = _rewrite_links(doc, doc.root, portable=True, inventory=inventory)
+    body = render_role_document(replace(doc, body=portable), effective)
+    if args.json:
+        print(json.dumps({**document_provenance(doc), "source": original,
+                          "body": body}, ensure_ascii=False, indent=2))
+    else:
+        print(f"{doc.canonical_id} — {doc.source_path}")
+        print(f"Source SHA-256: {doc.content_sha256}")
+        print(original.split("\n---\n", 1)[0] + "\n---\n")
+        print(body, end="" if body.endswith("\n") else "\n")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     """Dispatch an Otto command and return its exit status."""
     parser = _parser()
@@ -190,7 +925,12 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--base and one of --event or --body-file must be supplied together")
     try:
         if args.command == "new":
-            return _new_workspace(args.directory, args.name)
+            return _new_workspace(args.directory, args.name, vision=not args.without_vision,
+                                  preview_only=args.preview, preview_id=args.apply,
+                                  repo_root=args.repo_root, pin_commit=args.pin_commit,
+                                  pin_tag=args.pin_tag, ci=args.ci)
+        if args.command == "setup":
+            return _setup_command(args)
         if args.command == "list" and args.root.is_dir():
             try:
                 (args.root / "otto.toml").lstat()
@@ -199,6 +939,8 @@ def main(argv: list[str] | None = None) -> int:
                 return 0
         if args.command == "agent-test":
             return agent_tests.run(args.root, args)
+        if args.command == "guidance":
+            return _guidance(args)
         if args.command == "workstreams":
             result = search_workstreams(args.root, load_skill_config(args.root),
                                         role=args.role, query=args.search,

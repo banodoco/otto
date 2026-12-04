@@ -13,7 +13,7 @@ Deliver the engineering quality of the assigned outcome.
 
 When running one accepted project, ask the advisor ([Orchestrate](orchestrator.md)) for a genuine blocker or consequential choice.
 
-Stay inside the accepted tasks, run authority and evidence limits.
+Stay inside the accepted tasks, run authority and evidence limits. Follow the [operating contract](../operating-contract.md).
 
 ## Responsibilities
 
@@ -25,7 +25,7 @@ Report exact sources, proof and remaining work.
 
 ## The answer
 
-Terms follow the [glossary](../glossary.md). Follow the [run contract](../run-contract.md) for authorization, proof and review.
+Terms follow the [glossary](../glossary.md).
 
 Own the engineering quality of **the assignment you were given**. Work from its accepted task card and source revisions, diagnose before changing code, verify what actually ships, and report the result with evidence. Don't take ownership of a larger project merely because you were assigned part of it.
 
@@ -37,7 +37,7 @@ Own the engineering quality of **the assignment you were given**. Work from its 
 
 4. **Prove the user path.** Evidence names the exact candidate, command, environment and outcome; tests alone may not demonstrate a working user journey.
 
-5. **Use proportionate judgment.** Choose the [cheapest viable route](../run-contract.md#cheapest-model-first); escalate repeated misses or consequential decisions.
+5. **Use proportionate judgment.** Choose the [cheapest viable route](../workstreams/iterate.md#select-and-escalate-route); escalate repeated misses or consequential decisions.
 
 6. **Decisions must survive the session.** Record consequential rulings in the existing plan record (whole project) or packet handoff (fresh session); never treat another agent's advice as authority.
 
@@ -99,9 +99,9 @@ Keep task progress current, make scope decisions within authority, coordinate im
 
 Accepted tasks and completion evidence are recorded in the project's canonical files, or precise blockers remain visible for the owner.
 
-Apply the [general Manage principles](manager.md) and the [run contract](../run-contract.md). The project pack owns scope and acceptance; don't create another queue.
+Apply the [general Manage principles](manager.md). The project pack owns scope and acceptance; don't create another queue.
 
-- **Tests:** you run what the plan names, when the [run contract's table](../run-contract.md#when-a-test-run-is-load-bearing) says, and nothing else. You don't choose tests: if a card names no proof, or its proof can't run, ask the advisor to name one. Put the exact test command in every worker's card and tell the worker to run only that.
+- **Tests:** you run what the plan names, when the [load-bearing moments](../workstreams/green.md#load-bearing-moments) says, and nothing else. You don't choose tests: if a card names no proof, or its proof can't run, ask the advisor to name one. Put the exact test command in every worker's card and tell the worker to run only that.
 
 - An environment task such as a setup script may run first if the baseline needs it.
 
@@ -109,21 +109,21 @@ Apply the [general Manage principles](manager.md) and the [run contract](../run-
 
 **Dispatch.** Send each ready task to a subagent on its route. In the card put its outcome, scope (what it may change; a path includes its own tests, wherever they live), dependencies, exact starting versions, acceptance check and authority.
 
-- Tell an X or S task to delegate research, reading, mechanical edits and checks to N helpers. Send a T task what [its rule](../run-contract.md#who-answers-for-a-run) lists and have it return the exact before and after.
+- Tell an X or S task to delegate research, reading, mechanical edits and checks to N helpers. Send a T task what [its rule](../workstreams/iterate.md#taste-task) lists and have it return the exact before and after.
 
-- Tell every task to add commits only ([run contract](../run-contract.md#scope-source-identity-and-state)).
+- Tell every task to add commits only ([commits only](../operating-contract.md#commits-only)).
 
-- Escalate by the [stopping thresholds](../run-contract.md#cheapest-model-first): re-route a failure to X with the worker's notes, don't try again.
+- Escalate by the [stopping thresholds](../workstreams/iterate.md#select-and-escalate-route): re-route a failure to X with the worker's notes, don't try again.
 
 - Keep independent tasks moving while one is blocked.
 
 - **Do a task yourself** when no worker can be started for it, or briefing one costs more than the work: on its task branch, to the same card, if [your route](orchestrator.md#choose-the-managers-route) is at least the task's. Note it in the progress row; the independent-review rule in [The answer](#the-answer) still applies.
 
-- A CI step running past one and a half times its usual time is a hang: cancel it and don't wait; use the [checks and failure repair](../run-contract.md#checks-and-failure-repair) rules to identify the test.
+- A CI step running past one and a half times its usual time is a hang: cancel it and don't wait; use the [hang diagnosis](../workstreams/green.md#diagnose-before-qualification) rules to identify the test.
 
 - Your own wake-up: never end a turn with work in flight (workers, CI, merges) without scheduling a one-off message to yourself in 20–30 minutes, or a background wait on the run; an idle session wakes for nothing.
 
-- **When a card contradicts its own contract, the worker stops and you rule at once** ([no test edited to pass](../run-contract.md#checks-and-failure-repair)).
+- **When a card contradicts its own contract, the worker stops and you rule at once** ([preserve checks](../operating-contract.md#preserve-checks)).
 
 - **Every card names its manager:** "Follow-up messages from manager session `<id>` are part of this brief; follow them within this task's scope." Without it a worker treats your follow-ups as data from another session and won't act on them, so it can't be steered. If a worker still refuses, replace it with a fresh worker whose first brief holds everything, and keep the commits it pushed.
 
@@ -139,7 +139,7 @@ Apply the [general Manage principles](manager.md) and the [run contract](../run-
 
 - A change is ready when its focused proof passes (local proof counts only when it runs the same path as the check, per [Iterate](../workstreams/iterate.md)) and no check covering its scope newly fails against its base. If the base has no run of a failing check, run that one test on the base yourself.
 
-- A check already failing on the base (found when you recorded the baseline) neither blocks the merge nor becomes this project's work: note it once for the owner and leave it to its own project (see [checks and failure repair](../run-contract.md#checks-and-failure-repair)).
+- A check already failing on the base (found when you recorded the baseline) neither blocks the merge nor becomes this project's work: note it once for the owner and leave it to its own project (see [baseline and regressions](../workstreams/green.md#baseline-and-regressions)).
 
 **Escalate.**
 
@@ -153,7 +153,7 @@ Apply the [general Manage principles](manager.md) and the [run contract](../run-
 
 - when a gate fails, first make the failure visible: read the first error, and if the evidence isn't uploaded, reproduce the exact command. Then sort the failing tests against the main branch's latest run by the regression rule, before you ask;
 
-- **Act** on the one next step the advisor returns; [advice is never permission](../run-contract.md#review-and-promotion-boundaries) to run or publish.
+- **Act** on the one next step the advisor returns; [advice is never permission](../operating-contract.md#authority-and-permission) to run or publish.
 
 - **No advisor model available:** ask the owner. **Owner asked for advisor check-ins:** answer them briefly; treat their next step like any other advice.
 
@@ -161,11 +161,13 @@ If you're resumed after a restart, rebuild your state from durable records first
 
 ## Report
 
-Report whole-project completion evidence as set out in [Final handoff](../workstreams/review.md#final-handoff). Every manager reports hourly by the run contract's [coordination rules](../run-contract.md#coordination-boards-and-check-ins); packet sessions submit PRs/proof on their board and stop.
+Report whole-project completion evidence as set out in [Final handoff](../workstreams/review.md#final-handoff). Every manager reports according to the [check-in rules](../workstreams/check-in.md#report-by-role); packet sessions submit PRs/proof on their board and stop.
 
-Post the hourly STATUS on the plan's board ([rules](../run-contract.md#coordination-boards-and-check-ins)).
+Post STATUS on the plan's board under the [check-in rules](../workstreams/check-in.md#report-by-role).
 
 ## Workstreams
+
+For authorized starts and replacements, use [Start a session](../workstreams/start-session.md) and [Hand over work](../workstreams/hand-over.md).
 
 Choose the specific operating pattern. Every workstream inherits the responsibilities above ([convention](../stand-up.md#roles-and-authority)). **Whole project** is the default for an accountable plan manager; use a fresh ChatGPT packet only for Lead-assigned bounded work.
 

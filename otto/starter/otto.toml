@@ -1,25 +1,13 @@
-# Otto declaration schema version; the installed package version is separate.
 version = 1
-
 [workspace]
-# A stable lowercase name and the prefix for this workspace's local skills.
 name = "workspace"
 skill_namespace = "workspace-"
-
 [kinds.vision]
-# The direction lives in one Markdown file; its stem is the default ID.
 name = "vision"
 files = ["vision.md"]
-
 [kinds.gap]
-# One Markdown record per gap, identified by its filename.
 name = "gaps"
 files = ["gaps/*.md"]
-
 [kinds.project]
-# One pack per folder (plan.md, inputs.md, tasks.md); folder name is the ID.
 name = "projects"
 folder = "projects"
-
-# Local agent sources and generated skills use the default paths.
-# Add explicit relations or pipelines when the work needs them.

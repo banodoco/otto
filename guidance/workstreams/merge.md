@@ -29,7 +29,7 @@ The PR receives a complete, actionable disposition with source-linked findings a
 
 ## Candidate identity
 
-**Check how it lands.** If the change conflicts with other open work, say which goes first. Ask the contributor, or merge the base in ([commits only](../run-contract.md#scope-source-identity-and-state)).
+**Check how it lands.** If the change conflicts with other open work, say which goes first. Ask the contributor, or merge the base in ([commits only](../operating-contract.md#commits-only)).
 
 ## Review
 
@@ -45,6 +45,6 @@ No generic rule yet.
 
 **Record it.** Say on the PR what was checked and what wasn't run.
 
-See [commits only](../run-contract.md#scope-source-identity-and-state) for the canonical prohibition on rewriting a contributor's branch.
+See [commits only](../operating-contract.md#commits-only) for the canonical prohibition on rewriting a contributor's branch.
 
 - **One branch per PR:** never push to a branch whose PR is already merged. Open a fresh branch for each PR.

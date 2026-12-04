@@ -6,7 +6,7 @@ description: The design principles behind every Otto workspace, its records, che
 
 > **Make good contributions easy, poor decisions difficult, and results independently verifiable, with the least machinery necessary.**
 
-These are the reasons behind the [run contract](run-contract.md), the roles and the workstreams. Use them when a rule does not cover the case in front of you, and when you design a workspace's own records, groupings or checks. Cite a principle by name; the numbers stay stable. A workspace can record the failures that taught it each principle in its own overlay. It links here rather than restating the principles.
+These are the reasons behind the [operating contract](operating-contract.md), the roles and the workstreams. Use them when a rule does not cover the case in front of you, and when you design a workspace's own records, groupings or checks. Cite a principle by name; the numbers stay stable. A workspace can record the failures that taught it each principle in its own overlay. It links here rather than restating the principles.
 
 ## The principles
 

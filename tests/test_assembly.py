@@ -7,6 +7,8 @@ import subprocess
 import tempfile
 import unittest
 
+from skills.empty_package import empty_package
+
 from otto.checks import Context, _body
 from otto.cli import main
 from otto.views import _index_parts
@@ -40,6 +42,7 @@ SKILL = "---\ndescription: An example instruction.\nskill: true\n---\n# Example\
 
 class AssemblyTests(unittest.TestCase):
     def setUp(self):
+        empty_package(self)
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name).resolve()

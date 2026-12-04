@@ -5,6 +5,8 @@ import shutil
 import io
 import tempfile
 import unittest
+
+from skills.empty_package import empty_package
 from pathlib import Path
 
 from otto import agent_tests, checks
@@ -288,6 +290,20 @@ class StatusTests(unittest.TestCase):
         runs.mkdir(parents=True, exist_ok=True)
         (runs / name).write_text(text, encoding="utf-8")
         return commit_all(root, f"run sheet {name}")
+
+    def test_inherited_case_receipt_cannot_be_current_from_workspace_sha(self):
+        # A synthetic run-sheet row exercises status only: no actor or
+        # judge ran, and a workspace commit is not an installed wheel digest.
+        with tempfile.TemporaryDirectory() as tmp:
+            root, _ = git_repo_with_case(tmp)
+            write_case(root, front=FRONT.format(id="sample-case").replace(
+                "agent/roles/orchestrator.md", "otto:roles/leader"))
+            sha = commit_all(root, "case names an external inherited source")
+            self.assertEqual(agent_tests.status(root)[0][:2], ("sample-case", "never run"))
+            self.write_sheet(root, "2026-01-02-inherited.md",
+                             sheet_text(commit=sha, round1=[("sample-case", "pass")]))
+            self.assertEqual(agent_tests.status(root),
+                             [("sample-case", "stale", "agent-tests/runs/2026-01-02-inherited.md")])
 
     def test_round_1_pass_then_stale_after_covered_file_changes(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -813,6 +829,7 @@ class RegistryTests(unittest.TestCase):
 
 class RealRepositoryTests(unittest.TestCase):
     def test_coverage_uncovered_entries_are_agent_markdown_paths(self):
+        empty_package(self)
         with tempfile.TemporaryDirectory() as tmp:
             root = marketing_root(tmp)
             by_doc, uncovered = agent_tests.coverage(root)
@@ -837,6 +854,7 @@ class RealRepositoryTests(unittest.TestCase):
             self.assertEqual(output.getvalue(), "sample-case\tclaude-cloud\tresearcher\n")
 
     def test_coverage_respects_configured_agent_source(self):
+        empty_package(self)
         with tempfile.TemporaryDirectory() as tmp:
             root = marketing_root(tmp)
             (root / "agent").rename(root / "playbook")
