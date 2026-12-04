@@ -50,6 +50,7 @@ assert len(all_ids) == len(set(all_ids)), all_ids
 print("CA-6 installed test IDs:", json.dumps(sorted(all_ids)), flush=True)
 result = unittest.TextTestRunner(verbosity=2).run(suite)
 assert result.wasSuccessful() and not result.skipped, result
+print(f'CA-6 installed controls: {result.testsRun} run, 0 failures/errors/skips', flush=True)
 """
 
 # The release observation below is deliberately a fake *tag lookup* only.
@@ -62,69 +63,143 @@ from unittest.mock import patch
 import otto
 from otto import cli
 from otto.contribution import EvidenceError, inventory
-from otto.contribution_auto_merge import PlanningActor, inspect_pull
+from otto.contribution_auto_merge import PlanningActor, inspect_pull, _trusted_target
 from otto.contribution_setup import (
     CALLER_PATH, FUTURE_CREDENTIAL_NAMES, SettingsObservation,
     preview_contribution_setup,
 )
 assert Path(otto.__file__).resolve().is_relative_to(Path(sys.prefix).resolve())
 sys.path.insert(0, sys.argv[1])
-from test_contribution import BASE, HEAD, FakeRead, fixture, permission
+from test_contribution import BASE, DOC, EDIT, DOC_PATH, FakeRead, fixture, permission, git_blob
 outer = Path(sys.argv[2])
-targets = (fixture(), fixture(marketing=True))
-readers = {}
+targets, readers, repositories, heads = [], {}, {}, {}
 def git(repo, *args):
     return subprocess.check_output(["git", "-C", str(repo), *args], text=True).strip()
-pin = {"commit": BASE, "tag": "v1.2.3"}
-for target in targets:
-    repo = outer / str(target.repository_id)
-    repo.mkdir()
-    git(repo, "init", "-q", "-b", target.base_ref)
-    git(repo, "remote", "add", "origin", "https://github.com/" + target.repository + ".git")
-    root = repo / target.workspace_root
-    root.mkdir(parents=True, exist_ok=True)
-    (root / "otto.toml").write_text('[otto]\\ncommit = "' + BASE + '"\\ntag = "v1.2.3"\\n')
-    (root / "owner.md").write_text("# Owner\\n")
-    (root / "intake.md").write_text("# Intake\\n")
+def put(root, path, text):
+    target = root / path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(text.encode("utf-8"))
+def commit(repo):
     git(repo, "add", ".")
     git(repo, "-c", "user.name=CA-6 fixture", "-c", "user.email=fixture@example.invalid",
-        "commit", "-qm", "scratch setup")
-    actor = PlanningActor(target.repository_id, 900 + target.repository_id, "planning[bot]")
+        "commit", "-qm", "scratch fixture")
+    return git(repo, "rev-parse", "HEAD")
+def add_tree(reader, repo, commit_id):
+    tree = git(repo, "rev-parse", commit_id + "^{tree}")
+    entries = []
+    raw = subprocess.check_output(["git", "-C", str(repo), "ls-tree", "-r", "-t", "-z", tree])
+    for item in raw.decode().split("\\0"):
+        if item:
+            meta, path = item.split("\\t", 1)
+            mode, kind, sha = meta.split()
+            entries.append({"path": path, "mode": mode, "type": kind, "sha": sha})
+    reader.responses[reader.prefix + "/git/commits/" + commit_id] = {
+        "sha": commit_id, "tree": {"sha": tree}}
+    reader.responses[reader.prefix + "/git/trees/" + tree + "?recursive=1"] = {
+        "sha": tree, "truncated": False, "tree": entries}
+    return tree
+
+# The release pin below is invented, not the Git source of either repository.
+pin = {"commit": BASE, "tag": "v1.2.3"}
+for shape in (fixture(), fixture(marketing=True)):
+    rid = shape.repository_id
+    repo = outer / str(rid)
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", shape.base_ref)
+    git(repo, "config", "core.autocrlf", "false")
+    git(repo, "remote", "add", "origin", "https://github.com/" + shape.repository + ".git")
+    root = repo / shape.workspace_root
+    root.mkdir(parents=True, exist_ok=True)
+    declaration = ('version = 1\\n[otto]\\ncommit = "' + BASE + '"\\ntag = "v1.2.3"\\n'
+                   '[workspace]\\nname = "fixture"\\nskill_namespace = "fixture-"\\n')
+    if shape.workspace_root == ".":
+        declaration += '[kinds.piece]\\nname = "pieces"\\nfiles = ["pieces/*.md"]\\n'
+        put(root, "pieces/astrid-extension-showcase.md", "# Extension showcase\\n")
+        expected_refs = {"piece:astrid-extension-showcase"}
+    else:
+        declaration += ('[kinds.project]\\nname = "projects"\\nfolder = "projects"\\n'
+                        '[kinds.release]\\nname = "releases"\\nfiles = ["releases/*.md"]\\n')
+        put(root, "projects/contribution-automation/plan.md", "# Contribution automation\\n")
+        put(root, "releases/workspace-delivery.md", "# Workspace delivery\\n")
+        expected_refs = {"project:contribution-automation", "release:workspace-delivery"}
+    put(root, "otto.toml", declaration)
+    put(root, "owner.md", "# Owner\\n")
+    put(root, "intake.md", "# Intake\\n")
+    put(root, DOC_PATH, DOC)
+    base = commit(repo)
+    git(repo, "checkout", "-qb", "task/CA-6-fixture")
+    put(root, DOC_PATH, EDIT)
+    head = commit(repo)
+    git(repo, "checkout", "-q", shape.base_ref)
+
+    # Reuse the strict existing fake GET transport. Replace the synthetic
+    # responses with evidence derived from these actual scratch Git objects.
+    reader = FakeRead(shape)
+    reader.pr["base"]["sha"] = base
+    reader.pr["head"]["sha"] = head
+    reader.pr["head"]["ref"] = "task/CA-6-fixture"
+    reader.checks_path = reader.prefix + "/commits/" + head + "/check-runs?filter=all&per_page=100&page=1"
+    reader.status_path = reader.prefix + "/commits/" + head + "/status?per_page=100&page=1"
+    ref = reader.prefix + "/git/ref/heads/" + shape.base_ref
+    old_sha, old_blob = git_blob(DOC)
+    new_sha, new_blob = git_blob(EDIT)
+    doc = shape.repo_path(DOC_PATH)
+    assert git(repo, "rev-parse", base + ":" + doc) == old_sha
+    assert git(repo, "rev-parse", head + ":" + doc) == new_sha
+    reader.responses = {
+        reader.prefix: {"id": rid, "full_name": shape.repository},
+        reader.list_path: [reader.pr],
+        reader.pr_path: reader.pr,
+        reader.permission_path: permission(),
+        reader.files_path: [{"filename": doc, "status": "modified", "sha": new_sha}],
+        reader.reviews_path: [],
+        reader.checks_path: {"total_count": 0, "check_runs": []},
+        reader.status_path: {"sha": head, "total_count": 0, "statuses": []},
+        ref: {"ref": "refs/heads/" + shape.base_ref, "object": {"type": "commit", "sha": base}},
+        reader.prefix + "/git/blobs/" + old_sha: old_blob,
+        reader.prefix + "/git/blobs/" + new_sha: new_blob,
+    }
+    base_tree = add_tree(reader, repo, base)
+    add_tree(reader, repo, head)
+    target = _trusted_target(repo, rid, shape.repository, shape.base_ref, base,
+                             shape.workspace_root, (BASE, pin["tag"]), shape.editorial_sections,
+                             lambda endpoint: reader("GET", endpoint))
+    assert target.source_commit == base
+    assert target.declaration_blob == git(repo, "rev-parse", base + ":" + shape.repo_path("otto.toml"))
+    assert {str(record.ref) for record in target.records.records} == expected_refs
+    actor = PlanningActor(rid, 900 + rid, "planning[bot]")
     settings = SettingsObservation(
-        target.repository_id, target.repository, target.base_ref,
-        default_branch=target.base_ref, allow_auto_merge=True, protected=True,
-        rulesets_known=True, required_checks=("required",), required_reviews=1,
-        dedicated_actor=actor, installation_repository_ids=(target.repository_id,),
-        no_bypass=True, credential_names=FUTURE_CREDENTIAL_NAMES,
+        rid, target.repository, target.base_ref, default_branch=target.base_ref,
+        allow_auto_merge=True, protected=True, rulesets_known=True,
+        required_checks=("required",), required_reviews=1, dedicated_actor=actor,
+        installation_repository_ids=(rid,), no_bypass=True,
+        credential_names=FUTURE_CREDENTIAL_NAMES,
     )
     with patch("otto.cli._verify_release_pin", return_value=None):
         package = cli._setup_package(pin)
         assert package["qualification"] == "candidate", package
         assert package["installed_vcs_commit"] is None, package
         report = preview_contribution_setup(
-            repo, root, repository_id=target.repository_id, repository=target.repository,
+            repo, root, repository_id=rid, repository=target.repository,
             base_ref=target.base_ref, owner="owner.md", intake="intake.md",
             package=package, actor=actor, expected_checks=("required",), settings=settings,
             editorial_sections=target.editorial_sections,
         )
     assert report["preflight"] == "refused", report
     assert "installed policy provenance not qualified" in report["holds"], report
-    assert report["setup"]["source"]["head"] == git(repo, "rev-parse", "HEAD")
-    assert report["setup"]["source"]["tree"] == git(repo, "rev-parse", "HEAD^{tree}")
+    assert report["setup"]["source"]["head"] == base
+    assert report["setup"]["source"]["tree"] == base_tree
     assert [(e["path"], e["state"]) for e in report["setup"]["effects"]] == [(CALLER_PATH, "create")]
     assert "disabled" in report["activation"] and ": write" not in report["caller"]
     assert not (repo / CALLER_PATH).exists()
     assert not git(repo, "status", "--porcelain", "--untracked-files=all")
-    reader = FakeRead(target)
-    ref = reader.prefix + "/git/ref/heads/" + target.base_ref
-    reader.responses[ref] = {"ref": "refs/heads/" + target.base_ref,
-                             "object": {"type": "commit", "sha": BASE}}
     decision = inspect_pull(target, 7, request=reader, actor=actor)
     assert decision.policy_status == "eligible", decision
     assert "not qualified" in decision.required_gates and "disabled" in decision.activation
-    readers[target.repository_id] = reader
+    targets.append(target)
+    readers[rid], repositories[rid], heads[rid] = reader, repo, head
     print("CA-6 scratch setup", target.repository, target.workspace_root,
-          report["setup"]["source"]["head"], report["setup"]["source"]["tree"], report["holds"])
+          base, base_tree, head, sorted(expected_refs), report["holds"])
 
 rows = inventory(targets, transport_by_repository=readers)
 assert len(rows) == 2
@@ -133,12 +208,15 @@ for target, row in zip(targets, rows):
     decision = row.pulls[0]
     assert decision.status == "eligible", decision
     assert decision.identity.base_repository == (target.repository_id, target.repository)
-    assert decision.identity.base_ref == target.base_ref and decision.identity.head_sha == HEAD
+    assert decision.identity.number == 7 and decision.identity.base_ref == target.base_ref
+    assert decision.identity.base_sha == target.source_commit
+    assert decision.identity.head_sha == heads[target.repository_id]
     assert all(m == "GET" and p.startswith(readers[target.repository_id].prefix)
                for m, p in readers[target.repository_id].calls)
 a, b = [readers[t.repository_id] for t in targets]
 a.responses[a.checks_path] = {"total_count": 1, "check_runs": [
-    {"id": 1, "head_sha": HEAD, "name": "required", "conclusion": "failure"}]}
+    {"id": 1, "head_sha": heads[targets[0].repository_id],
+     "name": "required", "conclusion": "failure"}]}
 rows = inventory(targets, transport_by_repository=readers)
 assert rows[0].pulls[0].status == "held" and rows[1].pulls[0].status == "eligible"
 a.sequences[a.permission_path] = [permission(), permission("none")]
@@ -153,6 +231,10 @@ else:
     raise AssertionError("write mode not refused")
 assert before == [len(r.calls) for r in (a, b)]
 assert all(m == "GET" for r in (a, b) for m, _ in r.calls)
+for target in targets:
+    repo = repositories[target.repository_id]
+    assert git(repo, "rev-parse", "HEAD") == target.source_commit
+    assert not git(repo, "status", "--porcelain", "--untracked-files=all")
 print("CA-6 two independent targets; equal PR numbers preserved; failed gate and revocation isolated; writes refused")
 """
 
@@ -229,7 +311,8 @@ class InstalledContributionTests(unittest.TestCase):
             cls.env.pop(key, None)
         cls.env.update(PIP_CONFIG_FILE=os.devnull, PIP_NO_INDEX="1",
                        PIP_DISABLE_PIP_VERSION_CHECK="1",
-                       GIT_TERMINAL_PROMPT="0", SOURCE_DATE_EPOCH="1700000000")
+                       GIT_TERMINAL_PROMPT="0", GIT_CONFIG_NOSYSTEM="1",
+                       GIT_CONFIG_GLOBAL=os.devnull, SOURCE_DATE_EPOCH="1700000000")
 
         def command(*args, cwd=cls.scratch):
             result = subprocess.run([str(x) for x in args], cwd=cwd, env=cls.env,
