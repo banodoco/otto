@@ -7,3 +7,7 @@ Set the plan's Status field to `active` to identify active work. Under `## Owner
 ## Release-based delivery
 
 The current four projects are linked from the [workspace delivery release](../releases/workspace-delivery.md) through its [lane](../releases/workspace-delivery/briefs/workspace-delivery.md). Keep these project folders and task IDs canonical. A release/lane grouping links existing work; it does not copy or reset it. Delivery RD-7 owns the final rerun of import/adoption and state-preservation proof. Unassigned backlog remains valid outside this lane.
+
+## Queued follow-up
+
+- [Milestones and unified calendar](milestones-calendar/plan.md) — shared Otto capability with Astrid Marketing adoption in the same project; [board](https://github.com/banodoco/otto/issues/100). Outside the current workspace-delivery release until separately assigned.
