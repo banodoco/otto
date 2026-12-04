@@ -65,7 +65,73 @@ The release lead receives every project's claims left and maps them to a covered
 | astrid-dev runs on the release | Adoption AD-5/R: astrid-dev pinned to a released package, checks and agent tests green on their original expectations, every generic copy deleted or kept with a recorded local reason, no local Python for functions Otto covers |
 | Existing projects actually transfer | Delivery RD-7: [transfer checklist](../projects/release-lane-delivery/transfer-checklist.md) and [adoption contract](../projects/release-lane-delivery/adoption.md), exact M2 installed, same release/lane/project/task state and boards/branches, clean-clone rehearsal, second import no-op, inherited-only live references |
 
-Today the declared graph checks record existence and release/lane/project relationship bounds. It does not yet verify owner-go authenticity, active-only ownership, run-pointer consistency or release qualification; until RD-4, those remain explicit launch/review checks under the [bootstrap](workspace-delivery/references/astrid-execution.md). Do not report the generic graph check as full workflow proof.
+The declared graph checks record existence and relationship bounds; RD-4 adds local current-assignment and completion preflights. Qualification below uses the same registered check/view/transition seams. Actual owner-go authenticity, accepted proof and custody remain independent responsibilities under the [bootstrap](workspace-delivery/references/astrid-execution.md). Do not report a generic graph check or preflight as full workflow proof.
+
+### Exact qualification preflight
+
+The [inherited qualification workstream](../../guidance/workstreams/release-qualification.md) supplies the common procedure. The local adapter consumes the following release-owned coverage table (IDs identify claims, not tasks). A `pass` requires observed proof; `owner-disposition` requires either that proof or an explicit accepted owner limitation, including the remaining scope. It cannot waive candidate identity, the integrated required checks, adoption or the release cut line.
+
+| Gate | Claim | Receiver | Requirement |
+| --- | --- | --- | --- |
+| M1 | candidate-build | otto-validation-manager | pass |
+| M1 | installed-package | otto-validation-manager | pass |
+| M1 | selector-ci3-rs1 | otto-validation-manager | pass |
+| M2 | candidate-build | otto-delivery-manager | pass |
+| M2 | installed-package | otto-delivery-manager | pass |
+| M2 | m1-publication-and-ci4 | otto-validation-manager | pass |
+| M2 | foundation-f5-r | otto-foundation-manager | pass |
+| M2 | foundation-actor-judge | otto-workspace-orchestrator | owner-disposition |
+| M2 | contribution-ca6-r | otto-contribution-manager | pass |
+| M2 | contribution-live-claims | otto-workspace-orchestrator | owner-disposition |
+| M2 | validation-ci5-ci6-r | otto-validation-manager | pass |
+| M2 | delivery-rd6-r | otto-delivery-manager | pass |
+| M2 | rd3-cold-read | otto-delivery-manager | owner-disposition |
+| M2 | rd3-host-tool-wake | otto-delivery-manager | owner-disposition |
+| M2 | reviewed-adoption-delta | otto-delivery-manager | pass |
+| closure | candidate-build | otto-delivery-manager | pass |
+| closure | installed-package | otto-delivery-manager | pass |
+| closure | m2-qualification-publication | otto-workspace-orchestrator | pass |
+| closure | rd7-preservation-noop-bootstrap | otto-delivery-manager | pass |
+| closure | astrid-adoption-ad5-r | otto-adoption-manager | pass |
+| closure | project-completions-and-carry | otto-workspace-orchestrator | pass |
+| closure | remaining-claims-dispositions | otto-workspace-orchestrator | pass |
+
+<!-- qualification-receivers:start -->
+<!-- Generated view: delivery-qualification; sources: delivery.py, releases/workspace-delivery.md. Do not edit. -->
+| Gate | Mandatory passes | Pass or accepted owner disposition |
+| --- | --- | --- | --- |
+| M1 | 3 | 0 |
+| M2 | 8 | 4 |
+| closure | 7 | 0 |
+
+This is the required coverage, not an accepted proof result. Run the selected exact-identity qualification guard; no gate is qualified by this view, a project merge, a version or a tag alone.
+<!-- qualification-receivers:end -->
+
+The lead receives the exact source, integrated candidate commit/tree, proposed version, SHA-256 of the candidate artifact, and SHA-256 of the observed installed distribution RECORD from the accountable proof owners. The install receipt must show the exact artifact SHA-256 actually installed in the isolated proof venue, the observed RECORD digest and version; build proof must name the exact candidate and tree. The release's current advertised planning-source commit is separate from the candidate. A current proof packet may reference prior accepted receipts only with an explicit revalidation of their applicability to these identities, not by relabeling stale evidence. The packet belongs to the lead's durable proof receipt, outside the self-referential planning commit; supply its reviewed local JSON copy to the existing guard:
+
+~~~sh
+otto transition --dry-run delivery-qualification \
+  --release release:workspace-delivery --gate M2 \
+  --source "$PLANNING_SHA" --candidate "$CANDIDATE_SHA" --tree "$CANDIDATE_TREE" \
+  --version "$PACKAGE_VERSION" --artifact "$WHEEL_SHA256" \
+  --installed "$INSTALLED_RECORD_SHA256" --evidence-file "$REVIEWED_PACKET"
+~~~
+
+The packet has an `identity` object with the eight exact string keys `release`, `gate`, `source`, `candidate`, `tree`, `version`, `artifact`, `installed`; `claims` is a list of objects with the same exact `identity`, table `claim` and `receiver`, durable HTTPS `receipt`, observed `result`, and `verdict` (`pass` with `proof` naming command/venue or review, `proof_kind` (`command` or `review`), a positive integer `observations` (actual results or review observations), and integer `exit` of 0 for commands; or `accepted-limitation` only for an owner-disposition row, with durable `decision` and `remaining_scope`). The `candidate-build` row also supplies observed `built_from`, `built_tree`, `artifact_sha256`; `installed-package` supplies observed `installed_from_sha256`, `installed_record_sha256`, `installed_version`. The M2 `m1-publication-and-ci4` row and closure `m2-qualification-publication` row also supply the independently verified `publication` object: exact `candidate`, `tree`, `version`, `tag`, `tag_commit`, `artifact`, `receipt` and owner `decision`. M1 must differ from the M2 candidate/tag/artifact; at closure the published M2 must match the selected identity. Missing, duplicate, stale, failed/zero-result and wrong-receiver evidence refuses. At closure include `carry` (possibly empty), using the before/after fields below. The adapter checks consistency, exact commit/tree/version and the current advertised source, not the authenticity of arbitrary receipts: the lead must independently verify each proof and authority at its actual venue. No effect is registered; even non-dry-run cannot publish or change records. The always check and generated view only inspect required coverage.
+
+### Remaining claims and handoff (RD-5)
+
+| Claim currently outstanding | Receiving owner / next gate | Exact evidence or decision needed |
+| --- | --- | --- |
+| Foundation's four actor/judge cases, blocked by payment error | Owner via otto-workspace-orchestrator | F-5/R deterministic evidence remains separate; actual permitted actor/judge runs or explicit owner limitation on the exact candidate. No retry or spend authorized. |
+| RD-3 cold-read, actor/judge and real tool/host/wake claims | otto-delivery-manager, RD-6 and R | [RD-3 MERGED receipt](https://github.com/banodoco/otto/issues/61#issuecomment-7412657317); fresh installed cold-read and real supported handoff/host proof, or precise owner disposition where allowed. No actor/judge run by RD-5. |
+| RD-3 released artifact/live install, custody/adoption and no-op | otto-delivery-manager, RD-6/R then RD-7 | Isolated installed candidate and reviewed current-source rehearsal first; actual released M2 install, custody and preservation/no-op only at RD-7. |
+| M1 publication | Owner via otto-workspace-orchestrator, receiver otto-validation-manager for CI-4 | Exact M1 qualified selector commit/tree, version, proposed immutable tag, wheel/install and planning identities, qualification receipt and actual publication decision. |
+| M2 publication | Owner via otto-workspace-orchestrator, receiver otto-delivery-manager for RD-7 | Distinct exact joined M2 candidate after all component reviews and RD-6/R, same identity/receipt fields and reviewed adoption delta; actual publication decision. |
+| Final adoption and consumer promotion | otto-delivery-manager for RD-7; otto-adoption-manager for AD-5/R; respective consumer owner for any additional pin | Exact old/new pin, published tag-to-commit, installed artifact, reviewed delta, custody/preservation manifest, actual command results and repeated-run no-op. |
+
+Local package publication uses [RELEASING.md](../../RELEASING.md) and its tag/version guard. The observed prior dev declaration at the RD-5 base is `v0.3.0` / `2c444949cf8a691431345c2199ca7df08ca8b65c`; that is not an observed installation. M1 and M2 candidate commit/tree, version/tag, artifact and installed identities are **not selected or proved here**. The owner accepted the route, not a specific tag or pin. The lead supplies these exact values and separate owner authorization for each publication; after verifying its actual immutable tag/commit and install, hand off M1 to CI-4 and M2 to RD-7. Neither waits for the downstream adoption it enables. Final closure requires the actual adoption and completion receipts, not only M2 qualification.
+
 
 ## Rulings
 
@@ -78,6 +144,8 @@ Today the declared graph checks record existence and release/lane/project relati
 ## Carry-forward and closure
 
 If the owner moves work, retain its canonical project/task identity, accepted evidence and consumed review budget; record the exact continuation branch/head, remaining scope and receiving owner, or explicitly unassigned state. Keep one canonical lane brief when it continues; another release can link it. Do not copy a same-named lane into another release directory and create a duplicate record.
+
+The closure packet's `carry` list names every still-open canonical project/task (empty only when none remain). Each entry has `before` and `after` observations with unchanged `project`, `task`, `history` (SHA-256 of the preserved prior evidence/decisions/holds inventory), `progress`, `scope`, `review_used`, `review_limit`, `branch`, `head` and `remaining_scope`, plus `owner` in both observations. Record `receiving_owner` (matching the after owner), `receiving_release` (typed continuing release or explicitly unassigned backlog), and durable `decision` and `handoff` receipts. A change of owner requires actual acknowledged custody; verify the live branch/head and history digest with both custodians before accepting the packet. Never use carry-forward to waive a promised outcome without the owner's scope decision. The guard checks the current canonical open task, unchanged history and review budget, named receiver and the exact advertised continuation branch/head; it makes no move itself. Historical membership and the prior proof remain readable.
 
 Before closure, reconcile every included project's actual completion and every open qualification claim. Keep the final evidence snapshot as historical evidence; later project progress does not retroactively rewrite what this release proved. astrid-dev adoption is part of this release, through its own project, not RD-7. Astrid Marketing adopts by a coordinated exact pin with its owner.
 

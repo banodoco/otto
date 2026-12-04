@@ -64,6 +64,9 @@ module = "delivery.py"
 [checks]
 register = "register_checks"
 
+[views]
+register = "register_views"
+
 [transitions]
 register = "register_transitions"
 
