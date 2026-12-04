@@ -234,7 +234,7 @@ def _selection(records, index, args):
 
 def _same_selected(local, live, paths):
     errors = []
-    for path in sorted(set(paths)):
+    for path in sorted({Path(path).as_posix() for path in paths}):
         try:
             if _read(local, path) != _read(live, path):
                 errors.append(f"{path}: local record differs from advertised source")
