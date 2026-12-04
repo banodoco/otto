@@ -40,7 +40,7 @@ PACKAGE_DOCUMENTS = {
 PACKAGE_SKILLS = {
     "otto-leader", "otto-manager", "otto-orchestrator", "otto-worker",
     "otto-stand-up", "otto-find-workstream", "otto-improve", "otto-iterate",
-    "otto-merge", "otto-plan",
+    "otto-merge", "otto-plan", "otto-queue-sweep",
 }
 DECLARATION = """version = 1
 [workspace]
