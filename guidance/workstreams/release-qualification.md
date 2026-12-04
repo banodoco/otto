@@ -10,6 +10,16 @@ applies_to: leader, orchestrator, manager
 
 The accountable release lead has a selected release outcome, joined project evidence or a package milestone ready to assess. This procedure complements [release and lane delivery](release-lane-delivery.md), the [operating contract](../operating-contract.md), [proof](green.md), [review](review.md) and [handover](hand-over.md). It grants no publication, installation, spending, migration or scope authority.
 
+## Outcome
+
+The selected release gate has an exact, evidence-backed readiness verdict. Every promised outcome and remaining claim has an accountable receiver, with publication, adoption and organizational closure treated as separate decisions and execution receipts. Any authorized carry-forward preserves the original task identity, history, review consumption and continuation custody.
+
+## Inputs
+
+- The accepted release scope, selected gate and required qualification claims, the current trusted planning source/ref and full commit, and the accountable lead and proof owners.
+- The exact integrated candidate commit/tree, component receipts and declared review verdicts, proposed package version, artifact digest and observed installed distribution identity, with actual proof results and their venues.
+- Current authority and outstanding holds or limitations, the local publication and adoption bindings, exact previous and proposed consumer identities, and, for closure, current canonical task records, remaining scope, history, review allowance and consumption, branch/head and receiving owner.
+
 ## Procedure
 
 1. **Collect the actual join.** Receive the manager's accepted task and project receipts, independent review verdicts where declared, and remaining claims. Name the governing release, current trusted planning source/ref and full commit, exact integrated repository/branch/commit/tree, component heads and reviews, proof venue and accountable proof owner. Reconcile against current advertised source and actual joined inputs. A task push, project merge, review on a different tree or a clean graph alone is not qualification. Reuse accepted exact evidence; refresh affected results when inputs change, including guidance, package, configuration and planning-source identity. Same-tree proof carry needs tree equality and separate merged-SHA checks. Do not reset the finite review budget.
