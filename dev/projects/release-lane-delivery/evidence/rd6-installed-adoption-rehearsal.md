@@ -197,3 +197,148 @@ Rollback/refusal: use existing installed delivery missing/foreign/conflicting/st
 | AD-5/R and other consumer pins | Adoption manager and respective owner, separate authority. |
 
 No Gate C edits, task tick, review round, PR, merge, actual transfer or release claim.
+
+
+## Sole-author continuation — source refresh and native receipt discriminators
+
+**Still BLOCKED / not run.** The [orchestrator ruling](https://github.com/banodoco/otto/issues/61#issuecomment-7424645054) adopted the earlier author's evidence-only commit `e316d47ade9986fd8b866ea9fafecd63c9983e7a`, tree `72289f78ddf6d70bfba4618f69e24c65e3b3f8ba`, parent `b9ca15f77e54d6d8d359c6dc0cc0e88022dacfb3`. The manager independently confirmed its exact two-path scope and [finally closed the original author chat](https://github.com/banodoco/otto/issues/61#issuecomment-7425024840). The replacement author is the sole author venue, Route X / Extra High, same GO and slot. The continuation verified the live task ref and Git commit parent/tree before preparing this additive evidence; no code, tests, pin or generated output changed. The separately prepared draft is incorporated only where it adds source identity or sharpens the proof receipt. The manager owns the actual scratch proof, may append its own separately labeled observations, and must verify the exact task head and merged head. No native result is claimed by this continuation.
+
+### Refresh the source without conflating M1 and RD-6
+
+Live Otto main observed on this continuation: [`c9769e72a1339ca8dcfd9b360374b27e7bab82f9`](https://github.com/banodoco/otto/commit/c9769e72a1339ca8dcfd9b360374b27e7bab82f9), tree `32b7f5b42e8781ec15f3178b969ffad35fa8ca31`. The [compare](https://github.com/banodoco/otto/compare/c6fac63c1e8f2efdf3bfebb754ecf7b44e1492db...c9769e72a1339ca8dcfd9b360374b27e7bab82f9) is one commit ahead of the earlier planning snapshot, zero behind, and changes only `otto/__init__.py`, `otto/cli.py`, `otto/impact.py`, and `tests/test_impact_selection.py`. The untruncated recursive Git tree confirms the same dev subtree `f95ade9763c5eb0cebf06a71448f218403facb4c`, so the prior committed release/lane/project state remains byte-identical on this newer snapshot. Use the actual refreshed main SHA when rehearsing the populated clone, not the historical planning SHA, unless an even newer main requires a further refresh. The implementation source of RD-6 remains `b9ca15f77e54d6d8d359c6dc0cc0e88022dacfb3`; the task head adds documentation only. Do not mix the implementation and rehearsal-source identities.
+
+Read-only verification of the Git tag ref `refs/tags/v0.3.1` resolves directly to `c9769e72a1339ca8dcfd9b360374b27e7bab82f9` (commit object). [Orchestrator status](https://github.com/banodoco/otto/issues/56#issuecomment-7424957501) identifies it as owner-approved M1, the selector package. This supersedes any earlier M1-pending observation. It is **not** M2, the installed RD-6 artifact, the final joined package, or an adoption authorization. Dev still declares `v0.3.0` / `2c444949cf8a691431345c2199ca7df08ca8b65c` in the unchanged config. No consumer pin or tag action by this author.
+
+The source-derived hypothesis remains zero **structural composer** effects on the populated dev snapshot: both relationship kinds already present, the packaged and local pipeline have the same Git blob, and existing navigation/records must be preserved. Only a native preview can establish the actual delta. A zero-effect composer is not a cutover or retirement receipt.
+
+### Board and join observation (not live custody)
+
+| Scope | Observed project ref | Board receipt and consequence |
+| --- | --- | --- |
+| Release/lane | main `c9769e72a1339ca8dcfd9b360374b27e7bab82f9` | [#56/7424957501](https://github.com/banodoco/otto/issues/56#issuecomment-7424957501): M1 tagged; RD-6 scratch proof still manager-owned. |
+| Foundation | `f0fdea7e7e5036bfafd26337ef84cac5dfc9a0fe` | [#57/7424209957](https://github.com/banodoco/otto/issues/57#issuecomment-7424209957): stand down actor/judge. Four cases (Lead check-in, worker hand-off, owner-go refusal, review-stop selection) remain not run/no verdict; isolation failed and baseline never ran. This later ruling supersedes the earlier actor/judge reference in Remaining claims above. No retry or withdrawn verdict citation. Foundation manager/lead receives the claim. |
+| Validation | `230e9fc39d61ac209df580352cadd6259208f369` | [#58/7424957124](https://github.com/banodoco/otto/issues/58#issuecomment-7424957124): GO CI-4; M1 selector shadow only, not validation R or final join. |
+| Contribution | `cad3623acc45782945307c692211074f6e94cd43` | [#59/7424644667](https://github.com/banodoco/otto/issues/59#issuecomment-7424644667): R HOLD, R-F1–R-F5 fixes, 1/1 review consumed, no second review. Final joined proof pending. |
+| Delivery | `project/release-lane-delivery` at `b9ca15f77e54d6d8d359c6dc0cc0e88022dacfb3`; task continuation parent `e316d47ade9986fd8b866ea9fafecd63c9983e7a` | [#61/7424645054](https://github.com/banodoco/otto/issues/61#issuecomment-7424645054) and [#61/7425024840](https://github.com/banodoco/otto/issues/61#issuecomment-7425024840): sole replacement author; manager scratch proof. |
+| Astrid-dev adoption | `a8af9d2edd399693c37a663db7c0c36203630157` | [#72/7424795608](https://github.com/banodoco/otto/issues/72#issuecomment-7424795608): local read-only draft updated; AD-2/3/4 await M2/GO, no project writes reported. Preserve local-only work separately. |
+
+These refs/cursors are an observation, not proof of actual active writers, holds, local changes or settled review consumption outside the cited decisions. Recheck all current heads and actual custody immediately before native proof/actual adoption; no copying boards into a second ledger. Final installed proof refresh still requires all three accepted project joins and an exact new artifact. In particular, M1 publication does not discharge contribution's HOLD or validation's remaining gates.
+
+### Complete committed before-manifest (refreshed source, not a native after-manifest)
+
+GitHub recursive Git tree `32b7f5b42e8781ec15f3178b969ffad35fa8ca31` returned without truncation. All 61 tracked dev blobs below, including unrelated/backlog packs, are a source-only baseline for preservation, not a filesystem observation. Git object IDs bind bytes and modes, not raw SHA-256. No tracked path should be lost or recreated. No ignored/protected path, unpushed commit, local edit or scratch outcome is inferred from this table.
+
+| Path | Git mode | Git blob |
+| --- | --- | --- |
+| `dev/.gitignore` | `100644` | `ecb842d7051cab349ecf2ff195246f176b25817d` |
+| `dev/README.md` | `100644` | `1212d176b57a185fd33b4c9a9b07bc2f93128d34` |
+| `dev/agent-tests/README.md` | `100644` | `853387a20bd12fc270cd594446f1118276fcc4d2` |
+| `dev/agent-tests/cases/start-here.md` | `100644` | `e72d8a8e6b916a3719407ca75a3b0db9515d772b` |
+| `dev/agent-tests/golden-path.md` | `100644` | `4de6f5a33a198d695e5e6a731d7fd115b18013c8` |
+| `dev/agent-tests/runs/TEMPLATE.md` | `100644` | `7d78d103abbcccba1ec354623691c355d1edd938` |
+| `dev/agent/stand-up.md` | `100644` | `ea23a69736a0b30136e2734bc7ea106120c3e097` |
+| `dev/agent/start.md` | `100644` | `dfd6b9f99b36a1b1ef3eb41826975e2f03ef7b86` |
+| `dev/agent/triage.md` | `100644` | `628db3ba52015486f4f580fad041d3b320e97326` |
+| `dev/gaps/operational-state-reflects-reality.md` | `100644` | `960f4870b3f3c8c2487c62ffc7f0665a4403d4de` |
+| `dev/gaps/templates/gap.md` | `100644` | `e36e1903fa2811b1c3cdaac8f90af3a0b4a953c3` |
+| `dev/otto-version.txt` | `100644` | `0d91a54c7d439e84e3dd17d3594f1b2b6737f430` |
+| `dev/otto.toml` | `100644` | `3e9b860387b9feffdba9e2c5bcd2a454bd7d8adb` |
+| `dev/pipelines/delivery.toml` | `100644` | `8b1d91b4e3eea9eb20a2148c63c960a5831df4cf` |
+| `dev/projects/README.md` | `100644` | `7d2c9e1e9ce67c73bad8a96e27b4ca27609c7787` |
+| `dev/projects/astrid-dev-adoption/inputs.md` | `100644` | `752d256ffe37c2959f5d8ab7afb57aede1c05624` |
+| `dev/projects/astrid-dev-adoption/plan.md` | `100644` | `4011d7b4be3f061819800fec68cf9c2071df53e1` |
+| `dev/projects/astrid-dev-adoption/tasks.md` | `100644` | `077e5a6c3e017240ddb170477be35f385ba8af18` |
+| `dev/projects/change-aware-validation/costs.md` | `100644` | `8de0e3c63e9a82fc967ae8b792e3200e359ac9b7` |
+| `dev/projects/change-aware-validation/inputs.md` | `100644` | `76dc44c44c84310aad2c8ebfc7399ad4ebf89ed0` |
+| `dev/projects/change-aware-validation/plan.md` | `100644` | `4a3fa60d58d96087fd7e57ab02fd437287e842fc` |
+| `dev/projects/change-aware-validation/tasks.md` | `100644` | `90e03ca1aecc275179bdac5b178b37cc50b1a242` |
+| `dev/projects/complete-workspace-foundation/evidence/operating-layer-review.md` | `100644` | `d755a3fa81ff34b3daf899f623603247786038ed` |
+| `dev/projects/complete-workspace-foundation/evidence/operating-layer.md` | `100644` | `e78ad48557ca8a4ed7c841347143990b0c9f6f34` |
+| `dev/projects/complete-workspace-foundation/inputs.md` | `100644` | `5dee711c481173f83a7ceb024ec6e258a1425f9c` |
+| `dev/projects/complete-workspace-foundation/plan.md` | `100644` | `b7734fb9e654ec4072d34f65f470f3125e3b5ea0` |
+| `dev/projects/complete-workspace-foundation/tasks.md` | `100644` | `ef4ee005ebc93e2aa9af32cd4529e7518b34a6a4` |
+| `dev/projects/contribution-automation/inputs.md` | `100644` | `c5dcffd2e86ed929d6aa6e2f6953a28fb7ed2ec0` |
+| `dev/projects/contribution-automation/inventory.md` | `100644` | `78bff8d8804a058327950b3be229159ceef48b21` |
+| `dev/projects/contribution-automation/plan.md` | `100644` | `5c014dc51c801f3454ca2a5ebc57ff7fe2209147` |
+| `dev/projects/contribution-automation/tasks.md` | `100644` | `14de6badb30588bd5e008f17ea957c84d7fa1819` |
+| `dev/projects/declarative-workspace-modelling/adapter-audit.md` | `100644` | `d304b50b26720a80087286c2595aa6800596e367` |
+| `dev/projects/declarative-workspace-modelling/inputs.md` | `100644` | `9855b66f9922b0d2a321478539796cd7f8bb0dba` |
+| `dev/projects/declarative-workspace-modelling/plan.md` | `100644` | `c6b4c14ce9fd42ccd2a1c7b8795de93516a1353c` |
+| `dev/projects/declarative-workspace-modelling/tasks.md` | `100644` | `f0c379a43d49e7a7faa9a70e8c20262564ad7aff` |
+| `dev/projects/declared-transitions/evidence/re-check.md` | `100644` | `47f22adb028e65726ddb4589f6c8c9e730218429` |
+| `dev/projects/declared-transitions/evidence/sense-check.md` | `100644` | `3b97610b0d3294e8010f9e54f4b3d1a26a9e4ae1` |
+| `dev/projects/declared-transitions/inputs.md` | `100644` | `b399732cc390c592be13e59aeecfe70f1bd84ca5` |
+| `dev/projects/declared-transitions/plan.md` | `100644` | `123fdf7679a080cb51a2b442cc375b8af51e096b` |
+| `dev/projects/declared-transitions/sense-check-request.md` | `100644` | `c79492ae01b2b2aba0484781caa6496cc4ae15d1` |
+| `dev/projects/declared-transitions/tasks.md` | `100644` | `43008b3a2414a318192c949d10bdf78d2f9517fb` |
+| `dev/projects/guided-organisation-design/decision-trace.md` | `100644` | `42a4ea991a4b162145c505c58c49b996d8661df7` |
+| `dev/projects/guided-organisation-design/inputs.md` | `100644` | `8686c14d4bf43b8cb61cf009eae464bc00b8790f` |
+| `dev/projects/guided-organisation-design/plan.md` | `100644` | `0f7ed4a29ab5696dede8160b565293763c92aebc` |
+| `dev/projects/guided-organisation-design/tasks.md` | `100644` | `dfd972a0bd3b7ccf44b564fe6598d9d69de1034a` |
+| `dev/projects/milestones-calendar/inputs.md` | `100644` | `19baf764e0fecaf05cb71934ebb181aa29eeccea` |
+| `dev/projects/milestones-calendar/plan.md` | `100644` | `00aeaa3ae30d08c65795f6140d3665a8001beda7` |
+| `dev/projects/milestones-calendar/tasks.md` | `100644` | `93a16a70decfafdaef4237d8cbc7fd863acbe529` |
+| `dev/projects/release-lane-delivery/adoption.md` | `100644` | `cb68e230f94c104d2a8c11d31f51583ae46768fb` |
+| `dev/projects/release-lane-delivery/inputs.md` | `100644` | `95f488e6a74d9dc852d95bb10c116b8adcd72413` |
+| `dev/projects/release-lane-delivery/plan.md` | `100644` | `b48e0e29ef08f378611eca249a65f7dbd95ffd96` |
+| `dev/projects/release-lane-delivery/tasks.md` | `100644` | `0c431ffd17bb21d69a18cf4674305e09d1c22088` |
+| `dev/projects/release-lane-delivery/transfer-checklist.md` | `100644` | `cc0addca9b3f8e60a22129fd63e873882c8f6ed3` |
+| `dev/projects/templates/project/inputs.md` | `100644` | `2bac83fbc31ae53fc0995d4739242c6c3e092c95` |
+| `dev/projects/templates/project/plan.md` | `100644` | `bb39965f218d7cee07ef449fda4edf33e42994bc` |
+| `dev/projects/templates/project/tasks.md` | `100644` | `eb6652419c9bc84f087107f95d492e8b0a8d92ee` |
+| `dev/releases/README.md` | `100644` | `0197c3be0beff09221ac28aae1288f067555bdbb` |
+| `dev/releases/workspace-delivery.md` | `100644` | `0c7ef625af63d6d628e138eef013e77744ad8cdb` |
+| `dev/releases/workspace-delivery/briefs/workspace-delivery.md` | `100644` | `62591723dc9176fc720bb6990a3015303a37133d` |
+| `dev/releases/workspace-delivery/references/astrid-execution.md` | `100644` | `1c9f7380e0bf51bcb296713a4311a164e55c212f` |
+| `dev/vision.md` | `100644` | `1cdaafaf6fd5d3e83e4ba7f51aa0d833d56ca59a` |
+
+Related repository-root front door and CI sources (same snapshot):
+
+| Path | Git mode | Git blob |
+| --- | --- | --- |
+| `.github/workflows/dev-workspace.yml` | `100644` | `abf7620c1f44be1e4a9dbe5218ae142421f5c2ed` |
+| `.github/workflows/test.yml` | `100644` | `2685e160f5f2fd2fcde99d0c843d55f15ae31023` |
+| `AGENTS.md` | `100644` | `25a970a77327d48ff428ee47545c26085c51577e` |
+| `README.md` | `100644` | `5a903278bbee8743e42ad5c1a3fc992633573f88` |
+
+### Packaged input and focused selector provenance (source only)
+
+Exact input blobs at `b9ca15f77e54d6d8d359c6dc0cc0e88022dacfb3` (task documentation commits do not change these). This binds the intended wheel fixtures and packaged delivery composition to the same inspected source, not a wheel or test result.
+
+| Path | Git mode | Git blob |
+| --- | --- | --- |
+| `templates/delivery/README.md` | `100644` | `585518feabe4dd67a41fd3e011939919c0ba2fb7` |
+| `templates/delivery/declarations.toml` | `100644` | `6ab61a0ce4ecf46dc56efa76712455126b39f4bd` |
+| `templates/delivery/delivery.toml` | `100644` | `8b1d91b4e3eea9eb20a2148c63c960a5831df4cf` |
+| `templates/delivery/lane.md` | `100644` | `9cf2d8d2467aaeac2ebc61f8ee8f8d36f2c90544` |
+| `templates/delivery/navigation.md` | `100644` | `ec3484d027185e06706b12437a9cf92d1eb9ed2a` |
+| `templates/delivery/release.md` | `100644` | `15560aa3a572478b9f516286f3fdad35e40c4cf9` |
+| `tests/skills/test_inherited_guidance.py` | `100644` | `f783a6fd91a686ed3c7032d060f201a630e9fe95` |
+| `tests/test_builtin_templates.py` | `100644` | `ecfb116b2818594e83dccf401f986890761a78c5` |
+| `tests/test_delivery_guards.py` | `100644` | `aee9cce55ab9e0e9196fbabe2a15bbc112e3b846` |
+| `tests/test_delivery_qualification.py` | `100644` | `c813cb2cec2cb2ddc14c9ed55dfb8304effe4192` |
+| `tests/test_delivery_setup.py` | `100644` | `1b1930db026f7248dac64f977101ecea12ced547` |
+| `tests/test_foundation_acceptance.py` | `100644` | `42209ba18a81826255039069b1a4ba750de24628` |
+| `tests/test_packaging.py` | `100644` | `260e8e2fb9ca3f114e434c2283c21b55d6d1d9d0` |
+| `tests/test_release_version.py` | `100644` | `11f7ce040addcafbab52fe1330711a850e033e61` |
+| `tests/test_setup.py` | `100644` | `10893d608fff134308ea00cd956880615c2fd46a` |
+| `tests/test_starter_upgrade.py` | `100644` | `0d4e93bbc176001ef931880d7590ee4a9b8b2c28` |
+| `tests/test_starter_wheel.py` | `100644` | `b139c9e5329387e8034e1fe575a134935beb8b75` |
+
+The existing installed delivery fixture runs three projects (first, second, loop) plus unassigned backlog in root, nested and differently named shapes. The actual populated Otto dev rehearsal must instead preserve all five canonical projects. Do not conflate the two receipts. Run `tests/test_builtin_templates.py`, `tests/test_starter_wheel.py` and `tests/test_packaging.py` as applicable existing focused controls alongside the specification above; report individual commands/exits and actual counts, not a presumed pass.
+
+### Native receipt acceptance — manager venue, NOT RUN
+
+The native program above is the proposed rehearsal, not proof. For the manager's actual observations, record the following additional discriminators from the already inspected APIs. No code change is requested:
+
+| Claim | Actual receipt must distinguish |
+| --- | --- |
+| Exact candidate package | Candidate checkout HEAD/tree and clean state, wheel SHA-256, installed module and resource origins, installed distribution RECORD digest and version. `_setup_package` returns separate `source_checkout`, `declared_pin`, `verified_tag_commit`, `installed_vcs_commit`, `distribution_record_sha256`, `artifact_sha256`, `qualification`. A wheel install can have null VCS/artifact fields in this API: record actual external artifact SHA-256, do not manufacture a VCS commit or qualification. Version equality with dev's old pin is not source equality. |
+| Isolation | Separate disposable source/build, venv and actual-current populated clone; installed executable/import from that venv, outside source checkout. Clear PYTHONPATH/PYTHONHOME and pip target/prefix/root/user overrides. Do not use Astrid or a stale generated tree as a source of inherited policy. If required build dependencies or tag verification are unavailable, record the exact blocker instead of bypassing them. |
+| Native preview and preservation | Exact full preview ID and receipt (including all effects, refusals, preserved SHA-256/mode observations, protected paths and source/index identity); no-mutation before/after comparison. Scope the independent manifest to the scratch clone's safe tracked paths; no opening excluded/protected or unrelated sensitive content. Match source Git manifest, record actual changes, preserve all safe paths, and identify unobserved inputs explicitly. Git status/diff equality alone does not establish protected-path or local custody. |
+| Apply/repeat | For the predicted empty preview, require actual `status=no-op`, empty completed/failed/uncertain/unattempted, no `preservation_changes`, no observed new directories or unexpected actual effects, unchanged source/index and safe bytes, same canonical paths, then a fresh preview and repeat with the same guarantees. Inspect `result["preview"]`, not only the status; log actual values. If effects are nonempty or refused, stop and retain the evidence; do not make a revised proposal or force an apply under this scope. |
+| Refusal and recovery | Record exact missing record, foreign/different repository or pipeline, stale preview and conflicting destination controls; preserve pre-refusal bytes. Existing partial-effect recovery fixture checks completed/failed/uncertain, fresh preview, later foreign edit refusal and repeat. Distinguish recovery from rollback: if the observed real-snapshot rehearsal had zero effects, no rollback of it is required; the fixture still witnesses safe failure behavior when actually run. Never infer atomic rollback or external board reversals. |
+| Changed common guidance | Existing `test_starter_upgrade.py::StarterUpgradeTests.test_existing_workspace_changes_only_installed_pin` constructs a synthetic old package, compares wheel and source hashes and imported resource origins, and isolates generation/validation using an empty-package fixture. It is not a historical old-release comparison or full inherited publication. Pair it with `tests/skills/test_inherited_guidance.py` clean-wheel reader and the installed full-document list/show plus digest and generated provenance at the actual candidate. Record exactly what changed and which authored bytes remained unchanged; if a real old-vs-new installed provenance comparison cannot run, retain that claim. |
+| Replacement and proof owner | The current replacement has an addressed GO/STATUS and exact custody reconciliation on #61, but used the bootstrap/connector route. It does not prove an installed, inherited-only journey. The deterministic setup reader replacement control does not execute a real host or prove wake. Keep the supported manual route and identify the remaining cold-read/host/proof owner claim; no model/actor/judge run. |
+
+After manager receipts, recapture current main, actual custody, accepted foundation/contribution/validation heads and merge identity. Build a fresh joined artifact and refresh affected installed proof, source map, preview and preservation results; compare new inputs against the earlier exact receipts, preserving any failures and scope dispositions. R reviews that refreshed candidate and the proposed delta. No real migration, publication, actor/judge or Gate C change is authorized by this continuation.
