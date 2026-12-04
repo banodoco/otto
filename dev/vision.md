@@ -53,4 +53,6 @@ Otto is **how any workspace works**: the structure, guidance and machinery every
 
 ## Gaps
 
-None recorded yet. Friction from the first workspaces is in issues #37 to #42 on banodoco/otto; triage turns a concrete one into a gap under the pillar it blocks.
+- [Operational state reflects reality](gaps/operational-state-reflects-reality.md) — Pillar 2; meaningful operational actions must leave authoritative records consistent with actual work. [Observed failure #111](https://github.com/banodoco/otto/issues/111).
+
+Friction from the first workspaces is in issues #37 to #42 on banodoco/otto; triage turns a concrete one into a gap under the pillar it blocks.
