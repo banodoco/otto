@@ -34,23 +34,30 @@ Existing source CI runs full unittest discovery for PR/main on Python 3.11 and 3
 
 ## Exact-head proof for manager
 
-Fetch and check out the remote task head in the authorized isolated native venue; record HEAD, tree, commands, exits, test counts, wheel input/artifact digests and any failures. The acceptance test must build from that clean tracked head, not an edited worktree.
+Executed by the manager in a clean detached checkout from the remote task head. Exact checkout `b2e3e9c972162e219c9b8fad1aa2bf1725915722`, tree `71694f44a0f0b11281c8afc8b9852c3a9c2941b5`; Python 3.14.3.
 
-```sh
-git rev-parse HEAD HEAD^{tree}
-python3 -m unittest discover -s tests -p test_foundation_acceptance.py -v
-python3 -m unittest discover -s tests -p test_agent_tests.py -v
-python3 -m unittest discover -s tests
-python3 -m otto.cli --root dev skills build
-python3 -m otto.cli --root dev views generate
-python3 -m otto.cli --root dev check
-python3 -m otto.cli --root dev pipeline show delivery release:workspace-delivery
-git diff --check
-git diff --check ae89f1c6344a4b690b576185c466bfc6dc5bd05f..HEAD
-```
+The focused candidate-wheel test printed these source-input and artifact identities while building from tracked HEAD and using scratch fixtures only:
 
-All commands above are pending native execution at the F-5 head. If an existing test fails, preserve its assertion bytes; only the authorized F-2 setup-only fixture class may be repaired and explicitly enumerated. Anything else needs a blocker report rather than a silent weakening. Source CI run ID is unavailable for a task branch without a triggered run; record a real run ID if one exists at subsequent authorized integration.
+| Artifact | Source-input SHA-256 | Wheel SHA-256 |
+| --- | --- | --- |
+| Candidate `0.3.0` | `9016ad15ec9c675e08633df774e14fa48d88798fae8188754e4e1856c0737605` | `df31f34b5ae892c1f0fe5e550cc60991b2cfefdf69ceada2f57ea4038c560881` |
+| Synthetic older control `0.0.0.dev5` | `16ec81471baa87c66d11fbb642d84effd44b1a710f00a22e2a02476a36107b9f` | `39f43adc6111fd736284310a0a379ffbde13f4bfa5cf1a0276f3146ab444b4f` |
+
+Exact-head results:
+
+| Command | Result |
+| --- | --- |
+| `python3 -m unittest discover -s tests -p test_foundation_acceptance.py -v` | exit 0; 1 test passed in 37.343 seconds |
+| `python3 -m unittest discover -s tests -p test_agent_tests.py -v` | exit 0; 60 tests passed in 8.071 seconds |
+| `python3 -m unittest discover -s tests` | exit 0; 665 tests passed in 111.549 seconds |
+| `python3 -m otto.cli --root dev skills build` | exit 0 |
+| `python3 -m otto.cli --root dev views generate` | exit 0 |
+| `python3 -m otto.cli --root dev check` | exit 0 |
+| `python3 -m otto.cli --root dev pipeline show delivery release:workspace-delivery` | exit 0; all five project identities resolved through the lane |
+| `git diff --check` and `git diff --check ae89f1c6344a4b690b576185c466bfc6dc5bd05f..HEAD` | both exit 0 |
+
+The test reported source/wheel inventory parity: 31 rows in Dev-shaped engineering, 33 in the synthetic Engineering contrast, 31 in notes, and 30 in Marketing-shaped fixtures. It verified clean hash-pinned scratch installation, nested Otto dev, different shapes, negative cases, and a populated same-venv upgrade with authored bytes preserved, owned skill links intact and generation converged. The synthetic earlier wheel is not a historical-release compatibility claim. No actor/judge or real handoff was run. The complete raw stdout was not separately archived; the exact digests, environment, command counts and relevant outcomes are retained here and in the board receipt. No task-push CI run exists; the existing source workflow discovers the new test through full unittest discovery, but no candidate CI run ID is claimed.
 
 ## Remaining claims and boundaries
 
-Full deterministic suite and candidate-wheel controls are unverified until the manager's exact-head results. Actual actor/judge records for the four cases, artifact-bound verdict freshness, real worker handoff, and owner review remain. No live/user workspace installation, publication, consumer pin change, project task-record update, merge or PR. This does not close RD-7 delivery workflow re-import/bootstrap retirement or qualify Astrid-dev/Marketing adoption.
+The exact-head deterministic and scratch wheel/upgrade proofs passed as recorded above. Actual actor/judge records for the four cases, artifact-bound verdict freshness, real worker handoff, and owner review remain. No live/user workspace installation, publication or consumer pin change was run. This does not close RD-7 delivery workflow re-import/bootstrap retirement or qualify Astrid-dev/Marketing adoption.
