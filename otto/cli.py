@@ -48,6 +48,8 @@ def _parser() -> argparse.ArgumentParser:
     setup.add_argument("--owner", required=True, help="workspace-relative governing owner record")
     setup.add_argument("--intake", required=True, help="workspace-relative local intake record")
     setup.add_argument("--context", type=Path, help="JSON references to accepted context and current custody evidence")
+    setup.add_argument("--protect-path", action="append", default=[], metavar="REPO_PATH",
+                       help="exclude an additional sensitive repository-relative path or subtree from observation; repeat as needed")
     setup.add_argument("--candidate", action="store_true", help="allow explicitly unqualified local package evidence")
     setup.add_argument("--ci", action="store_true", help="propose a root read-only check workflow for a verified release pin")
     setup.add_argument("--apply", metavar="PREVIEW_ID", help="apply only this exact preview; default is inert preview")
@@ -151,6 +153,52 @@ def _setup_path(root: Path, relative: str) -> Path:
     return target
 
 
+def _setup_protected(relative: str, protected_paths: tuple[str, ...] = ()) -> bool:
+    """Conservative path names, not secret detection; never inspect content."""
+    from pathlib import PurePosixPath
+    parts = tuple(p.casefold() for p in PurePosixPath(relative).parts)
+    for protected in protected_paths:
+        prefix = tuple(p.casefold() for p in PurePosixPath(protected).parts)
+        if parts[:len(prefix)] == prefix:
+            return True
+    for part in parts:
+        if (part == ".env" or part.startswith(".env.") or part == ".envrc"
+                or part in {".codex", ".ssh", ".aws", ".gnupg", ".git-credentials",
+                            ".netrc", ".npmrc", ".pypirc", "auth.json"}
+                or part.endswith((".key", ".pem", ".p12", ".pfx"))):
+            return True
+        stem = part.lstrip(".").split(".", 1)[0]
+        if (re.search(r"(?:^|[-_])(?:credentials?|tokens?|secrets?)$", stem)
+                or stem in {"api-key", "api_key", "id_rsa", "id_ed25519"}):
+            return True
+    return False
+
+
+def _setup_protected_paths(root: Path, paths) -> tuple[str, ...]:
+    """Bind caller-declared additional paths before observing the workspace."""
+    protected = tuple(sorted(set(paths)))
+    for relative in protected:
+        target = _setup_path(root, relative)
+        # The package fingerprint is a separate trusted input and cannot omit
+        # selected resources while still attesting to the complete package.
+        for folder in (Path(__file__).resolve().parent,
+                       PACKAGE_ROOT / "guidance", PACKAGE_ROOT / "templates"):
+            folder = folder.resolve()
+            if target.is_relative_to(folder) or folder.is_relative_to(target):
+                raise ValueError(f"protected path overlaps setup package resources: {relative}")
+    return protected
+
+
+def _setup_protected_input(root: Path, path: Path, protected_paths: tuple[str, ...]) -> bool:
+    # Check both the supplied name and resolved target before reading an
+    # explicitly selected input (including a context-file symlink).
+    for candidate in (path.absolute(), path.resolve()):
+        relative = candidate.relative_to(root) if candidate.is_relative_to(root) else candidate
+        if _setup_protected(relative.as_posix(), protected_paths):
+            return True
+    return False
+
+
 def _setup_observe(path: Path) -> dict | None:
     import os
     import stat
@@ -204,8 +252,8 @@ def _setup_git(root: Path, *args, optional=False, raw=False) -> str:
     return result.stdout if raw else result.stdout.strip()
 
 
-def _setup_source(root: Path) -> tuple[dict, dict]:
-    """Observe tracked and non-ignored untracked content without following links."""
+def _setup_source(root: Path, protected_paths: tuple[str, ...] = ()) -> tuple[dict, dict]:
+    """Observe ordinary tracked and non-ignored untracked paths, not protected bytes."""
     if Path(_setup_git(root, "rev-parse", "--show-toplevel")).resolve() != root:
         raise ValueError("setup requires the actual Git repository root")
     head = _setup_git(root, "rev-parse", "--verify", "HEAD", optional=True)
@@ -219,10 +267,16 @@ def _setup_source(root: Path) -> tuple[dict, dict]:
               "ref": _setup_git(root, "symbolic-ref", "-q", "HEAD", optional=True) or None,
               "index_sha256": _setup_hash(_setup_git(root, "ls-files", "-z", "--stage",
                                                     raw=True).encode("utf-8")),
-              "scope": "tracked and non-ignored untracked paths; remote and other-host custody unverified"}
+              "scope": ("tracked and non-ignored untracked ordinary paths; protected contents excluded; "
+                        "Git identities are metadata, not protected-byte verification; "
+                        "remote and other-host custody unverified"),
+              "unobserved_protected_paths": []}
     paths = _setup_git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", raw=True)
     observed = {}
     for relative in sorted(set(paths.split("\0")) - {""}):
+        if _setup_protected(relative, protected_paths):
+            source["unobserved_protected_paths"].append(relative)
+            continue
         observed[relative] = _setup_observe(_setup_path(root, relative))
     return source, observed
 
@@ -258,6 +312,8 @@ def _setup_package(pin: dict | None = None, *, candidate: bool = True) -> dict:
         for path in sorted(folder.rglob("*")):
             if (path.is_file() and not path.is_symlink() and "__pycache__" not in path.parts
                     and path.suffix != ".pyc"):
+                if _setup_protected(path.relative_to(folder).as_posix()):
+                    raise ValueError("protected path in setup package resources; cannot fingerprint safely")
                 resources[str(path)] = _setup_hash(path.read_bytes())
     checkout = _setup_git(module.parent, "rev-parse", "--show-toplevel", optional=True)
     source = None
@@ -301,7 +357,8 @@ def _setup_package(pin: dict | None = None, *, candidate: bool = True) -> dict:
 def preview_setup(repo_root: Path, workspace_root: Path, files: dict[str, bytes | str],
                   *, owner: str | None, intake: str | None, package: dict,
                   context: dict | None = None, fresh: bool = False,
-                  reviewed_updates: dict[str, dict] | None = None) -> dict:
+                  reviewed_updates: dict[str, dict] | None = None,
+                  protected_paths: tuple[str, ...] = ()) -> dict:
     """One local preview boundary for starter and consuming setup composers.
 
     Files are repository-relative exact desired bytes (generated starter links
@@ -310,10 +367,26 @@ def preview_setup(repo_root: Path, workspace_root: Path, files: dict[str, bytes 
     A consumer may explicitly request an owned update by supplying its exact
     reviewed before identity, owner record and authority receipt reference.
     The actual owner/custody confirmation remains with that consumer.
+    Protected names and caller-declared paths/subtrees are never observed as
+    workspace contents. This is not perfect secret detection; callers must
+    declare other sensitive paths, keep credentials out of trusted package
+    inputs and Git control metadata, or refrain from setup.
     """
     repo_root, workspace_root = _setup_root(repo_root), _setup_root(workspace_root)
     if not workspace_root.is_relative_to(repo_root):
         raise ValueError("workspace must be within its repository root")
+    protected_paths = _setup_protected_paths(repo_root, protected_paths)
+    for relative in files:
+        if _setup_protected(relative, protected_paths):
+            raise ValueError(f"protected setup target: {relative}")
+    if not fresh:
+        for reference in (owner, intake):
+            if reference is not None:
+                target = _setup_path(workspace_root, reference.split("#", 1)[0])
+                if _setup_protected_input(repo_root, target, protected_paths):
+                    raise ValueError(f"protected setup owner/intake reference: {reference}")
+        if _setup_protected_input(repo_root, workspace_root / "otto.toml", protected_paths):
+            raise ValueError("protected setup workspace declaration")
     if fresh:
         if repo_root == workspace_root and not repo_root.parent.is_dir():
             raise ValueError("fresh standalone workspace requires an existing parent directory")
@@ -323,7 +396,7 @@ def preview_setup(repo_root: Path, workspace_root: Path, files: dict[str, bytes 
             source, observed = {"head": None, "tree": None, "ref": None,
                                 "scope": "new workspace; no repository identity yet"}, {}
         else:
-            source, observed = _setup_source(repo_root)
+            source, observed = _setup_source(repo_root, protected_paths)
     else:
         if not workspace_root.is_dir() or not (workspace_root / "otto.toml").is_file():
             raise ValueError("setup adoption requires an existing workspace declaration")
@@ -331,7 +404,7 @@ def preview_setup(repo_root: Path, workspace_root: Path, files: dict[str, bytes 
             raise ValueError("populated setup requires the actual owner and intake record references")
         if Path(_setup_git(workspace_root, "rev-parse", "--show-toplevel")).resolve() != repo_root:
             raise ValueError("workspace is in a different Git repository")
-        source, observed = _setup_source(repo_root)
+        source, observed = _setup_source(repo_root, protected_paths)
     # Do not let a caller-supplied package dictionary attest stale or
     # fabricated local package evidence; re-observe the actual package.
     if _setup_package(package.get("declared_pin"), candidate=True) != package:
@@ -393,6 +466,7 @@ def preview_setup(repo_root: Path, workspace_root: Path, files: dict[str, bytes 
                 "workspace_root": str(workspace_root), "source": source, "package": package,
                 "owner_record": owner, "intake_record": intake, "record_identities": references,
                 "context": context or {},
+                "protected_paths": list(protected_paths),
                 "effects": effects, "planned_directories": sorted(directories),
                 "preserved": {p: v for p, v in observed.items() if p not in files},
                 "refusals": refusals,
@@ -400,7 +474,10 @@ def preview_setup(repo_root: Path, workspace_root: Path, files: dict[str, bytes 
                              "or restore retained reviewed prior bytes only while the result still matches"),
                 "claims_left": ["owner GO and current custody require their governing decision and receiver",
                                 "no live installation, publication, enrollment or external settings effected",
-                                "release qualification and full artifact digest are not established"]}
+                                "release qualification and full artifact digest are not established",
+                                "protected paths are not read or hashed; their content preservation and custody "
+                                "are unverified. Name-based exclusions are not perfect secret detection; "
+                                "declare other sensitive paths before setup or do not run it"]}
     proposed["preview_id"] = _setup_hash(json.dumps(proposed, sort_keys=True,
                                                     separators=(",", ":")).encode("utf-8"))
     return proposed
@@ -455,11 +532,12 @@ def _setup_update(root: Path, relative: str, content: bytes, before: dict) -> No
 def apply_setup(repo_root: Path, workspace_root: Path, files: dict[str, bytes | str],
                 *, preview_id: str, owner: str | None, intake: str | None,
                 package: dict, context: dict | None = None, fresh: bool = False,
-                reviewed_updates: dict[str, dict] | None = None) -> dict:
+                reviewed_updates: dict[str, dict] | None = None,
+                protected_paths: tuple[str, ...] = ()) -> dict:
     """Re-observe before effects, stop on failure, report rather than roll back."""
     preview = preview_setup(repo_root, workspace_root, files, owner=owner, intake=intake,
                             package=package, context=context, fresh=fresh,
-                            reviewed_updates=reviewed_updates)
+                            reviewed_updates=reviewed_updates, protected_paths=protected_paths)
     result = {"preview": preview, "completed": [], "failed": [], "uncertain": [],
               "actual": {},
               "unattempted": [e["path"] for e in preview["effects"] if e["state"] in ("create", "update")],
@@ -537,7 +615,7 @@ def _setup_account(root: Path, preview: dict, result: dict) -> None:
     # repository, report source or index drift as an uncertain custody event.
     if preview["operation"] == "adopt" or preview["repository_root"] != preview["workspace_root"]:
         try:
-            source, _ = _setup_source(root)
+            source, _ = _setup_source(root, tuple(preview["protected_paths"]))
             if source != preview["source"]:
                 result["preservation_changes"].append({"source_before": preview["source"],
                                                        "source_after": source})
@@ -591,6 +669,7 @@ def _setup_command(args) -> int:
     root, repo = _setup_root(args.root), _setup_root(args.repo_root)
     if not root.is_relative_to(repo):
         raise ValueError("workspace must be inside repository root")
+    protected_paths = _setup_protected_paths(repo, args.protect_path)
     for reference in (args.owner, args.intake):
         if not _setup_path(root, reference.split("#", 1)[0]).is_file():
             raise ValueError(f"local owner/intake record not found: {reference}")
@@ -599,6 +678,10 @@ def _setup_command(args) -> int:
     declaration = _setup_path(root, "otto.toml")
     if declaration.is_symlink():
         raise ValueError("workspace declaration must not be a symlink")
+    if _setup_protected_input(repo, declaration, protected_paths):
+        raise ValueError("protected setup workspace declaration")
+    if args.context and _setup_protected_input(repo, args.context, protected_paths):
+        raise ValueError("protected setup context input")
     config = tomllib.loads(declaration.read_text(encoding="utf-8"))
     pin = config.get("otto")
     if pin is not None and (not isinstance(pin, dict) or set(pin) != {"commit", "tag"}):
@@ -614,7 +697,8 @@ def _setup_command(args) -> int:
             raise ValueError("CI setup requires an exact verified release pin; candidate alone is not a pin")
         relative = root.relative_to(repo).as_posix()
         files[".github/workflows/otto-workspace.yml"] = _setup_workflow(relative)
-    options = dict(owner=args.owner, intake=args.intake, package=package, context=context)
+    options = dict(owner=args.owner, intake=args.intake, package=package, context=context,
+                   protected_paths=protected_paths)
     if args.apply:
         result = apply_setup(repo, root, files, preview_id=args.apply, **options)
         print(json.dumps(result, indent=2, sort_keys=True))
