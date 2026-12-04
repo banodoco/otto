@@ -20,6 +20,9 @@ class View:
     render: Callable[[Path], str]
     region: str | None = None
     marker_prefix: str | None = None
+    # Opt-in for automatically registered whole-file views, where the view
+    # declaration itself does not establish custody of an existing destination.
+    require_owned_target: bool = False
 
     @property
     def _marker_prefix(self) -> str:
@@ -147,6 +150,29 @@ def check(root: Path, declarations=()) -> list[str]:
     return [*errors, *(message for view in declared for message in check_view(view, root))]
 
 
+def _require_owned_target(view: View, target: Path) -> None:
+    """An exact first-line marker is an explicit ownership declaration.
+
+    Neither the destination name nor equality with the rendered body establishes
+    ownership. Never insert this marker into an existing unselected file. Any
+    conversion is a separate, reviewed edit by the workspace owner.
+    """
+    if not view.require_owned_target or not target.exists():
+        return
+    marker = view.marker.encode("utf-8")
+    if target.is_file():
+        with target.open("rb") as stream:
+            first = stream.readline(len(marker) + 3)
+        if first.removesuffix(b"\n").removesuffix(b"\r") == marker:
+            return
+    raise ValueError(
+        f"view {view.name}: refusing existing target {view.target} without its "
+        "explicit generated-view ownership marker; preserve or relocate the authored "
+        "file, or explicitly review and select it for generation by adding this "
+        f"first-line marker: {view.marker}"
+    )
+
+
 def _safe_targets(root: Path, declared) -> list[Path]:
     targets = []
     for view in declared:
@@ -163,6 +189,16 @@ def _safe_targets(root: Path, declared) -> list[Path]:
             raise ValueError(f"view {view.name}: target outside repository: {view.target}")
         targets.append(target)
 
+    # Check every protected destination before rendering or writing ANY view.
+    # An adapter must not also claim a protected whole-file target (including
+    # equivalent relative spellings); ordinary region sharing is unaffected.
+    for view, target in zip(declared, targets):
+        if view.require_owned_target:
+            if view.region is not None or targets.count(target) != 1:
+                raise ValueError(f"view {view.name}: protected whole-file target "
+                                 f"{view.target} must have exactly one view")
+            _require_owned_target(view, target)
+
     return targets
 
 
@@ -178,11 +214,18 @@ def sync(root: Path, declarations=()) -> list[str]:
     for view, target in zip(declared, targets):
         content = expected(view, root)
         target.parent.mkdir(parents=True, exist_ok=True)
-        if not target.exists() or target.read_text(encoding="utf-8") != content:
+        if view.require_owned_target and not target.exists():
+            # Do not silently overwrite a file created after preflight.
+            with target.open("x", encoding="utf-8") as stream:
+                stream.write(content)
+        else:
+            _require_owned_target(view, target)
+            if target.exists() and target.read_text(encoding="utf-8") == content:
+                continue
             target.write_text(content, encoding="utf-8")
-            if view.target not in changed_targets:
-                changed.append(view.target)
-                changed_targets.add(view.target)
+        if view.target not in changed_targets:
+            changed.append(view.target)
+            changed_targets.add(view.target)
     return changed
 
 
@@ -483,7 +526,8 @@ def load_views(workspace) -> tuple[tuple[View, ...], list[str]]:
                 or not isinstance(view.target, str) or not view.target
                 or not callable(view.render)
                 or (view.region is not None and not isinstance(view.region, str))
-                or (view.marker_prefix is not None and not isinstance(view.marker_prefix, str))):
+                or (view.marker_prefix is not None and not isinstance(view.marker_prefix, str))
+                or type(view.require_owned_target) is not bool):
             raise error(invalid)
         if view.name in names:
             raise error(f"duplicate view name {view.name!r}")

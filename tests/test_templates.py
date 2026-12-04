@@ -582,5 +582,131 @@ class GitHistoryTests(TemplateFixture):
             "write **Template:** standard to select standard deliberately"])
 
 
+
+class VisionSummaryOwnershipTests(unittest.TestCase):
+    def setUp(self):
+        from otto.templates import starter_files
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        self.write_starter(starter_files())
+
+    def write_starter(self, files):
+        for relative, content in files.items():
+            path = self.root / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+
+    def registry(self):
+        from otto import views
+        workspace = load_workspace(self.root)
+        declared, errors = views.load_views(workspace)
+        self.assertEqual(errors, [])
+        return workspace, declared
+
+    def snapshot(self):
+        return {p.relative_to(self.root).as_posix(): p.read_bytes() if p.is_file() else None
+                for p in self.root.rglob("*")}
+
+    def test_registered_summary_refuses_authored_target_before_any_mutation(self):
+        from otto import views
+        summary = self.root / "vision/summary.md"
+        summary.write_bytes(b"# Authored summary\r\n\r\nKeep this exact direction.\r\n")
+        workspace, declared = self.registry()
+        vision = next(view for view in declared if view.name == "vision-summary")
+        now = next(view for view in declared if view.name == "now")
+        self.assertLess(declared.index(now), declared.index(vision))
+        self.assertNotEqual((self.root / now.target).read_text(encoding="utf-8"),
+                            views.expected(now, self.root))
+        before = self.snapshot()
+        self.assertTrue(any("explicit generated-view ownership marker" in error
+                            for error in views.check_registered(workspace, declared, [])))
+        with self.assertRaisesRegex(ValueError, "vision/summary.md.*ownership marker"):
+            views.sync(self.root, declared)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_rendered_body_does_not_claim_ownership_and_selection_is_explicit(self):
+        from otto import views
+        _, declared = self.registry()
+        vision = next(view for view in declared if view.name == "vision-summary")
+        summary = self.root / vision.target
+        body = views.expected(vision, self.root).split("\n", 1)[1]
+        for authored in (body, "# Authored\n" + vision.marker + "\n" + body,
+                         vision.marker.replace("vision-summary", "other") + "\n" + body):
+            with self.subTest(authored=authored):
+                summary.write_text(authored, encoding="utf-8")
+                before = self.snapshot()
+                with self.assertRaisesRegex(ValueError, "ownership marker"):
+                    views.sync(self.root, declared)
+                self.assertEqual(self.snapshot(), before)
+        # This represents a separate owner-reviewed selection in a scratch
+        # fixture, not an automatic conversion by sync.
+        summary.write_text(vision.marker + "\n# Selected for generation\n", encoding="utf-8")
+        self.assertIn(vision.target, views.sync(self.root, declared))
+        self.assertEqual(summary.read_text(encoding="utf-8"), views.expected(vision, self.root))
+        self.assertEqual(views.sync(self.root, declared), [])
+
+    def test_absent_creation_owned_update_drift_and_noop_preserve_sources(self):
+        from otto import views
+        from otto.templates import PACKAGE_ROOT
+        project = self.root / "projects/sample"
+        shutil.copytree(PACKAGE_ROOT / "templates/project", project)
+        pillar = self.root / "vision/pillars/quality.md"
+        pillar.write_text("# Quality\n\n## Statement\n\nMake work dependable.\n\n"
+                          "## Explanation\n\nPreserve evidence.\n\n## Aspirations\n\n"
+                          "### Reliable output\n\nIt stays available.\n", encoding="utf-8")
+        summary = self.root / "vision/summary.md"
+        direction = self.root / "vision.md"
+        authored = (direction, pillar, *(p for p in project.rglob("*") if p.is_file()))
+        before = {p: p.read_bytes() for p in authored}
+        workspace, declared = self.registry()
+        self.assertFalse(summary.exists())
+        self.assertIn("vision/summary.md", views.sync(self.root, declared))
+        initial = summary.read_text(encoding="utf-8")
+        self.assertIn("Make work dependable.", initial)
+        self.assertIn("#reliable-output", initial)
+        self.assertEqual(views.check_registered(workspace, declared, []), [])
+        self.assertEqual(views.sync(self.root, declared), [])
+        self.assertEqual({p: p.read_bytes() for p in authored}, before)
+
+        pillar.write_text(pillar.read_text(encoding="utf-8").replace(
+            "Make work dependable.", "Make work verifiable.").replace(
+            "Reliable output", "Verified output"), encoding="utf-8")
+        before[pillar] = pillar.read_bytes()
+        workspace, declared = self.registry()
+        self.assertTrue(any("vision-summary" in error
+                            for error in views.check_registered(workspace, declared, [])))
+        self.assertEqual(views.sync(self.root, declared), ["vision/summary.md"])
+        updated = summary.read_text(encoding="utf-8")
+        self.assertIn("Make work verifiable.", updated)
+        self.assertIn("#verified-output", updated)
+        self.assertNotEqual(updated, initial)
+        self.assertEqual(views.check_registered(workspace, declared, []), [])
+        summary.write_text(updated + "\nHand-edited generated body.\n", encoding="utf-8")
+        self.assertTrue(any("vision-summary" in error
+                            for error in views.check_registered(workspace, declared, [])))
+        self.assertEqual(views.sync(self.root, declared), ["vision/summary.md"])
+        self.assertEqual(summary.read_text(encoding="utf-8"), updated)
+        snapshot = self.snapshot()
+        self.assertEqual(views.sync(self.root, declared), [])
+        self.assertEqual(self.snapshot(), snapshot)
+        self.assertEqual({p: p.read_bytes() for p in authored}, before)
+
+    def test_off_does_not_register_or_touch_an_authored_summary(self):
+        from otto import views
+        from otto.templates import starter_files
+        # Separate scratch workspace with no structured vision selection.
+        with tempfile.TemporaryDirectory() as temporary:
+            self.root = Path(temporary).resolve()
+            self.write_starter(starter_files(vision=False))
+            summary = self.root / "vision/summary.md"
+            summary.parent.mkdir()
+            summary.write_bytes(b"# Independent authored notes\r\n")
+            _, declared = self.registry()
+            self.assertNotIn("vision-summary", [view.name for view in declared])
+            self.assertNotIn("vision/summary.md", views.sync(self.root, declared))
+            self.assertEqual(summary.read_bytes(), b"# Independent authored notes\r\n")
+
+
 if __name__ == "__main__":
     unittest.main()
