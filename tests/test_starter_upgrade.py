@@ -139,6 +139,14 @@ class StarterUpgradeTests(unittest.TestCase):
 
     def test_existing_workspace_changes_only_installed_pin(self):
         package_fixture = empty_package(self)
+        (package_fixture / "guidance" / "operating-contract.md").write_text(
+            "---\ndescription: Governing laws and authority.\n---\n\n# Operating contract\n",
+            encoding="utf-8",
+        )
+        (package_fixture / "guidance" / "settings.md").write_text(
+            "---\ndescription: Defaults for an Otto run.\n---\n\n# Settings\n",
+            encoding="utf-8",
+        )
         with tempfile.TemporaryDirectory(prefix="otto-upgrade-proof-") as directory:
             scratch = Path(directory).resolve()
             self.assertFalse(scratch.is_relative_to(SOURCE))
