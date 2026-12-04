@@ -1,0 +1,43 @@
+# Declarative workspace modelling
+
+**Project:** Declarative workspace modelling
+
+**Goal:** Make it easier for a workspace to describe its own legitimate record shapes, relationships and views without writing common framework code, while preserving the clarity and guarantees of existing Otto workspaces.
+
+**Status:** queued
+
+**Owner:** POM; manager not yet assigned
+
+**Estimate:** TBD after inventory and alternative design.
+
+**Waiting on:** Owner run start; coordinate with accepted foundation/template work, milestones and declared transitions where they share record identities or projections.
+
+## Outcome and scope
+
+Astrid Marketing required local Python for ordinary relationships, field and table rules, project shapes and generated inventories. Explore what can be expressed using existing Otto primitives, what needs a modest generic extension, and what should remain workspace-specific policy.
+
+The likely direction is declarative workspace modelling around Otto's existing records, typed graph, templates, checks and views. The project does not commit to a particular schema, query language, child-row representation, manifest shape or new record kind. Prefer existing capabilities or a simpler authored shape when they solve the actual problem; keep genuinely local business rules local. Do not add a general-purpose framework just to eliminate a few lines of code.
+
+## Existing work and decision
+
+Owner requested a queued project on 4 December 2026 and asked that the concrete friction and code be recorded without over-determining the solution.
+
+- [#39: Project templates for non-code work](https://github.com/banodoco/otto/issues/39) — Marketing's pieces use different files and became a separate record kind.
+- [#40: Relations from header lines and generated views](https://github.com/banodoco/otto/issues/40) — natural Markdown metadata requires an adapter despite Otto's existing graph support.
+- [#45: Declare field and table rules](https://github.com/banodoco/otto/issues/45) — basic validations and shape rules were implemented in local Python.
+- [#105: Creative Journey posts and incomplete active-work view](https://github.com/banodoco/otto/issues/105) — one project needs separately identifiable publications; the existing Now view excludes the four active piece records.
+- [#42: Loop projects cannot name channels](https://github.com/banodoco/otto/issues/42) — related constraint to investigate; determine whether it belongs here or can be solved with the existing graph/pipeline modelling.
+
+[Adapter audit](adapter-audit.md) records which parts Otto already supports, which do not have a general declaration today, and the Marketing evidence. These issues are the input to investigation, not a fixed feature list or a requirement to accept their original proposed fixes.
+
+## Sequence and readiness
+
+Inventory and reproduce the concrete issues against the current accepted Otto and Marketing snapshots. Compare existing-capability-only and minimally extended approaches, including how much local code can actually disappear. Agree an outcome and acceptance controls before splitting implementation into bounded cards. Verify against existing workspaces and a real Marketing adoption candidate; package release and promotion are separately authorized.
+
+## Interfaces and handoff
+
+Reuse Otto's record resolver, relationship and pipeline machinery, checks, template and generated-view infrastructure. Coordinate overlap with [foundation](../complete-workspace-foundation/plan.md), [milestones and calendar](../milestones-calendar/plan.md) and [declared transitions](../declared-transitions/plan.md); do not implement competing primitives. Marketing is a real consumer, not a special case to hard-code in core. No implementation, release or change to the current workspace-delivery lane is implied by this record.
+
+## Completion
+
+The project demonstrates a materially simpler, understandable way to model the witnessed Marketing cases, with existing record identities, working views, publication state and exact-approval boundaries preserved. Valid and invalid records are distinguishable; ordinary and Creative Journey projects retain their intended behaviour. Existing Otto consumers are not broken. Record which custom code was removed, what remains local and why, with exact before/after evidence and real consumer validation. The precise solution and migration boundary are chosen after the audit, not by this draft.

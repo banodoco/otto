@@ -11,3 +11,5 @@ The current four projects are linked from the [workspace delivery release](../re
 ## Queued follow-up
 
 - [Milestones and unified calendar](milestones-calendar/plan.md) — shared Otto capability with Astrid Marketing adoption in the same project; [board](https://github.com/banodoco/otto/issues/100). Outside the current workspace-delivery release until separately assigned.
+- [Guided organisation design](guided-organisation-design/plan.md) — improve discovery of minimal organisational structure from observed stand-up friction; [issue #104](https://github.com/banodoco/otto/issues/104).
+- [Declarative workspace modelling](declarative-workspace-modelling/plan.md) — investigate the shared modelling gaps exposed by Marketing; [issue #105](https://github.com/banodoco/otto/issues/105), [#39](https://github.com/banodoco/otto/issues/39), [#40](https://github.com/banodoco/otto/issues/40), [#45](https://github.com/banodoco/otto/issues/45). Both are unassigned queued work.
