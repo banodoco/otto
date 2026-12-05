@@ -22,7 +22,7 @@
 
 **Review rounds:** RS1 and R, one round each (owner, 5 December 2026, in the planning session: "I agree with your recommendations on those open issues").
 
-**Run start:** Prepared — [mechanism lane](../../releases/organisations/briefs/mechanism.md) of the [organisations release](../../releases/organisations.md); waiting for the owner's go on that brief. The brief says when each card starts.
+**Run start:** Running — [mechanism lane](../../releases/organisations/briefs/mechanism.md) of the [organisations release](../../releases/organisations.md), on the owner's go of 5 December 2026. Accountable: otto-hosts-manager (board [#132](https://github.com/banodoco/otto/issues/132)); advisor: `mechanism-orchestrator`.
 
 ## Owner decisions
 

@@ -4,9 +4,9 @@
 
 **Goal:** A workspace declares the shape of its records in `otto.toml`: fields, links, keyed tables, dates, issue references and the lists people read. Otto checks and generates everything that follows, so Astrid Marketing runs with no local Python for common shape and astrid-dev keeps only its genuine domain rules.
 
-**Status:** queued
+**Status:** active
 
-**Owner:** POM; manager not yet assigned
+**Owner:** otto-shapes-manager
 
 **Estimate:** Provisional, to be measured at DS-1:
 - about 2 weeks of engineering for the Otto capability and Marketing adoption;
