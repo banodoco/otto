@@ -8,7 +8,7 @@
 
 **Owner:** POM
 
-**Release lead:** the owner's existing Lead session, signing `organisations-lead`. It records its session id on its board at start.
+**Release lead:** the **Otto Lead** session ([session_011EzfW1Lc24EARJQsmbgNfo](https://claude.ai/code/session_011EzfW1Lc24EARJQsmbgNfo)), which is also workspace-delivery's lead and lane orchestrator (signing `otto-workspace-orchestrator` there). Here it signs `organisations-lead`.
 
 **Board:** the Lead's board, opened at launch and linked here.
 
@@ -42,9 +42,9 @@ Membership is authored in each lane brief's Relationships table.
 
 | Lane | Projects, in order | Brief | Board | Orchestrator |
 | --- | --- | --- | --- | --- |
-| mechanism | declared workspace shapes → declared transitions; agent hosts and boards alongside | [briefs/mechanism.md](organisations/briefs/mechanism.md) | opened at launch | `mechanism-orchestrator`, a new session started by `otto-workspace-orchestrator` after the go |
-| templates | organisation templates → software development template; workspace management and guided organisation design alongside | [briefs/templates.md](organisations/briefs/templates.md) | opened at launch | `templates-orchestrator`, a new session started by `otto-workspace-orchestrator` after the go |
-| Lead | — | this page | opened at launch | `organisations-lead`, the owner's existing Lead session |
+| mechanism | declared workspace shapes → declared transitions; agent hosts and boards alongside | [briefs/mechanism.md](organisations/briefs/mechanism.md) | opened at launch | `mechanism-orchestrator`, a new session the owner starts from the Lead's launch message |
+| templates | organisation templates → software development template; workspace management and guided organisation design alongside | [briefs/templates.md](organisations/briefs/templates.md) | opened at launch | `templates-orchestrator`, a new session the owner starts from the Lead's launch message |
+| Lead | — | this page | opened at launch | `organisations-lead`: the Otto Lead session |
 
 **Why two lanes** (owner's direction, 5 December 2026: split in two where the split is natural; one orchestrator per project is too much coordination). The mechanism lane changes how Otto works: its loaders, transition engine, boards and effects. The templates lane changes what workspaces are made of: templates, guidance and the management workspace. Projects that build on each other share a lane. Both lanes run on the ChatGPT option (owner, 5 December 2026): each lane's orchestrator is a Claude cloud session, each project has a Codex-app manager the owner opens by hand, and each task runs in its own ChatGPT chat.
 
@@ -104,16 +104,19 @@ Each project's remaining claims come to the Lead, who maps each to a promise, a 
 - **Hierarchy:** release → lane brief → project pack → task card; one home per fact, linked upward, and a lower rung may narrow a ruling but never widen it (owner, 5 December 2026).
 - **Slice landing:** a project lands an accepted slice on Otto main (its contract, or merged cards with their focused proof and green CI) so the other lane builds from main. The Lead approves and merges each slice and project PR (owner's go on each brief delegates this; package tags stay with the owner).
 - **Planning on main:** planning is merged to main before it is handed over (owner, 5 December 2026).
-- **Sessions:** the existing `otto-workspace-orchestrator` keeps workspace-delivery until it closes; a lane is never handed over mid-plan. After each lane brief's go, it creates that lane's orchestrator session and sends the brief's launch line. Fresh sessions run the two new lanes (owner, 5 December 2026).
-- **Alongside workspace-delivery:** that release keeps its own lead, the workspace orchestrator, which reports its status to `organisations-lead` for anything that crosses releases. Before a card starts, its lane checks the RESERVE posts on #56 to #72 and avoids reserved paths. Collisions are settled with workspace-delivery's lead on #56. astrid-dev changes wait for its AD-4.
+- **Sessions and launches** (owner, 5 December 2026):
+  1. The owner messages the Otto Lead. It stays workspace-delivery's lead and lane orchestrator until that release closes, and leads this release too.
+  2. The Lead gives the owner the launch message for each lane orchestrator, and the owner starts those two Claude cloud sessions.
+  3. Each lane orchestrator gives the owner its manager list: which projects get a new Codex-app manager (with its `LAUNCH`) and which reuse an existing manager thread whose own project has finished, so its context is still fresh enough. The owner opens or redirects each thread.
+- **Alongside workspace-delivery:** the Lead holds both releases, so it settles collisions between them itself and records them on #56. Before a card starts, its lane checks the RESERVE posts on #56 to #72 and avoids reserved paths. astrid-dev changes wait for its AD-4.
 - **Procedure source:** the [bootstrap](organisations/references/astrid-execution.md) until Otto's release and lane delivery and the Lead and lane procedures (software development template SW-7) are released. This release is their second witness.
 
 ## Lead orientation
 
-The owner sends this to the existing Lead session:
+The owner sends this to the Otto Lead session:
 
 ~~~text
-You are organisations-lead, the release lead for the organisations release in banodoco/otto. Read dev/releases/organisations.md on main, then both lane briefs and the bootstrap. Open your board and record your session there. Both lane briefs have the owner's go and their projects' owner decisions are recorded. Ask otto-workspace-orchestrator on #56 to start the two lane orchestrator sessions with the briefs' launch lines. Run the hourly, six-hourly and daily check-ins this page sets, and coordinate with otto-workspace-orchestrator, which keeps workspace-delivery until it closes.
+You also lead the organisations release in banodoco/otto, signing organisations-lead there; you stay workspace-delivery's lead and lane orchestrator until it closes. Read dev/releases/organisations.md on main, then both lane briefs and the bootstrap. Both briefs have the owner's go and every owner decision for their projects is recorded. Open your organisations board. Then give me, the owner, the launch message for each of the two lane orchestrators (mechanism and templates) exactly as I should paste it into a new Claude cloud session; I will start them. From then on run the check-ins the release page sets, and settle anything between the two releases yourself, on #56.
 ~~~
 
 ## Relationships

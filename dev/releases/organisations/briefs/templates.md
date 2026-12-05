@@ -6,7 +6,7 @@
 
 **Status:** active
 
-**State:** go given; waiting for `otto-workspace-orchestrator` to start this lane's orchestrator session.
+**State:** go given; waiting for the owner to start this lane's orchestrator session from the Lead's launch message.
 
 **Go:** given (owner, 5 December 2026, in the planning session: "I agree with your recommendations on those open issues"). It covers this brief, its projects' owner decisions and their review rounds, and delegates merging accepted slices and project PRs to main to the Lead.
 
@@ -55,8 +55,8 @@ The cards in each project's tasks table are the queue. Do not copy them here.
 The minutes stagger the managers' wakes on the shared Chrome, clear of workspace-delivery's managers (:03, :09, :15, :21, :27 and 30 minutes later). The orchestrator checks its lane board and every manager board at :20 and :50.
 
 - **Start order:**
-  1. The orchestrator opens each manager's board (an issue on banodoco/otto) and posts its `LAUNCH`.
-  2. The owner pastes each launch into a new Codex-app thread. Each manager clones banodoco/otto, sets its check-in, runs its startup checks and posts one STATUS.
+  1. The orchestrator gives the owner its manager list: a new Codex-app manager (it opens the board and posts the `LAUNCH`) or an existing manager thread to reuse (one whose own project has finished and whose context is still fresh enough), for each project.
+  2. The owner pastes each launch into a new Codex-app thread, or each redirect into the reused thread. Each manager clones banodoco/otto, sets its check-in, runs its startup checks and posts one STATUS.
   3. The orchestrator posts `GO TM-1, SW-1, WM-1, GO-1`: these first tasks are read-only, so they all start together.
 - **GO:** every `GO` names the task, its repository and its base. Between check-ins the orchestrator may post a standing `GO` that starts on a named condition, such as "GO DS-3 when DS-2 is MERGED", so no handoff waits for a check-in.
 - **Cap:** at most four chats running at once in this lane, review chats included, and normally one per project. The owner's ChatGPT account is shared with workspace-delivery and astrid-dev's managers, so the Lead lowers the cap if ChatGPT limits show. A `GO` holds its slot until the task is MERGED, its review report is merged or its manager posts `RELEASE <task>`.
@@ -111,10 +111,10 @@ The minutes stagger the managers' wakes on the shared Chrome, clear of workspace
 
 ## Launch
 
-Once the go is recorded, `otto-workspace-orchestrator` creates a new Claude cloud session for this lane and sends it this line:
+The Lead gives the owner this line, and the owner pastes it into a new Claude cloud session:
 
 ~~~text
-You are templates-orchestrator for the templates lane of the organisations release in banodoco/otto. Read dev/releases/organisations.md on main, then dev/releases/organisations/briefs/templates.md and the bootstrap it links, ChatGPT option first. The brief is your whole job. Open a board for each of its four managers and post each LAUNCH for the owner to paste into Codex, post GO for TM-1, SW-1, WM-1, GO-1 once each manager reports STATUS, and report every 30 minutes on your lane board to organisations-lead.
+You are templates-orchestrator for the templates lane of the organisations release in banodoco/otto. Read dev/releases/organisations.md on main, then dev/releases/organisations/briefs/templates.md and the bootstrap it links, ChatGPT option first. The brief is your whole job. First, give me, the owner, your manager list: for each of the lane's four projects, either a new Codex-app manager (open its board and give me its LAUNCH to paste) or an existing manager thread to reuse (name it and give me the message that redirects it). Post GO for TM-1, SW-1, WM-1 and GO-1 once each manager reports STATUS, and report every 30 minutes on your lane board to organisations-lead.
 ~~~
 
 ## Relationships
