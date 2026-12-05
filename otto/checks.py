@@ -305,7 +305,8 @@ def _apply_policies(workspace, generic):
     return tuple(apply(entry) for entry in generic)
 
 
-def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=False):
+def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=False,
+                       _check_delivery_clashes=True):
     """Assemble the fixed checks and local registrations around one workspace.
 
     Record and graph validation are lazy, shared between dependent checks, and
@@ -435,7 +436,20 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
     )
     generic = _apply_policies(workspace, generic)
     local = _load_checks(workspace, (entry.id for entry in generic))
-    return generic + local
+    from . import delivery_guards, transitions
+    if not delivery_guards.delivery_selected(workspace):
+        return generic + local
+    common = delivery_guards.register_checks(workspace)
+    common_ids = {entry.id for entry in common}
+    local_ids = {entry.id for entry in local}
+    local = tuple(replace(entry, description=f"{entry.description} [adapter: {workspace.config.adapters.module}]")
+                  if entry.id in common_ids else entry for entry in local)
+    common = tuple(replace(entry, description=f"{entry.description} [package: otto.delivery_guards]")
+                   for entry in common if entry.id not in local_ids)
+    entries = generic + local + common
+    if _check_delivery_clashes:
+        transitions.workspace_registry(workspace, _check_ids={entry.id for entry in entries})
+    return entries
 
 
 def list_registry(registry):

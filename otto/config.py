@@ -729,6 +729,12 @@ class _Validator:
 
     def registrations(self, kinds):
         data = self.data
+        if "delivery" in data:
+            from .delivery_guards import validate_planning_trust
+            try:
+                validate_planning_trust(data["delivery"])
+            except ValueError as exc:
+                self.fail(("delivery",), str(exc))
         adapters = checks = views = transitions = None
         adapter_path = None
         if "adapters" in data:
@@ -979,7 +985,7 @@ class _Validator:
         data = self.table(self.data, (), {
             "version", "otto", "workspace", "paths", "ids", "record_kinds", "kinds",
             "relation_kinds", "adapters", "checks", "views", "transitions", "skills", "link_anchors",
-            "issues", "boards", "check_policies", "guidance"},
+            "issues", "boards", "check_policies", "guidance", "delivery"},
             ("version", "workspace"))
         if type(data["version"]) is not int:
             self.fail(("version",), "version must be an integer")

@@ -1,20 +1,24 @@
-"""RD-4: local delivery checks and no-effect selected-source guards."""
+"""RD-4/5: selected, adapter-free delivery guard behavior (also run from wheel)."""
 from argparse import Namespace
 from dataclasses import replace
 from pathlib import Path
-import shutil
+from contextlib import redirect_stdout, redirect_stderr
+import io
+import json
+import tomllib
 import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
 
+from otto import cli, delivery_guards
 from otto.checks import Context, workspace_registry
+from otto.delivery import delivery_setup
 from otto.config import load_workspace
 from otto.templates import create_project
 from otto.transitions import Effect, invoke, run_transition, workspace_registry as transitions
 
 
-SOURCE = Path(__file__).resolve().parents[1]
 HEADER = "| Relation | Target | Role |\n| --- | --- | --- |\n"
 BOARD = "https://github.com/banodoco/otto/issues/61"
 START = BOARD + "#issuecomment-1"
@@ -23,20 +27,29 @@ RECEIPT = BOARD + "#issuecomment-2"
 
 class DeliveryGuardsTests(unittest.TestCase):
     def setUp(self):
+        self.make_fixture()
+
+    def make_fixture(self, *, trust=True):
         temp = tempfile.TemporaryDirectory(prefix="otto-delivery-guards-")
         self.addCleanup(temp.cleanup)
         self.outer = Path(temp.name).resolve()
         self.repo = self.outer / "different-planning-repository"
         self.repo.mkdir()
         self.root = self.repo / "nested"
-        self.root.mkdir()
-        (self.root / "projects").mkdir()
         self.origin = self.outer / "advertised.git"
         self.git(self.repo, "init", "-q", "-b", "main")
         self.git(self.outer, "init", "-q", "--bare", str(self.origin))
-        self.git(self.repo, "remote", "add", "origin", str(self.origin))
-        for name in ("otto.toml", "delivery.py"):
-            shutil.copyfile(SOURCE / "dev" / name, self.root / name)
+        self.git(self.repo, "remote", "add", "origin", self.origin.as_uri())
+        (self.repo / "custody.md").write_text("# Fixture custody\n", encoding="utf-8")
+        self.commit()
+        output, error = io.StringIO(), io.StringIO()
+        with redirect_stdout(output), redirect_stderr(error):
+            code = cli.main(["new", str(self.root), "--name", "different-studio",
+                             "--repo-root", str(self.repo)])
+        self.assertEqual(code, 0, (output.getvalue(), error.getvalue()))
+        self.assertFalse(any(c.id.startswith("delivery-")
+                             for c in workspace_registry(load_workspace(self.root))))
+        self.assertEqual(transitions(load_workspace(self.root)), ())
         for project in ("first", "second", "backlog"):
             create_project(load_workspace(self.root), project, template="standard")
             inputs = self.root / f"projects/{project}/inputs.md"
@@ -48,6 +61,22 @@ class DeliveryGuardsTests(unittest.TestCase):
             text = tasks.read_text()
             tasks.write_text(text.replace("| | | | | | |",
                 "| A-1 Work | N | — | src/shared.py | test proof | [ ] |"))
+        self.commit()
+        config = self.root / "otto.toml"
+        opts = dict(release="current", lane="continuing", projects=("first", "second"),
+                    owner="README.md", intake="agent/triage.md", candidate=True,
+                    create_records=True,
+                    reviewed_updates={config.relative_to(self.repo).as_posix(): {
+                        "before": cli._setup_observe(config), "owner": "README.md",
+                        "authority": "fixture approved declaration"}})
+        if trust:
+            opts.update(planning_origins=[self.origin.as_uri()], planning_ref="refs/heads/main")
+        preview = delivery_setup(self.repo, self.root, **opts)
+        self.assertEqual(preview["refusals"], [])
+        result = delivery_setup(self.repo, self.root, preview_id=preview["preview_id"], **opts)
+        self.assertEqual(result["status"], "applied", result)
+        self.assertIsNone(load_workspace(self.root).config.adapters)
+        self.assertFalse((self.root / "delivery.py").exists())
         self.release("current", "active", "continuing")
         self.lane("current", "continuing", "active", "first", "second")
         self.head = self.commit()
@@ -104,14 +133,11 @@ class DeliveryGuardsTests(unittest.TestCase):
             data["completion_evidence"] = changes.get("completion_evidence", RECEIPT)
         argv = [arg for key, value in data.items() if value is not None
                 for arg in ("--" + key.replace("_", "-"), value)]
-        with patch.object(workspace._module, "PLANNING_ORIGINS", {str(self.origin)}):
-            return invoke(workspace, name, argv, dry_run=dry_run)
+        return invoke(workspace, name, argv, dry_run=dry_run)
 
     def inspect(self):
-        workspace = load_workspace(self.root)
-        with patch.object(workspace._module, "PLANNING_ORIGINS", {str(self.origin)}):
-            return workspace.export("inspect_current_delivery", declaration=("adapters", "module"))(
-                workspace, Namespace(**self.context))
+        return delivery_guards.inspect_current_delivery(load_workspace(self.root),
+                                                        Namespace(**self.context))
 
     def snapshot(self):
         return {p.relative_to(self.root).as_posix(): p.read_bytes()
@@ -143,6 +169,7 @@ class DeliveryGuardsTests(unittest.TestCase):
         self.lane("current", "continuing", "active", "missing")
         errors = self.check("relationship-validity")
         self.assertTrue(any("unknown project:missing" in error for error in errors), errors)
+        self.publish()
         self.assertRefused(self.invoke(), "unknown project:missing")
 
     def test_conflicting_current_lanes_refuse_but_historical_backlog_and_continuation_pass(self):
@@ -166,7 +193,9 @@ class DeliveryGuardsTests(unittest.TestCase):
         self.release("other", "active")
         self.publish()
         self.assertRefused(self.invoke(release="release:other"), "does not govern")
-        self.assertRefused(self.invoke(project="project:backlog"), "is not included")
+        planted = self.invoke(project="project:backlog")
+        self.assertRefused(planted, "is not included")
+        print("RD-5 FIX planted membership:", "; ".join(planted.missing))
         self.assertRefused(self.invoke(project="project:missing"), "unknown")
         self.assertRefused(self.invoke(authority=None, custody=None, proof_venue=None),
                            "missing required context --authority")
@@ -235,20 +264,23 @@ class DeliveryGuardsTests(unittest.TestCase):
 
     def test_origin_mismatch_refuses_before_query_and_unverifiable_source_refuses(self):
         workspace = load_workspace(self.root)
-        module = workspace._module
+        module = delivery_guards
         real = module._git
         args = Namespace(**self.context)
-        with patch.object(module, "_git", wraps=real) as git:
-            findings, _ = module.inspect_current_delivery(workspace, args)
-            self.assertIn("origin does not match", "\n".join(findings))
-            self.assertEqual([call.args[1] for call in git.call_args_list], ["remote"])
+        self.git(self.repo, "remote", "set-url", "origin", self.origin.as_uri() + "-untrusted")
+        try:
+            with patch.object(module, "_git", wraps=real) as git:
+                findings, _ = module.inspect_current_delivery(workspace, args)
+                self.assertIn("origin does not match", "\n".join(findings))
+                self.assertEqual([call.args[1] for call in git.call_args_list], ["remote"])
+        finally:
+            self.git(self.repo, "remote", "set-url", "origin", self.origin.as_uri())
         for stage in ("ls-tree", "show"):
             def unavailable(root, *commands):
                 if commands[0] == stage:
                     raise ValueError(f"advertised planning source cannot be verified ({stage})")
                 return real(root, *commands)
-            with self.subTest(stage=stage), patch.object(module, "PLANNING_ORIGINS", {str(self.origin)}), \
-                    patch.object(module, "_git", side_effect=unavailable):
+            with self.subTest(stage=stage), patch.object(module, "_git", side_effect=unavailable):
                 findings, _ = module.inspect_current_delivery(workspace, args)
                 self.assertIn(f"cannot be verified ({stage})", "\n".join(findings))
 
@@ -265,14 +297,158 @@ class DeliveryGuardsTests(unittest.TestCase):
 
         transition = replace(transition, effects=effects)
         before = self.snapshot()
-        with patch.object(workspace._module, "PLANNING_ORIGINS", {str(self.origin)}):
-            bad = run_transition(workspace, transition,
-                                 Namespace(**dict(self.context, authority="pending")), dry_run=True)
-            self.assertRefused(bad, "missing required context --authority")
-            self.assertEqual(calls, [])
-            good = run_transition(workspace, transition, Namespace(**self.context), dry_run=True)
+        bad = run_transition(workspace, transition,
+                             Namespace(**dict(self.context, authority="pending")), dry_run=True)
+        self.assertRefused(bad, "missing required context --authority")
+        self.assertEqual(calls, [])
+        good = run_transition(workspace, transition, Namespace(**self.context), dry_run=True)
         self.assertTrue(good.ok, good)
         self.assertEqual(good.planned_changes, ("fixture write",))
         self.assertEqual(calls, ["prepare"])
         self.assertFalse(target.exists())
         self.assertEqual(self.snapshot(), before)
+
+
+    def test_selected_registry_has_package_guards_and_no_global_registration(self):
+        workspace = load_workspace(self.root)
+        self.assertIsNone(workspace.config.adapters)
+        entries = workspace_registry(workspace, listing=True)
+        self.assertEqual({e.id for e in entries if e.id.startswith("delivery-")},
+                         {"delivery-invariants", "delivery-qualification-policy"})
+        self.assertTrue(all("[package: otto.delivery_guards]" in e.description
+                            for e in entries if e.id.startswith("delivery-")))
+        names = transitions(workspace)
+        self.assertEqual({e.name for e in names},
+                         {"delivery-ready", "delivery-completion", "delivery-qualification"})
+        self.assertTrue(all("[package: otto.delivery_guards]" in e.description for e in names))
+        print("RD-5 FIX installed selection:", sorted(e.id for e in entries if e.id.startswith("delivery-")),
+              sorted(e.name for e in names))
+        (self.root / "pipelines/delivery.toml").unlink()
+        workspace = load_workspace(self.root)
+        self.assertFalse(any(e.id.startswith("delivery-") for e in workspace_registry(workspace)))
+        self.assertEqual(transitions(workspace), ())
+
+    def test_fresh_no_trust_selection_refuses_without_remote_query(self):
+        self.make_fixture(trust=False)
+        self.assertNotIn("delivery", tomllib.loads((self.root / "otto.toml").read_text()))
+        self.assertIsNone(self.workspace.config.adapters)
+        self.assertIn("delivery-ready", {entry.name for entry in transitions(self.workspace)})
+        before = self.snapshot()
+        with patch.object(delivery_guards, "_git", wraps=delivery_guards._git) as git:
+            refused = self.invoke()
+            self.assertRefused(refused, "missing delivery trust declaration")
+            print("RD-5 FIX missing trust:", "; ".join(refused.missing))
+            git.assert_not_called()
+        self.assertEqual(self.snapshot(), before)
+
+    def test_malformed_trust_refuses_through_config_and_cli(self):
+        config = self.root / "otto.toml"
+        original = config.read_text()
+        for suffix, diagnostic in (
+            ('[delivery]\nplanning_origins = []\nplanning_ref = "refs/heads/main"\n',
+             "delivery.planning_origins"),
+            ('[delivery]\nplanning_origins = ["ext::command"]\nplanning_ref = "refs/heads/main"\n',
+             "delivery.planning_origins"),
+            (f'[delivery]\nplanning_origins = ["{self.origin.as_uri()}"]\nplanning_ref = "main"\n',
+             "delivery.planning_ref"),
+            (f'[delivery]\nplanning_origins = ["{self.origin.as_uri()}"]\nplanning_ref = "refs/heads/*"\n',
+             "delivery.planning_ref"),
+            ('[delivery]\nplanning_ref = "refs/heads/main"\n', "delivery.planning_origins"),
+        ):
+            with self.subTest(suffix=suffix):
+                config.write_text(original.split("\n[delivery]\n", 1)[0] + "\n" + suffix)
+                before = self.snapshot()
+                with self.assertRaisesRegex(ValueError, diagnostic):
+                    load_workspace(self.root)
+                output, error = io.StringIO(), io.StringIO()
+                with redirect_stdout(output), redirect_stderr(error):
+                    code = cli.main(["--root", str(self.root), "transition", "delivery-ready"])
+                self.assertEqual(code, 1)
+                self.assertIn(diagnostic, error.getvalue())
+                print("RD-5 FIX malformed trust:", error.getvalue().strip())
+                self.assertEqual(self.snapshot(), before)
+        config.write_text(original)
+
+    def test_declared_policy_bytes_and_adapter_bytes_must_match_source(self):
+        config = self.root / "otto.toml"
+        original = config.read_text()
+        config.write_text(original + "\n# Candidate-only policy change\n")
+        self.assertRefused(self.invoke(), "otto.toml: local delivery policy differs from advertised source")
+        config.write_text(original + '\n[adapters]\nmodule = "local.py"\n')
+        adapter = self.write("local.py", "# Explicit unrelated adapter; no delivery registration.\n")
+        self.publish()
+        self.assertTrue(self.invoke().ok)
+        adapter.write_text("# Unpublished adapter change\n")
+        self.assertRefused(self.invoke(), "local.py: local delivery policy differs from advertised source")
+
+    def test_explicit_non_main_ref_is_used(self):
+        config = self.root / "otto.toml"
+        config.write_text(config.read_text().replace("refs/heads/main", "refs/heads/planning"))
+        self.context["source"] = self.commit()
+        self.git(self.repo, "push", "-q", "origin", "HEAD:refs/heads/planning")
+        self.assertTrue(self.invoke().ok)
+        self.assertRefused(self.invoke(source=self.head), "does not match the advertised planning ref")
+
+    def test_stale_qualification_refused_from_selected_source(self):
+        path = self.root / "releases/current.md"
+        path.write_text(path.read_text() + "\n## Qualification\n\n| Gate | Claim | Receiver | Requirement |\n"
+                        "| --- | --- | --- | --- |\n"
+                        "| release-ready | candidate-build | manager-one | pass |\n"
+                        "| release-ready | installed-package | manager-one | pass |\n")
+        self.publish()
+        identity = dict(release="release:current", gate="release-ready",
+                        source=self.context["source"], candidate=self.context["source"],
+                        tree=self.git(self.repo, "rev-parse", "HEAD^{tree}"),
+                        version="1.2.3", artifact="a" * 64, installed="b" * 64)
+
+        def claim(name, **extra):
+            return dict(claim=name, receiver="manager-one", identity=dict(identity),
+                        receipt=RECEIPT, verdict="pass", proof="exact fixture proof",
+                        proof_kind="command", exit=0, observations=1,
+                        result="observed pass", **extra)
+        packet = dict(identity=dict(identity), claims=[
+            claim("candidate-build", built_from=identity["candidate"],
+                  built_tree=identity["tree"], artifact_sha256=identity["artifact"]),
+            claim("installed-package", installed_from_sha256=identity["artifact"],
+                  installed_record_sha256=identity["installed"], installed_version=identity["version"])])
+        evidence = self.outer / "qualification.json"
+        evidence.write_text(json.dumps(packet))
+        args = dict(identity, evidence_file=str(evidence))
+        argv = [arg for key, value in args.items() for arg in ("--" + key.replace("_", "-"), value)]
+        before = self.snapshot()
+        self.assertTrue(invoke(load_workspace(self.root), "delivery-qualification", argv, dry_run=True).ok)
+        packet["identity"]["source"] = "0" * 40
+        evidence.write_text(json.dumps(packet))
+        refused = invoke(load_workspace(self.root), "delivery-qualification", argv, dry_run=True)
+        self.assertRefused(refused, "stale qualification packet identity")
+        print("RD-5 FIX stale qualification:", "; ".join(refused.missing))
+        self.assertEqual(self.snapshot(), before)
+
+    def test_adapter_precedence_is_visible_and_cross_kind_collision_refuses(self):
+        config = self.root / "otto.toml"
+        config.write_text(config.read_text() + '\n[adapters]\nmodule = "local.py"\n'
+                          '[checks]\nregister = "checks"\n[transitions]\nregister = "transitions"\n')
+        adapter = self.write("local.py", '''
+from otto.checks import Check
+from otto.transitions import Guard, Transition
+def checks(workspace):
+    return (Check("delivery-invariants", "always", "Local invariant", lambda context: []),)
+def transitions(workspace):
+    return (Transition("delivery-ready", "Local ready", guards=(
+        Guard("local-ready", lambda workspace, args: ["adapter-owned refusal"]),)),)
+''')
+        workspace = load_workspace(self.root)
+        checks = [e for e in workspace_registry(workspace, listing=True) if e.id == "delivery-invariants"]
+        self.assertEqual(len(checks), 1)
+        self.assertIn("[adapter: local.py]", checks[0].description)
+        selected = [e for e in transitions(workspace) if e.name == "delivery-ready"]
+        self.assertEqual(len(selected), 1)
+        self.assertIn("[adapter: local.py]", selected[0].description)
+        self.assertRefused(invoke(workspace, "delivery-ready", dry_run=True), "adapter-owned refusal")
+        adapter.write_text(adapter.read_text().replace('Transition("delivery-ready"',
+                                                       'Transition("delivery-invariants"'))
+        workspace = load_workspace(self.root)
+        with self.assertRaisesRegex(ValueError, "check/transition name clash: delivery-invariants"):
+            workspace_registry(workspace)
+        with self.assertRaisesRegex(ValueError, "check/transition name clash: delivery-invariants"):
+            transitions(workspace)

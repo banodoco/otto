@@ -21,3 +21,8 @@ targets = ["project"]
 roles = ["included"]
 per_source = "one-or-more"
 per_target = "any"
+
+# Optional [delivery] trust table is authored by delivery_setup, not defaulted.
+# planning_origins: nonempty array of distinct repository URL strings
+# planning_ref: full literal Git ref string
+# Both fields are required for an installed source guard to accept trust.
