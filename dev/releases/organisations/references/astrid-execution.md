@@ -54,19 +54,19 @@ Every command or script the bound pages name, and what to do here instead. A com
 | `task claim` | The manager's Start step 7; start a session step 8 | Post `RESERVE <task> holder <chat name>` on the manager board before the chat's start message. |
 | `submit ready-proof`, `submit status` | Worker; check-in | Post the board document directly, headed with the run's board fields. |
 | `task close` | Close a task; Every hour step 3 | Post MERGED with the project head, the merged-head proof commands and their exits, and the `closed:` line. Then tick the row in a `tasks.md`-only pull request to Otto main, for example `[x] [MERGED](https://github.com/banodoco/otto/issues/<board>#issuecomment-<id>) a1b2c3d`. `otto check` fails a ticked cell without a link. The manager merges it once its checks pass. |
-| `review start`, `review verdict` | Review; Every hour step 5 | Post `REVIEW <row> round <k> of <n>` with the base, head and reviewer chat's name, then send the [review start message](#review-start-message). The manager merges the report into the project branch, records the verdict and dispositions in `inputs.md`, and adds kept findings as rows (`RS1.1`, `R1.1`). The review row's Progress is `[ ] rounds used: <k> of <n>` while open and `[x]` followed by a link whose text is ACCEPT (or HOLD) and whose target is the report, then `rounds used: <k> of <n>` when done; a HOLD closes on its finding rows. |
+| `review start`, `review verdict` | Review; Every hour step 5 | Post `REVIEW <row> round <k> of <n>` with the base, head and reviewer chat's name, then send the [review start message](#review-start-message). The manager merges the report into the project branch, records the verdict and dispositions in `inputs.md`, and adds kept findings as rows (`RS1.1`, `R1.1`). The review row's Progress is `[ ] rounds used: <k> of <n>` while open and `[x]` followed by a link whose text is ACCEPT (or HOLD) and whose target is the report, then `rounds used: <k> of <n>` when done; a HOLD closes on its finding rows. The tick, the finding rows and the `inputs.md` verdict go to main in one pull request touching only `tasks.md` and `inputs.md`. It links the report by its absolute blob URL at the merged project SHA, because the report is not on main yet. |
 | `plan move`, `plan complete` | Leader | No moves between releases without the owner. A project completes when the Lead merges its project PR to main; that PR sets the plan's Status to done. |
 | `scripts/boards.py health` | Lanes, divided with the owner; zoom out | Read every board since your cursor. Count quiet sessions (no post for 3 hours), unanswered asks and cards ticked in the window (from `tasks.md` history), and put the counts in your STATUS. |
 | `release_branches.py`, `release status`, `release_issues.py`, `release_gate.py`, `release_record.py`, installer scripts | Leader; release | Not used: there is no release branch. Read each project's `tasks.md` and run `otto check`. Publication follows the release page's Package milestones, on the owner's go. |
 | `env/baseline-diff.py` and the hosted-run baseline | Lanes, divided with the owner | A PR to main lands with all nine checks green. A red check that also fails on main, or is a known flake, is named with its run id and the issue that tracks it; never merge past it silently. |
 | `Proof:` trailer and the focused-proof workflow | Do one task in a ChatGPT chat; close a task | None in Otto: its workflows do not run on task pushes. The manager runs the card's commands in its own checkout and records them in MERGED. |
-| `scripts/worker-env/`, `agent-setup.sh` | Start a session step 8 | Not used: these lanes have no Claude worker sessions. |
+| `scripts/worker-env/`, `agent-setup.sh` | Start a session step 8 | Not used: these lanes have no Claude worker sessions except DS-1's, which needs none. |
 | `create_thread` | Codex app: create a thread | Only at the owner's explicit request. Otherwise the owner pastes the `LAUNCH`. |
 | `TOOLKIT` rows | Codex app | Read them on [banodoco/astrid-dev#2030](https://github.com/banodoco/astrid-dev/issues/2030). Record a new or changed step on the Lead's organisations board. |
 | "Record it on the Lead board" (a session ID or chat name) | Codex app, Completion | Name it in your next STATUS on your own board. |
 | `send_later` for the 5-minute Chrome retry | Codex app, share Chrome | Carry on with work that needs no browser and try again before your turn ends. If the lease is still held, try at your next check-in. |
 | The `closed:` line's "proof <run id>" | Close a task | The merged-head commands and their exits, as MERGED records them. |
-| Deleting the task branch | Close a task step 5 | Keep it until the project lands (see [bindings](#bindings)). Delete only local worktrees and scratch folders. |
+| Deleting the task branch | Close a task step 5 and the `closed:` line | Keep it until the project lands (see [bindings](#bindings)); the `closed:` line says "branch kept until the project lands". Delete only local worktrees and scratch folders. |
 | `inbox.py --after`, `boards.py roster` | Run contract | Read the board's comments by your cursor with `gh api`. The roster is each brief's manager table. |
 | The `flags:` line and `flags.md` | Run contract; check-in | Not required. BLOCKED names the failure, what you tried and the decision needed. |
 | `strategy.md`, `plans/priority.md`, the meta issue in astrid-dev, `releases/<N>/run.md` CI slots | Supervise a check-in; run contract | The release page and the lane briefs. A procedure that did not fit goes on your own board as a note, not to astrid-dev. Stagger full CI runs with the other lanes. |
@@ -104,7 +104,16 @@ Most first cards are read-only: inventories, contracts and investigations (DT-1,
 
 ### DS-1 runs in a Claude cloud session
 
-DS-1 builds a working prototype and runs it on disposable copies of Astrid Marketing and an astrid-dev slice. A connector-only chat cannot do that, and its plan says to run it in a cloud session, away from the shared Chrome. So the mechanism orchestrator creates one Claude cloud worker session for DS-1, with banodoco/otto, banodoco/astrid-dev and banodoco/astrid-marketing attached. It sends the [task start message](#task-start-message) with "ChatGPT author" changed to "Claude cloud author" and "Run what your sandbox can" changed to "Run the card's proof here". The worker reports to the shapes manager's board, and the shapes manager proves and merges DS-1 as for any task. The prototype stays on `task/declared-workspace-shapes/DS-1` and is not merged. Its contract, `evidence/ds-1.md`, merges.
+DS-1 builds a working prototype and runs it on disposable copies of Astrid Marketing and an astrid-dev slice. A connector-only chat cannot do that, and its plan says to run it in a cloud session, away from the shared Chrome. So DS-1's author is a Claude cloud worker, not a chat:
+1. **Go and holder.** The mechanism orchestrator posts `GO DS-1 holder ds-1-worker` on the shapes manager's board. The shapes manager posts `RESERVE DS-1 holder ds-1-worker` and opens no chat for DS-1.
+2. **The worker.** The orchestrator then creates one Claude cloud session with `source_url` https://github.com/banodoco/otto, `source_revision` `project/declared-workspace-shapes` and `outcome_branch` `task/declared-workspace-shapes/DS-1`. Its first message is the [task start message](#task-start-message), changed as follows:
+   - "the ChatGPT author" becomes "the Claude cloud author, ds-1-worker";
+   - "created by manager" becomes "created by mechanism-orchestrator for manager";
+   - "Run what your sandbox can" becomes "Run the card's proof here and list every command with its exit";
+   - it adds: "Attach banodoco/astrid-dev and banodoco/astrid-marketing with add_repo."
+   The orchestrator's creating it may show the owner a permission prompt; that is expected.
+3. **Two branches.** The prototype stays on `task/declared-workspace-shapes/DS-1` and is never merged. The worker also commits the contract alone, as `dev/projects/declared-workspace-shapes/evidence/ds-1.md`, on `task/declared-workspace-shapes/DS-1-contract`, cut from the project head. Its READY-PROOF names both heads.
+4. **Proof and merge.** DS-1 is a [document card](#document-cards) for the shapes manager. In its preflight, the command is `otto check`. On READY-PROOF it reads the contract against the card and re-runs the worker's listed commands on the prototype head in its own checkout, where it can. It then merges only the contract branch, and records in MERGED both heads and what it re-ran.
 
 ### Lane launch
 
@@ -115,13 +124,14 @@ The lane orchestrator, before its first `GO`:
 4. Opens one records PR to main, which it merges itself once checks pass (planning records only, under `dev/`):
    - its brief: State, Orchestrator (its session URL), Board, and each manager's board;
    - each project's `plan.md`: Status `active` and Owner set to its manager;
-   - each project's `inputs.md`: the Run start set to running, naming the manager as accountable and the lane orchestrator as its advisor.
+   - each project's `inputs.md`: the Run start set to running, naming the manager as accountable and the lane orchestrator as its advisor;
+   - then `otto views generate`, committing the regenerated `README.md`, so `otto check` passes.
 5. Sets its own check-ins as two hourly scheduled tasks at its brief's two minutes, each prompting: "Check-in for `<lane>-orchestrator`: follow the check-ins in dev/releases/organisations/briefs/`<lane>`.md and this bootstrap, reading the lane board and every manager board from your cursors."
 6. Before each `GO`, reads the RESERVE posts on workspace-delivery's boards (#57, #58, #59, #61 and #72) and the other lane's board, and names any reserved path the card touches, or "no overlap", in the `GO`.
 
 ### Launch preflight
 
-Each manager's first STATUS records items 1, 3 and 4 and asks its lane orchestrator to reply, starting item 2's round trip. When the reply comes, the manager posts `PREFLIGHT COMPLETE`. The lane orchestrator posts no `GO` before it.
+Each manager's first STATUS records items 1, 3 and 4 and asks its lane orchestrator to reply, starting item 2's round trip. When the reply comes, the manager posts `PREFLIGHT-COMPLETE`. The lane orchestrator posts no `GO` before it.
 1. Its host and thread, its role and the authority it acts on (the lane brief's Go), its model and effort, the Otto main and project heads, and the astrid-dev revision it reads.
 2. That it can push banodoco/otto and read astrid-dev, and an addressed round trip on its board with its lane orchestrator.
 3. Its proof venue (its own Otto checkout) and the first card's focused command, run once on the project head (`otto check` for a [document card](#document-cards)).
