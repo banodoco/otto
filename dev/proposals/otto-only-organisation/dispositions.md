@@ -29,7 +29,7 @@
 - On O2 and O4, its recommendations match the plans: decide the adapter's location at HB-1; keep declared transitions' core decision and ship the commands in the software template.
 - On workspace management's open decision, it adds: record each date's source, so late entry of completed work stays intelligible.
 
-**For the owner — finding 3 touches the running release.** Release-lane delivery's RD-6 is still open before M2, and its plan already promises installed refusals. Astra's installed check shows the guards are not yet in the package. This needs raising on the release-lane delivery board (#61) before M2. It has not been posted.
+**For the owner — finding 3 touches the running release.** Release-lane delivery's RD-6 is still open before M2, and its plan already promises installed refusals. Astra's installed check shows the guards are not yet in the package. Raised on the release-lane delivery board, [#61](https://github.com/banodoco/otto/issues/61#issuecomment-7439000020), on 5 December 2026, together with the AD-2 check that Foundation covers astrid-dev's sense-check, flags and iterate before they are deleted.
 
 ## Second thoughts, 5 December 2026
 
