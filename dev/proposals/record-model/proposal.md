@@ -1,6 +1,6 @@
 # Proposal — a record model for Otto, and what it changes in the plan
 
-**Status:** proposal for a [sense check](sense-check-request.md). It changes no scope, project, task or release. The owner, POM, decides.
+**Status:** superseded on 5 December 2026. The [sense check](evidence/sense-check.md) returned HOLD; the [dispositions](dispositions.md) record each finding's outcome, and the [design](design.md) is the current proposal. This text is kept as the version reviewed at `79f1125c`.
 
 **Written:** 5 December 2026, from Otto `main` [`84fa9828`](https://github.com/banodoco/otto/commit/84fa9828fe0eaa00b9e6d4792fffac311449f3ac) and the lane boards as read at about 10:30 UTC. Board state is reported activity, not confirmed liveness.
 
