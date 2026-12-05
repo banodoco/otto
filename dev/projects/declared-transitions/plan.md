@@ -10,7 +10,7 @@
 
 **Estimate:** Provisional 5–8 engineering days for the first slice: the contract, declaration bodies, one astrid-dev command family and the Marketing launch, all against one integrated candidate. The remaining astrid-dev commands are re-estimated after DT-5 from the callbacks that actually remain. External waits are separate from effort: Plan 117 landing, the owner's approvals, a Friday, and credentials.
 
-**Waiting on:** owner decisions D2–D4 ([inputs](inputs.md#owner-decisions)); astrid-dev Plan 117 landing on `main` before DT-5 (inventory and trials may use its plan branch earlier).
+**Waiting on:** the owner's go on the [mechanism lane brief](../../releases/organisations/briefs/mechanism.md), which says when each card starts. Cross-project waits are on specific cards landing on main, listed in the [release's joins](../../releases/organisations.md#joins-between-lanes).
 
 ## Outcome and scope
 

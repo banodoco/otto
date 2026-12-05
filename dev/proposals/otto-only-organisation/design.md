@@ -289,6 +289,8 @@ Each item is a value, a named function or an adapter choice, using only section 
 | 3 | [Workspace management](../../projects/workspace-management/plan.md) | One shared skeleton in every workspace (items, state categories, date roles, holders, activity from history); a management workspace with a day page, calendar and what waits on the owner across all workspaces; references between workspaces; upgrading together; newcomer documentation | Organisation templates, agent hosts and boards |
 | 4 | [Guided organisation design](../../projects/guided-organisation-design/plan.md) | Standing up a new workspace (community management, say) by choosing and binding a template | Organisation templates |
 
+**Running it.** The [organisations release](../../releases/organisations.md) runs these projects in two lanes, mechanism and templates, under one Lead; its briefs supersede the sequencing below where they differ.
+
 **Starting without waiting.** The order is about what each project builds on, not about waiting for the running release to finish. The release governs two things:
 - Otto package releases: the next one follows M2;
 - the paths its lane has reserved.

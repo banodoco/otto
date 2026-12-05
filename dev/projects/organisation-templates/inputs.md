@@ -33,7 +33,7 @@
 
 **Review rounds:** recommend RS1 and R, one round each. The owner decides.
 
-**Run start:** Pending — no run is authorized.
+**Run start:** Prepared — [templates lane](../../releases/organisations/briefs/templates.md) of the [organisations release](../../releases/organisations.md); waiting for the owner's go on that brief. The brief says when each card starts.
 
 ## Owner decisions
 
