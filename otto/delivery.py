@@ -33,18 +33,39 @@ def _regular_bytes(path):
     return content
 
 
-def _declaration(original):
+def _declaration(original, *, planning_origins=None, planning_ref=None):
+    import json
+    from .delivery_guards import validate_planning_trust
+
     raw = tomllib.loads(original.decode("utf-8"))
     kinds = set(raw.get("kinds", {})) | {k["name"] for k in raw.get("record_kinds", [])}
     relations = {r["name"] for r in raw.get("relation_kinds", [])}
     selected = (kinds & {"release", "lane"}, relations & {"has-lane", "includes-project"})
     if selected == ({"release", "lane"}, {"has-lane", "includes-project"}):
-        return original
-    if any(selected):
-        raise ValueError("partial delivery declaration; reconcile local policy before setup")
-    if "kinds" not in raw or "record_kinds" in raw or "ids" in raw:
-        raise ValueError("delivery setup requires compact kinds or an existing complete delivery declaration")
-    return original + b"\n\n" + (RESOURCES / "declarations.toml").read_bytes()
+        desired = original
+    else:
+        if any(selected):
+            raise ValueError("partial delivery declaration; reconcile local policy before setup")
+        if "kinds" not in raw or "record_kinds" in raw or "ids" in raw:
+            raise ValueError("delivery setup requires compact kinds or an existing complete delivery declaration")
+        desired = original + b"\n\n" + (RESOURCES / "declarations.toml").read_bytes()
+    if "delivery" in raw:
+        existing = validate_planning_trust(raw["delivery"])
+    else:
+        existing = None
+    if planning_origins is None and planning_ref is None:
+        return desired
+    values = {"planning_origins": list(planning_origins) if isinstance(planning_origins, (list, tuple))
+              else planning_origins, "planning_ref": planning_ref}
+    supplied = validate_planning_trust(values)
+    if existing is not None:
+        if existing != supplied:
+            raise ValueError("conflicting delivery trust declaration; reconcile local policy before setup")
+        return desired
+    return desired + ("\n\n[delivery]\nplanning_origins = "
+                      + json.dumps(values["planning_origins"], ensure_ascii=False)
+                      + "\nplanning_ref = " + json.dumps(planning_ref, ensure_ascii=False)
+                      + "\n").encode("utf-8")
 
 
 def _record_paths(batch, refs):
@@ -100,7 +121,8 @@ def _new_records(workspace, batch, stage, release, lane, projects):
 
 def delivery_setup(repo_root, workspace_root, *, release, lane, projects, owner, intake,
                    context=None, candidate=False, create_records=False,
-                   reviewed_updates=None, preview_id=None):
+                   reviewed_updates=None, preview_id=None,
+                   planning_origins=None, planning_ref=None):
     """Preview an explicit delivery selection, or apply the exact preview ID.
 
     Pass canonical identity strings, not titles. The default adopts existing
@@ -110,6 +132,8 @@ def delivery_setup(repo_root, workspace_root, *, release, lane, projects, owner,
     otto.toml requires the caller's reviewed update in F-3's exact format.
     Context carries independently confirmed authority/custody references; this
     function never authenticates them or grants GO. Candidate is explicit.
+    Supply both planning trust fields to establish workspace-local policy;
+    omitting both leaves any existing declaration intact or trust absent.
     """
     repo = cli._setup_root(Path(repo_root))
     root = cli._setup_root(Path(workspace_root))
@@ -117,7 +141,7 @@ def delivery_setup(repo_root, workspace_root, *, release, lane, projects, owner,
         raise ValueError("delivery workspace must be inside its repository root")
     config = cli._setup_path(root, "otto.toml")
     before = _regular_bytes(config)
-    desired = _declaration(before)
+    desired = _declaration(before, planning_origins=planning_origins, planning_ref=planning_ref)
     config_target = config.relative_to(repo).as_posix()
     updates = reviewed_updates or {}
     if set(updates) - {config_target}:
