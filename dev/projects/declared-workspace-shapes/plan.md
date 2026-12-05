@@ -97,7 +97,7 @@ The second supported header bindings, after five bindings reproduced all 22 Mark
 6. **astrid-dev adopts in two steps after AD-4 (DS-10, DS-11).**
 7. **Otto dev and the starter follow (DS-12).**
 
-Run DS-1 in a cloud session, not through the shared Chrome. Details are in [tasks.md](tasks.md). Recording this plan does not authorize implementation.
+Run DS-1 in a Claude cloud worker session, not through the shared Chrome ([organisations bootstrap](../../releases/organisations/references/astrid-execution.md#ds-1-runs-in-a-claude-cloud-session)). Details are in [tasks.md](tasks.md). Recording this plan does not authorize implementation.
 
 ## Interfaces and handoff
 

@@ -26,7 +26,7 @@ Workspaces declare their shapes and commands instead of coding them, and agents 
 
 | Project | Starts when | Branch |
 | --- | --- | --- |
-| [Declared workspace shapes](../../../projects/declared-workspace-shapes/plan.md) | **Now:** DS-1, a read-only prototype in disposable copies. Then by its own cards. | `project/declared-workspace-shapes` from main |
+| [Declared workspace shapes](../../../projects/declared-workspace-shapes/plan.md) | **Now:** DS-1, a prototype in disposable copies, run by a Claude cloud worker the orchestrator creates. Then by its own cards. | `project/declared-workspace-shapes` from main |
 | [Declared transitions](../../../projects/declared-transitions/plan.md) | **Now:** DT-1, a read-only inventory. DT-2 after its RS1 and the owner's D1 to D4. DT-5 after astrid-dev Plan 117 lands. | `project/declared-transitions` from main |
 | [Agent hosts and boards](../../../projects/agent-hosts-and-boards/plan.md) | **Now:** HB-1, a read-only inventory. Then by its own cards. | `project/agent-hosts-and-boards` from main |
 
@@ -50,15 +50,15 @@ The cards in each project's tasks table are the queue. Do not copy them here.
 
 | Manager | Project | First task | Checks in every 30 minutes at |
 | --- | --- | --- | --- |
-| `otto-shapes-manager` | [declared-workspace-shapes](../../../projects/declared-workspace-shapes/plan.md) | DS-1 | :00 and :30 |
+| `otto-shapes-manager` | [declared-workspace-shapes](../../../projects/declared-workspace-shapes/plan.md) | DS-1, by a Claude cloud worker ([bootstrap](../references/astrid-execution.md#ds-1-runs-in-a-claude-cloud-session)) | :01 and :31 |
 | `otto-transitions-manager` | [declared-transitions](../../../projects/declared-transitions/plan.md) | DT-1 | :06 and :36 |
 | `otto-hosts-manager` | [agent-hosts-and-boards](../../../projects/agent-hosts-and-boards/plan.md) | HB-1 | :12 and :42 |
 
-The minutes stagger the managers' wakes on the shared Chrome, clear of workspace-delivery's managers (:03, :09, :15, :21, :27 and 30 minutes later). The orchestrator checks its lane board and every manager board at :14 and :44.
+The minutes stagger the managers' wakes on the shared Chrome, clear of workspace-delivery's managers (:03, :09, :15, :21, :27 and 30 minutes later). The orchestrator checks its lane board and every manager board at :14 and :44. A check-in never falls on :30, by Otto's run contract.
 
 - **Start order:**
-  1. The orchestrator gives the owner its manager list: a new Codex-app manager (it opens the board and posts the `LAUNCH`) or an existing manager thread to reuse (one whose own project has finished and whose context is still fresh enough), for each project.
-  2. The owner pastes each launch into a new Codex-app thread, or each redirect into the reused thread. Each manager clones banodoco/otto, sets its check-in, runs its startup checks and posts one STATUS.
+  1. The orchestrator follows the bootstrap's [lane launch](../references/astrid-execution.md#lane-launch): manager list to the owner, project branches, boards, `LAUNCH` posts, one records PR and its own check-ins.
+  2. The owner pastes each launch into a new Codex-app thread, or each redirect into the reused thread. Each manager clones banodoco/otto, sets its check-in and runs the [launch preflight](../references/astrid-execution.md#launch-preflight), ending with `PREFLIGHT COMPLETE`.
   3. The orchestrator posts `GO DS-1, DT-1, HB-1`: these first tasks are read-only, so they all start together.
 - **GO:** every `GO` names the task, its repository and its base. Between check-ins the orchestrator may post a standing `GO` that starts on a named condition, such as "GO DS-3 when DS-2 is MERGED", so no handoff waits for a check-in.
 - **Cap:** at most four chats running at once in this lane, review chats included, and normally one per project. The owner's ChatGPT account is shared with workspace-delivery and astrid-dev's managers, so the Lead lowers the cap if ChatGPT limits show. A `GO` holds its slot until the task is MERGED, its review report is merged or its manager posts `RELEASE <task>`.
@@ -70,7 +70,7 @@ The minutes stagger the managers' wakes on the shared Chrome, clear of workspace
 
 | Depth | Every | Additions | Until |
 | --- | --- | --- | --- |
-| Every 30 min | 30 min | `GO`s for ready tasks; reservations on #56 to #72 | the lane is done |
+| Every 30 min | 30 min | `GO`s for ready tasks; reservations on #57, #58, #59, #61 and #72, named in each `GO` | the lane is done |
 | Zoom-out | off | none | — |
 
 ## Roles
@@ -96,7 +96,7 @@ None yet. A question that comes up twice gets its answer here, dated, with who r
 - **Slips first:** model-usage recording (HB-5); astrid-dev's second shape layer (DS-11); its remaining commands (DT-8).
 - **The templates lane:** it builds on this lane's slices; land them on main promptly and post each landing on its board.
 - **Shared files:** `otto/cli.py` is also changed by organisation templates (`otto new --template`); this lane changes it for `otto board` and `otto transition`. Reserve exact functions on the lane board, and take any collision to the Lead.
-- **Workspace-delivery:** check its RESERVE posts before each card, and avoid reserved paths.
+- **Workspace-delivery:** the orchestrator reads its RESERVE posts (#57, #58, #59, #61 and #72) before each `GO`, and names any overlap in the `GO`.
 - **CI:** the release's two lanes share CI with workspace-delivery. Stagger full runs.
 
 ## Owner only
@@ -111,7 +111,7 @@ None yet. A question that comes up twice gets its answer here, dated, with who r
 The Lead gives the owner this line, and the owner pastes it into a new Claude cloud session:
 
 ~~~text
-You are mechanism-orchestrator for the mechanism lane of the organisations release in banodoco/otto. Read dev/releases/organisations.md on main, then dev/releases/organisations/briefs/mechanism.md and the bootstrap it links, ChatGPT option first. The brief is your whole job. First, give me, the owner, your manager list: for each of the lane's three projects, either a new Codex-app manager (open its board and give me its LAUNCH to paste) or an existing manager thread to reuse (name it and give me the message that redirects it). Post GO for DS-1, DT-1 and HB-1 once each manager reports STATUS, and report every 30 minutes on your lane board to organisations-lead.
+You are mechanism-orchestrator for the mechanism lane of the organisations release in banodoco/otto. Read dev/releases/organisations.md on main, then dev/releases/organisations/briefs/mechanism.md and the bootstrap it links, ChatGPT option first. The brief is your whole job. First, give me, the owner, your manager list: for each of the lane's three projects, either a new Codex-app manager (open its board and give me its LAUNCH to paste) or an existing manager thread to reuse (name it and give me the message that redirects it). Post GO for DS-1, DT-1 and HB-1 once each manager reports STATUS, and report every 30 minutes on your lane board to organisations-lead, whose board is <Lead board URL>.
 ~~~
 
 ## Relationships
