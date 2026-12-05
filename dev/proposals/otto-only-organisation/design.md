@@ -18,7 +18,7 @@ Add those two projects and a clean-room proof. Custom code needs no new framewor
 - The [AD-1 inventory](https://github.com/banodoco/otto/tree/a8af9d2edd399693c37a663db7c0c36203630157/dev/projects/astrid-dev-adoption/evidence).
 - The [declared workspace shapes](../../projects/declared-workspace-shapes/plan.md) project.
 
-An independent map by Codex Astra is being written at `evidence/independent-map.md` before this document is shown to it.
+An independent map by Codex Astra is being written at [evidence/independent-map.md](evidence/independent-map.md) before this document was shown to it.
 
 ## 1. The test
 

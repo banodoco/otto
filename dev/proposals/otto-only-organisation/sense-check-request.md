@@ -1,13 +1,15 @@
 # Sense-check request — An organisation from Otto alone
 
-[Design](design.md) · Independent map: `evidence/independent-map.md`
+[Design](design.md) · [Independent map](evidence/independent-map.md)
 
-**For:** Codex Astra, phase 2 of the session that wrote the independent map (`evidence/independent-map.md`). Procedure: astrid-dev's [sense check](https://github.com/banodoco/astrid-dev/blob/main/agent/shared/workstreams/sense-check.md). The owner weighs findings: separate what blocks the goal from refinements, and do not pad.
+**For:** Codex Astra, phase 2 of the session that wrote the [independent map](evidence/independent-map.md). Procedure: astrid-dev's [sense check](https://github.com/banodoco/astrid-dev/blob/main/agent/shared/workstreams/sense-check.md). The owner weighs findings: separate what blocks the goal from refinements, and do not pad.
 
 **Kind and question:** a design and fit check. The owner's goal is in [design.md](design.md#1-the-test): someone can start an organisation that works exactly like astrid-dev, from releases to running agent sessions, using only Otto plus their own product binding, with no file from astrid-dev. Does the design:
 - reach that end state;
 - put each behaviour at the right abstraction and home;
 - fit the running and queued Otto projects?
+
+**Since phase 1:** the owner made decisions O1–O3 (design section 7), narrowed custom-code support to kinds witnessed in two workspaces (section 4), and created the two new projects as queued plans: [organisation templates](../../projects/organisation-templates/plan.md) and [agent hosts and boards](../../projects/agent-hosts-and-boards/plan.md). Check those plans too. The owner's one stated worry: the software development template could become a heavy framework inside a template. Say whether it does, and what to cut.
 
 **Ask specifically:**
 
