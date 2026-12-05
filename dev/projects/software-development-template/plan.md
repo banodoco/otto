@@ -15,10 +15,7 @@ It needs no file from astrid-dev. A fresh development workspace started from the
 
 **Estimate:** not given. The largest piece of the route; size it at SW-1.
 
-**Waiting on:**
-- [organisation templates](../organisation-templates/plan.md) TM-3 to TM-5 (the template model, inheritance and guidance links);
-- [declared workspace shapes](../declared-workspace-shapes/plan.md) R;
-- [declared transitions](../declared-transitions/plan.md)' engine slice.
+**Waiting on:** the owner's go on the [templates lane brief](../../releases/organisations/briefs/templates.md), which says when each card starts. Cross-project waits are on specific cards landing on main, listed in the [release's joins](../../releases/organisations.md#joins-between-lanes).
 
 ## Outcome and scope
 

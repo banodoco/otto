@@ -14,7 +14,7 @@
 
 Package and review waits are excluded. Split any card over three days before dispatch.
 
-**Waiting on:** owner run start for DS-1. The package release waits for workspace delivery's M2. astrid-dev adoption waits for AD-4.
+**Waiting on:** the owner's go on the [mechanism lane brief](../../releases/organisations/briefs/mechanism.md), which says when each card starts. Cross-project waits are on specific cards landing on main, listed in the [release's joins](../../releases/organisations.md#joins-between-lanes).
 
 ## Outcome and scope
 

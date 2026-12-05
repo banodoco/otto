@@ -31,7 +31,7 @@ No claim about live sends, consent or concurrency.
 
 **Review rounds:** Recommend RS1 (one round, on the DS-1 prototype) and R (one round, before the release). The owner decides.
 
-**Run start:** Pending — no run is authorized. Next: the owner records a DS-1 run start, with an accountable session outside the shared Chrome.
+**Run start:** Prepared — [mechanism lane](../../releases/organisations/briefs/mechanism.md) of the [organisations release](../../releases/organisations.md); waiting for the owner's go on that brief. The brief says when each card starts.
 
 ## Owner decisions
 

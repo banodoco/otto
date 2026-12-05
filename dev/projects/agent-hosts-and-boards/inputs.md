@@ -22,7 +22,7 @@
 
 **Review rounds:** recommend RS1 (one round, on HB-1) and R (one round, before release). The owner decides.
 
-**Run start:** Pending — no run is authorized.
+**Run start:** Prepared — [mechanism lane](../../releases/organisations/briefs/mechanism.md) of the [organisations release](../../releases/organisations.md); waiting for the owner's go on that brief. The brief says when each card starts.
 
 ## Owner decisions
 

@@ -51,7 +51,7 @@ Limits: identity is recorded, not authenticated; no concurrency safety within on
 
 **Review rounds:** RS1 (at most 1) on the contract and the two worked declarations; R (at most 1) on the integrated candidate before the tag. Next: the owner confirms.
 
-**Run start:** Pending — No run is authorized. Next: after the re-check and D1–D4, the owner records the go, the accountable session and the manager.
+**Run start:** Prepared — [mechanism lane](../../releases/organisations/briefs/mechanism.md) of the [organisations release](../../releases/organisations.md); waiting for the owner's go on that brief. The brief says when each card starts.
 
 ## Sense-check dispositions
 

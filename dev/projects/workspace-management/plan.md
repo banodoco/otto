@@ -16,10 +16,7 @@ The owner sees this across all workspaces, without thinking about the mechanism 
 
 **Estimate:** not given. Size it at WM-1.
 
-**Waiting on:**
-- [declared workspace shapes](../declared-workspace-shapes/plan.md) R (the skeleton);
-- [organisation templates](../organisation-templates/plan.md) TM-4 (inheritance and upgrade);
-- [agent hosts and boards](../agent-hosts-and-boards/plan.md) HB-4 (health signals).
+**Waiting on:** the owner's go on the [templates lane brief](../../releases/organisations/briefs/templates.md), which says when each card starts. Cross-project waits are on specific cards landing on main, listed in the [release's joins](../../releases/organisations.md#joins-between-lanes).
 
 ## Outcome and scope
 
