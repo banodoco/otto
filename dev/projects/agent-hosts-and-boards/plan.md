@@ -25,17 +25,21 @@ All of this works without astrid-dev's scripts.
 1. **Board delivery and wake.**
    - `otto board read` and `otto board watch`, with a per-session cursor and a wake filter that separates messages needing action from status traffic.
    - Boards continue past GitHub's 2,500-comment cap instead of failing ([#98](https://github.com/banodoco/otto/issues/98)).
-   - Creating a board or issue is exactly-once by direct lookup, not by the lagging list endpoint ([#71](https://github.com/banodoco/otto/issues/71)).
+   - Writes are exactly-once by operation identity, reusing declared transitions' unknown-outcome rule. A create is confirmed by its returned identity; when the reply is lost, it reconciles or pauses rather than creating again ([#71](https://github.com/banodoco/otto/issues/71)).
+   - **Plan 119's delivery guarantees carry over with its ownership:**
+     - a trusted author and the exact repository, issue, run, recipient and runtime binding;
+     - a pre-launch watermark;
+     - a journal before signalling;
+     - advancing only after confirmed acceptance;
+     - distinct outcomes for a desktop queue, an interrupted or resumed command-line turn, a cloud proxy read and an unknown result;
+     - wrong-recipient and lost-acknowledgement controls;
+     - retiring an old binding before a replacement takes custody.
+   - The read and watch path stays independent of the transition engine.
    - Absorbs astrid-dev's [Plan 119, board message delivery](https://github.com/banodoco/astrid-dev/tree/01f781b2c9154b354cdaf1b26e63c85056bf7782/plans/119-board-message-delivery), which is queued and unassigned but is Otto mechanism.
 2. **A host adapter contract.**
    - An adapter answers one question: where does a session run, and how is it started, woken, kept alive and stopped?
-   - The contract covers:
-     - run states;
-     - a heartbeat;
-     - a final `RUN-STATUS: DONE|BLOCKED` line;
-     - a restart cap;
-     - an environment allow-list.
-   - Codex in a Claude cloud container ships as an optional adapter, because Otto's own development and astrid-dev both use it. Other hosts plug in the same way.
+   - Each host advertises the capabilities it has evidence for: start, queue, wake, resume, stop and artifact retrieval. Heartbeats, a final `RUN-STATUS` line and restart caps stay in the adapters that implement them.
+   - Codex in a Claude cloud container ships as the first optional adapter. astrid-dev uses it, and HB-8 is its proposed second use in Otto dev. Other hosts plug in the same way, and a host without an adapter shows as unknown rather than healthy.
    - This has nothing to do with GPUs or product infrastructure.
 3. **Board roster and health.** Who is where. Signals for:
    - quiet sessions;
@@ -47,7 +51,7 @@ All of this works without astrid-dev's scripts.
 
    Thresholds are workspace settings.
 4. **Model-usage recorder.** An append-only record of which route ran which work, marked runtime-observed or self-reported, with a summary for review. The rule already exists in the run contract.
-5. **Run readiness.** `run prepare` and `run check-start`: a read-only check, against the pinned planning source, of what blocks a run, kept separate from owner decisions.
+5. **Run readiness.** `run prepare` and `run check-start`: a read-only check, against the configured trusted repository and ref, of what blocks a run, kept separate from owner decisions. It calls Foundation's and release-lane delivery's preparation and a workspace's named scope checks rather than re-implementing them.
 6. **Guidance.** Host-specific text (cloud scheduling, keep-awake) moves out of Otto's core guidance into references beside each adapter.
 
 **Adoption is part of this project:**
@@ -58,7 +62,7 @@ All of this works without astrid-dev's scripts.
   - `scripts/board_health.py`, `model_usage.py` and `run_prepare.py`;
   - the generic part of `boards.py`.
 
-  The astrid-dev owner closes Plan 119 as superseded.
+  One cutover with a tested revert, using astrid-dev adoption's AD-4 receipt. A real handoff is verified before the scripts retire and before the astrid-dev owner closes Plan 119 as superseded.
 
 **Out of scope:**
 - the content of a workspace's operating model ([organisation templates](../organisation-templates/plan.md), [software development template](../software-development-template/plan.md));

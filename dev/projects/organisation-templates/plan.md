@@ -20,7 +20,13 @@
 
 ## Outcome and scope
 
-1. **An empty base.** `otto new` with no template creates a workspace with no operating model. TM-1 settles what "empty" keeps with the Foundation template owner: whether Foundation's inherited roles and workstreams stay in the base or move into templates.
+1. **An empty base.** `otto new` with no template creates a workspace with no operating model.
+   - **What it writes:** the workspace identity and Otto pin, an entry point, and enough stand-up guidance to choose a template now or later.
+   - **What the installed base keeps:** loaders, checks, views, command discovery and the common rules for authority, proof and handoff.
+   - **Roles and workstreams:** their texts stay available in the package and become active only when chosen.
+   - **Overrides:** "override" means replacing an explicitly replaceable part of a chosen template. A local change cannot weaken the common rules.
+   - **Upgrades:** an existing workspace is preserved.
+   - **Who settles it:** TM-1 settles the detail with the Foundation template owner.
 2. **One template model for every kind of record,** not only project packs. A template's manifest declares:
    - the kind it is for;
    - its documents and their headings;

@@ -10,6 +10,8 @@
 
 Add those two projects and a clean-room proof. Custom code needs no new framework: Otto supports only the kinds of custom code two workspaces already use (section 4), and everything else is the workspace's own code on Otto's public API. With them, astrid-dev becomes Otto plus its content plus a short, named product binding.
 
+**After review:** Codex Astra's [sense check](evidence/sense-check.md) returned HOLD with eight findings, all adopted; see [dispositions](dispositions.md). The projects carry the changes; where this design and a project differ, the project is current.
+
 **Evidence:**
 - Three research passes on 5 December 2026:
   - astrid-dev `fc5ff479`;
@@ -235,7 +237,7 @@ Witnesses checked on 5 December 2026: astrid-dev `01f781b`, Astrid Marketing `d8
 | **Local guidance:** roles and workstreams of their own, or a specialised inherited one | planet-lab roles, GPU validation, speed and sweep variants | producer, studio lead, artist, creative sense check, develop voice | start, stand-up, triage | **Workspace agent documents, discovered and packaged as skills.** Exists. To check: whether specialising an inherited workstream needs a declared link |
 | **Where sessions run** | Codex in Claude cloud | Claude sessions | Codex in Claude cloud | **A host adapter contract** (agent hosts and boards) |
 | **The real product work:** builds, renders, GPU qualification, setup scripts | `scripts/qualification/`, `env/` | render and reproduce scripts inside projects | `otto-setup.sh` | **Nothing.** It is just run. Otto's only part is letting a record cite a run as evidence (software development template) |
-| **A generated page beyond the declared projections** | status prompts, vision README wording | none once DS-5 lands | none | **Registered views** (exist). Nothing new |
+| **A generated page beyond the declared projections** | status prompts, vision README wording | none once DS-5 lands | `delivery-qualification` (release-lane delivery branch) | **Registered views** (exist). Nothing new |
 | **Exporting records for another system** | public vision feed, release manifest | — | — | **Not supported; one witness.** A script on the public API |
 | **Own commands and reports** | `astrid_dev.py` wrapper | — | — | **Not supported; one witness** once the template carries the generic reports. A script |
 | **One-off history** | hard-coded Plan 38 and Release 17 continuations | — | — | **Not supported.** Grandfather the records and delete the code |
@@ -248,7 +250,7 @@ So a binding needs exactly these hooks:
 - a host adapter;
 - Otto's public API for anything else.
 
-A binding never re-implements what a template already does; it overrides it by declaration. **Rule for growth:** when a third workspace needs something that has only one witness so far, that is the signal to add a hook. Not before.
+A binding never re-implements what a template already does; it overrides it by declaration. **Rule for growth:** when a second workspace needs something that has only one witness so far, that is the signal to add a hook. Not before.
 
 ## 5. What stays Astrid's (the product binding)
 
@@ -324,7 +326,7 @@ Recorded 5 December 2026:
 - **O1 — Auto-merge: Otto ships it.**
   - Auto-merge of record-only changes by a verified author becomes an Otto effect.
   - A workspace turns it on in its config, and it runs only after a proof on a disposable venue.
-  - This lifts contribution automation's read-only hard boundary (RS1-F1) for the follow-up. It does not reopen the running release: the effect lands after M2, in the contribution part of the organisation templates project.
+  - This lifts contribution automation's read-only hard boundary (RS1-F1) for the follow-up. It does not reopen the running release: the effect lands after M2, in the [software development template](../../projects/software-development-template/plan.md) (SW-6), behind contribution automation's trusted inspection.
 - **O2 — Session hosts.**
   - A host adapter answers one question: *where does an agent session run, and how is it started, woken, kept alive and stopped?* Examples: Codex in a Claude cloud container, a Claude Code cloud session, a local terminal.
   - It has nothing to do with GPUs. `runpod-lifecycle` is Astrid's product code: astrid-dev uses it only to qualify the Astrid product on rented GPUs, and it stays in the product binding.

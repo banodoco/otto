@@ -27,46 +27,72 @@ The template's content, each item only where Otto dev and astrid-dev both use it
 1. **Lifecycle commands,** as declared transitions with built-in guards:
    - `project new / ready / claim / complete / move`;
    - `task claim / close`;
-   - `review start / verdict`.
+   - `review start / verdict`;
+   - a structured `submit` of a document to its board.
 
-   It also defines what "ready" means.
-2. **Evidence readers** behind a GitHub source:
-   - a CI run result;
+   **What each one means:**
+   - **A project** owns its task rows.
+   - **Readiness** is a check at a point in time.
+   - **Claim** assigns custody.
+   - **Close** joins the authorised landing, the applicable review disposition and focused proof on the integrated work. A recorded reason that no review was needed counts as a disposition.
+   - **Moving work** is a separate decision.
+2. **Evidence readers:** a small packaged set that the template selects:
    - merge ancestry;
    - a tree match;
    - ready-proof parsing;
-   - a record citing a run as evidence.
-3. **Decision-evidence gates.** One check type: "when record X changes in way Y, the pull request shows evidence Z". It covers completion, gap boundaries and planning evidence, plus the review-round budget.
-4. **The release model:**
-   - Draft → Final, with the Final record immutable;
-   - freeze of generated sections;
-   - a publication-payload slot checked by a named local function. Otto's own is its package tag and wheel; Astrid's is its App/Agent/Runtime tuple;
-   - carry and move;
-   - issue-ledger refresh and freeze;
-   - branch allocation and verification;
-   - owner approval on the exact head;
-   - fix-release numbering;
-   - direct release → project membership and packaged delivery guards, if [release-lane delivery](../release-lane-delivery/plan.md) hands them on.
+   - a CI run result.
+
+   The proof receipt is local or hosted, by declared venue, because Otto's managers prove locally on the merged head and link a MERGED receipt. A record can cite a run as evidence.
+3. **Decision evidence.** Shared change and evidence checks register through the existing pull-request base and body check interface. Each organisation's judgement of the reasoning stays a named local function. There is no generic rule language.
+4. **The release model.** A release is defined by:
+   - its commitment;
+   - the work allocated to it;
+   - a cut candidate;
+   - a qualification bar;
+   - an authorised decision;
+   - a publication receipt;
+   - its carried work.
+
+   **How it runs:**
+   - Draft → Final, with a base-aware check that refuses edits to or deletion of a Final record.
+   - The publication receipt is checked by a named local function: Otto's is its tag, artifact and installed identity; Astrid's is its App/Agent/Runtime tuple.
+   - The template selects release-lane delivery's packaged common guards (RD-6) rather than re-creating them.
+
+   **Left to each binding:** numbering and fix renumbering, component branches and promotion order, mandatory hardware, product thresholds, and particular reviewer and cleanup rules.
 5. **Contribution:**
-   - auto-merge of record-only changes by a verified author, as an Otto effect a workspace switches on, after proof on a disposable venue (owner decision O1);
+   - auto-merge of record-only changes by a verified author, behind contribution automation's trusted inspection and scoped caller, off by default and proved on a disposable venue (owner decision O1);
+   - contributor self-claim and post-merge generated refresh, each as a proven selectable route or a named retained local caller;
    - pull request and issue forms;
    - the workflows that call Otto.
 6. **Guidance:**
-   - **Missing workstreams:** flags, follow-up, backlog triage, incident, measurement, retrospective.
-   - **Qualification depth:** the generic parts, including a tiered bar, the served baseline, a known-issue ledger, a freeze rehearsal, a CI hold and a single publisher.
-   - **Environment conventions.**
-   - **Paid-hardware discipline,** as guidance only.
-   - **Vendor-specific text** moves out of core guidance.
+   - the remaining engineering workstreams, reusing Foundation, contribution automation and release-lane delivery's procedures: flags, follow-up, backlog triage, incident, measurement, and the retrospective where it adds a responsibility;
+   - the generic parts of qualification depth;
+   - vendor-specific text moved out of core guidance.
+
+   The product-test sorter, golden and sweep runners and paid-hardware conventions are deferred until a second organisation needs them.
 
 **Adoption is part of this project, in order:**
 1. **Otto dev:** it replaces `dev/delivery.py` and runs its releases and package publication through the template, which makes it the second witness.
-2. **astrid-dev:**
+2. **astrid-dev,** in one cutover shared with declared transitions DT-5/7/8:
+   - preserve `submit`, the `manager launch` alias and astrid-dev's other command names;
+   - preserve Plan 38's in-flight tasks and their native proof reader;
+   - keep astrid-dev's judgement predicates, old receipt forms and agent-test cases as named local code until equivalent behaviour is proved or the work is retired;
    - the generic parts of `scripts/otto_dev.py`, `release_*.py`, `checks.py`, `check_*.py` and `astrid_dev.py` retire;
    - what remains is the product binding listed in the [design](../../proposals/otto-only-organisation/design.md#5-what-stays-astrids-the-product-binding);
    - this continues [astrid-dev adoption](../astrid-dev-adoption/plan.md) with its default flipped, so that Otto owns a behaviour unless it is Astrid product.
 3. **The owner's next development workspace** starts from the template, not from a copy of either.
 
-**The proof** is a clean-room rehearsal: a fresh workspace from the template, with a toy product and no astrid-dev file, runs a full cycle through a release to Final. Any step that needs astrid-dev is a failure.
+**The proof** is one combined clean-room rehearsal, on the released template and a supported host adapter from [agent hosts and boards](../agent-hosts-and-boards/plan.md):
+- **Who runs it:** a fresh actor with only the shipped front door, an unfamiliar toy product and one named qualification command, with no astrid-dev or Astrid Marketing checkout reachable.
+- **What it traces:** one project through merged-head proof, release approval, publication evidence and a carried item received in the next release.
+- **What else it shows:**
+  - an addressed wake and a handoff;
+  - a stale or absent proof refused;
+  - an interrupted session recovered once;
+  - the next agent recovering holder and state from the records.
+- **Who judges it:** an independent receiver.
+
+Any step that needs astrid-dev is a failure.
 
 **Trimming rule:** if Otto's own workspace does not need a piece, it stays out of the template and remains astrid-dev's local code. This keeps the template from becoming astrid-dev's habits under a new name.
 
