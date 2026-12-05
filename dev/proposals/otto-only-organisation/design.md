@@ -316,7 +316,11 @@ Everything else can start now:
 **Changes to existing projects:**
 - **Release-lane delivery:** hands on direct release → project membership and packaged guards if it cannot take them within M2.
 - **astrid-dev adoption:** no change to its running scope. The flipped default ("Otto owns it unless it is Astrid product") applies to the later adoption steps: DS-10, SW-9 and HB-9.
-- **Declared transitions:** stays the engine.
+- **Declared transitions:** stays the engine. Its DT-8 ("the remaining astrid-dev commands") overlaps the template's lifecycle commands: if the software template's D1 is settled as recommended, DT-8 keeps only astrid-dev's local command families. Recorded in its plan.
+- **Inherited workspace foundation:** its running scope is unchanged. Its "on by default" for roles and workstreams gives way to the empty base in later releases; its vision structure stays in the base. Organisation templates' TM-1 settles both with Foundation's owner, together with the "goal"/"aspiration" wording.
+- **Contribution automation:** its running scope is unchanged. The software template's SW-6 carries the auto-merge effect beyond contribution automation's read-only planning, including self-claim and generated refresh.
+- **Guided organisation design:** narrowed to discovering the organisation and choosing and binding a template. Recorded in its plan.
+- **astrid-dev Plan 119:** superseded on the Otto side by agent hosts and boards, which takes its guarantees as HB-1's starting list.
 - **Third template:** a community management template is added when that workspace exists and a second one needs it.
 
 ## 7. Owner decisions

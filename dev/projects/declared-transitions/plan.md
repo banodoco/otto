@@ -80,7 +80,7 @@ Every finding was accepted; see [dispositions](inputs.md#sense-check-disposition
 4. **DT-5 (astrid-dev `task close` trial) and DT-6 (Marketing launch trial),** run in parallel against the same installable candidate.
 5. **R** on that exact integrated candidate.
 6. **DT-7: publication and adoption,** after the owner's tag.
-7. **DT-8: the remaining astrid-dev commands,** after re-estimation.
+7. **DT-8: the remaining astrid-dev commands,** after re-estimation. **Overlap with the [software development template](../software-development-template/plan.md), recorded 5 December 2026:** SW-2 ships the generic lifecycle commands (project new, ready, claim, complete and move; task claim and close; review start and verdict) in the template, and SW-9 moves astrid-dev onto them in one cutover shared with DT-5/7/8. If the owner settles the template's D1 as recommended, DT-8 keeps only astrid-dev's local command families, and declared transitions stays the engine, the `task close` trial and the Marketing launch.
 
 A product defect found by a consumer goes back to its owning card and produces a successor candidate. See [tasks](tasks.md).
 

@@ -10,7 +10,9 @@
 
 **Estimate:** TBD after investigation.
 
-**Waiting on:** Owner run start; coordinate with the inherited workspace foundation and its accepted stand-up/adoption interfaces.
+**Waiting on:** Owner run start; [organisation templates](../organisation-templates/plan.md) (the empty base and template catalogue); coordinate with the inherited workspace foundation and its accepted stand-up/adoption interfaces.
+
+**Scope narrowed, 5 December 2026:** Otto now ships an empty base and organisation templates are chosen ([organisation templates](../organisation-templates/plan.md)). This project's job becomes discovering the organisation from real work and then choosing and binding a template, or recording why none fits. Organisation templates writes only the minimal stand-up guidance its empty base needs; the discovery itself stays here.
 
 ## Outcome and scope
 
