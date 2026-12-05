@@ -10,9 +10,9 @@
 
 All of this works without astrid-dev's scripts.
 
-**Status:** queued
+**Status:** active
 
-**Owner:** POM; manager not yet assigned
+**Owner:** otto-hosts-manager
 
 **Estimate:** not given. Size it at HB-1. Independent of declared workspace shapes and declared transitions.
 
