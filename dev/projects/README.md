@@ -14,7 +14,7 @@ The current four projects are linked from the [workspace delivery release](../re
 - [Organisation templates](organisation-templates/plan.md) — Otto ships empty; organisation templates are chosen at `otto new`, inherited at a pinned version and upgraded with a preview; templates for every kind of record; the marketing template.
 - [Software development template](software-development-template/plan.md) — the astrid-dev way of working as a template: lifecycle, evidence, releases, auto-merge; Otto dev and astrid-dev adopt it.
 - [Agent hosts and boards](agent-hosts-and-boards/plan.md) — board messages reach and wake sessions, sessions run through host adapters, with health, usage and readiness commands.
-- [Many workspaces](many-workspaces/plan.md) — references and one view across workspaces, upgrading them together, and public documentation.
+- [Workspace management](workspace-management/plan.md) — every workspace shares one small skeleton (items, state categories, date roles, holders, activity from history); a management workspace shows each day's done, due and blocked work and what waits on the owner across all of them, with references between workspaces and upgrading them together.
 - [Guided organisation design](guided-organisation-design/plan.md) — improve discovery of minimal organisational structure from observed stand-up friction; [issue #104](https://github.com/banodoco/otto/issues/104).
 - [Declared transitions](declared-transitions/plan.md) — guarded commands over Otto primitives; builds on declared workspace shapes' bindings, tables and row addresses.
 

@@ -23,8 +23,9 @@ Otto gains one small, declared layer over its existing records, graph, checks an
 1. **Field bindings.**
    - A kind declares which header fields it has.
    - A field can be `required`, take `one_of` a few values, be a `date` or `url`, or be a `ref` that emits a named relation with a fixed or authored role.
-   - **States per kind.** A kind declares its states and which of them count as active and done. This replaces Otto's unused fixed status list (`otto/lifecycle.py`), and the Now view reads it instead of hard-coding "active".
-   - **Dates.** A `date` value is an ISO date, optionally with a time and zone (astrid-dev's freeze is "09:00 Europe/Berlin"). A kind may declare one word meaning unset ("TBD", "not set yet"). A `date-range` value covers Marketing's campaign dates and a release's freeze-to-cut window. Impossible dates such as 2026-02-31 are refused.
+   - **States per kind.** A kind declares its own state words and maps each to one of five shared categories: waiting, active, blocked, done, cancelled. This replaces Otto's unused fixed status list (`otto/lifecycle.py`), and the Now view reads it instead of hard-coding "active".
+   - **Dates.** Each date field declares its role: due, starts, ends or happens. A `date` value is an ISO date, optionally with a time and zone (astrid-dev's freeze is "09:00 Europe/Berlin"). A kind may declare one word meaning unset ("TBD", "not set yet"). A `date-range` value covers Marketing's campaign dates and a release's freeze-to-cut window. Impossible dates such as 2026-02-31 are refused.
+   - State categories, date roles and holders are the shared skeleton that [workspace management](../workspace-management/plan.md) reads from every workspace, whatever its template.
    - Bindings read exact authored occurrences, so an indented, duplicated or misspelt line is reported, not dropped.
    - Bindings work for compact `[kinds.*]` and for adapter-owned `[[record_kinds]]`, without a second identity.
    - A relation a binding emits is independent of any pipeline. A pipeline constrains only the relations it names, so a record outside the pipeline's stages (for example a Marketing outreach loop) names a channel through its own relation, with no relaxation of conformance ([#107](https://github.com/banodoco/otto/issues/107), [#42](https://github.com/banodoco/otto/issues/42)).

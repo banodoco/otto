@@ -48,5 +48,5 @@ Recheck every identity at dispatch.
 ## References
 
 - [Design](../../proposals/otto-only-organisation/design.md).
-- [Organisation templates](../organisation-templates/plan.md), [agent hosts and boards](../agent-hosts-and-boards/plan.md), [many workspaces](../many-workspaces/plan.md).
+- [Organisation templates](../organisation-templates/plan.md), [agent hosts and boards](../agent-hosts-and-boards/plan.md), [workspace management](../workspace-management/plan.md).
 - [astrid-dev adoption](../astrid-dev-adoption/plan.md).

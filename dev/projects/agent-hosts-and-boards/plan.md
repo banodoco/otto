@@ -62,7 +62,7 @@ All of this works without astrid-dev's scripts.
 
 **Out of scope:**
 - the content of a workspace's operating model ([organisation templates](../organisation-templates/plan.md), [software development template](../software-development-template/plan.md));
-- the view across many workspaces ([many workspaces](../many-workspaces/plan.md)), which reads this project's health signals;
+- the management workspace's health page ([workspace management](../workspace-management/plan.md)), which reads this project's health signals;
 - product infrastructure such as `runpod-lifecycle`;
 - any change to the running release.
 

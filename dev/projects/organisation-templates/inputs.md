@@ -52,5 +52,5 @@ Recheck every identity at dispatch.
 ## References
 
 - [Design](../../proposals/otto-only-organisation/design.md).
-- [Software development template](../software-development-template/plan.md), [many workspaces](../many-workspaces/plan.md), [agent hosts and boards](../agent-hosts-and-boards/plan.md).
+- [Software development template](../software-development-template/plan.md), [workspace management](../workspace-management/plan.md), [agent hosts and boards](../agent-hosts-and-boards/plan.md).
 - [Declared workspace shapes](../declared-workspace-shapes/plan.md).

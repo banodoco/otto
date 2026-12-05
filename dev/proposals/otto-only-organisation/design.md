@@ -270,7 +270,8 @@ Each item is a value, a named function or an adapter choice, using only section 
   - several development workspaces in the astrid-dev way of working, Otto included;
   - marketing;
   - community management;
-- other people running their own workspaces from public documentation;
+- other people running their own workspaces from public documentation (Otto is already public);
+- one shared skeleton of items, states, dates and holders, so the owner sees every day across all workspaces however differently each does its detail;
 - the owner never thinks about the mechanism underneath.
 
 **The rule they share:** inherit at a pinned version, override by declaration, never copy. Foundation already applies it to guidance; the templates apply it to whole ways of working. Ten copies of astrid-dev would drift the way its overlay drifted from Otto ([#27](https://github.com/banodoco/otto/issues/27)).
@@ -283,8 +284,18 @@ Each item is a value, a named function or an adapter choice, using only section 
 | 2 | [Declared transitions](../../projects/declared-transitions/plan.md) | The engine for declared commands with named local guards and effects | Declared workspace shapes |
 | 2 | [Organisation templates](../../projects/organisation-templates/plan.md) | Empty base; templates for every kind; organisation templates chosen at `otto new`; inheritance and upgrade; outside templates; generated guidance links; the marketing template | Declared workspace shapes |
 | 3 | [Software development template](../../projects/software-development-template/plan.md) | Lifecycle, evidence, gates, releases, auto-merge, guidance; Otto dev, astrid-dev and the next development workspace on it | Organisation templates, declared transitions |
-| 3 | [Many workspaces](../../projects/many-workspaces/plan.md) | References across workspaces, one view across them, upgrading them together, public documentation | Organisation templates, agent hosts and boards |
+| 3 | [Workspace management](../../projects/workspace-management/plan.md) | One shared skeleton in every workspace (items, state categories, date roles, holders, activity from history); a management workspace with a day page, calendar and what waits on the owner across all workspaces; references between workspaces; upgrading together; newcomer documentation | Organisation templates, agent hosts and boards |
 | 4 | [Guided organisation design](../../projects/guided-organisation-design/plan.md) | Standing up a new workspace (community management, say) by choosing and binding a template | Organisation templates |
+
+**Starting without waiting.** The order is about what each project builds on, not about waiting for the running release to finish. The release governs two things:
+- Otto package releases: the next one follows M2;
+- the paths its lane has reserved.
+
+Everything else can start now:
+- **Read-only first cards:** DS-1, HB-1, TM-1, SW-1 and WM-1 read sources and write contracts. They can run now in cloud sessions, away from the shared browser the lane uses.
+- **Building on branches:** declared workspace shapes and agent hosts and boards can build on branches once their first card is reviewed, provided they avoid the lane's reserved paths.
+- **Releasing:** their releases queue behind M2.
+- **astrid-dev adoption steps** (DS-10, SW-9, HB-9) wait for astrid-dev adoption's AD-4, because they change the same files.
 
 **Coherence:**
 - **One owner per concern:**
@@ -293,12 +304,12 @@ Each item is a value, a named function or an adapter choice, using only section 
   - the template mechanism: organisation templates;
   - development content: the software development template;
   - running sessions: agent hosts and boards;
-  - many workspaces and public use: many workspaces.
+  - managing many workspaces: workspace management.
 - **Template content reaches users only through templates.**
 - **Rehearsals prove each layer from outside:**
   - a fresh marketing workspace and an upgrade (organisation templates);
   - a fresh development workspace through a release to Final (software development template);
-  - a stranger with only public documentation (many workspaces).
+  - the owner's real day across three workspaces, and a newcomer from public documentation (workspace management).
 
 **Changes to existing projects:**
 - **Release-lane delivery:** hands on direct release → project membership and packaged guards if it cannot take them within M2.

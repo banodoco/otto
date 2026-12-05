@@ -34,7 +34,7 @@
    - It overrides any part by declaration, and leaves out any part.
    - `otto upgrade` previews what a new Otto or template version changes, then applies it while keeping the overrides.
    - This follows Foundation's rule for guidance: inherited from the pinned version.
-5. **Templates from outside Otto.** A template can come from a repository at a pinned commit, so other people publish and share their own. Otto's catalogue ships the software development and marketing templates.
+5. **Templates from outside Otto.** A template can come from a repository at a pinned commit, so other people publish and share their own. Otto's catalogue ships the software development, marketing and management templates (the last built by [workspace management](../workspace-management/plan.md)).
 6. **Guidance links, generated rather than hand-written:**
    - a workstream shows which templates, commands and agent tests use it;
    - a role's workstream list is always generated;
@@ -46,7 +46,7 @@
 
 **Out of scope:**
 - the software development template's content ([software development template](../software-development-template/plan.md));
-- cross-workspace references, the view across workspaces, upgrading many workspaces together, and public documentation ([many workspaces](../many-workspaces/plan.md));
+- the shared skeleton, the management workspace, references between workspaces, upgrading together and newcomer documentation ([workspace management](../workspace-management/plan.md));
 - any change to the running release.
 
 **Rule for growth:** template content and template hooks enter Otto only when two workspaces use them.
@@ -96,7 +96,7 @@ The [software development template](../software-development-template/plan.md) bu
 - an Otto release;
 - Astrid Marketing's adoption receipt.
 
-The [software development template](../software-development-template/plan.md) and [many workspaces](../many-workspaces/plan.md) build on it.
+The [software development template](../software-development-template/plan.md) and [workspace management](../workspace-management/plan.md) build on it.
 
 ## Completion
 
