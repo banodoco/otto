@@ -89,3 +89,10 @@ See [tasks.md](tasks.md). Recording this plan authorizes no implementation, pin 
   - No local Python remains for a function those projects ship. Each remaining script is local, with a reason, or is named in declared transitions' DT-8.
 - **Live state.** The live release, lane and plan state moved in place. A second run of the transfer changes nothing.
 - **Negative cases.** A deliberately reintroduced copy of an inherited rule fails astrid-dev's check, and an unreleased pin is refused. AD-1 names the check that enforces each; one that does not exist yet is labelled proposed work, with its owning project, before it becomes a closure gate.
+
+## Relationships
+
+| Relation | Target | Role |
+| --- | --- | --- |
+| bridges-gap | gap:workspaces-carry-generic-code | primary |
+| bridges-gap | gap:pin-bump-misses-copies | supporting |
