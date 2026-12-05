@@ -4,11 +4,11 @@
 
 **Release:** [organisations](../../organisations.md)
 
-**Status:** prepared
+**Status:** active
 
-**State:** prepared. Waiting for the owner's go on this brief.
+**State:** go given; waiting for `otto-workspace-orchestrator` to start this lane's orchestrator session.
 
-**Go:** Pending
+**Go:** given (owner, 5 December 2026, in the planning session: "I agree with your recommendations on those open issues"). It covers this brief, its projects' owner decisions and their review rounds, and delegates merging accepted slices and project PRs to main to the Lead.
 
 **Orchestrator:** `mechanism-orchestrator`, route X; session not started.
 
@@ -96,7 +96,7 @@ None yet. A question that comes up twice gets its answer here, dated, with who r
 
 ## Launch
 
-The owner sends this to a new Claude cloud session once the go is recorded:
+Once the go is recorded, `otto-workspace-orchestrator` creates a new Claude cloud session for this lane and sends it this line:
 
 ~~~text
 You are mechanism-orchestrator for the mechanism lane of the organisations release in banodoco/otto. Read dev/releases/organisations.md on main, then dev/releases/organisations/briefs/mechanism.md and its bootstrap. The brief is your whole job: run its three projects with a Codex worker per card, start DS-1, DT-1 and HB-1 now, and report hourly on your lane board to organisations-lead.

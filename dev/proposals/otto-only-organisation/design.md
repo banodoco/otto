@@ -336,7 +336,7 @@ Recorded 5 December 2026:
 - **O2 — Session hosts.**
   - A host adapter answers one question: *where does an agent session run, and how is it started, woken, kept alive and stopped?* Examples: Codex in a Claude cloud container, a Claude Code cloud session, a local terminal.
   - It has nothing to do with GPUs. `runpod-lifecycle` is Astrid's product code: astrid-dev uses it only to qualify the Astrid product on rented GPUs, and it stays in the product binding.
-  - **Open:** whether the Codex-in-Claude-cloud adapter ships inside the Otto repository as an optional module, or as a separate package. Recommend inside Otto: Otto's own development uses the same host, so it has two users.
+  - **Decided:** the Codex-in-Claude-cloud adapter ships inside the Otto repository as an optional module, because Otto's own development uses the same host (owner, 5 December 2026, in the planning session: "I agree with your recommendations on those open issues").
 - **O3 — Otto ships empty; templates are chosen.**
   - `otto new` creates an empty workspace with no operating model.
   - Otto also ships a small catalogue of organisation templates that a person picks from:
@@ -344,7 +344,7 @@ Recorded 5 December 2026:
     - **marketing**, the Astrid Marketing way of working.
   - A template is the whole operating model as declarations, guidance, forms and settings, built only from Otto mechanism. A workspace can override any part by declaration, or start empty and take nothing.
   - So "defaults" in this document means a template's content, never something every workspace gets.
-- **O4 — still open:** whether declared transitions' ruling against shipping astrid-dev's commands as defaults (DT `inputs.md:33`) is reopened. With O3, recommend leaving DT unchanged as the engine and putting the lifecycle commands in the software development template.
+- **O4 — decided** (leave declared transitions' ruling; the lifecycle commands ship in the software template; owner, 5 December 2026, in the planning session: "I agree with your recommendations on those open issues"): whether declared transitions' ruling against shipping astrid-dev's commands as defaults (DT `inputs.md:33`) is reopened. With O3, recommend leaving DT unchanged as the engine and putting the lifecycle commands in the software development template.
 
 ## 8. Why this reaches the end state
 

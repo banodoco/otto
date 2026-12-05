@@ -31,7 +31,7 @@
 
 **Proof and limits:** the marketing rehearsal and upgrade; Astrid Marketing's adoption.
 
-**Review rounds:** recommend RS1 and R, one round each. The owner decides.
+**Review rounds:** RS1 and R, one round each (owner, 5 December 2026, in the planning session: "I agree with your recommendations on those open issues").
 
 **Run start:** Prepared — [templates lane](../../releases/organisations/briefs/templates.md) of the [organisations release](../../releases/organisations.md); waiting for the owner's go on that brief. The brief says when each card starts.
 
