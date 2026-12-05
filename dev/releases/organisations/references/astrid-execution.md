@@ -45,7 +45,7 @@ Both lanes run on the ChatGPT option (owner, 5 December 2026). Each project's ma
 
 | Who | Host | Does |
 | --- | --- | --- |
-| Lane orchestrator | A Claude cloud session; no Chrome | Opens each manager's board and posts its `LAUNCH` for the owner to paste. Gives each `GO <task>`. Answers what is above a manager. Proves each project at its joins and prepares its PRs to main for the Lead. |
+| Lane orchestrator | A Claude cloud session; no Chrome | Gives the owner its manager list, new or reused, then opens each new manager's board and posts its `LAUNCH` for the owner to paste. Gives each `GO <task>`. Answers what is above a manager. Proves each project at its joins and prepares its PRs to main for the Lead. |
 | Manager, one per project | A Codex-app thread the owner opens, on Codex Luna or Terra at normal or extra-high effort, with Chrome signed in to the owner's ChatGPT account | Opens one fresh ChatGPT chat per task it has a `GO` for; relays, resumes and replaces chats; proves each READY-PROOF on its own Otto checkout, merges it into the project branch and ticks it; runs the project's declared reviews |
 | Chat | ChatGPT on the web, in the owner's account; mode by route (N High, X Extra High, S Pro) | Does one task and posts on its manager's board |
 
