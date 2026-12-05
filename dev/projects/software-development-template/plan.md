@@ -1,0 +1,159 @@
+# Software development template
+
+**Project:** Software development template
+
+**Goal:** A development workspace — Otto's own, astrid-dev, and any new one — runs the astrid-dev way of working from Otto's software development template:
+- plans and tasks through claim, evidence-checked close and review;
+- releases through freeze, qualification, approval and a Final record;
+- contributions through auto-merge.
+
+It needs no file from astrid-dev. A fresh development workspace started from the template alone runs a full cycle.
+
+**Status:** queued
+
+**Owner:** POM; manager not yet assigned
+
+**Estimate:** not given. The largest piece of the route; size it at SW-1.
+
+**Waiting on:** the owner's go on the [templates lane brief](../../releases/organisations/briefs/templates.md), which says when each card starts. Cross-project waits are on specific cards landing on main, listed in the [release's joins](../../releases/organisations.md#joins-between-lanes).
+
+## Outcome and scope
+
+The template's content, each item only where Otto dev and astrid-dev both use it:
+
+1. **Lifecycle commands,** as declared transitions with built-in guards:
+   - `project new / ready / claim / complete / move`;
+   - `task claim / close`;
+   - `review start / verdict`.
+
+   astrid-dev's structured `submit` is preserved as its local command unless SW-1 finds a second user.
+
+   **What each one means:**
+   - **A project** owns its task rows.
+   - **Readiness** is a check at a point in time.
+   - **Claim** assigns custody.
+   - **Close** joins the authorised landing, the applicable review disposition and focused proof on the integrated work. A recorded reason that no review was needed counts as a disposition.
+   - **Moving work** is a separate decision.
+2. **Evidence readers:** a small packaged set that the template selects:
+   - merge ancestry;
+   - a tree match;
+   - ready-proof parsing;
+   - a CI run result.
+
+   The proof receipt is local or hosted, by declared venue, because Otto's managers prove locally on the merged head and link a MERGED receipt. A record can cite a run as evidence.
+3. **Decision evidence.** Shared change and evidence checks register through the existing pull-request base and body check interface. Each organisation's judgement of the reasoning stays a named local function. There is no generic rule language.
+4. **The release model.** A release is defined by:
+   - its commitment;
+   - the work allocated to it;
+   - a cut candidate;
+   - a qualification bar;
+   - an authorised decision;
+   - a publication receipt;
+   - its carried work.
+
+   **How it runs:**
+   - Draft → Final, with a base-aware check that refuses edits to or deletion of a Final record.
+   - The publication receipt is checked by a named local function: Otto's is its tag, artifact and installed identity; Astrid's is its App/Agent/Runtime tuple.
+   - The template selects release-lane delivery's packaged common guards (RD-6) rather than re-creating them.
+
+   **Left to each binding:** numbering and fix renumbering, component branches and promotion order, mandatory hardware, product thresholds, and particular reviewer and cleanup rules.
+5. **Contribution:**
+   - auto-merge of record-only changes by a verified author, behind contribution automation's trusted inspection and scoped caller, off by default and proved on a disposable venue (owner decision O1);
+   - contributor self-claim and post-merge generated refresh, each as a proven selectable route or a named retained local caller;
+   - pull request and issue forms;
+   - the workflows that call Otto.
+6. **Guidance:**
+   - the remaining engineering workstreams, reusing Foundation, contribution automation and release-lane delivery's procedures: flags, follow-up, backlog triage, incident, measurement, and the retrospective where it adds a responsibility;
+   - the generic parts of qualification depth;
+   - vendor-specific text moved out of core guidance.
+
+   The product-test sorter, golden and sweep runners and paid-hardware conventions are deferred until a second organisation needs them.
+
+**Adoption is part of this project, in order:**
+1. **Otto dev:** it replaces `dev/delivery.py` and runs its releases and package publication through the template, which makes it the second witness.
+2. **astrid-dev,** in one cutover shared with declared transitions DT-5/7/8:
+   - preserve `submit`, the `manager launch` alias and astrid-dev's other command names;
+   - preserve Plan 38's in-flight tasks and their native proof reader;
+   - keep astrid-dev's judgement predicates, old receipt forms and agent-test cases as named local code until equivalent behaviour is proved or the work is retired;
+   - the generic parts of `scripts/otto_dev.py`, `release_*.py`, `checks.py`, `check_*.py` and `astrid_dev.py` retire;
+   - what remains is the product binding listed in the [design](../../proposals/otto-only-organisation/design.md#5-what-stays-astrids-the-product-binding);
+   - this continues [astrid-dev adoption](../astrid-dev-adoption/plan.md) with its default flipped, so that Otto owns a behaviour unless it is Astrid product.
+3. **The owner's next development workspace** starts from the template, not from a copy of either.
+
+**The proof** is one combined clean-room rehearsal, on the released template and a supported host adapter from [agent hosts and boards](../agent-hosts-and-boards/plan.md):
+- **Who runs it:** a fresh actor with only the shipped front door, an unfamiliar toy product and one named qualification command, with no astrid-dev or Astrid Marketing checkout reachable.
+- **What it traces:** one project through merged-head proof, release approval, publication evidence and a carried item received in the next release.
+- **What else it shows:**
+  - an addressed wake and a handoff;
+  - a stale or absent proof refused;
+  - an interrupted session recovered once;
+  - the next agent recovering holder and state from the records.
+- **Who judges it:** an independent receiver.
+
+Any step that needs astrid-dev is a failure.
+
+**Trimming rule:** if Otto's own workspace does not need a piece, it stays out of the template and remains astrid-dev's local code. This keeps the template from becoming astrid-dev's habits under a new name.
+
+**Out of scope:**
+- the template mechanism ([organisation templates](../organisation-templates/plan.md));
+- running agents ([agent hosts and boards](../agent-hosts-and-boards/plan.md));
+- product code: GPU qualification, `runpod-lifecycle`, public feed export;
+- any change to the running release.
+
+## Existing work and decision
+
+- **Design and decisions:** the [Otto-only organisation design](../../proposals/otto-only-organisation/design.md) and owner decisions O1 to O3.
+- **Origin:** split on 5 December 2026 from [organisation templates](../organisation-templates/plan.md), so the mechanism ships first and this, the largest piece, is sized on its own.
+- **Builds on:**
+  - [release-lane delivery](../release-lane-delivery/plan.md): templates and procedures;
+  - [contribution automation](../contribution-automation/plan.md): intake, review routing, merge;
+  - [declared transitions](../declared-transitions/plan.md): the engine.
+- **Issues it tackles:**
+  - [#65](https://github.com/banodoco/otto/issues/65) (which astrid-dev guidance moves to Otto);
+  - [#113](https://github.com/banodoco/otto/issues/113) (a complete evidence-led learning lifecycle);
+  - [#47](https://github.com/banodoco/otto/issues/47) (the release procedure, generalised beyond Otto).
+
+## Sequence and readiness
+
+1. **SW-1** cuts the contract to what both witnesses use.
+2. **RS1** reviews it.
+3. **SW-2 to SW-7** build.
+4. **SW-8:** Otto dev adopts.
+5. **R** reviews, then a release.
+6. **SW-9:** astrid-dev adopts.
+7. **SW-10** runs the rehearsal.
+8. **SW-11:** the owner's next development workspace starts from the template.
+
+Details are in [tasks.md](tasks.md). Recording this plan does not authorize implementation.
+
+## Interfaces and handoff
+
+**Consumes:**
+- organisation templates' model and inheritance;
+- declared workspace shapes;
+- declared transitions;
+- release-lane delivery;
+- contribution automation.
+
+**Produces:**
+- the software development template;
+- the auto-merge effect;
+- the evidence readers;
+- an Otto release;
+- adoption receipts for Otto dev and astrid-dev;
+- the rehearsal record.
+
+## Completion
+
+- `otto new --template software` produces a workspace that passes `otto check` and runs a full cycle through a release to Final.
+- Otto dev releases and publishes its package through the template, with no `dev/delivery.py`.
+- astrid-dev's remaining local code is only its product binding, each item with its reason.
+- The rehearsal passes with no file from astrid-dev.
+
+## Relationships
+
+| Relation | Target | Role |
+| --- | --- | --- |
+| bridges-gap | gap:new-organisation-needs-a-copy | primary |
+| bridges-gap | gap:workspaces-carry-generic-code | supporting |
+| bridges-gap | gap:guards-not-in-the-package | supporting |
