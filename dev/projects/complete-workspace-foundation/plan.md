@@ -50,3 +50,10 @@ Otto owns implementation and common proof. Otto dev consumes the candidate as it
 - Upgrade a populated workspace to the exact candidate without recreating it; common guidance and template selection update, local authored bytes and historical records remain intact, generated output converges, and existing installations are protected. A changed common input is visible to the relevant proof rather than reporting stale evidence as current.
 - `guidance/run-contract.md` no longer exists in the candidate, and nothing in candidate guidance, the starter or the docs links to it. Otto dev's own pointer changes at RD-7 adoption. A fresh actor finds the right rule from its role page, for at least the Lead check-in, worker hand-off, owner-go refusal and review-stop cases, from the installed wheel.
 - Otto dev, a Dev-shaped fixture and a Marketing-shaped fixture use the same common implementation with different vocabulary. Existing applicable deterministic tests, clean-wheel and upgrade controls pass; record actual behavioral evidence and limits separately. No dependency on an Astrid-dev checkout or uncoordinated consumer migration.
+
+## Relationships
+
+| Relation | Target | Role |
+| --- | --- | --- |
+| bridges-gap | gap:new-organisation-needs-a-copy | primary |
+| bridges-gap | gap:pin-bump-misses-copies | supporting |
