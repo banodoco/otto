@@ -169,6 +169,7 @@ class DeliveryGuardsTests(unittest.TestCase):
         self.lane("current", "continuing", "active", "missing")
         errors = self.check("relationship-validity")
         self.assertTrue(any("unknown project:missing" in error for error in errors), errors)
+        self.publish()
         self.assertRefused(self.invoke(), "unknown project:missing")
 
     def test_conflicting_current_lanes_refuse_but_historical_backlog_and_continuation_pass(self):
@@ -390,7 +391,7 @@ class DeliveryGuardsTests(unittest.TestCase):
 
     def test_stale_qualification_refused_from_selected_source(self):
         path = self.root / "releases/current.md"
-        path.write_text(path.read_text() + "\n| Gate | Claim | Receiver | Requirement |\n"
+        path.write_text(path.read_text() + "\n## Qualification\n\n| Gate | Claim | Receiver | Requirement |\n"
                         "| --- | --- | --- | --- |\n"
                         "| release-ready | candidate-build | manager-one | pass |\n"
                         "| release-ready | installed-package | manager-one | pass |\n")
