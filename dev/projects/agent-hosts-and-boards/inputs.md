@@ -20,14 +20,14 @@
 
 **Proof and limits:** live delivery and wake on a disposable board; restart and BLOCKED cases. No claim for hosts without an adapter.
 
-**Review rounds:** recommend RS1 (one round, on HB-1) and R (one round, before release). The owner decides.
+**Review rounds:** RS1 and R, one round each (owner, 5 December 2026, in the planning session: "I agree with your recommendations on those open issues").
 
 **Run start:** Prepared — [mechanism lane](../../releases/organisations/briefs/mechanism.md) of the [organisations release](../../releases/organisations.md); waiting for the owner's go on that brief. The brief says when each card starts.
 
 ## Owner decisions
 
-- [ ] **D1 — Where the Codex-in-Claude-cloud adapter lives:** in the Otto repository as an optional module, or as a separate package. Recommend inside Otto: Otto's own development uses the same host, so it has two users.
-- [ ] **D2 — When HB-1 starts:** after M2, or now as a read-only inventory in a cloud session. Recommend now for HB-1 only.
+- [x] **D1 — Where the Codex-in-Claude-cloud adapter lives:** Inside the Otto repository, as an optional module. Decided (owner, 5 December 2026, in the planning session: "I agree with your recommendations on those open issues").
+- [x] **D2 — When HB-1 starts:** Now, as a read-only inventory. Decided (owner, 5 December 2026, in the planning session: "I agree with your recommendations on those open issues").
 
 ## Source identities
 

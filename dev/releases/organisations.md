@@ -2,13 +2,13 @@
 
 **Release:** organisations
 
-**Status:** prepared
+**Status:** active
 
-**State:** Draft. Lanes are set; each lane waits for the owner's go on its brief. Nothing runs before then.
+**State:** launching. Both lane briefs have the owner's go (5 December 2026); their orchestrator sessions are next.
 
 **Owner:** POM
 
-**Release lead:** not yet named; the owner names the Lead's session. The Lead signs `organisations-lead`.
+**Release lead:** the owner's existing Lead session, signing `organisations-lead`. It records its session id on its board at start.
 
 **Board:** the Lead's board, opened at launch and linked here.
 
@@ -42,9 +42,9 @@ Membership is authored in each lane brief's Relationships table.
 
 | Lane | Projects, in order | Brief | Board | Orchestrator |
 | --- | --- | --- | --- | --- |
-| mechanism | declared workspace shapes → declared transitions; agent hosts and boards alongside | [briefs/mechanism.md](organisations/briefs/mechanism.md) | opened at launch | `mechanism-orchestrator`, not started |
-| templates | organisation templates → software development template; workspace management and guided organisation design alongside | [briefs/templates.md](organisations/briefs/templates.md) | opened at launch | `templates-orchestrator`, not started |
-| Lead | — | this page | opened at launch | `organisations-lead`, not named |
+| mechanism | declared workspace shapes → declared transitions; agent hosts and boards alongside | [briefs/mechanism.md](organisations/briefs/mechanism.md) | opened at launch | `mechanism-orchestrator`, a new session started by `otto-workspace-orchestrator` after the go |
+| templates | organisation templates → software development template; workspace management and guided organisation design alongside | [briefs/templates.md](organisations/briefs/templates.md) | opened at launch | `templates-orchestrator`, a new session started by `otto-workspace-orchestrator` after the go |
+| Lead | — | this page | opened at launch | `organisations-lead`, the owner's existing Lead session |
 
 **Why two lanes** (owner's direction, 5 December 2026: split in two where the split is natural; one orchestrator per project is too much coordination). The mechanism lane changes how Otto works: its loaders, transition engine, boards and effects. The templates lane changes what workspaces are made of: templates, guidance and the management workspace. Projects that build on each other share a lane. Each lane's orchestrator runs its projects itself with a Codex worker per card, so the release has one Lead and two orchestrators, not a session per project.
 
@@ -104,15 +104,16 @@ Each project's remaining claims come to the Lead, who maps each to a promise, a 
 - **Hierarchy:** release → lane brief → project pack → task card; one home per fact, linked upward, and a lower rung may narrow a ruling but never widen it (owner, 5 December 2026).
 - **Slice landing:** a project lands an accepted slice on Otto main (its contract, or merged cards with their focused proof and green CI) so the other lane builds from main. The Lead approves and merges each slice and project PR (owner's go on each brief delegates this; package tags stay with the owner).
 - **Planning on main:** planning is merged to main before it is handed over (owner, 5 December 2026).
-- **Alongside workspace-delivery:** that release keeps its own lead, the workspace orchestrator. Before a card starts, its lane checks the RESERVE posts on #56 to #72 and avoids reserved paths. Collisions are settled with workspace-delivery's lead on #56. astrid-dev changes wait for its AD-4.
+- **Sessions:** the existing `otto-workspace-orchestrator` keeps workspace-delivery until it closes; a lane is never handed over mid-plan. After each lane brief's go, it creates that lane's orchestrator session and sends the brief's launch line. Fresh sessions run the two new lanes (owner, 5 December 2026).
+- **Alongside workspace-delivery:** that release keeps its own lead, the workspace orchestrator, which reports its status to `organisations-lead` for anything that crosses releases. Before a card starts, its lane checks the RESERVE posts on #56 to #72 and avoids reserved paths. Collisions are settled with workspace-delivery's lead on #56. astrid-dev changes wait for its AD-4.
 - **Procedure source:** the [bootstrap](organisations/references/astrid-execution.md) until Otto's release and lane delivery and the Lead and lane procedures (software development template SW-7) are released. This release is their second witness.
 
-## Lead launch
+## Lead orientation
 
-The owner sends this to the Lead's session once this page and both briefs are on main:
+The owner sends this to the existing Lead session:
 
 ~~~text
-You are organisations-lead, the release lead for the organisations release in banodoco/otto. Read dev/releases/organisations.md on main, then both lane briefs and the bootstrap. Open your board, bring the owner each lane brief for its go and the owner decisions the first cards need, then run the hourly, six-hourly and daily check-ins this page sets. Coordinate with workspace-delivery's lead on #56.
+You are organisations-lead, the release lead for the organisations release in banodoco/otto. Read dev/releases/organisations.md on main, then both lane briefs and the bootstrap. Open your board and record your session there. Both lane briefs have the owner's go and their projects' owner decisions are recorded. Ask otto-workspace-orchestrator on #56 to start the two lane orchestrator sessions with the briefs' launch lines. Run the hourly, six-hourly and daily check-ins this page sets, and coordinate with otto-workspace-orchestrator, which keeps workspace-delivery until it closes.
 ~~~
 
 ## Relationships

@@ -29,15 +29,15 @@ The second's findings 1–9 become DS-1 fixtures. RS1 reviews the prototype.
 
 No claim about live sends, consent or concurrency.
 
-**Review rounds:** Recommend RS1 (one round, on the DS-1 prototype) and R (one round, before the release). The owner decides.
+**Review rounds:** RS1 and R, one round each (owner, 5 December 2026, in the planning session: "I agree with your recommendations on those open issues").
 
 **Run start:** Prepared — [mechanism lane](../../releases/organisations/briefs/mechanism.md) of the [organisations release](../../releases/organisations.md); waiting for the owner's go on that brief. The brief says when each card starts.
 
 ## Owner decisions
 
-- [ ] **D1 — When DS-1 starts:** now, as a read-only prototype on a scratch Otto branch in a cloud session that touches no path the workspace-delivery lane has reserved, or after M2. Recommend now; the release itself still follows M2.
-- [ ] **D2 — Marketing's approval rules:** keep exact-version approval as a named local check, or express it fully as declared states. Recommend the named local check: it is Marketing's consent policy and should stay visibly theirs.
-- [ ] **D3 — Issues as references:** the external `issue` kind referenced from records and rows with no live fetch, or also read typed fields from issue bodies (needs GitHub access in checks). Recommend references only now; revisit with contribution automation's intake.
+- [x] **D1 — When DS-1 starts:** Now, as a read-only prototype in disposable copies; the package release still follows M2. Decided (owner, 5 December 2026, in the planning session: "I agree with your recommendations on those open issues").
+- [x] **D2 — Marketing's approval rules:** A named local check, kept visibly Marketing's. Decided (owner, 5 December 2026, in the planning session: "I agree with your recommendations on those open issues").
+- [x] **D3 — Issues as references:** References only, with no live fetch; revisit with contribution automation's intake. Decided (owner, 5 December 2026, in the planning session: "I agree with your recommendations on those open issues").
 
 ## Source identities
 
