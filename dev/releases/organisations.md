@@ -4,13 +4,13 @@
 
 **Status:** active
 
-**State:** launching. Both lane briefs have the owner's go (5 December 2026); their orchestrator sessions are next.
+**State:** launching. Both lane briefs have the owner's go (5 December 2026); the Lead's board is open and the lane orchestrator sessions are created as idle placeholders, waiting for the owner's launch messages.
 
 **Owner:** POM
 
 **Release lead:** the **Otto Lead** session ([session_011EzfW1Lc24EARJQsmbgNfo](https://claude.ai/code/session_011EzfW1Lc24EARJQsmbgNfo)), which is also workspace-delivery's lead and lane orchestrator (signing `otto-workspace-orchestrator` there). Here it signs `organisations-lead`.
 
-**Board:** the Lead's board, opened at launch and linked here.
+**Board:** the Lead's board, [#127](https://github.com/banodoco/otto/issues/127).
 
 **Package version:** chosen at publication; see Package milestones.
 
@@ -42,9 +42,9 @@ Membership is authored in each lane brief's Relationships table.
 
 | Lane | Projects, in order | Brief | Board | Orchestrator |
 | --- | --- | --- | --- | --- |
-| mechanism | declared workspace shapes → declared transitions; agent hosts and boards alongside | [briefs/mechanism.md](organisations/briefs/mechanism.md) | opened at launch | `mechanism-orchestrator`, a session the Lead creates as a placeholder; it starts on the owner's launch message |
-| templates | organisation templates → software development template; workspace management and guided organisation design alongside | [briefs/templates.md](organisations/briefs/templates.md) | opened at launch | `templates-orchestrator`, a session the Lead creates as a placeholder; it starts on the owner's launch message |
-| Lead | — | this page | opened at launch | `organisations-lead`: the Otto Lead session |
+| mechanism | declared workspace shapes → declared transitions; agent hosts and boards alongside | [briefs/mechanism.md](organisations/briefs/mechanism.md) | opened at launch | `mechanism-orchestrator`, the placeholder session [session_011EzfW2wSoUEAWA4VcZjbsZ](https://claude.ai/code/session_011EzfW2wSoUEAWA4VcZjbsZ); it starts on the owner's launch message |
+| templates | organisation templates → software development template; workspace management and guided organisation design alongside | [briefs/templates.md](organisations/briefs/templates.md) | opened at launch | `templates-orchestrator`, the placeholder session [session_011EzfW4goHrw646kS9JkUGY](https://claude.ai/code/session_011EzfW4goHrw646kS9JkUGY); it starts on the owner's launch message |
+| Lead | — | this page | [#127](https://github.com/banodoco/otto/issues/127) | `organisations-lead`: the Otto Lead session |
 
 **Why two lanes** (owner's direction, 5 December 2026: split in two where the split is natural; one orchestrator per project is too much coordination). The mechanism lane changes how Otto works: its loaders, transition engine, boards and effects. The templates lane changes what workspaces are made of: templates, guidance and the management workspace. Projects that build on each other share a lane. Both lanes run on the ChatGPT option (owner, 5 December 2026): each lane's orchestrator is a Claude cloud session, each project has a Codex-app manager the owner opens by hand, and each task runs in its own ChatGPT chat.
 
