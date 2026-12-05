@@ -1,0 +1,130 @@
+# Declared workspace shapes
+
+**Project:** Declared workspace shapes
+
+**Goal:** A workspace declares the shape of its records in `otto.toml`: fields, links, keyed tables, dates, issue references and the lists people read. Otto checks and generates everything that follows, so Astrid Marketing runs with no local Python for common shape and astrid-dev keeps only its genuine domain rules.
+
+**Status:** queued
+
+**Owner:** POM; manager not yet assigned
+
+**Estimate:** Provisional, to be measured at DS-1:
+- about 2 weeks of engineering for the Otto capability and Marketing adoption;
+- 1–1.5 weeks for astrid-dev adoption in its own window.
+
+Package and review waits are excluded. Split any card over three days before dispatch.
+
+**Waiting on:** the owner's go on the [mechanism lane brief](../../releases/organisations/briefs/mechanism.md), which says when each card starts. Cross-project waits are on specific cards landing on main, listed in the [release's joins](../../releases/organisations.md#joins-between-lanes).
+
+## Outcome and scope
+
+Otto gains one small, declared layer over its existing records, graph, checks and views:
+
+1. **Field bindings.**
+   - A kind declares which header fields it has.
+   - A field can be `required`, take `one_of` a few values, be a `date` or `url`, or be a `ref` that emits a named relation with a fixed or authored role.
+   - **States per kind.** A kind declares its own state words and maps each to one of five shared categories: waiting, active, blocked, done, cancelled. This replaces Otto's unused fixed status list (`otto/lifecycle.py`), and the Now view reads it instead of hard-coding "active".
+   - **Dates.** Each date field declares its role: due, starts, ends or happens. A `date` value is an ISO date, optionally with a time and zone (astrid-dev's freeze is "09:00 Europe/Berlin"). A kind may declare one word meaning unset ("TBD", "not set yet"). A `date-range` value covers Marketing's campaign dates and a release's freeze-to-cut window. Impossible dates such as 2026-02-31 are refused.
+   - State categories, date roles and holders are the shared skeleton that [workspace management](../workspace-management/plan.md) reads from every workspace, whatever its template.
+   - Bindings read exact authored occurrences, so an indented, duplicated or misspelt line is reported, not dropped.
+   - Bindings work for compact `[kinds.*]` and for adapter-owned `[[record_kinds]]`, without a second identity.
+   - A relation a binding emits is independent of any pipeline. A pipeline constrains only the relations it names, so a record outside the pipeline's stages (for example a Marketing outreach loop) names a channel through its own relation, with no relaxation of conformance ([#107](https://github.com/banodoco/otto/issues/107), [#42](https://github.com/banodoco/otto/issues/42)).
+2. **Located tables.**
+   - A kind declares a table by its document (for example the sibling `tasks.md`), its exact header and its selection scope.
+   - Keys are optional: an explicit column, or the leading token of a cell, as today's task reader does.
+   - A table may declare a holder column, so who holds a task is written one way.
+   - Reads and row effects use the same selector, so a write can never land in the wrong section.
+3. **Row addresses.**
+   - Owner record, table and key, written `tires-01:post-3` or "Plan 66 CC-13b" through the target kind's existing ID policy.
+   - A typed column can reference a row in another record. References are checked to exist.
+   - Readiness is not decided here: that stays with milestones (DS-7) and with astrid-dev.
+4. **Issue references.**
+   - `issue` is available as a built-in external kind, identified by GitHub number (`#123`, or `owner/repo#123`), with no file and no live fetch.
+   - Records and table rows can reference issues and declare relations to them. A release can list the issues it fixed, and a campaign can list the critiques and ideas raised about it.
+   - A table can emit its relations only while its owning record is in a declared state. This preserves astrid-dev's frozen issue ledger.
+5. **Projections.**
+   - `list`: records of a kind, chosen columns, an order source, and optional row counts by state.
+   - `backlinks`: records and rows that point here, optionally grouped under each record. This covers Marketing's "posts on this channel".
+   - `calendar`: rows by a date column.
+   - Now can include any kind with a lifecycle status, as a workspace option. The default output stays unchanged.
+6. **Named local functions and a public API.**
+   - Where a rule or view is genuinely local, a declaration names a function in the workspace module, for example `check = "local:exact_approval"`.
+   - Workspace code uses public Otto functions only. No consumer imports a private helper.
+7. **Milestones.** Carried over from the superseded [milestones and calendar](../milestones-calendar/plan.md) project:
+   - milestones are a declared table on their owning record;
+   - Otto adds the readiness evaluation with an explicit as-of date, the milestone vocabulary, guidance and the unified calendar.
+
+**Adoption is part of this project:**
+- **Astrid Marketing:** all common shape moves to declarations. `scripts/workspace.py` is deleted, apart from named local policy such as exact-version approval. Posts get stable IDs, ideas and critiques become linked issues, and the Tires campaign adopts milestones.
+- **astrid-dev:**
+  - plan and gap headers, release and lane tables, the issue ledger, task tables of live plans and cross-plan task references move to declarations;
+  - the [AD-1](https://github.com/banodoco/otto/tree/a8af9d2edd399693c37a663db7c0c36203630157/dev/projects/astrid-dev-adoption/evidence) "keep-as-local" residue is re-examined against this capability;
+  - domain logic (release gates, custody, readiness, public export) stays local on the public API.
+- **Otto dev and the `otto new` starter** declare their own shapes.
+
+**Out of scope:**
+- expressions or computed rules across records, and a query language;
+- consent semantics, sends and conditional writes (all [declared transitions](../declared-transitions/plan.md));
+- per-template project main files (Foundation's template owner decides);
+- discovery and stand-up guidance ([guided organisation design](../guided-organisation-design/plan.md));
+- any change to the running workspace-delivery release.
+
+**Rule for growth:** a new type needs a witnessed use in two workspaces; otherwise it is a named local function.
+
+## Existing work and decision
+
+This project supersedes two queued projects:
+- [Declarative workspace modelling](../declarative-workspace-modelling/plan.md), whose whole scope it carries, including its issues #39, #40, #42, #45, #105 and #107;
+- [Milestones and calendar](../milestones-calendar/plan.md), whose outcome it carries as DS-7, with the Marketing calendar adoption folded into DS-9.
+
+Both are kept, marked cancelled with the reason, so their links and history survive.
+
+The design comes from the [record-model proposal](../../proposals/record-model/design.md) and its two independent sense checks:
+- the [first](../../proposals/record-model/evidence/sense-check.md), HOLD, with recorded [dispositions](../../proposals/record-model/dispositions.md);
+- the [second](../../proposals/record-model/evidence/sense-check-2.md), HOLD.
+
+The second supported header bindings, after five bindings reproduced all 22 Marketing edges. Its blocking findings 1–9 are the acceptance fixtures for DS-1. They are weighed as evidence, not adopted wholesale. In particular, this project does not require every astrid-dev reader to disappear, only those that read common shape.
+
+[Declared transitions](../declared-transitions/plan.md) and [guided organisation design](../guided-organisation-design/plan.md) remain separate. They consume this project's bindings, tables and row addresses.
+
+## Sequence and readiness
+
+1. **DS-1 builds a working prototype rather than another paper design.** It covers the whole Marketing workspace in a disposable copy, plus one astrid-dev slice: plan headers and gap links through `[[record_kinds]]`, Plan 107's tasks, the HP-1 references and the issue ledger.
+2. **RS1 reviews the prototype and its fixtures**, one round.
+3. **DS-2 to DS-7 harden it.**
+4. **DS-8 and R qualify it**, and an Otto minor version is released after M2.
+5. **Marketing adopts in one PR (DS-9).**
+6. **astrid-dev adopts in two steps after AD-4 (DS-10, DS-11).**
+7. **Otto dev and the starter follow (DS-12).**
+
+Run DS-1 in a cloud session, not through the shared Chrome. Details are in [tasks.md](tasks.md). Recording this plan does not authorize implementation.
+
+## Interfaces and handoff
+
+**Consumes:**
+- Otto `main` at dispatch: the record resolver, header reader, relationship graph and pipelines, check registry, view writers, `read_task_rows` and `_row_effect`;
+- the [AD-1 inventory](https://github.com/banodoco/otto/tree/a8af9d2edd399693c37a663db7c0c36203630157/dev/projects/astrid-dev-adoption/evidence);
+- each consumer's exact pin and head.
+
+**Produces:**
+- the declaration schema in `docs/contract.md`;
+- the public functions;
+- an Otto release;
+- one adoption receipt per consumer: old and new pins, deleted code, remaining local functions with reasons, parity results, revert.
+
+Declared transitions builds on DS-2, DS-3 and DS-6. Guided organisation design can teach the declarations at stand-up.
+
+## Completion
+
+- **Marketing:** a new piece, channel or campaign is set up by template and header lines alone. `otto check` reports a misspelt channel, an unknown series, a bad date, a duplicate post ID or a missing approval at its line. Every series, channel and campaign page and the calendar are generated without Marketing Python. The only remaining local code is named policy, with its reason.
+- **astrid-dev:** plan, gap, release, lane, issue-ledger and live task-table shapes are declared. `Plan 66 CC-13b` resolves or fails at its line. The 131 frozen issue memberships and the generated catalog and status snapshot are unchanged. Remaining Python is domain logic on the public API.
+- **Both consumers:** parity is shown in disposable copies (pinned against candidate, independently): records, located edges, diagnostics and view bytes, with deliberate tightenings listed separately. Each consumer cuts over in one PR with a tested revert, on a released package.
+- **Negative cases refused with locations:** a dropped or duplicated header field, an ambiguous table or key, an unknown row or issue reference, a write to the wrong section, and edited historical content beyond the grandfathered base.
+
+## Relationships
+
+| Relation | Target | Role |
+| --- | --- | --- |
+| bridges-gap | gap:workspaces-carry-generic-code | primary |
+| bridges-gap | gap:no-view-across-workspaces | supporting |
+| bridges-gap | gap:operational-state-reflects-reality | supporting |
