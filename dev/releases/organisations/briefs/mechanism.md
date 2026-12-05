@@ -6,7 +6,7 @@
 
 **Status:** active
 
-**State:** go given; waiting for the owner to start this lane's orchestrator session from the Lead's launch message.
+**State:** go given; the Lead creates this lane's orchestrator session as a placeholder, which starts on the owner's launch message.
 
 **Go:** given (owner, 5 December 2026, in the planning session: "I agree with your recommendations on those open issues"). It covers this brief, its projects' owner decisions and their review rounds, and delegates merging accepted slices and project PRs to main to the Lead.
 
@@ -108,7 +108,7 @@ None yet. A question that comes up twice gets its answer here, dated, with who r
 
 ## Launch
 
-The Lead gives the owner this line, and the owner pastes it into a new Claude cloud session:
+The Lead creates this lane's session as an idle placeholder (release page, Sessions and launches) and gives the owner its link with this line. The owner sends the line in that session:
 
 ~~~text
 You are mechanism-orchestrator for the mechanism lane of the organisations release in banodoco/otto. Read dev/releases/organisations.md on main, then dev/releases/organisations/briefs/mechanism.md and the bootstrap it links, ChatGPT option first. The brief is your whole job. First, give me, the owner, your manager list: for each of the lane's three projects, either a new Codex-app manager (open its board and give me its LAUNCH to paste) or an existing manager thread to reuse (name it and give me the message that redirects it). Post GO for DS-1, DT-1 and HB-1 once each manager posts PREFLIGHT-COMPLETE, and report every 30 minutes on your lane board to organisations-lead, whose board is <Lead board URL>.
