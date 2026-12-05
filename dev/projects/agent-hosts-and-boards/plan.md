@@ -1,0 +1,109 @@
+# Agent hosts and boards
+
+**Project:** Agent hosts and boards
+
+**Goal:** Any Otto workspace can run its agent sessions the way astrid-dev does:
+- addressed board messages actually reach the right session and wake it;
+- a session runs on a host through a standard adapter that starts, wakes, keeps alive and stops it;
+- the organisation can see who is quiet, who is waiting and what each model did;
+- a run's readiness is checked before dispatch.
+
+All of this works without astrid-dev's scripts.
+
+**Status:** queued
+
+**Owner:** POM; manager not yet assigned
+
+**Estimate:** not given. Size it at HB-1. Independent of declared workspace shapes and declared transitions.
+
+**Waiting on:**
+- the independent sense check of the [Otto-only organisation design](../../proposals/otto-only-organisation/design.md);
+- the running workspace-delivery release's M2.
+
+## Outcome and scope
+
+1. **Board delivery and wake.**
+   - `otto board read` and `otto board watch`, with a per-session cursor and a wake filter that separates messages needing action from status traffic.
+   - Boards continue past GitHub's 2,500-comment cap instead of failing ([#98](https://github.com/banodoco/otto/issues/98)).
+   - Creating a board or issue is exactly-once by direct lookup, not by the lagging list endpoint ([#71](https://github.com/banodoco/otto/issues/71)).
+   - Absorbs astrid-dev's [Plan 119, board message delivery](https://github.com/banodoco/astrid-dev/tree/01f781b2c9154b354cdaf1b26e63c85056bf7782/plans/119-board-message-delivery), which is queued and unassigned but is Otto mechanism.
+2. **A host adapter contract.**
+   - An adapter answers one question: where does a session run, and how is it started, woken, kept alive and stopped?
+   - The contract covers:
+     - run states;
+     - a heartbeat;
+     - a final `RUN-STATUS: DONE|BLOCKED` line;
+     - a restart cap;
+     - an environment allow-list.
+   - Codex in a Claude cloud container ships as an optional adapter, because Otto's own development and astrid-dev both use it. Other hosts plug in the same way.
+   - This has nothing to do with GPUs or product infrastructure.
+3. **Board roster and health.** Who is where. Signals for:
+   - quiet sessions;
+   - unanswered asks;
+   - load;
+   - merges without an accepting review;
+   - closed lines;
+   - moved dependencies.
+
+   Thresholds are workspace settings.
+4. **Model-usage recorder.** An append-only record of which route ran which work, marked runtime-observed or self-reported, with a summary for review. The rule already exists in the run contract.
+5. **Run readiness.** `run prepare` and `run check-start`: a read-only check, against the pinned planning source, of what blocks a run, kept separate from owner decisions.
+6. **Guidance.** Host-specific text (cloud scheduling, keep-awake) moves out of Otto's core guidance into references beside each adapter.
+
+**Adoption is part of this project:**
+- **Otto dev's own lanes** run on it first. This addresses the "managers do not wake themselves" problems in [#103](https://github.com/banodoco/otto/issues/103) wherever the host allows.
+- **astrid-dev** retires:
+  - `agent/shared/run-contract/inbox.py`;
+  - the `codex-in-claude-cloud` scripts;
+  - `scripts/board_health.py`, `model_usage.py` and `run_prepare.py`;
+  - the generic part of `boards.py`.
+
+  The astrid-dev owner closes Plan 119 as superseded.
+
+**Out of scope:**
+- the content of a workspace's operating model ([organisation templates](../organisation-templates/plan.md));
+- product infrastructure such as `runpod-lifecycle`;
+- any change to the running release.
+
+**Rule for growth:** an adapter or signal enters Otto only when two workspaces use it.
+
+## Existing work and decision
+
+- **Design:** the [Otto-only organisation design](../../proposals/otto-only-organisation/design.md#38-running-agents), section 3.8.
+- **Builds on:**
+  - `otto/boards.py` (message vocabulary; no transport);
+  - Foundation's start-session, check-in, hand-over and settings guidance.
+- **Issues it tackles:** [#98](https://github.com/banodoco/otto/issues/98), [#71](https://github.com/banodoco/otto/issues/71), and the waking and liveness parts of [#103](https://github.com/banodoco/otto/issues/103).
+
+## Sequence and readiness
+
+1. **HB-1** sets the contracts and inventory.
+2. **RS1** reviews them.
+3. **HB-2 to HB-7** build.
+4. **HB-8:** Otto dev runs on it.
+5. **R** reviews, then a release.
+6. **HB-9:** astrid-dev adopts.
+
+It can start after M2, in parallel with declared workspace shapes. Details are in [tasks.md](tasks.md). Recording this plan does not authorize implementation.
+
+## Interfaces and handoff
+
+**Consumes:**
+- `otto/boards.py` and `otto/effects.py`;
+- Foundation's session guidance and settings;
+- astrid-dev Plan 119's design and the `codex-in-claude-cloud` scripts as evidence.
+
+**Produces:**
+- board read and watch commands;
+- the host adapter contract and the Codex-in-Claude-cloud adapter;
+- health, usage and readiness commands;
+- an Otto release;
+- adoption receipts for Otto dev and astrid-dev.
+
+## Completion
+
+- **Delivery:** an addressed message posted to a board reaches the intended session and wakes it through an adapter.
+- **Liveness:** a killed session restarts within its cap, or reports BLOCKED.
+- **Health:** board health and usage reports run on Otto dev and astrid-dev with each workspace's thresholds.
+- **Readiness:** `run check-start` refuses a run whose record does not match the pinned source.
+- **astrid-dev:** none of the listed scripts remain.

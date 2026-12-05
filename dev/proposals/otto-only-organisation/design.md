@@ -265,6 +265,8 @@ Each item is a value, a named function or an adapter choice, using only section 
 
 ## 6. What this means for the projects
 
+The two new projects exist as queued plans: [organisation templates](../../projects/organisation-templates/plan.md) and [agent hosts and boards](../../projects/agent-hosts-and-boards/plan.md).
+
 **Running release (no scope change asked of it):**
 - Release-lane delivery should take two small items or hand them on:
   - direct release → project membership;
