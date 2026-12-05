@@ -107,8 +107,8 @@ Each project's remaining claims come to the Lead, who maps each to a promise, a 
 - **Sessions and launches** (owner, 5 December 2026):
   1. The owner messages the Otto Lead. It stays workspace-delivery's lead and lane orchestrator until that release closes, and leads this release too.
   2. The Lead gives the owner the launch message for each lane orchestrator, and the owner starts those two Claude cloud sessions.
-  3. Each lane orchestrator gives the owner its manager list: which projects get a new Codex-app manager (with its `LAUNCH`) and which reuse an existing manager thread whose own project has finished, so its context is still fresh enough. The owner opens or redirects each thread.
-- **Alongside workspace-delivery:** the Lead holds both releases, so it settles collisions between them itself and records them on #56. Before a card starts, its lane checks the RESERVE posts on #56 to #72 and avoids reserved paths. astrid-dev changes wait for its AD-4.
+  3. Each lane orchestrator gives the owner its manager list: which projects get a new Codex-app manager (with its `LAUNCH`) and which reuse an existing manager thread. A thread is reused only when the Lead has named it on #56 as free (its own project finished, context still fresh enough) and assigned it to one lane. The owner opens or redirects each thread.
+- **Alongside workspace-delivery:** the Lead holds both releases, so it settles collisions between them itself and records them on #56. Before each `GO`, the lane orchestrator reads the RESERVE posts on #57, #58, #59, #61 and #72 and names any overlap in the `GO`. astrid-dev changes wait for its AD-4.
 - **Procedure source:** the [bootstrap](organisations/references/astrid-execution.md) until Otto's release and lane delivery and the Lead and lane procedures (software development template SW-7) are released. This release is their second witness.
 
 ## Lead orientation
@@ -116,7 +116,7 @@ Each project's remaining claims come to the Lead, who maps each to a promise, a 
 The owner sends this to the Otto Lead session:
 
 ~~~text
-You also lead the organisations release in banodoco/otto, signing organisations-lead there; you stay workspace-delivery's lead and lane orchestrator until it closes. Read dev/releases/organisations.md on main, then both lane briefs and the bootstrap. Both briefs have the owner's go and every owner decision for their projects is recorded. Open your organisations board. Then give me, the owner, the launch message for each of the two lane orchestrators (mechanism and templates) exactly as I should paste it into a new Claude cloud session; I will start them. From then on run the check-ins the release page sets, and settle anything between the two releases yourself, on #56.
+You also lead the organisations release in banodoco/otto, signing organisations-lead there; you stay workspace-delivery's lead and lane orchestrator until it closes. Read dev/releases/organisations.md on main, then both lane briefs and the bootstrap. Both briefs have the owner's go and every owner decision for their projects is recorded. Open your organisations board, titled "Otto organisations — Lead board", and link it in the release page. On #56, name any workspace-delivery manager thread that is free to reuse and assign it to one lane, or say none is. Then give me, the owner, the launch message for each of the two lane orchestrators (mechanism and templates), from the Launch section of each brief with your board URL filled in, exactly as I should paste it into a new Claude cloud session; I will start them. Say which repositories to attach: banodoco/otto and banodoco/astrid-dev for both, and banodoco/astrid-marketing for mechanism. From then on run the check-ins the release page sets, and settle anything between the two releases yourself, on #56.
 ~~~
 
 ## Relationships
