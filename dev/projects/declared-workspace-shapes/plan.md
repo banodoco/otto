@@ -25,6 +25,7 @@ Otto gains one small, declared layer over its existing records, graph, checks an
    - A field can be `required`, take `one_of` a few values, be a `date` or `url`, or be a `ref` that emits a named relation with a fixed or authored role.
    - Bindings read exact authored occurrences, so an indented, duplicated or misspelt line is reported, not dropped.
    - Bindings work for compact `[kinds.*]` and for adapter-owned `[[record_kinds]]`, without a second identity.
+   - A relation a binding emits is independent of any pipeline. A pipeline constrains only the relations it names, so a record outside the pipeline's stages (for example a Marketing outreach loop) names a channel through its own relation, with no relaxation of conformance ([#107](https://github.com/banodoco/otto/issues/107), [#42](https://github.com/banodoco/otto/issues/42)).
 2. **Located tables.**
    - A kind declares a table by its document (for example the sibling `tasks.md`), its exact header and its selection scope.
    - Keys are optional: an explicit column, or the leading token of a cell, as today's task reader does.
