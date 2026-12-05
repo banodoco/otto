@@ -27,7 +27,7 @@
    - Is the mechanism, templates and binding split sound?
    - What exactly should "empty" contain? Compare with Foundation's base roles, workstreams and guidance, which every workspace inherits today. Should those stay in the base or move into the templates?
    - Is there a smaller way to pass the clean-room test?
-4. **Extension points.** Is section 4's list complete and minimal for every item in section 5? Is anything in section 5 not expressible through them?
+4. **Custom code.** The owner wants support only for kinds of custom code witnessed in two workspaces; people can still run any code. Check section 4 against all three workspaces: are the witnesses real? Is a kind missing, or a hook proposed with one witness? Is anything in section 5 not expressible through the hooks listed?
 5. **Projects.** Check section 6 against the running and queued plans:
    - Do the additions to release-lane delivery, declared workspace shapes and declared transitions fit those projects' scope and timing?
    - Are the two new projects (reference operating model; agent hosts and boards) the right cut?

@@ -8,7 +8,7 @@
 - **organisation templates** a person can choose at `otto new` (Otto itself ships empty): a software development template holding the lifecycle, release commands, evidence gates and forms that astrid-dev hand-built, and a marketing template from Astrid Marketing;
 - an owned home for **running agents** (mailbox delivery, host adapters, health, readiness).
 
-Add those two projects, one extension point (workspace commands and reports), and a clean-room proof. With them, astrid-dev becomes Otto plus its content plus a short, named product binding.
+Add those two projects and a clean-room proof. Custom code needs no new framework: Otto supports only the kinds of custom code two workspaces already use (section 4), and everything else is the workspace's own code on Otto's public API. With them, astrid-dev becomes Otto plus its content plus a short, named product binding.
 
 **Evidence:**
 - Three research passes on 5 December 2026:
@@ -126,7 +126,7 @@ Otto's `lifecycle.py` already names the "completion assessment" need, but nothin
 |---|---|---|
 | Catalog, status snapshot, backlinks, calendar | DS-5 | Projection declarations |
 | Status-definition and check-catalog views; copy blocks from one source | **new: small, in DS-5** | — |
-| **Workspace commands and read-only reports.** `otto/cli.py` is a fixed parser; workspaces can only add transitions | **new: DS-6 extension.** `[commands]` registering named local functions as `otto <group> <name>`, with a report type that prints tables | `projects` query, `release status`, `sweep-check`: the `astrid_dev.py` wrapper retires |
+| Workspace commands and reports (`otto/cli.py` is a fixed parser) | **Not added.** Only astrid-dev wraps Otto in its own command line, and its generic reports (project query, release status, readiness) move into the software development template. What remains is a plain script on the public API | Its own scripts |
 | Public, non-private API | DS-6 | Stops importing private helpers |
 
 ### 3.5 Releases
@@ -221,21 +221,34 @@ Model use is recorded. Readiness is checked before dispatch.
 | `otto new` creates an empty workspace; `otto new --template software` or `--template marketing` adds a whole operating model, declared, plus forms, workflows, setup script and settings | **new: software development template** | — |
 | Guided stand-up from real work examples | GO, teaching the template and the binding points | — |
 
-## 4. The extension points a binding uses
+## 4. Custom code: what Otto supports, and what it leaves alone
 
-| Extension point | State |
-|---|---|
-| Declarations in `otto.toml` (shapes, projections, milestones) | DS, planned |
-| Named local functions referenced from declarations | DS-6, planned |
-| Registered checks, views, transitions, record loaders | Exists |
-| **Workspace commands and reports** | **Missing** (section 3.4) |
-| Declared transitions with named local guards and effects | DT, planned |
-| **Adapters:** session host, board transport, CI runner, evidence source (GitHub), hardware provider | **Missing as contracts** (sections 3.2, 3.7, 3.8) |
-| Settings (thresholds, cadences, repository list, labels) | Branch (F-3 `settings.md`); extend |
-| Local templates and guidance overlays that extend inherited workstreams | Templates exist; overlays on branch |
-| Public API | DS-6 |
+People can always run whatever code they like. Otto gives first-class support only to a kind of custom code that two workspaces already use. Everything else is the workspace's own code, calling Otto's public API, with nothing new in Otto.
 
-A binding may use only these. It never re-implements a default; it overrides one by declaration.
+Witnesses checked on 5 December 2026: astrid-dev `01f781b`, Astrid Marketing `d81275f`, Otto `dev/` (main and the release-lane-delivery branch).
+
+| Kind of custom code | astrid-dev | Astrid Marketing | Otto dev | Otto support |
+|---|---|---|---|---|
+| **Values:** repositories, labels, issue and board types, thresholds, cadences | repository map, `[issues.types]`, `[boards.types]` | channels, issue types (DS-9) | `[boards.types]`, planning origin | **Config settings.** Exists for types; settings table on the Foundation branch; extend for repositories and thresholds |
+| **A local rule on records or rows** | enabler grammar, product-tuple validator | exact-version approval, Posts rules | release and readiness guards (`dev/delivery.py`), `check_release_version.py` | **A named local function referenced from a declaration** (DS-6). Registered checks remain the escape hatch |
+| **A local guard or effect on a state change** | Plan 117 rules, release carry | sends at launch (DT) | delivery transitions (`[transitions]` on the release-lane-delivery branch) | **Named local guards and effects in declared transitions** (DT) |
+| **Local guidance:** roles and workstreams of their own, or a specialised inherited one | planet-lab roles, GPU validation, speed and sweep variants | producer, studio lead, artist, creative sense check, develop voice | start, stand-up, triage | **Workspace agent documents, discovered and packaged as skills.** Exists. To check: whether specialising an inherited workstream needs a declared link |
+| **Where sessions run** | Codex in Claude cloud | Claude sessions | Codex in Claude cloud | **A host adapter contract** (agent hosts and boards) |
+| **The real product work:** builds, renders, GPU qualification, setup scripts | `scripts/qualification/`, `env/` | render and reproduce scripts inside projects | `otto-setup.sh` | **Nothing.** It is just run. Otto's only part is letting a record cite a run as evidence (software development template) |
+| **A generated page beyond the declared projections** | status prompts, vision README wording | none once DS-5 lands | none | **Registered views** (exist). Nothing new |
+| **Exporting records for another system** | public vision feed, release manifest | — | — | **Not supported; one witness.** A script on the public API |
+| **Own commands and reports** | `astrid_dev.py` wrapper | — | — | **Not supported; one witness** once the template carries the generic reports. A script |
+| **One-off history** | hard-coded Plan 38 and Release 17 continuations | — | — | **Not supported.** Grandfather the records and delete the code |
+
+So a binding needs exactly these hooks:
+- settings;
+- named local functions in declarations (shapes and transitions);
+- registered checks, views and record loaders (existing escape hatches);
+- workspace guidance;
+- a host adapter;
+- Otto's public API for anything else.
+
+A binding never re-implements what a template already does; it overrides it by declaration. **Rule for growth:** when a third workspace needs something that has only one witness so far, that is the signal to add a hook. Not before.
 
 ## 5. What stays Astrid's (the product binding)
 
@@ -261,7 +274,7 @@ Each item is a value, a named function or an adapter choice, using only section 
 **Declared workspace shapes:**
 - add heading-addressed sections to DS-3;
 - add status-definition and check-catalog projections to DS-5;
-- add workspace commands and reports to DS-6.
+- keep DS-6 as named local functions plus the public API; no command registry (section 4).
 
 **Declared transitions:** unchanged as the engine. Its astrid-dev migration (DT-8) becomes the software development template's adoption step rather than a local re-declaration.
 
