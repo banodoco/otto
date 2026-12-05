@@ -10,6 +10,8 @@ The current four projects are linked from the [workspace delivery release](../re
 
 ## Queued follow-up
 
-- [Milestones and unified calendar](milestones-calendar/plan.md) — shared Otto capability with Astrid Marketing adoption in the same project; [board](https://github.com/banodoco/otto/issues/100). Outside the current workspace-delivery release until separately assigned.
+- [Declared workspace shapes](declared-workspace-shapes/plan.md) — workspaces declare fields, links, keyed tables, dates, issue references and generated lists in `otto.toml`; Astrid Marketing and astrid-dev adopt it. Tackles issues [#39](https://github.com/banodoco/otto/issues/39), [#40](https://github.com/banodoco/otto/issues/40), [#42](https://github.com/banodoco/otto/issues/42), [#45](https://github.com/banodoco/otto/issues/45), [#105](https://github.com/banodoco/otto/issues/105), [#107](https://github.com/banodoco/otto/issues/107) and the milestones board [#100](https://github.com/banodoco/otto/issues/100). It supersedes declarative workspace modelling and milestones and calendar.
 - [Guided organisation design](guided-organisation-design/plan.md) — improve discovery of minimal organisational structure from observed stand-up friction; [issue #104](https://github.com/banodoco/otto/issues/104).
-- [Declarative workspace modelling](declarative-workspace-modelling/plan.md) — investigate the shared modelling gaps exposed by Marketing; [issue #105](https://github.com/banodoco/otto/issues/105), [#39](https://github.com/banodoco/otto/issues/39), [#40](https://github.com/banodoco/otto/issues/40), [#45](https://github.com/banodoco/otto/issues/45). Both are unassigned queued work.
+- [Declared transitions](declared-transitions/plan.md) — guarded commands over Otto primitives; builds on declared workspace shapes' bindings, tables and row addresses.
+
+Superseded and kept for history: [declarative workspace modelling](declarative-workspace-modelling/plan.md) and [milestones and calendar](milestones-calendar/plan.md). All are unassigned queued work outside the current release.

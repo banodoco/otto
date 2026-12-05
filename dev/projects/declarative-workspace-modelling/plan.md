@@ -4,7 +4,9 @@
 
 **Goal:** Make it easier for a workspace to describe its own legitimate record shapes, relationships and views without writing common framework code, while preserving the clarity and guarantees of existing Otto workspaces.
 
-**Status:** queued
+**Status:** cancelled
+
+**Superseded (5 December 2026):** replaced by [Declared workspace shapes](../declared-workspace-shapes/plan.md), which carries this project's whole scope, its issues (#39, #40, #42, #45, #105, #107) and its required adoption in Astrid Marketing and astrid-dev. No task here started. This record is kept for its history and links.
 
 **Owner:** POM; manager not yet assigned
 
