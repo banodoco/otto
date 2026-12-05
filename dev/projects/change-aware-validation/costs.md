@@ -63,3 +63,17 @@ C6–C8 are included in C5; never sum them again. C9 is not demonstrated waste. 
 | Dev pin/CLI overlap | [AD-1 corrected requirements](https://github.com/banodoco/otto/issues/56#issuecomment-7363000026); former [WF-4](https://github.com/banodoco/astrid-dev/blob/4d9a9781e595c21fc56c5b54db427986c0756b85/plans/117-workflow-cli/tasks.md) | Owned | CI-4 | Plan117 landed; wait RS1 and actual immutable M1, coordinate exact functions and approved landing window |
 | Fixture correctness / cold-warm / floor | [CI-1 measurement](evidence/ci-1-measurement.md) | Later authorized proof | CI-2 / CI-5 / CI-6 | not measured or proved; use exact fixed fixture tree |
 | Serial failures and skips | [Manager census](https://github.com/banodoco/otto/issues/58#issuecomment-7369726629) | Owner/manager disposition | Dev | preserve exact 2 failures, 11 skips; no fix under CI-1 |
+
+## CI-6 read-only trace — 2026-12-05
+
+These are existing hosted runs inspected under the CI-6 read-only GO. They are scratch CI-5 receipt runs and a recent main run, not the fixed planning-only fixture in `evidence/ci-1-fixture.json`; they do not count as fixed-fixture rounds or establish the proposed budget.
+
+| Run | Candidate / route | Workflow elapsed | Longest required job | Other relevant job times |
+| --- | --- | ---: | --- | --- |
+| [47568775747](https://github.com/banodoco/astrid-dev/actions/runs/47568775747) | `fe37346c8bc4b85800ac8e23198bd8b88ead7dfa`, affected probe | 14m23s (21:01:32–21:15:55Z) | documentation-tests (2), 14m01s | other shards: 0 3m36s, 1 7m48s, 3 4m10s, 4 6m47s, 5 4m17s; workspace validation 29s; consumer contract 1m31s; aggregate 17s |
+| [47571019650](https://github.com/banodoco/astrid-dev/actions/runs/47571019650) | `2a2d81f93151d42583adb8b738535c6fee191fbf`, full control | 9m29s (21:24:41–21:34:10Z) | documentation-tests (2), 9m10s | other shards: 0 3m03s, 1 7m45s, 3 5m37s, 4 5m17s, 5 5m19s; workspace validation 35s; consumer contract 1m03s; aggregate 15s |
+| [47573546126](https://github.com/banodoco/astrid-dev/actions/runs/47573546126) | `c6ce8d9e5b44b8d77b0a3bb1118684f52d89c2a7`, recent main push | 11m56s (21:51:33–22:03:29Z) | documentation-tests (2), 11m21s | other shards: 0 8m08s, 1 8m22s, 3 3m03s, 4 5m57s, 5 6m41s; workspace validation 18s; consumer contract 1m24s; aggregate 11s; generated refresh/publish each 16s |
+
+Durations are GitHub job start-to-completion elapsed time rounded to the nearest second; parallel jobs overlap. The slowest in-scope cost is the documentation-test shard critical path, especially shard 2 (9m10s–14m01s across these runs). Its duration varies materially across candidates, so these observations do not establish a stable speedup or a budget pass.
+
+**Proposed fix (not authorized or implemented):** rebalance the six documentation shards using the exact current per-test duration inventory, then keep the same discovered-ID union, verdicts, failure propagation and complete-receipt checks. Compare at least two fixed-fixture runs with cold/warm state and queue time separated. Any workflow edit or hosted rerun waits until CI-5 is merged and a separate RESERVE/GO authorizes the change.
