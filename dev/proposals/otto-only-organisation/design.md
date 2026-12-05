@@ -263,57 +263,48 @@ Each item is a value, a named function or an adapter choice, using only section 
 
 **Content, not code, stays as is:** plans, releases, vision, boards and agent-test run sheets.
 
-## 6. What this means for the projects
+## 6. The projects, and how they fit together
 
-The two new projects exist as queued plans: [organisation templates](../../projects/organisation-templates/plan.md) and [agent hosts and boards](../../projects/agent-hosts-and-boards/plan.md).
+**The end state they all reach** (owner context, 5 December 2026):
+- about ten workspaces, each one standing up from a chosen template and its own product binding:
+  - several development workspaces in the astrid-dev way of working, Otto included;
+  - marketing;
+  - community management;
+- other people running their own workspaces from public documentation;
+- the owner never thinks about the mechanism underneath.
 
-**Running release (no scope change asked of it):**
-- Release-lane delivery should take two small items or hand them on:
-  - direct release → project membership;
-  - moving its guards from `dev/delivery.py` into the package with settings in place of constants.
-- If it cannot within M2, they move to the organisation templates project.
+**The rule they share:** inherit at a pinned version, override by declaration, never copy. Foundation already applies it to guidance; the templates apply it to whole ways of working. Ten copies of astrid-dev would drift the way its overlay drifted from Otto ([#27](https://github.com/banodoco/otto/issues/27)).
 
-**Declared workspace shapes:**
-- add heading-addressed sections to DS-3;
-- add status-definition and check-catalog projections to DS-5;
-- keep DS-6 as named local functions plus the public API; no command registry (section 4).
+| Order | Project | What it gives the end state | Builds on |
+|---|---|---|---|
+| 0 | Workspace-delivery release (running) | Inherited foundation, release and lane templates, contribution intake, change-aware validation, astrid-dev on released Otto | — |
+| 1 | [Declared workspace shapes](../../projects/declared-workspace-shapes/plan.md) | Kinds, fields, links, keyed tables, row and issue references, states per kind, dates, lists and calendar; named local functions; the public API | M2 |
+| 1 | [Agent hosts and boards](../../projects/agent-hosts-and-boards/plan.md) | Messages reach and wake sessions; host adapters; health, usage, readiness | M2 |
+| 2 | [Declared transitions](../../projects/declared-transitions/plan.md) | The engine for declared commands with named local guards and effects | Declared workspace shapes |
+| 2 | [Organisation templates](../../projects/organisation-templates/plan.md) | Empty base; templates for every kind; organisation templates chosen at `otto new`; inheritance and upgrade; outside templates; generated guidance links; the marketing template | Declared workspace shapes |
+| 3 | [Software development template](../../projects/software-development-template/plan.md) | Lifecycle, evidence, gates, releases, auto-merge, guidance; Otto dev, astrid-dev and the next development workspace on it | Organisation templates, declared transitions |
+| 3 | [Many workspaces](../../projects/many-workspaces/plan.md) | References across workspaces, one view across them, upgrading them together, public documentation | Organisation templates, agent hosts and boards |
+| 4 | [Guided organisation design](../../projects/guided-organisation-design/plan.md) | Standing up a new workspace (community management, say) by choosing and binding a template | Organisation templates |
 
-**Declared transitions:** unchanged as the engine. Its astrid-dev migration (DT-8) becomes the software development template's adoption step rather than a local re-declaration.
+**Coherence:**
+- **One owner per concern:**
+  - shape: declared workspace shapes;
+  - commands: declared transitions;
+  - the template mechanism: organisation templates;
+  - development content: the software development template;
+  - running sessions: agent hosts and boards;
+  - many workspaces and public use: many workspaces.
+- **Template content reaches users only through templates.**
+- **Rehearsals prove each layer from outside:**
+  - a fresh marketing workspace and an upgrade (organisation templates);
+  - a fresh development workspace through a release to Final (software development template);
+  - a stranger with only public documentation (many workspaces).
 
-**New: organisation templates** (the software development and marketing templates).
-- **Builds:** the marketing template, from Astrid Marketing's declarations after DS-9; the auto-merge effect (O1); and the software development template: the lifecycle; evidence readers; decision-evidence gates; release commands and the Final record lifecycle; the missing workstreams; forms and workflows; environment and hardware guidance.
-- **Adoption, in order:**
-  1. **Otto dev first:** it replaces `dev/delivery.py`, and it is the second witness.
-  2. **astrid-dev:** this retires most of `otto_dev.py`, `release_*.py`, `checks.py`, `check_*.py` and `astrid_dev.py`.
-- **Depends on:** DS and DT.
-
-**New: agent hosts and boards.**
-- **Builds:**
-  - mailbox delivery and wake (absorbing astrid-dev Plan 119);
-  - the host adapter contract and an optional Codex-in-Claude-cloud adapter;
-  - board health and roster;
-  - the model-usage recorder;
-  - run prepare and check-start.
-- **Independent of DS and DT**, so it can start after M2 in parallel.
-
-**astrid-dev adoption:** flip its default from "keep local unless proven" to "Otto owns it unless it is in section 5". Its AD-5 residue becomes section 5's list.
-
-**Guided organisation design:** teaches stand-up: start empty, or choose a template and bind it.
-
-**Capstone: the clean-room rehearsal.**
-- **Where:** recorded as a vision gap ("an organisation can be stood up from Otto alone") and closed by a proof task in the organisation templates project.
-- **What it runs:** a fresh workspace from the template, with a toy product and no astrid-dev files, through section 1's full cycle including a release to Final.
-- **Rule:** any step that needs astrid-dev is a finding, not a workaround.
-
-**Order:**
-1. M2 closes the running release.
-2. DS, and agent hosts and boards in parallel.
-3. DT.
-4. The organisation templates.
-5. Adoption: Otto dev, then astrid-dev.
-6. The clean-room rehearsal.
-
-Estimates are deliberately not given here. The organisation templates project is the largest piece and should be sized after DS-1's prototype and DT's first slice.
+**Changes to existing projects:**
+- **Release-lane delivery:** hands on direct release → project membership and packaged guards if it cannot take them within M2.
+- **astrid-dev adoption:** its default flips to "Otto owns it unless it is Astrid product".
+- **Declared transitions:** stays the engine.
+- **Third template:** a community management template is added when that workspace exists and a second one needs it.
 
 ## 7. Owner decisions
 

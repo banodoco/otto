@@ -2,134 +2,107 @@
 
 **Project:** Organisation templates
 
-**Goal:** Otto ships empty. A person who wants a complete way of working chooses an organisation template at `otto new`, and gets the whole operating model built only from Otto's mechanism: software development (the astrid-dev way of working, releases included) or marketing (the Astrid Marketing way). Someone can then run an organisation like astrid-dev without any file from astrid-dev.
+**Goal:**
+- Otto ships empty. A person chooses an organisation template at `otto new` and gets a whole way of working, built only from Otto's mechanism.
+- A template is inherited at a pinned version, never copied. A workspace overrides parts by declaration and upgrades with a preview. Ten workspaces on one template stay one way of working.
+- Anyone can publish a template of their own.
 
 **Status:** queued
 
 **Owner:** POM; manager not yet assigned
 
-**Estimate:** not given. This is the largest piece of the [Otto-only organisation](../../proposals/otto-only-organisation/design.md) route. Size it after declared workspace shapes' DS-1 prototype and declared transitions' first slice.
+**Estimate:** not given. Size it at TM-1.
 
 **Waiting on:**
-- the independent sense check of the design, which may change this scope;
+- the independent sense check of the [Otto-only organisation design](../../proposals/otto-only-organisation/design.md);
 - the running workspace-delivery release's M2;
-- declared workspace shapes (R) and declared transitions (the engine slice).
+- [declared workspace shapes](../declared-workspace-shapes/plan.md) R.
 
 ## Outcome and scope
 
-**The base stays empty.** `otto new` creates a workspace with no operating model. TM-1 settles exactly what "empty" keeps, with the Foundation template owner. The question is whether Foundation's inherited roles and workstreams stay in the base or move into the templates.
+1. **An empty base.** `otto new` with no template creates a workspace with no operating model. TM-1 settles what "empty" keeps with the Foundation template owner: whether Foundation's inherited roles and workstreams stay in the base or move into templates.
+2. **One template model for every kind of record,** not only project packs. A template's manifest declares:
+   - the kind it is for;
+   - its documents and their headings;
+   - its workstream;
+   - the commands and checks it relies on, by their declared names.
 
-**A template catalogue:**
-- `otto new --template <name>` adds a whole operating model: declarations, guidance, forms, workflows, setup script and settings.
-- Any part can be overridden by declaration, or left out.
-- Template content enters Otto only when two workspaces use it.
-
-**The software development template** carries what astrid-dev built by hand:
-1. **Lifecycle commands,** as declared transitions with built-in guards:
-   - `project new / ready / claim / complete / move`;
-   - `task claim / close`;
-   - `review start / verdict`.
-
-   It also defines what "ready" means.
-2. **Evidence readers** behind a GitHub source:
-   - a CI run result;
-   - merge ancestry;
-   - a tree match;
-   - ready-proof parsing;
-   - a record citing a run as evidence.
-3. **Decision-evidence gates.** One check type: "when record X changes in way Y, the pull request shows evidence Z". It covers completion, gap boundaries and planning evidence, plus the review-round budget.
-4. **The release model:**
-   - Draft → Final, with the Final record immutable;
-   - freeze of generated sections;
-   - a publication-payload slot checked by a named local function. Otto's own is its package tag and wheel; Astrid's is its App/Agent/Runtime tuple;
-   - carry and move;
-   - issue-ledger refresh and freeze;
-   - branch allocation and verification;
-   - owner approval on the exact head;
-   - fix-release numbering;
-   - direct release → project membership and packaged delivery guards, if [release-lane delivery](../release-lane-delivery/plan.md) hands them on.
-5. **Contribution:**
-   - auto-merge of record-only changes by a verified author, as an Otto effect a workspace switches on, after proof on a disposable venue (owner decision, 5 December 2026);
-   - pull request and issue forms;
-   - the workflows that call Otto.
-6. **Guidance:**
-   - **Missing workstreams:** sense check, flags, follow-up, backlog triage, incident, measurement, retrospective.
-   - **Qualification depth:** the generic parts, including a tiered bar, the served baseline, a known-issue ledger, a freeze rehearsal, a CI hold and a single publisher.
-   - **Environment conventions.**
-   - **Paid-hardware discipline,** as guidance only.
-
-**The marketing template** is taken from Astrid Marketing's declarations and guidance once it has adopted declared workspace shapes (DS-9).
-
-**Adoption is part of this project:**
-- **Otto dev first.** It replaces `dev/delivery.py` and runs its own releases and package publication through the template. That makes it the second witness.
-- **astrid-dev.** Retire the generic parts of `scripts/otto_dev.py`, `release_*.py`, `checks.py`, `check_*.py` and `astrid_dev.py`. What remains is the product binding listed in the [design](../../proposals/otto-only-organisation/design.md#5-what-stays-astrids-the-product-binding).
-- **Astrid Marketing** confirms the marketing template reproduces it.
-
-**The proof** is a clean-room rehearsal:
-- a fresh workspace from the software development template, with a toy product and no astrid-dev files, runs a full cycle through a release to Final;
-- a fresh marketing workspace runs one production.
-
-Any step that needs astrid-dev or Astrid Marketing is a failure.
+   So a project, piece, gap or release can each have several templates (sweep, speed, video piece, Creative Journey), all defined the same way. Otto's existing project manifest (`templates/*/template.toml`, which already names and checks its workstream) is the starting point.
+3. **Organisation templates:** a named bundle of record templates, declarations, guidance, forms, workflows and settings that `otto new --template <name>` selects.
+4. **Inherited, not copied.**
+   - A workspace names its template and version, as it pins Otto.
+   - It overrides any part by declaration, and leaves out any part.
+   - `otto upgrade` previews what a new Otto or template version changes, then applies it while keeping the overrides.
+   - This follows Foundation's rule for guidance: inherited from the pinned version.
+5. **Templates from outside Otto.** A template can come from a repository at a pinned commit, so other people publish and share their own. Otto's catalogue ships the software development and marketing templates.
+6. **Guidance links, generated rather than hand-written:**
+   - a workstream shows which templates, commands and agent tests use it;
+   - a role's workstream list is always generated;
+   - a workstream may declare that it `extends` an inherited one (witnessed: astrid-dev's speed and its live loop; Marketing's creative sense check);
+   - shared workstreams are found by structure, not by the folder name `guidance`;
+   - one sense-check workstream that the three current copies extend.
+7. **The marketing template,** taken from Astrid Marketing once it has adopted declared workspace shapes (DS-9). Astrid Marketing moves onto it.
+8. **Fixes found on the way:** `otto new` copies the project template into a folder Otto never reads; Marketing's templates have no manifests, so the loop template lost its workstream link.
 
 **Out of scope:**
-- mechanism owned by [declared workspace shapes](../declared-workspace-shapes/plan.md) and [declared transitions](../declared-transitions/plan.md);
-- running agents ([agent hosts and boards](../agent-hosts-and-boards/plan.md));
-- product code: GPU qualification, `runpod-lifecycle`, public feed export;
+- the software development template's content ([software development template](../software-development-template/plan.md));
+- cross-workspace references, the view across workspaces, upgrading many workspaces together, and public documentation ([many workspaces](../many-workspaces/plan.md));
 - any change to the running release.
 
-**Rule for growth:** custom code that only one workspace uses stays that workspace's code on Otto's public API.
+**Rule for growth:** template content and template hooks enter Otto only when two workspaces use them.
 
 ## Existing work and decision
 
-- **Design and decisions:** the [Otto-only organisation design](../../proposals/otto-only-organisation/design.md) and its owner decisions O1 to O3 (auto-merge ships, Otto ships empty, templates are chosen).
+- **Design and decisions:** the [Otto-only organisation design](../../proposals/otto-only-organisation/design.md) and owner decisions O1 to O3 (auto-merge ships, Otto ships empty, templates are chosen).
+- **Owner context, 5 December 2026:**
+  - about ten workspaces: several development workspaces based on the astrid-dev way of working (Otto included), marketing, and community management;
+  - other people running their own workspaces;
+  - the owner should not have to think about the mechanism underneath.
+- **Split from this project:** the software development template's content and adoption, so the mechanism can ship first and the marketing template need not wait.
 - **Builds on:**
-  - [release-lane delivery](../release-lane-delivery/plan.md): templates and procedures;
-  - [contribution automation](../contribution-automation/plan.md): intake, review routing, merge;
-  - [complete workspace foundation](../complete-workspace-foundation/plan.md): roles, workstreams, settings.
-- **[astrid-dev adoption](../astrid-dev-adoption/plan.md)** moves astrid-dev onto the running release. This project continues it for the templates, with astrid-dev adoption's default flipped: Otto owns a behaviour unless it is Astrid product.
+  - Foundation's inherited guidance and setup;
+  - Otto's project template loader (`otto/templates.py`);
+  - declared workspace shapes' declarations.
 - **Issues it tackles:**
-  - [#65](https://github.com/banodoco/otto/issues/65) (which astrid-dev guidance moves to Otto);
-  - [#27](https://github.com/banodoco/otto/issues/27) (core guidance diverging from astrid-dev's overlay);
-  - [#113](https://github.com/banodoco/otto/issues/113) (a complete evidence-led learning lifecycle);
-  - [#46](https://github.com/banodoco/otto/issues/46) (the starter's pin and CI check, settled in TM-1).
-- **Related:** [#44](https://github.com/banodoco/otto/issues/44) and [#32](https://github.com/banodoco/otto/issues/32) (starter friction), [#108](https://github.com/banodoco/otto/issues/108) (roles without a fixed hierarchy: templates must not impose one), [#47](https://github.com/banodoco/otto/issues/47) (release procedure).
+  - [#46](https://github.com/banodoco/otto/issues/46) (the starter's pin and CI check, settled at TM-1);
+  - [#27](https://github.com/banodoco/otto/issues/27) (overlays drifting from Otto: inheritance replaces copies);
+  - [#39](https://github.com/banodoco/otto/issues/39) (templates for non-code work, together with declared workspace shapes).
+- **Related:** [#44](https://github.com/banodoco/otto/issues/44), [#32](https://github.com/banodoco/otto/issues/32), [#108](https://github.com/banodoco/otto/issues/108).
 
 ## Sequence and readiness
 
-1. **TM-1** settles the empty base, the catalogue mechanism and the rehearsal fixture with the Foundation template owner.
+1. **TM-1** settles the template model, the empty base, inheritance and upgrade with the Foundation template owner.
 2. **RS1** reviews it.
-3. **TM-2** builds the catalogue.
-4. **TM-3 to TM-8** build the software development template on declared workspace shapes and declared transitions.
-5. **TM-9** builds the marketing template.
-6. **TM-10:** Otto dev adopts.
-7. **R** reviews, then a release.
-8. **TM-11:** astrid-dev adopts.
-9. **TM-12** runs the clean-room rehearsals.
+3. **TM-2 to TM-6** build the mechanism.
+4. **TM-7** builds the marketing template, and Astrid Marketing moves onto it.
+5. **R** reviews, then a release.
+6. **TM-8** rehearses a fresh marketing workspace and an upgrade.
 
-Details are in [tasks.md](tasks.md). Recording this plan does not authorize implementation.
+The [software development template](../software-development-template/plan.md) builds on TM-2 to TM-5. Details are in [tasks.md](tasks.md). Recording this plan does not authorize implementation.
 
 ## Interfaces and handoff
 
 **Consumes:**
-- declared workspace shapes' declarations, named local functions and public API;
-- declared transitions' engine and declaration bodies;
-- release-lane delivery's templates and procedures;
-- contribution automation's intake and merge.
+- declared workspace shapes' declarations, kinds and states;
+- Foundation's inherited guidance;
+- the template loader.
 
 **Produces:**
-- the template catalogue and both templates;
-- the auto-merge effect;
-- the evidence readers;
+- the template model and catalogue;
+- inheritance and `otto upgrade`;
+- outside template sources;
+- generated guidance links and `extends`;
+- the marketing template;
 - an Otto release;
-- adoption receipts for Otto dev and astrid-dev;
-- the clean-room rehearsal record.
+- Astrid Marketing's adoption receipt.
 
-[Agent hosts and boards](../agent-hosts-and-boards/plan.md) supplies running agents; both templates name it as a recommended part.
+The [software development template](../software-development-template/plan.md) and [many workspaces](../many-workspaces/plan.md) build on it.
 
 ## Completion
 
-- `otto new` with no template creates an empty workspace.
-- `otto new --template software` and `--template marketing` each produce a workspace that passes `otto check` and runs its cycle.
-- **Otto dev** runs its releases and package publication through the software development template, with no `dev/delivery.py`.
-- **astrid-dev's** remaining local code is only the product binding, each item with its reason.
-- **The rehearsals** pass with no file from astrid-dev or Astrid Marketing.
+- `otto new` with no template is empty.
+- `otto new --template marketing` produces a workspace that passes `otto check` and runs one production.
+- A workspace on a template upgrades across two template versions with its overrides kept and the changes previewed first.
+- A template published from an outside repository installs the same way.
+- Every workstream shows what uses it.
+- Astrid Marketing runs on the marketing template.

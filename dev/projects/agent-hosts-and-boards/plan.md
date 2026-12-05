@@ -61,7 +61,8 @@ All of this works without astrid-dev's scripts.
   The astrid-dev owner closes Plan 119 as superseded.
 
 **Out of scope:**
-- the content of a workspace's operating model ([organisation templates](../organisation-templates/plan.md));
+- the content of a workspace's operating model ([organisation templates](../organisation-templates/plan.md), [software development template](../software-development-template/plan.md));
+- the view across many workspaces ([many workspaces](../many-workspaces/plan.md)), which reads this project's health signals;
 - product infrastructure such as `runpod-lifecycle`;
 - any change to the running release.
 
