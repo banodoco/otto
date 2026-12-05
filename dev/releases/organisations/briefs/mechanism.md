@@ -6,15 +6,15 @@
 
 **Status:** active
 
-**State:** go given; the Lead creates this lane's orchestrator session as a placeholder, which starts on the owner's launch message.
+**State:** launched (5 December 2026): the orchestrator is running; the manager threads wait for the owner to paste each `LAUNCH`.
 
 **Go:** given (owner, 5 December 2026, in the planning session: "I agree with your recommendations on those open issues"). It covers this brief, its projects' owner decisions and their review rounds, and delegates merging accepted slices and project PRs to main to the Lead.
 
-**Orchestrator:** `mechanism-orchestrator`, route X; session not started.
+**Orchestrator:** `mechanism-orchestrator`, route X; [session_011EzfW2wSoUEAWA4VcZjbsZ](https://claude.ai/code/session_011EzfW2wSoUEAWA4VcZjbsZ).
 
 **Reviewer:** one fresh Pro ChatGPT chat per declared review (RS1 and R in each project), opened by that project's manager on its own `GO`.
 
-**Board:** the lane board, opened at launch and linked here.
+**Board:** the lane board, [#129](https://github.com/banodoco/otto/issues/129). Manager boards: [shapes #130](https://github.com/banodoco/otto/issues/130), [transitions #131](https://github.com/banodoco/otto/issues/131), [hosts #132](https://github.com/banodoco/otto/issues/132).
 
 This brief is the orchestrator's master document: current state only. The release master owns scope, joins, milestones and qualification; each project pack owns its scope, decisions and cards. Procedure is in the [bootstrap](../references/astrid-execution.md).
 
