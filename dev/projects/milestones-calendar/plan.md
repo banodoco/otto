@@ -4,7 +4,9 @@
 
 **Goal:** Any Otto workspace can track significant time-bound outcomes, typed delivery state and dependencies in its existing records and see them in a unified calendar; Astrid Marketing adopts the same mechanism without duplicating Posts or adding a local scheduler.
 
-**Status:** queued
+**Status:** cancelled
+
+**Superseded (5 December 2026):** replaced by [Declared workspace shapes](../declared-workspace-shapes/plan.md). Milestones become a declared table there, and this project's readiness, vocabulary, calendar, guidance and Marketing adoption outcomes are carried as its DS-7 and DS-9. No task here started. This record is kept for its history and links; [board #100](https://github.com/banodoco/otto/issues/100) points to the new project.
 
 **Owner:** POM; manager not yet assigned
 
