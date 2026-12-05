@@ -16,7 +16,7 @@
 
 **Review rounds:** Pending — propose proportionate review after the approach is known.
 
-**Run start:** Pending — queued planning only. No manager, run, tag, consumer migration or expenditure authorized.
+**Run start:** Prepared — [templates lane](../../releases/organisations/briefs/templates.md) of the [organisations release](../../releases/organisations.md); waiting for the owner's go on that brief. The brief says when each card starts.
 
 ## Owner decisions
 

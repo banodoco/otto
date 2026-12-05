@@ -20,14 +20,14 @@
 
 **Proof and limits:** the owner's real day across three workspaces; a newcomer rehearsal. No claim about other people's hosting.
 
-**Review rounds:** recommend RS1 and R, one round each. The owner decides.
+**Review rounds:** RS1 and R, one round each (owner, 5 December 2026, in the planning session: "I agree with your recommendations on those open issues").
 
-**Run start:** Pending — no run is authorized.
+**Run start:** Prepared — [templates lane](../../releases/organisations/briefs/templates.md) of the [organisations release](../../releases/organisations.md); waiting for the owner's go on that brief. The brief says when each card starts.
 
 ## Owner decisions
 
 - [x] **Where the list of workspaces lives:** in its own management workspace. Decided 5 December 2026.
-- [ ] **D1 — Where activity comes from:** read from Git history (recommended: nothing extra to author), or from dates people record on each item.
+- [x] **D1 — Where activity comes from:** Git history, recording each date's source so a late entry stays intelligible. Decided (owner, 5 December 2026, in the planning session: "I agree with your recommendations on those open issues").
 
 ## Source identities
 

@@ -27,14 +27,14 @@
 
 No claim about product qualification.
 
-**Review rounds:** recommend RS1 and R, one round each. The owner decides.
+**Review rounds:** RS1 and R, one round each (owner, 5 December 2026, in the planning session: "I agree with your recommendations on those open issues").
 
-**Run start:** Pending — no run is authorized.
+**Run start:** Prepared — [templates lane](../../releases/organisations/briefs/templates.md) of the [organisations release](../../releases/organisations.md); waiting for the owner's go on that brief. The brief says when each card starts.
 
 ## Owner decisions
 
 - [x] **O1 — Auto-merge:** Otto ships it as a configured effect, after proof on a disposable venue. Decided 5 December 2026.
-- [ ] **D1 — Declared transitions' ruling against shipping astrid-dev's commands as defaults:** leave it, and put the lifecycle commands in this template, or reopen it. Recommend leaving it.
+- [x] **D1 — Declared transitions' ruling against shipping astrid-dev's commands as defaults:** Leave the ruling; the lifecycle commands ship in this template, and DT-8 keeps only astrid-dev's local command families. Decided (owner, 5 December 2026, in the planning session: "I agree with your recommendations on those open issues").
 
 ## Source identities
 

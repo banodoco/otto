@@ -16,9 +16,7 @@ All of this works without astrid-dev's scripts.
 
 **Estimate:** not given. Size it at HB-1. Independent of declared workspace shapes and declared transitions.
 
-**Waiting on:**
-- the independent sense check of the [Otto-only organisation design](../../proposals/otto-only-organisation/design.md);
-- the running workspace-delivery release's M2.
+**Waiting on:** the owner's go on the [mechanism lane brief](../../releases/organisations/briefs/mechanism.md), which says when each card starts. Cross-project waits are on specific cards landing on main, listed in the [release's joins](../../releases/organisations.md#joins-between-lanes).
 
 ## Outcome and scope
 
