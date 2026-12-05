@@ -5,7 +5,7 @@
 **Question from the owner:** what would it take for someone to start an organisation that works exactly like astrid-dev, from releases down to running agent sessions, using only Otto plus their own product-specific custom code, without copying a file from astrid-dev? Where does each astrid-dev behaviour fit in Otto, what is the abstraction underneath it, and how would astrid-dev itself then use it?
 
 **Short answer:** the running and queued projects already aim at this. Release-lane delivery's goal says "without an Astrid checkout or a copied policy tree", and astrid-dev adoption's says "no longer carries its own copies of anything generic". But they deliver the *mechanism* and the *prose*, not the *working defaults*. Two layers are missing:
-- a shipped **reference operating model** (the default lifecycle, release commands, evidence gates and starter that astrid-dev hand-built);
+- **organisation templates** a person can choose at `otto new` (Otto itself ships empty): a software development template holding the lifecycle, release commands, evidence gates and forms that astrid-dev hand-built, and a marketing template from Astrid Marketing;
 - an owned home for **running agents** (mailbox delivery, host adapters, health, readiness).
 
 Add those two projects, one extension point (workspace commands and reports), and a clean-room proof. With them, astrid-dev becomes Otto plus its content plus a short, named product binding.
@@ -23,7 +23,7 @@ An independent map by Codex Astra is being written at `evidence/independent-map.
 ## 1. The test
 
 **Clean-room test.** A person with no access to astrid-dev does the following:
-1. Runs `otto new` with a software-organisation template.
+1. Runs `otto new` and chooses the software development template.
 2. Follows Otto's shipped stand-up instructions.
 3. Adds only their own product binding.
 
@@ -42,19 +42,19 @@ No file, script or instruction comes from astrid-dev.
 
 Every remaining local file is listed with a reason.
 
-## 2. The principle: mechanism, defaults, binding
+## 2. The principle: mechanism, templates, binding
 
 Every astrid-dev behaviour belongs to exactly one of three layers.
 
 | Layer | What it is | Where it lives | Example |
 |---|---|---|---|
 | **Mechanism** | Generic machinery with no opinion about how an organisation works | Otto core | records, declared shapes (DS), the transition engine (DT), checks, views, boards, change impact |
-| **Defaults** | A working operating model expressed *through* the mechanism, opt-in, overridable by declaration | Otto, shipped as templates, declarations, guidance and built-in rules | "claim a task", "close with evidence", "freeze a release", "a Final record is immutable" |
+| **Templates** | A whole working operating model expressed *through* the mechanism, chosen at `otto new` (Otto itself ships empty), overridable by declaration | Otto's template catalogue: software development, marketing | "claim a task", "close with evidence", "freeze a release", "a Final record is immutable" |
 | **Binding** | The organisation's own values and genuinely local logic, plugged in at named extension points | The workspace | Astrid's repository list, its App/Agent/Runtime tuple, its GPU qualification |
 
 **Today's problem in one line:** astrid-dev's defaults live in astrid-dev (`scripts/otto_dev.py`, `scripts/release_*.py`, `scripts/checks.py`). Otto's own copies live in Otto's *dev workspace* (`dev/delivery.py` on the release-lane-delivery branch, hard-coded to `banodoco/otto` at lines 27–32 and `release:workspace-delivery` at line 385), not in the package. A new organisation gets the prose and must write the Python.
 
-**Rule for defaults:** a default enters Otto only when two workspaces use it. Otto's own `dev/` workspace is a software organisation, so **Otto dev and astrid-dev are the two witnesses** for the software defaults, and Astrid Marketing is the second witness for shape. This also keeps the defaults from becoming astrid-dev's habits renamed.
+**Rule for templates:** a template's content enters Otto only when two workspaces use it. Otto's own `dev/` workspace is a software organisation, so **Otto dev and astrid-dev are the two witnesses** for the software defaults, and Astrid Marketing is the second witness for shape. This also keeps the defaults from becoming astrid-dev's habits renamed.
 
 ## 3. Where everything fits
 
@@ -101,9 +101,9 @@ astrid-dev implements all of this in Plan 117's transitions (`scripts/otto_dev.p
 | Abstraction | Otto home | astrid-dev's part |
 |---|---|---|
 | Transition engine, declared bodies, role guard, built-in effects | has (engine); DT-1 to DT-7 (declarations) | — |
-| **Default lifecycle commands:** `project new / ready / claim / complete / move`, `task claim / close`, `review start / verdict` | **new: reference operating model** (built on DT). DT explicitly declined to ship these as defaults (DT `inputs.md:33`). This proposal reverses that *for defaults only*, with the two-witness rule | Its Plan 38 and Release 17 continuations, product dependency clause, rule links: named local rules |
-| **Evidence readers:** CI run result, merge ancestry, tree match, ready-proof parsing | **new: reference operating model**, as built-in guards behind a GitHub adapter. DT leaves them local (DT `plan.md:28`) | — |
-| Readiness definition | **new: reference operating model** (DS leaves readiness out: DS `plan.md:35`) | Extra conditions as named rules |
+| **Default lifecycle commands:** `project new / ready / claim / complete / move`, `task claim / close`, `review start / verdict` | **new: software development template** (built on DT). DT explicitly declined to ship these as defaults (DT `inputs.md:33`). This proposal reverses that *for defaults only*, with the two-witness rule | Its Plan 38 and Release 17 continuations, product dependency clause, rule links: named local rules |
+| **Evidence readers:** CI run result, merge ancestry, tree match, ready-proof parsing | **new: software development template**, as built-in guards behind a GitHub adapter. DT leaves them local (DT `plan.md:28`) | — |
+| Readiness definition | **new: software development template** (DS leaves readiness out: DS `plan.md:35`) | Extra conditions as named rules |
 
 ### 3.3 Decision-evidence gates
 
@@ -117,8 +117,8 @@ Otto's `lifecycle.py` already names the "completion assessment" need, but nothin
 
 | Abstraction | Otto home | astrid-dev's part |
 |---|---|---|
-| A change-gated rule: when record X changes in way Y, the pull request must show evidence Z | **new: reference operating model** (one built-in check type, declared per rule) | Declarations for its gates (`check_completion.py`, `check_gap_boundaries.py`, `check_project_planning.py` retire) |
-| Review-round budget (`rounds used: n of m`) | **new: reference operating model**; the run contract already prescribes it | — |
+| A change-gated rule: when record X changes in way Y, the pull request must show evidence Z | **new: software development template** (one built-in check type, declared per rule) | Declarations for its gates (`check_completion.py`, `check_gap_boundaries.py`, `check_project_planning.py` retire) |
+| Review-round budget (`rounds used: n of m`) | **new: software development template**; the run contract already prescribes it | — |
 
 ### 3.4 Views, reports and commands
 
@@ -148,8 +148,8 @@ Otto's `lifecycle.py` already names the "completion assessment" need, but nothin
 | Release, lane and project records and templates; procedures for preparation, lanes, integration, qualification, closure, carry-forward | RD-2, RD-3, RD-5 (branch) | Templates filled |
 | **Direct release → project membership** (Astrid has lane-less members; Otto only links through lanes) | **new: RD** (a relation in the delivery template) | Declaration |
 | **Delivery and qualification guards in the package**, parameterised by workspace settings instead of Otto constants | **new: RD**, move `dev/delivery.py` guards into `otto/` (the guidance concedes the gap: `release-lane-delivery.md:55`) | Settings |
-| Draft → Final lifecycle; freeze of generated sections; a publication-payload slot validated by a named local function | **new: reference operating model** (DS-4 gives immutability and state-gated emission) | **Product:** the App/Agent/Runtime/schema tuple validator and manifest renderer |
-| Commands: carry or move, ledger refresh and freeze, branch allocation and remote verification, approval on exact head, fix-release renumbering | **new: reference operating model** (DT engine; DS tables) | Repository list and labels as settings |
+| Draft → Final lifecycle; freeze of generated sections; a publication-payload slot validated by a named local function | **new: software development template** (DS-4 gives immutability and state-gated emission) | **Product:** the App/Agent/Runtime/schema tuple validator and manifest renderer |
+| Commands: carry or move, ledger refresh and freeze, branch allocation and remote verification, approval on exact head, fix-release renumbering | **new: software development template** (DT engine; DS tables) | Repository list and labels as settings |
 | Qualification depth: tiered bar, served-baseline comparison, known ledger, freeze rehearsal, CI hold, single publisher | RD-5 guidance (abstract); **new:** promote the generic parts of astrid-dev's `release.md` and `release-qualification.md` into it | **Product:** install, update and rollback harness; GPU gate; pin graph |
 
 ### 3.6 Issues and contribution
@@ -158,9 +158,9 @@ Otto's `lifecycle.py` already names the "completion assessment" need, but nothin
 |---|---|---|
 | Issue as a referenced record; ideas, critiques and observations linked to work; release ledgers | DS (issue kind, state-gated emission) | Issue types (`observation`, `usertest`, `meta`) |
 | Intake, review routing, merge and land, queue sweep | CA-2 to CA-5 (branch) | Review owners, branch policy |
-| Auto-merge of record-only changes by a verified author | CA-4 is read-only by a **hard boundary** (RS1-F1, `contribution_auto_merge.py` docstring) | **Owner decision O1** (section 7) |
+| Auto-merge of record-only changes by a verified author | CA-4 is read-only by a **hard boundary** (RS1-F1, `contribution_auto_merge.py` docstring) | **Decided (O1):** Otto ships auto-merge as a configured effect after proof; local workflow retires |
 | Self-claim | CA-3 optional | Opt in or not |
-| PR and issue forms and the workflows that call Otto | **new: reference operating model** (in the software template; the starter ships none) | Product fields |
+| PR and issue forms and the workflows that call Otto | **new: software development template** (in the software template; the starter ships none) | Product fields |
 
 ### 3.7 Validation and proof
 
@@ -169,7 +169,7 @@ Otto's `lifecycle.py` already names the "completion assessment" need, but nothin
 | Change-aware selection, full-suite fallback, one aggregate gate | CI-3 (has, shadow), CI-4 to CI-6 (running) | Check groups |
 | Baseline-relative test truth: per-test-ID diff, known-failure ceiling, clustering | `green.md` (branch); **new:** the diff sorter as a runner-adapter tool in CI's scope | Runner adapters (pytest, vitest) |
 | Agent behaviour tests | has (`otto/agent_tests.py`) | Cases; its duplicate runner retires |
-| Golden diagnostics; sweep proof (fail at base, pass at head) | **new: reference operating model**, optional tools | Runner config |
+| Golden diagnostics; sweep proof (fail at base, pass at head) | **new: software development template**, optional tools | Runner config |
 
 ### 3.8 Running agents
 
@@ -204,21 +204,21 @@ Model use is recorded. Readiness is checked before dispatch.
   - incident and bugfix;
   - measurement;
   - retrospective.
-- **New:** these go into the reference operating model.
+- **New:** these go into the software development template.
 - **Check:** AD-1 marks astrid-dev's sense-check, flags and iterate "delete" on the assumption that Foundation covers them. That has to be checked before deletion.
 
 ### 3.10 Environment and hardware
 
 | Abstraction | Otto home | astrid-dev's part |
 |---|---|---|
-| Worker environment conventions: setup script, pinned dependencies, exit 3 means an environment fault, literal allow-listed commands, smoke per repository | **new: reference operating model** (guidance and a template setup script) | Its setup scripts |
-| Paid-hardware discipline: owner go, budget cap, balance before and after, release every resource, dated matrix | **new: reference operating model** (guidance); provisioning through an adapter such as `runpod-lifecycle` | **Product:** GPU slots, app IDs, media fingerprints, render proof |
+| Worker environment conventions: setup script, pinned dependencies, exit 3 means an environment fault, literal allow-listed commands, smoke per repository | **new: software development template** (guidance and a template setup script) | Its setup scripts |
+| Paid-hardware discipline: owner go, budget cap, balance before and after, release every resource, dated matrix | **new: software development template** (guidance only; no provider code) | **Product:** GPU qualification through `runpod-lifecycle`, slots, app IDs, media fingerprints, render proof |
 
 ### 3.11 Standing up
 
 | Abstraction | Otto home | astrid-dev's part |
 |---|---|---|
-| `otto new --template software-org`: the reference operating model, declared, plus forms, workflows, setup script and settings | **new: reference operating model** | — |
+| `otto new` creates an empty workspace; `otto new --template software` or `--template marketing` adds a whole operating model, declared, plus forms, workflows, setup script and settings | **new: software development template** | — |
 | Guided stand-up from real work examples | GO, teaching the template and the binding points | — |
 
 ## 4. The extension points a binding uses
@@ -256,17 +256,17 @@ Each item is a value, a named function or an adapter choice, using only section 
 - Release-lane delivery should take two small items or hand them on:
   - direct release → project membership;
   - moving its guards from `dev/delivery.py` into the package with settings in place of constants.
-- If it cannot within M2, they move to the reference operating model.
+- If it cannot within M2, they move to the organisation templates project.
 
 **Declared workspace shapes:**
 - add heading-addressed sections to DS-3;
 - add status-definition and check-catalog projections to DS-5;
 - add workspace commands and reports to DS-6.
 
-**Declared transitions:** unchanged as the engine. Its astrid-dev migration (DT-8) becomes the reference operating model's adoption step rather than a local re-declaration.
+**Declared transitions:** unchanged as the engine. Its astrid-dev migration (DT-8) becomes the software development template's adoption step rather than a local re-declaration.
 
-**New: reference operating model.**
-- **Builds:** the default lifecycle; evidence readers; decision-evidence gates; release commands and the Final record lifecycle; the missing workstreams; forms and workflows; environment and hardware guidance; the `software-org` template.
+**New: organisation templates** (the software development and marketing templates).
+- **Builds:** the marketing template, from Astrid Marketing's declarations after DS-9; the auto-merge effect (O1); and the software development template: the lifecycle; evidence readers; decision-evidence gates; release commands and the Final record lifecycle; the missing workstreams; forms and workflows; environment and hardware guidance.
 - **Adoption, in order:**
   1. **Otto dev first:** it replaces `dev/delivery.py`, and it is the second witness.
   2. **astrid-dev:** this retires most of `otto_dev.py`, `release_*.py`, `checks.py`, `check_*.py` and `astrid_dev.py`.
@@ -283,10 +283,10 @@ Each item is a value, a named function or an adapter choice, using only section 
 
 **astrid-dev adoption:** flip its default from "keep local unless proven" to "Otto owns it unless it is in section 5". Its AD-5 residue becomes section 5's list.
 
-**Guided organisation design:** teaches stand-up with the `software-org` template.
+**Guided organisation design:** teaches stand-up: start empty, or choose a template and bind it.
 
 **Capstone: the clean-room rehearsal.**
-- **Where:** recorded as a vision gap ("an organisation can be stood up from Otto alone") and closed by a proof task in the reference operating model.
+- **Where:** recorded as a vision gap ("an organisation can be stood up from Otto alone") and closed by a proof task in the organisation templates project.
 - **What it runs:** a fresh workspace from the template, with a toy product and no astrid-dev files, through section 1's full cycle including a release to Final.
 - **Rule:** any step that needs astrid-dev is a finding, not a workaround.
 
@@ -294,24 +294,37 @@ Each item is a value, a named function or an adapter choice, using only section 
 1. M2 closes the running release.
 2. DS, and agent hosts and boards in parallel.
 3. DT.
-4. The reference operating model.
+4. The organisation templates.
 5. Adoption: Otto dev, then astrid-dev.
 6. The clean-room rehearsal.
 
-Estimates are deliberately not given here. The reference operating model is the largest piece and should be sized after DS-1's prototype and DT's first slice.
+Estimates are deliberately not given here. The organisation templates project is the largest piece and should be sized after DS-1's prototype and DT's first slice.
 
-## 7. Owner decisions this raises
+## 7. Owner decisions
 
-- **O1 — Auto-merge.** Should Otto ever enable auto-merge of record-only changes, behind a proved venue? Or does the read-only hard boundary stand, with auto-merge a local workflow forever? The clean-room test passes either way if the answer is documented.
-- **O2 — Where vendor adapters live.** Options:
-  - in the Otto repository as optional modules;
-  - as separate packages (as `runpod-lifecycle` already is).
-- **O3 — Defaults versus Otto's minimalism.** Otto's principles favour minimal structure. Shipping a reference operating model is opinionated. Proposal: it stays opt-in through a template, and every default is overridable by declaration. Confirm this is consistent with the vision.
-- **O4 — Whether DT's "no defaults" ruling is reopened** (DT `inputs.md:33`), or the defaults live entirely in the new project with DT untouched.
+Recorded 5 December 2026:
+
+- **O1 — Auto-merge: Otto ships it.**
+  - Auto-merge of record-only changes by a verified author becomes an Otto effect.
+  - A workspace turns it on in its config, and it runs only after a proof on a disposable venue.
+  - This lifts contribution automation's read-only hard boundary (RS1-F1) for the follow-up. It does not reopen the running release: the effect lands after M2, in the contribution part of the organisation templates project.
+- **O2 — Session hosts.**
+  - A host adapter answers one question: *where does an agent session run, and how is it started, woken, kept alive and stopped?* Examples: Codex in a Claude cloud container, a Claude Code cloud session, a local terminal.
+  - It has nothing to do with GPUs. `runpod-lifecycle` is Astrid's product code: astrid-dev uses it only to qualify the Astrid product on rented GPUs, and it stays in the product binding.
+  - **Open:** whether the Codex-in-Claude-cloud adapter ships inside the Otto repository as an optional module, or as a separate package. Recommend inside Otto: Otto's own development uses the same host, so it has two users.
+- **O3 — Otto ships empty; templates are chosen.**
+  - `otto new` creates an empty workspace with no operating model.
+  - Otto also ships a small catalogue of organisation templates that a person picks from:
+    - **software development**, the astrid-dev way of working;
+    - **marketing**, the Astrid Marketing way of working.
+  - A template is the whole operating model as declarations, guidance, forms and settings, built only from Otto mechanism. A workspace can override any part by declaration, or start empty and take nothing.
+  - So "defaults" in this document means a template's content, never something every workspace gets.
+- **O4 — still open:** whether declared transitions' ruling against shipping astrid-dev's commands as defaults (DT `inputs.md:33`) is reopened. With O3, recommend leaving DT unchanged as the engine and putting the lifecycle commands in the software development template.
 
 ## 8. Why this reaches the end state
 
 1. Every astrid-dev behaviour is in section 3 with an Otto home, or in section 5 as product binding. Section 5 uses only section 4's extension points.
-2. Defaults are proved in two software workspaces (Otto dev and astrid-dev), so they are not astrid-dev's habits under a new name.
+2. Template content is proved in two workspaces (Otto dev and astrid-dev for software; Astrid Marketing plus the clean-room rehearsal for marketing), so it is not astrid-dev's habits under a new name.
+5. Otto itself stays empty: everything opinionated is in a template someone chose.
 3. The clean-room rehearsal makes "without astrid-dev" a test that fails visibly, not a claim.
 4. astrid-dev's converse test is its adoption receipt: everything left is section 5, each item with its reason.

@@ -18,9 +18,15 @@
    - Is each abstraction stated product-neutrally and correctly?
    - Would a second software organisation actually use it?
    - Test against Otto's own `dev/` workspace as the second witness.
-3. **Layers.** Is the mechanism, defaults and binding split sound?
-   - Is a shipped reference operating model consistent with Otto's principles (`guidance/principles.md`, the vision)?
-   - Or is there a smaller way to pass the clean-room test?
+3. **Layers.** The owner has decided (section 7):
+   - `otto new` ships empty;
+   - Otto offers a catalogue of chosen templates (software development, marketing);
+   - auto-merge ships as an Otto effect.
+
+   Within those decisions:
+   - Is the mechanism, templates and binding split sound?
+   - What exactly should "empty" contain? Compare with Foundation's base roles, workstreams and guidance, which every workspace inherits today. Should those stay in the base or move into the templates?
+   - Is there a smaller way to pass the clean-room test?
 4. **Extension points.** Is section 4's list complete and minimal for every item in section 5? Is anything in section 5 not expressible through them?
 5. **Projects.** Check section 6 against the running and queued plans:
    - Do the additions to release-lane delivery, declared workspace shapes and declared transitions fit those projects' scope and timing?
@@ -28,7 +34,7 @@
    - Is the order right?
    - Is anything owned twice or by nobody?
 6. **The test.** Is the clean-room rehearsal a sufficient proof? What would it fail to catch?
-7. **Owner decisions.** Are O1–O4 the real decisions? Are any missing?
+7. **Owner decisions.** O1 and O3 are decided, and O2 is partly decided; do not re-argue them, but flag any consequence they have that the design misses. Are O2's open part and O4 the real remaining decisions? Are any missing?
 
 **How to work:** you run this review. Deploy Codex Luna subagents (`gpt-6-luna`) in parallel, each on an area you assign. Verify every load-bearing claim yourself before it becomes a finding. Where useful, test a claim in scratch directories; do not push prototypes.
 
