@@ -27,8 +27,9 @@ The template's content, each item only where Otto dev and astrid-dev both use it
 1. **Lifecycle commands,** as declared transitions with built-in guards:
    - `project new / ready / claim / complete / move`;
    - `task claim / close`;
-   - `review start / verdict`;
-   - a structured `submit` of a document to its board.
+   - `review start / verdict`.
+
+   astrid-dev's structured `submit` is preserved as its local command unless SW-1 finds a second user.
 
    **What each one means:**
    - **A project** owns its task rows.

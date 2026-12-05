@@ -315,7 +315,7 @@ Everything else can start now:
 
 **Changes to existing projects:**
 - **Release-lane delivery:** hands on direct release → project membership and packaged guards if it cannot take them within M2.
-- **astrid-dev adoption:** its default flips to "Otto owns it unless it is Astrid product".
+- **astrid-dev adoption:** no change to its running scope. The flipped default ("Otto owns it unless it is Astrid product") applies to the later adoption steps: DS-10, SW-9 and HB-9.
 - **Declared transitions:** stays the engine.
 - **Third template:** a community management template is added when that workspace exists and a second one needs it.
 

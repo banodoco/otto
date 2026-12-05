@@ -30,3 +30,11 @@
 - On workspace management's open decision, it adds: record each date's source, so late entry of completed work stays intelligible.
 
 **For the owner — finding 3 touches the running release.** Release-lane delivery's RD-6 is still open before M2, and its plan already promises installed refusals. Astra's installed check shows the guards are not yet in the package. This needs raising on the release-lane delivery board (#61) before M2. It has not been posted.
+
+## Second thoughts, 5 December 2026
+
+Two adoptions went further than the evidence:
+- **Finding 4.** Plan 119's controls had been written into agent hosts and boards as requirements. Plan 119 is queued and unimplemented, so they are now HB-1's starting list: each is kept only where both engineering workspaces need it.
+- **Finding 2.** A structured `submit` had been added to the software template's commands. Only astrid-dev is known to use it, so it is preserved as astrid-dev's local command unless SW-1 finds a second user.
+
+The running astrid-dev adoption project keeps its scope; the flipped default applies only to the later adoption steps.

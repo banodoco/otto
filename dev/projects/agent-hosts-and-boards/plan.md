@@ -26,7 +26,7 @@ All of this works without astrid-dev's scripts.
    - `otto board read` and `otto board watch`, with a per-session cursor and a wake filter that separates messages needing action from status traffic.
    - Boards continue past GitHub's 2,500-comment cap instead of failing ([#98](https://github.com/banodoco/otto/issues/98)).
    - Writes are exactly-once by operation identity, reusing declared transitions' unknown-outcome rule. A create is confirmed by its returned identity; when the reply is lost, it reconciles or pauses rather than creating again ([#71](https://github.com/banodoco/otto/issues/71)).
-   - **Plan 119's delivery guarantees carry over with its ownership:**
+   - **Plan 119's proposed delivery guarantees are HB-1's starting list,** not requirements. Plan 119 is itself queued and unimplemented. HB-1 keeps those that both Otto dev and astrid-dev need and records why the rest are dropped or deferred. The list:
      - a trusted author and the exact repository, issue, run, recipient and runtime binding;
      - a pre-launch watermark;
      - a journal before signalling;
