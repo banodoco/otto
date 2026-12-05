@@ -128,3 +128,10 @@ release-lane-delivery may adopt the facility for a specific shared operation if 
 - no concurrency safety within one checkout;
 - outbound sends are proven only on the named scratch destination;
 - the remaining astrid-dev commands are covered by DT-8's own proof.
+
+## Relationships
+
+| Relation | Target | Role |
+| --- | --- | --- |
+| bridges-gap | gap:workspaces-carry-generic-code | primary |
+| bridges-gap | gap:operational-state-reflects-reality | supporting |

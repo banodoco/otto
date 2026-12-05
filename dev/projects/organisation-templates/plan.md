@@ -21,7 +21,8 @@
 ## Outcome and scope
 
 1. **An empty base.** `otto new` with no template creates a workspace with no operating model.
-   - **What it writes:** the workspace identity and Otto pin, an entry point, and enough stand-up guidance to choose a template now or later.
+   - **What it writes:** the workspace identity and Otto pin, an entry point, enough stand-up guidance to choose a template now or later, and the vision structure: vision, pillars, goals and gaps, as Foundation's F-4 built it, with its switch to leave it out. Every organisation needs a direction and a record of where it falls short, so this is base, not a way of working (owner, 5 December 2026).
+   - **Wording:** the owner's word for what connects a pillar to practice is **goal**; Foundation's starter templates say "aspiration". TM-1 settles the rename with the Foundation template owner, without changing the running release.
    - **What the installed base keeps:** loaders, checks, views, command discovery and the common rules for authority, proof and handoff.
    - **Roles and workstreams:** their texts stay available in the package and become active only when chosen.
    - **Overrides:** "override" means replacing an explicitly replaceable part of a chosen template. A local change cannot weaken the common rules.
@@ -106,9 +107,16 @@ The [software development template](../software-development-template/plan.md) an
 
 ## Completion
 
-- `otto new` with no template is empty.
+- `otto new` with no template has no operating model, only the base and the vision structure.
 - `otto new --template marketing` produces a workspace that passes `otto check` and runs one production.
 - A workspace on a template upgrades across two template versions with its overrides kept and the changes previewed first.
 - A template published from an outside repository installs the same way.
 - Every workstream shows what uses it.
 - Astrid Marketing runs on the marketing template.
+
+## Relationships
+
+| Relation | Target | Role |
+| --- | --- | --- |
+| bridges-gap | gap:new-organisation-needs-a-copy | primary |
+| bridges-gap | gap:pin-bump-misses-copies | supporting |

@@ -152,3 +152,11 @@ Details are in [tasks.md](tasks.md). Recording this plan does not authorize impl
 - Otto dev releases and publishes its package through the template, with no `dev/delivery.py`.
 - astrid-dev's remaining local code is only its product binding, each item with its reason.
 - The rehearsal passes with no file from astrid-dev.
+
+## Relationships
+
+| Relation | Target | Role |
+| --- | --- | --- |
+| bridges-gap | gap:new-organisation-needs-a-copy | primary |
+| bridges-gap | gap:workspaces-carry-generic-code | supporting |
+| bridges-gap | gap:guards-not-in-the-package | supporting |

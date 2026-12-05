@@ -120,3 +120,11 @@ Declared transitions builds on DS-2, DS-3 and DS-6. Guided organisation design c
 - **astrid-dev:** plan, gap, release, lane, issue-ledger and live task-table shapes are declared. `Plan 66 CC-13b` resolves or fails at its line. The 131 frozen issue memberships and the generated catalog and status snapshot are unchanged. Remaining Python is domain logic on the public API.
 - **Both consumers:** parity is shown in disposable copies (pinned against candidate, independently): records, located edges, diagnostics and view bytes, with deliberate tightenings listed separately. Each consumer cuts over in one PR with a tested revert, on a released package.
 - **Negative cases refused with locations:** a dropped or duplicated header field, an ambiguous table or key, an unknown row or issue reference, a write to the wrong section, and edited historical content beyond the grandfathered base.
+
+## Relationships
+
+| Relation | Target | Role |
+| --- | --- | --- |
+| bridges-gap | gap:workspaces-carry-generic-code | primary |
+| bridges-gap | gap:no-view-across-workspaces | supporting |
+| bridges-gap | gap:operational-state-reflects-reality | supporting |

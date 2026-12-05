@@ -112,3 +112,9 @@ It can start after M2, in parallel with declared workspace shapes. Details are i
 - **Health:** board health and usage reports run on Otto dev and astrid-dev with each workspace's thresholds.
 - **Readiness:** `run check-start` refuses a run whose record does not match the pinned source.
 - **astrid-dev:** none of the listed scripts remain.
+
+## Relationships
+
+| Relation | Target | Role |
+| --- | --- | --- |
+| bridges-gap | gap:agents-reached-by-hand | primary |

@@ -46,3 +46,9 @@ A fresh agent can help a person make a useful, defensible choice of minimal stru
 - Astrid Marketing has adopted the released improvements on its main branch and proved a fresh-agent handoff through its existing Studio Lead, Producer and Artist structure.
 - Astrid-dev has adopted the applicable improvements on its main branch and proved its established delegation and operating paths remain usable. Existing role names, releases, lanes, active projects, sessions, evidence and authority are preserved; overlapping foundation or delivery migration is reused rather than repeated.
 - Both adoption receipts identify exact old/new pins and revisions, changed or retired local guidance, preserved state, actual proof and remaining local policy. A fixture, proposed migration, unmerged consumer PR or compatibility check alone is not completion. Any genuinely inapplicable surface is documented with evidence, not migrated for its own sake.
+
+## Relationships
+
+| Relation | Target | Role |
+| --- | --- | --- |
+| bridges-gap | gap:new-organisation-needs-a-copy | primary |

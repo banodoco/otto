@@ -124,3 +124,11 @@ WM-1 can start now, read-only. Details are in [tasks.md](tasks.md). Recording th
 - A reference into another workspace resolves or fails at its line.
 - One command upgrades all listed workspaces, one pull request each.
 - A newcomer agent succeeds from the public documentation alone.
+
+## Relationships
+
+| Relation | Target | Role |
+| --- | --- | --- |
+| bridges-gap | gap:no-view-across-workspaces | primary |
+| bridges-gap | gap:pin-bump-misses-copies | supporting |
+| bridges-gap | gap:operational-state-reflects-reality | supporting |

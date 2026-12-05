@@ -55,6 +55,15 @@ per_source = "one-or-more"
 # Unassigned backlog and historical projects remain valid.
 per_target = "any"
 
+[[relation_kinds]]
+name = "bridges-gap"
+sources = ["project"]
+targets = ["gap"]
+roles = ["primary", "supporting"]
+per_source = "any"
+# A gap may have no project yet; a historical project may name no gap.
+per_target = "any"
+
 # The delivery pipeline checks structure. Active ownership, run authority and
 # qualification remain manual until release-lane-delivery supplies its guards.
 

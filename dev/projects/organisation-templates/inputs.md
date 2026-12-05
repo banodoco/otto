@@ -38,7 +38,7 @@
 ## Owner decisions
 
 - [x] **O3 — Base and templates:** Otto ships empty; organisation templates are chosen at `otto new`. Decided 5 December 2026.
-- [ ] **D1 — What the empty base keeps:** Foundation's inherited roles and workstreams in the base, or in the templates. Recommend deciding at TM-1, after the sense check.
+- [x] **D1 — What the empty base keeps:** identity, pin, entry point, stand-up guidance and the vision structure (vision, pillars, goals, gaps). Roles, workstreams and release process come from the chosen template. Decided 5 December 2026; TM-1 settles the detail.
 
 ## Source identities
 
