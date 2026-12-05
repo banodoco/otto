@@ -1,0 +1,317 @@
+# An organisation from Otto alone
+
+**Status:** proposal, for sense check. Written 5 December 2026. Not yet a project; nothing here changes the running workspace-delivery release.
+
+**Question from the owner:** what would it take for someone to start an organisation that works exactly like astrid-dev, from releases down to running agent sessions, using only Otto plus their own product-specific custom code, without copying a file from astrid-dev? Where does each astrid-dev behaviour fit in Otto, what is the abstraction underneath it, and how would astrid-dev itself then use it?
+
+**Short answer:** the running and queued projects already aim at this. Release-lane delivery's goal says "without an Astrid checkout or a copied policy tree", and astrid-dev adoption's says "no longer carries its own copies of anything generic". But they deliver the *mechanism* and the *prose*, not the *working defaults*. Two layers are missing:
+- a shipped **reference operating model** (the default lifecycle, release commands, evidence gates and starter that astrid-dev hand-built);
+- an owned home for **running agents** (mailbox delivery, host adapters, health, readiness).
+
+Add those two projects, one extension point (workspace commands and reports), and a clean-room proof. With them, astrid-dev becomes Otto plus its content plus a short, named product binding.
+
+**Evidence:**
+- Three research passes on 5 December 2026:
+  - astrid-dev `fc5ff479`;
+  - Otto `main` `f1edfb9`;
+  - the unreleased project branches, including `project/release-lane-delivery` at `b9ca15f`.
+- The [AD-1 inventory](https://github.com/banodoco/otto/tree/a8af9d2edd399693c37a663db7c0c36203630157/dev/projects/astrid-dev-adoption/evidence).
+- The [declared workspace shapes](../../projects/declared-workspace-shapes/plan.md) project.
+
+An independent map by Codex Astra is being written at `evidence/independent-map.md` before this document is shown to it.
+
+## 1. The test
+
+**Clean-room test.** A person with no access to astrid-dev does the following:
+1. Runs `otto new` with a software-organisation template.
+2. Follows Otto's shipped stand-up instructions.
+3. Adds only their own product binding.
+
+They then run one full cycle:
+1. vision → gap → project → tasks;
+2. claim → work → pull request → validation → review → merge → close;
+3. release scope → lanes → freeze → qualification → owner approval → Final record → carry-over to the next release;
+4. throughout: sessions are launched, addressed by board messages, woken, supervised, health-checked and handed over.
+
+No file, script or instruction comes from astrid-dev.
+
+**Converse test.** astrid-dev passes its own checks and runs its own cycle with its repository reduced to:
+- Otto (pinned);
+- content: vision, gaps, plans, releases, boards;
+- the product binding in section 5.
+
+Every remaining local file is listed with a reason.
+
+## 2. The principle: mechanism, defaults, binding
+
+Every astrid-dev behaviour belongs to exactly one of three layers.
+
+| Layer | What it is | Where it lives | Example |
+|---|---|---|---|
+| **Mechanism** | Generic machinery with no opinion about how an organisation works | Otto core | records, declared shapes (DS), the transition engine (DT), checks, views, boards, change impact |
+| **Defaults** | A working operating model expressed *through* the mechanism, opt-in, overridable by declaration | Otto, shipped as templates, declarations, guidance and built-in rules | "claim a task", "close with evidence", "freeze a release", "a Final record is immutable" |
+| **Binding** | The organisation's own values and genuinely local logic, plugged in at named extension points | The workspace | Astrid's repository list, its App/Agent/Runtime tuple, its GPU qualification |
+
+**Today's problem in one line:** astrid-dev's defaults live in astrid-dev (`scripts/otto_dev.py`, `scripts/release_*.py`, `scripts/checks.py`). Otto's own copies live in Otto's *dev workspace* (`dev/delivery.py` on the release-lane-delivery branch, hard-coded to `banodoco/otto` at lines 27–32 and `release:workspace-delivery` at line 385), not in the package. A new organisation gets the prose and must write the Python.
+
+**Rule for defaults:** a default enters Otto only when two workspaces use it. Otto's own `dev/` workspace is a software organisation, so **Otto dev and astrid-dev are the two witnesses** for the software defaults, and Astrid Marketing is the second witness for shape. This also keeps the defaults from becoming astrid-dev's habits renamed.
+
+## 3. Where everything fits
+
+For each area, the table gives:
+- **Abstraction:** what it is, stated product-neutrally;
+- **Otto home:** where Otto holds it:
+  - "has" = on Otto `main`;
+  - "branch" = landed on an unreleased project branch of the running release;
+  - a project and task id = planned;
+  - **new** = proposed here;
+- **astrid-dev's part:** what astrid-dev supplies on top.
+
+### 3.1 Records and hierarchy
+
+| Abstraction | Otto home | astrid-dev's part |
+|---|---|---|
+| Kinds, header fields, IDs, keyed tables, row and issue references, dates, lists, calendar | DS-2 to DS-7 | Declarations (DS-10, DS-11) |
+| Goal hierarchy: direction pages → aspirations → gaps → projects, with primary and supporting roles | has (vision, gaps, project kinds); F-4 vision pages (branch) | Declarations; the enabler exemption as a named local rule |
+| **Sub-records addressed by a heading** (an aspiration is a section of a pillar page) | **new: add to DS-3** (a located section, like a located table) | Declaration |
+| Process ledger entries (dated decisions) | DS-2, DS-4 | Declaration |
+
+### 3.2 Project and task lifecycle
+
+**Abstraction:**
+- A project moves through these stages:
+  - scaffold with the next ID;
+  - readiness;
+  - claim with an owner;
+  - task reservation with a holder;
+  - evidence-bound close;
+  - review rounds with a budget and findings as rows;
+  - complete;
+  - move.
+- Readiness means no pending markers, accepted scope, real completion text, a review budget, a test inventory and an accountable session.
+- An evidence-bound close needs:
+  - the worker's ready-proof;
+  - a merge that is an ancestor of the target branch;
+  - a proof run;
+  - review acceptance on the same tree;
+  - a cleanup attestation.
+
+astrid-dev implements all of this in Plan 117's transitions (`scripts/otto_dev.py`, about 3,500 lines). Otto's guidance already prescribes the same steps (ready-proof, merged, review rounds), but no Otto code implements them.
+
+| Abstraction | Otto home | astrid-dev's part |
+|---|---|---|
+| Transition engine, declared bodies, role guard, built-in effects | has (engine); DT-1 to DT-7 (declarations) | — |
+| **Default lifecycle commands:** `project new / ready / claim / complete / move`, `task claim / close`, `review start / verdict` | **new: reference operating model** (built on DT). DT explicitly declined to ship these as defaults (DT `inputs.md:33`). This proposal reverses that *for defaults only*, with the two-witness rule | Its Plan 38 and Release 17 continuations, product dependency clause, rule links: named local rules |
+| **Evidence readers:** CI run result, merge ancestry, tree match, ready-proof parsing | **new: reference operating model**, as built-in guards behind a GitHub adapter. DT leaves them local (DT `plan.md:28`) | — |
+| Readiness definition | **new: reference operating model** (DS leaves readiness out: DS `plan.md:35`) | Extra conditions as named rules |
+
+### 3.3 Decision-evidence gates
+
+**Abstraction:** a pull request that changes a sensitive record must carry a reasoned assessment. Examples:
+- a plan marked done;
+- a gap added, retired or redefined;
+- planning evidence missing;
+- a review budget exceeded.
+
+Otto's `lifecycle.py` already names the "completion assessment" need, but nothing enforces it.
+
+| Abstraction | Otto home | astrid-dev's part |
+|---|---|---|
+| A change-gated rule: when record X changes in way Y, the pull request must show evidence Z | **new: reference operating model** (one built-in check type, declared per rule) | Declarations for its gates (`check_completion.py`, `check_gap_boundaries.py`, `check_project_planning.py` retire) |
+| Review-round budget (`rounds used: n of m`) | **new: reference operating model**; the run contract already prescribes it | — |
+
+### 3.4 Views, reports and commands
+
+| Abstraction | Otto home | astrid-dev's part |
+|---|---|---|
+| Catalog, status snapshot, backlinks, calendar | DS-5 | Projection declarations |
+| Status-definition and check-catalog views; copy blocks from one source | **new: small, in DS-5** | — |
+| **Workspace commands and read-only reports.** `otto/cli.py` is a fixed parser; workspaces can only add transitions | **new: DS-6 extension.** `[commands]` registering named local functions as `otto <group> <name>`, with a report type that prints tables | `projects` query, `release status`, `sweep-check`: the `astrid_dev.py` wrapper retires |
+| Public, non-private API | DS-6 | Stops importing private helpers |
+
+### 3.5 Releases
+
+**Abstraction:** a release is a numbered record with Draft and Final (immutable) states. It holds:
+- **scope:** member projects, directly or through lanes; a cut line; freeze and cut dates; and dated rulings that a lower brief may narrow but not widen;
+- **branch allocation:** one integration branch per repository, and a branch per member;
+- **carry-over:** rows or projects moved between releases, with a generated moved-in and moved-out view;
+- **an issue ledger:** refreshable until frozen, then a snapshot;
+- **a status snapshot;**
+- **freeze:** the candidate is the exact heads, frozen in dependency order;
+- **qualification:** a bar, a coverage map receiving each project's open claims, a served baseline, and a known-issue ledger that only the owner accepts;
+- **owner approval** on the exact Final head;
+- **a publication record** of what shipped;
+- **numbering**, including inserted fix releases.
+
+| Abstraction | Otto home | astrid-dev's part |
+|---|---|---|
+| Release, lane and project records and templates; procedures for preparation, lanes, integration, qualification, closure, carry-forward | RD-2, RD-3, RD-5 (branch) | Templates filled |
+| **Direct release → project membership** (Astrid has lane-less members; Otto only links through lanes) | **new: RD** (a relation in the delivery template) | Declaration |
+| **Delivery and qualification guards in the package**, parameterised by workspace settings instead of Otto constants | **new: RD**, move `dev/delivery.py` guards into `otto/` (the guidance concedes the gap: `release-lane-delivery.md:55`) | Settings |
+| Draft → Final lifecycle; freeze of generated sections; a publication-payload slot validated by a named local function | **new: reference operating model** (DS-4 gives immutability and state-gated emission) | **Product:** the App/Agent/Runtime/schema tuple validator and manifest renderer |
+| Commands: carry or move, ledger refresh and freeze, branch allocation and remote verification, approval on exact head, fix-release renumbering | **new: reference operating model** (DT engine; DS tables) | Repository list and labels as settings |
+| Qualification depth: tiered bar, served-baseline comparison, known ledger, freeze rehearsal, CI hold, single publisher | RD-5 guidance (abstract); **new:** promote the generic parts of astrid-dev's `release.md` and `release-qualification.md` into it | **Product:** install, update and rollback harness; GPU gate; pin graph |
+
+### 3.6 Issues and contribution
+
+| Abstraction | Otto home | astrid-dev's part |
+|---|---|---|
+| Issue as a referenced record; ideas, critiques and observations linked to work; release ledgers | DS (issue kind, state-gated emission) | Issue types (`observation`, `usertest`, `meta`) |
+| Intake, review routing, merge and land, queue sweep | CA-2 to CA-5 (branch) | Review owners, branch policy |
+| Auto-merge of record-only changes by a verified author | CA-4 is read-only by a **hard boundary** (RS1-F1, `contribution_auto_merge.py` docstring) | **Owner decision O1** (section 7) |
+| Self-claim | CA-3 optional | Opt in or not |
+| PR and issue forms and the workflows that call Otto | **new: reference operating model** (in the software template; the starter ships none) | Product fields |
+
+### 3.7 Validation and proof
+
+| Abstraction | Otto home | astrid-dev's part |
+|---|---|---|
+| Change-aware selection, full-suite fallback, one aggregate gate | CI-3 (has, shadow), CI-4 to CI-6 (running) | Check groups |
+| Baseline-relative test truth: per-test-ID diff, known-failure ceiling, clustering | `green.md` (branch); **new:** the diff sorter as a runner-adapter tool in CI's scope | Runner adapters (pytest, vitest) |
+| Agent behaviour tests | has (`otto/agent_tests.py`) | Cases; its duplicate runner retires |
+| Golden diagnostics; sweep proof (fail at base, pass at head) | **new: reference operating model**, optional tools | Runner config |
+
+### 3.8 Running agents
+
+**Abstraction:** a session is launched only from a merged brief plus the owner's go, with a role, repositories, model route and permissions. It is then:
+- addressed through an append-only typed board with a cursor and a wake filter;
+- woken by a host signal;
+- kept alive by a restartable runner with heartbeat and a final status line;
+- watched for liveness: quiet, unanswered, overloaded;
+- handed over with pushed heads and a continue reference.
+
+Model use is recorded. Readiness is checked before dispatch.
+
+| Abstraction | Otto home | astrid-dev's part |
+|---|---|---|
+| Launch, authority, check-in, hand-over, run bindings, settings | F-3, F-6 (branch) | Settings values |
+| Message vocabulary | has (`otto/boards.py`) | Extra types |
+| **Mailbox delivery and wake** (`otto board read/watch`, cursor, wake filter) | **new: agent hosts and boards.** Absorb astrid-dev Plan 119 (queued, unassigned): it is Otto mechanism owned by a consumer | — |
+| **Host adapter contract:** runner states, heartbeat, `RUN-STATUS` line, restart cap, environment allow-list | **new: agent hosts and boards.** Codex-in-Claude-cloud ships as an optional adapter, not core | Which adapter it uses |
+| Board roster and health signals (quiet, unanswered, merged without acceptance, moved dependency) | **new: agent hosts and boards**; thresholds as settings | Threshold values |
+| Model-usage recorder | **new: agent hosts and boards** (the rule is already in `run-contract.md`) | — |
+| Run prepare and check-start (read-only readiness against pinned `main`) | **new: agent hosts and boards** (AD-1 names F-3 or RD-4, but no command exists on any branch) | Repository aliases |
+| Vendor specifics in core guidance (cloud scheduling, keep-awake) | Foundation branches started moving them to `references/environments/`; **new:** finish, with each host's reference beside its adapter | — |
+
+### 3.9 Guidance
+
+- **Already covered:** all four roles, and on branches: start-session, check-in, hand-over, green, merge and land, queue sweep, release and qualification, vision and gaps.
+- **No Otto home on any branch:**
+  - sense check (proposal critique, as opposed to candidate review);
+  - flags and blockers;
+  - follow-up;
+  - backlog triage into a sweep;
+  - incident and bugfix;
+  - measurement;
+  - retrospective.
+- **New:** these go into the reference operating model.
+- **Check:** AD-1 marks astrid-dev's sense-check, flags and iterate "delete" on the assumption that Foundation covers them. That has to be checked before deletion.
+
+### 3.10 Environment and hardware
+
+| Abstraction | Otto home | astrid-dev's part |
+|---|---|---|
+| Worker environment conventions: setup script, pinned dependencies, exit 3 means an environment fault, literal allow-listed commands, smoke per repository | **new: reference operating model** (guidance and a template setup script) | Its setup scripts |
+| Paid-hardware discipline: owner go, budget cap, balance before and after, release every resource, dated matrix | **new: reference operating model** (guidance); provisioning through an adapter such as `runpod-lifecycle` | **Product:** GPU slots, app IDs, media fingerprints, render proof |
+
+### 3.11 Standing up
+
+| Abstraction | Otto home | astrid-dev's part |
+|---|---|---|
+| `otto new --template software-org`: the reference operating model, declared, plus forms, workflows, setup script and settings | **new: reference operating model** | — |
+| Guided stand-up from real work examples | GO, teaching the template and the binding points | — |
+
+## 4. The extension points a binding uses
+
+| Extension point | State |
+|---|---|
+| Declarations in `otto.toml` (shapes, projections, milestones) | DS, planned |
+| Named local functions referenced from declarations | DS-6, planned |
+| Registered checks, views, transitions, record loaders | Exists |
+| **Workspace commands and reports** | **Missing** (section 3.4) |
+| Declared transitions with named local guards and effects | DT, planned |
+| **Adapters:** session host, board transport, CI runner, evidence source (GitHub), hardware provider | **Missing as contracts** (sections 3.2, 3.7, 3.8) |
+| Settings (thresholds, cadences, repository list, labels) | Branch (F-3 `settings.md`); extend |
+| Local templates and guidance overlays that extend inherited workstreams | Templates exist; overlays on branch |
+| Public API | DS-6 |
+
+A binding may use only these. It never re-implements a default; it overrides one by declaration.
+
+## 5. What stays Astrid's (the product binding)
+
+Each item is a value, a named function or an adapter choice, using only section 4's extension points:
+- **Release:** the publication payload (App, Agent and Runtime SHAs, schema digest, VibeComfy, lifecycle, tools), its validator and the manifest renderer.
+- **Public feed:** the public vision export to the app (schema v1 and the app's parser check).
+- **Product qualification:** the install, update and rollback harness; GPU slots and platform matrix; app test IDs; media fingerprints; render and timeline proof.
+- **Repositories:** the product repository map and dependency direction (Runtime, Agent, App, Pinokio); the release pin graph.
+- **Product setup:** the product setup scripts in `env/`; the user-test issue form.
+- **Lab roles:** the planet-lab and AI Studio role specialisations.
+- **Its own enabler grammar** for projects.
+
+**Content, not code, stays as is:** plans, releases, vision, boards and agent-test run sheets.
+
+## 6. What this means for the projects
+
+**Running release (no scope change asked of it):**
+- Release-lane delivery should take two small items or hand them on:
+  - direct release → project membership;
+  - moving its guards from `dev/delivery.py` into the package with settings in place of constants.
+- If it cannot within M2, they move to the reference operating model.
+
+**Declared workspace shapes:**
+- add heading-addressed sections to DS-3;
+- add status-definition and check-catalog projections to DS-5;
+- add workspace commands and reports to DS-6.
+
+**Declared transitions:** unchanged as the engine. Its astrid-dev migration (DT-8) becomes the reference operating model's adoption step rather than a local re-declaration.
+
+**New: reference operating model.**
+- **Builds:** the default lifecycle; evidence readers; decision-evidence gates; release commands and the Final record lifecycle; the missing workstreams; forms and workflows; environment and hardware guidance; the `software-org` template.
+- **Adoption, in order:**
+  1. **Otto dev first:** it replaces `dev/delivery.py`, and it is the second witness.
+  2. **astrid-dev:** this retires most of `otto_dev.py`, `release_*.py`, `checks.py`, `check_*.py` and `astrid_dev.py`.
+- **Depends on:** DS and DT.
+
+**New: agent hosts and boards.**
+- **Builds:**
+  - mailbox delivery and wake (absorbing astrid-dev Plan 119);
+  - the host adapter contract and an optional Codex-in-Claude-cloud adapter;
+  - board health and roster;
+  - the model-usage recorder;
+  - run prepare and check-start.
+- **Independent of DS and DT**, so it can start after M2 in parallel.
+
+**astrid-dev adoption:** flip its default from "keep local unless proven" to "Otto owns it unless it is in section 5". Its AD-5 residue becomes section 5's list.
+
+**Guided organisation design:** teaches stand-up with the `software-org` template.
+
+**Capstone: the clean-room rehearsal.**
+- **Where:** recorded as a vision gap ("an organisation can be stood up from Otto alone") and closed by a proof task in the reference operating model.
+- **What it runs:** a fresh workspace from the template, with a toy product and no astrid-dev files, through section 1's full cycle including a release to Final.
+- **Rule:** any step that needs astrid-dev is a finding, not a workaround.
+
+**Order:**
+1. M2 closes the running release.
+2. DS, and agent hosts and boards in parallel.
+3. DT.
+4. The reference operating model.
+5. Adoption: Otto dev, then astrid-dev.
+6. The clean-room rehearsal.
+
+Estimates are deliberately not given here. The reference operating model is the largest piece and should be sized after DS-1's prototype and DT's first slice.
+
+## 7. Owner decisions this raises
+
+- **O1 — Auto-merge.** Should Otto ever enable auto-merge of record-only changes, behind a proved venue? Or does the read-only hard boundary stand, with auto-merge a local workflow forever? The clean-room test passes either way if the answer is documented.
+- **O2 — Where vendor adapters live.** Options:
+  - in the Otto repository as optional modules;
+  - as separate packages (as `runpod-lifecycle` already is).
+- **O3 — Defaults versus Otto's minimalism.** Otto's principles favour minimal structure. Shipping a reference operating model is opinionated. Proposal: it stays opt-in through a template, and every default is overridable by declaration. Confirm this is consistent with the vision.
+- **O4 — Whether DT's "no defaults" ruling is reopened** (DT `inputs.md:33`), or the defaults live entirely in the new project with DT untouched.
+
+## 8. Why this reaches the end state
+
+1. Every astrid-dev behaviour is in section 3 with an Otto home, or in section 5 as product binding. Section 5 uses only section 4's extension points.
+2. Defaults are proved in two software workspaces (Otto dev and astrid-dev), so they are not astrid-dev's habits under a new name.
+3. The clean-room rehearsal makes "without astrid-dev" a test that fails visibly, not a claim.
+4. astrid-dev's converse test is its adoption receipt: everything left is section 5, each item with its reason.

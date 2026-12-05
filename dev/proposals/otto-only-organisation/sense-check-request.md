@@ -1,0 +1,41 @@
+# Sense-check request — An organisation from Otto alone
+
+[Design](design.md) · Independent map: `evidence/independent-map.md`
+
+**For:** Codex Astra, phase 2 of the session that wrote the independent map (`evidence/independent-map.md`). Procedure: astrid-dev's [sense check](https://github.com/banodoco/astrid-dev/blob/main/agent/shared/workstreams/sense-check.md). The owner weighs findings: separate what blocks the goal from refinements, and do not pad.
+
+**Kind and question:** a design and fit check. The owner's goal is in [design.md](design.md#1-the-test): someone can start an organisation that works exactly like astrid-dev, from releases to running agent sessions, using only Otto plus their own product binding, with no file from astrid-dev. Does the design:
+- reach that end state;
+- put each behaviour at the right abstraction and home;
+- fit the running and queued Otto projects?
+
+**Ask specifically:**
+
+1. **Coverage.** Compare the design with your independent map, row by row:
+   - Which astrid-dev behaviours does the design miss, misplace or mislabel as product-specific?
+   - Which does it pull into Otto that should stay product-specific?
+2. **Abstractions.** For releases, the project and task lifecycle, decision-evidence gates and running agents:
+   - Is each abstraction stated product-neutrally and correctly?
+   - Would a second software organisation actually use it?
+   - Test against Otto's own `dev/` workspace as the second witness.
+3. **Layers.** Is the mechanism, defaults and binding split sound?
+   - Is a shipped reference operating model consistent with Otto's principles (`guidance/principles.md`, the vision)?
+   - Or is there a smaller way to pass the clean-room test?
+4. **Extension points.** Is section 4's list complete and minimal for every item in section 5? Is anything in section 5 not expressible through them?
+5. **Projects.** Check section 6 against the running and queued plans:
+   - Do the additions to release-lane delivery, declared workspace shapes and declared transitions fit those projects' scope and timing?
+   - Are the two new projects (reference operating model; agent hosts and boards) the right cut?
+   - Is the order right?
+   - Is anything owned twice or by nobody?
+6. **The test.** Is the clean-room rehearsal a sufficient proof? What would it fail to catch?
+7. **Owner decisions.** Are O1–O4 the real decisions? Are any missing?
+
+**How to work:** you run this review. Deploy Codex Luna subagents (`gpt-6-luna`) in parallel, each on an area you assign. Verify every load-bearing claim yourself before it becomes a finding. Where useful, test a claim in scratch directories; do not push prototypes.
+
+**Report:** ACCEPT or HOLD, with every finding numbered. For each finding give:
+- what is wrong (file and line, or commit);
+- the impact;
+- the smallest fix;
+- whether it blocks the goal.
+
+Land it at `dev/proposals/otto-only-organisation/evidence/sense-check.md`. Run `otto check` from `dev/`, commit only the report, and push to `claude/peaceful-galileo-p1rcvr`. Change nothing else.
