@@ -4,13 +4,17 @@
 
 **Goal:** astrid-dev runs on the released Otto from this release: it uses Otto's inherited foundation, release and lane workflow, contribution automation and validation, and it no longer carries its own copies of anything generic.
 
-**Status:** queued
+**Status:** active
 
-**Owner:** POM; manager slot `otto-adoption-manager` (launch pending)
+**Owner:** POM; manager `otto-adoption-manager`. Cards are dispatched by the lead to Claude workers ([D2, D3](inputs.md#owner-decisions)).
 
-**Estimate:** Pending AD-1's inventory. Each implementation card is at most three engineering days, or it is split before dispatch.
+**Estimate:** AD-1 estimated 3–6 days for the foundation alone, so AD-2 was split into AD-2a, AD-RC and AD-2b. Each implementation card is at most three engineering days, or it is split before dispatch.
 
-**Waiting on:** [Lane launch preflight](../../releases/workspace-delivery/briefs/workspace-delivery.md#launch-preflight); AD-1 and RS1; each project's accepted outcome and an immutable Otto package, per the lane's [order and joins](../../releases/workspace-delivery/briefs/workspace-delivery.md#order-and-joins); astrid-dev's own release state and owner merges for `agent/` changes.
+**Waiting on:**
+- M2 is released as Otto v0.4.0 (`6587318b`), and Otto dev is pinned to it.
+- AD-4 waits for Otto dev's RD-7.
+- AD-2b waits for AD-RC.
+- Some copies wait for Otto capabilities that v0.4.0 lacks; AD-G files them as issues.
 
 ## Outcome and scope
 
@@ -52,13 +56,16 @@ AD-1 starts with the other inventories, because what astrid-dev carries shapes w
 
 | Task | Starts after |
 |---|---|
-| AD-2 (foundation) | foundation R |
-| AD-3 (contribution) | contribution R |
-| AD-4 (delivery) | delivery's release-ready R and Otto dev's own RD-7 transfer, which proves the method first |
-| AD-5 | M2 and CI-4 |
+| AD-2a (pin and first foundation slice) | M2 (released) |
+| AD-RC (run-contract homes and mapping) | AD-2a |
+| AD-2b (rest of the foundation) | AD-RC |
+| AD-3 (contribution) | AD-2a's pin merge |
+| AD-4 (delivery) | AD-2a, and Otto dev's own RD-7 transfer, which proves the method first |
+| AD-G (Otto gaps) | any time |
+| AD-5 | AD-2b, AD-3, AD-4, AD-G and CI-4 |
 
-- **Landing windows.** Each adoption PR lands in a window approved by astrid-dev's owner, coordinated with the Astrid release lead and with the owners of Plans 114, 117 and 119. AD-1 checks which live release, lane and plan state AD-4's proof can use.
-- **Merging.** Changes under `agent/` need the owner's merge.
+- **Landing windows.** Under owner decision [D1](inputs.md#owner-decisions), adoption PRs land at any time except during an Astrid release freeze. They are coordinated with the owners of Plans 114, 117 and 119. AD-1 checks which live release, lane and plan state AD-4's proof can use.
+- **Merging.** Changes under `agent/` follow owner decision [D5](inputs.md#owner-decisions): the lead merges at exact head with all hosted CI green.
 
 See [tasks.md](tasks.md). Recording this plan authorizes no implementation, pin change or tag.
 
@@ -74,6 +81,14 @@ See [tasks.md](tasks.md). Recording this plan authorizes no implementation, pin 
   - a tracking issue on astrid-dev that links them;
   - the record of each deleted copy and its inherited replacement;
   - agent-test run sheets.
+- **Feeds the organisations release** ([master](../../releases/organisations.md), paused). That release's P3 milestone waits for this plan, and its cards plan around it:
+  - **AD-4 is the gate.** The release's ruling is that astrid-dev changes wait for AD-4. DS-10, DS-11, SW-9 and HB-9 cut over after AD-4. DT-5 may trial on a branch, but does not merge into astrid-dev before AD-4.
+  - **AD-4's receipt is HB-9's input.** It lists the handoff scripts and boards as they stand after the transfer.
+  - **AD-RC and AD-G feed SW-1,** which decides what goes into the software development template.
+    - AD-RC's mapping marks each rule that Otto dev also uses as a template candidate, so astrid-dev does not move it twice.
+    - Each AD-G issue names the organisations card expected to close it.
+  - **AD-5's pin** may be the package DT-7 publishes. Either way, the pin needs the owner's go.
+  - **Order.** This plan finishes before the release's single astrid-dev cutover, so the two never edit astrid-dev at the same time.
 - **Ownership.** Otto owns this plan. astrid-dev owns its own files, local rules and merges.
 - **Problems found.** A defect found during adoption becomes an Otto issue, fixed in Otto and received by the next pin bump. It is never patched in a local copy ([layer rule](../../../guidance/workstreams/improve.md#which-layer-otto-or-the-workspace)).
 
