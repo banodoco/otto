@@ -244,6 +244,18 @@ In a separate fresh venv (Python 3.13.18, setuptools 84.2.1), from the checkout 
 | `otto skills build` again on the adopted clone | 0 | no output; `.generated/` digest `46cff484…` identical before and after |
 | `git diff --check HEAD~1` (adoption commit) and `git diff --check` (evidence) | 0 | clean |
 
+**Follow-up suite** (6 December 2026, after merging `main` `106b88b3` and committing the follow-up `b42c961`; a separate fresh venv, Python 3.13.18, setuptools 84.2.1, from the checkout root as CI runs it; installed `v0.4.0` at `/tmp/m2i/bin/otto`, by absolute path, from `dev/`, `PYTHONPATH` unset):
+
+| Command | Exit | Result |
+| --- | ---: | --- |
+| `python3 -m unittest discover -s tests` | 0 | **876 OK, 1 skipped**; `test_installed_symlink_polling_during_repeated_exchanges` passed with no rerun |
+| `otto skills build` (after removing `.generated/`) | 0 | 13 packages; `.generated/` is ignored |
+| `otto views generate` | 0 | no tracked change |
+| `otto check` | 0 | no findings |
+| `otto pipeline show delivery release:workspace-delivery` | 0 | 5 rows |
+| `otto transition --dry-run delivery-ready …` for RD-7 ([command](#supported-handoff)) | 1 | `otto.toml: local delivery policy differs from advertised source` (expected before landing) |
+| `git diff --check HEAD~1 HEAD` (follow-up) and `git diff --check` (this receipt update) | 0 | clean |
+
 ## Reusable transfer method
 
 For AD-4 on astrid-dev (adapt the names; keep the order):
