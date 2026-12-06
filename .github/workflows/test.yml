@@ -21,6 +21,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
+      # The installed contribution tests build wheels offline with
+      # --no-build-isolation, so the interpreter needs the build backend.
+      # Python 3.12+ ships without setuptools; pin the toolchain recorded
+      # in RELEASING.md (Package identities).
+      - run: python3 -m pip install "setuptools==84.2.1"
       - run: python3 -m unittest discover -s tests
 
   starter:
