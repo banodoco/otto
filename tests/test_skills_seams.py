@@ -7,6 +7,8 @@ from pathlib import Path
 import shutil
 import tempfile
 import unittest
+
+from skills.empty_package import empty_package
 from unittest.mock import patch
 
 from otto.skills import SkillConfig
@@ -68,6 +70,7 @@ def _tree_sha256(entries: dict[str, tuple[str, bytes]]) -> str:
 
 class SkillSeamTests(unittest.TestCase):
     def setUp(self):
+        empty_package(self)
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name).resolve() / "checkout"
@@ -404,6 +407,9 @@ class SkillSeamTests(unittest.TestCase):
 
 
 class DefaultTreeGoldenTests(unittest.TestCase):
+    def setUp(self):
+        empty_package(self)
+
     def test_default_build_of_a_fixed_fixture_is_unchanged(self):
         config = SkillConfig("demo-", Path("agent"), Path(".generated/skills"))
         with tempfile.TemporaryDirectory() as directory:

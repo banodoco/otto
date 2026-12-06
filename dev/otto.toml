@@ -4,8 +4,8 @@ version = 1
 # The released Otto this workspace is checked with. CI installs this tag;
 # a second CI job also checks it against the Otto source in this repository.
 [otto]
-commit = "2c444949cf8a691431345c2199ca7df08ca8b65c"
-tag = "v0.3.0"
+commit = "6587318bf07f201d215f6ca859b29c3777e3d076"
+tag = "v0.4.0"
 
 [workspace]
 # A stable lowercase name and the prefix for this workspace's local skills.
@@ -64,8 +64,20 @@ per_source = "one-or-more"
 # Unassigned backlog and historical projects remain valid.
 per_target = "any"
 
-# The delivery pipeline checks structure. Active ownership, run authority and
-# qualification remain manual until release-lane-delivery supplies its guards.
+# Structural relations remain status-independent. The local adapter checks
+# conditional delivery invariants and read-only selected-source preflights.
+# External authority/custody and qualification are independently verified.
+[adapters]
+module = "delivery.py"
+
+[checks]
+register = "register_checks"
+
+[views]
+register = "register_views"
+
+[transitions]
+register = "register_transitions"
 
 [boards.types]
 READY-PROOF = "A bounded candidate is ready for its manager to inspect and prove; not a completion claim."

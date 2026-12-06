@@ -7,7 +7,7 @@ factory assembly belong to their respective consumers, not to configuration.
 from __future__ import annotations
 
 from bisect import bisect_right
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import errno
 from fnmatch import fnmatchcase
 import importlib.util
@@ -347,6 +347,9 @@ class Workspace:
                 self.config.skill_namespace,
                 self.config.paths["agent"].relative_to(self.root),
                 self.config.paths["skills_output"].relative_to(self.root),
+                workspace_name=self.config.name,
+                declared_pin=((self.config.otto.commit, self.config.otto.tag)
+                              if self.config.otto else None),
             )
         object.__setattr__(self, "skill_config", resolved)
 
@@ -726,6 +729,12 @@ class _Validator:
 
     def registrations(self, kinds):
         data = self.data
+        if "delivery" in data:
+            from .delivery_guards import validate_planning_trust
+            try:
+                validate_planning_trust(data["delivery"])
+            except ValueError as exc:
+                self.fail(("delivery",), str(exc))
         adapters = checks = views = transitions = None
         adapter_path = None
         if "adapters" in data:
@@ -976,7 +985,7 @@ class _Validator:
         data = self.table(self.data, (), {
             "version", "otto", "workspace", "paths", "ids", "record_kinds", "kinds",
             "relation_kinds", "adapters", "checks", "views", "transitions", "skills", "link_anchors",
-            "issues", "boards", "check_policies"},
+            "issues", "boards", "check_policies", "guidance", "delivery"},
             ("version", "workspace"))
         if type(data["version"]) is not int:
             self.fail(("version",), "version must be an integer")
@@ -1001,6 +1010,12 @@ class _Validator:
         relations = self.relations(data.get("relation_kinds", []))
         adapters, adapter_path, checks, views, transitions = self.registrations(kinds)
         skills = self.skills(data.get("skills", {}), namespace, paths)
+        guidance = self.table(data.get("guidance", {}), ("guidance",), {"replacements"})
+        replacements = self.table(guidance.get("replacements", {}), ("guidance", "replacements"))
+        pairs = tuple((source, self.string(target, ("guidance", "replacements", source)))
+                      for source, target in replacements.items())
+        skills = replace(skills, workspace_name=name, replacements=pairs,
+                         declared_pin=(pin.commit, pin.tag) if pin else None)
         pattern = self.link_anchor_target_pattern()
         config = WorkspaceConfig(name, namespace, paths, ids, kinds, relations,
                                  pin, adapters, checks, views, skills,

@@ -1,5 +1,6 @@
 """OT-12: qualify the authored built-ins and the workspace-only extension seam."""
 from pathlib import Path
+import shutil
 import tempfile
 import unittest
 
@@ -9,6 +10,8 @@ from otto.templates import (
     PACKAGE_ROOT,
     check_pack_shape,
     common_shape,
+    create_project,
+    project_template_files,
     discover_templates,
 )
 
@@ -219,6 +222,54 @@ class BuiltinTemplateTests(unittest.TestCase):
         self.assertEqual(self.check(), [
             "templates/loop/template.toml:2: duplicate template name 'loop'",
         ])
+
+
+    def test_create_standard_and_loop_from_current_assets(self):
+        workspace = load_workspace(self.root)
+        preview = project_template_files(workspace, "loop", title="Cycle")
+        self.assertFalse((self.root / "items/cycle").exists())
+        self.assertEqual(set(preview), {"plan.md", "inputs.md", "tasks.md", "rounds.md"})
+        standard = create_project(workspace, "sample", title="Standard")
+        loop = create_project(load_workspace(self.root), "cycle", template="loop", title="Cycle")
+        self.assertFalse((standard / "rounds.md").exists())
+        self.assertEqual({p.name: p.read_bytes() for p in loop.iterdir()}, dict(preview))
+        self.assertIn("**Template:** loop", (loop / "plan.md").read_text(encoding="utf-8"))
+        self.assertIn("LOOP-1", (loop / "tasks.md").read_text(encoding="utf-8"))
+        self.assertIn("sha256", (standard / "inputs.md").read_text(encoding="utf-8"))
+        workspace = load_workspace(self.root)
+        self.assertEqual(check_pack_shape(workspace, load_records(workspace), base_packs={}), [])
+        (loop / "rounds.md").unlink()
+        errors = check_pack_shape(workspace, load_records(workspace), base_packs={})
+        self.assertIn("items/cycle/plan.md:1: template loop: missing required document rounds.md", errors)
+
+    def test_creation_refusals_do_not_touch_existing_pack(self):
+        workspace = load_workspace(self.root)
+        with self.assertRaisesRegex(ValueError, "unknown project template"):
+            create_project(workspace, "bad", template="unknown")
+        self.assertFalse((self.root / "items/bad").exists())
+        with self.assertRaisesRegex(ValueError, "single safe path"):
+            create_project(workspace, "../escaped")
+        sample = create_project(workspace, "sample")
+        before = {p.name: p.read_bytes() for p in sample.iterdir()}
+        with self.assertRaisesRegex(ValueError, "already exists"):
+            create_project(load_workspace(self.root), "sample", template="loop")
+        self.assertEqual({p.name: p.read_bytes() for p in sample.iterdir()}, before)
+
+    def test_changed_template_applies_only_to_new_project(self):
+        package = self.root / "package-fixture"
+        for folder in ("templates", "guidance"):
+            shutil.copytree(PACKAGE_ROOT / folder, package / folder)
+        first = create_project(load_workspace(self.root), "first", package_root=package)
+        before = {p.name: p.read_bytes() for p in first.iterdir()}
+        plan = package / "templates/project/plan.md"
+        plan.write_text(plan.read_text(encoding="utf-8") + "\nNew common source note.\n", encoding="utf-8")
+        second = create_project(load_workspace(self.root), "second", package_root=package)
+        self.assertIn("New common source note.", (second / "plan.md").read_text(encoding="utf-8"))
+        self.assertNotEqual(before["inputs.md"], (second / "inputs.md").read_bytes())
+        self.assertEqual({p.name: p.read_bytes() for p in first.iterdir()}, before)
+        workspace = load_workspace(self.root)
+        self.assertEqual(check_pack_shape(workspace, load_records(workspace),
+                                         base_packs={}, package_root=package), [])
 
 
 if __name__ == "__main__":

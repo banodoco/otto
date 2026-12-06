@@ -32,7 +32,7 @@ The queue and task records reflect every packet, its evidence and disposition, w
 
 Use when the Lead prepares accepted plan work for an Orchestrator to assign to **a fresh ChatGPT manager session per packet**. The [Lead responsibilities](../roles/leader.md) continue to apply.
 
-1. **Prepare packets.** Start from what exists: bring each plan's `tasks.md` up to date, and ask any earlier manager to push its work, write a handover and stop; its open drafts become packet inputs. Use ready task IDs from **one plan**; ~**three human engineering days** is the outer cap for a brief, not permission to bundle cards (the tighter dispatch rule in this section applies). Give each packet the Route of its hardest card, honestly: it sets the session's mode ([ChatGPT session modes](../run-contract.md#chatgpt-session-modes)). Link, never copy, tasks, dependencies and proof; split oversized tasks first. Order the queue by priority; cap Running plus Review at what you can review. A meter, gate or check brief states which realistic ways to get to green it must catch: skips, xfails and deselection through markers, `-k`, `-m`, config or `PYTEST_ADDOPTS`. Fail closed if a registry, baseline or ceiling approves itself or grows, if a PR changes the gate without approval or runs its own gate code, or if results are missing, truncated or show zero tests. Leave crafted bypasses (shadowing the standard library, patching runner internals, packaging or build hooks, deliberately malformed results) and code the candidate runs inside the job to path protection and human review.
+1. **Prepare packets.** Start from what exists: bring each plan's `tasks.md` up to date, and ask any earlier manager to push its work, write a handover and stop; its open drafts become packet inputs. Use ready task IDs from **one plan**; ~**three human engineering days** is the outer cap for a brief, not permission to bundle cards (the tighter dispatch rule in this section applies). Give each packet the Route of its hardest card, honestly: it sets the session's mode ([ChatGPT session modes](../settings.md#chatgpt-session-modes)). Link, never copy, tasks, dependencies and proof; split oversized tasks first. Order the queue by priority; cap Running plus Review at what you can review. A meter, gate or check brief states which realistic ways to get to green it must catch: skips, xfails and deselection through markers, `-k`, `-m`, config or `PYTEST_ADDOPTS`. Fail closed if a registry, baseline or ceiling approves itself or grows, if a PR changes the gate without approval or runs its own gate code, or if results are missing, truncated or show zero tests. Leave crafted bypasses (shadowing the standard library, patching runner internals, packaging or build hooks, deliberately malformed results) and code the candidate runs inside the job to path protection and human review.
 
 - **One contract per packet, aimed at about 3 hours.** Never bundle cards; split a big card at its seams.
 
@@ -76,17 +76,17 @@ Do not merge, tick tasks.md or start another packet.
 
 Use when a fresh ChatGPT session receives **one** accepted packet from the [Orchestrator](#prepare-and-dispatch). Follow [Manage](../roles/manager.md) for scoped engineering and proof; the review is the Lead's, so commission none. **You do this packet's engineering yourself**; you do not own the plan, and you take no second packet.
 
-0. **Check your mode** against your packet's Route ([ChatGPT session modes](../run-contract.md#chatgpt-session-modes)); if it differs, say so in your first STATUS.
+0. **Check your mode** against your packet's Route ([ChatGPT session modes](../settings.md#chatgpt-session-modes)); if it differs, say so in your first STATUS.
 
-1. **Receive.** Read your board and the Lead board ([rules](../run-contract.md#coordination-boards-and-check-ins)) for messages to you; do so again on every resume and before finishing. Confirm scope, proof, dependencies, working repository, base and **PR target**, limits and authorization. Startup confirms only what the connector does: read files, push a branch, open a draft PR, comment. The start message is the owner's; the board's Authority section bounds it and its Standing rulings bind you ([run contract](../run-contract.md#who-answers-for-a-run)).
+1. **Receive.** Read your board and the Lead board ([rules](boards.md#read-by-cursor)) for messages to you; do so again on every resume and before finishing. Confirm scope, proof, dependencies, working repository, base and **PR target**, limits and authorization. Startup confirms only what the connector does: read files, push a branch, open a draft PR, comment. The start message is the owner's; the board's Authority section bounds it and its Standing rulings bind you ([operating contract](../operating-contract.md#authority-and-permission)).
 
 2. **Implement.** Work directly, and link the plan/task IDs.
 
-- **Proof.** Write the code and its tests; the orchestrator runs proof as stated in the start-message excerpt. Before `READY-PROOF`, merge the destination's current head into the packet branch ([integration boundaries](../run-contract.md#review-and-promotion-boundaries)) and name it in STATUS.
+- **Proof.** Write the code and its tests; the orchestrator runs proof as stated in the start-message excerpt. Before `READY-PROOF`, merge the destination's current head into the packet branch ([integration boundaries](../operating-contract.md#review-and-promotion)) and name it in STATUS.
 
 - **Scope.** The packet's **May touch** is yours. An adjacent edit of about 20 lines or fewer outside it, and not in **Must not touch**, is allowed without asking: list it in the PR body under "adjacent edits". Anything larger, or anything in Must not touch, is one BLOCKED with the exact list.
 
-- **Tests.** Change test setup and assertions only as the [run contract](../run-contract.md#checks-and-failure-repair) allows.
+- **Tests.** Change test setup and assertions only as the [preserve checks](../operating-contract.md#preserve-checks) allows.
 
 - **Pins.** Put any pin change in its own commit and name it in STATUS; pins are not yours to approve.
 

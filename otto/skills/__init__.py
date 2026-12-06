@@ -58,6 +58,11 @@ class SkillConfig:
     legacy_retire_names: tuple[str, ...] = field(default=(), kw_only=True)
     path_based_link_ownership: bool = field(default=False, kw_only=True)
 
+    # The declaration names the workspace independently of its skill namespace.
+    workspace_name: str | None = field(default=None, kw_only=True)
+    replacements: tuple[tuple[str, str], ...] = field(default=(), kw_only=True)
+    declared_pin: tuple[str, str | None] | None = field(default=None, kw_only=True)
+
     def __post_init__(self) -> None:
         if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*-", self.namespace):
             raise ValueError("skill namespace must be lowercase kebab-case with a trailing hyphen")
@@ -78,6 +83,17 @@ class SkillConfig:
             object.__setattr__(self, name, tuple(normalize(value) for value in values))
         if not isinstance(self.path_based_link_ownership, bool):
             raise ValueError("path_based_link_ownership must be a bool")
+        name = self.workspace_name if self.workspace_name is not None else self.namespace[:-1]
+        if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", name):
+            raise ValueError("workspace_name must be lowercase kebab-case")
+        object.__setattr__(self, "workspace_name", name)
+        pairs = self.replacements
+        if not isinstance(pairs, (tuple, list)) or any(
+                not isinstance(pair, (tuple, list)) or len(pair) != 2
+                or any(not isinstance(value, str) or not value for value in pair)
+                for pair in pairs):
+            raise ValueError("guidance replacements must be pairs of canonical IDs")
+        object.__setattr__(self, "replacements", tuple(tuple(pair) for pair in pairs))
 
     @property
     def marker(self) -> str:

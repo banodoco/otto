@@ -8,7 +8,7 @@ Read the [release master](../../organisations.md), then your lane brief. This pa
 
 **Procedure source:** banodoco/astrid-dev at `ae7668371964c3975bd7e9c8f40eb96e83ba35c7` (5 December 2026). Every astrid-dev link below uses that revision.
 
-**Which source wins, for this release:** the lane brief, then this page, then Otto's guidance on main, then the astrid-dev pages. Otto's [run contract](../../../../guidance/run-contract.md) still decides authority. Where this page and Otto's guidance differ on a procedure (for example Otto's `run.yaml` or its "fill Run start first"), this page wins.
+**Which source wins, for this release:** the lane brief, then this page, then Otto's guidance on main, then the astrid-dev pages. Otto's [operating contract](../../../../guidance/operating-contract.md) still decides authority. Where this page and Otto's guidance differ on a procedure (for example Otto's `run.yaml` or its "fill Run start first"), this page wins.
 
 ## Bindings
 
@@ -39,7 +39,7 @@ Read the [release master](../../organisations.md), then your lane brief. This pa
 | Implement a card | [Worker](../../../../guidance/roles/worker.md), [Iterate](../../../../guidance/workstreams/iterate.md) | [Worker](https://github.com/banodoco/astrid-dev/blob/ae7668371964c3975bd7e9c8f40eb96e83ba35c7/agent/roles/worker.md) |
 | Qualify, carry forward, close | — | [Release qualification](https://github.com/banodoco/astrid-dev/blob/ae7668371964c3975bd7e9c8f40eb96e83ba35c7/agent/shared/workstreams/release-qualification.md), [Move to release](https://github.com/banodoco/astrid-dev/blob/ae7668371964c3975bd7e9c8f40eb96e83ba35c7/agent/shared/workstreams/move-to-release.md) |
 
-Read astrid-dev's [run contract](https://github.com/banodoco/astrid-dev/blob/ae7668371964c3975bd7e9c8f40eb96e83ba35c7/agent/shared/run-contract.md) and [pipeline](https://github.com/banodoco/astrid-dev/blob/ae7668371964c3975bd7e9c8f40eb96e83ba35c7/agent/shared/pipeline.md) through these bindings, and Otto's own [run contract](../../../../guidance/run-contract.md) first. Selecting a procedure grants no authority: the owner's recorded go and each brief's Owner only section govern.
+Read astrid-dev's [run contract](https://github.com/banodoco/astrid-dev/blob/ae7668371964c3975bd7e9c8f40eb96e83ba35c7/agent/shared/run-contract.md) and [pipeline](https://github.com/banodoco/astrid-dev/blob/ae7668371964c3975bd7e9c8f40eb96e83ba35c7/agent/shared/pipeline.md) through these bindings, and Otto's own [operating contract](../../../../guidance/operating-contract.md) first. Selecting a procedure grants no authority: the owner's recorded go and each brief's Owner only section govern.
 
 ## Instead of astrid-dev's commands
 
