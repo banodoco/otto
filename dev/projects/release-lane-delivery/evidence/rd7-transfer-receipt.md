@@ -1,6 +1,6 @@
 # RD-7 — transfer receipt for Otto dev
 
-**Status: PARTIAL.** The reviewed adoption delta was applied to Otto dev with the released `v0.4.0`, and preservation, a second-run no-op, the refusal controls and a tested rollback were proved. Two parts of the card were **stopped, not applied**, because no reviewed delta covers them: retiring the local adapter `dev/delivery.py`, and retiring the Astrid bootstrap. See [Stopped](#stopped-operations-the-review-did-not-cover). Gate C rows 1, 2, 3 and 5 have receipts; rows 4, 6 and 7 stay open. This is a worker receipt on a pushed branch, not a merge. The delivery manager records the card.
+**Status: PARTIAL.** The reviewed adoption delta was applied to Otto dev with the released `v0.4.0`, and preservation, a second-run no-op, the refusal controls and a tested rollback were proved. The two operations the review did not cover, retiring the local adapter `dev/delivery.py` and retiring the Astrid bootstrap, were **not applied**; the owner carried them to the software development template's SW-8 and SW-7 (see [Owner disposition](#owner-disposition)), which closes Gate C row 6. Gate C rows 1, 2, 3, 5 and 6 are closed. Row 4 stays open: `delivery-ready` still refuses on this branch, because the guard reads `main` and this branch's `[delivery]` block and Run start are not on `main` yet ([Supported handoff](#supported-handoff)). Row 7 (landing) stays with the lead. This is a worker receipt on a pushed branch, not a merge. The delivery manager records the card.
 
 Authority: [GO RD-7](https://github.com/banodoco/otto/issues/61#issuecomment-7459234997) and the [ruling on the route](https://github.com/banodoco/otto/issues/61#issuecomment-7460964184), which accepted the delivery manager's [package preflight](https://github.com/banodoco/otto/issues/61#issuecomment-7460516960). Date: 6 December 2026.
 
@@ -134,6 +134,55 @@ A manager or lead resumes from the inherited guidance as follows. Each step was 
 
 No live session, cold-read, actor, judge or wake was run.
 
+**Follow-up, 6 December 2026 (lead ruling B).** The delivery project's Run start in [inputs.md](../inputs.md) now says what is true: launched, manager `otto-delivery-manager`, session `01a23920-f5f9-74f3-8869-985b578c4673`, board [#61](https://github.com/banodoco/otto/issues/61), launched 3 December 2026, current card RD-7 under [GO RD-7](https://github.com/banodoco/otto/issues/61#issuecomment-7459234997). The lead's brief named `plan.md`; the field lives in the pack's `inputs.md`, which is what the guard and the template read. Nothing else in the pack changed; the project record's `queued` status (#111) is untouched.
+
+The guard, with the installed `v0.4.0` (`/tmp/m2i/bin/otto`, by absolute path, `PYTHONPATH` unset), from `dev/` on this branch:
+
+~~~sh
+otto transition --dry-run delivery-ready \
+  --release release:workspace-delivery --lane lane:workspace-delivery \
+  --source 106b88b3afbf29045f7496db129f225b0db915df \
+  --project project:release-lane-delivery --task RD-7 \
+  --run-start https://github.com/banodoco/otto/issues/61#issuecomment-7459234997 \
+  --authority https://github.com/banodoco/otto/issues/61#issuecomment-7460964184 \
+  --manager otto-delivery-manager --session 01a23920-f5f9-74f3-8869-985b578c4673 \
+  --board https://github.com/banodoco/otto/issues/61 \
+  --reservation https://github.com/banodoco/otto/issues/61#issuecomment-7459234997 \
+  --custody https://github.com/banodoco/otto/issues/61#issuecomment-7460964184 \
+  --hold-clearance https://github.com/banodoco/otto/issues/61#issuecomment-7459234997 \
+  --review-allowance https://github.com/banodoco/otto/issues/61#issuecomment-7460964184 \
+  --host "Claude worker in a cloud container, per the RD-7 ruling" --proof-owner otto-delivery-manager \
+  --proof-venue "fresh clone of banodoco/otto with installed v0.4.0" --proof-command "otto check"
+~~~
+
+| Probe | Exit | Result |
+| --- | ---: | --- |
+| the command above, on this branch (source = advertised `main` `106b88b3`) | 1 | `refused`; `current-delivery: otto.toml: local delivery policy differs from advertised source`. The guard reads the advertised `main`, and this branch's `dev/otto.toml` (the `[delivery]` block) is not on `main` yet. Its Run start check also reads `main`, where the Run start still says "Prepared, not launched". |
+| the adapter's own `_run_start`, `_task_ready` and `_invariants` for RD-7, on this branch's tree (installed `python -I`) | 0 | all three return no findings |
+| the same three, on a worktree of `main` `106b88b3` | 1 | `_run_start`: `projects/release-lane-delivery/inputs.md: Run start is not an actual authorized start`; the other two pass |
+
+So the Run start refusal is fixed in the record, but the guard cannot pass until this branch is on `main`. After landing, rerun the command above with `--source` set to the new `main`. Gate C row 4 stays open until then. Its evidence column also asks for a "supported real session/proof-owner handoff"; a real session handoff, cold-read and wake belong to Gate A rows 3–5 and are not claimed here.
+
+## Planning origins
+
+Lead ruling A widened the `[delivery]` declaration to the spelling a fresh clone actually uses. The installed package compares `git remote get-url origin` with `planning_origins` by exact string (`otto/delivery_guards.py`, the source snapshot: `origin not in origins`), with no normalisation. A fresh clone of `banodoco/otto` has origin `https://github.com/banodoco/otto`, so only that spelling was added:
+
+~~~diff
+-planning_origins = ["https://github.com/banodoco/otto.git"]
++planning_origins = ["https://github.com/banodoco/otto.git", "https://github.com/banodoco/otto"]
+~~~
+
+This is the only configuration change after the adoption commit. The adapter's `PLANNING_ORIGINS` constant already accepts both, so the adapter's behaviour is unchanged.
+
+Adapter-free probe (as in [Stopped](#stopped-operations-the-review-did-not-cover): disposable copy, `[adapters]`, `[checks]`, `[views]` and `[transitions]` removed and `delivery.py` deleted; `otto list` shows both delivery checks as `[package: otto.delivery_guards]`; `check` exit 0), then the `delivery-ready` command above:
+
+| Declaration | Exit | Refusal |
+| --- | ---: | --- |
+| before (`…/otto.git` only) | 1 | `origin does not match the configured planning repository` |
+| after (widened) | 1 | `otto.toml: local delivery policy differs from advertised source`: the origin refusal is gone; the remaining one is the probe's own edited `otto.toml`, which can never equal `main` |
+
+Rerunning the import on the widened workspace (fresh venv installed from `git+https://github.com/banodoco/otto@v0.4.0`, `qualification: tag-and-installed-vcs-match`): Route A preview effects `[]`, refusals `[]`, 351 preserved, and apply `no-op` with `preservation_changes` `[]`. Route B with the widened values previews effects `[]`. Route B with the original single-spelling values, as `rd7_adoption.py` still passes them, now refuses, as designed: `conflicting delivery trust declaration; reconcile local policy before setup`. A later rerun of Route B must pass the widened list.
+
 ## Stopped: operations the review did not cover
 
 **1. Retiring the local adapter `dev/delivery.py`.** No reviewed delta removes it. The RD-6 Route B rehearsal ran on a `main` that had no adapter; the adapter arrived on `main` with the M2 merge. It is also not only a trust constant. It holds Otto-local policy that the package leaves out on purpose ("Publication/version-source/carry policy remains local"):
@@ -159,7 +208,18 @@ Live callers kept unchanged:
 - `dev/releases/workspace-delivery.md` (one link);
 - the bootstrap itself.
 
-Receiver: the delivery manager, with the orchestrator for the lane brief.
+Receiver: the delivery manager, with the orchestrator for the lane brief. **Disposed by the owner on 6 December 2026: see [Owner disposition](#owner-disposition).**
+
+## Owner disposition
+
+The owner approved carrying RD-7's two stopped operations into the organisations release's [software development template](../../software-development-template/tasks.md) project (owner, 6 December 2026, recorded on board #56):
+
+1. **Retiring `dev/delivery.py`** goes to **SW-8** (Otto dev adopts the template; `dev/delivery.py` retired), with a disposition for each local rule listed in [Stopped](#stopped-operations-the-review-did-not-cover). Until then it stays as declared Otto-local policy: the M1/M2/closure gates, publication and candidate-version checks, carry checks and the `delivery-qualification` view. Its rules are unchanged.
+2. **Retiring the temporary Astrid bootstrap** (`dev/releases/workspace-delivery/references/astrid-execution.md`) and switching its live callers (`dev/agent/start.md`, the lane brief, `dev/releases/workspace-delivery.md`) goes to **SW-7** (Lead and lane procedures from the bootstrap). The bootstrap and its callers are unchanged.
+
+Order: workspace-delivery, including the astrid-dev adoption, finishes before the organisations release resumes. Organisations is paused; its release page and briefs are untouched.
+
+Applied here: one clause on each of the SW-7 and SW-8 rows; the release master's "Bootstrap lifetime" ruling now names SW-7; Gate C row 6 is closed by this carry, not by retirement. Nothing was retired at RD-7.
 
 ## Post-apply receipt
 
@@ -167,10 +227,11 @@ Receiver: the delivery manager, with the orchestrator for the lane brief.
 | --- | --- |
 | Branch | `claude/rd7-transfer-1796576332` on `banodoco/otto`, based on `8a078356` |
 | Adoption commit | `fcb0741`, which changes `dev/otto.toml` only (+5 lines, Route B); `git revert` of it was tested in a fresh clone: `dev/otto.toml` back to `b062cc61…`, manifest equal to the before-manifest in every section, and `skills build`/`views generate`/`check` exit 0 |
-| Evidence commit | this receipt, `rd7_manifest.py`, `rd7_adoption.py`, `rd7_controls.py` and the Gate C ticks in [transfer-checklist.md](../transfer-checklist.md) |
-| Not changed | pin, `tasks.md`, every project pack, the release master, the lane brief, the front doors, `dev/delivery.py`, the bootstrap, astrid-dev |
+| Evidence commit | `4853c5c`: this receipt, `rd7_manifest.py`, `rd7_adoption.py`, `rd7_controls.py` and the Gate C ticks in [transfer-checklist.md](../transfer-checklist.md) |
+| Follow-up commit | after merging `main` `106b88b3` into the branch (merge `3ac9423`): `planning_origins` widened (ruling A); the delivery project's Run start (ruling B); Gate C rows 4 and 6; SW-7 and SW-8 clauses; the release master's "Bootstrap lifetime" ruling; this receipt |
+| Not changed | pin, `tasks.md` of this project, the other project packs, the lane brief, the front doors, `dev/delivery.py`, the bootstrap, the organisations release page and briefs, astrid-dev |
 | Suite | see [Suite](#suite) |
-| Remaining claims and receivers | adapter disposition and origin spellings (delivery manager → lead/owner); bootstrap retirement and switching live callers (delivery manager/orchestrator, after the handoff is proven); stale Run start and `queued` statuses, #111 (each project manager); live cursors, writers, holds and review consumption not attested by this worker (each manager); landing through review with all hosted CI green, then the post-merge check on `main` (lead and delivery manager; Gate C row 7); cold-read/wake/actor (F4; carried) |
+| Remaining claims and receivers | `delivery-ready` on `main` after landing, which closes Gate C row 4 if it passes (delivery manager); a real session/proof-owner handoff, cold-read, wake and actor (Gate A rows 3–5, F4; carried); retiring `dev/delivery.py` with a disposition for each local rule (SW-8, by the owner's carry); retiring the bootstrap and switching its live callers (SW-7, by the owner's carry); the other four projects' stale Run start lines and all five `queued` statuses, #111 (each project manager); live cursors, writers, holds and review consumption not attested by this worker (each manager); landing through review with all hosted CI green, then the post-merge check on `main` (lead and delivery manager; Gate C row 7) |
 
 ## Suite
 

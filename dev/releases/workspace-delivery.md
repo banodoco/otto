@@ -139,7 +139,7 @@ Local package publication uses [RELEASING.md](../../RELEASING.md) and its tag/ve
 
 - **Canonical hierarchy:** release master → lane brief → existing project pack → task card. Keep one current home per fact and link upward; tasks remain cards, not separate graph records.
 - **Landing:** project PRs land on Otto main under recorded run authority. Release membership does not require an Astrid release branch. Pins, tags and downstream adoption keep their distinct identities and decisions.
-- **Bootstrap lifetime:** foundation F-5 proves its own common contract. Delivery RD-7 retires the temporary Astrid binding only after real installed adoption and handoff; foundation closure does not wait on that retirement.
+- **Bootstrap lifetime:** foundation F-5 proves its own common contract. The software development template's SW-7 retires the temporary Astrid binding and switches its live callers, only after real installed adoption and handoff; the owner's 6 December 2026 decision carried this from Delivery RD-7. Foundation closure does not wait on that retirement.
 - **Existing work:** adoption preserves live state, holds, review consumption and custody; never reset to today's planning snapshot or recreate project/board/branch identities.
 - **Planning versus execution:** this setup records the lane and its concrete queue. A board, branch or launch prompt is not a running persistent session. Record actual host/preflight and start before dispatch.
 

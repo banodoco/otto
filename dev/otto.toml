@@ -93,5 +93,5 @@ PREFLIGHT-COMPLETE = "A manager's launch preflight finished, including the board
 
 
 [delivery]
-planning_origins = ["https://github.com/banodoco/otto.git"]
+planning_origins = ["https://github.com/banodoco/otto.git", "https://github.com/banodoco/otto"]
 planning_ref = "refs/heads/main"
