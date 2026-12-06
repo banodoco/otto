@@ -1,6 +1,215 @@
 # RD-6 — installed journey and existing-workspace adoption rehearsal
 
-**BLOCKED — partial source inventory and executable handoff only.** No installed journey, replacement, adoption preview/apply, rollback, repeat, or actual transfer is claimed. Gate A/B remain unchecked.
+**Status: OBSERVED on merged candidate `f1be6a4be31fb419f24bbc70406fc6a00a804a08` (2026-12-06 worker run).** The worker ran the installed journey, refusal controls and a dry-run adoption rehearsal on a disposable clean clone of current Otto `main`. Nothing was blocked by the network. This is not a project join, R review, real transfer, tag, pin or release qualification. Gate A rows 1, 2, 6 and 9 have evidence. Rows 3, 4, 5, 7 and 8 stay open; their reasons are in [Gate A](#gate-a--installed-obligation-map). Gate B preservation is observed for the release, the lane and the five packs. Board and custody rows remain open. The final proof refresh waits for the contribution join. Earlier BLOCKED and manager-venue sections are retained below as [history](#history--earlier-rd-6-attempts).
+
+## Identities (re-verified with `git ls-remote`, 2026-12-06)
+
+| Identity | Observed | Drift from brief |
+| --- | --- | --- |
+| Base `project/release-lane-delivery` (RD-5 FIX) | `0af51ebef1207d14d7973bc2d2a6310d413f5c91`, tree `3e55a991a253a0d88b317c189dfe70c33cb9fdd7` | none |
+| Prior RD-6 `task/release-lane-delivery/RD-6` | `6666ab90abafc5e5bff37c448fb1c9fcaaae4373` (on `b9ca15f`) | none |
+| Merge: `6666ab90` + `git merge --no-ff 0af51ebe` | `f1be6a4be31fb419f24bbc70406fc6a00a804a08`, tree `874de9509ed5e01aa37e615a0e4a167a7bb2ea80`; clean, no conflicts | — |
+| Otto `main` (rehearsal source) | `27305370a7877251e5064bab5b706b6722c47981`, tree `36f207cc18dfcbd81db561831434a13ff016dabb`, `dev` tree `c98a830f82054f8bfb19e707cfd7a28de96327c8` | none |
+| M1 `v0.3.1` | `c9769e72a1339ca8dcfd9b360374b27e7bab82f9`; ancestor of the merged head (`merge-base --is-ancestor` exit 0) | none |
+| `project/change-aware-validation` | `b8136fd2402ae456b338df9abe60f65156beef97` | none |
+| `project/contribution-automation` | `56f6c952717cad2a11fb37cc962224710e146613` | not in brief; observed |
+| `project/complete-workspace-foundation` / `project/astrid-dev-adoption` | `e69234909e3c1e76c92abd363591be35acf7def0` / `8ab1c9376c982736fd8d5898a1f9ec109ed00d37` | not in brief; observed |
+
+The evidence commit after the merge changes only `dev/projects/release-lane-delivery/` (this file, the checklist and four `rd6_*.py` helpers). It changes no packaged input (`otto/`, `templates/`, `guidance/`, `docs/contract.md`, `pyproject.toml`). The wheel below binds the merge commit.
+
+## Build and install
+
+`git archive` of `f1be6a4b` was exported to scratch, outside any checkout. The wheel was built there with Python 3.13.18, pip 26.3, setuptools 84.2.1 and wheel 0.48.0 (`pip wheel --no-deps --no-build-isolation`), then installed with `pip install --no-index --no-deps` into a fresh venv. Every run happened from a separate scratch directory, with `PYTHONPATH`/`PYTHONHOME` unset and `python -I`. The host's `/usr/local/bin/otto`, an editable install of another checkout, was never used: every call named the venv's `bin/otto` by absolute path.
+
+| Field | Value |
+| --- | --- |
+| Wheel | `banodoco_otto-0.3.1-py3-none-any.whl`, SHA-256 `71d90847f55cfbc3febee6d0c5f9dc0cf9c88e8b6b3f083abf23855cec099ae9` |
+| Installed `RECORD` SHA-256 | `adb5c8cd4144675cc8609f3a7b577dfd8f8516f542dc621aea29039fa3aa1aa4` |
+| Version / `otto --version` | `0.3.1` / `otto 0.3.1` (exit 0) |
+| Import path | `<venv>/lib/python3.13/site-packages/otto/__init__.py`; `is_relative_to(sys.prefix)` True |
+| Delivery resources / guards | `<venv>/…/site-packages/otto/_assets/templates/delivery`; `<venv>/…/site-packages/otto/delivery_guards.py` |
+| `sys.path` | stdlib zip, stdlib, lib-dynload and the venv `site-packages`; no checkout path |
+| `direct_url.json` | local wheel, `archive_info` SHA-256 equal to the wheel digest; no VCS commit |
+| Setup package evidence | `resources_sha256` `b88956fdba5f915c460ea78f656b603e757531e3595fe8b353f2488cc1e44fd5`, `qualification: candidate`; declared pin `v0.3.0`/`2c444949…` verified |
+
+The version `0.3.1` equals M1's version string, but the candidate is M1 plus later commits. The version alone does not identify this artifact; the wheel and `RECORD` digests do.
+
+## Repository test suite (merged head `f1be6a4b`, `PYTHONPATH` set to the checkout)
+
+| Command | Exit | Count |
+| --- | ---: | --- |
+| `python3 -m unittest discover -s tests` | 0 | 727 OK |
+| `test_delivery_guards.py` | 0 | 17 OK |
+| `test_delivery_qualification.py` | 0 | 9 OK |
+| `test_delivery_setup.py` (includes the clean-wheel fixture) | 0 | 4 OK |
+| `test_starter_wheel.py` (wheel-run `DeliveryGuardsTests` inside: 17 OK) | 0 | 1 OK |
+| `test_starter_upgrade.py` | 0 | 2 OK |
+| `test_starter.py` | 0 | 10 OK |
+| `test_packaging.py` | 0 | 2 OK |
+| `test_release_version.py` | 0 | 3 OK |
+| `skills.test_inherited_guidance` | 0 | 10 OK |
+| `test_builtin_templates.py` | 0 | 9 OK |
+| `test_foundation_acceptance.py` | 0 | 1 OK |
+| `test_setup.py` | 0 | 11 OK |
+
+## Installed journey: three shapes, replacement and refusals
+
+Driver: [`rd6_installed_journey.py`](rd6_installed_journey.py), run with the venv's `python -I`. It uses the installed `otto` CLI for `new`, `views generate`, `skills build`, `check`, `pipeline show`, `list`, `guidance show` and `transition`. It uses the installed API for `create_project` and `delivery_setup`, which have no CLI spelling. Each shape got `first`, `second` and `loop` (loop template) plus an unassigned `backlog` project, and a `file://` bare origin with `[delivery]` trust declared through `delivery_setup`. No workspace has an adapter: `config.adapters` is `None` and there is no `delivery.py`.
+
+| Shape | Unreviewed config | Reviewed preview effects | Apply | Repeat | views / skills / check / pipeline |
+| --- | --- | --- | --- | --- | --- |
+| root `root-workspace` | refused: foreign or changed `otto.toml` | `otto.toml`, `pipelines/delivery.toml`, `releases/README.md`, `releases/current.md`, `releases/current/briefs/continuing.md` | applied; `preservation_changes` [] | no-op (2 `unchanged` effects) | 0 / 0 / 0 / 0, 3 rows release→lane→first/loop/second |
+| nested `work/studio` | same refusal | same five, under `work/studio/` | applied; [] | no-op | 0 / 0 / 0 / 0, 3 rows |
+| second shape `different-studio` (nested; `initiatives`, `[paths] pipelines = "flows"`) | same refusal | `flows/delivery.toml` in place of `pipelines/` | applied; [] | no-op | 0 / 0 / 0 / 0, 3 rows |
+
+In every shape, `otto list` shows `delivery-invariants` and `delivery-qualification-policy` tagged `[package: otto.delivery_guards]`. The baseline `otto transition --dry-run delivery-ready …` returned `dry-run`, exit 0, in all three shapes.
+
+Refusal controls ran on the root shape, each published to its origin first. Every `transition` refusal below came from the installed `otto/delivery_guards.py`, with no donor adapter. Each reported `changed: none` and `posted: none`.
+
+| Control | Command (installed `otto`) | Exit | Key output |
+| --- | --- | ---: | --- |
+| Missing release (unknown id) | `transition --dry-run delivery-ready --release release:absent …` | 1 | `current-delivery: unknown or incorrectly typed release: release:absent` |
+| Missing release record | `check` | 1 | `ERROR relationship-validity: … lane:continuing has 0 incoming has-lane sources; expected one-or-more` (also `delivery-invariants`) |
+| Missing release record | `transition --dry-run delivery-ready …` | 1 | `current-delivery: releases/current/briefs/continuing.md:1: lane:continuing has 0 incoming has-lane sources; expected one-or-more` |
+| Unknown project (selection) | `… --project project:missing` | 1 | `current-delivery: unknown or incorrectly typed project: project:missing` |
+| Unknown project (membership) | lane adds `project:missing` | 1 | `current-delivery: … includes-project names unknown project:missing` |
+| Conflicting active lane | `check`; `transition … delivery-ready` | 1; 1 | `project:first: conflicting current lanes: lane:competing (releases/other/briefs/competing.md), lane:continuing (releases/current/briefs/continuing.md)` |
+| False done | `check`; `transition --dry-run delivery-completion …` | 1; 1 | `project:first: incomplete task at tasks.md:15` (also loop, second) |
+| Stale source | origin advanced; `… --source <old head>` | 1 | `current-delivery: selected source does not match the advertised planning ref`; current head accepted, exit 0 |
+| Stale adoption preview | `delivery_setup(preview_id=…)` after a later authored edit | — | `status: refused` |
+| Missing handoff context | `… --host unavailable`, no authority, proof owner or venue | 1 | `missing required context --authority`, `--host`, `--proof-owner`, `--proof-venue` |
+| Non-durable authority | `… --authority not-a-receipt` | 1 | `--authority must reference a durable HTTPS receipt` |
+| Qualification without identity | `transition --dry-run delivery-qualification --release release:current` | 1 | `exact-qualification: missing required context --gate`, `--source`, `--candidate`, `--tree`, `--version`, `--artifact`, `--installed`, `--evidence-file` |
+
+Session replacement used the actor/proof-owner handoff the guards support. The project's `Run start` was rebound from `manager-one session-one` to `manager-one session-two` and published. The old session then refused with `Run start does not bind session` (exit 1), and the replacement session was accepted (exit 0). Installed `guidance show otto:workstreams/hand-over` (exit 0) supplies the procedure: refuse while the prior holder might still push, then start one new session at the same branch head with a new session identity and the old cursor. This is a deterministic guard and reader control. No live host, actor, judge, wake or cold-read was run.
+
+## Gate A — installed obligation map
+
+Obligation ids are from the [RD-1 contract](rd1-delivery-contract.md) (C01–C24, T01–T11). The artifact is the wheel above unless stated otherwise.
+
+| Row | Source obligation | Installed artifact / interface | Success / refusal evidence | Verdict |
+| --- | --- | --- | --- | --- |
+| Release/lane templates | C01, C03, C04, C20; T01, T04, T06, T08 | `otto/_assets/templates/delivery/*`, `otto.delivery.delivery_setup`, `pipeline show` | Three shapes created, check 0, 3-row pipeline; missing release, unknown project and unreviewed-config refusals | **transferred** |
+| Standard/loop packs | C03; T04 | installed `otto.templates.create_project` (standard, loop); `pack-shape` in `otto check` | Packs created in three shapes and checked 0; populated rehearsal created no project (`create_records=False`, zero effects); builtin templates 9/9, foundation acceptance 1/1 (source) | **transferred**; foundation's own R and actor claims stay with the foundation manager |
+| Role responsibilities | C09, C13 | `guidance list/show` on the populated clone | 33 entries (30 `otto`, 3 `workspace:otto-dev`); full `show --json` exit 0 for `roles/leader`, `orchestrator`, `manager` and `worker`; reviewer is a responsibility in `workstreams/review`, not a fifth role | **reader transferred; live role handoff carried** (F4 provenance) |
+| Procedures in full | C02, C09–C14, C19 | `guidance show` for operating-contract, settings and workstreams (release-lane-delivery, release-qualification, review, start-session, hand-over, boards, green, coordination, workspace-setup); `workstreams --role orchestrator --search "release lane"` exit 0 | Full source returned (for example release-lane-delivery 28,966 chars, content SHA-256 `3088f376…`) | **reader transferred; supported live behavior per step carried** |
+| Startup binding | C07, C08, C14; T11 | `transition delivery-ready` (`otto.delivery_guards`) | Full context accepted; missing authority, host, proof owner and venue refused; non-durable receipt refused; session replacement refused old and accepted new | **deterministic transferred; real handoff, cold-read and wake carried** |
+| Membership/readiness | C05, C06, C15; T02, T03, T05 | `delivery-invariants`, `delivery-ready`, `delivery-completion` from installed `delivery_guards.py`, no adapter | Missing release, unknown project, conflicting active lane, false done and stale source refused (table above); backlog unassigned with check 0; historical and continuation cases in guards 17/17, also run from a wheel | **transferred** |
+| Contribution & validation | C18 | `otto impact` (shadow) present in the wheel | Validation R ACCEPT, shadow-only, [#58/7455163674](https://github.com/banodoco/otto/issues/58#issuecomment-7455163674); `project/change-aware-validation` @ `b8136fd2`. Contribution CA-3/4/5/R open on `project/contribution-automation` @ `56f6c952` | Validation: **transferred, shadow-only**. Contribution: **blocked**, receiver contribution manager. Final proof refresh pending that join |
+| Qualification | C11, C16, C17, C19 | `delivery-qualification` transition, `delivery-qualification-policy` check, setup package evidence | Missing-identity refusal (table above); stale and mismatch controls in qualification 9/9 and release-version 3/3 (source), wheel-run guards 17/17; package evidence records wheel `RECORD`, resources digest and `qualification: candidate` | **checks transferred; publication and adoption result outside accepted scope** (M2 and owner) |
+| Upgrade/repeat | C21–C24; T05, T07, T09 | `delivery_setup` preview/apply on the populated clone; `guidance list` digests | [Rehearsal below](#gate-b--rehearsal-on-a-clean-clone-of-current-main): exact delta, apply, preservation, second-run no-op, rollback, foreign-config and stale-preview refusals, changed-common-source visibility | **transferred (rehearsal)**; real pin upgrade awaits M2/RD-7 |
+
+Local product policy, owner GO, live custody, publication and the declaration cutover stay **intentionally local**.
+
+## Gate B — rehearsal on a clean clone of current main
+
+Venue: a fresh `git clone` of Otto, detached at `27305370`, with clean status, driven by the installed wheel through [`rd6_rehearsal.py`](rd6_rehearsal.py) and [`rd6_manifest.py`](rd6_manifest.py). The real `dev/` workspace, its pin and its installed Otto were not touched. The supported route is `otto.delivery.delivery_setup` (preview, then apply of that exact preview ID). [Adoption](../adoption.md) names no import command, and none was invented.
+
+Inputs: release and lane `workspace-delivery`; the five projects from the lane brief (complete-workspace-foundation, release-lane-delivery, contribution-automation, change-aware-validation, astrid-dev-adoption); owner `README.md`; intake `agent/triage.md`; `candidate=True`; `create_records=False`.
+
+**Before manifest.** 24 scoped files, digest `6911d343b3ecda86ca5214a5657530016e9510b0b77c6b305dbf1718890df497`. All 100 tracked `dev/` files, digest `86cce058bc9754958f7bc0bae627eeefef759c316a645cd2647aeaa3ee5387be`. Semantic: 6 relationships (1 `has-lane`, 5 `includes-project`); the release and lane are `active`; task rows foundation 11, delivery 11, contribution 13, validation 8, adoption 7.
+
+| Path under `dev/` | SHA-256 (before = after = after rollback) |
+| --- | --- |
+| `releases/workspace-delivery.md` | `0cf833719b91df2f83cdf478dca10c99d6982d1ce82dd4a9759c13f166f59b52` |
+| `releases/workspace-delivery/briefs/workspace-delivery.md` | `10f787d05e4521dbd056b1893ee1f4168b696174623870203a3c25f4727756dd` |
+| `releases/workspace-delivery/references/astrid-execution.md` | `76fc7432402aec7d8dc6a57ca41f2fc94469823e6d6ab42c5d0b97a285c0f247` |
+| `projects/complete-workspace-foundation/evidence/operating-layer-review.md` | `739559aae63ba988fe9143a9d7a4642c3e9928fd797043c775a70f10ab4574fc` |
+| `projects/complete-workspace-foundation/evidence/operating-layer.md` | `ca0c04cc9423aa14967cf257626a5929d0142a57dd59963ab7c24b9cebf163d3` |
+| `projects/complete-workspace-foundation/inputs.md` | `5ecbf9841e3052f9fb7f3b71a3357df5f5ff09dd468f58861c7d099928ee2d09` |
+| `projects/complete-workspace-foundation/plan.md` | `a5ce3ffed57b32838a02fde3e3a7fd46ee3f114751ed7ba95c84a5cc5e8e5d6c` |
+| `projects/complete-workspace-foundation/tasks.md` | `ff653413f55a53539c40612eb92963ef2af0f9cbc57e76db664743dc2b202760` |
+| `projects/change-aware-validation/costs.md` | `4e2ece4ea0ef2b3c7d935f51a41dbdd4d227d578bfa642bb62c3752d575d821d` |
+| `projects/change-aware-validation/inputs.md` | `4297997710f77bd1f8dec81c53d03d1e1ad904bc7f662ac14866e3ad8df54909` |
+| `projects/change-aware-validation/plan.md` | `71dcd87be0a50eea76609c78300c3aa731ec423f3c17309c6a43584cc2e72a51` |
+| `projects/change-aware-validation/tasks.md` | `fe162a0c7128f0a29016552e57f87083b9ef15f61c14aeed8fd5ec7cb4266b60` |
+| `projects/contribution-automation/inputs.md` | `6663bf186e1f61dd64379dd5a0adccf8e753bc91f16d3ee3876011f15f27bc37` |
+| `projects/contribution-automation/inventory.md` | `514d11c4ad08a9c0ba4aa73b7a40ec657997c35d8dfca8ca0278e425d483e5d7` |
+| `projects/contribution-automation/plan.md` | `cc26abc6ea7b6e621593a3512b625abf22a9d5aa34ef98310f62d954bec8a9ef` |
+| `projects/contribution-automation/tasks.md` | `33600268751a55c37caf7152b809ab8127d9d56e51ff148d23c9e3a9b0a3765d` |
+| `projects/release-lane-delivery/adoption.md` | `9f7eeb540de471b53fb3980e9f578dea60f2d822dd29cbf2ce844d85328da9a9` |
+| `projects/release-lane-delivery/inputs.md` | `6cff23288f95e9bca9c7300de12907a054a71d7cee473cd0b9b37e48b628d4e5` |
+| `projects/release-lane-delivery/plan.md` | `8ba3961e28df051db59f567e6f7198935e743ef4a8cc7b9d1f21c1ca3b4009fb` |
+| `projects/release-lane-delivery/tasks.md` | `f9be60a3bff735aa4184f89389917381713922a2fd135012675dd73f4d669ed6` |
+| `projects/release-lane-delivery/transfer-checklist.md` | `729090e5d7fff851cac0e869fb393018007aacf91a85e5bd9803e7015016920d` |
+| `projects/astrid-dev-adoption/inputs.md` | `9a782c0a4a20d61fde5e84f47af8e9c7d1578fdd580f47b2fbae6617acb6f775` |
+| `projects/astrid-dev-adoption/plan.md` | `cd23882ef11f59121b129e7507c7a7a3acdf494abc6e27c3958a2f5517a3333c` |
+| `projects/astrid-dev-adoption/tasks.md` | `cdd49ee79919ce4fa1ca520184e8594eaec3b0d32b4d50d7c28f9194d16f2d29` |
+
+| Step | Result |
+| --- | --- |
+| Installed `otto check` before (no generated skills in a fresh clone) | exit 1, one finding: `skill-packages-current: generated skill packages are missing`. `pipeline show delivery release:workspace-delivery` exit 0 |
+| Route A (structural, no trust) preview | ID `fc6e0e7ebb51372332a7bbf82635c5d95ce15f932daca5bd926ceb9dbc76d4ae`; effects [], refusals [], 249 preserved; manifest unchanged |
+| Route A apply, then repeat | `no-op`, completed/failed/uncertain/unattempted all []; repeat gave the same preview ID and `no-op`; manifest unchanged |
+| Route B (rehearses the *deferred* trust-declaration cutover) unreviewed | refused: `foreign or changed destination: dev/otto.toml; preserve and resolve with its owner` |
+| Route B reviewed preview — **exact delta** | one effect, `dev/otto.toml` `update`, SHA-256 `741fbab2…` → `431ba07f…`; preview `b4b2ac46e2f831bcb66dcc4fe9cd7b3bf6e4e7172c5325171d88f304fcfaba1a`; no mutation at preview |
+| Route B apply | `applied`, completed `["dev/otto.toml"]`, `preservation_changes` []; `git diff --stat`: `dev/otto.toml \| 5 +++++` |
+| After vs before | Changed tracked `dev/` paths: only `dev/otto.toml`. All 24 scoped hashes identical; semantic records, paths, statuses, relationships and task IDs/progress identical |
+| Second run | preview effects [], apply `no-op`; manifest identical to after-apply |
+| Rollback (retained reviewed prior bytes, after checking the current SHA equals the applied SHA) | All-`dev` digest back to `86cce058…`; scoped identical; `git status` clean; semantic identical |
+| Installed `skills build`, `views generate`, `check` on the clone | exit 0 / 0 / 0; no tracked change (`.generated/` is ignored by `dev/.gitignore`) |
+
+Exact Route B delta:
+
+~~~diff
+@@ -78,3 +78,8 @@ RELEASE = "A manager frees a task's slot without a merge."
+ PREFLIGHT-COMPLETE = "A manager's launch preflight finished, including the board round trip."
++
++
++[delivery]
++planning_origins = ["https://github.com/banodoco/otto.git"]
++planning_ref = "refs/heads/main"
+~~~
+
+Route A is the candidate's adoption result for current `main` today: an empty structural delta. Route B is shown only to make the deferred declaration cutover reviewable. It is not proposed for the real `dev/` before a released reader exists (carried limit).
+
+**Changed-common-source visibility.** One line was appended to `guidance/workstreams/release-lane-delivery.md` in a scratch copy of the candidate source and built as a second wheel (SHA-256 `1d4e697e2872310966c74bd3453c271788b4b9c5442bbf916addfc87cb2e44ba`, `RECORD` `ba7246d9fa7a599806bd598823ccc1d13a60be8c798149c97f8103de6a3ceb59`) into a separate venv. The script was [`rd6_changed_source.py`](rd6_changed_source.py). Against the same clone:
+
+| Surface | Original wheel | Changed wheel |
+| --- | --- | --- |
+| `guidance list --json` `content_sha256` of `otto:workstreams/release-lane-delivery` | `3088f376…3f` | `77ffe165…36`; `guidance show` includes the marker line |
+| Adoption preview `resources_sha256` / preview ID | `b88956fd…` / `fc6e0e7e…` | `2949e67e…` / `76fd60c6…` |
+| Apply of the original preview ID | `no-op` | `refused`: `stale or refused preview; inspect and preview again` |
+
+**Observed limit: generated skills depend on the install location.** Generated skill packages under ignored `dev/.generated/skills/*` contain a `repo` symlink to the *building* install's `_assets`. A different install path fails `skill-packages-current` (`expected canonical repo link`), and `skills build` refuses to replace the link. A third venv holding the *unchanged* wheel failed the same way, so `otto check` does not distinguish a changed common source from an install move. The guidance digest and preview identity above are the discriminators. Removing `.generated/` and rebuilding with the new install gave check exit 0, and the regenerated skills' `repo` link resolved to the guidance containing the marker. RD-7 and the M2 pin change must rebuild generated output after any install-location change.
+
+## Gate B — finding and custody
+
+- **Contribution progress diverges between `main` and its project branch.** On `main` `27305370`, PR #117 (`22ac920`) records CA-3, CA-4 and CA-5 as `[x] MERGED` and R as `[x] HOLD 1/1 disposition complete`, with CA-2 and CA-6 `[ ]`. `project/contribution-automation` @ `56f6c952` records CA-2 and CA-6 `[x]`, with CA-3, CA-4, CA-5 and R `[ ]`. This rehearsal preserves `main`'s bytes exactly and does not adjudicate. Receiver: the contribution manager reconciles the canonical progress before the RD-7 snapshot.
+- `main`'s `release-lane-delivery` pack has no `evidence/` folder, and its tasks show RD-6 `[ ]`; this branch's evidence is not on `main` yet. `main` also carries a separate `organisations` release outside the lane. It is preserved in the all-`dev` manifest and unaffected.
+- Board identities (#56, #57, #58, #59, #61, #72) appear only inside preserved bytes. Live cursors, active writers, holds, review consumption and unpushed or uncommitted work were not attested by this worker.
+
+## Joins, carried limits and receivers
+
+| Item | State | Receiver |
+| --- | --- | --- |
+| Validation join | Accepted **shadow-only** ([R ACCEPT](https://github.com/banodoco/otto/issues/58#issuecomment-7455163674)); `project/change-aware-validation` @ `b8136fd2` | validation manager; no selected or full enforcement claimed |
+| Contribution CA-3, CA-4, CA-5, R | open on the project branch; diverges from `main` (above) | contribution manager; lead |
+| Final installed proof refresh | pending the contribution join: rebuild the wheel and rerun this journey, the rehearsal and the census on the joined candidate | delivery manager |
+| Pinned `v0.3.0` reader: 13 unresolved old-reader references (carried count) | unchanged; `dev/otto.toml` still pins `v0.3.0`/`2c444949…`. A `v0.3.0` install from the Git tag, run on this branch's `dev/`, gave `otto check` exit 1 with **15** `agent-tests … covered file does not exist: otto:…` findings, all in `agent-tests/cases/release-lane-handoff.md`. The same 15 appear at the merge commit, so this evidence change adds none. The count differs from the carried 13 and needs reconciling | owner/lead at M2; delivery manager reconciles the count |
+| Otto dev declaration cutover (adapter constant to `[delivery]` declaration) | rehearsed only (Route B, disposable); waits for a released reader (M2 or later) | delivery manager after M2 |
+| Fork self-trust | a fork may trust its own planning source; no cross-fork authenticity claim | recorded, no receiver action |
+| F4 provenance (actor/judge freshness, sandbox provenance) | no actor, judge or live host run here; real handoff, cold-read and wake unproven | foundation manager/lead |
+| Generated-skill install binding | regenerate after an install-location change | delivery manager, RD-7 |
+| Publication, tag, M2, consumer pins, Gate C | not authorised; not done | owner/lead |
+
+## Reproduce
+
+~~~sh
+# W = clean export of the candidate; V = fresh venv; run from a scratch dir.
+"$V/bin/python" -m pip wheel --no-deps --no-build-isolation --wheel-dir "$H" "$W"
+"$V/bin/python" -m pip install --no-index --no-deps "$H"/banodoco_otto-*.whl
+"$V/bin/python" -I rd6_installed_journey.py "$SCRATCH/journey"
+git clone https://github.com/banodoco/otto.git "$C" && git -C "$C" checkout --detach <main sha>
+"$V/bin/python" -I rd6_rehearsal.py "$C" "$SCRATCH/rehearsal" rd6_manifest.py
+"$V2/bin/python" -I rd6_changed_source.py "$C" <route A preview id>   # V2 holds the changed wheel
+~~~
+
+## History — earlier RD-6 attempts
+
+Everything below is retained history. Where it says BLOCKED or NOT RUN, the observations above supersede it for this candidate.
+
+*Earlier status, superseded by the 2026-12-06 receipts above:* **BLOCKED — partial source inventory and executable handoff only.** No installed journey, replacement, adoption preview/apply, rollback, repeat, or actual transfer is claimed. Gate A/B remain unchecked.
 
 ## Identities and observed results
 
