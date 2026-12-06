@@ -222,6 +222,31 @@ class DeliveryGuardsTests(unittest.TestCase):
         self.publish()
         self.assertRefused(self.invoke(), "dependency A-2 is not complete")
 
+    def test_run_start_binds_whole_manager_and_session_tokens(self):
+        token = delivery_guards._has_token
+        for value, manager, session, ok in (
+            ("Launched mgr s1", "m", "s", False),
+            ("Launched mgr s1", "mgr", "s1", True),
+            ("Launched mgr s12", "mgr", "s1", False),
+            ("Launched `mgr`, session `s1`.", "mgr", "s1", True),
+            ("Launched mgr s1.2", "mgr", "s1", False),
+        ):
+            with self.subTest(value=value, manager=manager, session=session):
+                self.assertEqual(token(value, manager) and token(value, session), ok)
+        self.assertRefused(self.invoke(manager="manager", session="session"),
+                           "Run start does not bind manager")
+        refused = self.invoke(manager="manager", session="session")
+        self.assertIn("Run start does not bind session", "\n".join(refused.missing))
+        print("R N3 substring manager/session:", "; ".join(refused.missing))
+        # An old session must not pass after a rebind to a longer ID.
+        inputs = self.root / "projects/first/inputs.md"
+        inputs.write_text(inputs.read_text().replace("session-one;", "session-one2;"))
+        self.publish()
+        stale = self.invoke()
+        self.assertRefused(stale, "Run start does not bind session")
+        print("R N3 stale session after rebind:", "; ".join(stale.missing))
+        self.assertTrue(self.invoke(session="session-one2").ok)
+
     def test_done_lane_and_false_project_completion_refuse(self):
         self.lane("current", "continuing", "done", "first", "second")
         self.assertTrue(any("is not done" in error for error in self.check()))

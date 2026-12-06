@@ -366,6 +366,12 @@ def _same_selected(local, live, paths):
     return errors
 
 
+def _has_token(value, token):
+    """Match a whole ID token, never part of a longer one (s1 is not s12)."""
+    return (isinstance(token, str) and bool(token) and re.search(
+        rf"(?<![\w.-]){re.escape(token)}(?![\w-]|\.\w)", value) is not None)
+
+
 def _run_start(workspace, project, args):
     path = Path(project.source.path).with_name("inputs.md")
     # Use the same live-line masking as the generic record reader.
@@ -380,8 +386,8 @@ def _run_start(workspace, project, args):
     missing = [key for key, present in (
         ("run-start", args.run_start in links),
         ("board", args.board in links),
-        ("manager", args.manager in value),
-        ("session", args.session in value),
+        ("manager", _has_token(value, args.manager)),
+        ("session", _has_token(value, args.session)),
     ) if not present]
     return [f"{path}: Run start does not bind {key}" for key in missing]
 
