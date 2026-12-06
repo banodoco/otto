@@ -2,9 +2,9 @@
 
 [Plan](plan.md) · [Inputs](inputs.md)
 
-Draft bounded cards. Changes land in banodoco/astrid-dev through its own PRs and merge rules: `agent/` changes need the owner's merge. Each adoption waits for its project's accepted outcome and an immutable package. The lane's [order and joins](../../releases/workspace-delivery/briefs/workspace-delivery.md#order-and-joins) record these external gates; they are not local dependencies.
+Draft bounded cards. Changes land in banodoco/astrid-dev through its own PRs and merge rules: Under the owner's D5 ([inputs](inputs.md)), the lead may merge `agent/` changes at exact head with all hosted CI green, plus a fresh review on S cards. Each adoption waits for its project's accepted outcome and an immutable package. The lane's [order and joins](../../releases/workspace-delivery/briefs/workspace-delivery.md#order-and-joins) record these external gates; they are not local dependencies.
 
-**Lane:** [Workspace delivery](../../releases/workspace-delivery/briefs/workspace-delivery.md). Manager slot `otto-adoption-manager`; board to be opened at launch. Proposed review limits: RS1 at most one round and R at most one round, zero consumed. Confirm both in Run start before dispatch.
+**Lane:** [Workspace delivery](../../releases/workspace-delivery/briefs/workspace-delivery.md). Manager `otto-adoption-manager` on board [#72](https://github.com/banodoco/otto/issues/72), launched. Review limits: RS1 at most one round, consumed 1/1; R at most one round, none consumed ([inputs](inputs.md)).
 
 **Task ids:** AD-1, RS1, AD-2a, AD-RC, AD-2b, AD-3, AD-4, AD-G, AD-5 and R. AD-2 was split on 6 December 2026 ([ruling](https://github.com/banodoco/otto/issues/72#issuecomment-7460745279)) after measuring the v0.4.0 pin: AD-1 estimated 3–6 days for it, and most of its deletions need homes that do not exist yet.
 
