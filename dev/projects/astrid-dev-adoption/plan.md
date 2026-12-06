@@ -81,6 +81,14 @@ See [tasks.md](tasks.md). Recording this plan authorizes no implementation, pin 
   - a tracking issue on astrid-dev that links them;
   - the record of each deleted copy and its inherited replacement;
   - agent-test run sheets.
+- **Feeds the organisations release** ([master](../../releases/organisations.md), paused). That release's P3 milestone waits for this plan, and its cards plan around it:
+  - **AD-4 is the gate.** The release's ruling is that astrid-dev changes wait for AD-4. DS-10, DS-11, SW-9 and HB-9 cut over after AD-4. DT-5 may trial on a branch, but does not merge into astrid-dev before AD-4.
+  - **AD-4's receipt is HB-9's input.** It lists the handoff scripts and boards as they stand after the transfer.
+  - **AD-RC and AD-G feed SW-1,** which decides what goes into the software development template.
+    - AD-RC's mapping marks each rule that Otto dev also uses as a template candidate, so astrid-dev does not move it twice.
+    - Each AD-G issue names the organisations card expected to close it.
+  - **AD-5's pin** may be the package DT-7 publishes. Either way, the pin needs the owner's go.
+  - **Order.** This plan finishes before the release's single astrid-dev cutover, so the two never edit astrid-dev at the same time.
 - **Ownership.** Otto owns this plan. astrid-dev owns its own files, local rules and merges.
 - **Problems found.** A defect found during adoption becomes an Otto issue, fixed in Otto and received by the next pin bump. It is never patched in a local copy ([layer rule](../../../guidance/workstreams/improve.md#which-layer-otto-or-the-workspace)).
 
