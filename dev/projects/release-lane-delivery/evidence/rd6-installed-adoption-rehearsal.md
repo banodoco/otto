@@ -32,7 +32,38 @@ The evidence commit after the merge changes only `dev/projects/release-lane-deli
 | `direct_url.json` | local wheel, `archive_info` SHA-256 equal to the wheel digest; no VCS commit |
 | Setup package evidence | `resources_sha256` `b88956fdba5f915c460ea78f656b603e757531e3595fe8b353f2488cc1e44fd5`, `qualification: candidate`; declared pin `v0.3.0`/`2c444949…` verified |
 
-The version `0.3.1` equals M1's version string, but the candidate is M1 plus later commits. The version alone does not identify this artifact; the wheel and `RECORD` digests do.
+The version `0.3.1` equals M1's version string, but the candidate is M1 plus later commits. The version alone does not identify this artifact.
+
+**Correction (R B2, 2026-12-06):** the wheel `71d90847…` and installed `RECORD` `adb5c8cd…` above identify this one build and this one install only; neither can be reproduced. The wheel was built without `SOURCE_DATE_EPOCH`, so its zip entries carry the build time, and from a `git archive` extracted with `0664` file modes, which the zip also records. The installed `RECORD` covers `bin/otto`, whose shebang names this venv, and `direct_url.json`, which names the local wheel path. The reproducible identities are in [Reproducible identities](#reproducible-identities-r-b2-2026-12-06).
+
+## Reproducible identities (R B2, 2026-12-06)
+
+The rule is in [RELEASING.md](../../../../RELEASING.md#package-identities). This proof used the reviewed candidate `76119e05364d86aaf3684400aaa0162e1052719f`, `SOURCE_DATE_EPOCH=1796557332` (`git log -1 --format=%ct 76119e05`), Python 3.13.18, pip 26.3, setuptools 84.2.1 and wheel 0.48.0, `pip wheel --no-deps --no-build-isolation`, in separate scratch directories:
+
+| Build | Whole-wheel SHA-256 | Wheel-internal `RECORD` SHA-256 |
+| --- | --- | --- |
+| `git archive` export 1 (`0664` modes), `SOURCE_DATE_EPOCH` set | `414253e1041d1d9bf67558d78c3de2527baddb73e32168497ec3c1fba186edf2` | `50b55c6057ae7f608d5540166f8a6626c120f0a62bbb226b534eefe4ad9c87fc` |
+| `git archive` export 2 (`0664` modes), `SOURCE_DATE_EPOCH` set | `414253e1…` (identical) | `50b55c60…` (identical) |
+| `git -c tar.umask=0022 archive` export, `SOURCE_DATE_EPOCH` set | `137a74e943f42cbd55bdf77e0d69ea65b80a34a75be7df1dfb35e181560f06da` | `50b55c60…` |
+| `pip wheel git+https://github.com/banodoco/otto@76119e05`, `SOURCE_DATE_EPOCH` set | `137a74e9…` (identical to the `0022` export) | `50b55c60…` |
+| export without `SOURCE_DATE_EPOCH`, run 1 / run 2 | `87ca7ab5…` / `b00141f9…` (differ) | `50b55c60…` both |
+| `0022` export, `SOURCE_DATE_EPOCH` set, setuptools 80.9.0 | `6d02a2b4…` | `22bee821…`: only the `dist-info/WHEEL` line (`Generator: setuptools (80.9.0)`) differs |
+
+So the whole-wheel SHA-256 reproduces for the same `SOURCE_DATE_EPOCH`, file modes and toolchain, and the wheel-internal `RECORD` reproduces for the same setuptools whatever the time, modes or route. The wheel-internal `RECORD` `50b55c60…` matches the reviewer's figure; the reviewer's `SOURCE_DATE_EPOCH` wheel `5468d520…` was recorded without its epoch, modes or toolchain, which is why a whole-wheel digest is recorded only with them.
+
+The `0022` wheel was installed with `pip install --no-index --no-deps` into `<b2>/a/venv`, and the `git+https` wheel into `<b2>/elsewhere/deeper/venv-b`:
+
+| Identity | venv A | venv B | Same? |
+| --- | --- | --- | --- |
+| Wheel-internal `RECORD` | `50b55c60…` | `50b55c60…` | yes |
+| `guidance list --json` `content_sha256`, `otto:workstreams/release-lane-delivery` | `3088f376f21b…0e3f` | `3088f376f21b…0e3f` | yes, and equal to RD-6's original |
+| Digest of all 30 packaged guidance `(id, content_sha256)` pairs | `ecdc44b3…` | `ecdc44b3…` | yes |
+| Installed `RECORD` | `ff4a9e05…` | `fd82b40c…` | no: only the `bin/otto` (shebang) and `direct_url.json` lines differ |
+| Setup evidence `resources_sha256` | `a28fba32…` | `9ace6db8…` | no: keyed by absolute path |
+| Setup evidence `import_origin` | `<b2>/a/venv/…/otto/__init__.py` | `<b2>/elsewhere/deeper/venv-b/…/otto/__init__.py` | no |
+| `otto new --preview` preview ID, same target | `d418bfcc…` | `d2d894b6…` | no |
+
+`resources_sha256` was not changed. The preview ID also binds `import_origin` and the installed `RECORD`, so relative keys alone would not make it portable. A preview identifies one install and is applied from the venv that produced it (carried limit, receiver RD-7).
 
 ## Repository test suite (merged head `f1be6a4b`, `PYTHONPATH` set to the checkout)
 
@@ -171,7 +202,7 @@ Route A is the candidate's adoption result for current `main` today: an empty st
 | Adoption preview `resources_sha256` / preview ID | `b88956fd…` / `fc6e0e7e…` | `2949e67e…` / `76fd60c6…` |
 | Apply of the original preview ID | `no-op` | `refused`: `stale or refused preview; inspect and preview again` |
 
-**Observed limit: generated skills depend on the install location.** Generated skill packages under ignored `dev/.generated/skills/*` contain a `repo` symlink to the *building* install's `_assets`. A different install path fails `skill-packages-current` (`expected canonical repo link`), and `skills build` refuses to replace the link. A third venv holding the *unchanged* wheel failed the same way, so `otto check` does not distinguish a changed common source from an install move. The guidance digest and preview identity above are the discriminators. Removing `.generated/` and rebuilding with the new install gave check exit 0, and the regenerated skills' `repo` link resolved to the guidance containing the marker. RD-7 and the M2 pin change must rebuild generated output after any install-location change.
+**Observed limit: generated skills depend on the install location.** Generated skill packages under ignored `dev/.generated/skills/*` contain a `repo` symlink to the *building* install's `_assets`. A different install path fails `skill-packages-current` (`expected canonical repo link`), and `skills build` refuses to replace the link. A third venv holding the *unchanged* wheel failed the same way, so `otto check` does not distinguish a changed common source from an install move. Only the guidance `content_sha256` above discriminates the changed source. The preview identity does not: `resources_sha256` is keyed by absolute path (`otto/cli.py` `_setup_package`), and the preview ID binds the import origin and installed `RECORD`, so both also change when the same wheel moves to another venv ([R B2](#reproducible-identities-r-b2-2026-12-06); corrected 2026-12-06). Removing `.generated/` and rebuilding with the new install gave check exit 0, and the regenerated skills' `repo` link resolved to the guidance containing the marker. RD-7 and the M2 pin change must rebuild generated output after any install-location change.
 
 ## Gate B — finding and custody
 
