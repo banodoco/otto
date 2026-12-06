@@ -38,7 +38,7 @@ No fixed-fixture rounds recorded. Record actual measurements only. The manager's
 ## Costs
 
 | Cost | Stage | Seconds | Count | Verdict | Owner | Check | State |
-| --- | --- | ---: | ---: | --- | --- | --- | --- | --- |
+| --- | --- | ---: | ---: | --- | --- | --- | --- |
 | C1 | Historical serial unittest suite | 416.951 | 1031 discovered | historical OK (11 skipped) | CI-1 | exact run #2592 | historical |
 | C2 | Other historical documentation job work | about 32 | 1 job | historical 449 s total; rounded steps | CI-1 | actual job receipt | historical |
 | C3 | Historical dependent consumer job | 61 | 1 job | actual App parser passed; npm install 41 s even cache hit | CI-1 | candidate feed input | historical |
