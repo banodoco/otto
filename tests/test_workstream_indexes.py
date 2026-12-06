@@ -1,6 +1,8 @@
 """Generated role navigation uses the same authored inventory as discovery."""
 import tempfile
 import unittest
+
+from skills.empty_package import empty_package
 from pathlib import Path
 
 from otto.config import load_workspace
@@ -85,6 +87,7 @@ description: Navigate the authored agent documents.
 
 class WorkstreamIndexTests(unittest.TestCase):
     def setUp(self):
+        empty_package(self)
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)

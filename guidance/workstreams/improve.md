@@ -54,7 +54,7 @@ Otto is how any workspace works. A workspace, such as astrid-dev or a marketing 
 
 1. Start from a recorded failure: a process ledger entry, an issue or an accepted card. No failure, no change.
 
-2. Decide the layer (above). Then classify the rule by the [author guidance](../stand-up.md#author-guidance) and [run contract](../run-contract.md). Find and change its one authoritative home; replace copies with links, update dependent navigation and handoffs, and regenerate indexes and skills when affected.
+2. Decide the layer (above). Then classify the rule by the [author guidance](../stand-up.md#author-guidance) and [operating contract](../operating-contract.md). Find and change its one authoritative home; replace copies with links, update dependent navigation and handoffs, and regenerate indexes and skills when affected.
 
 3. If you add words, cut as many. Write the parent rule, not another case.
 

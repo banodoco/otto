@@ -6,7 +6,7 @@ from pathlib import Path
 import tempfile
 
 from . import SkillConfig
-from .builder import _assert_package_dir, check_packages
+from .builder import _assert_package_dir, _inherited_marker, check_packages
 
 
 class CommittedRetargetCleanupError(ValueError):
@@ -43,13 +43,26 @@ def _target_of(link: Path) -> Path:
     return (raw if raw.is_absolute() else link.parent / raw).resolve()
 
 
-def _owned_link(link: Path, root: Path, config: SkillConfig) -> bool:
+def _owned_link(link: Path, root: Path, config: SkillConfig, *, inherited: bool = False) -> bool:
     if not link.is_symlink():
-        return False
-    if not config.path_based_link_ownership and not link.name.startswith(config.namespace):
         return False
     target = _target_of(link)
     output = root / config.output
+    # Inherited names are shared between workspaces, not owned by a prefix.
+    # Require the exact output path and this workspace's marker, even in a
+    # workspace that explicitly opted into a local legacy path exception.
+    if inherited or (link.name.startswith("otto-") and config.namespace != "otto-"):
+        if target != output / link.name:
+            return False
+        if not target.exists():
+            return True
+        try:
+            _assert_package_dir(target, config, stale=True)
+            return _inherited_marker((target / config.marker).read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, ValueError):
+            return False
+    if not config.path_based_link_ownership and not link.name.startswith(config.namespace):
+        return False
     if config.path_based_link_ownership:
         # root and the target are resolved by the caller and _target_of.
         # Do not resolve legacy roots: a symlinked root must not grant
@@ -149,6 +162,7 @@ def install_packages(root: Path, config: SkillConfig, destinations: list[Path] |
         target_identities[canonical] = (target, _identity(target))
         for item in sorted(target.iterdir()):
             if (item.name in desired or (not item.name.startswith(config.namespace)
+                                        and not item.name.startswith("otto-")
                                         and item.name not in config.legacy_retire_names)):
                 continue
             if _owned_link(item, root, config):
@@ -159,7 +173,8 @@ def install_packages(root: Path, config: SkillConfig, destinations: list[Path] |
                 if _target_of(link) == source.resolve():
                     planned.append(("already", link, source, _identity(link)))
                     continue
-                if not _owned_link(link, root, config):
+                inherited = _inherited_marker((source / config.marker).read_text(encoding="utf-8"))
+                if not _owned_link(link, root, config, inherited=inherited):
                     raise ValueError(f"foreign symlink, leaving untouched: {link}")
                 planned.append(("retarget", link, source, _identity(link)))
             elif link.exists():

@@ -267,3 +267,54 @@ class SyncTargetSafetyTests(unittest.TestCase):
             outside = Path(directory) / "outside.md"
             self.assert_refused_before_writing(root, str(outside))
             self.assertFalse(outside.exists())
+
+
+class OwnedTargetSafetyTests(unittest.TestCase):
+    def test_protected_target_is_preflighted_before_earlier_render_or_write(self):
+        from otto import views
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            earlier = root / "earlier.md"
+            earlier.write_bytes(b"untouched\n")
+            protected = root / "summary.md"
+            protected.write_bytes(b"authored\r\n")
+            rendered = []
+            first = View("first", ("source.md",), "earlier.md",
+                         lambda root: rendered.append("first") or "new\n")
+            second = View("protected", ("source.md",), "summary.md",
+                          lambda root: rendered.append("second") or "body\n",
+                          require_owned_target=True)
+            with self.assertRaisesRegex(ValueError, "ownership marker"):
+                views.sync(root, (first, second))
+            self.assertEqual(rendered, [])
+            self.assertEqual(earlier.read_bytes(), b"untouched\n")
+            self.assertEqual(protected.read_bytes(), b"authored\r\n")
+
+    def test_protected_whole_file_cannot_share_target(self):
+        from otto import views
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            first = View("first", ("source.md",), "summary.md", lambda root: "other\n")
+            second = View("protected", ("source.md",), "./summary.md", lambda root: "body\n",
+                          require_owned_target=True)
+            with self.assertRaisesRegex(ValueError, "exactly one view"):
+                views.sync(root, (first, second))
+            self.assertFalse((root / "summary.md").exists())
+
+    def test_explicit_marker_only_not_content_comparison_selects_owned_target(self):
+        from otto import views
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            view = View("protected", ("source.md",), "summary.md", lambda root: "body\n",
+                        require_owned_target=True)
+            target = root / view.target
+            target.write_bytes(b"body\n")
+            with self.assertRaisesRegex(ValueError, "ownership marker"):
+                views.sync(root, (view,))
+            self.assertEqual(target.read_bytes(), b"body\n")
+            target.unlink()
+            self.assertEqual(views.sync(root, (view,)), ["summary.md"])
+            target.write_bytes((view.marker + "\r\nstale\r\n").encode("utf-8"))
+            self.assertEqual(views.sync(root, (view,)), ["summary.md"])
+            self.assertEqual(target.read_text(encoding="utf-8"), views.expected(view, root))
+            self.assertEqual(views.sync(root, (view,)), [])
