@@ -149,3 +149,47 @@ Proof, in a fresh clone with Python 3.13.18:
 | two `SOURCE_DATE_EPOCH` builds of `76119e05`, then installs into two venvs at different paths | 0 | whole wheel `414253e1…` twice; wheel-internal `RECORD` `50b55c60…` for every build; installed `RECORD`, `resources_sha256` and preview ID differ by venv |
 | from `dev/` with this checkout installed in a fresh venv: `otto skills build`, `otto views generate`, `otto check` | 0, 0, 0 | |
 | `git diff --check` | 0 | |
+
+## Focused confirmation (2026-12-06): ACCEPT
+
+This is a focused confirmation of the fixes above, not a second round; round 1 of 1 stays the only round. A fresh reviewer was given the original findings and the code and its proof, but not the lead's conclusions. They worked in their own clone at fix head `4a837561`, which was merged as `14312f2b` (#148), using Python 3.13.18.
+
+**Verdict: ACCEPT.** B1, B2 and N3 are resolved, with no new blocking findings.
+
+**Reruns**
+- Focused suites (`test_delivery_guards`, `test_delivery_setup`, `test_delivery_qualification`): 33 OK.
+- `unittest discover -s tests`: 730 OK.
+- `git diff --check`: exit 0.
+- From `dev/`: `otto skills build`, `otto views generate` and `otto check` all exit 0.
+
+**B1: the reviewer's own drift cases on a copy of `dev/`**
+
+| Case | Exit |
+| --- | ---: |
+| pipeline `per_source = "any"` | 1 |
+| the same change in the `otto.toml` relation | 1 |
+| `delivery.toml` renamed | 1 |
+| comment-only edit (TOML equal) | 0 |
+| plain `otto new` starter | 0 |
+
+Intent drifts silently only on full de-adoption. A local override with the same ID needs deliberate code, which matches N6. Transitions fail closed with "unknown transition".
+
+**N3:** `_has_token` refuses `s1` against `s12`, `s1-old`, `old-s1`, `s1_2` and `s1.2`, and refuses an empty token. It accepts dotted and hyphenated IDs, a backticked ID, and an ID at the end of a sentence.
+
+**B2:** builds with `SOURCE_DATE_EPOCH` and `--no-build-isolation` of `76119e05`, using setuptools 84.2.1.
+
+| Build | Whole wheel | Internal RECORD |
+| --- | --- | --- |
+| `tar.umask=0022` export, twice | `137a74e9…` | `50b55c60…` |
+| `git+https` | `137a74e9…` | `50b55c60…` |
+| `0664` export | `414253e1…` | `50b55c60…` |
+| setuptools 80.9.0 | — | `22bee821…` (only the `WHEEL` line differs) |
+
+- The fix head gives a stable RECORD of `d91f0a22…`, so M2 must record a fresh identity.
+- The docs no longer overclaim.
+- The fixer's two open points (the whole-wheel digest depends on file modes and the setuptools version; transitions say "unknown transition" on drift) are acceptable.
+
+**New, non-blocking (carried to M2)**
+- **N-a:** a workspace that declares its own `release` or `lane` kind, without adopting delivery, now fails `delivery-guards-active`. A plain starter with `[kinds.release]` exits 1, and there is no opt-out. This goes in the M2 release notes.
+- **N-b:** when the guards are inactive, a local override of `delivery-guards-active` shows no `[adapter]` label in `otto list`. This joins N6.
+- **N-c:** the `RELEASING.md` setuptools sentence was too general. It is narrowed in this change to the versions that were compared.
