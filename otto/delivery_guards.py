@@ -70,32 +70,67 @@ def validate_planning_trust(raw):
     return frozenset(origins), ref
 
 
-def delivery_selected(workspace):
-    """Use the same canonical relations and pipeline that delivery_setup selects."""
-    if not {"release", "lane", "project"} <= {kind.name for kind in workspace.record_kinds}:
-        return False
-    if not {"has-lane", "includes-project"} <= {rule["name"] for rule in workspace.relation_kinds}:
-        return False
+def _selection_problem(workspace):
+    """Why the canonical delivery selection is absent; None when it is selected."""
+    missing = {"release", "lane", "project"} - {kind.name for kind in workspace.record_kinds}
+    if missing:
+        return f"record kind {', '.join(sorted(missing))} not declared"
+    missing = {"has-lane", "includes-project"} - {rule["name"] for rule in workspace.relation_kinds}
+    if missing:
+        return f"relation {', '.join(sorted(missing))} not declared"
     resources = PACKAGE_ROOT / "templates" / "delivery"
     directory = workspace.paths.get("pipelines")
     if directory is None:
-        return False
+        return "no pipelines path is declared"
     path = directory / "delivery.toml"
     try:
         if not path.is_file() or path.is_symlink() or not path.resolve().is_relative_to(workspace.root):
-            return False
+            return f"{path.relative_to(workspace.root).as_posix()} is missing, a symlink or outside the workspace"
         defaults, location = read_declaration(resources / "declarations.toml")
         expected = RelationshipSchema.from_declarations(
             ("release", "lane", "project"), defaults["relation_kinds"], location)
         actual = RelationshipSchema.from_workspace(workspace)
-        return (all(actual.relation_kinds.get(name) == rule
-                    for name, rule in expected.relation_kinds.items())
-                and tomllib.loads(path.read_text(encoding="utf-8"))
-                == tomllib.loads((resources / "delivery.toml").read_text(encoding="utf-8")))
-    except (OSError, UnicodeError, ValueError):
+        for name, rule in expected.relation_kinds.items():
+            if actual.relation_kinds.get(name) != rule:
+                return f"relation {name} differs from the package's declaration"
+        if (tomllib.loads(path.read_text(encoding="utf-8"))
+                != tomllib.loads((resources / "delivery.toml").read_text(encoding="utf-8"))):
+            return (f"{path.relative_to(workspace.root).as_posix()} differs from the "
+                    "package's templates/delivery/delivery.toml")
+        return None
+    except (OSError, UnicodeError, ValueError) as exc:
         # The ordinary declaration/conformance checks diagnose malformed local
         # pipelines; an unrecognized selection must not activate these guards.
-        return False
+        return f"the delivery selection cannot be read: {exc}"
+
+
+def delivery_selected(workspace):
+    """Use the same canonical relations and pipeline that delivery_setup selects."""
+    return _selection_problem(workspace) is None
+
+
+def inactive_checks(workspace):
+    """A failing check when a workspace shows delivery intent but is not selected.
+
+    Intent is a declared release or lane kind, a has-lane or includes-project
+    relation, or a pipelines/delivery.toml. The guards must never switch off
+    silently, for example after a package change to the canonical pipeline.
+    """
+    reason = _selection_problem(workspace)
+    if reason is None:
+        return ()
+    directory = workspace.paths.get("pipelines")
+    intent = ({"release", "lane"} & {kind.name for kind in workspace.record_kinds}
+              or {"has-lane", "includes-project"} & {rule["name"] for rule in workspace.relation_kinds}
+              or (directory is not None and os.path.lexists(directory / "delivery.toml")))
+    if not intent:
+        return ()
+    message = (f"delivery guards are inactive: {reason}; the package's delivery checks "
+               "and transitions are not registered until the workspace selects the "
+               "canonical declaration in templates/delivery")
+    return (Check("delivery-guards-active", "always",
+                  "Check that declared delivery selects the package's delivery guards",
+                  lambda context: [message]),)
 
 
 CURRENT = {"active", "running", "paused", "prepared"}

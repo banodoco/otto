@@ -325,8 +325,74 @@ class DeliveryGuardsTests(unittest.TestCase):
               sorted(e.name for e in names))
         (self.root / "pipelines/delivery.toml").unlink()
         workspace = load_workspace(self.root)
-        self.assertFalse(any(e.id.startswith("delivery-") for e in workspace_registry(workspace)))
+        # Declared delivery without the canonical selection fails visibly (R B1).
+        self.assertEqual([e.id for e in workspace_registry(workspace) if e.id.startswith("delivery-")],
+                         ["delivery-guards-active"])
         self.assertEqual(transitions(workspace), ())
+
+    def cli_check(self):
+        output, error = io.StringIO(), io.StringIO()
+        with redirect_stdout(output), redirect_stderr(error):
+            code = cli.main(["--root", str(self.root), "check"])
+        return code, output.getvalue() + error.getvalue()
+
+    def test_drifted_selection_fails_check_instead_of_switching_guards_off(self):
+        code, text = self.cli_check()
+        self.assertEqual(code, 0, text)
+        self.assertNotIn("delivery guards are inactive", text)
+        pipeline = self.root / "pipelines/delivery.toml"
+        config = self.root / "otto.toml"
+        canonical = (pipeline.read_text(), config.read_text())
+        drifted = ('relation = "includes-project"\nfrom = "lane"\nto = "project"\n'
+                   'per_source = "one-or-more"')
+        self.assertIn(drifted, canonical[0])
+        cases = (
+            ("pipeline", pipeline, canonical[0].replace(drifted, drifted.replace("one-or-more", "any")),
+             "pipelines/delivery.toml differs from the package's templates/delivery/delivery.toml"),
+            ("relation", config, canonical[1].replace(
+                'name = "includes-project"\nsources = ["lane"]\ntargets = ["project"]\n'
+                'roles = ["included"]\nper_source = "one-or-more"',
+                'name = "includes-project"\nsources = ["lane"]\ntargets = ["project"]\n'
+                'roles = ["included"]\nper_source = "any"'),
+             "relation includes-project differs from the package's declaration"),
+        )
+        for label, path, text, reason in cases:
+            with self.subTest(label):
+                self.assertNotEqual(path.read_text(), text)
+                path.write_text(text)
+                workspace = load_workspace(self.root)
+                self.assertFalse(delivery_guards.delivery_selected(workspace))
+                ids = [e.id for e in workspace_registry(workspace) if e.id.startswith("delivery-")]
+                self.assertEqual(ids, ["delivery-guards-active"])
+                code, output = self.cli_check()
+                self.assertEqual(code, 1, output)
+                self.assertIn("delivery guards are inactive", output)
+                self.assertIn(reason, output)
+                print("R B1 drifted selection:", label, code,
+                      next(line for line in output.splitlines() if "inactive" in line).strip())
+                pipeline.write_text(canonical[0])
+                config.write_text(canonical[1])
+        code, text = self.cli_check()
+        self.assertEqual(code, 0, text)
+
+    def test_workspace_without_delivery_intent_is_unaffected(self):
+        root = self.outer / "plain"
+        output, error = io.StringIO(), io.StringIO()
+        with redirect_stdout(output), redirect_stderr(error):
+            self.assertEqual(cli.main(["new", str(root), "--name", "plain-studio"]), 0)
+        workspace = load_workspace(root)
+        self.assertFalse(delivery_guards.delivery_selected(workspace))
+        self.assertEqual(delivery_guards.inactive_checks(workspace), ())
+        self.assertFalse(any(e.id.startswith("delivery-") for e in workspace_registry(workspace)))
+        output, error = io.StringIO(), io.StringIO()
+        with redirect_stdout(output), redirect_stderr(error):
+            code = cli.main(["--root", str(root), "check"])
+        self.assertEqual(code, 0, output.getvalue() + error.getvalue())
+        # A delivery pipeline alone is delivery intent.
+        (root / "pipelines").mkdir(exist_ok=True)
+        (root / "pipelines/delivery.toml").write_text("version = 1\n")
+        self.assertEqual([e.id for e in delivery_guards.inactive_checks(load_workspace(root))],
+                         ["delivery-guards-active"])
 
     def test_fresh_no_trust_selection_refuses_without_remote_query(self):
         self.make_fixture(trust=False)

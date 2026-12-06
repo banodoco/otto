@@ -438,7 +438,9 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
     local = _load_checks(workspace, (entry.id for entry in generic))
     from . import delivery_guards, transitions
     if not delivery_guards.delivery_selected(workspace):
-        return generic + local
+        local_ids = {entry.id for entry in local}
+        return generic + local + tuple(entry for entry in delivery_guards.inactive_checks(workspace)
+                                       if entry.id not in local_ids)
     common = delivery_guards.register_checks(workspace)
     common_ids = {entry.id for entry in common}
     local_ids = {entry.id for entry in local}
