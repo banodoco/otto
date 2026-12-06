@@ -4,7 +4,7 @@
 
 **Status:** paused
 
-**State:** paused by the owner ([#127](https://github.com/banodoco/otto/issues/127#issuecomment-7443902990)). It resumes after workspace delivery closes, second in the [release order](README.md#release-order) the owner set on 6 December 2026. Both lane briefs keep the owner's go (5 December 2026); the lane orchestrator sessions stay idle placeholders until the owner's launch messages.
+**State:** paused by the owner ([#127](https://github.com/banodoco/otto/issues/127#issuecomment-7443902990)). It resumes after workspace delivery and then the astrid-dev adoption, third in the [release order](README.md#release-order) the owner set on 6 December 2026. Both lane briefs keep the owner's go (5 December 2026); the lane orchestrator sessions stay idle placeholders until the owner's launch messages.
 
 **Owner:** POM
 

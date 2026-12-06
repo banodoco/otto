@@ -4,7 +4,9 @@
 
 **Goal:** astrid-dev runs on the released Otto from this release: it uses Otto's inherited foundation, release and lane workflow, contribution automation and validation, and it no longer carries its own copies of anything generic.
 
-**Status:** active
+**Status:** queued
+
+**Run:** planned now, run later. On 6 December 2026 the owner took this project out of workspace delivery: it runs on its own after that release closes, starting only on the owner's go. Nothing has been changed in astrid-dev yet. See the [release order](../../releases/README.md#release-order).
 
 **Owner:** POM; manager `otto-adoption-manager`. Cards are dispatched by the lead to Claude workers ([D2, D3](inputs.md#owner-decisions)).
 

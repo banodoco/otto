@@ -32,7 +32,6 @@ All existing project packs stay canonical. Navigation [PR #53](https://github.co
 | [Release/lane delivery](../../../projects/release-lane-delivery/plan.md) · [tasks](../../../projects/release-lane-delivery/tasks.md) | otto-delivery-manager · [#61](https://github.com/banodoco/otto/issues/61) | project/release-lane-delivery | RD-1: complete delivery/adoption contract |
 | [Contribution automation](../../../projects/contribution-automation/plan.md) · [tasks](../../../projects/contribution-automation/tasks.md) | otto-contribution-manager · [#59](https://github.com/banodoco/otto/issues/59) | project/contribution-automation | CA-1: extraction and trust contract |
 | [Change-aware validation](../../../projects/change-aware-validation/plan.md) · [tasks](../../../projects/change-aware-validation/tasks.md) | otto-validation-manager · [#58](https://github.com/banodoco/otto/issues/58) | project/change-aware-validation | CI-1: measured dependency and test census |
-| [astrid-dev adoption](../../../projects/astrid-dev-adoption/plan.md) · [tasks](../../../projects/astrid-dev-adoption/tasks.md) | otto-adoption-manager · [#72](https://github.com/banodoco/otto/issues/72) | project/astrid-dev-adoption | AD-1: astrid-dev inventory and adoption contract, beside the other inventories |
 
 Each continuing manager answers for its project and integrates bounded workers. The orchestrator coordinates lane order and reservations; in its explicitly assigned release-lead role it owns release-wide qualification and package/adoption handoffs. Declared reviews use an independent nonauthor. Bind actual available models/effort and hosts at launch; route labels are capability choices, not running sessions or model identities.
 
@@ -215,4 +214,3 @@ Each manager launch binds its row above, first card, actual branch/base, project
 | includes-project | project:release-lane-delivery | included |
 | includes-project | project:contribution-automation | included |
 | includes-project | project:change-aware-validation | included |
-| includes-project | project:astrid-dev-adoption | included |
