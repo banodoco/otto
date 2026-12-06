@@ -1,0 +1,54 @@
+{
+  "schema": 1,
+  "purpose": "Fixed ordinary planning-only PR meter; data for a later authorized scratch run, not a new Astrid project or authorization.",
+  "repository": "banodoco/astrid-dev",
+  "base_commit": "fd67bac8e11bbd86c956c76037a4fd33067edbc5",
+  "base_tree": "1b0c86d98249f1be036dfbbce6f85cbc6da64508",
+  "base_plans_tree": "40f89b408917b268bb135dbc554998ae096b94f0",
+  "otto_pin": "2c444949cf8a691431345c2199ca7df08ca8b65c",
+  "fixture_folder": "plans/125-ci-planning-meter",
+  "expected_candidate_tree": "273a0bc3b4a1b33d08972551dfed52ac51c83152",
+  "expected_plans_tree": "bb5455edbe44564c4c3d39fb3a0960d8191848b0",
+  "expected_pack_tree": "e44641a84c1fff921da518592f6fa8a3d2def737",
+  "tree_identity_method": "Git SHA-1 over exact UTF-8 LF blob and sorted Git tree bytes, using read-only base tree entries; independently recomputed both existing base tree SHAs. No candidate commit was created.",
+  "expected_diff": [
+    {
+      "status": "A",
+      "path": "plans/125-ci-planning-meter/plan.md",
+      "mode": "100644",
+      "blob": "cef66464412261bb3a257018ef648e4d61e479dc",
+      "content": "# Contributor planning handoff\n\n**Project:** Contributor planning handoff\n\n**Goal:** Give a new contributor one clear starting point for an independently useful work item.\n\n**Status:** queued\n\n**Owner:** Unassigned\n\n**Estimate:** TBD\n\n**Waiting on:** Owner scope decision and review.\n\n**Vision gaps:** [CA-005 — Parallel contribution](../../vision/gaps/CA-005-parallel-contribution.md) (primary).\n\n## Outcome and scope\n\nDescribe a clearer planning handoff for a new contributor. No product, pipeline or implementation changes are proposed in this draft.\n\n## Existing work and decision\n\nSee [planning evidence](inputs.md#planning-evidence). Scope and approach remain pending.\n\n## Sequence and readiness\n\nAgree scope and evidence before authorizing a run. See [tasks](tasks.md).\n\n## Interfaces and handoff\n\nConsume the existing contributor planning guidance. Produce a reviewed handoff description if the owner accepts the scope.\n\n## Completion\n\nA new contributor can identify the intended outcome and proof from the agreed handoff; review the negative case in which the ownership or scope is unclear.\n"
+    },
+    {
+      "status": "A",
+      "path": "plans/125-ci-planning-meter/inputs.md",
+      "mode": "100644",
+      "blob": "e0143eb938532e63f47edf7bd350897836d88d3f",
+      "content": "# Inputs — Contributor planning handoff\n\n[Plan](plan.md) · [Tasks](tasks.md)\n\n## Planning evidence\n\n**Scope decision:** Pending — Owner scope has not been agreed. Next: review the draft outcome.\n\n**Prior art:** Pending — Existing guidance has not been assessed. Next: inspect the contributor planning guidance.\n\n**Approach:** Pending — No approach is selected. Next: compare reuse with a separate handoff description.\n\n**Challenge:** Pending — Review need is undecided. Next: assess the risk of unclear ownership.\n\n**Proof and limits:** Pending — No proof has been agreed. Next: define an observable handoff and a negative example.\n\n**Review rounds:** Pending — Owner has not agreed a review budget. Next: assess and propose the smallest suitable budget.\n\n**Run start:** Pending — No run is authorized. Next: await owner authority.\n\n## Owner decisions\n\nNone recorded; scope remains pending.\n\n## Source identities\n\nDraft only; no implementation source or landing destination is authorized.\n\n## References\n\n[Contributor gap](../../vision/gaps/CA-005-parallel-contribution.md).\n"
+    },
+    {
+      "status": "A",
+      "path": "plans/125-ci-planning-meter/tasks.md",
+      "mode": "100644",
+      "blob": "f6a36e393b88dccf2e0247df9c1976f729b0ad39",
+      "content": "# Tasks — Contributor planning handoff\n\n[Plan](plan.md) · [Inputs](inputs.md)\n\n**Task ids:** CH-1. **Critical path:** CH-1. **Test inventory:** Planning record and relationship validation; no product test change.\n\n| Task / outcome | Route | Depends on | Scope | Focused proof | Progress |\n| --- | --- | --- | --- | --- | --- |\n| CH-1 Draft a clear contributor handoff for review | N | Owner scope decision | Read-only planning guidance; draft handoff only | Review the draft against the agreed outcome and negative example before any implementation | [ ] |\n"
+    }
+  ],
+  "pr": {
+    "title": "Draft contributor planning handoff",
+    "body": "Draft planning record only. No run or implementation authority.",
+    "base": "fd67bac8e11bbd86c956c76037a4fd33067edbc5",
+    "head_commit": null,
+    "event": "pull_request",
+    "head_ref": "ci-planning-meter/fixture",
+    "note": "Use a scratch candidate with this exact tree, actual head commit and event base; if using a merge commit assert first parent base and second parent head. Never use p73/ head (it changes the workflow stages). Keep all other files and generated targets unchanged until checks run in disposable checkout."
+  },
+  "negative_controls": [
+    "Remove Status field in plan.md",
+    "Replace primary gap link with a missing target",
+    "Remove the Approach field in inputs.md",
+    "Change first tasks table header",
+    "Change another group input; union must include both; unknown/rename/delete/base-missing full fallback"
+  ],
+  "limits": "Static template/source match only. Fixture has not been checked, exported, committed in Astrid, timed or proved valid by a run. Do not mix it with manager's serial base census. Record actual base/head/merge/tree, fixture identity, Otto and App revisions, workflow, runtime, cold/warm cache, queue, job/step durations, exact receipts and any failure before claiming a fixture round. Every future timing run requires its own GO."
+}
