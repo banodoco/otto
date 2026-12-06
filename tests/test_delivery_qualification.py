@@ -12,7 +12,7 @@ from unittest.mock import patch
 from otto.checks import Context, workspace_registry
 from otto.config import load_workspace
 from otto.templates import create_project
-from otto.transitions import invoke
+from otto.transitions import invoke, workspace_registry as transitions
 from otto.views import expected, load_views
 
 SOURCE = Path(__file__).resolve().parents[1]
@@ -253,3 +253,18 @@ class QualificationTests(unittest.TestCase):
                      if c.id == "delivery-qualification-policy")
         self.assertIn("missing required candidate-build", "\n".join(check.run(Context(self.root))))
         self.assertRefused(self.invoke(), "missing required candidate-build")
+
+
+    def test_dev_delivery_registry_retains_explicit_adapter_ownership(self):
+        workspace = load_workspace(SOURCE / "dev")
+        self.assertEqual(workspace.config.adapters.module, "delivery.py")
+        for name in ("delivery-invariants", "delivery-qualification-policy"):
+            entries = [e for e in workspace_registry(workspace, listing=True) if e.id == name]
+            self.assertEqual(len(entries), 1, name)
+            self.assertIn("[adapter: delivery.py]", entries[0].description)
+            self.assertEqual(entries[0].run.__module__, workspace._module.__name__)
+        for name in ("delivery-ready", "delivery-completion", "delivery-qualification"):
+            entries = [e for e in transitions(workspace) if e.name == name]
+            self.assertEqual(len(entries), 1, name)
+            self.assertIn("[adapter: delivery.py]", entries[0].description)
+            self.assertEqual(entries[0].guards[-1].run.__module__, workspace._module.__name__)

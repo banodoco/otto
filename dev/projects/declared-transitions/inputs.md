@@ -49,9 +49,9 @@ A fresh session re-checks this revision before the owner's go, without reopening
 
 Limits: identity is recorded, not authenticated; no concurrency safety within one checkout; sends are proven only on the named destination.
 
-**Review rounds:** RS1 (at most 1) on the contract and the two worked declarations; R (at most 1) on the integrated candidate before the tag. Next: the owner confirms.
+**Review rounds:** RS1 and R, one round each (owner, 5 December 2026, in the planning session: "I agree with your recommendations on those open issues").
 
-**Run start:** Pending — No run is authorized. Next: after the re-check and D1–D4, the owner records the go, the accountable session and the manager.
+**Run start:** Running — [mechanism lane](../../releases/organisations/briefs/mechanism.md) of the [organisations release](../../releases/organisations.md), on the owner's go of 5 December 2026. Accountable: otto-transitions-manager (board [#131](https://github.com/banodoco/otto/issues/131)); advisor: `mechanism-orchestrator`.
 
 ## Sense-check dispositions
 
@@ -92,18 +92,10 @@ All 19 findings were accepted; none was declined. Each is changed in the plan an
 
 ## Owner decisions
 
-- [ ] **D1 Where declarations live.** Working default (a) until the owner decides; part of the D1–D4 gate.
-  - **Options:** (a) `transitions/*.toml`, one file per command, opt-in; (b) tables in `otto.toml`.
-  - **Recommendation:** (a). The sense check found it a reasonable default.
-- [ ] **D2 Relationship to release-lane-delivery.**
-  - **Options:** (a) its own project, with no dependency created on RD-4; (b) folded into the workspace-delivery release.
-  - **Recommendation:** (a). Folding it in would widen an accepted four-project release. RD owners may adopt the facility for a specific shared operation.
-- [ ] **D3 Where outbound providers live.**
-  - **Options:** (a) Otto core; (b) an optional package with a named maintainer; (c) Marketing, on Otto's `Effect` and safe-send helper.
-  - **Recommendation:** (c). Promote common behaviour into Otto only after proven reuse.
-- [ ] **D4 Live proof scope.**
-  - **Options:** (a) one owner-approved live send to a scratch Discord destination, with X fake; (b) also a live X send, after verifying access for the actual proof account.
-  - **Recommendation:** (a). Every live send needs the owner's approval of that exact post.
+- [x] **D1 Where declarations live:** (a) `transitions/*.toml`, one file per command, opt-in. Decided (owner, 5 December 2026, in the planning session: "I agree with your recommendations on those open issues").
+- [x] **D2 Relationship to release-lane-delivery:** (a) Its own project, now in the organisations release; no dependency on RD-4. Decided (owner, 5 December 2026, in the planning session: "I agree with your recommendations on those open issues").
+- [x] **D3 Where outbound providers live:** (c) Marketing, on Otto's `Effect` and safe-send helper; promote to Otto after proven reuse. Decided (owner, 5 December 2026, in the planning session: "I agree with your recommendations on those open issues").
+- [x] **D4 Live proof scope:** (a) One owner-approved live send to a scratch Discord destination, with X faked. Decided (owner, 5 December 2026, in the planning session: "I agree with your recommendations on those open issues").
 
 ## Source identities
 

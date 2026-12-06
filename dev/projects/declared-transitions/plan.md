@@ -4,13 +4,13 @@
 
 **Goal:** Any Otto workspace declares its guarded commands as configuration over Otto's transition engine: what must be true, what changes, what is sent. Workspace Python is kept only for genuinely local named rules. astrid-dev's workflow commands and an Astrid Marketing campaign launch both run that way on one released Otto.
 
-**Status:** queued
+**Status:** active
 
-**Owner:** POM; manager not yet assigned
+**Owner:** otto-transitions-manager
 
 **Estimate:** Provisional 5–8 engineering days for the first slice: the contract, declaration bodies, one astrid-dev command family and the Marketing launch, all against one integrated candidate. The remaining astrid-dev commands are re-estimated after DT-5 from the callbacks that actually remain. External waits are separate from effort: Plan 117 landing, the owner's approvals, a Friday, and credentials.
 
-**Waiting on:** owner decisions D2–D4 ([inputs](inputs.md#owner-decisions)); astrid-dev Plan 117 landing on `main` before DT-5 (inventory and trials may use its plan branch earlier).
+**Waiting on:** the owner's go on the [mechanism lane brief](../../releases/organisations/briefs/mechanism.md), which says when each card starts. Cross-project waits are on specific cards landing on main, listed in the [release's joins](../../releases/organisations.md#joins-between-lanes).
 
 ## Outcome and scope
 
@@ -80,7 +80,7 @@ Every finding was accepted; see [dispositions](inputs.md#sense-check-disposition
 4. **DT-5 (astrid-dev `task close` trial) and DT-6 (Marketing launch trial),** run in parallel against the same installable candidate.
 5. **R** on that exact integrated candidate.
 6. **DT-7: publication and adoption,** after the owner's tag.
-7. **DT-8: the remaining astrid-dev commands,** after re-estimation.
+7. **DT-8: the remaining astrid-dev commands,** after re-estimation. **Overlap with the [software development template](../software-development-template/plan.md), recorded 5 December 2026:** SW-2 ships the generic lifecycle commands (project new, ready, claim, complete and move; task claim and close; review start and verdict) in the template, and SW-9 moves astrid-dev onto them in one cutover shared with DT-5/7/8. If the owner settles the template's D1 as recommended, DT-8 keeps only astrid-dev's local command families, and declared transitions stays the engine, the `task close` trial and the Marketing launch.
 
 A product defect found by a consumer goes back to its owning card and produces a successor candidate. See [tasks](tasks.md).
 
@@ -128,3 +128,10 @@ release-lane-delivery may adopt the facility for a specific shared operation if 
 - no concurrency safety within one checkout;
 - outbound sends are proven only on the named scratch destination;
 - the remaining astrid-dev commands are covered by DT-8's own proof.
+
+## Relationships
+
+| Relation | Target | Role |
+| --- | --- | --- |
+| bridges-gap | gap:workspaces-carry-generic-code | primary |
+| bridges-gap | gap:operational-state-reflects-reality | supporting |

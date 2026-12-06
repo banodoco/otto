@@ -33,6 +33,10 @@ The owner accepted the additional bounded project, a properly release-scoped exe
 
 The current [workspace delivery release](../../releases/workspace-delivery.md) is the bootstrap consumer, not proof that this project is implemented. Its generic declarations provide useful immediate membership checks; RD-2/RD-4 replace the temporary composition with the accepted packaged workflow.
 
+### Observed operational-state witness
+
+[Operational state reflects reality](../../gaps/operational-state-reflects-reality.md) and [issue #111](https://github.com/banodoco/otto/issues/111) record a concrete failure from the bootstrap consumer on 4 December 2026: all five governed project records said queued and unlaunched while manager boards showed real activity, so the generated Now view reported no active projects. RD-4 already addresses actual Run start bindings; RD-6/RD-7 already address populated rehearsal and state preservation. Ask the orchestrator to assess this witness within the accepted adoption scope, using verified current custody, authority, progress and records, and to route any additional common-code defect or scope decision to its owner. Do not silently widen RD-6/RD-7, alter active reservations, or treat this link as a new gate. A truthful post-adoption view is evidence of the existing transfer outcome; a new dashboard alone cannot repair stale authored state.
+
 ## Sequence and readiness
 
 RD-1 runs alongside foundation F-1 and supplies requirements before F-3/F-4 interfaces are finalized. RS1 accepts a minimal contract before implementation. RD-2/RD-3 use foundation F-2/F-3/F-4; RD-4/RD-5 add the necessary validation and closure behavior. RD-6 joins the real installed implementation and rehearses migration of a populated workspace. R reviews the exact integrated implementation and adoption proposal. RD-7 is the only post-review operational card: install the accepted released package, rerun adoption on the existing workspace, verify the result and rerun for a no-op.
@@ -55,3 +59,11 @@ Produces a supported release workflow, its templates/procedures/checks, an exact
 - Qualification names the exact integrated candidate, covered promises, unresolved claims and the publication/adoption or carry-forward result. A merged project, wheel version string or tag alone cannot claim release qualification or consumer adoption. Carry-forward preserves the original project/task history and custody.
 - RD-6/R complete the capability and preservation gates of the [transfer checklist](transfer-checklist.md) and prove the exact proposed populated-workspace adoption before publication. RD-7 then actually reruns the accepted mechanism on Otto dev with the published pin, retains the existing release, lane, four canonical projects and their live state, updates only the reviewed membership/navigation/configuration/generated outputs, and proves a second run makes no unintended changes. Failure and rollback preserve authored work and foreign installations. Full details are in [adoption.md](adoption.md).
 - The active Astrid bootstrap is removed only after the installed Otto roles and procedures replace every needed binding and the existing lane resumes correctly through them. The real post-adoption evidence is recorded before this project and the organizational release can close; R alone is not that evidence.
+
+## Relationships
+
+| Relation | Target | Role |
+| --- | --- | --- |
+| bridges-gap | gap:operational-state-reflects-reality | primary |
+| bridges-gap | gap:guards-not-in-the-package | primary |
+| bridges-gap | gap:new-organisation-needs-a-copy | supporting |
