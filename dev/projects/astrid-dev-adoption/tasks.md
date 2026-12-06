@@ -34,4 +34,4 @@ Draft bounded cards. Changes land in banodoco/astrid-dev through its own PRs and
   - AD-G's issue filing.
   - A stronger model spot-checks each batch before its PR, and AD-5's residue list goes to the final review.
 - **Stronger model:** AD-RC, AD-3, AD-4 and R, which decide where rules live, what auto-merges, and how live state moves. Also AD-2a, which is already under way.
-- **Merging:** changes under `agent/` need the owner's merge, as the plan states. The lead opens those PRs and asks for that merge.
+- **Merging:** under owner decision D5, the lead merges astrid-dev PRs, `agent/` included, at exact head, with all hosted CI green and with a fresh review for S cards. Under D1, PRs land at any time except during an Astrid release freeze.

@@ -38,10 +38,11 @@
 ## Owner decisions
 
 - [x] D0 — astrid-dev adoption is part of this release's end state, and the lane is not launched yet (2 December 2026, direct conversation).
-- [ ] D1 — Landing windows. Each adoption PR lands in a window approved by astrid-dev's owner. Recommend that the Astrid release lead proposes windows between releases, avoiding freezes. Pending the owner's confirmation.
+- [x] D1 — Landing windows, decided 6 December 2026 in direct conversation with the lead. Adoption PRs land whenever all astrid-dev hosted CI is green, except during an Astrid release freeze. The Astrid release lead can call a freeze on astrid-dev#2795.
 - [x] D2 — Route, decided 6 December 2026. The managers cannot open the ChatGPT task chats, and Computer Use is prohibited. Under the owner's standing instruction ("just get it done"; author the task or delegate it to a Claude worker), the lead dispatches cards to Claude workers, and a fresh reviewer checks S cards. [Ruling](https://github.com/banodoco/otto/issues/72#issuecomment-7459234806).
 - [x] D3 — Project shape and workers, decided 6 December 2026 in direct conversation with the lead. The owner asked for the migration to be run as its own project, so this existing adoption project was re-planned rather than duplicated. AD-2 is split. Mechanical cards go to Haiku workers working from a mapping that a stronger model wrote, and the judgment cards (AD-RC, AD-3, AD-4, R) stay on a stronger model.
-- [ ] D4 — Residue that waits on Otto. Plan completion says each replaced generic file is deleted, or recorded as genuinely local. Six copies have no v0.4.0 replacement yet (AD-G). Option A: completion accepts them as recorded residue, each with an open Otto issue, received by a later pin bump. Option B: the project stays open until a later Otto release ships them. Recommend A, so that the migration can close. Pending the owner.
+- [x] D4 — Residue that waits on Otto, decided 6 December 2026 in direct conversation with the lead: option A. Completion accepts the six copies that v0.4.0 cannot replace (AD-G) as recorded residue. Each has an open Otto issue, and a later pin bump retires it.
+- [x] D5 — Merging `agent/` changes, decided 6 December 2026 in direct conversation with the lead. For this project, the lead may merge astrid-dev PRs that touch `agent/`, at exact head, with all astrid-dev hosted CI green, and with a fresh review for S cards. This is the owner's standing authority for this migration.
 
 ## Source identities
 

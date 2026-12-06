@@ -15,7 +15,6 @@
 - AD-4 waits for Otto dev's RD-7.
 - AD-2b waits for AD-RC.
 - Some copies wait for Otto capabilities that v0.4.0 lacks; AD-G files them as issues.
-- `agent/` changes wait for the owner's merge.
 
 ## Outcome and scope
 
@@ -65,8 +64,8 @@ AD-1 starts with the other inventories, because what astrid-dev carries shapes w
 | AD-G (Otto gaps) | any time |
 | AD-5 | AD-2b, AD-3, AD-4, AD-G and CI-4 |
 
-- **Landing windows.** Each adoption PR lands in a window approved by astrid-dev's owner, coordinated with the Astrid release lead and with the owners of Plans 114, 117 and 119. AD-1 checks which live release, lane and plan state AD-4's proof can use.
-- **Merging.** Changes under `agent/` need the owner's merge.
+- **Landing windows.** Under owner decision [D1](inputs.md#owner-decisions), adoption PRs land at any time except during an Astrid release freeze. They are coordinated with the owners of Plans 114, 117 and 119. AD-1 checks which live release, lane and plan state AD-4's proof can use.
+- **Merging.** Changes under `agent/` follow owner decision [D5](inputs.md#owner-decisions): the lead merges at exact head with all hosted CI green.
 
 See [tasks.md](tasks.md). Recording this plan authorizes no implementation, pin change or tag.
 
