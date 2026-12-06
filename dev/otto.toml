@@ -4,8 +4,8 @@ version = 1
 # The released Otto this workspace is checked with. CI installs this tag;
 # a second CI job also checks it against the Otto source in this repository.
 [otto]
-commit = "2c444949cf8a691431345c2199ca7df08ca8b65c"
-tag = "v0.3.0"
+commit = "6587318bf07f201d215f6ca859b29c3777e3d076"
+tag = "v0.4.0"
 
 [workspace]
 # A stable lowercase name and the prefix for this workspace's local skills.
