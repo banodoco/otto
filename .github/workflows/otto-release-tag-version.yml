@@ -1,0 +1,23 @@
+name: Otto release tag version
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify tag against package version
+        env:
+          OTTO_RELEASE_TAG: ${{ github.ref_name }}
+        run: python3 scripts/check_release_version.py "$OTTO_RELEASE_TAG"

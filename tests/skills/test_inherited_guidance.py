@@ -36,6 +36,8 @@ PACKAGE_DOCUMENTS = {
     "workstreams/iterate", "workstreams/merge", "workstreams/packet-dispatch",
     "workstreams/plan", "workstreams/queue-sweep", "workstreams/review", "workstreams/start-session",
     "workstreams/hand-over", "workstreams/workspace-setup",
+    "workstreams/release-lane-delivery",
+    "workstreams/release-qualification",
 }
 PACKAGE_SKILLS = {
     "otto-leader", "otto-manager", "otto-orchestrator", "otto-worker",

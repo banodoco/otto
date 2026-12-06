@@ -59,3 +59,11 @@ Produces a supported release workflow, its templates/procedures/checks, an exact
 - Qualification names the exact integrated candidate, covered promises, unresolved claims and the publication/adoption or carry-forward result. A merged project, wheel version string or tag alone cannot claim release qualification or consumer adoption. Carry-forward preserves the original project/task history and custody.
 - RD-6/R complete the capability and preservation gates of the [transfer checklist](transfer-checklist.md) and prove the exact proposed populated-workspace adoption before publication. RD-7 then actually reruns the accepted mechanism on Otto dev with the published pin, retains the existing release, lane, four canonical projects and their live state, updates only the reviewed membership/navigation/configuration/generated outputs, and proves a second run makes no unintended changes. Failure and rollback preserve authored work and foreign installations. Full details are in [adoption.md](adoption.md).
 - The active Astrid bootstrap is removed only after the installed Otto roles and procedures replace every needed binding and the existing lane resumes correctly through them. The real post-adoption evidence is recorded before this project and the organizational release can close; R alone is not that evidence.
+
+## Relationships
+
+| Relation | Target | Role |
+| --- | --- | --- |
+| bridges-gap | gap:operational-state-reflects-reality | primary |
+| bridges-gap | gap:guards-not-in-the-package | primary |
+| bridges-gap | gap:new-organisation-needs-a-copy | supporting |
