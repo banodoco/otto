@@ -4,9 +4,9 @@
 
 **Goal:** A workspace declares the shape of its records in `otto.toml`: fields, links, keyed tables, dates, issue references and the lists people read. Otto checks and generates everything that follows, so Astrid Marketing runs with no local Python for common shape and astrid-dev keeps only its genuine domain rules.
 
-**Status:** queued
+**Status:** active
 
-**Owner:** POM; manager not yet assigned
+**Owner:** otto-shapes-manager
 
 **Estimate:** Provisional, to be measured at DS-1:
 - about 2 weeks of engineering for the Otto capability and Marketing adoption;
@@ -97,7 +97,7 @@ The second supported header bindings, after five bindings reproduced all 22 Mark
 6. **astrid-dev adopts in two steps after AD-4 (DS-10, DS-11).**
 7. **Otto dev and the starter follow (DS-12).**
 
-Run DS-1 in a cloud session, not through the shared Chrome. Details are in [tasks.md](tasks.md). Recording this plan does not authorize implementation.
+Run DS-1 in a Claude cloud worker session, not through the shared Chrome ([organisations bootstrap](../../releases/organisations/references/astrid-execution.md#ds-1-runs-in-a-claude-cloud-session)). Details are in [tasks.md](tasks.md). Recording this plan does not authorize implementation.
 
 ## Interfaces and handoff
 
