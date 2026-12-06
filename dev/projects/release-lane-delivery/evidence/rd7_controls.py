@@ -22,7 +22,7 @@ LANE = ("complete-workspace-foundation", "release-lane-delivery", "contribution-
 OPTS = dict(release="workspace-delivery", lane="workspace-delivery", projects=LANE,
             owner="README.md", intake="agent/triage.md", candidate=False, create_records=False,
             context={"purpose": "RD-7 refusal control in a disposable copy"})
-TRUST = dict(planning_origins=["https://github.com/banodoco/otto.git"], planning_ref="refs/heads/main")
+TRUST = dict(planning_origins=["https://github.com/banodoco/otto.git", "https://github.com/banodoco/otto"], planning_ref="refs/heads/main")
 results = []
 
 

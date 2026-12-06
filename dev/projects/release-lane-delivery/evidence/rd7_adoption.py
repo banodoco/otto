@@ -31,7 +31,7 @@ OPTS = dict(release="workspace-delivery", lane="workspace-delivery",
                      "authority": "https://github.com/banodoco/otto/issues/61#issuecomment-7460964184",
                      "go": "https://github.com/banodoco/otto/issues/61#issuecomment-7459234997",
                      "custody": "fresh clone of main; live custody per transfer receipt"})
-TRUST = dict(planning_origins=["https://github.com/banodoco/otto.git"], planning_ref="refs/heads/main")
+TRUST = dict(planning_origins=["https://github.com/banodoco/otto.git", "https://github.com/banodoco/otto"], planning_ref="refs/heads/main")
 
 kwargs = dict(OPTS)
 if route == "B":

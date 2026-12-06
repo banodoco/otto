@@ -83,7 +83,7 @@ No other operation was proposed. Preview IDs (bound to this venv's path and inst
 | `otto check` | 0 | no findings |
 | `otto pipeline show delivery release:workspace-delivery` | 0 | 5 rows: release → lane → astrid-dev-adoption, change-aware-validation, complete-workspace-foundation, contribution-automation, release-lane-delivery |
 | `otto list` | 0 | 10 checks; delivery checks `[adapter: delivery.py]` |
-| `rd7_manifest.py --diff` before → after | 0 | `dev_all`: 1 differs, `dev/otto.toml` only (`8e03498d0181fa027ab9cc5fa425ac2b6b076f2b8b2c85200af13c6f937cc678`); scoped, records, relationships, tasks, decisions, holds, evidence, boards and branches **identical**; semantic `5ba683ce…` unchanged; `git ls-remote` identical |
+| `rd7_manifest.py --diff` before → after | 0 | `dev_all`: 1 differs, `dev/otto.toml` only (manifest entry digest `8e03498d…`, not a file hash); scoped, records, relationships, tasks, decisions, holds, evidence, boards and branches **identical**; semantic `5ba683ce…` unchanged; `git ls-remote` identical |
 
 No project, record, board, branch or message was created, replaced or removed.
 
@@ -111,13 +111,13 @@ The two `check` refusals for membership come from the local adapter (it replaces
 
 **Name:** RD-7 adoption rollback.
 
-1. Precondition: `sha256sum dev/otto.toml` equals the applied `6db2a347f732756069f651b58baf47732dc76b8016ba9c25bc7668c2cbde5baa`. If it differs, someone has changed the file since: stop and reconcile with its owner; never overwrite later work.
-2. Restore only the reviewed prior bytes: before landing, `git show 8a078356:dev/otto.toml > dev/otto.toml`; after landing, `git revert --no-edit <adoption commit>`, which touches `dev/otto.toml` only. Keep the receipt, the checklist and everyone's later work.
+1. Precondition: `sha256sum dev/otto.toml` equals the landed `6828c6237918a9d1316d0c133b979b966136c603b82f96476c43ca4db1c2a851` (the widened declaration; the single-origin file at `fcb0741` was `6db2a347…`). If it differs, someone has changed the file since: stop and reconcile with its owner; never overwrite later work.
+2. Restore only the reviewed prior bytes: restore `dev/otto.toml` from `8a078356` (`git show 8a078356:dev/otto.toml > dev/otto.toml`), before or after landing. Do not revert the landed commit as a whole: the PR is squash-merged, so that would also revert this receipt, the Run start and the SW-7/SW-8 clauses. Keep the receipt, the checklist and everyone's later work.
 3. Rebuild from `dev/` with the installed Otto: `otto skills build`, `otto views generate`, `otto check`.
 
 It does not remove board comments, tags or anything outside this repository, and none were created.
 
-**Tested** in a disposable copy of the adopted clone: precondition met; `dev/otto.toml` back to `b062cc61…`; `rd7_manifest.py --diff` before → rollback identical in every section (`dev_all` `6532e393…`, semantic `5ba683ce…`); `git status` clean; `skills build`, `views generate` and `check` exit 0. The `git revert` form was also tested after the adoption commit; see [Post-apply receipt](#post-apply-receipt).
+**Tested** (on the single-origin state at `fcb0741`; the restore of `8a078356`'s bytes is the same for the widened file) in a disposable copy of the adopted clone: precondition met; `dev/otto.toml` back to `b062cc61…`; `rd7_manifest.py --diff` before → rollback identical in every section (`dev_all` `6532e393…`, semantic `5ba683ce…`); `git status` clean; `skills build`, `views generate` and `check` exit 0. The `git revert` form was also tested after the adoption commit; see [Post-apply receipt](#post-apply-receipt).
 
 ## Supported handoff
 
@@ -136,7 +136,7 @@ No live session, cold-read, actor, judge or wake was run.
 
 **Follow-up, 6 December 2026 (lead ruling B).** The delivery project's Run start in [inputs.md](../inputs.md) now says what is true: launched, manager `otto-delivery-manager`, session `01a23920-f5f9-74f3-8869-985b578c4673`, board [#61](https://github.com/banodoco/otto/issues/61), launched 3 December 2026, current card RD-7 under [GO RD-7](https://github.com/banodoco/otto/issues/61#issuecomment-7459234997). The lead's brief named `plan.md`; the field lives in the pack's `inputs.md`, which is what the guard and the template read. Nothing else in the pack changed; the project record's `queued` status (#111) is untouched.
 
-The guard, with the installed `v0.4.0` (`/tmp/m2i/bin/otto`, by absolute path, `PYTHONPATH` unset), from `dev/` on this branch:
+The guard, with the installed `v0.4.0` (`<venv>/bin/otto`, by absolute path, `PYTHONPATH` unset), from `dev/` on this branch:
 
 ~~~sh
 otto transition --dry-run delivery-ready \
@@ -212,7 +212,7 @@ Receiver: the delivery manager, with the orchestrator for the lane brief. **Disp
 
 ## Owner disposition
 
-The owner approved carrying RD-7's two stopped operations into the organisations release's [software development template](../../software-development-template/tasks.md) project (owner, 6 December 2026, recorded on board #56):
+The owner approved carrying RD-7's two stopped operations into the organisations release's [software development template](../../software-development-template/tasks.md) project (owner, 6 December 2026, recorded on [#56](https://github.com/banodoco/otto/issues/56#issuecomment-7461627455)):
 
 1. **Retiring `dev/delivery.py`** goes to **SW-8** (Otto dev adopts the template; `dev/delivery.py` retired), with a disposition for each local rule listed in [Stopped](#stopped-operations-the-review-did-not-cover). Until then it stays as declared Otto-local policy: the M1/M2/closure gates, publication and candidate-version checks, carry checks and the `delivery-qualification` view. Its rules are unchanged.
 2. **Retiring the temporary Astrid bootstrap** (`dev/releases/workspace-delivery/references/astrid-execution.md`) and switching its live callers (`dev/agent/start.md`, the lane brief, `dev/releases/workspace-delivery.md`) goes to **SW-7** (Lead and lane procedures from the bootstrap). The bootstrap and its callers are unchanged.
@@ -244,7 +244,7 @@ In a separate fresh venv (Python 3.13.18, setuptools 84.2.1), from the checkout 
 | `otto skills build` again on the adopted clone | 0 | no output; `.generated/` digest `46cff484…` identical before and after |
 | `git diff --check HEAD~1` (adoption commit) and `git diff --check` (evidence) | 0 | clean |
 
-**Follow-up suite** (6 December 2026, after merging `main` `106b88b3` and committing the follow-up `b42c961`; a separate fresh venv, Python 3.13.18, setuptools 84.2.1, from the checkout root as CI runs it; installed `v0.4.0` at `/tmp/m2i/bin/otto`, by absolute path, from `dev/`, `PYTHONPATH` unset):
+**Follow-up suite** (6 December 2026, after merging `main` `106b88b3` and committing the follow-up `b42c961`; a separate fresh venv, Python 3.13.18, setuptools 84.2.1, from the checkout root as CI runs it; installed `v0.4.0` at `<venv>/bin/otto`, by absolute path, from `dev/`, `PYTHONPATH` unset):
 
 | Command | Exit | Result |
 | --- | ---: | --- |
