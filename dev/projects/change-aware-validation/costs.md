@@ -6,7 +6,9 @@ This supporting measurement record preserves the original speed-plan method with
 
 ## Budget
 
-Proposed, pending owner agreement: <=45 seconds for the fixed ordinary planning-only PR from first required job start to final required result; <=90 seconds for a representative affected-code PR. Measure cold and warm runs separately, plus queue time and total runner minutes. Full-suite fallback must remain correct and available; do not weaken proof to reach the target. No accepted budget or measured floor yet.
+**Owner ruling, 2026-12-06 ([#58](https://github.com/banodoco/otto/issues/58#issuecomment-7455101242)):** CI-6 closed as owner-approved exhausted scope at a slowest shard of 461 s (7m41). The proposed budgets below were never accepted and are not carried; no speed target is in force for M2. Validation R found ≤45 s unreachable even after a routing switch: the required consumer job alone takes 63–97 s and the aggregate 12–18 s, and the always-run groups hold the heavy modules ([R1.2](evidence/validation-r-review.md)). A future target is new scope.
+
+Original proposal (superseded): Proposed, pending owner agreement: <=45 seconds for the fixed ordinary planning-only PR from first required job start to final required result; <=90 seconds for a representative affected-code PR. Measure cold and warm runs separately, plus queue time and total runner minutes. Full-suite fallback must remain correct and available; do not weaken proof to reach the target. No accepted budget or measured floor yet.
 
 ## Meter
 
@@ -36,7 +38,7 @@ No fixed-fixture rounds recorded. Record actual measurements only. The manager's
 ## Costs
 
 | Cost | Stage | Seconds | Count | Verdict | Owner | Check | State |
-| --- | --- | ---: | ---: | --- | --- | --- | --- | --- |
+| --- | --- | ---: | ---: | --- | --- | --- | --- |
 | C1 | Historical serial unittest suite | 416.951 | 1031 discovered | historical OK (11 skipped) | CI-1 | exact run #2592 | historical |
 | C2 | Other historical documentation job work | about 32 | 1 job | historical 449 s total; rounded steps | CI-1 | actual job receipt | historical |
 | C3 | Historical dependent consumer job | 61 | 1 job | actual App parser passed; npm install 41 s even cache hit | CI-1 | candidate feed input | historical |
@@ -77,3 +79,19 @@ These are existing hosted runs inspected under the CI-6 read-only GO. They are s
 Durations are GitHub job start-to-completion elapsed time rounded to the nearest second; parallel jobs overlap. The slowest in-scope cost is the documentation-test shard critical path, especially shard 2 (9m10s–14m01s across these runs). Its duration varies materially across candidates, so these observations do not establish a stable speedup or a budget pass.
 
 **Proposed fix (not authorized or implemented):** rebalance the six documentation shards using the exact current per-test duration inventory, then keep the same discovered-ID union, verdicts, failure propagation and complete-receipt checks. Compare at least two fixed-fixture runs with cold/warm state and queue time separated. Any workflow edit or hosted rerun waits until CI-5 is merged and a separate RESERVE/GO authorizes the change.
+
+## CI-6 attempts — 2026-12-05
+
+Scratch and main runs, not the fixed planning-only fixture, so these are not fixed-fixture rounds; cold and warm runs were not separated. Queue time was 1–2 s for every run. Seconds are from the job API (`started_at` → `completed_at`); "gate" is first required job start → `documentation` complete. Source: [validation R §6](evidence/validation-r-review.md).
+
+| Attempt | Head / run | Design | Shards 0–5 | Slowest shard | Gate | Kept |
+| --- | --- | --- | --- | ---: | ---: | --- |
+| Baseline | main `e1cb2fea`, [47586460928](https://github.com/banodoco/astrid-dev/actions/runs/47586460928) | round-robin | 5m57 5m03 8m50 6m33 6m26 5m48 | 530 | 544 | — |
+| v1 | PR `62b684fb`, [47592220739](https://github.com/banodoco/astrid-dev/actions/runs/47592220739) | per-test LPT on CI-1 local census weights | 5m19 5m42 5m30 9m29 6m58 3m50 | 569 | 587 | No: worse. The local census attributes no class setup to any test; `GoldenTests` setup is about 118 s per holding shard hosted. |
+| v2 | PR `6c1cccde`, [47593688809](https://github.com/banodoco/astrid-dev/actions/runs/47593688809) | test classes as units, LPT on hosted weights (`scripts/ci_shards.py`, `scripts/ci_shard_weights.json`); two classes split per test | 6m09 7m12 7m26 5m55 7m41 5m24 | 461 | 480 | Yes: squash `b7242a55` ([#3047](https://github.com/banodoco/astrid-dev/pull/3047)) |
+
+Post-merge runs on later heads: main `b7242a55` [47594514892](https://github.com/banodoco/astrid-dev/actions/runs/47594514892) slowest 468 s, gate 486 s; F3 [47597084413](https://github.com/banodoco/astrid-dev/actions/runs/47597084413) 427 s / 445 s; PR [47597912814](https://github.com/banodoco/astrid-dev/actions/runs/47597912814) 476 s / 496 s; main [47598773077](https://github.com/banodoco/astrid-dev/actions/runs/47598773077) 447 s / 467 s. Pre-CI-6 gates were 544–567 s (excluding the 860 s outlier 47568775747), post-CI-6 445–496 s: about 60–100 s, 11–20 %. Total shard-seconds are similar on both sides, so the gain is from balance (inference).
+
+PR #3047's description still describes v1 (census weights, "six tests", a 393 s model); this table and the PR's comments are the record of what merged.
+
+Carried, non-blocking ([R N5](evidence/validation-r-review.md)): weights are static; 10 split-class tests run on the default weight; a new heavy class gets the default class weight; `_number` accepts `NaN` and `Infinity`. Fix later: per-ID durations in shard receipts, periodic weight refresh from named runs, reject non-finite weights.
