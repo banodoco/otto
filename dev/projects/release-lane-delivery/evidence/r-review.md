@@ -125,3 +125,27 @@ The delivery implementation works:
 - live custody and cursors;
 - actor, judge, host or wake runs;
 - a CI run on `76119e0` itself, as none exists. PR head `ac2037a8` has Tests green and `check (pinned)` red.
+
+## Fixes applied
+
+On `claude/rdr-fix-1796558591`, after `bea16be4`. No version, tag, pin, workflow or `tasks.md` change.
+
+| Finding | Commit | Change |
+| --- | --- | --- |
+| B1 | `9f1f303` | `otto/delivery_guards.py`, `otto/checks.py`: a workspace with delivery intent (a `release` or `lane` kind, a `has-lane` or `includes-project` relation, or `pipelines/delivery.toml`) whose selection is not canonical gets a failing `delivery-guards-active` check that names the reason. Workspaces with no delivery intent are unchanged. |
+| N3 | `2f9b18d` | `otto/delivery_guards.py`: `_run_start` matches `--manager` and `--session` as whole ID tokens. |
+| B2 | `7798bec` | `RELEASING.md` [package identities](../../../../RELEASING.md#package-identities), `dev/releases/workspace-delivery.md` and the [RD-6 evidence](rd6-installed-adoption-rehearsal.md#reproducible-identities-r-b2-2026-12-06). `resources_sha256` is unchanged and carried as a limit. |
+
+Proof, in a fresh clone with Python 3.13.18:
+
+| Command | Exit | Result |
+| --- | ---: | --- |
+| `python -m unittest tests.test_delivery_guards` | 0 | 20 OK, including the new B1 drift, no-intent and N3 token tests |
+| the same B1 and N3 tests against the pre-fix code | — | `FAILED`, as expected (B1: no `delivery-guards-active`; N3: `m`/`s` accepted) |
+| B1 drift through the `otto check` CLI entry point in that test (pipeline `includes-project per_source = "any"`, then the same in the `otto.toml` relation) | 1 | `delivery-guards-active: delivery guards are inactive: …`; canonical restore exits 0 |
+| `tests.test_delivery_setup` / `test_delivery_qualification` | 0 | 4 OK / 9 OK |
+| `test_starter_wheel.py` / `test_starter.py` / `test_starter_upgrade.py` | 0 | 1 OK (wheel-run guards 20 OK) / 10 OK / 2 OK |
+| `python3 -m unittest discover -s tests` | 0 | 730 OK |
+| two `SOURCE_DATE_EPOCH` builds of `76119e05`, then installs into two venvs at different paths | 0 | whole wheel `414253e1…` twice; wheel-internal `RECORD` `50b55c60…` for every build; installed `RECORD`, `resources_sha256` and preview ID differ by venv |
+| from `dev/` with this checkout installed in a fresh venv: `otto skills build`, `otto views generate`, `otto check` | 0, 0, 0 | |
+| `git diff --check` | 0 | |
