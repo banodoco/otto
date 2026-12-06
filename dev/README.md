@@ -13,7 +13,6 @@ The [vision](vision.md) records where we are going. Use [gaps](gaps/templates/ga
 ### Active projects
 
 - [Agent hosts and boards](projects/agent-hosts-and-boards/plan.md)
-- [Adopt the workspace delivery release in astrid-dev](projects/astrid-dev-adoption/plan.md)
 - [Declared transitions](projects/declared-transitions/plan.md)
 - [Declared workspace shapes](projects/declared-workspace-shapes/plan.md)
 

@@ -14,6 +14,8 @@
 
 **Owner direction:** On 2 December 2026 the owner accepted the additional release/lane delivery project, asked to set up the lane under a release and determine its sequence, and required a final rerun of import/adoption to transfer the existing projects. This records accepted setup and outcome; actual implementation sessions, design gates and package publication decisions are recorded at their gates.
 
+**Scope change (owner, 6 December 2026):** the [astrid-dev adoption](../projects/astrid-dev-adoption/plan.md) leaves this release. It is planned and queued to run on its own afterwards ([release order](README.md#release-order)). Where this page requires astrid-dev's adoption (cut line, final acceptance, qualification), that requirement moves with the project; this release closes on its four Otto projects.
+
 ## Intent
 
 Make Otto's complete working structure transferable: inherited guidance and setup; releases and lanes governing canonical projects; safe contribution handling; and trustworthy proportional validation. Otto dev is the first populated acceptance consumer. The final result is proven by rerunning the completed import/adoption on these existing projects and resuming their workflow through inherited Otto guidance.

@@ -33,7 +33,7 @@
 
 **Review rounds:** RS1 at most one, consumed 1/1 ([merged](https://github.com/banodoco/otto/issues/72#issuecomment-7365616873)). R at most one, none consumed. Each S card's result also goes to a fresh reviewer, as part of its proof and not as a review round.
 
-**Run start:** Launched. The manager is `otto-adoption-manager` on [#72](https://github.com/banodoco/otto/issues/72). AD-1 and RS1 are done. The owner gave GO for AD-2 and AD-3 on 6 December 2026 ([#72](https://github.com/banodoco/otto/issues/72#issuecomment-7458806466)), including astrid-dev's v0.4.0 pin. AD-4 is not authorised until RD-7.
+**Run start:** Prepared, not launched. The owner stopped the run on 6 December 2026: this project runs on its own after workspace delivery closes, on the owner's go ([release order](../../releases/README.md#release-order)). AD-1 and RS1 are done. The AD-2 worker was stopped before pushing anything to astrid-dev. The manager slot `otto-adoption-manager` and board [#72](https://github.com/banodoco/otto/issues/72) are kept for the run.
 
 ## Owner decisions
 
