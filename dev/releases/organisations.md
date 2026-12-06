@@ -2,9 +2,9 @@
 
 **Release:** organisations
 
-**Status:** active
+**Status:** paused
 
-**State:** launching. Both lane briefs have the owner's go (5 December 2026); the Lead's board is open and the lane orchestrator sessions are created as idle placeholders, waiting for the owner's launch messages.
+**State:** paused by the owner ([#127](https://github.com/banodoco/otto/issues/127#issuecomment-7443902990)). It resumes after workspace delivery closes, second in the [release order](README.md#release-order) the owner set on 6 December 2026. Both lane briefs keep the owner's go (5 December 2026); the lane orchestrator sessions stay idle placeholders until the owner's launch messages.
 
 **Owner:** POM
 
