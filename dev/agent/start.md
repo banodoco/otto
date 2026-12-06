@@ -7,7 +7,7 @@ skill: true
 
 Read the [workspace README](../README.md), its [vision](../vision.md) and the project relevant to the request. If the direction or first project is not yet written, start with Otto's stand-up interview below. Do not treat a plan, issue or skill as permission to act.
 
-For the four workspace delivery projects, start with the [release master](../releases/workspace-delivery.md), then its [lane brief](../releases/workspace-delivery/briefs/workspace-delivery.md) and pinned execution bootstrap. They bind the complete release → lane → project → task workflow to Otto paths, boards, branches and proof. Delivery RD-7 reruns the completed import/adoption on these existing projects and retires the bootstrap only after installed proof.
+For the four workspace delivery projects, start with the [release master](../releases/workspace-delivery.md), then its [lane brief](../releases/workspace-delivery/briefs/workspace-delivery.md) and pinned execution bootstrap. They bind the complete release → lane → project → task workflow to Otto paths, boards, branches and proof. Delivery RD-7 reruns the completed import/adoption on these existing projects. The owner carried the bootstrap's retirement to the organisations release's SW-7 (6 December 2026), which retires it only after equivalent inherited guidance and handoff proof.
 
 ## What lives here
 

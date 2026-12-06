@@ -90,3 +90,8 @@ RELEASE = "A manager frees a task's slot without a merge."
 REVIEW = "A manager starts a declared review round, naming base, head and reviewer."
 READY-REPORT = "A report-only chat pushed its report and stopped."
 PREFLIGHT-COMPLETE = "A manager's launch preflight finished, including the board round trip."
+
+
+[delivery]
+planning_origins = ["https://github.com/banodoco/otto.git", "https://github.com/banodoco/otto"]
+planning_ref = "refs/heads/main"
