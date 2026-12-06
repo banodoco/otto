@@ -5,6 +5,8 @@ import shutil
 import tempfile
 import unittest
 
+from skills.empty_package import empty_package
+
 from otto.skills import SkillConfig
 from otto.skills.builder import expected_packages
 from otto.skills.documents import discover_documents
@@ -15,6 +17,7 @@ STARTER = Path(__file__).resolve().parents[1] / "otto" / "starter"
 
 class TriageDocumentTests(unittest.TestCase):
     def test_starter_triage_is_discoverable_and_does_not_block_skill_build(self):
+        empty_package(self)
         # Exercise the actual authored starter file, copied into a fresh
         # workspace as otto new will do. No replacement fixture or metadata.
         with tempfile.TemporaryDirectory() as directory:

@@ -61,6 +61,8 @@ class StarterWheelTests(unittest.TestCase):
                         and "__pycache__" not in p.parts and p.suffix != ".pyc"}
             with zipfile.ZipFile(wheel) as archive:
                 files = set(archive.namelist())
+                self.assertIn("otto/delivery_guards.py", files)
+                self.assertFalse(any(name.endswith("dev/delivery.py") for name in files))
                 self.assertEqual({name for name in files
                                   if name.startswith("otto/starter/") and not name.endswith("/")},
                                  expected)
@@ -83,6 +85,19 @@ class StarterWheelTests(unittest.TestCase):
             self.assertEqual((workspace / "otto-version.txt").read_text(encoding="utf-8"),
                              __version__ + "\n")
             self.assertEqual(run(otto, "check", cwd=workspace), "")
+            # Both new instances consume the same installed manifest path;
+            # no checkout or starter copy is the authority for their contents.
+            run(python, "-I", "-c",
+                "from otto.config import load_workspace; "
+                "from otto.templates import create_project; "
+                "create_project(load_workspace('.'), 'standard-draft'); "
+                "create_project(load_workspace('.'), 'loop-draft', template='loop')",
+                cwd=workspace)
+            self.assertFalse((workspace / "projects/standard-draft/rounds.md").exists())
+            self.assertTrue((workspace / "projects/loop-draft/rounds.md").is_file())
+            self.assertIn("LOOP-1", (workspace / "projects/loop-draft/tasks.md").read_text(encoding="utf-8"))
+            run(otto, "views", "generate", cwd=workspace)
+            self.assertEqual(run(otto, "check", cwd=workspace), "")
             output = workspace / ".generated/skills"
             shutil.rmtree(output)
             run(otto, "skills", "build", cwd=workspace)
@@ -96,7 +111,7 @@ class StarterWheelTests(unittest.TestCase):
                                 'print(PACKAGE_ROOT / "guidance")',
                                 cwd=workspace).strip()).resolve()
             self.assertTrue(guidance.is_relative_to(venv_dir.resolve()), guidance)
-            for relative in ("stand-up.md", "glossary.md", "run-contract.md",
+            for relative in ("stand-up.md", "glossary.md", "operating-contract.md", "settings.md",
                              "roles/worker.md"):
                 self.assertEqual((guidance / relative).read_bytes(),
                                  (SOURCE / "guidance" / relative).read_bytes())
@@ -119,6 +134,44 @@ class StarterWheelTests(unittest.TestCase):
             self.assertEqual(located.read_bytes(),
                              (SOURCE / "guidance/stand-up.md").read_bytes())
 
+
+            # Exercise the actual delivery setup and guard registry in this same
+            # clean install. Only the test fixture is copied, never a dev adapter.
+            fixture = scratch / "delivery_guard_fixture.py"
+            shutil.copyfile(SOURCE / "tests/test_delivery_guards.py", fixture)
+            identity = run(python, "-I", "-c", """
+import hashlib, importlib.metadata, json, sys
+from pathlib import Path
+from otto import delivery_guards
+wheel = Path(sys.argv[1]).resolve()
+module = Path(delivery_guards.__file__).resolve()
+assert module.is_relative_to(Path(sys.prefix).resolve()), module
+dist = importlib.metadata.distribution("banodoco-otto")
+direct = json.loads(dist.read_text("direct_url.json"))
+digest = hashlib.sha256(wheel.read_bytes()).hexdigest()
+assert direct["url"] == wheel.as_uri(), direct
+archive = direct["archive_info"]
+observed = archive.get("hashes", {}).get("sha256") or archive.get("hash", "").removeprefix("sha256=")
+assert observed == digest, direct
+print(json.dumps(dict(wheel=wheel.name, artifact_sha256=digest, installed_from=direct["url"],
+                      record_sha256=hashlib.sha256(dist.read_text("RECORD").encode()).hexdigest(),
+                      version=dist.version, module=str(module)), sort_keys=True))
+""", wheel)
+            print("RD-5 FIX installed artifact:", identity.strip())
+            proof = run(python, "-I", "-c", """
+import runpy, sys, unittest
+from pathlib import Path
+from otto import delivery_guards
+assert Path(delivery_guards.__file__).resolve().is_relative_to(Path(sys.prefix).resolve())
+suite = unittest.defaultTestLoader.loadTestsFromTestCase(
+    runpy.run_path(sys.argv[1])["DeliveryGuardsTests"])
+result = unittest.TextTestRunner(stream=sys.stdout, verbosity=2).run(suite)
+print("RD-5 FIX installed guard tests:", result.testsRun,
+      "failures:", len(result.failures), "errors:", len(result.errors),
+      "skips:", len(result.skipped))
+raise SystemExit(not result.wasSuccessful())
+""", fixture)
+            print(proof.strip())
 
 if __name__ == "__main__":
     unittest.main()

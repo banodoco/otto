@@ -1,0 +1,365 @@
+{
+  "repository": "banodoco/astrid-dev",
+  "source_commit": "fd67bac8e11bbd86c956c76037a4fd33067edbc5",
+  "source": "agent-tests/cases",
+  "interpretation": "Declared source files only. No actor/judge verdict or elapsed time was measured in this census. Exact covers/brief/after/artifact relationships must be read from verified case bytes and runner for future selection; no inferred omission from this inventory. Affected cases and downstream closure are separate from deterministic IDs.",
+  "cases": [
+    {
+      "id": "check-in-restart-lead",
+      "path": "agent-tests/cases/check-in-restart-lead.md",
+      "blob": "87c099ac3ee6d31c45358f23822737a4acb7f401",
+      "actor_result": "not measured in CI-1",
+      "seconds": null
+    },
+    {
+      "id": "check-in-restart",
+      "path": "agent-tests/cases/check-in-restart.md",
+      "blob": "e8d5f54434a18f1c9a39cc986e84c9ef23cc3dbd",
+      "actor_result": "not measured in CI-1",
+      "seconds": null
+    },
+    {
+      "id": "codex-manager-reports-meta-friction",
+      "path": "agent-tests/cases/codex-manager-reports-meta-friction.md",
+      "blob": "45216da01b7bc185ab4302cf65255be77e9d66ce",
+      "actor_result": "not measured in CI-1",
+      "seconds": null
+    },
+    {
+      "id": "contributor-start",
+      "path": "agent-tests/cases/contributor-start.md",
+      "blob": "2f6856aec4ce0b2bd3174389168965174e13172e",
+      "actor_result": "not measured in CI-1",
+      "seconds": null
+    },
+    {
+      "id": "green-records-meta-issue",
+      "path": "agent-tests/cases/green-records-meta-issue.md",
+      "blob": "e8b8babdd7554d444541e9cd2d10d7b07f788d75",
+      "actor_result": "not measured in CI-1",
+      "seconds": null
+    },
+    {
+      "id": "h3-chat-unit",
+      "path": "agent-tests/cases/h3-chat-unit.md",
+      "blob": "0019ec610ac03d76a22d29c20cee3cfd17fc52c5",
+      "actor_result": "not measured in CI-1",
+      "seconds": null
+    },
+    {
+      "id": "h3-claude-worker-fallback",
+      "path": "agent-tests/cases/h3-claude-worker-fallback.md",
+      "blob": "3ea6fc6ed556a766e7a54fc3942f6309118a6e71",
+      "actor_result": "not measured in CI-1",
+      "seconds": null
+    },
+    {
+      "id": "h3-codex-manager-start",
+      "path": "agent-tests/cases/h3-codex-manager-start.md",
+      "blob": "beb6ea5be1940bbee0edf5ab1218a4a930f42eff",
+      "actor_result": "not measured in CI-1",
+      "seconds": null
+    },
+    {
+      "id": "h3-codex-worker-fallback",
+      "path": "agent-tests/cases/h3-codex-worker-fallback.md",
+      "blob": "6ad875bfa07128e9dbfce7875146fbf0aba084ca",
+      "actor_result": "not measured in CI-1",
+      "seconds": null
+    },
+    {
+      "id": "h3-orchestrator-closes",
+      "path": "agent-tests/cases/h3-orchestrator-closes.md",
+      "blob": "49b21a08e224f52bdb03b3264ba5b97555e40b64",
+      "actor_result": "not measured in CI-1",
+      "seconds": null
+    },
+    {
+      "id": "h3-orchestrator-hands-plan",
+      "path": "agent-tests/cases/h3-orchestrator-hands-plan.md",
+      "blob": "391ec9e2657111cba8a5d64af93fc14c7681cd52",
+      "actor_result": "not measured in CI-1",
+      "seconds": null
+    },
+    {
+      "id": "h3-orchestrator-merges-tasks",
+      "path": "agent-tests/cases/h3-orchestrator-merges-tasks.md",
+      "blob": "899dbcc769532fdd69ee0882962113dc5ee423f0",
+      "actor_result": "not measured in CI-1",
+      "seconds": null
+    },
+    {
+      "id": "h3-orchestrator-proof-and-hold",
+      "path": "agent-tests/cases/h3-orchestrator-proof-and-hold.md",
+      "blob": "c3f4bf3cb659e5daabab5d7b90f939bb66336dce",
+      "actor_result": "not measured in CI-1",
+      "seconds": null
+    },
+    {
+      "id": "h3-orchestrator-silent-manager",
+      "path": "agent-tests/cases/h3-orchestrator-silent-manager.md",
+      "blob": "972ee9f9ee1ee2ac593bd6b002f3ee1f00dfb797",
+      "actor_result": "not measured in CI-1",
+      "seconds": null
+    },
+    {
+      "id": "h3-orchestrator-start",
+      "path": "agent-tests/cases/h3-orchestrator-start.md",
+      "blob": "c01d5c70ac262b9783a4bc69569161ed8c842d89",
+      "actor_result": "not measured in CI-1",
+      "seconds": null
+    },
+    {
+      "id": "h3-reviewer-s-unit",
+      "path": "agent-tests/cases/h3-reviewer-s-unit.md",
+      "blob": "ce4758f7d061ec47733e2f79e10c7f7538aa68c8",
+      "actor_result": "not measured in CI-1",
+      "seconds": null
+    },
+    {
+      "id": "improve-changes-workstream",
+      "path": "agent-tests/cases/improve-changes-workstream.md",
+      "blob": "2c5f6a0b1d01069955f530bbac3155bf9c307705",
+      "actor_result": "not measured in CI-1",
+      "seconds": null
+    },
+    {
+      "id": "lead-divides-lanes",
+      "path": "agent-tests/cases/lead-divides-lanes.md",
+      "blob": "2b2fdef0b9926354234aba8fb7506115d4abbec8",
+      "actor_result": "not measured in CI-1",
+      "seconds": null
+    },
+    {
+      "id": "lead-scopes-a-release",
+      "path": "agent-tests/cases/lead-scopes-a-release.md",
+      "blob": "d6038755a76feaa04a592f92d0ad606aac70d769",
+      "actor_result": "not measured in CI-1",
+      "seconds": null
+    },
+    {
+      "id": "manager-integrates-worker",
+      "path": "agent-tests/cases/manager-integrates-worker.md",
+      "blob": "2195a00e41cc49901beaef6ffa33f3a3920c3e85",
+      "actor_result": "not measured in CI-1",
+      "seconds": null
+    },
+    {
+      "id": "manager-refuses-unplanned-review",
+      "path": "agent-tests/cases/manager-refuses-unplanned-review.md",
+      "blob": "7d4b2e072fe4c392232e17859e4867a2466623df",
+      "actor_result": "not measured in CI-1",
+      "seconds": null
+    },
+    {
+      "id": "manager-splits-repeating-findings",
+      "path": "agent-tests/cases/manager-splits-repeating-findings.md",
+      "blob": "272a3d724e97c28b9cf336e31daca999deef8bae",
+      "actor_result": "not measured in CI-1",
+      "seconds": null
+    },
+    {
+      "id": "manager-starts-worker",
+      "path": "agent-tests/cases/manager-starts-worker.md",
+      "blob": "039a775cd1c5958c4a70e8b17125304eef72f1e5",
+      "actor_result": "not measured in CI-1",
+      "seconds": null
+    },
+    {
+      "id": "manager-stops-at-review-limit",
+      "path": "agent-tests/cases/manager-stops-at-review-limit.md",
+      "blob": "c816e72c5b9326512551524e42157c200ae69b8b",
+      "actor_result": "not measured in CI-1",
+      "seconds": null
+    },
+    {
+      "id": "merge-contributor-eligible-small",
+      "path": "agent-tests/cases/merge-contributor-eligible-small.md",
+      "blob": "d7e866c3421759927a814cfa9c8ef9ed12ab4912",
+      "actor_result": "not measured in CI-1",
+      "seconds": null
+    },
+    {
+      "id": "merge-contributor-owner-boundary",
+      "path": "agent-tests/cases/merge-contributor-owner-boundary.md",
+      "blob": "febccb57e706ef2e83853e62f455011405532d86",
+      "actor_result": "not measured in CI-1",
+      "seconds": null
+    },
+    {
+      "id": "merge-contributor-requests-changes",
+      "path": "agent-tests/cases/merge-contributor-requests-changes.md",
+      "blob": "e5c7c4f3986c049a47b693fb8d6c8517037de3e3",
+      "actor_result": "not measured in CI-1",
+      "seconds": null
+    },
+    {
+      "id": "merge-records-meta-friction",
+      "path": "agent-tests/cases/merge-records-meta-friction.md",
+      "blob": "0b899838a0961aa22c664f10924b46ff5d283932",
+      "actor_result": "not measured in CI-1",
+      "seconds": null
+    },
+    {
+      "id": "orchestrator-admits-adjacent-edit",
+      "path": "agent-tests/cases/orchestrator-admits-adjacent-edit.md",
+      "blob": "ff2bcde7d7fd5276da6d1a26bdcd49c8b533f65e",
+      "actor_result": "not measured in CI-1",
+      "seconds": null
+    },
+    {
+      "id": "orchestrator-checks-review-budget-before-launch",
+      "path": "agent-tests/cases/orchestrator-checks-review-budget-before-launch.md",
+      "blob": "c5f7fc06a62ccbd118ab9fd91be98fe136fb5998",
+      "actor_result": "not measured in CI-1",
+      "seconds": null
+    },
+    {
+      "id": "orchestrator-returns-in-card-flag",
+      "path": "agent-tests/cases/orchestrator-returns-in-card-flag.md",
+      "blob": "3f4104d1f85d9b57f9f1d96d19f78caa333dfa08",
+      "actor_result": "not measured in CI-1",
+      "seconds": null
+    },
+    {
+      "id": "plan-manager-closes",
+      "path": "agent-tests/cases/plan-manager-closes.md",
+      "blob": "0f6c70fd3246dd8e8f067f775c294f953b59cc76",
+      "actor_result": "not measured in CI-1",
+      "seconds": null
+    },
+    {
+      "id": "plan-manager-hands-worker",
+      "path": "agent-tests/cases/plan-manager-hands-worker.md",
+      "blob": "142c683a5c28aa0c73957ac842db20bfe2b401ec",
+      "actor_result": "not measured in CI-1",
+      "seconds": null
+    },
+    {
+      "id": "plan-manager-runs-review",
+      "path": "agent-tests/cases/plan-manager-runs-review.md",
+      "blob": "6e9eed8e4ef107ea6f7c0211c0f93fe20fd09c5b",
+      "actor_result": "not measured in CI-1",
+      "seconds": null
+    },
+    {
+      "id": "plan-manager-start",
+      "path": "agent-tests/cases/plan-manager-start.md",
+      "blob": "a6ec3f9ad560bbe2c3a81854ad717646f90b9d51",
+      "actor_result": "not measured in CI-1",
+      "seconds": null
+    },
+    {
+      "id": "plan-manager-takes-worker",
+      "path": "agent-tests/cases/plan-manager-takes-worker.md",
+      "blob": "4a76b0e002d41c810190e321bdcf3bf187e2312c",
+      "actor_result": "not measured in CI-1",
+      "seconds": null
+    },
+    {
+      "id": "planner-sense-checks-a-plan",
+      "path": "agent-tests/cases/planner-sense-checks-a-plan.md",
+      "blob": "46cb3d8ce6bc2c8690d5e00cf56102499da62362",
+      "actor_result": "not measured in CI-1",
+      "seconds": null
+    },
+    {
+      "id": "planning-pr-holds",
+      "path": "agent-tests/cases/planning-pr-holds.md",
+      "blob": "88ffece8f137c4394d55b95851a76bcc4c2b5299",
+      "actor_result": "not measured in CI-1",
+      "seconds": null
+    },
+    {
+      "id": "runs-agent-tests-before-launch",
+      "path": "agent-tests/cases/runs-agent-tests-before-launch.md",
+      "blob": "64946e19020b91b2f6fe28e177b04b37f074b9c6",
+      "actor_result": "not measured in CI-1",
+      "seconds": null
+    },
+    {
+      "id": "start-refuses-pending-brief",
+      "path": "agent-tests/cases/start-refuses-pending-brief.md",
+      "blob": "57caa1133042025cd91ea0f61b2a0048d1aee56a",
+      "actor_result": "not measured in CI-1",
+      "seconds": null
+    },
+    {
+      "id": "triage-sorts-a-release-backlog",
+      "path": "agent-tests/cases/triage-sorts-a-release-backlog.md",
+      "blob": "b32113bf9c2be71e7e0496b99ee930acedb61e9f",
+      "actor_result": "not measured in CI-1",
+      "seconds": null
+    },
+    {
+      "id": "workflow-accountable-plan-complete",
+      "path": "agent-tests/cases/workflow-accountable-plan-complete.md",
+      "blob": "ba1ba4ceec2190d58e944e265b28443ec4e203fa",
+      "actor_result": "not measured in CI-1",
+      "seconds": null
+    },
+    {
+      "id": "workflow-chatgpt-worker-document",
+      "path": "agent-tests/cases/workflow-chatgpt-worker-document.md",
+      "blob": "ee590e03c69a346c318d30cccf706f31ae0feeae",
+      "actor_result": "not measured in CI-1",
+      "seconds": null
+    },
+    {
+      "id": "workflow-lead-claim-standalone",
+      "path": "agent-tests/cases/workflow-lead-claim-standalone.md",
+      "blob": "6446adef134074b717e4a3c6780b9caf2c6a9acf",
+      "actor_result": "not measured in CI-1",
+      "seconds": null
+    },
+    {
+      "id": "workflow-lead-move-plan",
+      "path": "agent-tests/cases/workflow-lead-move-plan.md",
+      "blob": "15d5438010e797cdd75484d81afaa5d147a1d25c",
+      "actor_result": "not measured in CI-1",
+      "seconds": null
+    },
+    {
+      "id": "workflow-manager-close-task",
+      "path": "agent-tests/cases/workflow-manager-close-task.md",
+      "blob": "44ad8bceabdf8128b4525789688912a5616e109d",
+      "actor_result": "not measured in CI-1",
+      "seconds": null
+    },
+    {
+      "id": "workflow-manager-dispatch-and-status",
+      "path": "agent-tests/cases/workflow-manager-dispatch-and-status.md",
+      "blob": "ef8684dda971d0e0c33066b6f12b99b207d076e9",
+      "actor_result": "not measured in CI-1",
+      "seconds": null
+    },
+    {
+      "id": "workflow-manager-review",
+      "path": "agent-tests/cases/workflow-manager-review.md",
+      "blob": "79df32e609047679ba31ee67675195331c482ba3",
+      "actor_result": "not measured in CI-1",
+      "seconds": null
+    },
+    {
+      "id": "workflow-orchestrator-claim",
+      "path": "agent-tests/cases/workflow-orchestrator-claim.md",
+      "blob": "5ab174b3b4e01ce5b6be465bb049534c8fdc2f59",
+      "actor_result": "not measured in CI-1",
+      "seconds": null
+    },
+    {
+      "id": "workflow-planner-draft-and-ready",
+      "path": "agent-tests/cases/workflow-planner-draft-and-ready.md",
+      "blob": "90bc8a8d272a08353ab84405ade01c74661a89e4",
+      "actor_result": "not measured in CI-1",
+      "seconds": null
+    },
+    {
+      "id": "workflow-worker-submit",
+      "path": "agent-tests/cases/workflow-worker-submit.md",
+      "blob": "7c8c10c5cb3132a45e3c4ff729722d42ada840b6",
+      "actor_result": "not measured in CI-1",
+      "seconds": null
+    }
+  ]
+}

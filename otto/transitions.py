@@ -170,25 +170,41 @@ class Receipt:
         return "\n".join(lines) + "\n"
 
 
-def workspace_registry(workspace: Workspace) -> tuple[Transition, ...]:
-    """Load only the explicitly declared transition export, with TOML locations."""
+def workspace_registry(workspace: Workspace, *, _check_ids=None) -> tuple[Transition, ...]:
+    """Resolve local exports, then only the selected common delivery transitions."""
     registration = workspace.config.transitions
-    if registration is None:
-        return ()
-    declaration = ("transitions", "register")
-    error = lambda message: workspace.source_map.error(declaration, message)
-    factory = workspace.export(registration.register, declaration=declaration)
-    try:
-        entries = factory(workspace)
-    except Exception as exc:
-        raise error(f"cannot load adapter {workspace.config.adapters.module}: {exc}") from exc
-    if not isinstance(entries, tuple) or not all(isinstance(e, Transition) for e in entries):
-        raise error(f"adapter export {registration.register!r} returned an invalid transition registry")
-    seen = set()
-    for entry in entries:
-        if entry.name in seen:
-            raise error(f"duplicate transition name {entry.name!r}")
-        seen.add(entry.name)
+    entries = ()
+    if registration is not None:
+        declaration = ("transitions", "register")
+        error = lambda message: workspace.source_map.error(declaration, message)
+        factory = workspace.export(registration.register, declaration=declaration)
+        try:
+            entries = factory(workspace)
+        except Exception as exc:
+            raise error(f"cannot load adapter {workspace.config.adapters.module}: {exc}") from exc
+        if not isinstance(entries, tuple) or not all(isinstance(e, Transition) for e in entries):
+            raise error(f"adapter export {registration.register!r} returned an invalid transition registry")
+        seen = set()
+        for entry in entries:
+            if entry.name in seen:
+                raise error(f"duplicate transition name {entry.name!r}")
+            seen.add(entry.name)
+    from . import delivery_guards
+    if not delivery_guards.delivery_selected(workspace):
+        return entries
+    common = delivery_guards.register_transitions(workspace)
+    common_names = {entry.name for entry in common}
+    local_names = {entry.name for entry in entries}
+    entries = tuple(replace(entry, description=f"{entry.description} [adapter: {workspace.config.adapters.module}]")
+                    if entry.name in common_names else entry for entry in entries)
+    entries += tuple(replace(entry, description=f"{entry.description} [package: otto.delivery_guards]")
+                     for entry in common if entry.name not in local_names)
+    if _check_ids is None:
+        _check_ids = {entry.id for entry in checks.workspace_registry(workspace, _check_delivery_clashes=False)}
+    clashes = _check_ids & {entry.name for entry in entries}
+    if clashes:
+        raise workspace.source_map.error(("transitions",),
+            f"check/transition name clash: {', '.join(sorted(clashes))}")
     return entries
 
 

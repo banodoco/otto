@@ -8,6 +8,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+
+from skills.empty_package import empty_package, isolated_child
 from unittest.mock import patch
 
 from otto.skills import SkillConfig
@@ -70,6 +72,7 @@ Give the next agent a complete plan.
 
 class PackageTests(unittest.TestCase):
     def setUp(self):
+        self.empty_package = empty_package(self)
         self.temp = TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
@@ -781,7 +784,7 @@ b.build_packages(root, CONFIG)
 """
         for phase, expected_exit in (("before", 71), ("after", 72)):
             with self.subTest(phase=phase):
-                result = subprocess.run([sys.executable, "-c", child, str(self.root), phase],
+                result = subprocess.run([sys.executable, "-c", isolated_child(child, self.empty_package), str(self.root), phase],
                                         cwd=Path(__file__).resolve().parents[2], check=False)
                 self.assertEqual(result.returncode, expected_exit)
                 self.assertTrue(output.is_dir())
@@ -908,7 +911,7 @@ with _build_lock(Path(sys.argv[1]).resolve(), CONFIG):
     print('locked', flush=True)
     sys.stdin.read(1)
 """
-        process = subprocess.Popen([sys.executable, "-c", child, str(output.parent)],
+        process = subprocess.Popen([sys.executable, "-c", isolated_child(child, self.empty_package), str(output.parent)],
                                    cwd=Path(__file__).resolve().parents[2], stdin=subprocess.PIPE,
                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         try:
@@ -963,7 +966,7 @@ b.os.link = crash
 with b._build_lock(Path(sys.argv[1]), CONFIG):
     pass
 """
-        result = subprocess.run([sys.executable, "-c", child, str(parent)],
+        result = subprocess.run([sys.executable, "-c", isolated_child(child, self.empty_package), str(parent)],
                                 cwd=Path(__file__).resolve().parents[2], check=False)
         self.assertEqual(result.returncode, 73)
         self.assertEqual((parent / ".astrid-dev-skills-build.lock").stat().st_nlink, 2)
@@ -1063,7 +1066,7 @@ def pause(stage, expected, config):
 b._build_output = pause
 b.build_packages(Path(sys.argv[1]), CONFIG)
 """
-        process = subprocess.Popen([sys.executable, "-c", child, str(self.root)],
+        process = subprocess.Popen([sys.executable, "-c", isolated_child(child, self.empty_package), str(self.root)],
                                    cwd=Path(__file__).resolve().parents[2], stdin=subprocess.PIPE,
                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         try:
@@ -1103,7 +1106,7 @@ def crash(left, right):
 b._exchange_paths = crash
 b.build_packages(root, CONFIG)
 """
-        process = subprocess.run([sys.executable, "-c", child, str(self.root)],
+        process = subprocess.run([sys.executable, "-c", isolated_child(child, self.empty_package), str(self.root)],
                                  cwd=Path(__file__).resolve().parents[2], check=False)
         self.assertEqual(process.returncode, 71)
         parent = self.root / ".generated"
@@ -1143,7 +1146,7 @@ def crash(left, right):
 b._exchange_paths = crash
 b.build_packages(root, CONFIG)
 """
-        result = subprocess.run([sys.executable, "-c", child, str(self.root)],
+        result = subprocess.run([sys.executable, "-c", isolated_child(child, self.empty_package), str(self.root)],
                                 cwd=Path(__file__).resolve().parents[2], check=False)
         self.assertEqual(result.returncode, 72)
         self.assertIn("Changed.", (package / "SKILL.md").read_text())
@@ -1174,7 +1177,7 @@ def crash(left, right):
 b._exchange_paths = crash
 b.build_packages(root, CONFIG)
 """
-        result = subprocess.run([sys.executable, "-c", child, str(self.root)],
+        result = subprocess.run([sys.executable, "-c", isolated_child(child, self.empty_package), str(self.root)],
                                 cwd=Path(__file__).resolve().parents[2], check=False)
         self.assertEqual(result.returncode, 71)
         self.assertTrue(output.is_dir())

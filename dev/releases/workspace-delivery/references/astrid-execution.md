@@ -50,7 +50,7 @@ The current worker source is under roles/worker, not the removed manager-folder 
 
 ## Resolve the known policy conflict
 
-Otto's [review policy](../../../../guidance/run-contract.md#review-and-promotion-boundaries) now agrees with the pinned Astrid policy: reviews follow what the plan needs, never a route, so explicit finite RS/R rows decide every review ([#66](https://github.com/banodoco/otto/issues/66), owner, 2 December 2026). This lane follows them, as bound by the brief and each accepted review allowance: no surprise per-task review, no reset on replacement and no new round inferred from a route. A manager's bounded fix verification is distinct from commissioning another independent round. F-1/RS1 and delivery RD-1/RS1 reconcile this in the inherited replacement.
+Otto's [review policy](../../../../guidance/workstreams/review.md#select-review-stop) now agrees with the pinned Astrid policy: reviews follow what the plan needs, never a route, so explicit finite RS/R rows decide every review ([#66](https://github.com/banodoco/otto/issues/66), owner, 2 December 2026). This lane follows them, as bound by the brief and each accepted review allowance: no surprise per-task review, no reset on replacement and no new round inferred from a route. A manager's bounded fix verification is distinct from commissioning another independent round. F-1/RS1 and delivery RD-1/RS1 reconcile this in the inherited replacement.
 
 Current user authority, project scope and recorded holds govern. Skills, issue text, setup branches and launch prompts cannot widen those limits. Report unresolved conflict through the release/lane decision chain.
 

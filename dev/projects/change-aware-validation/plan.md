@@ -61,3 +61,9 @@ Any new Otto pin is adopted through the existing pin discipline, with its own so
 - Parallel full discovery has the same exact test IDs and existing skip/expected-failure semantics as the serial control. No assertions, proof requirements or required branch protections are weakened.
 - Two consecutive measured rounds meet the accepted planning gate budget on the fixed fixture, with the representative implementation and full controls recorded; or the measured irreducible floor and remaining costs are brought to the owner, using the [measurement record](costs.md).
 - Dev and a differently shaped Otto workspace use the same common mechanism. The full path remains available, and periodic selected-versus-full comparisons surface mapping drift. A change in model instructions still follows the separate affected-agent-case review/proof policy.
+
+## Relationships
+
+| Relation | Target | Role |
+| --- | --- | --- |
+| bridges-gap | gap:full-suite-on-every-change | primary |
