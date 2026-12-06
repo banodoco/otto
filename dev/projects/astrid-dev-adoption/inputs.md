@@ -31,18 +31,28 @@
 
 **Proof and limits:** See [plan completion](plan.md#completion). Agent tests use astrid-dev's runner with fresh actors and separate judges. Live automation claims are reported separately from scratch-repository evidence.
 
-**Review rounds:** Proposed: RS1 at most one, R at most one. Zero consumed.
+**Review rounds:** RS1 at most one, consumed 1/1 ([merged](https://github.com/banodoco/otto/issues/72#issuecomment-7365616873)). R at most one, none consumed. Each S card's result also goes to a fresh reviewer, as part of its proof and not as a review round.
 
-**Run start:** Prepared, not launched. Manager slot `otto-adoption-manager`; board and astrid-dev tracking issue to be opened at launch. First card AD-1, after the lane's preflight.
+**Run start:** Launched. The manager is `otto-adoption-manager` on [#72](https://github.com/banodoco/otto/issues/72). AD-1 and RS1 are done. The owner gave GO for AD-2 and AD-3 on 6 December 2026 ([#72](https://github.com/banodoco/otto/issues/72#issuecomment-7458806466)), including astrid-dev's v0.4.0 pin. AD-4 is not authorised until RD-7.
 
 ## Owner decisions
 
 - [x] D0 — astrid-dev adoption is part of this release's end state, and the lane is not launched yet (2 December 2026, direct conversation).
-- [ ] D1 — Landing windows. Each adoption PR lands in a window approved by astrid-dev's owner. Recommend that the Astrid release lead proposes windows between releases, avoiding freezes. Pending the owner's confirmation.
+- [x] D1 — Landing windows, decided 6 December 2026 in direct conversation with the lead. Adoption PRs land whenever all astrid-dev hosted CI is green, except during an Astrid release freeze. The Astrid release lead can call a freeze on astrid-dev#2795.
+- [x] D2 — Route, decided 6 December 2026. The managers cannot open the ChatGPT task chats, and Computer Use is prohibited. Under the owner's standing instruction ("just get it done"; author the task or delegate it to a Claude worker), the lead dispatches cards to Claude workers, and a fresh reviewer checks S cards. [Ruling](https://github.com/banodoco/otto/issues/72#issuecomment-7459234806).
+- [x] D3 — Project shape and workers, decided 6 December 2026 in direct conversation with the lead. The owner asked for the migration to be run as its own project, so this existing adoption project was re-planned rather than duplicated. AD-2 is split. Mechanical cards go to Haiku workers working from a mapping that a stronger model wrote, and the judgment cards (AD-RC, AD-3, AD-4, R) stay on a stronger model.
+- [x] D4 — Residue that waits on Otto, decided 6 December 2026 in direct conversation with the lead: option A. Completion accepts the six copies that v0.4.0 cannot replace (AD-G) as recorded residue. Each has an open Otto issue, and a later pin bump retires it.
+- [x] D5 — Merging `agent/` changes, decided 6 December 2026 in direct conversation with the lead. For this project, the lead may merge astrid-dev PRs that touch `agent/`, at exact head, with all astrid-dev hosted CI green, and with a fresh review for S cards. This is the owner's standing authority for this migration.
 
 ## Source identities
 
-Observed: astrid-dev main `2703c354`; Otto main `1ef45e46`. These are not implementation bases. Pin the actual bases at dispatch.
+- **Historical:** astrid-dev main `2703c354` and Otto main `1ef45e46` at planning.
+- **AD-1 inventory:** branch `project/astrid-dev-adoption` @ `8ab1c93`.
+- **Current, 6 December 2026:**
+  - Otto v0.4.0 is tag `c4194b63`, peeling to `6587318b`, with content identity `d462a615…`.
+  - Otto main is `8a078356`.
+  - astrid-dev pins v0.3.1 (`c9769e72`), and AD-2a measured on astrid-dev main `9f47c86e`.
+- Pin the actual bases at dispatch.
 
 ## References
 
