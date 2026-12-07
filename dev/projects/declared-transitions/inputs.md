@@ -53,6 +53,29 @@ Limits: identity is recorded, not authenticated; no concurrency safety within on
 
 **Run start:** Running — [mechanism lane](../../releases/organisations/briefs/mechanism.md) of the [organisations release](../../releases/organisations.md), on the owner's go of 5 December 2026. Accountable: otto-transitions-manager (board [#131](https://github.com/banodoco/otto/issues/131)); advisor: `mechanism-orchestrator`.
 
+## Amendment, 7 December 2026
+
+**Owner's direction,** in the astrid-dev Release 17 Lead session (session_011EzfVzwqZJRctZ5jAQnQc9):
+- "we want to make sure that the proper data is collected and that we only do things appropriately. We want to have the minimal checks necessary and allow them to kind of fix any issues that are blocking it, that are bureaucratic";
+- "I wonder if there's like a layer above this that's missing that would make this another kind of checks, gates like this easier";
+- on this project: "would that be like a smooth and elegant process, or would there be warts … And then like that plan should also include migration as well".
+
+**Observed in code,** astrid-dev `fix/accept-two-repository-cards` at `6ca8dd6b` (astrid-dev #3310):
+- `scripts/otto_dev.py` is 4,561 lines. Code reachable from each command: `task claim` 1,123 lines (62 functions), `task close` 799, `task accept` 806. Claim and close share 484 lines.
+- Almost all of that code derives card state by parsing Progress cells, closed lines and briefs. Each command's registration is a role guard, one or two named predicates and an effects factory. A declaration over those predicates alone would move about 15 lines of registration per command and leave the derivation in place.
+- `task accept` stopped at its first failure while `task claim` listed every problem, so Plan 94's 94-L2 met three refusals in turn (astrid-dev #3252, #3258, #3262).
+- Two faults on 7 December came from commands parsing each other's record text:
+  - a card closed by `task accept` left its dependents unclaimable, because the dependency reader knew only `task close`'s closed line (fixed in astrid-dev #3310);
+  - health kept a READY-PROOF unanswered for six hours because the card's case differed between the branch and the marker (astrid-dev #3321).
+- Otto `transitions.py` at `e06be5e`: a `Guard` returns `list[str]`, and any string refuses. There is no kind, role or fix, and no state shared between guards and effects.
+
+**Consequence for scope:**
+- DT-1 specifies typed refusals and a state-reader binding.
+- DT-5 trials `task claim`, `task close` and `task accept` together on current astrid-dev, and freezes behaviour by outcome rather than message text.
+- DT-M migrates the live records.
+
+Built-ins, safe sends and Marketing are unchanged. astrid-dev may build its state reader and typed refusals locally first, under its current tests; DT-1 then classifies that code as moved or retained.
+
 ## Sense-check dispositions
 
 All 19 findings were accepted; none was declined. Each is changed in the plan and tasks as shown.

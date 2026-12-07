@@ -25,6 +25,14 @@ Otto v0.3.0 already checks guards before any effect, preflights every effect, su
   - effects: built-ins, named local effects, and the binding of a confirmed effect result (an issue number or post URL) into a record by stable identity.
 
   There is no expression language. Discovery and structural validation never contact a provider, never modify records and never run callbacks. Declarations and legacy `[transitions].register` coexist, with defined duplicate-name behaviour and a preserved way to invoke legacy commands named `list` or `show`. The public `docs/contract.md` is amended to match.
+- **Typed refusals and a shared state reader** (amendment, 7 December 2026; see [inputs](inputs.md#amendment-7-december-2026)). Today a guard returns plain strings and any string refuses. The contract adds:
+  - **gates,** which refuse: what protects real work, such as the holder, the exact commit or a green proof on it;
+  - **decisions,** which refuse and name the role that decides and the exact step that clears them;
+  - **fixes,** which are form problems the command repairs itself as an ordinary effect. A fix shows in the dry run and never refuses.
+
+  A refusal lists every gate and decision in one pass, grouped by the role that acts. A plain string stays a gate, so existing registrations keep working.
+
+  The second addition is a **state reader:** a named local reader that a declaration binds once per invocation, with its result passed to every guard and effect. Card state is derived from what the tool and the host already hold (board markers, branch tips, proof runs on an exact commit), not parsed from a table cell. Table cells become output only.
 - **Named local rules.** One workspace-local registration contract on the existing trusted module provides named predicates and effects that a declaration calls. Arbitrary import paths and shell fragments stay out of command files. This is where astrid-dev keeps its policy: evidence readers, the closed line, verdict-to-finding rules, release carry, role parsing and runner-specific proof.
 - **A minimal set of built-ins,** each admitted by DT-1 with its source and a concrete failure or second use:
   - record status and fields;
@@ -42,9 +50,14 @@ Otto v0.3.0 already checks guards before any effect, preflights every effect, su
   An unknown outcome stops any automatic resend. Credentials come from destination-scoped secrets, available only to an authorized live invocation, and are redacted in errors and redirects. Provider adapters (Discord, X) start in Marketing, built on the existing `Effect` interface (D3).
 - **Publication consent bound to the exact item.** A live send is checked again just before sending, against the owner's recorded approval of the exact content and version, the channel and account, and the permitted poster.
 - **Consumer trials against one installable candidate,** before any tag:
-  - **astrid-dev:** the `task close` family migrated on the landed Plan 117 commit, with behavioural assertions frozen, smoke tests through `otto` and `scripts/astrid_dev.py`, and proof that the retired Python cannot supply the result;
+  - **astrid-dev:** `task claim`, `task close` and `task accept` together, on astrid-dev `main` at dispatch, sharing one state reader. Behavioural assertions are frozen by outcome (status, effects, and each refusal's kind and role), not by message text. Smoke tests run through `otto` and `scripts/astrid_dev.py`, with proof that the retired Python cannot supply the result;
   - **Marketing:** `campaign-launch`, on disposable records, with fake two-channel transports, an injected clock, partial-failure recovery and a separate live scratch Discord send.
 - **Guidance and a discovery proof.** A "declare a command" page, reachable from the installed starter. A fresh low-cost actor writes a declaration from the front door, and that exact file is then executed. The actor's judgement and the execution receipts are kept as separate evidence.
+- **Live record migration (DT-M).** The records already written are migrated, not just the code:
+  - every live card's record shapes are inventoried;
+  - the new readers run in shadow beside the old code on every live card;
+  - legacy shapes are either read as they are or normalised by one reviewed, idempotent effect;
+  - the cutover happens with the cards in flight listed, and is re-checked afterwards with a tested revert.
 - **Publication and adoption, then the rest of astrid-dev:**
   - R reviews the integrated candidate;
   - the owner tags it;
@@ -77,9 +90,9 @@ Every finding was accepted; see [dispositions](inputs.md#sense-check-disposition
 1. **DT-1, inventory and contract.** Read-only.
 2. **RS1,** reviewing the contract and the two worked declarations.
 3. **DT-2 (declaration bodies, bindings and named rules) and DT-3 (built-ins and the safe-send contract),** sequenced because both touch the loader. DT-4 (guidance and the discovery proof) follows DT-2.
-4. **DT-5 (astrid-dev `task close` trial) and DT-6 (Marketing launch trial),** run in parallel against the same installable candidate.
+4. **DT-5 (astrid-dev `task claim`, `task close` and `task accept` trial) and DT-6 (Marketing launch trial),** run in parallel against the same installable candidate. DT-M (live record migration) runs its inventory and shadow comparison beside DT-5, on the same candidate.
 5. **R** on that exact integrated candidate.
-6. **DT-7: publication and adoption,** after the owner's tag.
+6. **DT-7: publication and adoption,** after the owner's tag. astrid-dev cuts over only once DT-M's shadow comparison shows no unexplained difference.
 7. **DT-8: the remaining astrid-dev commands,** after re-estimation. **Overlap with the [software development template](../software-development-template/plan.md), recorded 5 December 2026:** SW-2 ships the generic lifecycle commands (project new, ready, claim, complete and move; task claim and close; review start and verdict) in the template, and SW-9 moves astrid-dev onto them in one cutover shared with DT-5/7/8. If the owner settles the template's D1 as recommended, DT-8 keeps only astrid-dev's local command families, and declared transitions stays the engine, the `task close` trial and the Marketing launch.
 
 A product defect found by a consumer goes back to its owning card and produces a successor candidate. See [tasks](tasks.md).
@@ -105,22 +118,28 @@ release-lane-delivery may adopt the facility for a specific shared operation if 
 ## Completion
 
 1. **A fresh agent can declare a command.** Given only an installed starter and a small unfamiliar workspace, a low-cost actor finds the guide and writes a declaration. That exact file then passes `otto check`, previews, applies once, does nothing on retry, and refuses with two independently missing items named, each with its source or rule location. An action beyond the recorded authority is refused.
-2. **astrid-dev `task close` runs from a declaration** on the landed Plan 117 commit:
-   - the behavioural assertions are frozen, and only reviewed fixture plumbing changes;
+2. **astrid-dev `task claim`, `task close` and `task accept` run from declarations** on astrid-dev `main` at dispatch, over one shared state reader:
+   - the behavioural assertions are frozen by outcome, and only reviewed fixture plumbing changes;
+   - a refusal names every gate and decision in one pass, with the role and step for each, and a form problem is fixed by the command, not refused;
    - smoke tests pass through both entry points, covering the alias, argument errors, dry-run, exit status, receipts and a restart;
    - changing the declaration changes behaviour;
    - the retired registration cannot supply the result;
    - the inventory reports transition-only Python, declaration size and newly maintained Otto code separately.
 
    Acceptance is preserved behaviour and fewer duplicated rules, not a line-count target.
-3. **Marketing `campaign-launch`, on disposable records:**
+3. **astrid-dev's live records survive the cutover (DT-M):**
+   - an inventory of every live card's record shape, reproducible by command;
+   - a shadow comparison of the old and new readers on every live card (closed, holder, dependency satisfied), with zero unexplained differences before cutover and again 24 hours after;
+   - any normalisation applied by one idempotent effect whose dry run the Lead reviewed, with no record edited by hand;
+   - the cards in flight at cutover listed and each closed or resumed afterwards, and one revert to the previous pin rehearsed.
+4. **Marketing `campaign-launch`, on disposable records:**
    - it refuses with zero sends on a non-Friday, with no approval, on a placeholder handle, with changed copy, a changed destination or poster, and with withdrawn approval;
    - with fake transports it confirms both sends, records them on the piece's Posts rows, refreshes views, and activates only once every required send is confirmed;
    - a partial failure (Discord sent, X failed) reconciles on Saturday without a new send;
    - a lost acknowledgement, a restart before the record write and two independent callers never double-send;
    - one owner-approved live send to a scratch Discord destination succeeds;
    - a hand-edited invalid record still fails `otto check`.
-4. **Release and adoption:** R accepts the integrated candidate, or closes at its limit with blocking rows done. After the owner's tag, the published identity is verified, both consumers pin it and re-run their smoke tests, and the previous pin stays available for recovery.
+5. **Release and adoption:** R accepts the integrated candidate, or closes at its limit with blocking rows done. After the owner's tag, the published identity is verified, both consumers pin it and re-run their smoke tests, and the previous pin stays available for recovery.
 
 **Limits:**
 
