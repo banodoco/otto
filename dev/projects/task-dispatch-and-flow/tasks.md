@@ -14,4 +14,4 @@ Outline only; not ready for dispatch.
 | TD-2 Holder states and admission with a per-lane and shared limit | X | TD-1 | To be set at TD-1 | Fixture boards: a blocked holder takes no slot; a start over the shared limit is refused; resumes before starts | [ ] |
 | TD-3 Claim, accept and release commands | X | TD-2 | To be set at TD-1 | Each refusal listed in one pass; a release keeps the holder's notes | [ ] |
 | TD-4 Flow view | X | TD-2 | To be set at TD-1 | Counts and durations match a hand count on a fixture board | [ ] |
-| TD-5 Adoption: Otto dev runs a lane on it; astrid-dev retires its copies | X | TD-3, TD-4 | `dev/` and astrid-dev | A live lane admits, accepts and releases; parity with astrid-dev's commands | [ ] |
+| TD-5 Adoption and migration: Otto dev runs a lane on it; astrid-dev's deployer lanes switch to Otto's commands and its own copies (listed in the plan, item 5) are deleted | X | TD-3, TD-4 | `dev/` and astrid-dev | A live lane admits, accepts and releases; astrid-dev's existing deployer test cases pass against Otto's commands before its copies are deleted | [ ] |

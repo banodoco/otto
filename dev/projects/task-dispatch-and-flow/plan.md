@@ -20,7 +20,14 @@ astrid-dev runs lanes on a *deployer*: one session per lane that claims cards, a
 2. **Admission under a capacity limit.** A lane's dispatcher line sets its open-worker limit and new starts per tick. A workspace may set one limit shared across lanes that draw on the same account. Resumes are admitted before new starts.
 3. **Dispatch commands.** Claim for a holder, accept a proof mechanically (listing every refusal in one pass), and release a held task with a reason, carrying its notes.
 4. **Flow view.** Per lane and across lanes: pending, held by state, admitted against the limit, starts, proofs, accepts and releases in a window, time since the last start, and claim-to-proof and proof-to-accept durations. Derived only from board posts (each post's timestamp and its mailbox header) and records; nothing new is typed in.
-5. **Adoption.** Otto dev's lanes can run on it; astrid-dev retires its local copies.
+5. **Adoption and migration.** Otto dev's lanes can run on it, and astrid-dev moves onto Otto's commands and deletes its own copies of:
+   - holder states (`_dev_holder_states`) and `task ready --held`;
+   - admission: `task ready --free`, the lane Deployer line's limits and the shared account limit, with blocked chats not counted as open;
+   - `task claim --holder`, `task accept` and `task release`;
+   - `task flow`;
+   - their tests in `scripts/test_dev_transitions.py`, which carry over as Otto's behavioural cases.
+
+   The deployer role and tick pages stay in astrid-dev as local guidance and point at the Otto commands.
 
 Out of scope: opening worker chats (a host adapter's job), reviews, and the worker's own procedure.
 
