@@ -17,5 +17,6 @@ The current four projects are linked from the [workspace delivery release](../re
 - [Workspace management](workspace-management/plan.md) — every workspace shares one small skeleton (items, state categories, date roles, holders, activity from history); a management workspace shows each day's done, due and blocked work and what waits on the owner across all of them, with references between workspaces and upgrading them together.
 - [Guided organisation design](guided-organisation-design/plan.md) — improve discovery of minimal organisational structure from observed stand-up friction; [issue #104](https://github.com/banodoco/otto/issues/104).
 - [Declared transitions](declared-transitions/plan.md) — guarded commands over Otto primitives; builds on declared workspace shapes' bindings, tables and row addresses.
+- [Task dispatch and flow](task-dispatch-and-flow/plan.md) — one dispatcher session per lane admits tasks under a shared capacity limit, with holder states and a flow view (waiting, held, blocked, done, and how long each step takes) read from boards; from astrid-dev's deployer.
 
 Superseded and kept for history: [declarative workspace modelling](declarative-workspace-modelling/plan.md) and [milestones and calendar](milestones-calendar/plan.md). All are unassigned queued work outside the current release.
