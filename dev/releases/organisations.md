@@ -33,6 +33,7 @@ Membership is authored in each lane brief's Relationships table.
 - [Declared workspace shapes](../projects/declared-workspace-shapes/plan.md): fields, links, tables, states, dates and lists declared in `otto.toml`; the skeleton the management workspace reads.
 - [Declared transitions](../projects/declared-transitions/plan.md): guarded commands declared over Otto's engine.
 - [Agent hosts and boards](../projects/agent-hosts-and-boards/plan.md): boards that wake sessions once, host adapters, health and usage.
+- [Task dispatch and flow](../projects/task-dispatch-and-flow/plan.md): one dispatcher per lane admitting work under a shared capacity limit, the flow view, and each role's queue of what waits on it.
 - [Organisation templates](../projects/organisation-templates/plan.md): the empty base, templates for every kind, `otto new --template`, inheritance and upgrade, the marketing template.
 - [Software development template](../projects/software-development-template/plan.md): astrid-dev's way of working as a template; Otto dev, astrid-dev and the next development workspace on it.
 - [Workspace management](../projects/workspace-management/plan.md): snapshots, the management workspace, the day view, upgrading together.
@@ -42,14 +43,14 @@ Membership is authored in each lane brief's Relationships table.
 
 | Lane | Projects, in order | Brief | Board | Orchestrator |
 | --- | --- | --- | --- | --- |
-| mechanism | declared workspace shapes → declared transitions; agent hosts and boards alongside | [briefs/mechanism.md](organisations/briefs/mechanism.md) | opened at launch | `mechanism-orchestrator`, the placeholder session [session_011EzfW2wSoUEAWA4VcZjbsZ](https://claude.ai/code/session_011EzfW2wSoUEAWA4VcZjbsZ); it starts on the owner's launch message |
+| mechanism | declared workspace shapes → declared transitions → task dispatch and flow; agent hosts and boards alongside | [briefs/mechanism.md](organisations/briefs/mechanism.md) | opened at launch | `mechanism-orchestrator`, the placeholder session [session_011EzfW2wSoUEAWA4VcZjbsZ](https://claude.ai/code/session_011EzfW2wSoUEAWA4VcZjbsZ); it starts on the owner's launch message |
 | templates | organisation templates → software development template; workspace management and guided organisation design alongside | [briefs/templates.md](organisations/briefs/templates.md) | opened at launch | `templates-orchestrator`, the placeholder session [session_011EzfW4goHrw646kS9JkUGY](https://claude.ai/code/session_011EzfW4goHrw646kS9JkUGY); it starts on the owner's launch message |
 | Lead | — | this page | [#127](https://github.com/banodoco/otto/issues/127) | `organisations-lead`: the Otto Lead session |
 
 **Why two lanes** (owner's direction, 5 December 2026: split in two where the split is natural; one orchestrator per project is too much coordination). The mechanism lane changes how Otto works: its loaders, transition engine, boards and effects. The templates lane changes what workspaces are made of: templates, guidance and the management workspace. Projects that build on each other share a lane. Both lanes run on the ChatGPT option (owner, 5 December 2026): each lane's orchestrator is a Claude cloud session, each project has a Codex-app manager the owner opens by hand, and each task runs in its own ChatGPT chat.
 
 **Not chosen:**
-- **One lane:** one orchestrator would hold seven projects across two layers and become the bottleneck.
+- **One lane:** one orchestrator would hold eight projects across two layers and become the bottleneck.
 - **One lane per project:** in an 8,300-line package, the setup and coordination cost more than they save. The real limit is concurrent writers in one repository.
 
 ## Joins between lanes
@@ -86,14 +87,14 @@ Package numbers are chosen at publication. Each publication is the owner's go on
 | --- | --- | --- |
 | P1: shapes and hosts | Declared workspace shapes R and agent hosts and boards R, on the integrated candidate | Astrid Marketing adopts shapes (DS-9); Otto dev declares its shapes (DS-12) and runs its lanes on the host adapter (HB-8) |
 | P2: transitions and templates | Declared transitions R and organisation templates R | Consumers adopt transitions (DT-7); Marketing moves onto its template (TM-7); the marketing rehearsal (TM-8) |
-| P3: software template and management | Software development template R and workspace management R | astrid-dev adopts in one cutover after AD-4 (DS-10, SW-9, HB-9); the clean-room rehearsal (SW-10); the day view (WM-8) |
+| P3: software template and management | Software development template R, workspace management R, and task dispatch and flow's commands (TD-3, TD-4 and TD-6) | astrid-dev adopts in one cutover after AD-4 (DS-10, SW-9, HB-9, TD-5); the clean-room rehearsal (SW-10); the day view (WM-8) |
 
 ## Qualification
 
 | Promise | Receiver and evidence |
 | --- | --- |
 | A new organisation starts from Otto alone | SW-10: a fresh actor, the shipped front door only, one project through to a published release and a carried item; TM-8: a fresh marketing workspace runs one production and survives an upgrade |
-| Workspaces keep only what is their own | SW-9, DS-10 and HB-9 receipts: astrid-dev's remaining code is its product binding, each item with a reason |
+| Workspaces keep only what is their own | SW-9, DS-10, HB-9 and TD-5 receipts: astrid-dev's remaining code is its product binding, each item with a reason |
 | One person sees every workspace's day | WM-8: the owner's real day across three workspaces |
 | Agents are reached on any host | HB-8: a live addressed message wakes a session on Otto dev |
 
