@@ -2,7 +2,7 @@
 
 **Project:** Task dispatch and flow
 
-**Goal:** Any Otto workspace can run a lane's tasks through one dispatcher session that admits work under a shared capacity limit, and anyone can see the lane's flow: what is waiting, held, blocked and done, and how long each step takes.
+**Goal:** Any Otto workspace can run a lane's tasks through one dispatcher session that admits work under a shared capacity limit. Anyone can see the lane's flow: what is waiting, held, blocked and done, and how long each step takes. Each role, at any level, can see what is waiting on it next.
 
 **Status:** queued
 
@@ -20,11 +20,19 @@ astrid-dev runs lanes on a *deployer*: one session per lane that claims cards, a
 2. **Admission under a capacity limit.** A lane's dispatcher line sets its open-worker limit and new starts per tick. A workspace may set one limit shared across lanes that draw on the same account. Resumes are admitted before new starts.
 3. **Dispatch commands.** Claim for a holder, accept a proof mechanically (listing every refusal in one pass), and release a held task with a reason, carrying its notes.
 4. **Flow view.** Per lane and across lanes: pending, held by state, admitted against the limit, starts, proofs, accepts and releases in a window, time since the last start, and claim-to-proof and proof-to-accept durations. Derived only from board posts (each post's timestamp and its mailbox header) and records; nothing new is typed in.
-5. **Adoption and migration.** Otto dev's lanes can run on it, and astrid-dev moves onto Otto's commands and deletes its own copies of:
+5. **Role queues.** One view, at every level, of what is waiting on whom.
+   - **Obligations.** The workspace declares obligations next to its transitions. Each names the record or board state that opens it (a BLOCKED with no ruling, an unanswered READY-PROOF, an idle slot beside a ready task, a row the reader can't classify, an ask addressed to a role), the role that owes the next step, the transitions that discharge it, and how long until it is overdue.
+   - **Discharge.** An obligation ends when its state moves, not when someone replies to the post.
+   - **Scope.** A role's queue covers its span in the workspace: one project (manager), a lane's projects (orchestrator), or all lanes of a release (lead). `--owed-by` narrows any view to one role.
+   - **Items.** Each one names the post to act on and the transition to run, and only the role that transition allows sees it as its own; that settles who accepts which proof.
+   - **Escalation.** An overdue item is also shown to the next role up the workspace's escalation chain (dispatcher, orchestrator, lead, owner), so the lead's queue is mostly what is overdue anywhere.
+   - **Admission.** The dispatcher's admission (item 2) is its own queue under the capacity limit.
+6. **Adoption and migration.** Otto dev's lanes can run on it, and astrid-dev moves onto Otto's commands and deletes its own copies of:
    - holder states (`_dev_holder_states`) and `task ready --held`;
    - admission: `task ready --free`, the lane Deployer line's limits and the shared account limit, with blocked chats not counted as open;
    - `task claim --holder`, `task accept` and `task release`;
    - `task flow`;
+   - `task queue` (`--plan`, `--lane`, `--release`), built in astrid-dev first (7 Dec 2026) as the evidence for item 5;
    - their tests in `scripts/test_dev_transitions.py`, which carry over as Otto's behavioural cases.
 
    The deployer role and tick pages stay in astrid-dev as local guidance and point at the Otto commands.
@@ -48,8 +56,8 @@ TD-1 inventory first; the rest is outlined in [tasks](tasks.md) and is not ready
 
 ## Interfaces and handoff
 
-Consumes HB-2's board reader, declared transitions' state reader and guarded commands, and HB-4's settings for thresholds. Produces holder states, admission and the flow view as commands; HB-4 may read the flow view for its load signal.
+Consumes HB-2's board reader, declared transitions' state reader and guarded commands, and HB-4's settings for thresholds. Produces holder states, admission, the flow view and role queues as commands; obligations are declared beside the transitions that discharge them; HB-4 may read the flow view for its load signal.
 
 ## Completion
 
-To be set at TD-1. At minimum: a fixture lane where the flow view's counts and durations match a hand count of its board posts, admission refuses a start over a shared limit, and a blocked holder does not occupy a slot.
+To be set at TD-1. At minimum: a fixture lane where the flow view's counts and durations match a hand count of its board posts, admission refuses a start over a shared limit, and a blocked holder does not occupy a slot. A fixture release where each role's queue lists exactly the obligations a hand reading assigns it, and an overdue one also appears one level up.
