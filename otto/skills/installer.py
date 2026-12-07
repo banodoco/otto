@@ -175,7 +175,11 @@ def install_packages(root: Path, config: SkillConfig, destinations: list[Path] |
                     continue
                 inherited = _inherited_marker((source / config.marker).read_text(encoding="utf-8"))
                 if not _owned_link(link, root, config, inherited=inherited):
-                    raise ValueError(f"foreign symlink, leaving untouched: {link}")
+                    raise ValueError(
+                        f"foreign symlink, leaving untouched: {link} -> {os.readlink(link)}; "
+                        "if that is another checkout of this workspace, install from that "
+                        "checkout or remove the link; otherwise choose another --destination"
+                    )
                 planned.append(("retarget", link, source, _identity(link)))
             elif link.exists():
                 raise ValueError(f"foreign installation entry, leaving untouched: {link}")

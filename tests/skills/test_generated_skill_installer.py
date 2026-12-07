@@ -76,9 +76,15 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(file.read_text(), "foreign")
         file.unlink()
         file.symlink_to(self.root / "another-tool")
-        with self.assertRaisesRegex(ValueError, "foreign symlink"):
+        with self.assertRaisesRegex(ValueError, "foreign symlink") as caught:
             install_packages(self.root, CONFIG, [self.dest])
         self.assertTrue(file.is_symlink())
+        message = str(caught.exception)
+        self.assertNotIn("\n", message)
+        self.assertIn(f"foreign symlink, leaving untouched: {file}", message)
+        self.assertIn(str(self.root / "another-tool"), message)
+        self.assertIn("install from that checkout or remove the link", message)
+        self.assertIn("choose another --destination", message)
 
     def test_foreign_desired_entry_does_not_retire_existing_owned_link(self):
         old = self.dest / "astrid-dev-old"
