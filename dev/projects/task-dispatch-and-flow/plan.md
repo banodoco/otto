@@ -6,11 +6,11 @@
 
 **Status:** queued
 
-**Owner:** Unassigned
+**Owner:** POM; manager not yet assigned
 
 **Estimate:** not given. Size it at TD-1.
 
-**Waiting on:** the owner's scope decision ([inputs](inputs.md#owner-decisions)). Skeleton only; nothing is authorised.
+**Waiting on:** the owner's go to resume the [organisations release](../../releases/organisations.md), which is paused and third in the [release order](../../releases/README.md#release-order). Then TD-2 onward wait on declared transitions' shared state reader (DT-2) and agent hosts and boards' board reader (HB-2) landing on main. The [mechanism lane brief](../../releases/organisations/briefs/mechanism.md) says when each card starts.
 
 ## Outcome and scope
 
@@ -48,11 +48,16 @@ Not folded into an existing project:
 - [Release-lane delivery](../release-lane-delivery/plan.md) puts a scheduler out of scope.
 - [Workspace management](../workspace-management/plan.md) reads activity from Git history across workspaces; this project's flow comes from boards within a lane. Its day page can later read this flow view.
 
-Whether to fold it into agent hosts and boards instead is decision D1.
+The owner decided both open questions on 7 December 2026 ([inputs](inputs.md#owner-decisions)): D1, a separate project; D2, it runs in the organisations release's mechanism lane.
 
 ## Sequence and readiness
 
-TD-1 inventory first; the rest is outlined in [tasks](tasks.md) and is not ready for dispatch.
+1. **TD-1, inventory.** Read-only. It starts at the mechanism lane's launch, alongside DT-1 and HB-1.
+2. **TD-2 onward** wait until declared transitions' shared state reader (DT-2) and HB-2's board reader land on main, so they build on them rather than on astrid-dev's free-text parsing.
+3. **TD-2 builds holder states and admission;** TD-3, TD-4 and TD-6 follow it.
+4. **TD-5 adopts and migrates.** astrid-dev's part waits for astrid-dev adoption's AD-4, as the release's rulings require, and joins its single cutover.
+
+The placement is the owner's D2; the [mechanism lane brief](../../releases/organisations/briefs/mechanism.md) says when each card starts, and [tasks](tasks.md) holds the cards.
 
 ## Interfaces and handoff
 

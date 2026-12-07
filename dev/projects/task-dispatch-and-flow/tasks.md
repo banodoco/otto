@@ -2,9 +2,9 @@
 
 [Plan](plan.md) · [Inputs](inputs.md)
 
-Outline only; not ready for dispatch.
+Draft cards. Before dispatch, pin exact inputs, reserve paths and agree proof and authority. TD-1 sets the final card boundaries.
 
-**Critical path:** TD-1 → TD-2 → TD-3 → TD-5; TD-6 runs beside TD-3.
+**Critical path:** TD-1 → TD-2 → TD-3 → TD-5; TD-6 runs beside TD-3. TD-1 starts at the [mechanism lane](../../releases/organisations/briefs/mechanism.md)'s launch; TD-2 onwards also wait on declared transitions DT-2 and agent hosts and boards HB-2 landing on main.
 
 **Test inventory:** None yet. astrid-dev's `scripts/test_dev_transitions.py` holds the current behavioural cases.
 
