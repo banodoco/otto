@@ -28,6 +28,8 @@ The template's content, each item only where Otto dev and astrid-dev both use it
 
    astrid-dev's structured `submit` is preserved as its local command unless SW-1 finds a second user.
 
+   Custody comes from [task dispatch and flow](../task-dispatch-and-flow/plan.md): its holder states, `task claim`, `accept` and `release`. The template selects those commands and does not specify custody again.
+
    **What each one means:**
    - **A project** owns its task rows.
    - **Readiness** is a check at a point in time.
@@ -37,8 +39,8 @@ The template's content, each item only where Otto dev and astrid-dev both use it
 2. **Evidence readers:** a small packaged set that the template selects:
    - merge ancestry;
    - a tree match;
-   - ready-proof parsing;
-   - a CI run result.
+   - the READY-PROOF post, read strictly as a typed post ([task dispatch and flow](../task-dispatch-and-flow/plan.md), item 1);
+   - a run compared with a named base run by test id. The bar is no new failures, never all green. An inherited failure passes only on the orchestrator's ruling (task dispatch and flow, item 6).
 
    The proof receipt is local or hosted, by declared venue, because Otto's managers prove locally on the merged head and link a MERGED receipt. A record can cite a run as evidence.
 3. **Decision evidence.** Shared change and evidence checks register through the existing pull-request base and body check interface. Each organisation's judgement of the reasoning stays a named local function. There is no generic rule language.
