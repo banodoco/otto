@@ -15,7 +15,7 @@ It needs no file from astrid-dev. A fresh development workspace started from the
 
 **Estimate:** not given. The largest piece of the route; size it at SW-1.
 
-**Waiting on:** the owner's go on the [templates lane brief](../../releases/organisations/briefs/templates.md), which says when each card starts. Cross-project waits are on specific cards landing on main, listed in the [release's joins](../../releases/organisations.md#joins-between-lanes).
+**Waiting on:** the owner's go on the [templates lane brief](../../releases/organisations/briefs/templates.md), which says when each card starts. Cross-project waits are on specific cards landing on main, listed in the [release's joins](../../releases/organisations.md#joins-with-the-dispatch-mechanism).
 
 ## Outcome and scope
 
@@ -73,7 +73,7 @@ The template's content, each item only where Otto dev and astrid-dev both use it
 
 **Adoption is part of this project, in order:**
 1. **Otto dev:** it replaces `dev/delivery.py` and runs its releases and package publication through the template, which makes it the second witness.
-2. **astrid-dev,** in one cutover shared with declared transitions DT-5/7/8:
+2. **astrid-dev,** in its own release. This includes astrid-dev adoption's AD-4, adopting the release and lane workflow (owner, 8 December 2026), so astrid-dev moves once. Commands already switched from the [dispatch mechanism](../../releases/dispatch-mechanism.md#adoption) stay as they are:
    - preserve `submit`, the `manager launch` alias and astrid-dev's other command names;
    - preserve Plan 38's in-flight tasks and their native proof reader;
    - keep astrid-dev's judgement predicates, old receipt forms and agent-test cases as named local code until equivalent behaviour is proved or the work is retired;

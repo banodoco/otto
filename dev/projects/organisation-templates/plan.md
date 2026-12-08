@@ -13,7 +13,7 @@
 
 **Estimate:** not given. Size it at TM-1.
 
-**Waiting on:** the owner's go on the [templates lane brief](../../releases/organisations/briefs/templates.md), which says when each card starts. Cross-project waits are on specific cards landing on main, listed in the [release's joins](../../releases/organisations.md#joins-between-lanes).
+**Waiting on:** the owner's go on the [templates lane brief](../../releases/organisations/briefs/templates.md), which says when each card starts. Cross-project waits are on specific cards landing on main, listed in the [release's joins](../../releases/organisations.md#joins-with-the-dispatch-mechanism).
 
 ## Outcome and scope
 

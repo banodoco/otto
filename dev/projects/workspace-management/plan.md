@@ -16,7 +16,7 @@ The owner sees this across all workspaces, without thinking about the mechanism 
 
 **Estimate:** not given. Size it at WM-1.
 
-**Waiting on:** the owner's go on the [templates lane brief](../../releases/organisations/briefs/templates.md), which says when each card starts. Cross-project waits are on specific cards landing on main, listed in the [release's joins](../../releases/organisations.md#joins-between-lanes).
+**Waiting on:** deferred, in no release (owner, 8 December 2026, [release order](../../releases/README.md#release-order)). It returns when there are more than about three workspaces.
 
 ## Outcome and scope
 

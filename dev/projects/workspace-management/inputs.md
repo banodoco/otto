@@ -22,7 +22,7 @@
 
 **Review rounds:** RS1 and R, one round each (owner, 5 December 2026, in the planning session: "I agree with your recommendations on those open issues").
 
-**Run start:** Prepared — [templates lane](../../releases/organisations/briefs/templates.md) of the [organisations release](../../releases/organisations.md); waiting for the owner's go on that brief. The brief says when each card starts.
+**Run start:** Deferred, in no release (owner, 8 December 2026). It left the organisations release's templates lane; see the [release order](../../releases/README.md#release-order).
 
 ## Owner decisions
 

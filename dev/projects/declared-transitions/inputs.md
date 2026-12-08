@@ -51,7 +51,7 @@ Limits: identity is recorded, not authenticated; no concurrency safety within on
 
 **Review rounds:** RS1 and R, one round each (owner, 5 December 2026, in the planning session: "I agree with your recommendations on those open issues").
 
-**Run start:** Running — [mechanism lane](../../releases/organisations/briefs/mechanism.md) of the [organisations release](../../releases/organisations.md), on the owner's go of 5 December 2026. Accountable: otto-transitions-manager (board [#131](https://github.com/banodoco/otto/issues/131)); advisor: `mechanism-orchestrator`.
+**Run start:** Prepared — the [transitions-and-dispatch lane brief](../../releases/dispatch-mechanism/briefs/transitions-and-dispatch.md) of the [dispatch mechanism release](../../releases/dispatch-mechanism.md), set up on 8 December 2026. It moved there from the organisations release's mechanism lane, which ran from 5 December until the owner paused it the same day; no card had started. Accountable: `transitions-dispatch-manager` (board [#131](https://github.com/banodoco/otto/issues/131)).
 
 ## Amendment, 7 December 2026
 

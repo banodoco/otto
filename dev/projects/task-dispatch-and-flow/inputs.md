@@ -88,12 +88,12 @@
 
 **Review rounds:** Pending.
 
-**Run start:** None yet. It runs in the [mechanism lane](../../releases/organisations/briefs/mechanism.md) of the [organisations release](../../releases/organisations.md) when that release resumes; see D2.
+**Run start:** Prepared — the [transitions-and-dispatch lane brief](../../releases/dispatch-mechanism/briefs/transitions-and-dispatch.md) of the [dispatch mechanism release](../../releases/dispatch-mechanism.md), set up on 8 December 2026. It moved there from the organisations release's mechanism lane, which ran from 5 December until the owner paused it the same day; no card had started. Accountable: `transitions-dispatch-manager`.
 
 ## Owner decisions
 
 - [x] D1 — Separate project or part of agent hosts and boards: a separate project, because admission and flow concern tasks, while agent hosts and boards concerns sessions; the two meet at HB-4's load signal. Decided (owner, 7 December 2026, in the astrid-dev Release 17 Lead session, session_011EzfVzwqZJRctZ5jAQnQc9, directing that task dispatch and flow be integrated into the upcoming lanes).
-- [x] D2 — When it starts: in the organisations release's [mechanism lane](../../releases/organisations/briefs/mechanism.md). TD-1, the read-only inventory, starts at the lane's launch alongside DT-1 and HB-1. The rest waits until declared transitions' shared state reader (DT-2) and agent hosts and boards' board reader (HB-2) land on main, so it builds on them rather than on astrid-dev's free-text parsing. Decided (owner, 7 December 2026, in the same session).
+- [x] D2 — When it starts: in the organisations release's mechanism lane, which became the [transitions-and-dispatch lane](../../releases/dispatch-mechanism/briefs/transitions-and-dispatch.md) of the dispatch mechanism release (owner, 8 December 2026). TD-1, the read-only inventory, starts at the lane's launch alongside DT-1 and HB-1. The rest waits until declared transitions' shared state reader (DT-2) and agent hosts and boards' board reader (HB-2) land on main, so it builds on them rather than on astrid-dev's free-text parsing. Decided (owner, 7 December 2026, in the same session).
 
 ## Source identities
 

@@ -6,7 +6,7 @@
 
 **Status:** queued
 
-**Run:** planned now, run later. On 6 December 2026 the owner took this project out of workspace delivery: it runs on its own after that release closes, starting only on the owner's go. Nothing has been changed in astrid-dev yet. See the [release order](../../releases/README.md#release-order).
+**Run:** inside astrid-dev's own releases, from its Release 18 (owner, 8 December 2026). It is no longer an Otto release: AD-2a, AD-RC, AD-2b, AD-3 and AD-G land as astrid-dev changes through astrid-dev's PRs, and astrid-dev switches to the [dispatch mechanism](../../releases/dispatch-mechanism.md#adoption)'s commands one family at a time. AD-4 moved to the software development template's SW-9. Nothing has been changed in astrid-dev yet. See the [release order](../../releases/README.md#release-order).
 
 **Owner:** POM; manager `otto-adoption-manager`. Cards are dispatched by the lead to Claude workers ([D2, D3](inputs.md#owner-decisions)).
 
@@ -14,7 +14,7 @@
 
 **Waiting on:**
 - M2 is released as Otto v0.4.0 (`6587318b`), and Otto dev is pinned to it.
-- AD-4 waits for Otto dev's RD-7.
+- astrid-dev's Release 18 is cut, so its changes land in one astrid-dev release.
 - AD-2b waits for AD-RC.
 - Some copies wait for Otto capabilities that v0.4.0 lacks; AD-G files them as issues.
 
@@ -84,7 +84,7 @@ See [tasks.md](tasks.md). Recording this plan authorizes no implementation, pin 
   - the record of each deleted copy and its inherited replacement;
   - agent-test run sheets.
 - **Feeds the organisations release** ([master](../../releases/organisations.md), paused). That release's P3 milestone waits for this plan, and its cards plan around it:
-  - **AD-4 is the gate.** The release's ruling is that astrid-dev changes wait for AD-4. DS-10, DS-11, SW-9 and HB-9 cut over after AD-4. DT-5 may trial on a branch, but does not merge into astrid-dev before AD-4.
+  - **No single gate** (owner, 8 December 2026). astrid-dev adopts the [dispatch mechanism](../../releases/dispatch-mechanism.md#adoption) one command family at a time, shadow then switch ([otto#168](https://github.com/banodoco/otto/issues/168)). AD-4 moved to the software development template's SW-9, so astrid-dev adopts the release and lane workflow once, from the template. DS-10 and DS-11 follow the same family rule.
   - **AD-4's receipt is HB-9's input.** It lists the handoff scripts and boards as they stand after the transfer.
   - **AD-RC and AD-G feed SW-1,** which decides what goes into the software development template.
     - AD-RC's mapping marks each rule that Otto dev also uses as a template candidate, so astrid-dev does not move it twice.
