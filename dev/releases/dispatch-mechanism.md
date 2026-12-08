@@ -4,7 +4,7 @@
 
 **Status:** prepared
 
-**State:** set up on 8 December 2026 by the owner's approval of the [release order](README.md#release-order). Nothing has started. The Otto Lead starts on the owner's launch message below. The lanes start on the owner's launch messages, which the Lead prepares.
+**State:** set up on 8 December 2026 by the owner's approval of the [release order](README.md#release-order). Nothing has started. **It starts when the first of astrid-dev's Release 17 lanes completes** (owner, 8 December 2026). Then the owner launches the Otto Lead with the message below, and both lanes start together on the owner's launch messages, which the Lead prepares.
 
 **Owner:** POM
 
@@ -72,7 +72,7 @@ A consumer builds from Otto main once the slice it needs has landed there.
 
 **Capacity.** The lanes' ChatGPT chats draw on the owner's account, which astrid-dev's lanes share at a cap of 9.
 - **Read-only first cards** (DT-1, TD-1, HB-1 and DS-1) each run in a Claude cloud worker the lane orchestrator creates, as the bootstrap's [DS-1 section](organisations/references/astrid-execution.md#ds-1-runs-in-a-claude-cloud-session) describes. They take no ChatGPT capacity.
-- **Build cards** wait for the owner to assign capacity: a second ChatGPT account, or a share of the 9. Each lane's manager starts with that assignment, not before.
+- **Build cards** use the completed astrid-dev lane's share of the account (owner, 8 December 2026): at most two chats per lane, four in all. The completed lane's deployer thread may become one lane's manager. If `task pulse` shows the account over its cap or ChatGPT limits, the Lead lowers both lanes to one chat each.
 
 ## Adoption
 
@@ -134,7 +134,7 @@ Package numbers are chosen at publication. Each publication is the owner's go on
 The owner sends this to the Otto Lead session:
 
 ~~~text
-You are otto-lead, the Otto Lead in banodoco/otto. Read dev/releases/README.md on main, then dev/releases/dispatch-mechanism.md and its two lane briefs, then the bootstrap they link. First close workspace delivery: review and merge otto#160 (RD-7's delivery record) on green checks, then run that release's qualification and closure as its page says, signing otto-lead on its board #56. Then open your Lead board, titled "Otto dispatch mechanism — Lead board", and link it on the release page. Create the two lane orchestrator sessions, transitions-and-dispatch and boards-and-hosts, as idle placeholders, as workspace delivery did: each is told to wait for a message from me. Send them nothing else. Then give me each session's link with its lane's launch message from its brief, with your board URL filled in. Set your hourly check-in at :52. Build cards wait until I assign ChatGPT capacity; until then, only the read-only first cards run, in Claude cloud workers.
+You are otto-lead, the Otto Lead in banodoco/otto. Read dev/releases/README.md on main, then dev/releases/dispatch-mechanism.md and its two lane briefs, then the bootstrap they link. First close workspace delivery: review and merge otto#160 (RD-7's delivery record) on green checks, then run that release's qualification and closure as its page says, signing otto-lead on its board #56. Then open your Lead board, titled "Otto dispatch mechanism — Lead board", and link it on the release page. Create the two lane orchestrator sessions, transitions-and-dispatch and boards-and-hosts, as idle placeholders, as workspace delivery did: each is told to wait for a message from me. Send them nothing else. Then give me each session's link with its lane's launch message from its brief, with your board URL filled in. Set your hourly check-in at :52. The read-only first cards run in Claude cloud workers; build cards run at most two chats per lane, from the completed astrid-dev lane's share of the account.
 ~~~
 
 ## Relationships

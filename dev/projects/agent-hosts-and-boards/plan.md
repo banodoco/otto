@@ -16,7 +16,7 @@ All of this works without astrid-dev's scripts.
 
 **Estimate:** not given. Size it at HB-1. Independent of declared workspace shapes and declared transitions.
 
-**Waiting on:** the owner's launch of the [dispatch mechanism](../../releases/dispatch-mechanism.md) release (8 December 2026). The [boards-and-hosts lane brief](../../releases/dispatch-mechanism/briefs/boards-and-hosts.md) says when each card starts: the read-only first card at launch, in a Claude cloud worker; build cards once the owner assigns ChatGPT capacity. Cross-project waits are on specific cards landing on main, listed in the [release's joins](../../releases/dispatch-mechanism.md#joins-between-lanes).
+**Waiting on:** the owner's launch of the [dispatch mechanism](../../releases/dispatch-mechanism.md) release (8 December 2026). The [boards-and-hosts lane brief](../../releases/dispatch-mechanism/briefs/boards-and-hosts.md) says when each card starts: the read-only first card at launch, in a Claude cloud worker; build cards from the completed astrid-dev lane's share of the account. The release starts when the first of astrid-dev's Release 17 lanes completes. Cross-project waits are on specific cards landing on main, listed in the [release's joins](../../releases/dispatch-mechanism.md#joins-between-lanes).
 
 ## Outcome and scope
 
