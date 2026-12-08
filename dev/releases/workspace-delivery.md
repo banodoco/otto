@@ -38,7 +38,7 @@ One lane is appropriate because the projects share guidance, setup, CLI/configur
 
 ## Cut line
 
-- Required: complete release/lane/project structure and inherited procedures; truthful required proof; preservation of existing work; actual RD-7 adoption and second-run idempotence; astrid-dev adopted on a released package with its generic copies deleted (adoption AD-5 and R); an explicit remaining-claims disposition.
+- Required: complete release/lane/project structure and inherited procedures; truthful required proof; preservation of existing work; actual RD-7 adoption and second-run idempotence; an explicit remaining-claims disposition.
 - Optional extraction remains optional: extra project-template types, automatic claims and generated refresh. Their omission must follow the owning project's scope decision and preserve ordinary contribution paths.
 - Missing host capability is reported with the supported manual handoff; it is not disguised as unattended execution. A new scheduler is not a completion prerequisite.
 - The lead may coordinate in-scope order and reservations. Moving a promised outcome out of the release, changing completion or accepting an unresolved consequential limitation goes to the owner.
@@ -49,7 +49,7 @@ One lane is appropriate because the projects share guidance, setup, CLI/configur
 | --- | --- | --- | --- |
 | M1 — prerequisite selector package | CI-3 and its accepted RS1, the exact selected implementation and dependencies qualified for publication; publication decision naming the immutable tag/commit | CI-4 can adopt the released selector in Dev after the existing Plan 114/117 gates; CI-5/CI-6 follow | Validation project complete, final four-project integration, or Otto dev adoption |
 | M2 — integrated delivery package | Foundation R, contribution R, validation R, and delivery's release-ready R on the actual joined package candidate; installed RD-6 rehearsal and reviewed adoption delta; exact publication decision | RD-7 can install the released package and rerun adoption on the existing Otto workspace | RD-7 ran, consumers adopted it, or this organizational release is complete |
-| Final organizational acceptance | Accepted astrid-dev adoption (AD-5 and R), actual RD-7 preservation/installed-handoff receipt, second-run no-op, bootstrap retirement, all project completion evidence and resolved qualification claims | Close this release and hand off remaining local consumer actions | Astrid Marketing's pin change, which its owner makes, or unsupported unattended operation |
+| Final organizational acceptance | Actual RD-7 preservation/installed-handoff receipt, second-run no-op, bootstrap retirement carried to SW-7 and SW-8 (owner, 6 December 2026), all project completion evidence and resolved qualification claims | Close this release and hand off remaining local consumer actions | Astrid Marketing's pin change, which its owner makes, or unsupported unattended operation |
 
 M1 may use immutable successor packages if later selector fixes require another real consumer pin. Never move a tag. Package numbers are chosen at publication, not invented here. A package milestone cannot wait for the consumer/adoption proof that needs that very package. Existing owner/delegated authority is reused; missing reserved publication decisions are brought with exact candidates and evidence.
 
@@ -94,7 +94,6 @@ The [inherited qualification workstream](../../guidance/workstreams/release-qual
 | closure | installed-package | otto-delivery-manager | pass |
 | closure | m2-qualification-publication | otto-workspace-orchestrator | pass |
 | closure | rd7-preservation-noop-bootstrap | otto-delivery-manager | pass |
-| closure | astrid-adoption-ad5-r | otto-adoption-manager | pass |
 | closure | project-completions-and-carry | otto-workspace-orchestrator | pass |
 | closure | remaining-claims-dispositions | otto-workspace-orchestrator | pass |
 
@@ -104,7 +103,7 @@ The [inherited qualification workstream](../../guidance/workstreams/release-qual
 | --- | --- | --- |
 | M1 | 3 | 0 |
 | M2 | 8 | 4 |
-| closure | 7 | 0 |
+| closure | 6 | 0 |
 
 This is the required coverage, not an accepted proof result. Run the selected exact-identity qualification guard; no gate is qualified by this view, a project merge, a version or a tag alone.
 <!-- qualification-receivers:end -->
@@ -151,7 +150,7 @@ If the owner moves work, retain its canonical project/task identity, accepted ev
 
 The closure packet's `carry` list names every still-open canonical project/task (empty only when none remain). Each entry has `before` and `after` observations with unchanged `project`, `task`, `history` (SHA-256 of the preserved prior evidence/decisions/holds inventory), `progress`, `scope`, `review_used`, `review_limit`, `branch`, `head` and `remaining_scope`, plus `owner` in both observations. Record `receiving_owner` (matching the after owner), `receiving_release` (typed continuing release or explicitly unassigned backlog), and durable `decision` and `handoff` receipts. A change of owner requires actual acknowledged custody; verify the live branch/head and history digest with both custodians before accepting the packet. Never use carry-forward to waive a promised outcome without the owner's scope decision. The guard checks the current canonical open task, unchanged history and review budget, named receiver and the exact advertised continuation branch/head; it makes no move itself. Historical membership and the prior proof remain readable.
 
-Before closure, reconcile every included project's actual completion and every open qualification claim. Keep the final evidence snapshot as historical evidence; later project progress does not retroactively rewrite what this release proved. astrid-dev adoption is part of this release, through its own project, not RD-7. Astrid Marketing adopts by a coordinated exact pin with its owner.
+Before closure, reconcile every included project's actual completion and every open qualification claim. Keep the final evidence snapshot as historical evidence; later project progress does not retroactively rewrite what this release proved. astrid-dev adoption left this release on 6 December 2026 and runs inside astrid-dev's Release 18 ([release order](README.md#release-order)), not through RD-7. Astrid Marketing adopts by a coordinated exact pin with its owner.
 
 ## Relationships
 
