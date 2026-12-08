@@ -6,19 +6,19 @@
 
 **Status:** prepared
 
-**State:** set up on 8 December 2026. The orchestrator starts on the owner's launch message below.
+**State:** set up on 8 December 2026; ready to launch. The orchestrator starts on the owner's launch message below, which the Lead gives the owner.
 
-**Go:** given for this brief (owner, 8 December 2026, approving the [release order](../../README.md#release-order)). It covers this brief, its projects' recorded owner decisions and their review rounds, and delegates merging accepted slices and project PRs to main to the Lead. The lane starts when the release does: after the first of astrid-dev's Release 17 lanes completes (release page, State).
+**Go:** given for this brief (owner, 8 December 2026, approving the [release order](../../README.md#release-order)). It covers this brief, its projects' recorded owner decisions and their review rounds, and delegates merging accepted slices and project PRs to main to the Lead. The lane starts when the release does: now (owner, 8 December 2026; release page, State).
 
-**Orchestrator:** `boards-hosts-orchestrator`, a Claude cloud session the Lead creates as an idle placeholder.
+**Orchestrator:** `boards-hosts-orchestrator`, a Claude cloud session with banodoco/otto attached for push, which the Lead creates as an idle placeholder.
 
-**Manager:** one ChatGPT manager for both projects, a Codex-app or Antigravity thread the owner opens from the orchestrator's `LAUNCH`, signing `boards-hosts-manager`.
+**Dispatcher:** one for both projects, signing `boards-hosts-manager`: a Codex-app or Antigravity thread on the owner's computer, with Chrome signed in to the owner's ChatGPT account and Muse Code signed in, which the owner opens from the orchestrator's `LAUNCH`. Wherever the bootstrap or a bound page says "the manager", read the dispatcher.
 
-**Reviewer:** one fresh Pro ChatGPT chat per declared review (RS1 and R in each project), opened by the manager on the orchestrator's `GO`.
+**Reviewer:** one fresh ChatGPT Pro chat per declared review (RS1 and R in each project), opened by the dispatcher on the orchestrator's `GO`.
 
 **Board:** the lane board, opened at launch. Each project keeps its own board for its cards: [agent hosts and boards #132](https://github.com/banodoco/otto/issues/132), [declared workspace shapes #130](https://github.com/banodoco/otto/issues/130).
 
-This brief is the orchestrator's master document: current state only. The release page owns scope, joins, schedule, milestones and adoption. Each project pack owns its scope, decisions and cards. Procedure is in the [bootstrap](../../organisations/references/astrid-execution.md).
+This brief is the orchestrator's master document: current state only. The release page owns scope, joins, schedule, capacity, milestones and adoption. Each project pack owns its scope, decisions and cards. Procedure is in the [bootstrap](../../organisations/references/astrid-execution.md).
 
 ## Outcome
 
@@ -41,22 +41,24 @@ The cards in each project's tasks table are the queue. Do not copy them here.
 
 ## How it runs
 
-- **Option:** the bootstrap's [ChatGPT option](../../organisations/references/astrid-execution.md#the-chatgpt-option), with one manager for the lane instead of one per project. Where the bootstrap says "your project", read "the card's project". The manager reads both projects' boards.
+- **Option:** the bootstrap's [dispatcher option](../../organisations/references/astrid-execution.md#the-dispatcher-option), with one dispatcher for the lane. Where the bootstrap says "your project", read "the card's project". The dispatcher reads both projects' boards.
+- **Ember:** on (owner, 8 December 2026). `N` cards run as Muse Ember workers; `X` and `S` cards and every review run in ChatGPT.
 - **Read-only first cards** run in Claude cloud workers the orchestrator creates. Each worker's output is one document at `dev/projects/<slug>/evidence/<task id in lower case>.md`.
-- **Slots:** the orchestrator checks in at :17 and :47, and the manager at :27 and :57. Nothing checks in between its two minutes.
-- **Cap:** at most two chats running in this lane, review chats included, from the completed astrid-dev lane's share of the account. A `GO` holds its slot until the task is MERGED, its review report is merged, or the manager posts `RELEASE <task>`.
-- **Proof:** the manager proves each task on its own Otto checkout, on the task head and again on the merged project head.
-- **Merges:** the manager merges tasks into their project branch and ticks `tasks.md` on main. The orchestrator prepares accepted slices as PRs to main, and the Lead merges them. HB-2, HB-3 and HB-4 land on main as soon as each is accepted.
+- **Slots:** the orchestrator checks in at :17 and :47, and the dispatcher at :27 and :57. Nothing checks in between its two minutes.
+- **Cap:** as the release page's [capacity](../../dispatch-mechanism.md#schedule-and-capacity) says: no lane cap on Ember; ChatGPT chats, review chats included, at most one open until the first astrid-dev Release 17 lane completes, then two. A ChatGPT `GO` holds its slot until the task is MERGED, its review report is merged, or the dispatcher posts `RELEASE <task>`.
+- **Proof:** the dispatcher proves each task on its own Otto checkout, on the task head and again on the merged project head, whether a chat or an Ember worker wrote it.
+- **Merges:** the dispatcher merges tasks into their project branch and ticks `tasks.md` on main. The orchestrator prepares accepted slices as PRs to main, and the Lead merges them. HB-2, HB-3 and HB-4 land on main as soon as each is accepted.
 
 ## Roles
 
 - **Orchestrator:** accountable for both projects. It decides within this brief and the cards, and records each decision in one line in `tasks.md`.
-- **Manager:** runs every card's chat and proof in this lane.
+- **Dispatcher:** runs every card's worker or chat, and its proof, in this lane.
 - **Advisor:** the Lead, `otto-lead`, on the Lead's board.
 
 ## Standing rulings
 
-None yet. A question that comes up twice gets its answer here, dated, with who ruled.
+- **Routes:** as the release page's Routes ruling says. Before each `GO`, the orchestrator checks the card's route against the [route rule](../../../../guidance/workstreams/plan.md); it may split HB-2 (read and watch `N`, exactly-once writes `X`) or DS-4 (declared checks `N`, grandfathering `X`) into two rows when it gives the `GO` (owner, 8 December 2026).
+- **astrid-dev and Marketing cards:** no `GO` for HB-9, DS-10 or DS-11 until the owner rules who lands them; DS-9, Astrid Marketing's adoption, stays owner-only (owner, 8 December 2026).
 
 ## Cut line and coordination
 
@@ -71,14 +73,14 @@ None yet. A question that comes up twice gets its answer here, dated, with who r
 - Lowering or raising the lane's capacity.
 - Owner decisions listed in each project's `inputs.md`.
 - Package publication, consumer pins, and any change to Astrid Marketing.
-- Scope or completion changes, new spending, credentials or permissions.
+- Scope or completion changes, new spending (including Ember after its free window), credentials or permissions.
 
 ## Launch
 
 The Lead creates this lane's session as an idle placeholder and gives the owner its link with this line. The owner sends it in that session:
 
 ~~~text
-You are boards-hosts-orchestrator for the boards-and-hosts lane of Otto's dispatch mechanism release in banodoco/otto. Read dev/releases/dispatch-mechanism.md on main, then dev/releases/dispatch-mechanism/briefs/boards-and-hosts.md and the bootstrap it links, ChatGPT option first. The brief is your whole job. First open your lane board, then create one Claude cloud worker each for HB-1 and DS-1, with GO on each project board. Set your check-in at :17 and :47. Then give me the manager's LAUNCH to paste into a new Codex-app or Antigravity thread. Report every 30 minutes on your lane board to otto-lead, whose board is <Lead board URL>.
+You are boards-hosts-orchestrator for the boards-and-hosts lane of Otto's dispatch mechanism release in banodoco/otto. Read dev/releases/dispatch-mechanism.md on main, then dev/releases/dispatch-mechanism/briefs/boards-and-hosts.md and the bootstrap it links, dispatcher option and Lane launch first. The brief is your whole job. First open your lane board, push both project branches from main, and open and merge your records PR as Lane launch says. Then create one Claude cloud worker each for HB-1 and DS-1, with GO on each project board. Set your check-in at :17 and :47. Then give me the dispatcher's LAUNCH, from the bootstrap's dispatcher launch message, to paste into a new Codex-app or Antigravity thread on my computer. Report every 30 minutes on your lane board to otto-lead, whose board is <Lead board URL>.
 ~~~
 
 ## Relationships

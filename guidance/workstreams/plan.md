@@ -81,7 +81,12 @@ In the workspace tasks template, every task has a **scope** (the paths, and any 
 
 - **Scope detail:** name the functions or classes too (`path:symbol`) when the task changes only part of a file.
 
-- **A route:** `N`, `X`, `S` or `T`, as [settings](../settings.md#route-model-families) defines them. Use `S` where correctness needs the deepest reasoning (a protocol never run end to end, security, data safety, migration). Split taste out of larger tasks, so the functional change is `N`, `X` or `S` and the wording or polish is its own small `T` task.
+- **A route:** `N`, `X`, `S` or `T`, as [settings](../settings.md#route-model-families) defines them. The route rates how hard the work is to do correctly, not how important or risky the card is.
+  - **`N` by default.** Most cards are `N`: reading and inventories, a new command or module with clear inputs and outputs, wiring, tests, docs, refactors pinned by tests, a fix with a known cause. A wrong `N` is cheap, because a card that fails twice moves up a band.
+  - **`X` only with a named reason in the row:** ordering or concurrency (races, retries, crash recovery); a bug whose cause is still unknown; invariants across modules that no test pins; or a non-obvious algorithm, such as admission under a shared limit or a live-data migration.
+  - **`S` rarely:** an original design that later cards build on, where a wrong choice would pass the card's own proof. Most plans have none or one or two.
+  - **Not reasons to go up:** the card is load-bearing, touches a contract, protocol, security or user data, or is large or unfamiliar. Those earn a review stop, tests and a scope that names consumers; a large card is split. When one hard part sits inside routine work, split it into its own card.
+  - Split taste out of larger tasks, so the functional change is `N`, `X` or `S` and the wording or polish is its own small `T` task.
 
 ## Dependencies and proof
 

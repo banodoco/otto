@@ -4,11 +4,11 @@
 
 **Status:** prepared
 
-**State:** set up on 8 December 2026 by the owner's approval of the [release order](README.md#release-order). Nothing has started. **It starts when the first of astrid-dev's Release 17 lanes completes** (owner, 8 December 2026). Then the owner launches the Otto Lead with the message below, and both lanes start together on the owner's launch messages, which the Lead prepares.
+**State:** set up on 8 December 2026 by the owner's approval of the [release order](README.md#release-order). Nothing has started. **It starts now, without waiting for an astrid-dev Release 17 lane to complete** (owner, 8 December 2026, replacing that day's earlier condition). The owner starts a new Otto Lead with the [Launch](#launch) message; the Lead closes workspace delivery, then sets up both lanes, which start together on the owner's launch messages.
 
 **Owner:** POM
 
-**Release lead:** the **Otto Lead** session [session_011EzfW4eY7PeQqSsUYDUeEM](https://claude.ai/code/session_011EzfW4eY7PeQqSsUYDUeEM), signing `otto-lead`. It also closes [workspace delivery](workspace-delivery.md), first. It takes over from the earlier Otto Lead ([session_011EzfW1Lc24EARJQsmbgNfo](https://claude.ai/code/session_011EzfW1Lc24EARJQsmbgNfo)), which stopped on 6 December 2026 with all its schedules off.
+**Release lead:** the **Otto Lead**, signing `otto-lead`: a new Claude cloud session with banodoco/otto attached for push, started by the owner from [Launch](#launch), which records its session URL here in its first records PR. It also closes [workspace delivery](workspace-delivery.md), first. Earlier Otto Lead sessions ([session_011EzfW1Lc24EARJQsmbgNfo](https://claude.ai/code/session_011EzfW1Lc24EARJQsmbgNfo), stopped 6 December 2026, and [session_011EzfW4eY7PeQqSsUYDUeEM](https://claude.ai/code/session_011EzfW4eY7PeQqSsUYDUeEM)) are history and do not act for this release.
 
 **Board:** the Lead's board, opened at launch and linked here.
 
@@ -45,7 +45,7 @@ Membership is authored in each lane brief's Relationships table.
 
 **Why these two lanes:** task dispatch and flow builds on declared transitions' state reader (DT-2), so they share a lane. Agent hosts and boards and declared shapes each change a different part of Otto (boards and effects, loaders) and meet the first lane only at named joins.
 
-**One manager per lane:** each lane has one ChatGPT manager that runs both of its projects' cards. This mirrors astrid-dev's one deployer per lane ([astrid-dev Plan 127](https://github.com/banodoco/astrid-dev/tree/main/plans/127-task-deployer)). Otto can't use the deployer's commands until task dispatch and flow ships them, so the manager runs by the bootstrap's [ChatGPT option](organisations/references/astrid-execution.md#the-chatgpt-option).
+**One dispatcher per lane** (owner, 8 December 2026): each lane has one dispatcher that runs both of its projects' cards, as astrid-dev's deployer does ([astrid-dev Plan 127](https://github.com/banodoco/astrid-dev/tree/main/plans/127-task-deployer)). It sends `N` cards to Muse Ember workers and `X` and `S` cards and every review to ChatGPT, by the bootstrap's [dispatcher option](organisations/references/astrid-execution.md#the-dispatcher-option). Otto can't use the deployer's commands until task dispatch and flow ships them, so the dispatcher works by board posts, as the bootstrap says. It signs with its lane's manager name (`transitions-dispatch-manager`, `boards-hosts-manager`), so every reference to "the manager" in this release means it.
 
 ## Joins between lanes
 
@@ -65,14 +65,15 @@ A consumer builds from Otto main once the slice it needs has landed there.
 | Role | Checks in at |
 | --- | --- |
 | `transitions-dispatch-orchestrator` | :02 and :32 |
-| transitions-and-dispatch manager | :12 and :42 |
+| `transitions-dispatch-manager`, the dispatcher | :12 and :42 |
 | `boards-hosts-orchestrator` | :17 and :47 |
-| boards-and-hosts manager | :27 and :57 |
+| `boards-hosts-manager`, the dispatcher | :27 and :57 |
 | `otto-lead` | :52, hourly |
 
-**Capacity.** The lanes' ChatGPT chats draw on the owner's account, which astrid-dev's lanes share at a cap of 9.
-- **Read-only first cards** (DT-1, TD-1, HB-1 and DS-1) each run in a Claude cloud worker the lane orchestrator creates, as the bootstrap's [DS-1 section](organisations/references/astrid-execution.md#ds-1-runs-in-a-claude-cloud-session) describes. They take no ChatGPT capacity.
-- **Build cards** use the completed astrid-dev lane's share of the account (owner, 8 December 2026): at most two chats per lane, four in all. The completed lane's deployer thread may become one lane's manager. If `task pulse` shows the account over its cap or ChatGPT limits, the Lead lowers both lanes to one chat each.
+**Capacity** (owner, 8 December 2026). Three pools, counted separately:
+- **Read-only first cards** (DT-1, TD-1, HB-1 and DS-1) each run in a Claude cloud worker the lane orchestrator creates, as the bootstrap's [DS-1 section](organisations/references/astrid-execution.md#ds-1-runs-in-a-claude-cloud-session) describes.
+- **`N` cards** run as Muse Ember workers on the owner's computer, with no lane cap. Only the Meta API's rate limit (150 requests and 3M tokens a minute, shared with astrid-dev's lanes) and the machine's free disk limit them. Ember is free until 11:59pm PT on 15 December 2026; after that, no Ember start without the owner's recorded go, and `N` cards go to ChatGPT at High.
+- **`X` and `S` cards and every review** run in ChatGPT, on the owner's account, which astrid-dev's lanes share at a cap of 9: at most one chat open per lane until the first astrid-dev Release 17 lane completes, then two per lane. If the astrid-dev Lead's STATUS shows the account over its cap, or ChatGPT limits the chats, the Lead lowers both lanes to one chat each.
 
 ## Adoption
 
@@ -127,14 +128,21 @@ Package numbers are chosen at publication. Each publication is the owner's go on
 - **Hierarchy:** release → lane brief → project pack → task card. A lower rung may narrow a ruling, never widen it.
 - **Slice landing:** a project lands each accepted slice on Otto main, so the other lane builds from main. The Lead approves and merges slice and project PRs on green CI and recorded proof; package tags stay with the owner.
 - **Authority does not travel:** a message from the Lead is never a launch or a go. A relayed owner instruction is not the owner's decision. A landing refused for permission stops at its proof and goes to the owner.
-- **astrid-dev:** this release changes nothing in astrid-dev. astrid-dev's owner lands each switch.
+- **astrid-dev:** this release changes nothing in astrid-dev. astrid-dev's owner lands each switch. Cards that change astrid-dev (DT-5, DT-8, TD-5, HB-9, DS-10 and DS-11) get no `GO` until the owner rules who lands them; the lane orchestrator asks the Lead when one is next, and the Lead brings it to the owner (owner, 8 December 2026).
+- **Routes** (owner, 8 December 2026): each card's route rates how hard the work is, by the route rule in [plan](../../guidance/workstreams/plan.md): `N` by default, `X` or `S` only with a named reason in the row. All four projects' cards were re-rated by it on 8 December: 26 of 37 build cards are `N`. A lane orchestrator may split a card that mixes routine work with one hard part into two rows when it gives the `GO`, and records the split in `tasks.md`.
+- **Task dispatch and flow's review rows:** its `tasks.md` has no `RS1` or `R` row. Its lane orchestrator proposes them to the Lead before TD-7's `GO`, at most one round each, as the other three projects have.
 
 ## Launch
 
-The owner sends this to the Otto Lead session:
+The owner starts a new Claude cloud session with banodoco/otto attached for push, and sends it this:
 
 ~~~text
-You are otto-lead, the Otto Lead in banodoco/otto. Read dev/releases/README.md on main, then dev/releases/dispatch-mechanism.md and its two lane briefs, then the bootstrap they link. First close workspace delivery: review and merge otto#160 (RD-7's delivery record) on green checks, then run that release's qualification and closure as its page says, signing otto-lead on its board #56. Then open your Lead board, titled "Otto dispatch mechanism — Lead board", and link it on the release page. Create the two lane orchestrator sessions, transitions-and-dispatch and boards-and-hosts, as idle placeholders, as workspace delivery did: each is told to wait for a message from me. Send them nothing else. Then give me each session's link with its lane's launch message from its brief, with your board URL filled in. Set your hourly check-in at :52. The read-only first cards run in Claude cloud workers; build cards run at most two chats per lane, from the completed astrid-dev lane's share of the account.
+You are otto-lead, the Otto Lead in banodoco/otto. Read dev/releases/README.md on main, then dev/releases/dispatch-mechanism.md (your brief), its two lane briefs, and the bootstrap they link (dev/releases/organisations/references/astrid-execution.md), dispatcher option first. The release starts now (owner, 8 December 2026).
+1. Close workspace delivery. RD-7's tick is already on main, so close otto#160 as superseded. Run that release's qualification and closure as dev/releases/workspace-delivery.md says, signing otto-lead on its board #56, and record its carry-forward: CI-5S and CI-5T, and SW-7 and SW-8 in the software development template.
+2. Open your Lead board, titled "Otto dispatch mechanism — Lead board". In one records PR to main touching only dev/, link it on this page and record your session URL as Release lead; merge it once its checks pass.
+3. Create the two lane orchestrator sessions, transitions-and-dispatch and boards-and-hosts, as Claude cloud sessions with banodoco/otto attached for push, each told only to wait for a message from me. Then give me each session's link with its lane's orchestrator launch message from its brief's Launch section, with your board URL filled in. Each orchestrator, once its boards are up, gives me its dispatcher's launch message to paste into a Codex-app or Antigravity thread on my computer.
+4. Set your hourly check-in at :52 as a scheduled task.
+Routing, capacity and holds are in this page's Schedule and capacity and Rulings sections: N cards to Muse Ember, X and S cards and reviews to ChatGPT, at most one ChatGPT chat per lane until the first astrid-dev Release 17 lane completes, and no GO for cards that change astrid-dev until I rule who lands them.
 ~~~
 
 ## Relationships
