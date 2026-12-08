@@ -23,6 +23,63 @@
 - [#3408](https://github.com/banodoco/astrid-dev/pull/3408): a reservation for a removed row could not be released;
 - [#3409](https://github.com/banodoco/astrid-dev/pull/3409): a holder's own start ACK was never read.
 
+**Live faults, 8 December 2026:** the first day with all three astrid-dev lanes on deployers. Each fault was fixed with a test that failed on main:
+- [#3598](https://github.com/banodoco/astrid-dev/pull/3598): accept refused a proof written under an earlier holder, and a run on the orchestrator's forward-merge;
+- [#3603](https://github.com/banodoco/astrid-dev/pull/3603): a board RELEASE of main's holder did not free the card for `task ready`, `--free` or `task claim`;
+- [#3605](https://github.com/banodoco/astrid-dev/pull/3605): a row that runs on the owner's computer was offered to a deployer that cannot run it;
+- [#3606](https://github.com/banodoco/astrid-dev/pull/3606): a landing refused for lack of permission was handed to another session instead of stopping at READY-PROOF;
+- [#3618](https://github.com/banodoco/astrid-dev/pull/3618): a card held for two slots with the orchestrator's move pending kept its slot, and a role that missed two of its slots read as healthy for two hours;
+- [#3631](https://github.com/banodoco/astrid-dev/pull/3631): accept refused a red proof that the orchestrator's forward-merge had since repaired, so four finished cards waited.
+
+**Principles from Release 17's first week of lanes (5–8 December 2026).** astrid-dev made 176 changes to its task tooling and lane guidance in six days. Each principle names its evidence and where it lands in this plan:
+
+1. **Fix the post, not the reader.** About 25 of the 176 taught a reader another spelling of the same fact:
+   - a READY-PROOF continued on later lines ([#3252](https://github.com/banodoco/astrid-dev/pull/3252), [#3341](https://github.com/banodoco/astrid-dev/pull/3341));
+   - a SHA ending its sentence ([#3516](https://github.com/banodoco/astrid-dev/pull/3516));
+   - a card id in lower case ([#3321](https://github.com/banodoco/astrid-dev/pull/3321));
+   - a client's appended footer ([#3230](https://github.com/banodoco/astrid-dev/pull/3230));
+   - a range in a Depends cell ([#3575](https://github.com/banodoco/astrid-dev/pull/3575)), and a full stop after the last id ([#3564](https://github.com/banodoco/astrid-dev/pull/3564));
+   - a repository's short name ([#3466](https://github.com/banodoco/astrid-dev/pull/3466)).
+
+   Each tolerance stood in for a contract missing at write time. Item 1: typed posts are checked when they are written, and readers stay strict.
+2. **Custody is the core state, and the useful question is whose move it is.** Holders were the largest group of fixes:
+   - release and re-claim ([#3528](https://github.com/banodoco/astrid-dev/pull/3528));
+   - an orchestrator as its own holder ([#3455](https://github.com/banodoco/astrid-dev/pull/3455));
+   - a recorded hold or wait that is not ready ([#3370](https://github.com/banodoco/astrid-dev/pull/3370), [#3116](https://github.com/banodoco/astrid-dev/pull/3116));
+   - a card closed on main that holds no writer ([#3461](https://github.com/banodoco/astrid-dev/pull/3461));
+   - #3603, #3605 and #3618 above.
+
+   Items 4 and 8: every holder state names its next mover, and admission and role queues read that one field.
+3. **Capacity belongs to the account and the route, not the lane, and it fails in two ways.**
+   - One account limit applies across lanes ([#3380](https://github.com/banodoco/astrid-dev/pull/3380)).
+   - A temporary limit waits a tick ([#3442](https://github.com/banodoco/astrid-dev/pull/3442), [#3521](https://github.com/banodoco/astrid-dev/pull/3521)), and a chat limited two ticks running is replaced ([#3544](https://github.com/banodoco/astrid-dev/pull/3544)).
+   - A route held for its quota until a stated time stops new starts on that route. Near-done cards finish on another route ([#3597](https://github.com/banodoco/astrid-dev/pull/3597)), and a review moves to another high-judgment route ([#3590](https://github.com/banodoco/astrid-dev/pull/3590)).
+
+   Item 5.
+4. **Time is declared slots, and fixed slots beat adaptive cadence.** Adaptive cadence ([#3182](https://github.com/banodoco/astrid-dev/pull/3182), [#3389](https://github.com/banodoco/astrid-dev/pull/3389)) gave way to fixed staggered 30-minute slots with nothing in between ([#3392](https://github.com/banodoco/astrid-dev/pull/3392), [#3616](https://github.com/banodoco/astrid-dev/pull/3616)):
+   - faster ticks competed for the one browser and the one account;
+   - launch prompts written by hand drifted from the slot table, and one deployer ran every 10 minutes.
+
+   Quiet is now measured in missed slots (#3618). Item 5, with HB-3 and HB-4.
+5. **Acceptance is evidence about an exact commit against a named base, by test id.** The bar is no new failures, never all green ([#2920](https://github.com/banodoco/astrid-dev/pull/2920), [#3405](https://github.com/banodoco/astrid-dev/pull/3405)). The proof may come from:
+   - an earlier holder, or a forward-merge (#3598, #3631);
+   - one proof per repository ([#3310](https://github.com/banodoco/astrid-dev/pull/3310));
+   - a hosted run when the worker has no git ([#3522](https://github.com/banodoco/astrid-dev/pull/3522)).
+
+   Item 6.
+6. **Authority does not travel.**
+   - A decision goes to the lowest role that can own it ([#3440](https://github.com/banodoco/astrid-dev/pull/3440), [#2914](https://github.com/banodoco/astrid-dev/pull/2914)).
+   - A relayed owner instruction is not the owner's decision.
+   - A refusal for permission stops where it is, at READY-PROOF, and goes to the role that decides (#3606).
+
+   Item 8, and declared transitions' decision refusals.
+7. **Shared tables contend; events don't.**
+   - Parallel lanes editing one `tasks.md` needed a merge rule for disjoint rows ([#3602](https://github.com/banodoco/astrid-dev/pull/3602)) and a records-only CI path ([#3591](https://github.com/banodoco/astrid-dev/pull/3591)).
+   - A cell length limit pushed notes onto posts ([#3343](https://github.com/banodoco/astrid-dev/pull/3343), [#3262](https://github.com/banodoco/astrid-dev/pull/3262)).
+
+   Item 1: board events are the source, and table cells are generated output, as declared transitions' state reader already says.
+8. **The tool-fix loop kept the lanes moving, and its size is the cost of principles 1 and 7.** The rule "any refusal for a tool reason: fix the tool, not the records" kept the records honest, at nearly 30 changes a day. TD-1 sorts each change into a declared rule, a fixture, or a form check at write time, so Otto's copy starts from the contract rather than from the patches.
+
 **Approach:** Pending. Next: TD-1 maps each astrid-dev command to Otto mechanism or local policy.
 
 **Challenge:** Pending.

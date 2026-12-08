@@ -17,18 +17,40 @@
 astrid-dev runs lanes on a *deployer*: one session per lane that claims cards, admits worker chats, accepts their proofs and releases dead ones, in place of one manager session per project ([astrid-dev Plan 127](https://github.com/banodoco/astrid-dev/tree/main/plans/127-task-deployer)). The commands live in astrid-dev's `scripts/otto_dev.py`. This project makes the general parts Otto mechanism.
 
 1. **Events.** Each typed board post becomes one event: its time, its scope (the plan board it is on), the task, the holder and the kind (claimed, started, proof, blocked, answered, merged, released). Every reader below works from this one stream. In astrid-dev the parsing lives in two places that drifted apart (`_dev_holder_states` and `task flow`'s `flow_stats`).
+   - **Checked when written.** A post is checked against its type when it is written. A post that does not match is refused at the post, with the form it should take; readers stay strict and never learn another spelling. About 25 of astrid-dev's 176 tooling changes from 5 to 8 December taught a reader another spelling of the same fact ([inputs](inputs.md#planning-evidence), principle 1).
+   - **Tables are output.** Progress cells are generated from events, never typed in, as declared transitions' state reader says. Parallel lanes editing one `tasks.md` were astrid-dev's main source of merge conflicts (principle 7).
 2. **Declared task statuses.** The workspace declares its statuses and the events that move a task between them, beside the transitions that post those events, instead of hard-coding them in a reader. astrid-dev's faults of 7 December 2026 are the fixtures, each one rule that was wrong in code:
    - a `delivered:` ACK posted after the holder had already answered its RESUME hid the holder's next stop ([#3386](https://github.com/banodoco/astrid-dev/pull/3386));
    - a start ACK the holder posted itself, as a manager-lane chat did, was never read, so the chat read as unstarted ([#3409](https://github.com/banodoco/astrid-dev/pull/3409));
    - a task closed on its board (the tool's MERGED post) read as open until its record tick reached main, so its dependents waited ([#3396](https://github.com/banodoco/astrid-dev/pull/3396));
-   - a reservation for a task whose row was removed (split into two cards) held a slot that nothing could free ([#3408](https://github.com/banodoco/astrid-dev/pull/3408)).
+   - a reservation for a task whose row was removed (split into two cards) held a slot that nothing could free ([#3408](https://github.com/banodoco/astrid-dev/pull/3408));
+   - a board RELEASE of a card's holder did not free the card ([#3603](https://github.com/banodoco/astrid-dev/pull/3603));
+   - a card closed on main still read as held by a writer ([#3461](https://github.com/banodoco/astrid-dev/pull/3461)).
 3. **Scope tree.** Workspace, release, lane, project, task, read from the workspace's existing relationships (`includes-project`) and the lane briefs. Every count, status and flag rolls up along it, and a project in no lane is shown as such rather than left out.
-4. **Holder states.** Each held task is in one state read from its board: unstarted, active, blocked, stale, nudged, proof, resume waiting, resume admitted. Only states that occupy a worker count as open; a blocked chat that is waiting on an answer does not.
+4. **Holder states and the next mover.** Each held task is in one state read from its board: unstarted, active, blocked, stale, nudged, proof, resume waiting, resume admitted, waiting on a decision, held for a route's quota, or released.
+   - **Next mover.** Each state names who moves next: the worker, the dispatcher, the orchestrator, the lead, the owner, or an outside wait with its expected time. Admission (item 5) and role queues (item 8) both read this one field. Custody was astrid-dev's largest group of fixes (principle 2).
+   - **Slots.** Only a state whose next mover is the worker occupies a slot. A blocked chat that is waiting on an answer does not.
+   - **Next move with the orchestrator.** When the orchestrator has been the next mover for two of its slots, the card becomes its obligation: finish it in the next slot or release it ([#3618](https://github.com/banodoco/astrid-dev/pull/3618)).
+   - **Where it runs.** A row that runs where no dispatcher's worker can, such as on the owner's computer, has the owner as its next mover from the start and is never admitted ([#3605](https://github.com/banodoco/astrid-dev/pull/3605)).
 5. **Admission under a capacity limit, on a fixed cadence.** A lane's dispatcher line sets its open-worker limit and new starts per tick. A workspace may set one limit shared across lanes that draw on the same account. Resumes are admitted before new starts. The cadence is configuration too: each role's fixed tick and its slot, staggered across the hour so lanes take turns at the shared limit (astrid-dev's lane cadence, [#3392](https://github.com/banodoco/astrid-dev/pull/3392): every 30 minutes, at most 3 new starts per tick).
+   - **Routes.** Capacity is counted per route: an account and a model on a host. A route is in one of three states:
+     - available;
+     - temporarily limited: wait one tick, and replace a chat that is limited two ticks running;
+     - held until a stated time: no new start goes on it.
+
+     A workspace may name a fallback route for a kind of work, such as a review on another high-judgment route. Near-done cards finish on the fallback while the main route is held (principle 3).
+   - **Fixed slots, one source.** One tick per slot, and nothing in between. The slot table is the only source: the host adapter sets each session's schedule and launch prompt from it (agent hosts and boards, HB-3), and health counts quiet in missed slots (HB-4). astrid-dev tried adaptive cadence and went back to fixed slots, for two reasons (principle 4):
+     - faster ticks competed for the shared browser and account;
+     - schedules written by hand into launch prompts drifted from the table.
 6. **Dispatch commands.** Claim for a holder, accept a proof mechanically (listing every refusal in one pass), and release a held task with a reason, carrying its notes. Three cases came from live use:
    - **Inherited red.** Accept takes a completed red run when the orchestrator's ruling on the proof says no test fails that does not also fail on a named base run: the bar is no new failures by test id ([#3405](https://github.com/banodoco/astrid-dev/pull/3405)).
    - **Removed row.** Release frees an open reservation whose task row no longer exists; it posts the release and edits no record ([#3408](https://github.com/banodoco/astrid-dev/pull/3408)).
    - **Closed on the board.** Claim refuses a task its board shows closed, and readiness reports the missing record tick as a check, not a hold ([#3396](https://github.com/banodoco/astrid-dev/pull/3396)).
+
+   Three more cases came on 8 December 2026 (principle 5):
+   - **Proof across holders and merges.** Accept takes a proof written under an earlier holder, and a run on the orchestrator's forward-merge ([#3598](https://github.com/banodoco/astrid-dev/pull/3598)). It also takes a red proof that the forward-merge has since repaired, when the orchestrator's ruling names that merge ([#3631](https://github.com/banodoco/astrid-dev/pull/3631)).
+   - **Proof venue.** A two-repository card needs one proof per repository ([#3310](https://github.com/banodoco/astrid-dev/pull/3310)). A worker with no git proves by a hosted run ([#3522](https://github.com/banodoco/astrid-dev/pull/3522)). Which venue applies comes from the host adapter's capabilities.
+   - **Released.** A board RELEASE frees the card for readiness, admission and claim ([#3603](https://github.com/banodoco/astrid-dev/pull/3603)).
 7. **Views.** A view is a scope, a window, metrics and flags, read from the events and statuses; nothing new is typed in.
    - **Flow:** held by state, admitted against the limit, time since the last start, and claim-to-proof and proof-to-accept durations.
    - **Pulse:** what happened in a window (default 3 hours) at release, lane and project level: counts of starts, proofs, accepts, blocks, answers and releases, each held task's state, and each project's event timeline, with flags (astrid-dev `task pulse`, [#3411](https://github.com/banodoco/astrid-dev/pull/3411)). The flags are `OVER CAP`, `IDLE SLOTS` (a free slot and a ready task, nothing started), `NO CLOSE` (tasks held, none accepted), `PROOF WAITING` (a proof unanswered over an hour), `SILENT CHATS` (stale or nudged holders) and `EMPTY QUEUE` (a free slot, no ready task).
@@ -39,6 +61,7 @@ astrid-dev runs lanes on a *deployer*: one session per lane that claims cards, a
    - **Scope.** A role's queue covers its span in the workspace: one project (manager), a lane's projects (orchestrator), or all lanes of a release (lead). `--owed-by` narrows any view to one role.
    - **Items.** Each one names the post to act on and the transition to run, and only the role that transition allows sees it as its own; that settles who accepts which proof.
    - **Escalation.** An overdue item is also shown to the next role up the workspace's escalation chain (dispatcher, orchestrator, lead, owner), so the lead's queue is mostly what is overdue anywhere.
+   - **Authority stays with the decider.** A refusal for permission opens an obligation for the role that decides. It is never discharged by handing the work to another session, and never by a relayed instruction. The work stops where it is, at its proof ([#3606](https://github.com/banodoco/astrid-dev/pull/3606), principle 6).
    - **Admission.** The dispatcher's admission (item 5) is its own queue under the capacity limit.
    - **Flags are obligations.** Each pulse flag is declared as an obligation with its owner: `IDLE SLOTS` the dispatcher's, `EMPTY QUEUE` and `PROOF WAITING` the orchestrator's, `NO CLOSE` the lead's. So a check-in acts on its queue rather than reading boards.
 9. **Adoption and migration.** Otto dev's lanes can run on it, and astrid-dev moves onto Otto's commands and deletes its own copies of:
@@ -80,4 +103,10 @@ Consumes HB-2's board reader, declared transitions' state reader and guarded com
 
 ## Completion
 
-To be set at TD-1. At minimum: each status fixture in item 2 reads as a hand reading of its board does; a fixture lane where the flow and pulse views' counts, durations and events match a hand count of its board posts, admission refuses a start over a shared limit, and a blocked holder does not occupy a slot. A fixture release where each role's queue lists exactly the obligations a hand reading assigns it, and an overdue one also appears one level up.
+To be set at TD-1. At minimum: each status fixture in item 2 reads as a hand reading of its board does; a fixture lane where the flow and pulse views' counts, durations and events match a hand count of its board posts, admission refuses a start over a shared limit, and a blocked holder does not occupy a slot. A fixture release where each role's queue lists exactly the obligations a hand reading assigns it, and an overdue one also appears one level up. And the 8 December cases:
+- a post that does not match its type is refused when it is written;
+- a released holder frees its card;
+- a proof repaired by a forward-merge is accepted on the orchestrator's ruling;
+- a row that runs on the owner's computer is never admitted;
+- a route held until a time admits no start;
+- each session's schedule is generated from the slot table.
