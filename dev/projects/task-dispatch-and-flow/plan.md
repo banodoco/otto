@@ -4,13 +4,13 @@
 
 **Goal:** Any Otto workspace can run a lane's tasks through one dispatcher session that admits work under a shared capacity limit. Anyone can see the lane's flow: what is waiting, held, blocked and done, and how long each step takes. Each role, at any level, can see what is waiting on it next.
 
-**Status:** queued
+**Status:** prepared
 
-**Owner:** POM; manager not yet assigned
+**Owner:** `transitions-dispatch-manager`, the transitions-and-dispatch lane's manager, under `transitions-dispatch-orchestrator`
 
 **Estimate:** not given. Size it at TD-1.
 
-**Waiting on:** the owner's go to resume the [organisations release](../../releases/organisations.md), which is paused and third in the [release order](../../releases/README.md#release-order). Then TD-2 onward wait on declared transitions' shared state reader (DT-2) and agent hosts and boards' board reader (HB-2) landing on main. The [mechanism lane brief](../../releases/organisations/briefs/mechanism.md) says when each card starts.
+**Waiting on:** the owner's launch of the [dispatch mechanism](../../releases/dispatch-mechanism.md) release (8 December 2026). The [transitions-and-dispatch lane brief](../../releases/dispatch-mechanism/briefs/transitions-and-dispatch.md) says when each card starts: the read-only first card at launch, in a Claude cloud worker; build cards once the owner assigns ChatGPT capacity. Cross-project waits are on specific cards landing on main, listed in the [release's joins](../../releases/dispatch-mechanism.md#joins-between-lanes).
 
 ## Outcome and scope
 
@@ -93,9 +93,9 @@ The owner decided both open questions on 7 December 2026 ([inputs](inputs.md#own
 1. **TD-1, inventory.** Read-only. It starts at the mechanism lane's launch, alongside DT-1 and HB-1.
 2. **TD-7 onward** wait until declared transitions' shared state reader (DT-2) and HB-2's board reader land on main, so they build on them rather than on astrid-dev's free-text parsing.
 3. **TD-7 builds the event stream, declared statuses and the scope tree;** TD-2 builds holder states, admission and cadence on them; TD-3, TD-4 and TD-6 follow it.
-4. **TD-5 adopts and migrates.** astrid-dev's part waits for astrid-dev adoption's AD-4, as the release's rulings require, and joins its single cutover.
+4. **TD-5 adopts and migrates.** astrid-dev moves one command family at a time, shadow then switch ([release page](../../releases/dispatch-mechanism.md#adoption), [otto#168](https://github.com/banodoco/otto/issues/168)): `task ready --held/--free`, `task claim/accept/release`, and `task pulse/flow`.
 
-The placement is the owner's D2; the [mechanism lane brief](../../releases/organisations/briefs/mechanism.md) says when each card starts, and [tasks](tasks.md) holds the cards.
+The placement is the owner's D2; the [transitions-and-dispatch lane brief](../../releases/dispatch-mechanism/briefs/transitions-and-dispatch.md) says when each card starts, and [tasks](tasks.md) holds the cards.
 
 ## Interfaces and handoff
 

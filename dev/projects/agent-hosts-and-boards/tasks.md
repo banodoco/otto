@@ -24,4 +24,4 @@ Draft cards. Before dispatch, pin exact inputs, reserve paths and agree proof an
 | HB-7 Host-specific guidance moved beside adapters | S | HB-3 | `guidance/` | No host text left in core guidance | [ ] |
 | HB-8 Otto dev's lanes run on it | X | HB-3, HB-4, HB-5, HB-6, HB-7 | `dev/` | A live addressed message wakes a session; health and usage reports on Otto dev | [ ] |
 | R Final review, one round, then the owner's release | S | HB-8 | Read-only, then release | Verdict, package identity, receipt | [ ] |
-| HB-9 astrid-dev adopts | X | R | Within astrid-dev's window, one cutover using the AD-4 receipt | A real handoff verified before the listed scripts retire; parity on its boards; tested revert | [ ] |
+| HB-9 astrid-dev adopts | X | R | In astrid-dev's own release, one family at a time: shadow for a full day of slots, then switch | A real handoff verified before the listed scripts retire; parity on its boards; tested revert | [ ] |

@@ -16,7 +16,7 @@
 
 **Review rounds:** Pending — propose proportionate review after the approach is known.
 
-**Run start:** Prepared — [templates lane](../../releases/organisations/briefs/templates.md) of the [organisations release](../../releases/organisations.md); waiting for the owner's go on that brief. The brief says when each card starts.
+**Run start:** Deferred, in no release (owner, 8 December 2026). It left the organisations release's templates lane; see the [release order](../../releases/README.md#release-order).
 
 ## Owner decisions
 

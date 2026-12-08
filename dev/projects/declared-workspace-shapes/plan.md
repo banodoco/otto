@@ -4,9 +4,9 @@
 
 **Goal:** A workspace declares the shape of its records in `otto.toml`: fields, links, keyed tables, dates, issue references and the lists people read. Otto checks and generates everything that follows, so Astrid Marketing runs with no local Python for common shape and astrid-dev keeps only its genuine domain rules.
 
-**Status:** active
+**Status:** prepared
 
-**Owner:** otto-shapes-manager
+**Owner:** `boards-hosts-manager`, the boards-and-hosts lane's manager, under `boards-hosts-orchestrator`
 
 **Estimate:** Provisional, to be measured at DS-1:
 - about 2 weeks of engineering for the Otto capability and Marketing adoption;
@@ -14,7 +14,7 @@
 
 Package and review waits are excluded. Split any card over three days before dispatch.
 
-**Waiting on:** the owner's go on the [mechanism lane brief](../../releases/organisations/briefs/mechanism.md), which says when each card starts. Cross-project waits are on specific cards landing on main, listed in the [release's joins](../../releases/organisations.md#joins-between-lanes).
+**Waiting on:** the owner's launch of the [dispatch mechanism](../../releases/dispatch-mechanism.md) release (8 December 2026). The [boards-and-hosts lane brief](../../releases/dispatch-mechanism/briefs/boards-and-hosts.md) says when each card starts: the read-only first card at launch, in a Claude cloud worker; build cards once the owner assigns ChatGPT capacity. Cross-project waits are on specific cards landing on main, listed in the [release's joins](../../releases/dispatch-mechanism.md#joins-between-lanes).
 
 ## Outcome and scope
 
@@ -94,7 +94,7 @@ The second supported header bindings, after five bindings reproduced all 22 Mark
 3. **DS-2 to DS-7 harden it.**
 4. **DS-8 and R qualify it**, and an Otto minor version is released after M2.
 5. **Marketing adopts in one PR (DS-9).**
-6. **astrid-dev adopts in two steps after AD-4 (DS-10, DS-11).**
+6. **astrid-dev adopts in two steps (DS-10, DS-11),** each as one family, shadow then switch ([otto#168](https://github.com/banodoco/otto/issues/168)).
 7. **Otto dev and the starter follow (DS-12).**
 
 Run DS-1 in a Claude cloud worker session, not through the shared Chrome ([organisations bootstrap](../../releases/organisations/references/astrid-execution.md#ds-1-runs-in-a-claude-cloud-session)). Details are in [tasks.md](tasks.md). Recording this plan does not authorize implementation.

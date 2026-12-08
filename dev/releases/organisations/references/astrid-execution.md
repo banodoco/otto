@@ -1,5 +1,5 @@
 ---
-description: Bind pinned astrid-dev release, Lead and lane procedures to Otto for the organisations release, until Otto ships its own.
+description: Bind pinned astrid-dev release, Lead and lane procedures to Otto for the dispatch mechanism and organisations releases, until Otto ships its own.
 ---
 
 # Organisations release: execution bootstrap
@@ -75,6 +75,12 @@ Every command or script the bound pages name, and what to do here instead. A com
 | `releases/<N>.md`, `release/<N>/main`, `plans/<PP>-<slug>/`, `task/<PP>/<id>`, `board: lane <lane> plan <PP>` | Everywhere | The [bindings](#bindings) above. A manager board is titled `Otto organisations — <lane> lane — <project> manager board`. |
 
 ## The ChatGPT option
+
+**In the [dispatch mechanism](../../dispatch-mechanism.md) release** (owner, 8 December 2026):
+- read `dev/releases/dispatch-mechanism/briefs/<lane>.md` and `dev/releases/dispatch-mechanism.md` wherever this page names the organisations release's paths;
+- one manager runs both of the lane's projects, so "your project" means the card's project, and the manager reads both project boards;
+- its read-only first cards run in Claude cloud workers, as [DS-1](#ds-1-runs-in-a-claude-cloud-session) does;
+- the manager's check-in minutes come from the release page's slot table.
 
 Both lanes run on the ChatGPT option (owner, 5 December 2026), as workspace-delivery's lane has since 2 December. Each project's manager is a Codex-app thread on the owner's computer, which the owner opens by hand. The manager runs each task in a fresh ChatGPT chat, by astrid-dev's [ChatGPT manager workstream](https://github.com/banodoco/astrid-dev/blob/ae7668371964c3975bd7e9c8f40eb96e83ba35c7/agent/roles/manager/chatgpt-chats.md), using [the Codex app](https://github.com/banodoco/astrid-dev/blob/ae7668371964c3975bd7e9c8f40eb96e83ba35c7/agent/shared/workstreams/codex-app.md) for its automation, chats and Chrome. Each chat follows [do one task in a ChatGPT chat](https://github.com/banodoco/astrid-dev/blob/ae7668371964c3975bd7e9c8f40eb96e83ba35c7/agent/roles/worker/chatgpt-task.md). Read them with [instead of astrid-dev's commands](#instead-of-astrid-devs-commands). This section wins over those pages, and the lane brief wins over this section.
 

@@ -10,13 +10,13 @@
 
 All of this works without astrid-dev's scripts.
 
-**Status:** active
+**Status:** prepared
 
-**Owner:** otto-hosts-manager
+**Owner:** `boards-hosts-manager`, the boards-and-hosts lane's manager, under `boards-hosts-orchestrator`
 
 **Estimate:** not given. Size it at HB-1. Independent of declared workspace shapes and declared transitions.
 
-**Waiting on:** the owner's go on the [mechanism lane brief](../../releases/organisations/briefs/mechanism.md), which says when each card starts. Cross-project waits are on specific cards landing on main, listed in the [release's joins](../../releases/organisations.md#joins-between-lanes).
+**Waiting on:** the owner's launch of the [dispatch mechanism](../../releases/dispatch-mechanism.md) release (8 December 2026). The [boards-and-hosts lane brief](../../releases/dispatch-mechanism/briefs/boards-and-hosts.md) says when each card starts: the read-only first card at launch, in a Claude cloud worker; build cards once the owner assigns ChatGPT capacity. Cross-project waits are on specific cards landing on main, listed in the [release's joins](../../releases/dispatch-mechanism.md#joins-between-lanes).
 
 ## Outcome and scope
 
@@ -74,7 +74,7 @@ All of this works without astrid-dev's scripts.
   - `scripts/board_health.py`, `model_usage.py` and `run_prepare.py`;
   - the generic part of `boards.py`.
 
-  One cutover with a tested revert, using astrid-dev adoption's AD-4 receipt. A real handoff is verified before the scripts retire and before the astrid-dev owner closes Plan 119 as superseded.
+  astrid-dev moves one command family at a time, shadow then switch ([release page](../../releases/dispatch-mechanism.md#adoption), [otto#168](https://github.com/banodoco/otto/issues/168)): board post and health form one family. Each switch has a tested revert, and a real handoff is verified before the scripts retire and before the astrid-dev owner closes Plan 119 as superseded.
 
 **Out of scope:**
 - the content of a workspace's operating model ([organisation templates](../organisation-templates/plan.md), [software development template](../software-development-template/plan.md));

@@ -12,9 +12,7 @@ The [vision](vision.md) records where we are going. Use [gaps](gaps/templates/ga
 <!-- Generated view: now; sources: otto.toml, project plan.md and inputs.md files. Do not edit. -->
 ### Active projects
 
-- [Agent hosts and boards](projects/agent-hosts-and-boards/plan.md)
-- [Declared transitions](projects/declared-transitions/plan.md)
-- [Declared workspace shapes](projects/declared-workspace-shapes/plan.md)
+None.
 
 ### Open decisions
 

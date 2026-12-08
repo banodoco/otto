@@ -2,28 +2,30 @@
 
 A release groups accepted project outcomes, their lanes, qualification and adoption. Its identifier is independent of an Otto package version: one organizational release can need prerequisite package milestones before its final integrated adoption.
 
-| Release | Lane | Projects | State |
+| Release | Lanes | Projects | State |
 | --- | --- | --- | --- |
-| [Workspace delivery](workspace-delivery.md) | [workspace-delivery](workspace-delivery/briefs/workspace-delivery.md), board [#56](https://github.com/banodoco/otto/issues/56) | Foundation, release/lane delivery, contribution automation and change-aware validation; canonical membership in the lane | Closing, first in the release order; M2 released as Otto v0.4.0 |
-| [Organisations from Otto](organisations.md) | [mechanism](organisations/briefs/mechanism.md) and [templates](organisations/briefs/templates.md); boards opened at launch | Declared workspace shapes, declared transitions, agent hosts and boards, task dispatch and flow; organisation templates, software development template, workspace management, guided organisation design | Paused; third in the release order, after the astrid-dev adoption |
+| [Workspace delivery](workspace-delivery.md) | [workspace-delivery](workspace-delivery/briefs/workspace-delivery.md), board [#56](https://github.com/banodoco/otto/issues/56) | Foundation, release/lane delivery, contribution automation and change-aware validation | Closing, first in the release order; M2 released as Otto v0.4.0 |
+| [Dispatch mechanism](dispatch-mechanism.md) | [transitions-and-dispatch](dispatch-mechanism/briefs/transitions-and-dispatch.md) and [boards-and-hosts](dispatch-mechanism/briefs/boards-and-hosts.md); boards opened at launch | Declared transitions, task dispatch and flow; agent hosts and boards, declared workspace shapes | Prepared, second; starts on the owner's launch of the Otto Lead |
+| [Organisations from Otto](organisations.md) | [templates](organisations/briefs/templates.md) | Software development template and organisation templates | Paused, fourth; starts after the dispatch mechanism's D1 package |
 
 ## Release order
 
-The owner set this order on 6 December 2026. Each release starts only on the owner's go, and moving work between releases needs the owner.
+The owner set this order on 8 December 2026, replacing the order of 6 December. Each release starts only on the owner's go, and moving work between releases needs the owner.
 
-1. **[Workspace delivery](workspace-delivery.md): closing.** M2 is released as Otto v0.4.0 and RD-7 has landed. What remains: the delivery manager records RD-7, then the release's qualification and closure on its four Otto projects.
-2. **[astrid-dev adoption](../projects/astrid-dev-adoption/plan.md): planned, queued.** It was taken out of workspace delivery on 6 December 2026 so that it runs afterwards, as its own run, on the owner's go. Its plan and cards are ready: AD-2a → AD-RC → AD-2b → AD-5 → R, with AD-3, AD-4 and AD-G alongside. Its manager slot and board [#72](https://github.com/banodoco/otto/issues/72) are kept. Nothing has been changed in astrid-dev yet.
-3. **[Organisations from Otto](organisations.md): paused.** It resumes after the astrid-dev adoption, and both of its lanes start then:
-   - mechanism: declared shapes, then declared transitions, then task dispatch and flow, with agent hosts and boards alongside;
-   - templates: organisation templates, then the software development template, with workspace management and guided design alongside.
+1. **[Workspace delivery](workspace-delivery.md): closing.** M2 is released as Otto v0.4.0 and RD-7 has landed. The Otto Lead merges RD-7's record ([#160](https://github.com/banodoco/otto/pull/160)), then runs the release's qualification and closure.
+2. **[Dispatch mechanism](dispatch-mechanism.md): prepared.** It was the organisations release's mechanism lane, made its own release with two lanes. Its read-only first cards start at launch, in Claude cloud workers. Its build cards start when the owner assigns ChatGPT capacity.
+3. **[astrid-dev adoption](../projects/astrid-dev-adoption/plan.md): runs inside astrid-dev's releases, from Release 18.** It is no longer an Otto release:
+   - the foundation and contribution-automation steps (AD-2a, AD-RC, AD-2b, AD-3 and AD-G) land as astrid-dev changes in its Release 18;
+   - each dispatch command family switches from shadow as the dispatch mechanism lands it, one family at a time ([otto#168](https://github.com/banodoco/otto/issues/168));
+   - AD-4, adopting the release and lane workflow, moved to the software development template, so astrid-dev moves once.
+4. **[Organisations from Otto](organisations.md): paused.** It now holds the templates lane only: the software development template, and organisation templates' core (inherit by pin, upgrade with a preview). It starts after the dispatch mechanism's D1 package.
 
-   It takes over work from the earlier steps:
-   - From RD-7: SW-7 retires the workspace-delivery bootstrap and switches its callers, and SW-8 retires `dev/delivery.py`.
-   - From the astrid-dev adoption: AD-RC's rule mapping and AD-G's Otto issues are SW-1's input, and AD-4's receipt is HB-9's input. astrid-dev's single cutover (DS-10, SW-9, HB-9 and TD-5) starts from the adopted workspace.
-   - Its first package follows M2.
+**Deferred, in no release** (owner, 8 December 2026): [workspace management](../projects/workspace-management/plan.md), [guided organisation design](../projects/guided-organisation-design/plan.md), and publishing outside templates (organisation templates' TM-6). They return when there are more than about three workspaces.
 
 **Why this order:**
-- astrid-dev changes in one release at a time.
-- The two organisations lanes build on the delivery workflow in real use, not on a bootstrap.
+- **Lessons first.** The dispatch mechanism is where astrid-dev's Release 17 lessons land, and it is what astrid-dev needs next. Until it ships, astrid-dev keeps growing its own copies, at nearly 30 tooling changes a day in that week.
+- **astrid-dev changes in its own releases, one at a time.** Each family switches when its shadow matches, so no single cutover holds every lane at risk.
+- **One move.** astrid-dev adopts the release and lane workflow once, from the software development template, rather than first from a bootstrap copy of its own procedures.
+- **Capacity.** Otto's lanes share the owner's ChatGPT account with astrid-dev's lanes, so their build cards wait for the owner to assign capacity. Their slots are staggered clear of astrid-dev's.
 
 Start with the release master, then the lane brief and the assigned project pack. Project folders stay under [projects](../projects/README.md); task progress remains in each project's tasks.md. Release documents use lowercase slug filenames; this index is not a release record. Only actual lane briefs belong in a release's briefs directory; supporting material belongs in references or evidence.
