@@ -60,7 +60,7 @@
    - faster ticks competed for the one browser and the one account;
    - launch prompts written by hand drifted from the slot table, and one deployer ran every 10 minutes.
 
-   Quiet is now measured in missed slots (#3618). Item 5, with HB-3 and HB-4.
+   Quiet is now measured in missed slots (#3618). A slot belongs to the tick that serves it, however late the host starts it. Antigravity starts ticks about 10 minutes late, and a deployer that read its slot as a clock window skipped every tick ([#3645](https://github.com/banodoco/astrid-dev/pull/3645)). Item 5, with HB-3 and HB-4.
 5. **Acceptance is evidence about an exact commit against a named base, by test id.** The bar is no new failures, never all green ([#2920](https://github.com/banodoco/astrid-dev/pull/2920), [#3405](https://github.com/banodoco/astrid-dev/pull/3405)). The proof may come from:
    - an earlier holder, or a forward-merge (#3598, #3631);
    - one proof per repository ([#3310](https://github.com/banodoco/astrid-dev/pull/3310));
