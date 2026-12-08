@@ -30,6 +30,8 @@ Otto v0.3.0 already checks guards before any effect, preflights every effect, su
   - **decisions,** which refuse and name the role that decides and the exact step that clears them;
   - **fixes,** which are form problems the command repairs itself as an ordinary effect. A fix shows in the dry run and never refuses.
 
+  A gate may name the recorded decisions that satisfy it (a ruling of no new failures against a base run, a forward-merge's run standing for the proof, a known-red entry), so a new exception is a declared decision rather than new code. The holder gate compares actors, a role plus its session resolved in one place, never a mailbox name against a session id ([task dispatch and flow](../task-dispatch-and-flow/plan.md), items 4 and 6; astrid-dev [#3684](https://github.com/banodoco/astrid-dev/pull/3684)).
+
   A refusal lists every gate and decision in one pass, grouped by the role that acts. A plain string stays a gate, so existing registrations keep working.
 
   The second addition is a **state reader:** a named local reader that a declaration binds once per invocation, with its result passed to every guard and effect. Card state is derived from what the tool and the host already hold (board markers, branch tips, proof runs on an exact commit), not parsed from a table cell. Table cells become output only.
