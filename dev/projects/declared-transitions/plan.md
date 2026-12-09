@@ -10,7 +10,7 @@
 
 **Estimate:** Provisional 5–8 engineering days for the first slice: the contract, declaration bodies, one astrid-dev command family and the Marketing launch, all against one integrated candidate. The remaining astrid-dev commands are re-estimated after DT-5 from the callbacks that actually remain. External waits are separate from effort: Plan 117 landing, the owner's approvals, a Friday, and credentials.
 
-**Waiting on:** the owner's launch of the [dispatch mechanism](../../releases/dispatch-mechanism.md) release (8 December 2026). The [transitions-and-dispatch lane brief](../../releases/dispatch-mechanism/briefs/transitions-and-dispatch.md) says when each card starts: the read-only first card at launch, in a Claude cloud worker; build cards from the completed astrid-dev lane's share of the account. The release starts when the first of astrid-dev's Release 17 lanes completes. Cross-project waits are on specific cards landing on main, listed in the [release's joins](../../releases/dispatch-mechanism.md#joins-between-lanes).
+**Waiting on:** the owner's launch of the [dispatch mechanism](../../releases/dispatch-mechanism.md) release, which starts without waiting for an astrid-dev Release 17 lane. DT-1 starts in a Claude cloud worker; N build cards use Ember and X/S cards and reviews use the release's shared ChatGPT capacity. Cross-project waits are on specific cards landing on main, listed in the [release's joins](../../releases/dispatch-mechanism.md#joins-between-lanes).
 
 ## Outcome and scope
 
@@ -55,7 +55,7 @@ Otto v0.3.0 already checks guards before any effect, preflights every effect, su
   - **astrid-dev:** `task claim`, `task close` and `task accept` together, on astrid-dev `main` at dispatch, sharing one state reader. Behavioural assertions are frozen by outcome (status, effects, and each refusal's kind and role), not by message text. Smoke tests run through `otto` and `scripts/astrid_dev.py`, with proof that the retired Python cannot supply the result;
   - **Marketing:** `campaign-launch`, on disposable records, with fake two-channel transports, an injected clock, partial-failure recovery and a separate live scratch Discord send.
 - **Guidance and a discovery proof.** A "declare a command" page, reachable from the installed starter. A fresh low-cost actor writes a declaration from the front door, and that exact file is then executed. The actor's judgement and the execution receipts are kept as separate evidence.
-- **Live record migration (DT-M).** The records already written are migrated, not just the code:
+- **Live record migration (DT-M1/M2/M3).** The records already written are migrated, not just the code:
   - every live card's record shapes are inventoried;
   - the new readers run in shadow beside the old code on every live card;
   - legacy shapes are either read as they are or normalised by one reviewed, idempotent effect;
@@ -89,13 +89,13 @@ Every finding was accepted; see [dispositions](inputs.md#sense-check-disposition
 
 ## Sequence and readiness
 
-1. **DT-1, inventory and contract.** Read-only.
+1. **DT-1, inventory and contract.** Read-only. DT-M1 inventories live record shapes after it.
 2. **RS1,** reviewing the contract and the two worked declarations.
-3. **DT-2 (declaration bodies, bindings and named rules) and DT-3 (built-ins and the safe-send contract),** sequenced because both touch the loader. DT-4 (guidance and the discovery proof) follows DT-2.
-4. **DT-5 (astrid-dev `task claim`, `task close` and `task accept` trial) and DT-6 (Marketing launch trial),** run in parallel against the same installable candidate. DT-M (live record migration) runs its inventory and shadow comparison beside DT-5, on the same candidate.
-5. **R** on that exact integrated candidate.
-6. **DT-7: publication and adoption,** after the owner's tag. astrid-dev cuts over only once DT-M's shadow comparison shows no unexplained difference.
-7. **DT-8: the remaining astrid-dev commands,** after re-estimation. **Overlap with the [software development template](../software-development-template/plan.md), recorded 5 December 2026:** SW-2 ships the generic lifecycle commands (project new, ready, claim, complete and move; task claim and close; review start and verdict) in the template, and SW-9 moves astrid-dev onto them in one cutover shared with DT-5/7/8. If the owner settles the template's D1 as recommended, DT-8 keeps only astrid-dev's local command families, and declared transitions stays the engine, the `task close` trial and the Marketing launch.
+3. **DT-2** builds declaration bodies, bindings and named rules. DT-3a (admitted built-ins), DT-3b (the safe-send helper) and DT-4 (guidance and discovery) then run in parallel on disjoint scopes.
+4. **DT-5 and DT-6** run in parallel against the same installable candidate. DT-M2 compares the DT-5 reader in shadow beside the retired code and prepares any normalisation dry run.
+5. **R** reviews that exact integrated candidate and DT-M2's zero-difference shadow evidence, before any live cutover.
+6. **DT-7: publication and adoption,** after the owner's tag. DT-M3 then performs the live cutover and its 24-hour recheck with a tested revert.
+7. **DT-8: the remaining astrid-dev commands,** split into one N row per family after re-estimation. **Overlap with the [software development template](../software-development-template/plan.md), recorded 5 December 2026:** SW-2 ships the generic lifecycle commands (project new, ready, claim, complete and move; task claim and close; review start and verdict) in the template, and SW-9 moves astrid-dev onto them in one cutover shared with DT-5/7/8. If the owner settles the template's D1 as recommended, DT-8 keeps only astrid-dev's local command families, and declared transitions stays the engine, the `task close` trial and the Marketing launch.
 
 A product defect found by a consumer goes back to its owning card and produces a successor candidate. See [tasks](tasks.md).
 
@@ -129,7 +129,7 @@ release-lane-delivery may adopt the facility for a specific shared operation if 
    - the inventory reports transition-only Python, declaration size and newly maintained Otto code separately.
 
    Acceptance is preserved behaviour and fewer duplicated rules, not a line-count target.
-3. **astrid-dev's live records survive the cutover (DT-M):**
+3. **astrid-dev's live records survive the cutover (DT-M1/M2/M3):**
    - an inventory of every live card's record shape, reproducible by command;
    - a shadow comparison of the old and new readers on every live card (closed, holder, dependency satisfied), with zero unexplained differences before cutover and again 24 hours after;
    - any normalisation applied by one idempotent effect whose dry run the Lead reviewed, with no record edited by hand;

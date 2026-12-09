@@ -8,9 +8,9 @@
 
 **Owner:** `transitions-dispatch-manager`, the transitions-and-dispatch lane's manager, under `transitions-dispatch-orchestrator`
 
-**Estimate:** not given. Size it at TD-1.
+**Estimate:** not given. TD-1a sizes the inventory and TD-1b fixes the build-card estimates.
 
-**Waiting on:** the owner's launch of the [dispatch mechanism](../../releases/dispatch-mechanism.md) release (8 December 2026). The [transitions-and-dispatch lane brief](../../releases/dispatch-mechanism/briefs/transitions-and-dispatch.md) says when each card starts: the read-only first card at launch, in a Claude cloud worker; build cards from the completed astrid-dev lane's share of the account. The release starts when the first of astrid-dev's Release 17 lanes completes. Cross-project waits are on specific cards landing on main, listed in the [release's joins](../../releases/dispatch-mechanism.md#joins-between-lanes).
+**Waiting on:** the owner's launch of the [dispatch mechanism](../../releases/dispatch-mechanism.md) release, which starts without waiting for an astrid-dev Release 17 lane. TD-1a starts in a Claude cloud worker; N build cards use Ember and X/S cards and reviews use the release's shared ChatGPT capacity. Cross-project waits are on specific cards landing on main, listed in the [release's joins](../../releases/dispatch-mechanism.md#joins-between-lanes).
 
 ## Outcome and scope
 
@@ -89,7 +89,7 @@ Out of scope: opening worker chats (a host adapter's job), reviews, and the work
 
 ## Existing work and decision
 
-Built and in daily use in astrid-dev (see [inputs](inputs.md#planning-evidence)). It rests on [declared transitions](../declared-transitions/plan.md) for guarded commands and its shared state reader, and on [agent hosts and boards](../agent-hosts-and-boards/plan.md) for board reading (HB-2) and health signals (HB-4).
+Built and in daily use in astrid-dev (see [inputs](inputs.md#planning-evidence)). It rests on [declared transitions](../declared-transitions/plan.md) for guarded commands and its shared state reader, and on [agent hosts and boards](../agent-hosts-and-boards/plan.md) for board reading (HB-2a/HB-2b) and health signals (HB-4).
 
 Not folded into an existing project:
 - [Agent hosts and boards](../agent-hosts-and-boards/plan.md) covers sessions, delivery and health, not which task a session works on or admission.
@@ -100,20 +100,20 @@ The owner decided both open questions on 7 December 2026 ([inputs](inputs.md#own
 
 ## Sequence and readiness
 
-1. **TD-1, inventory.** Read-only. It starts at the mechanism lane's launch, alongside DT-1 and HB-1.
-2. **TD-7 onward** wait until declared transitions' shared state reader (DT-2) and HB-2's board reader land on main, so they build on them rather than on astrid-dev's free-text parsing.
-3. **TD-7 builds the event stream, declared statuses and the scope tree;** TD-2 builds holder states, admission and cadence on them; TD-3, TD-4 and TD-6 follow it.
-4. **TD-5 adopts and migrates.** astrid-dev moves one command family at a time, shadow then switch ([release page](../../releases/dispatch-mechanism.md#adoption), [otto#168](https://github.com/banodoco/otto/issues/168)): `task ready --held/--free`, `task claim/accept/release`, and `task pulse/flow`.
+1. **TD-1a, inventory.** Read-only at launch. TD-1b then sets the mechanism contract, final cards and test inventory; RS1 reviews them.
+2. **TD-7** waits for RS1 plus main-landed DT-2 and HB-2a/HB-2b, then builds the event stream, declared statuses and scope tree.
+3. **TD-2a/2b** add holder states, cadence and admission after TD-7 and HB-3. **TD-4** builds views independently after TD-7 and HB-4. **TD-6a** owns the known-red register; TD-3 consumes it with admission, and TD-6b consumes it with TD-4's flags.
+4. **R** proves the integrated reader contracts before adoption. **TD-5a** runs one Otto-dev lane; **TD-5b** then moves astrid-dev one command family at a time, shadow then switch ([release page](../../releases/dispatch-mechanism.md#adoption), [otto#168](https://github.com/banodoco/otto/issues/168)): `task ready --held/--free`, `task claim/accept/release`, and `task pulse/flow`.
 
 The placement is the owner's D2; the [transitions-and-dispatch lane brief](../../releases/dispatch-mechanism/briefs/transitions-and-dispatch.md) says when each card starts, and [tasks](tasks.md) holds the cards.
 
 ## Interfaces and handoff
 
-Consumes HB-2's board reader, declared transitions' state reader and guarded commands, and HB-4's settings for thresholds. Declared transitions' holder gate compares actors (item 4) rather than labels, and its gates accept the decisions this project declares (item 6); both are asks of that project, recorded in its plan. Produces the event stream, declared statuses, holder states, admission, the flow, pulse and readiness views and role queues as commands; statuses and obligations are declared beside the transitions that post and discharge them; HB-4 may read the flow view for its load signal.
+Consumes HB-2a/2b's board reader and writes, declared transitions' DT-2 state reader and guarded commands, HB-3's host schedules and HB-4's settings for thresholds. Declared transitions' holder gate compares actors (item 4) rather than labels, and its gates accept the decisions this project declares (item 6); both are asks of that project, recorded in its plan. Produces the event stream, declared statuses, holder states, admission, the flow, pulse and readiness views and role queues as commands; statuses and obligations are declared beside the transitions that post and discharge them; HB-4 may read the flow view for its load signal.
 
 ## Completion
 
-To be set at TD-1. At minimum: each status fixture in item 2 reads as a hand reading of its board does; a fixture lane where the flow and pulse views' counts, durations and events match a hand count of its board posts, admission refuses a start over a shared limit, and a blocked holder does not occupy a slot. A fixture release where each role's queue lists exactly the obligations a hand reading assigns it, and an overdue one also appears one level up. And the 8 December cases:
+TD-1b sets the final contracts and test inventory. At minimum: each status fixture in item 2 reads as a hand reading of its board does; a fixture lane where the flow and pulse views' counts, durations and events match a hand count of its board posts, admission refuses a start over a shared limit, and a blocked holder does not occupy a slot. A fixture release where each role's queue lists exactly the obligations a hand reading assigns it, and an overdue one also appears one level up. And the 8 December cases:
 - a post that does not match its type is refused when it is written;
 - a released holder frees its card;
 - a proof repaired by a forward-merge is accepted on the orchestrator's ruling;

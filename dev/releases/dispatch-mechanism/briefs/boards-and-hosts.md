@@ -28,10 +28,10 @@ Board post, read and watch, with checks at write time, are released. Host adapte
 
 | Project | Starts when | Branch |
 | --- | --- | --- |
-| [Agent hosts and boards](../../../projects/agent-hosts-and-boards/plan.md) | **At launch:** HB-1, the read-only contracts and inventory, in a Claude cloud worker. HB-1 also cuts Plan 119's delivery-guarantee list to what both witnesses need. HB-2 after its RS1. | `project/agent-hosts-and-boards` from main |
+| [Agent hosts and boards](../../../projects/agent-hosts-and-boards/plan.md) | **At launch:** HB-1, the read-only contracts and inventory, in a Claude cloud worker. HB-1 also cuts Plan 119's delivery-guarantee list to what both witnesses need. HB-2a follows its RS1; HB-2b also waits for DT-3b on main. | `project/agent-hosts-and-boards` from main |
 | [Declared workspace shapes](../../../projects/declared-workspace-shapes/plan.md) | **At launch:** DS-1, the prototype in disposable copies, in a Claude cloud worker, by the bootstrap's [DS-1 section](../../organisations/references/astrid-execution.md#ds-1-runs-in-a-claude-cloud-session). Then by its own cards. | `project/declared-workspace-shapes` from main |
 
-Agent hosts and boards leads this lane: its HB-2, HB-3 and HB-4 are joins the other lane waits on.
+Agent hosts and boards leads this lane: its HB-2a/HB-2b, HB-3 and HB-4 are joins the other lane waits on.
 
 ## Queue
 
@@ -43,11 +43,11 @@ The cards in each project's tasks table are the queue. Do not copy them here.
 
 - **Option:** the bootstrap's [dispatcher option](../../organisations/references/astrid-execution.md#the-dispatcher-option), with one dispatcher for the lane. Where the bootstrap says "your project", read "the card's project". The dispatcher reads both projects' boards.
 - **Ember:** on (owner, 8 December 2026). `N` cards run as Muse Ember workers; `X` and `S` cards and every review run in ChatGPT.
-- **Read-only first cards** run in Claude cloud workers the orchestrator creates. Each worker's output is one document at `dev/projects/<slug>/evidence/<task id in lower case>.md`.
+- **Initial Claude-cloud cards** are created by the orchestrator. HB-1 is read-only and returns one document at `dev/projects/agent-hosts-and-boards/evidence/hb-1.md`. DS-1 returns `dev/projects/declared-workspace-shapes/evidence/ds-1.md` plus its declared prototype and fixtures on `task/declared-workspace-shapes/DS-1`, using only disposable consumer copies; it writes neither Otto main nor any consumer main.
 - **Slots:** the orchestrator checks in at :17 and :47, and the dispatcher at :27 and :57. Nothing checks in between its two minutes.
 - **Cap:** as the release page's [capacity](../../dispatch-mechanism.md#schedule-and-capacity) says: no lane cap on Ember; up to six ChatGPT sessions at a time, review chats included (owner, 9 December 2026). A ChatGPT `GO` holds its slot until the task is MERGED, its review report is merged, or the dispatcher posts `RELEASE <task>`.
 - **Proof:** the dispatcher proves each task on its own Otto checkout, on the task head and again on the merged project head, whether a chat or an Ember worker wrote it.
-- **Merges:** the dispatcher merges tasks into their project branch and ticks `tasks.md` on main. The orchestrator prepares accepted slices as PRs to main, and the Lead merges them. HB-2, HB-3 and HB-4 land on main as soon as each is accepted.
+- **Merges:** the dispatcher merges tasks into their project branch and ticks `tasks.md` on main. The orchestrator prepares accepted slices as PRs to main, and the Lead merges them. HB-2a/HB-2b, HB-3 and HB-4 land on main as soon as each is accepted.
 
 ## Roles
 
@@ -57,15 +57,15 @@ The cards in each project's tasks table are the queue. Do not copy them here.
 
 ## Standing rulings
 
-- **Routes:** as the release page's Routes ruling says. Before each `GO`, the orchestrator checks the card's route against the [route rule](../../../../guidance/workstreams/plan.md); it may split HB-2 (read and watch `N`, exactly-once writes `X`) or DS-4 (declared checks `N`, grandfathering `X`) into two rows when it gives the `GO` (owner, 8 December 2026).
+- **Routes:** as the release page's Routes ruling says. HB-2a/2b and DS-4a/4b are already split and rated in their packs. Before each `GO`, recheck the route and exact row dependencies; any further split is recorded in `tasks.md`.
 - **astrid-dev and Marketing cards:** no `GO` for HB-9, DS-10 or DS-11 until the owner rules who lands them; DS-9, Astrid Marketing's adoption, stays owner-only (owner, 8 December 2026).
 
 ## Cut line and coordination
 
-- **Never slips:** HB-2 (post, read and watch with checks at write time), HB-3 (the host adapter and schedules from the slot table), and declared shapes through DS-8.
+- **Never slips:** HB-2a/HB-2b (post, read and watch with checks at write time), HB-3 (the host adapter and schedules from the slot table), and declared shapes through DS-8.
 - **Slips first:** model-usage recording (HB-5), and astrid-dev's second shape layer (DS-11).
-- **The other lane:** it waits on HB-2, HB-3 and HB-4. Post each landing on its lane board.
-- **Shared files:** `otto/cli.py` is also changed by the transitions-and-dispatch lane (`otto transition`). Reserve exact functions on the lane board, and take any collision to the Lead.
+- **The other lane:** HB-2b waits on DT-3b landing on main. The other lane consumes HB-2a/HB-2b, HB-3 and HB-4; post each landing on its lane board.
+- **Shared files:** reserve exact symbols in `otto/cli.py`, `otto/config.py`, `otto/effects.py` and `docs/contract.md` before parallel edits. The transitions-and-dispatch lane also changes these surfaces. Take any collision to the Lead.
 - **astrid-dev:** read it at the revision a card pins. Never run its commands in Otto. Its switches are its owner's PRs.
 
 ## Owner only

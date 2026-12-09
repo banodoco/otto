@@ -72,7 +72,7 @@ Limits: identity is recorded, not authenticated; no concurrency safety within on
 **Consequence for scope:**
 - DT-1 specifies typed refusals and a state-reader binding.
 - DT-5 trials `task claim`, `task close` and `task accept` together on current astrid-dev, and freezes behaviour by outcome rather than message text.
-- DT-M migrates the live records.
+- DT-M1 inventories live records, DT-M2 proves the shadow comparison, and DT-M3 performs the post-adoption cutover.
 
 Built-ins, safe sends and Marketing are unchanged. astrid-dev may build its state reader and typed refusals locally first, under its current tests; DT-1 then classifies that code as moved or retained.
 
@@ -90,7 +90,7 @@ All 19 findings were accepted; none was declined. Each is changed in the plan an
 | 6 | Migration specification still on HOLD | Changed: DT-1 records Plan 117 finding dispositions. DT-5 starts from the landed SHA; the plan branch is used for inventory only. |
 | 7 | astrid-dev evidence alternatives | Changed: DT-1 proof lists each alternative; named local rules preserve the readers. |
 | 8 | Format behaviour in the JSON | Changed: one authored format source, reused through a named rule first. |
-| 9 | Runner receipt and idempotence overstated | Changed: the claims are corrected, and DT-3's safe-send contract covers lost acknowledgement, restart, conflict, two callers and unknown outcome. |
+| 9 | Runner receipt and idempotence overstated | Changed: the claims are corrected, and DT-3b's safe-send contract covers lost acknowledgement, restart, conflict, two callers and unknown outcome. |
 | 10 | Consent must bind the exact item | Changed: the check before sending covers content and version, channel and account, and poster. DT-6 tests every mismatch with zero sends. |
 | 11 | Providers stay with the consumer | Changed: D3(c) recommended. Adapters live in Marketing on `Effect`; secrets are scoped and redacted; X access is verified before any live claim. |
 | 12 | Mixed live and dry-run cannot prove two channels | Changed: disposable records, fake transports and an injected clock. Activation only after confirmed sends. Friday-to-Saturday reconciliation. A separate live Discord scratch send. |

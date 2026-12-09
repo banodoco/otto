@@ -6,7 +6,7 @@
 
 **Scope decision:** Requested by the owner on 7 December 2026 to astrid-dev's release lead, as a skeleton project "unless it fits into one of the existing ones". Fit was checked against agent hosts and boards, release-lane delivery and workspace management (see the [plan](plan.md#existing-work-and-decision)); none covers admission or task flow.
 
-**Prior art:** In astrid-dev, at the commits to be recorded at TD-1:
+**Prior art:** In astrid-dev, at the commits inventoried by TD-1a and pinned by TD-1b:
 - [Plan 127, task deployer](https://github.com/banodoco/astrid-dev/tree/main/plans/127-task-deployer);
 - `agent/roles/deployer.md`, `agent/roles/deployer/chatgpt.md`, `agent/shared/workstreams/switch-to-deployer.md`;
 - `scripts/otto_dev.py`: `task ready --held` and `--free`, `task claim --holder`, `task accept`, `task release`;
@@ -78,15 +78,15 @@
    - A cell length limit pushed notes onto posts ([#3343](https://github.com/banodoco/astrid-dev/pull/3343), [#3262](https://github.com/banodoco/astrid-dev/pull/3262)).
 
    Item 1: board events are the source, and table cells are generated output, as declared transitions' state reader already says.
-8. **The tool-fix loop kept the lanes moving, and its size is the cost of principles 1 and 7.** The rule "any refusal for a tool reason: fix the tool, not the records" kept the records honest, at nearly 30 changes a day. TD-1 sorts each change into a declared rule, a fixture, or a form check at write time, so Otto's copy starts from the contract rather than from the patches.
+8. **The tool-fix loop kept the lanes moving, and its size is the cost of principles 1 and 7.** The rule "any refusal for a tool reason: fix the tool, not the records" kept the records honest, at nearly 30 changes a day. TD-1a sorts each change into a declared rule, a fixture, or a form check at write time, so Otto's copy starts from the contract rather than from the patches.
 
-**Approach:** Pending. Next: TD-1 maps each astrid-dev command to Otto mechanism or local policy.
+**Approach:** TD-1a inventories each astrid-dev command and maps it to Otto mechanism or local policy. TD-1b then fixes the final contracts, card boundaries, test inventory and shared-path reservations. RS1 reviews that contract before TD-7.
 
-**Challenge:** Pending.
+**Challenge:** Readiness, admission, pulse and role queues must be views over one event/state reader, not four similar implementations. Cross-reader agreement belongs to integrated R, not circular per-card proofs. External joins are DT-2 and HB-2a/2b before TD-7, HB-3 before TD-2a, and HB-4 before TD-4.
 
-**Proof and limits:** Pending; see the plan's Completion.
+**Proof and limits:** Each build card proves its own delivered interface. R uses a fixture plan and release to prove readiness/admission/pulse agreement, matching dispatcher and pulse writer counts, known-red acceptance and expiry routing, and exactly one role queue per flag. TD-5a proves one Otto-dev lane; TD-5b shadows each astrid-dev family for a full day of slots before switch. See the plan's Completion and `tasks.md`.
 
-**Review rounds:** Pending.
+**Review rounds:** At most one read-only RS1 round after TD-1b and one integrated R round before TD-5a (owner-directed planning update, 9 December 2026).
 
 **Run start:** Prepared — the [transitions-and-dispatch lane brief](../../releases/dispatch-mechanism/briefs/transitions-and-dispatch.md) of the [dispatch mechanism release](../../releases/dispatch-mechanism.md), set up on 8 December 2026. It moved there from the organisations release's mechanism lane, which ran from 5 December until the owner paused it the same day; no card had started. Accountable: `transitions-dispatch-manager`.
 
@@ -99,11 +99,11 @@
 ## Owner decisions
 
 - [x] D1 — Separate project or part of agent hosts and boards: a separate project, because admission and flow concern tasks, while agent hosts and boards concerns sessions; the two meet at HB-4's load signal. Decided (owner, 7 December 2026, in the astrid-dev Release 17 Lead session, session_011EzfVzwqZJRctZ5jAQnQc9, directing that task dispatch and flow be integrated into the upcoming lanes).
-- [x] D2 — When it starts: in the organisations release's mechanism lane, which became the [transitions-and-dispatch lane](../../releases/dispatch-mechanism/briefs/transitions-and-dispatch.md) of the dispatch mechanism release (owner, 8 December 2026). TD-1, the read-only inventory, starts at the lane's launch alongside DT-1 and HB-1. The rest waits until declared transitions' shared state reader (DT-2) and agent hosts and boards' board reader (HB-2) land on main, so it builds on them rather than on astrid-dev's free-text parsing. Decided (owner, 7 December 2026, in the same session).
+- [x] D2 — When it starts: in the organisations release's mechanism lane, which became the [transitions-and-dispatch lane](../../releases/dispatch-mechanism/briefs/transitions-and-dispatch.md) of the dispatch mechanism release (owner, 8 December 2026). TD-1a, the read-only inventory, starts at the lane's launch alongside DT-1, HB-1 and DS-1. TD-1b and RS1 fix the contract before TD-7; implementation then waits on the exact DT-2 and HB-2a/2b main-landed joins rather than astrid-dev's free-text parsing. Decided (owner, 7 December 2026, in the same session).
 
 ## Source identities
 
-Recorded at TD-1.
+Pinned and recorded by TD-1b before TD-7.
 
 ## References
 

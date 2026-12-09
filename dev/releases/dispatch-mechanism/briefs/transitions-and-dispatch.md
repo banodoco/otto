@@ -29,7 +29,7 @@ Guarded commands with typed refusals and a shared state reader are released. On 
 | Project | Starts when | Branch |
 | --- | --- | --- |
 | [Declared transitions](../../../projects/declared-transitions/plan.md) | **At launch:** DT-1, the read-only inventory, in a Claude cloud worker. DT-2 after its RS1 and the owner's recorded D1 to D4. | `project/declared-transitions` from main |
-| [Task dispatch and flow](../../../projects/task-dispatch-and-flow/plan.md) | **At launch:** TD-1, the read-only inventory, in a Claude cloud worker. It also sorts astrid-dev's tool fixes into fixtures, declared rules and write-time checks. TD-7 after DT-2 and HB-2 land on main. | `project/task-dispatch-and-flow` from main |
+| [Task dispatch and flow](../../../projects/task-dispatch-and-flow/plan.md) | **At launch:** TD-1a, the read-only inventory, in a Claude cloud worker. It sorts astrid-dev's tool fixes into fixtures, declared rules and write-time checks. TD-1b and RS1 fix the contract; TD-7 waits for DT-2 and HB-2a/HB-2b on main. | `project/task-dispatch-and-flow` from main |
 
 ## Queue
 
@@ -41,7 +41,7 @@ The cards in each project's tasks table are the queue. Do not copy them here.
 
 - **Option:** the bootstrap's [dispatcher option](../../organisations/references/astrid-execution.md#the-dispatcher-option), with one dispatcher for the lane. Where the bootstrap says "your project", read "the card's project". The dispatcher reads both projects' boards.
 - **Ember:** on (owner, 8 December 2026). `N` cards run as Muse Ember workers; `X` and `S` cards and every review run in ChatGPT.
-- **Read-only first cards** run in Claude cloud workers the orchestrator creates, by the bootstrap's [DS-1 section](../../organisations/references/astrid-execution.md#ds-1-runs-in-a-claude-cloud-session). Each worker's output is one document at `dev/projects/<slug>/evidence/<task id in lower case>.md`.
+- **Initial Claude-cloud cards** DT-1 and TD-1a are read-only and run in workers the orchestrator creates, by the bootstrap's [DS-1 section](../../organisations/references/astrid-execution.md#ds-1-runs-in-a-claude-cloud-session). Each worker's output is one document at `dev/projects/<slug>/evidence/<task id in lower case>.md`.
 - **Slots:** the orchestrator checks in at :02 and :32, and the dispatcher at :12 and :42. Nothing checks in between its two minutes.
 - **Cap:** as the release page's [capacity](../../dispatch-mechanism.md#schedule-and-capacity) says: no lane cap on Ember; up to six ChatGPT sessions at a time, review chats included (owner, 9 December 2026). A ChatGPT `GO` holds its slot until the task is MERGED, its review report is merged, or the dispatcher posts `RELEASE <task>`.
 - **Proof:** the dispatcher proves each task on its own Otto checkout, on the task head and again on the merged project head, whether a chat or an Ember worker wrote it.
@@ -55,16 +55,16 @@ The cards in each project's tasks table are the queue. Do not copy them here.
 
 ## Standing rulings
 
-- **Routes:** as the release page's Routes ruling says. Before each `GO`, the orchestrator checks the card's route against the [route rule](../../../../guidance/workstreams/plan.md); it may split DT-3 (built-ins `N`, send helper `X`) or TD-2 (holder states `N`, admission `X`) into two rows when it gives the `GO` (owner, 8 December 2026).
-- **astrid-dev cards:** no `GO` for DT-5, DT-8 or TD-5 until the owner rules who lands them (owner, 8 December 2026).
-- **Task dispatch and flow's review rows:** proposed to the Lead before TD-7's `GO` (owner, 8 December 2026).
+- **Routes:** as the release page's Routes ruling says. DT-3a/3b, TD-1a/1b, TD-2a/2b, TD-5a/5b and TD-6a/6b are already split and rated in their packs. Before each `GO`, recheck the route and exact row dependencies; any further split is recorded in `tasks.md`.
+- **astrid-dev cards:** no `GO` for DT-5, DT-7, DT-M3, DT-8 or TD-5b until the owner rules who lands them (owner, 8 December 2026).
+- **Task dispatch and flow's review rows:** TD-1b -> RS1 gates TD-7. Integrated R follows TD-2b, TD-3, TD-4 and TD-6b and gates TD-5a. Each review has at most one round.
 
 ## Cut line and coordination
 
-- **Never slips:** DT-2 (typed refusals and the state reader), TD-2 and TD-3.
-- **Slips first:** DT-8 (astrid-dev's remaining commands), and TD-5's Otto-dev part.
-- **The other lane:** TD-7 waits on HB-2 landing on main, TD-2 on HB-3, and TD-4 on HB-4. Watch the boards-and-hosts lane board for them.
-- **Shared files:** `otto/cli.py` is also changed by the boards-and-hosts lane (`otto board`). Reserve exact functions on the lane board, and take any collision to the Lead.
+- **Never slips:** DT-2 (typed refusals and the state reader), TD-2a/TD-2b and TD-3.
+- **Slips first:** DT-8 (astrid-dev's remaining commands), and TD-5a's Otto-dev adoption.
+- **The other lane:** TD-7 waits on HB-2a/HB-2b landing on main, TD-2a on HB-3, and TD-4 on HB-4. Watch the boards-and-hosts lane board for them.
+- **Shared files:** reserve exact symbols in `otto/cli.py`, `otto/config.py`, `otto/effects.py` and `docs/contract.md` before parallel edits. The boards-and-hosts lane also changes these surfaces. Take any collision to the Lead.
 - **astrid-dev:** read it at the revision a card pins. Never run its commands in Otto. Its switches are its owner's PRs.
 
 ## Owner only
@@ -79,7 +79,7 @@ The cards in each project's tasks table are the queue. Do not copy them here.
 The Lead creates this lane's session as an idle placeholder and gives the owner its link with this line. The owner sends it in that session:
 
 ~~~text
-You are transitions-dispatch-orchestrator for the transitions-and-dispatch lane of Otto's dispatch mechanism release in banodoco/otto. Read dev/releases/dispatch-mechanism.md on main, then dev/releases/dispatch-mechanism/briefs/transitions-and-dispatch.md and the bootstrap it links, dispatcher option and Lane launch first. The brief is your whole job. First use lane board #175 and task dispatch and flow's project board #177, push both project branches from main, and open and merge your records PR as Lane launch says. Then create one Claude cloud worker each for DT-1 and TD-1, the read-only inventories, with GO on each project board. Set your check-in at :02 and :32. Then give me the dispatcher's LAUNCH, from the bootstrap's dispatcher launch message, to paste into a new Codex-app or Antigravity thread on my computer. Report every 30 minutes on your lane board to otto-lead, whose board is https://github.com/banodoco/otto/issues/174.
+You are transitions-dispatch-orchestrator for the transitions-and-dispatch lane of Otto's dispatch mechanism release in banodoco/otto. Read dev/releases/dispatch-mechanism.md on main, then dev/releases/dispatch-mechanism/briefs/transitions-and-dispatch.md and the bootstrap it links, dispatcher option and Lane launch first. The brief is your whole job. First use lane board #175 and task dispatch and flow's project board #177, push both project branches from main, and open and merge your records PR as Lane launch says. Then create one Claude cloud worker each for DT-1 and TD-1a, the read-only inventories, with GO on each project board. Set your check-in at :02 and :32. Then give me the dispatcher's LAUNCH, from the bootstrap's dispatcher launch message, to paste into a new Codex-app or Antigravity thread on my computer. Report every 30 minutes on your lane board to otto-lead, whose board is https://github.com/banodoco/otto/issues/174.
 ~~~
 
 ## Relationships

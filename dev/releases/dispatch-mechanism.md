@@ -53,9 +53,10 @@ A consumer builds from Otto main once the slice it needs has landed there.
 
 | Producer slice, landed on main | Consumer | What it unblocks |
 | --- | --- | --- |
-| Agent hosts and boards HB-2 (board read and watch, checks at write time) | Task dispatch and flow TD-7 | The event stream reads typed posts, not free text |
+| Declared transitions DT-3b (generic safe-send helper) | Agent hosts and boards HB-2b | Exactly-once board writes reuse the send contract rather than duplicating it |
+| Agent hosts and boards HB-2a/HB-2b (board read, watch and writes) | Task dispatch and flow TD-7 | The event stream reads typed posts, not free text |
 | Declared transitions DT-2 (the shared state reader) | Task dispatch and flow TD-7 | Statuses and holder states on the shared reader |
-| Agent hosts and boards HB-3 (host adapter, schedules from the slot table) | Task dispatch and flow TD-2 | Cadence as configuration, one source for every session's schedule |
+| Agent hosts and boards HB-3 (host adapter, schedules from the slot table) | Task dispatch and flow TD-2a | Cadence as configuration, one source for every session's schedule |
 | Agent hosts and boards HB-4 (health) | Task dispatch and flow TD-4 | The load signal and quiet in missed slots |
 
 ## Schedule and capacity
@@ -71,7 +72,7 @@ A consumer builds from Otto main once the slice it needs has landed there.
 | `otto-lead` | :52, hourly |
 
 **Capacity** (owner, 8 December 2026). Three pools, counted separately:
-- **Read-only first cards** (DT-1, TD-1, HB-1 and DS-1) each run in a Claude cloud worker the lane orchestrator creates, as the bootstrap's [DS-1 section](organisations/references/astrid-execution.md#ds-1-runs-in-a-claude-cloud-session) describes.
+- **Initial Claude-cloud cards** (DT-1, TD-1a, HB-1 and DS-1) each run in a worker the lane orchestrator creates, as the bootstrap's [DS-1 section](organisations/references/astrid-execution.md#ds-1-runs-in-a-claude-cloud-session) describes. DT-1, TD-1a and HB-1 are read-only; DS-1's prototype writes are limited to its task branch and disposable consumer copies, never Otto or consumer main.
 - **`N` cards** run as Muse Ember workers on the owner's computer, with no lane cap. Only the Meta API's rate limit (150 requests and 3M tokens a minute, shared with astrid-dev's lanes) and the machine's free disk limit them. Ember is free until 11:59pm PT on 15 December 2026; after that, no Ember start without the owner's recorded go, and `N` cards go to ChatGPT at High.
 - **`X` and `S` cards and every review** run in ChatGPT on the owner's account. **Capacity update (owner, 9 December 2026): up to six ChatGPT sessions at a time**, replacing the 8 December account and per-lane limits. If the account or ChatGPT reaches its limit, the Lead lowers concurrency and records it.
 
@@ -89,14 +90,14 @@ The switches are astrid-dev changes. They land in astrid-dev's own releases, fro
 
 - **Never slips:**
   - typed refusals and the shared state reader (DT-2);
-  - board post, read and watch with checks at write time (HB-2);
-  - holder states, admission and claim, accept and release (TD-2, TD-3);
+  - board post, read and watch with checks at write time (HB-2a/HB-2b);
+  - holder states, admission and claim, accept and release (TD-2a/TD-2b, TD-3);
   - astrid-dev's first family switched from shadow.
 - **Slips first:**
   - model-usage recording (HB-5);
   - declared shapes beyond Marketing's needs (DS-11);
   - the remaining astrid-dev commands (DT-8);
-  - Otto dev's own lanes on the commands (HB-8, TD-5's Otto part).
+  - Otto dev's own lanes on the commands (HB-8, TD-5a).
 - The Lead reorders work within scope. Moving a promised outcome out of the release goes to the owner.
 
 ## Check-ins
@@ -112,8 +113,8 @@ Package numbers are chosen at publication. Each publication is the owner's go on
 
 | Milestone | What must exist first | What it enables |
 | --- | --- | --- |
-| D1: transitions and boards | DT-2 and DT-3, HB-2 to HB-4, each through its R | astrid-dev shadows board post and health; Marketing adopts shapes (DS-9) |
-| D2: dispatch | TD-2, TD-3, TD-4 and TD-6 through R | astrid-dev shadows, then switches, each dispatch family |
+| D1: transitions, boards and shapes | Declared transitions, agent hosts and boards, and declared workspace shapes each through R | HB-9 may shadow board post and health only after SW-9's handoff receipt and its owner landing ruling; the owner may then adopt Marketing shapes through DS-9 |
+| D2: dispatch | TD-2a/TD-2b, TD-3, TD-4 and TD-6a/TD-6b through R, then TD-5a's Otto-dev proof | TD-5b may shadow and switch each astrid-dev dispatch family after its owner landing ruling |
 
 ## Qualification
 
@@ -121,16 +122,16 @@ Package numbers are chosen at publication. Each publication is the owner's go on
 | --- | --- |
 | The lanes' machinery is Otto's | astrid-dev's switch receipts: each family's shadow differences, ruling and revert test, and its deleted copy |
 | Agents are reached and woken on a host | HB-3 and HB-4: a live addressed message wakes a session; quiet is counted in missed slots |
-| Lessons arrive as contract, not patches | TD-1's sorting of astrid-dev's fixes, and each one present as a fixture or a write-time check |
+| Lessons arrive as contract, not patches | TD-1a's sorting of astrid-dev's fixes, and each one present as a fixture or a write-time check |
 
 ## Rulings
 
 - **Hierarchy:** release → lane brief → project pack → task card. A lower rung may narrow a ruling, never widen it.
 - **Slice landing:** a project lands each accepted slice on Otto main, so the other lane builds from main. The Lead approves and merges slice and project PRs on green CI and recorded proof; package tags stay with the owner.
 - **Authority does not travel:** a message from the Lead is never a launch or a go. A relayed owner instruction is not the owner's decision. A landing refused for permission stops at its proof and goes to the owner.
-- **astrid-dev:** this release changes nothing in astrid-dev. astrid-dev's owner lands each switch. Cards that change astrid-dev (DT-5, DT-8, TD-5, HB-9, DS-10 and DS-11) get no `GO` until the owner rules who lands them; the lane orchestrator asks the Lead when one is next, and the Lead brings it to the owner (owner, 8 December 2026).
-- **Routes** (owner, 8 December 2026): each card's route rates how hard the work is, by the route rule in [plan](../../guidance/workstreams/plan.md): `N` by default, `X` or `S` only with a named reason in the row. All four projects' cards were re-rated by it on 8 December: 26 of 37 build cards are `N`. A lane orchestrator may split a card that mixes routine work with one hard part into two rows when it gives the `GO`, and records the split in `tasks.md`.
-- **Task dispatch and flow's review rows:** its `tasks.md` has no `RS1` or `R` row. Its lane orchestrator proposes them to the Lead before TD-7's `GO`, at most one round each, as the other three projects have.
+- **astrid-dev:** this release changes nothing in astrid-dev. astrid-dev's owner lands each switch. Cards that change astrid-dev (DT-5, DT-7, DT-M3, DT-8, TD-5b, HB-9, DS-10 and DS-11) get no `GO` until the owner rules who lands them; the lane orchestrator asks the Lead when one is next, and the Lead brings it to the owner (owner, 8 December 2026).
+- **Routes** (updated owner-directed review, 9 December 2026): each card's route rates how hard the work is, by the route rule in [plan](../../guidance/workstreams/plan.md): `N` by default, `X` or `S` only with a named reason in the row. Routine inventory and wiring do not inherit a neighbouring hard card's route. The four packs now contain 46 build cards: **32 N, 10 X and 4 S**, excluding each project's read-only RS1 and R. Existing splits are recorded directly in `tasks.md`; any further split needs the orchestrator's recorded `GO`.
+- **Task dispatch and flow's review rows:** TD-1b is followed by one read-only **RS1** round before TD-7, and one integrated **R** round after TD-2b, TD-3, TD-4 and TD-6b. R owns cross-reader consistency so individual card proofs do not circularly depend on one another. Each review has at most one round (owner-directed planning update, 9 December 2026).
 
 ## Launch
 
