@@ -141,7 +141,7 @@ The lane orchestrator, before its first `GO`:
    - each project's `plan.md`: Status `active` and Owner set to its manager;
    - each project's `inputs.md`: the Run start set to running, naming the manager as accountable and the lane orchestrator as its advisor;
    - then `otto views generate`, committing the regenerated `README.md`, so `otto check` passes.
-5. Sets its own check-ins as two hourly scheduled tasks at its brief's two minutes, each prompting: "Check-in for `<lane>-orchestrator`: follow the check-ins in dev/releases/organisations/briefs/`<lane>`.md and this bootstrap, reading the lane board and every manager board from your cursors."
+5. Sets its own check-ins at its brief's two minutes using [Otto's scheduled check-in mechanics](../../../../guidance/references/environments/session-liveness.md#scheduled-check-ins). In Claude Code, create one `CronCreate` recurring task with five-field cron `<a>,<b> * * * *` and this exact one-line prompt: "Check-in for `<lane>-orchestrator`: follow the check-ins in dev/releases/organisations/briefs/`<lane>`.md and this bootstrap, reading the lane board and every manager board from your cursors." Prove a one-minute wake and observe the first scheduled slot before relying on recurrence.
 6. Before each `GO`, reads the RESERVE posts on workspace-delivery's boards (#57, #58, #59, #61 and #72) and the other lane's board, and names any reserved path the card touches, or "no overlap", in the `GO`.
 
 ### Launch preflight
