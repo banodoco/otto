@@ -10,7 +10,7 @@
 
 **Release lead:** the **Otto Lead**, signing `otto-lead`: a new Claude cloud session with banodoco/otto attached for push, started by the owner from [Launch](#launch), which records its session URL here in its first records PR. It also closes [workspace delivery](workspace-delivery.md), first. Earlier Otto Lead sessions ([session_011EzfW1Lc24EARJQsmbgNfo](https://claude.ai/code/session_011EzfW1Lc24EARJQsmbgNfo), stopped 6 December 2026, and [session_011EzfW4eY7PeQqSsUYDUeEM](https://claude.ai/code/session_011EzfW4eY7PeQqSsUYDUeEM)) are history and do not act for this release.
 
-**Board:** the Lead's board, opened at launch and linked here.
+**Board:** [#174](https://github.com/banodoco/otto/issues/174), prepared for the owner-launched Lead.
 
 **Package version:** chosen at publication; see Package milestones.
 
@@ -73,7 +73,7 @@ A consumer builds from Otto main once the slice it needs has landed there.
 **Capacity** (owner, 8 December 2026). Three pools, counted separately:
 - **Read-only first cards** (DT-1, TD-1, HB-1 and DS-1) each run in a Claude cloud worker the lane orchestrator creates, as the bootstrap's [DS-1 section](organisations/references/astrid-execution.md#ds-1-runs-in-a-claude-cloud-session) describes.
 - **`N` cards** run as Muse Ember workers on the owner's computer, with no lane cap. Only the Meta API's rate limit (150 requests and 3M tokens a minute, shared with astrid-dev's lanes) and the machine's free disk limit them. Ember is free until 11:59pm PT on 15 December 2026; after that, no Ember start without the owner's recorded go, and `N` cards go to ChatGPT at High.
-- **`X` and `S` cards and every review** run in ChatGPT, on the owner's account, which astrid-dev's lanes share at a cap of 9: at most one chat open per lane until the first astrid-dev Release 17 lane completes, then two per lane. If the astrid-dev Lead's STATUS shows the account over its cap, or ChatGPT limits the chats, the Lead lowers both lanes to one chat each.
+- **`X` and `S` cards and every review** run in ChatGPT on the owner's account. **Capacity update (owner, 9 December 2026): up to six ChatGPT sessions at a time**, replacing the 8 December account and per-lane limits. If the account or ChatGPT reaches its limit, the Lead lowers concurrency and records it.
 
 ## Adoption
 
@@ -139,10 +139,10 @@ The owner starts a new Claude cloud session with banodoco/otto attached for push
 ~~~text
 You are otto-lead, the Otto Lead in banodoco/otto. Read dev/releases/README.md on main, then dev/releases/dispatch-mechanism.md (your brief), its two lane briefs, and the bootstrap they link (dev/releases/organisations/references/astrid-execution.md), dispatcher option first. The release starts now (owner, 8 December 2026).
 1. Close workspace delivery. RD-7's tick is already on main, so close otto#160 as superseded. Run that release's qualification and closure as dev/releases/workspace-delivery.md says, signing otto-lead on its board #56, and record its carry-forward: CI-5S and CI-5T, and SW-7 and SW-8 in the software development template.
-2. Open your Lead board, titled "Otto dispatch mechanism — Lead board". In one records PR to main touching only dev/, link it on this page and record your session URL as Release lead; merge it once its checks pass.
+2. Use the prepared Lead board, "Otto dispatch mechanism — Lead board" (#174). In one records PR to main touching only dev/, record your session URL as Release lead; merge it once its checks pass.
 3. Create the two lane orchestrator sessions, transitions-and-dispatch and boards-and-hosts, as Claude cloud sessions with banodoco/otto attached for push, each told only to wait for a message from me. Then give me each session's link with its lane's orchestrator launch message from its brief's Launch section, with your board URL filled in. Each orchestrator, once its boards are up, gives me its dispatcher's launch message to paste into a Codex-app or Antigravity thread on my computer.
 4. Set your hourly check-in at :52 as a scheduled task.
-Routing, capacity and holds are in this page's Schedule and capacity and Rulings sections: N cards to Muse Ember, X and S cards and reviews to ChatGPT, at most one ChatGPT chat per lane until the first astrid-dev Release 17 lane completes, and no GO for cards that change astrid-dev until I rule who lands them.
+Routing, capacity and holds are in this page's Schedule and capacity and Rulings sections: N cards to Muse Ember, X and S cards and reviews to ChatGPT, up to six ChatGPT sessions at a time (owner, 9 December 2026), and no GO for cards that change astrid-dev until I rule who lands them.
 ~~~
 
 ## Relationships
