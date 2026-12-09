@@ -4,7 +4,7 @@
 
 **Goal:** A new or upgraded Otto workspace can prepare a release, organize existing projects into lanes, execute their tasks through inherited guidance, qualify the result and adopt the completed workflow without an Astrid checkout or a copied policy tree.
 
-**Status:** queued
+**Status:** done
 
 **Owner:** POM; manager slot otto-delivery-manager (launch pending)
 
