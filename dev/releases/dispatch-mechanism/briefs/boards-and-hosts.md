@@ -16,7 +16,7 @@
 
 **Reviewer:** one fresh ChatGPT Pro chat per declared review (RS1 and R in each project), opened by the dispatcher on the orchestrator's `GO`.
 
-**Board:** the lane board, opened at launch. Each project keeps its own board for its cards: [agent hosts and boards #132](https://github.com/banodoco/otto/issues/132), [declared workspace shapes #130](https://github.com/banodoco/otto/issues/130).
+**Board:** [#176](https://github.com/banodoco/otto/issues/176). Each project keeps its own board for its cards: [agent hosts and boards #132](https://github.com/banodoco/otto/issues/132) and [declared workspace shapes #130](https://github.com/banodoco/otto/issues/130).
 
 This brief is the orchestrator's master document: current state only. The release page owns scope, joins, schedule, capacity, milestones and adoption. Each project pack owns its scope, decisions and cards. Procedure is in the [bootstrap](../../organisations/references/astrid-execution.md).
 
@@ -45,7 +45,7 @@ The cards in each project's tasks table are the queue. Do not copy them here.
 - **Ember:** on (owner, 8 December 2026). `N` cards run as Muse Ember workers; `X` and `S` cards and every review run in ChatGPT.
 - **Read-only first cards** run in Claude cloud workers the orchestrator creates. Each worker's output is one document at `dev/projects/<slug>/evidence/<task id in lower case>.md`.
 - **Slots:** the orchestrator checks in at :17 and :47, and the dispatcher at :27 and :57. Nothing checks in between its two minutes.
-- **Cap:** as the release page's [capacity](../../dispatch-mechanism.md#schedule-and-capacity) says: no lane cap on Ember; ChatGPT chats, review chats included, at most one open until the first astrid-dev Release 17 lane completes, then two. A ChatGPT `GO` holds its slot until the task is MERGED, its review report is merged, or the dispatcher posts `RELEASE <task>`.
+- **Cap:** as the release page's [capacity](../../dispatch-mechanism.md#schedule-and-capacity) says: no lane cap on Ember; up to six ChatGPT sessions at a time, review chats included (owner, 9 December 2026). A ChatGPT `GO` holds its slot until the task is MERGED, its review report is merged, or the dispatcher posts `RELEASE <task>`.
 - **Proof:** the dispatcher proves each task on its own Otto checkout, on the task head and again on the merged project head, whether a chat or an Ember worker wrote it.
 - **Merges:** the dispatcher merges tasks into their project branch and ticks `tasks.md` on main. The orchestrator prepares accepted slices as PRs to main, and the Lead merges them. HB-2, HB-3 and HB-4 land on main as soon as each is accepted.
 
@@ -80,7 +80,7 @@ The cards in each project's tasks table are the queue. Do not copy them here.
 The Lead creates this lane's session as an idle placeholder and gives the owner its link with this line. The owner sends it in that session:
 
 ~~~text
-You are boards-hosts-orchestrator for the boards-and-hosts lane of Otto's dispatch mechanism release in banodoco/otto. Read dev/releases/dispatch-mechanism.md on main, then dev/releases/dispatch-mechanism/briefs/boards-and-hosts.md and the bootstrap it links, dispatcher option and Lane launch first. The brief is your whole job. First open your lane board, push both project branches from main, and open and merge your records PR as Lane launch says. Then create one Claude cloud worker each for HB-1 and DS-1, with GO on each project board. Set your check-in at :17 and :47. Then give me the dispatcher's LAUNCH, from the bootstrap's dispatcher launch message, to paste into a new Codex-app or Antigravity thread on my computer. Report every 30 minutes on your lane board to otto-lead, whose board is <Lead board URL>.
+You are boards-hosts-orchestrator for the boards-and-hosts lane of Otto's dispatch mechanism release in banodoco/otto. Read dev/releases/dispatch-mechanism.md on main, then dev/releases/dispatch-mechanism/briefs/boards-and-hosts.md and the bootstrap it links, dispatcher option and Lane launch first. The brief is your whole job. First use lane board #176, push both project branches from main, and open and merge your records PR as Lane launch says. Then create one Claude cloud worker each for HB-1 and DS-1, with GO on each project board. Set your check-in at :17 and :47. Then give me the dispatcher's LAUNCH, from the bootstrap's dispatcher launch message, to paste into a new Codex-app or Antigravity thread on my computer. Report every 30 minutes on your lane board to otto-lead, whose board is https://github.com/banodoco/otto/issues/174.
 ~~~
 
 ## Relationships
