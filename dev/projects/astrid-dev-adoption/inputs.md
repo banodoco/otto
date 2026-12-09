@@ -58,4 +58,4 @@
 
 - [Operating layer](../complete-workspace-foundation/evidence/operating-layer.md), the shape that AD-2 adopts.
 - [Transfer checklist](../release-lane-delivery/transfer-checklist.md) and [adoption contract](../release-lane-delivery/adoption.md), the method that AD-4 reuses.
-- [Layer rule](../../../guidance/workstreams/improve.md#which-layer-otto-or-the-workspace).
+- [Layer rule](../../../guidance/workstreams/building-on-otto.md).

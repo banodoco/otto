@@ -92,7 +92,7 @@ See [tasks.md](tasks.md). Recording this plan authorizes no implementation, pin 
   - **AD-5's pin** may be the package DT-7 publishes. Either way, the pin needs the owner's go.
   - **Order.** This plan finishes before the release's single astrid-dev cutover, so the two never edit astrid-dev at the same time.
 - **Ownership.** Otto owns this plan. astrid-dev owns its own files, local rules and merges.
-- **Problems found.** A defect found during adoption becomes an Otto issue, fixed in Otto and received by the next pin bump. It is never patched in a local copy ([layer rule](../../../guidance/workstreams/improve.md#which-layer-otto-or-the-workspace)).
+- **Problems found.** A defect found during adoption becomes an Otto issue, fixed in Otto and received by the next pin bump. It is never patched in a local copy ([layer rule](../../../guidance/workstreams/building-on-otto.md)).
 
 ## Completion
 

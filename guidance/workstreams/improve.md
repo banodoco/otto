@@ -1,5 +1,5 @@
 ---
-description: Change the one authoritative home of a workspace rule, decide whether the change belongs in Otto or in the workspace, and record its proof.
+description: Change the one authoritative home of a rule, choose its core, template or workspace layer, and record its proof.
 skill: true
 ---
 
@@ -27,28 +27,13 @@ Words follow the [glossary](../glossary.md). The reasons behind these steps are 
 
 Documentation and generated views remain consistent, original regressions are covered and the change's proof is recorded in the layer that owns it.
 
-## Which layer: Otto or the workspace
+## Which layer: core, template or workspace
 
-Otto is how any workspace works. A workspace, such as astrid-dev or a marketing workspace, is how one organisation does its own work on top of it. Every improvement belongs to exactly one layer.
+Use [Build on Otto](building-on-otto.md) to place the capability. File core and template improvements in `banodoco/otto`; file workspace policy in its own intake. When both need work, split the mechanism from the policy.
 
-**The test:** would a new `otto new` workspace that has never seen this organisation need it?
-
-- **Yes, it goes in Otto.** A principle, a run rule, a role or a generic workstream, a template or the starter, a check, view or command mechanism, a primitive in the transition vocabulary. File it as an issue on `banodoco/otto`; Otto's own `dev/` workspace triages it. Workspaces receive the fix by bumping their pin.
-- **No, it stays in the workspace.** Its product, strategy and vision; its releases and their gates; its own records, names and policy rules (registered as named local rules); its host bindings and tools. File it in that workspace's own intake.
-- **Both:** split it. The mechanism goes to Otto. The policy stays local, as configuration or a named rule that calls the mechanism.
-
-**Evidence stays where it happened.** A workspace that found a failure keeps that story in an overlay that links up to Otto's statement of the rule, as astrid-dev's principles page does. The rule itself has one home.
+**Evidence stays where it happened.** A workspace that found a failure keeps that story in an overlay that links up to Otto's statement of the rule, as astrid-dev's principles page does. The rule itself has one home. Product or mission philosophy stays in the workspace's vision and strategy.
 
 **A workspace never patches a copy of Otto's guidance.** If Otto's rule is wrong for everyone, fix it in Otto. If it is wrong only locally, add a local rule that the workspace's guidance names. While an Otto fix is pending, a local workaround names its Otto issue and is removed at the next pin bump.
-
-**Philosophy, by level:**
-
-| Level | Question it answers | Home |
-|---|---|---|
-| Design principles | why the system is shaped this way | Otto [principles](../principles.md); a workspace overlay keeps its failures and examples |
-| Improvement method | how to change the system safely | this page |
-| Which layer | where a change belongs | this section |
-| Product or mission philosophy | what the organisation is for | the workspace's own vision and strategy, never Otto |
 
 ## Scope
 
