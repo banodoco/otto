@@ -4,7 +4,7 @@
 
 **Goal:** A workspace created or upgraded with Otto can use the common roles, workstreams, skills, session-start conventions, setup and project templates from its pinned Otto version without copying Astrid-dev or writing local Python.
 
-**Status:** queued
+**Status:** done
 
 **Owner:** POM; manager slot `otto-foundation-manager` (launch pending)
 

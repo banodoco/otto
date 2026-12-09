@@ -4,7 +4,7 @@
 
 **Goal:** Any Otto workspace can opt into the same proven contribution automation, PR handling and agent instructions across explicitly configured repositories, without copying Astrid-dev's bots or maintaining a second policy engine.
 
-**Status:** queued
+**Status:** done
 
 **Owner:** POM; manager slot `otto-contribution-manager` (launch pending)
 
