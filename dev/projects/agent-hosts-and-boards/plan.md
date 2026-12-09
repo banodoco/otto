@@ -14,9 +14,9 @@ All of this works without astrid-dev's scripts.
 
 **Owner:** `boards-hosts-manager`, the boards-and-hosts lane's manager, under `boards-hosts-orchestrator`
 
-**Estimate:** not given. Size it at HB-1. Independent of declared workspace shapes and declared transitions.
+**Estimate:** not given. Size it at HB-1. Independent of declared workspace shapes; HB-2b consumes declared transitions' DT-3b safe-send helper.
 
-**Waiting on:** the owner's launch of the [dispatch mechanism](../../releases/dispatch-mechanism.md) release (8 December 2026). The [boards-and-hosts lane brief](../../releases/dispatch-mechanism/briefs/boards-and-hosts.md) says when each card starts: the read-only first card at launch, in a Claude cloud worker; build cards from the completed astrid-dev lane's share of the account. The release starts when the first of astrid-dev's Release 17 lanes completes. Cross-project waits are on specific cards landing on main, listed in the [release's joins](../../releases/dispatch-mechanism.md#joins-between-lanes).
+**Waiting on:** the owner's launch of the [dispatch mechanism](../../releases/dispatch-mechanism.md) release, which starts without waiting for an astrid-dev Release 17 lane. HB-1 starts in a Claude cloud worker; N build cards use Ember and X/S cards and reviews use the release's shared ChatGPT capacity. Cross-project waits are on specific cards landing on main, listed in the [release's joins](../../releases/dispatch-mechanism.md#joins-between-lanes).
 
 ## Outcome and scope
 
@@ -95,14 +95,13 @@ All of this works without astrid-dev's scripts.
 
 ## Sequence and readiness
 
-1. **HB-1** sets the contracts and inventory.
-2. **RS1** reviews them.
-3. **HB-2 to HB-7** build.
-4. **HB-8:** Otto dev runs on it.
-5. **R** reviews, then a release.
-6. **HB-9:** astrid-dev adopts.
+1. **HB-1** sets the contracts and inventory; **RS1** reviews them.
+2. **HB-2a** builds read/watch independently. **HB-2b** reuses main-landed DT-3b for exactly-once board writes; both are never-slip.
+3. **HB-3 and HB-4** follow HB-2a/2b; **HB-6 and HB-7** follow their narrower inputs. Optional HB-5 usage recording slips first and does not gate R.
+4. **HB-8:** Otto dev runs on it; **R** reviews, then the owner releases.
+5. **HB-9:** after R and SW-9's handoff receipt, the owner rules the astrid-dev landing; each family shadows before switch.
 
-It can start after M2, in parallel with declared workspace shapes. Details are in [tasks.md](tasks.md). Recording this plan does not authorize implementation.
+HB-1 starts at lane launch, in parallel with declared workspace shapes; later cards follow the task graph and cross-lane joins. Details are in [tasks.md](tasks.md). Recording this plan does not authorize implementation.
 
 ## Interfaces and handoff
 

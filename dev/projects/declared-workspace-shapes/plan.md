@@ -14,7 +14,7 @@
 
 Package and review waits are excluded. Split any card over three days before dispatch.
 
-**Waiting on:** the owner's launch of the [dispatch mechanism](../../releases/dispatch-mechanism.md) release (8 December 2026). The [boards-and-hosts lane brief](../../releases/dispatch-mechanism/briefs/boards-and-hosts.md) says when each card starts: the read-only first card at launch, in a Claude cloud worker; build cards from the completed astrid-dev lane's share of the account. The release starts when the first of astrid-dev's Release 17 lanes completes. Cross-project waits are on specific cards landing on main, listed in the [release's joins](../../releases/dispatch-mechanism.md#joins-between-lanes).
+**Waiting on:** the owner's launch of the [dispatch mechanism](../../releases/dispatch-mechanism.md) release, which starts without waiting for an astrid-dev Release 17 lane. DS-1 starts in a Claude cloud worker; N build cards use Ember and X/S cards and reviews use the release's shared ChatGPT capacity. Cross-project waits are on specific cards landing on main, listed in the [release's joins](../../releases/dispatch-mechanism.md#joins-between-lanes).
 
 ## Outcome and scope
 
@@ -91,8 +91,8 @@ The second supported header bindings, after five bindings reproduced all 22 Mark
 
 1. **DS-1 builds a working prototype rather than another paper design.** It covers the whole Marketing workspace in a disposable copy, plus one astrid-dev slice: plan headers and gap links through `[[record_kinds]]`, Plan 107's tasks, the HP-1 references and the issue ledger.
 2. **RS1 reviews the prototype and its fixtures**, one round.
-3. **DS-2 to DS-7 harden it.**
-4. **DS-8 and R qualify it**, and an Otto minor version is released after M2.
+3. **DS-2 to DS-7 harden it.** DS-4a implements declared checks; DS-4b separately owns grandfathering by base or inventory.
+4. **DS-8 and R qualify it**, and the owner releases an Otto minor version on the exact reviewed candidate.
 5. **Marketing adopts in one PR (DS-9).**
 6. **astrid-dev adopts in two steps (DS-10, DS-11),** each as one family, shadow then switch ([otto#168](https://github.com/banodoco/otto/issues/168)).
 7. **Otto dev and the starter follow (DS-12).**
@@ -112,7 +112,7 @@ Run DS-1 in a Claude cloud worker session, not through the shared Chrome ([organ
 - an Otto release;
 - one adoption receipt per consumer: old and new pins, deleted code, remaining local functions with reasons, parity results, revert.
 
-Declared transitions builds on DS-2, DS-3 and DS-6. Guided organisation design can teach the declarations at stand-up.
+A later declared-transitions version may consume DS-2, DS-3 and DS-6; the current DT-2 card does not declare that dependency. Guided organisation design can teach the declarations at stand-up.
 
 ## Completion
 
