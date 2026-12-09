@@ -2,6 +2,10 @@
 
 A minimal structure for building agentic organisations. Otto owns the shared records, primitives, checks, views and skill tooling; a workspace owns its direction and work. Read the [vision](dev/vision.md) for the driving principles and how progress is measured.
 
+## Build on Otto
+
+**Otto owns mechanisms; templates own reusable workflow opinions; workspaces own meaning, policy and proof standards.** Promote a capability only when it is stable, independently useful and separable from one workspace. [Build on Otto →](guidance/workstreams/building-on-otto.md)
+
 ## Four pillars
 
 <!-- generated:pillars:start -->

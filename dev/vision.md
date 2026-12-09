@@ -91,7 +91,7 @@ A change to Otto's guidance, checks, engine or templates reaches every workspace
 
 ## What Otto is, and what it is not
 
-Otto is **how any workspace works**: the structure, guidance and machinery every workspace shares. A workspace is **what one organisation does** with them: its vision, product, records, people, accounts and local policy. Otto holds nothing about any one organisation, and a workspace keeps no copy of anything Otto holds. Where one change touches both, the mechanism goes in Otto and the policy stays local. The [layer rule](../guidance/workstreams/improve.md#which-layer-otto-or-the-workspace) is the test for each change.
+Otto is **how any workspace works**: the structure, guidance and machinery every workspace shares. A workspace is **what one organisation does** with them: its vision, product, records, people, accounts and local policy. Otto holds nothing about any one organisation, and a workspace keeps no copy of anything Otto holds. Where one change touches both, the mechanism goes in Otto and the policy stays local. The [layer rule](../guidance/workstreams/building-on-otto.md) is the test for each change.
 
 Otto ships an empty base: the workspace's identity and pin, an entry point, stand-up guidance, the vision structure (vision, pillars, goals and gaps), and the loaders, checks and views every workspace shares. An organisation's way of working (its roles, workstreams and release process) comes from a template it chooses, inherited by pin and never copied.
 
