@@ -97,6 +97,10 @@ def _parser() -> argparse.ArgumentParser:
         parser.add_argument("--to-session", help="exact recipient session, when bound")
         parser.add_argument("--cache-dir", type=Path,
                             help="conditional-request cache directory")
+        parser.add_argument("--trusted-author", action="append",
+                            help="allowlisted GitHub login; repeat for each trusted author")
+        parser.add_argument("--actionable-type", action="append",
+                            help="declared type that may wake this recipient; repeat as needed")
 
     board_read = board_commands.add_parser(
         "read", help="read board comments classified for a recipient (read-only)")
@@ -109,7 +113,7 @@ def _parser() -> argparse.ArgumentParser:
     board_read.add_argument("--json", action="store_true")
 
     board_watch = board_commands.add_parser(
-        "watch", help="journal board deliveries for one recipient binding and signal its adapter")
+        "watch", help="perform one journalled watch poll; schedule subsequent polls at configured slots")
     _board_target(board_watch)
     board_watch.add_argument("--state", type=Path, required=True,
                              help="durable per-recipient delivery state file")
@@ -962,8 +966,11 @@ def _board_marks(values) -> dict:
     marks = {}
     for value in values or ():
         issue, sep, comment = value.partition(":")
-        if not sep or not issue.isdigit() or not comment.isdigit():
+        if (not sep or not issue.isascii() or not issue.isdigit() or int(issue) < 1
+                or not comment.isascii() or not comment.isdigit()):
             raise ValueError(f"board mark must be ISSUE:COMMENT_ID, got {value!r}")
+        if int(issue) in marks:
+            raise ValueError(f"duplicate board mark for issue {issue}")
         marks[int(issue)] = int(comment)
     return marks
 
@@ -988,12 +995,20 @@ def _board_command(args) -> int:
             print(f"cache: requests={reader.stats['requests']} "
                   f"hits={reader.stats['cache_hits']} misses={reader.stats['cache_misses']}")
         return 0
+    extra_types = (load_workspace(args.root, validate_registrations=False)
+                   .config.board_type_extensions if (args.root / "otto.toml").is_file() else {})
+    if args.actionable_type:
+        unknown = set(args.actionable_type) - set(boards.board_types(extra_types))
+        if unknown:
+            raise ValueError(f"unknown actionable board types: {', '.join(sorted(unknown))}")
+    policy = {"extra_types": extra_types, "actionable_types": args.actionable_type,
+              "trusted_authors": args.trusted_author}
     if args.board_command == "read":
         result = boards.read_board(
             reader, repository=args.repo, root_issue=args.issue, run=args.run,
             logical_board=args.board, recipient_role=args.recipient_role,
             recipient_session=args.to_session,
-            scan=_board_marks(args.scan), watermark=_board_marks(args.watermark))
+            scan=_board_marks(args.scan), watermark=_board_marks(args.watermark), **policy)
         if args.json:
             print(json.dumps({
                 "segments": list(result.segments),
@@ -1004,6 +1019,7 @@ def _board_command(args) -> int:
                     "comment_id": m.comment_id, "segment_issue": m.segment_issue,
                     "author": m.author, "url": m.url,
                     "classification": m.classification, "reason": m.reason,
+                    "body": m.body,
                     "logical_id": m.logical_id,
                     "type": m.message.message_type if m.message else None,
                 } for m in result.messages]}, sort_keys=True))
@@ -1012,6 +1028,7 @@ def _board_command(args) -> int:
                 kind = m.message.message_type if m.message else "unparsed"
                 print(f"#{m.comment_id} issue {m.segment_issue} {m.classification} "
                       f"{kind} {m.logical_id or '-'}: {m.reason}")
+                print(m.body, end="\n" if not m.body.endswith("\n") else "")
             scan = " ".join(f"{k}:{v}" for k, v in sorted(result.proposed_scan.items()))
             print(f"proposed scan: {scan or '(none)'}")
             print(f"cache: requests={result.cache_stats['requests']} "
@@ -1019,26 +1036,12 @@ def _board_command(args) -> int:
                   f"misses={result.cache_stats['cache_misses']}")
         return 0
     # watch
-    if args.state.is_file():
-        state = boards.load_delivery_state(args.state)
-        bound = (state.repository, state.root_issue, state.run,
-                 state.recipient_role, state.recipient_session, state.logical_board)
-        supplied = (args.repo, args.issue, args.run, args.recipient_role,
-                    args.to_session, args.board)
-        if bound != supplied:
-            raise ValueError("board watch arguments do not match the saved delivery state")
-        if args.capture_watermark:
-            raise ValueError("--capture-watermark is only for creating a new delivery state")
-    else:
-        watermark = boards.capture_watermark(
-            reader, repository=args.repo, root_issue=args.issue, run=args.run,
-            logical_board=args.board) if args.capture_watermark else {}
-        state = boards.initial_delivery_state(
-            repository=args.repo, root_issue=args.issue, run=args.run,
-            recipient_role=args.recipient_role, recipient_session=args.to_session,
-            logical_board=args.board, watermark=watermark)
-    result = boards.watch_board(
-        reader, state, persist=lambda new: boards.save_delivery_state(args.state, new))
+    state = boards.initial_delivery_state(
+        repository=args.repo, root_issue=args.issue, run=args.run,
+        recipient_role=args.recipient_role, recipient_session=args.to_session,
+        logical_board=args.board)
+    result = boards.watch_board_file(
+        reader, args.state, state, capture=args.capture_watermark, **policy)
     if args.json:
         print(json.dumps({
             "outcome": result.outcome.status if result.outcome else None,

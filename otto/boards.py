@@ -208,7 +208,8 @@ def _gh_transport(endpoint: str, etag: str | None) -> FetchResult:
     the scoped wrapper here rather than importing that cache. `gh` exits 1
     on a 304, so the status line, not the exit code, decides.
     """
-    command = ["gh", "api", "--hostname", "github.com", "--include"]
+    command = ["gh", "api", "--hostname", "github.com", "--include",
+               "-H", "Accept: application/vnd.github+json"]
     if etag:
         command += ["-H", f"If-None-Match: {etag}"]
     command.append(endpoint)
@@ -246,13 +247,14 @@ def board_credential_scope() -> str:
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
     if not token:
         try:
-            result = subprocess.run(["gh", "auth", "token"], capture_output=True,
+            result = subprocess.run(["gh", "auth", "token", "--hostname", "github.com"],
+                                    capture_output=True,
                                     encoding="utf-8", timeout=15, check=False)
-            token = (result.stdout or "").strip()
+            token = (result.stdout or "").strip() if result.returncode == 0 else ""
         except (OSError, UnicodeError, subprocess.TimeoutExpired):
             token = ""
     if not token:
-        return "gh-cli-default"
+        raise BoardReadError("cannot establish the GitHub credential context for board reads")
     return "ctx-" + hashlib.sha256(token.encode("utf-8")).hexdigest()[:16]
 
 
@@ -279,7 +281,9 @@ class ConditionalBoardReader:
         return dict(self._stats)
 
     def _cache_path(self, endpoint: str) -> Path:
-        key = hashlib.sha256(f"{self.scope}\0{endpoint}".encode("utf-8")).hexdigest()
+        key = hashlib.sha256(
+            f"github.com/vnd.github+json\0{self.scope}\0{endpoint}".encode("utf-8")
+        ).hexdigest()
         return self.cache_dir / (key + ".json")  # type: ignore[operator]
 
     def _load_cached(self, endpoint: str):
@@ -326,7 +330,7 @@ class ConditionalBoardReader:
         self._stats["requests"] += 1
         result = self._transport(endpoint, etag)
         if result.status == 304:
-            if cached is None:
+            if cached is None or (result.etag is not None and result.etag != etag):
                 raise BoardReadError(
                     f"board GET {endpoint} returned 304 without a matching cached body")
             self._stats["cache_hits"] += 1
@@ -343,7 +347,10 @@ class ConditionalBoardReader:
 
     def get_issue(self, repository: str, number: int) -> dict:
         payload = self.get_json(f"/repos/{repository}/issues/{number}")
-        if not isinstance(payload, dict) or payload.get("number") != number:
+        if (not isinstance(payload, dict) or type(payload.get("number")) is not int
+                or payload["number"] != number
+                or ("repository_url" in payload and payload["repository_url"]
+                    != f"https://api.github.com/repos/{repository}")):
             raise BoardReadError(f"board issue {repository}#{number} returned a malformed issue")
         return payload
 
@@ -411,19 +418,19 @@ def _classify(body: str, *, run: str, recipient_role: str,
     if message.to_role != recipient_role:
         return (FILTERED_WRONG_RECIPIENT,
                 f"addressed to {message.to_role!r}, not {recipient_role!r}", message)
+    if message.to_role == "all" or message.to_session == "all":
+        return FILTERED_BROADCAST, "broadcast messages do not wake", message
     if recipient_session is not None:
         if message.to_session is None:
             return (FILTERED_UNBOUND_SESSION,
                     "message has no exact session binding for automatic wake", message)
-        if message.to_session == "all":
-            return FILTERED_BROADCAST, "broadcast to all sessions does not wake", message
         if message.to_session != recipient_session:
             return (FILTERED_WRONG_RECIPIENT,
                     f"addressed to session {message.to_session!r}, "
                     f"not {recipient_session!r}", message)
-    elif message.to_session not in (None, "all") and message.to_session != recipient_role:
-        return (FILTERED_WRONG_RECIPIENT,
-                f"addressed to session {message.to_session!r}", message)
+    else:
+        return (FILTERED_UNBOUND_SESSION,
+                "reader has no exact recipient session binding for automatic wake", message)
     if message.message_type in informational_types:
         return INFORMATIONAL, f"{message.message_type} traffic does not wake", message
     if message.message_type in actionable_types:
@@ -443,7 +450,12 @@ def _continuation_link(body, field: str):
     if not isinstance(body, str):
         return None
     found = None
-    for match in _CONTINUATION.finditer(body):
+    for line in body.splitlines():
+        if not line.startswith("otto-board-continuation:"):
+            continue
+        match = _CONTINUATION.fullmatch(line)
+        if match is None:
+            raise BoardReadError("board issue carries a malformed continuation marker")
         if match.group(1) != field:
             continue
         if found is not None:
@@ -468,8 +480,13 @@ def resolve_segments(reader: ConditionalBoardReader, *, repository: str,
     ordinary comment text is never followed: only exact issue-body markers
     on the configured chain count.
     """
-    if not _REPOSITORY.fullmatch(repository or ""):
+    if not isinstance(repository, str) or not _REPOSITORY.fullmatch(repository):
         raise BoardReadError(f"invalid board repository {repository!r}")
+    if type(root_issue) is not int or root_issue < 1:
+        raise BoardReadError("board root issue must be a positive integer")
+    _validate_header_value("run", run)
+    if logical_board is not None:
+        _validate_header_value("logical_board", logical_board)
     segments, visited = [], set()
     current, expected_board = root_issue, logical_board
     predecessor = None
@@ -522,6 +539,16 @@ def _scan_floor(scan, watermark, segment: int) -> int:
     return max(floors, default=0)
 
 
+def _validate_marks(marks, label: str) -> dict[int, int]:
+    if marks is None:
+        return {}
+    if (not isinstance(marks, Mapping)
+            or any(type(k) is not int or k < 1 or type(v) is not int or v < 0
+                   for k, v in marks.items())):
+        raise BoardReadError(f"{label} must map positive issue IDs to nonnegative comment IDs")
+    return dict(marks)
+
+
 def _comment_fields(item, endpoint: str):
     if not isinstance(item, dict) or type(item.get("id")) is not int or item["id"] < 1:
         raise BoardReadError(f"board comments page {endpoint} carries a malformed comment")
@@ -530,26 +557,42 @@ def _comment_fields(item, endpoint: str):
         raise BoardReadError(f"board comments page {endpoint} carries a malformed body")
     user = item.get("user")
     author = user.get("login") if isinstance(user, dict) else None
+    if author is not None and not isinstance(author, str):
+        raise BoardReadError(f"board comments page {endpoint} carries a malformed author")
     url = item.get("html_url") if isinstance(item.get("html_url"), str) else None
     return item["id"], body or "", author, url
 
 
-_MAX_PAGES_PER_SEGMENT = COMMENTS_CAP // _PAGE_SIZE + 2
+_MAX_PAGES_PER_SEGMENT = COMMENTS_CAP // _PAGE_SIZE + 1
 
 
-def _iter_segment_comments(reader, repository, segment):
+def _iter_segment_comments(reader, repository, segment, *, expected_count=0,
+                           coverage=None):
     """Yield (comment fields, page count); a failed page raises, never truncates."""
-    page, pages = 1, 0
+    page, pages, seen, previous = 1, 0, 0, 0
     while True:
         items = reader.get_comments_page(repository, segment, page)
         pages += 1
+        if coverage is not None:
+            coverage[segment] = pages
         if pages > _MAX_PAGES_PER_SEGMENT:
             raise BoardReadError(
                 f"board issue {repository}#{segment} exceeds the {COMMENTS_CAP}-comment cap")
         for item in items:
-            yield _comment_fields(
-                item, f"/repos/{repository}/issues/{segment}/comments?page={page}"), pages
+            fields = _comment_fields(
+                item, f"/repos/{repository}/issues/{segment}/comments?page={page}")
+            if fields[0] <= previous:
+                raise BoardReadError(f"board issue {repository}#{segment} has repeated or unordered comments")
+            previous = fields[0]
+            seen += 1
+            if seen > COMMENTS_CAP:
+                raise BoardReadError(f"board issue {repository}#{segment} exceeds the comment cap")
+            yield fields, pages
         if len(items) < _PAGE_SIZE:
+            if seen < expected_count:
+                raise BoardReadError(
+                    f"board issue {repository}#{segment} observation is incomplete: "
+                    f"expected at least {expected_count} comments, read {seen}")
             return
         page += 1
 
@@ -561,7 +604,7 @@ def read_board(reader: ConditionalBoardReader, *, repository: str, root_issue: i
                watermark: Mapping[int, int] | None = None,
                extra_types: Mapping[str, str] | None = None,
                actionable_types=None, informational_types=None,
-               trusted_authors=None) -> BoardRead:
+               trusted_authors=None, known_comments=None) -> BoardRead:
     """Read-only transport (section 5.2): classify every comment after the
     scan/watermark floor, in chain order, and propose a new scan position.
 
@@ -569,23 +612,32 @@ def read_board(reader: ConditionalBoardReader, *, repository: str, root_issue: i
     A failed page or an unverifiable continuation raises BoardReadError, so
     an incomplete observation is never reported as a healthy empty board.
     """
+    scan = _validate_marks(scan, "scan")
+    watermark = _validate_marks(watermark, "watermark")
+    _validate_header_value("recipient_role", recipient_role)
+    if recipient_session is not None:
+        _validate_header_value("recipient_session", recipient_session)
     actionable = (frozenset(actionable_types) if actionable_types is not None
                   else _DEFAULT_ACTIONABLE_TYPES)
     informational = (frozenset(informational_types) if informational_types is not None
                      else _INFORMATIONAL_TYPES)
     segments = resolve_segments(reader, repository=repository, root_issue=root_issue,
                                 run=run, logical_board=logical_board)
+    if (set(scan) | set(watermark)) - {n for n, _ in segments}:
+        raise BoardReadError("board cursor names an issue outside the verified continuation chain")
     messages, proposed, seen = [], {}, 0
     pages_by_segment: dict[int, int] = {}
     for segment, _issue in segments:
         floor = _scan_floor(scan, watermark, segment)
         highest = proposed.get(segment, floor)
-        for (comment_id, body, author, url), page_count in _iter_segment_comments(
-                reader, repository, segment):
-            pages_by_segment[segment] = page_count
+        for (comment_id, body, author, url), _page_count in _iter_segment_comments(
+                reader, repository, segment, expected_count=_issue["comments"],
+                coverage=pages_by_segment):
             seen += 1
             highest = max(highest, comment_id)
-            if comment_id <= floor:
+            digest = _payload_digest(body)
+            prior = (known_comments or {}).get((segment, comment_id))
+            if comment_id <= floor and (not prior or digest in prior):
                 continue
             classification, reason, message = _classify(
                 body, run=run, recipient_role=recipient_role,
@@ -594,7 +646,7 @@ def read_board(reader: ConditionalBoardReader, *, repository: str, root_issue: i
                 actionable_types=actionable, informational_types=informational)
             messages.append(ClassifiedComment(
                 comment_id, segment, author, url, classification, reason,
-                _payload_digest(body), body, message))
+                digest, body, message))
         proposed[segment] = highest
     return BoardRead(tuple(messages), proposed, tuple(n for n, _ in segments), True,
                      {"segments": len(segments), "comments_seen": seen,
@@ -614,7 +666,7 @@ def capture_watermark(reader: ConditionalBoardReader, *, repository: str,
     for segment, _issue in segments:
         highest = 0
         for (comment_id, _b, _a, _u), _p in _iter_segment_comments(
-                reader, repository, segment):
+                reader, repository, segment, expected_count=_issue["comments"]):
             highest = max(highest, comment_id)
         watermark[segment] = highest
     return watermark
@@ -624,7 +676,7 @@ def capture_watermark(reader: ConditionalBoardReader, *, repository: str,
 
 _RESOLVED_STATES = frozenset({"accepted", "queued", "filtered", "informational",
                               "duplicate"})
-_UNRESOLVED_STATES = frozenset({"pending", "unknown", "conflict", "unsupported",
+_UNRESOLVED_STATES = frozenset({"ready", "pending", "unknown", "conflict", "unsupported",
                                 "refused"})
 
 
@@ -652,7 +704,25 @@ class JournalEntry:
     def from_dict(cls, data) -> "JournalEntry":
         if not isinstance(data, dict) or set(data) - set(cls.__dataclass_fields__):
             raise BoardReadError("delivery journal entry is malformed")
-        return cls(**{name: data.get(name) for name in cls.__dataclass_fields__})
+        try:
+            entry = cls(**data)
+        except TypeError as exc:
+            raise BoardReadError("delivery journal entry is malformed") from exc
+        if (type(entry.segment_issue) is not int or entry.segment_issue < 1
+                or type(entry.comment_id) is not int or entry.comment_id < 1
+                or not isinstance(entry.key, str) or not entry.key
+                or not isinstance(entry.body, str)
+                or entry.digest != _payload_digest(entry.body)
+                or not isinstance(entry.state, str)
+                or entry.state not in _RESOLVED_STATES | _UNRESOLVED_STATES
+                or not isinstance(entry.classification, str)):
+            raise BoardReadError("delivery journal entry is malformed")
+        for value in (entry.logical_id, entry.message_type, entry.receipt, entry.reason):
+            if value is not None and not isinstance(value, str):
+                raise BoardReadError("delivery journal entry is malformed")
+        if entry.state in ("accepted", "queued") and not (entry.receipt or "").strip():
+            raise BoardReadError("delivery acceptance has no receipt")
+        return entry
 
 
 @dataclass(frozen=True)
@@ -692,33 +762,82 @@ class BoardDeliveryState:
 
     @classmethod
     def from_dict(cls, data) -> "BoardDeliveryState":
-        if not isinstance(data, dict) or data.get("version") != 1:
+        if (not isinstance(data, dict) or type(data.get("version")) is not int
+                or data["version"] != 1):
             raise BoardReadError("delivery state has an unsupported version")
         def marks(key):
-            raw = data.get(key) or {}
+            raw = data.get(key, {})
             if not isinstance(raw, dict):
                 raise BoardReadError(f"delivery state {key} is malformed")
             try:
-                return {int(k): int(v) for k, v in raw.items()}
+                if any(not isinstance(k, str) or not re.fullmatch(r"[1-9][0-9]*", k)
+                       for k in raw):
+                    raise ValueError("invalid issue ID")
+                return _validate_marks({int(k): v for k, v in raw.items()}, key)
             except (TypeError, ValueError) as exc:
                 raise BoardReadError(f"delivery state {key} is malformed") from exc
         try:
-            return cls(repository=data["repository"], root_issue=int(data["root_issue"]),
+            for key in ("segments", "journal", "acknowledged"):
+                if not isinstance(data.get(key, []), list):
+                    raise BoardReadError(f"delivery state {key} is malformed")
+            state = cls(repository=data["repository"], root_issue=data["root_issue"],
                        logical_board=data.get("logical_board"), run=data["run"],
                        recipient_role=data["recipient_role"],
                        recipient_session=data.get("recipient_session"),
-                       binding_generation=int(data.get("binding_generation", 1)),
+                       binding_generation=data.get("binding_generation", 1),
                        watermark=marks("watermark"), scan=marks("scan"),
-                       segments=tuple(int(n) for n in data.get("segments") or ()),
+                       segments=tuple(data.get("segments", [])),
                        frontier_segment=data.get("frontier_segment"),
-                       frontier_comment_id=int(data.get("frontier_comment_id", 0)),
+                       frontier_comment_id=data.get("frontier_comment_id", 0),
                        journal=tuple(JournalEntry.from_dict(e)
-                                     for e in data.get("journal") or ()),
-                       acknowledged=tuple(data.get("acknowledged") or ()))
+                                     for e in data.get("journal", [])),
+                       acknowledged=tuple(data.get("acknowledged", [])))
+            _validate_delivery_state(state)
+            return state
         except BoardReadError:
             raise
         except (KeyError, TypeError, ValueError) as exc:
             raise BoardReadError("delivery state is malformed") from exc
+
+
+def _validate_delivery_state(state: BoardDeliveryState) -> None:
+    if (not isinstance(state.repository, str) or not _REPOSITORY.fullmatch(state.repository)
+            or type(state.root_issue) is not int or state.root_issue < 1
+            or type(state.binding_generation) is not int or state.binding_generation < 1
+            or type(state.frontier_comment_id) is not int or state.frontier_comment_id < 0):
+        raise BoardReadError("delivery state has an invalid binding or frontier")
+    try:
+        for key in ("run", "recipient_role"):
+            _validate_header_value(key, getattr(state, key))
+        for key in ("logical_board", "recipient_session"):
+            if getattr(state, key) is not None:
+                _validate_header_value(key, getattr(state, key))
+    except BoardFormatError as exc:
+        raise BoardReadError("delivery state has an invalid binding") from exc
+    _validate_marks(state.watermark, "watermark")
+    _validate_marks(state.scan, "scan")
+    if (any(type(n) is not int or n < 1 for n in state.segments)
+            or len(set(state.segments)) != len(state.segments)
+            or (state.segments and state.segments[0] != state.root_issue)):
+        raise BoardReadError("delivery state segments are malformed")
+    if state.frontier_segment is not None:
+        if (type(state.frontier_segment) is not int or state.frontier_segment < 1
+                or state.frontier_comment_id > state.scan.get(state.frontier_segment, -1)):
+            raise BoardReadError("delivery state frontier is outside its scan")
+    elif state.frontier_comment_id:
+        raise BoardReadError("delivery state frontier has no segment")
+    keys = set()
+    for entry in state.journal:
+        JournalEntry.from_dict(entry.to_dict())
+        expected_key = (f"g{state.binding_generation}:{entry.segment_issue}:"
+                        f"{entry.comment_id}:{entry.logical_id or '-'}:{entry.digest[:16]}")
+        if (entry.key != expected_key or entry.key in keys
+                or entry.comment_id > state.scan.get(entry.segment_issue, -1)
+                or entry.segment_issue not in state.segments):
+            raise BoardReadError("delivery journal does not match its binding and scan")
+        keys.add(entry.key)
+    if any(not isinstance(lid, str) or not lid for lid in state.acknowledged):
+        raise BoardReadError("delivery state acknowledgements are malformed")
 
 
 def initial_delivery_state(*, repository: str, root_issue: int, run: str,
@@ -729,16 +848,18 @@ def initial_delivery_state(*, repository: str, root_issue: int, run: str,
     """A fresh binding. When a pre-launch watermark is supplied, the accepted
     frontier starts there: everything at or below it was observed before this
     recipient existed and is not owed delivery."""
-    marks = dict(watermark or {})
+    marks = _validate_marks(watermark, "watermark")
     frontier_segment, frontier_id = None, 0
     if marks:
         frontier_segment = list(marks)[-1]  # capture order is chain order
         frontier_id = marks[frontier_segment]
-    return BoardDeliveryState(
+    state = BoardDeliveryState(
         repository=repository, root_issue=root_issue, logical_board=logical_board,
         run=run, recipient_role=recipient_role, recipient_session=recipient_session,
         binding_generation=binding_generation, watermark=marks, scan=dict(marks),
         frontier_segment=frontier_segment, frontier_comment_id=frontier_id)
+    _validate_delivery_state(state)
+    return state
 
 
 def acknowledge(state: BoardDeliveryState, logical_ids) -> BoardDeliveryState:
@@ -768,23 +889,75 @@ def _state_lock(path: Path):
     return hold()
 
 
-def save_delivery_state(path, state: BoardDeliveryState) -> None:
-    """Publish the whole journal atomically under a single-writer lock."""
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
+def _write_delivery_state(path: Path, state: BoardDeliveryState) -> None:
+    """Durable atomic publication; the caller holds the binding's guard."""
+    _validate_delivery_state(state)
     data = json.dumps(state.to_dict(), sort_keys=True).encode("utf-8")
-    with _state_lock(path):
-        handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=".otto-board-")
+    handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=".otto-board-")
+    try:
+        with os.fdopen(handle, "wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+        directory = os.open(path.parent, os.O_RDONLY)
         try:
-            with os.fdopen(handle, "wb") as stream:
-                stream.write(data)
-            os.replace(temporary, path)
-        except BaseException:
-            try:
-                os.unlink(temporary)
-            except OSError:
-                pass
-            raise
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+    except BaseException:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
+
+
+def save_delivery_state(path, state: BoardDeliveryState) -> None:
+    """Save a state snapshot. Use watch_board_file for a guarded whole poll."""
+    path = Path(path).resolve()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with _state_lock(path):
+        _write_delivery_state(path, state)
+
+
+def watch_board_file(reader: ConditionalBoardReader, path, initial: BoardDeliveryState, *,
+                     capture: bool = False, **watch_options) -> "WatchResult":
+    """One durable watch poll: hold a single-writer guard from load to receipt.
+
+    A new binding's watermark is saved before observation/delivery begins.
+    Existing state always wins over a stale caller snapshot. A lock surviving
+    a controller crash requires explicit custody recovery, never blind expiry.
+    Call once per configured scheduler slot with a fresh reader, not a tight loop.
+    """
+    path = Path(path).resolve()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _validate_delivery_state(initial)
+    with _state_lock(path):
+        if path.exists():
+            state = load_delivery_state(path)
+            binding_fields = ("repository", "root_issue", "logical_board", "run",
+                              "recipient_role", "recipient_session", "binding_generation")
+            if any(getattr(state, name) != getattr(initial, name) for name in binding_fields):
+                raise BoardReadError("board watch arguments do not match the saved delivery state")
+            if capture:
+                raise BoardReadError("--capture-watermark is only for creating a new delivery state")
+        else:
+            state = initial
+            if capture:
+                marks = capture_watermark(reader, repository=state.repository,
+                                          root_issue=state.root_issue, run=state.run,
+                                          logical_board=state.logical_board)
+                state = initial_delivery_state(
+                    repository=state.repository, root_issue=state.root_issue,
+                    run=state.run, logical_board=state.logical_board,
+                    recipient_role=state.recipient_role,
+                    recipient_session=state.recipient_session,
+                    binding_generation=state.binding_generation, watermark=marks)
+            _write_delivery_state(path, state)
+        return watch_board(reader, state,
+                           persist=lambda new: _write_delivery_state(path, new),
+                           **watch_options)
 
 
 def load_delivery_state(path) -> BoardDeliveryState:
@@ -802,6 +975,18 @@ class DeliveryOutcome:
     status: str  # accepted | queued | refused | unknown | unsupported
     receipt: str | None = None
     reason: str | None = None
+
+
+def _delivery_outcome(outcome) -> DeliveryOutcome:
+    if (not isinstance(outcome, DeliveryOutcome)
+            or not isinstance(outcome.status, str)
+            or outcome.status not in ("accepted", "queued", "refused", "unknown", "unsupported")
+            or (outcome.reason is not None and not isinstance(outcome.reason, str))
+            or (outcome.receipt is not None and not isinstance(outcome.receipt, str))):
+        return DeliveryOutcome("unknown", reason="adapter returned no usable outcome")
+    if outcome.status in ("accepted", "queued") and not (outcome.receipt or "").strip():
+        return DeliveryOutcome("unknown", reason="adapter acceptance has no native receipt")
+    return outcome
 
 
 class NoBoardAdapter:
@@ -879,9 +1064,16 @@ def watch_board(reader: ConditionalBoardReader, state: BoardDeliveryState, *,
     the adapter's optional `reconcile` and never blindly resent; while one
     blocks, this recipient's batch pauses and a named next mover is reported.
     Receiver acknowledgement stays separate (`acknowledge`). No workflow
-    transition is executed here.
+    transition is executed here. This is the in-memory/injected-store core;
+    real controllers must use watch_board_file or hold their binding's guard
+    around loading state, this entire call, and durable persistence. A missing
+    persist callback is suitable only for simulations, not a live adapter.
     """
+    _validate_delivery_state(state)
     adapter = adapter or NoBoardAdapter()
+    known_native = {}
+    for entry in state.journal:
+        known_native.setdefault((entry.segment_issue, entry.comment_id), set()).add(entry.digest)
     read = read_board(reader, repository=state.repository, root_issue=state.root_issue,
                       run=state.run, logical_board=state.logical_board,
                       recipient_role=state.recipient_role,
@@ -889,7 +1081,9 @@ def watch_board(reader: ConditionalBoardReader, state: BoardDeliveryState, *,
                       scan=state.scan, watermark=state.watermark,
                       extra_types=extra_types, actionable_types=actionable_types,
                       informational_types=informational_types,
-                      trusted_authors=trusted_authors)
+                      trusted_authors=trusted_authors, known_comments=known_native)
+    if state.segments and read.segments[:len(state.segments)] != state.segments:
+        raise BoardReadError("verified board continuation chain changed under the delivery binding")
     journal = list(state.journal)
 
     def replace_entry(entry: JournalEntry, **changes) -> None:
@@ -901,16 +1095,16 @@ def watch_board(reader: ConditionalBoardReader, state: BoardDeliveryState, *,
     reconcile = getattr(adapter, "reconcile", None)
     if callable(reconcile):
         for entry in list(journal):
-            if entry.state not in ("pending", "unknown", "unsupported"):
+            if entry.state not in ("pending", "unknown"):
                 continue
             try:
-                outcome = reconcile(entry)
+                outcome = _delivery_outcome(reconcile(entry))
             except Exception as exc:  # an adapter failure is unknown, not unsent
                 outcome = DeliveryOutcome("unknown", reason=f"reconcile failed: {type(exc).__name__}")
-            if isinstance(outcome, DeliveryOutcome) and outcome.status in (
-                    "accepted", "queued", "refused"):
-                replace_entry(entry, state=outcome.status, receipt=outcome.receipt,
-                              reason=outcome.reason)
+            if outcome.status == "unsupported":
+                outcome = DeliveryOutcome("unknown", reason="adapter cannot reconcile prior submission")
+            replace_entry(entry, state=outcome.status, receipt=outcome.receipt,
+                          reason=outcome.reason)
 
     # Ambiguity carried over from an earlier poll pauses this recipient;
     # a conflict discovered in this poll halts the frontier at its position
@@ -921,12 +1115,15 @@ def watch_board(reader: ConditionalBoardReader, state: BoardDeliveryState, *,
 
     known_logical = {}
     for entry in journal:
-        if entry.logical_id:
+        if entry.logical_id and entry.classification in (ACTIONABLE, INFORMATIONAL):
             known_logical.setdefault(entry.logical_id, set()).add(entry.digest)
 
-    new_pending: list[ClassifiedComment] = []
     for comment in read.messages:
-        if comment.classification == ACTIONABLE and comment.logical_id:
+        if (comment.segment_issue, comment.comment_id) in known_native:
+            journal.append(_entry_for(state, comment, "conflict",
+                                      "native comment was edited after observation"))
+            continue
+        if comment.classification in (ACTIONABLE, INFORMATIONAL) and comment.logical_id:
             digests = known_logical.get(comment.logical_id, set())
             if comment.digest in digests:
                 journal.append(_entry_for(state, comment, "duplicate",
@@ -937,14 +1134,13 @@ def watch_board(reader: ConditionalBoardReader, state: BoardDeliveryState, *,
                                           "logical message id reused with a changed payload"))
                 continue
             known_logical[comment.logical_id] = {comment.digest}
-            journal.append(_entry_for(state, comment, "pending"))
-            new_pending.append(comment)
-        elif comment.classification == INFORMATIONAL:
-            journal.append(_entry_for(state, comment, "informational"))
+            journal.append(_entry_for(state, comment,
+                                      "ready" if comment.classification == ACTIONABLE
+                                      else "informational"))
         else:
             journal.append(_entry_for(state, comment, "filtered"))
 
-    refused = [e for e in journal if e.state in ("refused", "unsupported")]
+    ready = [e for e in journal if e.state in ("ready", "refused", "unsupported")]
     batch: tuple[ClassifiedComment, ...] = ()
     outcome: DeliveryOutcome | None = None
     next_mover = None
@@ -956,31 +1152,37 @@ def watch_board(reader: ConditionalBoardReader, state: BoardDeliveryState, *,
         conflict_at = [(order.get(e.segment_issue, len(order)), e.comment_id)
                        for e in journal if e.state == "conflict"]
         cutoff = min(conflict_at) if conflict_at else None
-        sendable = [c for c in new_pending
-                    if cutoff is None
-                    or (order.get(c.segment_issue, len(order)), c.comment_id) < cutoff]
-        retryable = [e for e in refused
+        retryable = [e for e in ready
                      if cutoff is None
                      or (order.get(e.segment_issue, len(order)), e.comment_id) < cutoff]
-        batch = tuple([_retry_comment(e, extra_types) for e in retryable] + sendable)
+        retryable.sort(key=lambda e: (order[e.segment_issue], e.comment_id))
+        fresh = {(m.segment_issue, m.comment_id): m for m in read.messages}
+        batch = tuple(fresh.get((e.segment_issue, e.comment_id))
+                      or _retry_comment(e, extra_types) for e in retryable)
+        # Every attempt, including a retry after affirmative non-submission,
+        # is ambiguous if the controller dies during the adapter call.
+        for entry in retryable:
+            replace_entry(entry, state="pending", receipt=None)
     working = replace(state, journal=tuple(journal), scan={**state.scan, **read.proposed_scan},
                       segments=read.segments)
     if batch:
         if persist is not None:
             persist(working)  # journal before signalling
         try:
-            outcome = adapter.deliver(batch)
+            outcome = _delivery_outcome(adapter.deliver(batch))
         except Exception as exc:
             outcome = DeliveryOutcome("unknown", reason=f"adapter failed: {type(exc).__name__}")
-        if not isinstance(outcome, DeliveryOutcome) or outcome.status not in (
-                "accepted", "queued", "refused", "unknown", "unsupported"):
-            outcome = DeliveryOutcome("unknown", reason="adapter returned no usable outcome")
         batch_keys = {_entry_for(state, c, "pending").key for c in batch}
         for entry in list(journal):
-            if entry.state in ("pending", "refused", "unsupported") and entry.key in batch_keys:
+            if entry.state == "pending" and entry.key in batch_keys:
                 replace_entry(entry, state=outcome.status, receipt=outcome.receipt,
                               reason=outcome.reason or entry.reason)
-        working = replace(working, journal=tuple(journal))
+    receipts = {(e.logical_id, e.digest): e.receipt for e in journal
+                if e.state in ("accepted", "queued")}
+    for entry in list(journal):
+        if entry.state == "duplicate":
+            replace_entry(entry, receipt=receipts.get((entry.logical_id, entry.digest)))
+    working = replace(working, journal=tuple(journal))
     frontier_segment, frontier_id = _advance_frontier(working, read.segments)
     final = replace(working, frontier_segment=frontier_segment,
                     frontier_comment_id=frontier_id)

@@ -7,7 +7,7 @@ import io
 import json
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -453,6 +453,356 @@ class BoardReadWatchTests(unittest.TestCase):
         self.assertEqual(payload["outcome"], "unsupported")
         self.assertEqual(len(payload["pending"]), 1)
         self.assertEqual(load_delivery_state(state_path).frontier_comment_id, 1)
+
+    def test_role_only_and_broadcast_reads_never_offer_automatic_wake(self):
+        transport = FakeTransport({1: issue(1, 3)}, {1: [
+            comment(1, board_text("m-broadcast", to_session="all")),
+            comment(2, board_text("m-role", to_session="manager")),
+            comment(3, format_message(BoardMessage(
+                "run-1", "m-unbound", "author", "manager", "REQUEST", None, "act"))),
+        ]})
+        result = self.read(transport, recipient_session=None)
+        self.assertEqual([m.classification for m in result.messages],
+                         [FILTERED_BROADCAST, FILTERED_UNBOUND_SESSION,
+                          FILTERED_UNBOUND_SESSION])
+
+    def test_read_counts_empty_pages_and_refuses_short_or_reordered_observation(self):
+        for count in (0, 100):
+            with self.subTest(count=count):
+                transport = FakeTransport({1: issue(1, count)}, {1: [
+                    comment(n, board_text(f"m-{n}")) for n in range(1, count + 1)]})
+                result = read_board(ConditionalBoardReader(transport, scope="coverage"),
+                                    repository="example/board-repo", root_issue=1,
+                                    run="run-1", recipient_role="manager")
+                self.assertEqual(result.coverage["pages"], count // 100 + 1)
+        for rows, count in (([], 1), ([comment(2, board_text("b")),
+                                     comment(1, board_text("a"))], 2),
+                            ([comment(1, board_text("a"))] * 2, 2)):
+            with self.subTest(rows=rows, count=count):
+                transport = FakeTransport({1: issue(1, count)}, {1: rows})
+                with self.assertRaises(BoardReadError):
+                    read_board(ConditionalBoardReader(transport, scope="short"),
+                               repository="example/board-repo", root_issue=1,
+                               run="run-1", recipient_role="manager")
+
+    def test_edited_native_comment_below_scan_is_a_conflict(self):
+        transport = FakeTransport({1: issue(1, 1)}, {1: [comment(1, board_text("m-1"))]})
+        adapter = AcceptingAdapter()
+        first = watch_board(self.reader(transport), self._state(), adapter=adapter)
+        transport.comments[1][0] = comment(1, board_text("m-1", body="edited\n"))
+        transport.touch("/repos/example/board-repo/issues/1/comments?per_page=100&page=1")
+        second = watch_board(self.reader(transport), first.state, adapter=adapter)
+        self.assertEqual(len(adapter.batches), 1)
+        self.assertEqual([e.comment_id for e in second.conflicts], [1])
+        self.assertIsNotNone(second.next_mover)
+
+    def test_filtered_other_run_does_not_claim_this_runs_logical_id(self):
+        transport = FakeTransport({1: issue(1, 2)}, {1: [
+            comment(1, board_text("m-1", run="other-run")),
+            comment(2, board_text("m-1"))]})
+        adapter = AcceptingAdapter()
+        result = watch_board(self.reader(transport), self._state(), adapter=adapter)
+        self.assertEqual([[m.comment_id for m in b] for b in adapter.batches], [[2]])
+        self.assertEqual(result.conflicts, ())
+
+    def test_new_work_waiting_behind_unknown_is_sent_after_reconciliation(self):
+        transport = FakeTransport({1: issue(1, 1)}, {1: [comment(1, board_text("m-1"))]})
+
+        class UnknownAdapter:
+            def deliver(self, batch):
+                return DeliveryOutcome("unknown", reason="lost reply")
+
+        first = watch_board(self.reader(transport), self._state(), adapter=UnknownAdapter())
+        transport.comments[1].append(comment(2, board_text("m-2")))
+        transport.issues[1]["comments"] = 2
+        for endpoint, _etag in transport.requests:
+            transport.touch(endpoint)
+        waiting = watch_board(self.reader(transport), first.state, adapter=UnknownAdapter())
+        self.assertEqual(waiting.batch, ())
+
+        class RecoveredAdapter(AcceptingAdapter):
+            def reconcile(self, entry):
+                if entry.comment_id != 1:
+                    raise AssertionError("never submitted: must not need reconciliation")
+                return DeliveryOutcome("accepted", receipt="found-1")
+
+        adapter = RecoveredAdapter()
+        final = watch_board(self.reader(transport), waiting.state, adapter=adapter)
+        self.assertEqual([[m.comment_id for m in b] for b in adapter.batches], [[2]])
+        self.assertEqual(final.pending, ())
+        self.assertEqual(final.state.frontier_comment_id, 2)
+
+    def test_retry_is_durably_pending_before_submission_and_crash_does_not_resend(self):
+        transport = FakeTransport({1: issue(1, 1)}, {1: [comment(1, board_text("m-1"))]})
+        path = Path(self.tmp.name) / "retry.json"
+        persist = lambda state: save_delivery_state(path, state)
+        first = watch_board(self.reader(transport), self._state(), persist=persist)
+        at_signal = []
+
+        class CrashingAdapter:
+            def deliver(self, batch):
+                at_signal.extend(e.state for e in load_delivery_state(path).journal)
+                raise KeyboardInterrupt("crash after native submission")
+
+        with self.assertRaises(KeyboardInterrupt):
+            watch_board(self.reader(transport), first.state,
+                        adapter=CrashingAdapter(), persist=persist)
+        self.assertEqual(at_signal, ["pending"])
+        adapter = AcceptingAdapter()
+        resumed = watch_board(self.reader(transport), load_delivery_state(path),
+                              adapter=adapter, persist=persist)
+        self.assertEqual(adapter.batches, [])
+        self.assertEqual([e.state for e in resumed.pending], ["pending"])
+
+    def test_acceptance_without_receipt_never_advances_delivery_frontier(self):
+        transport = FakeTransport({1: issue(1, 1)}, {1: [comment(1, board_text("m-1"))]})
+        for status in ("accepted", "queued"):
+            with self.subTest(status=status):
+                class UnprovenAdapter:
+                    def deliver(self, batch):
+                        return DeliveryOutcome(status)
+
+                    def reconcile(self, entry):
+                        return DeliveryOutcome(status)
+
+                first = watch_board(self.reader(transport), self._state(),
+                                    adapter=UnprovenAdapter())
+                self.assertEqual([e.state for e in first.pending], ["unknown"])
+                self.assertIsNone(first.state.frontier_segment)
+                second = watch_board(self.reader(transport), first.state,
+                                     adapter=UnprovenAdapter())
+                self.assertEqual(second.batch, ())
+                self.assertIsNone(second.state.frontier_segment)
+
+    def test_duplicate_logical_message_reuses_receipt_across_polls(self):
+        transport = FakeTransport({1: issue(1, 1)}, {1: [comment(1, board_text("m-1"))]})
+        adapter = AcceptingAdapter()
+        first = watch_board(self.reader(transport), self._state(), adapter=adapter)
+        transport.comments[1].append(comment(2, board_text("m-1")))
+        transport.issues[1]["comments"] = 2
+        for endpoint, _etag in transport.requests:
+            transport.touch(endpoint)
+        second = watch_board(self.reader(transport), first.state, adapter=adapter)
+        self.assertEqual(len(adapter.batches), 1)
+        self.assertEqual(second.state.journal[1].state, "duplicate")
+        self.assertEqual(second.state.journal[1].receipt, "receipt-1")
+
+    def test_file_watch_holds_guard_across_load_signal_and_final_save(self):
+        transport = FakeTransport({1: issue(1, 1)}, {1: [comment(1, board_text("m-1"))]})
+        path = Path(self.tmp.name) / "new-directory" / "state.json"
+        owner = self
+
+        class GuardCheckingAdapter:
+            def deliver(self, batch):
+                saved = load_delivery_state(path)
+                owner.assertEqual([e.state for e in saved.journal], ["pending"])
+                with owner.assertRaisesRegex(BoardReadError, "locked"):
+                    boards.watch_board_file(owner.reader(transport), path, owner._state())
+                return DeliveryOutcome("accepted", receipt="durable-1")
+
+        result = boards.watch_board_file(self.reader(transport), path, self._state(),
+                                         adapter=GuardCheckingAdapter())
+        self.assertEqual(result.pending, ())
+        self.assertEqual(load_delivery_state(path).frontier_comment_id, 1)
+        adapter = AcceptingAdapter()
+        boards.watch_board_file(self.reader(transport), path, self._state(), adapter=adapter)
+        self.assertEqual(adapter.batches, [])
+
+    def test_delivery_state_rejects_invalid_marks_and_journal_before_replay(self):
+        valid = self._state().to_dict()
+        for changes in ({"scan": {"1": -1}}, {"scan": {"1": True}},
+                        {"root_issue": True}, {"binding_generation": 0},
+                        {"recipient_role": ""}, {"journal": [{}]},
+                        {"segments": [1, 1]}, {"watermark": {"0": 1}}):
+            with self.subTest(changes=changes):
+                with self.assertRaises(BoardReadError):
+                    boards.BoardDeliveryState.from_dict({**valid, **changes})
+
+    def test_malformed_continuation_marker_is_not_an_end_of_chain(self):
+        transport = FakeTransport({1: issue(1, 0,
+            "otto-board-continuation: successor=example/board-repo#2 board=b\n")},
+            {1: []})
+        with self.assertRaisesRegex(BoardReadError, "continuation"):
+            self.read(transport)
+
+    def test_cli_read_includes_message_body(self):
+        from otto.cli import main
+        transport = FakeTransport({1: issue(1, 1)}, {1: [comment(1, board_text())]})
+        for output in ([], ["--json"]):
+            with self.subTest(output=output), \
+                    patch.object(boards, "_gh_transport", transport), \
+                    patch.object(boards, "board_credential_scope", return_value="cli"), \
+                    redirect_stdout(io.StringIO()) as out:
+                status = main(["board", "read", "--repo", "example/board-repo",
+                               "--issue", "1", "--run", "run-1", "--to", "manager",
+                               "--to-session", "mgr-1", "--cache-dir", str(self.cache),
+                               *output])
+                self.assertEqual(status, 0)
+                if output:
+                    self.assertEqual(json.loads(out.getvalue())["messages"][0]["body"],
+                                     board_text())
+                else:
+                    self.assertIn("Please act.", out.getvalue())
+
+    def test_unsupported_reconciliation_does_not_authorize_another_submission(self):
+        transport = FakeTransport({1: issue(1, 1)}, {1: [comment(1, board_text())]})
+
+        class LostReplyAdapter:
+            def deliver(self, batch):
+                return DeliveryOutcome("unknown", reason="submission reply lost")
+
+        class CannotReconcile(AcceptingAdapter):
+            def reconcile(self, entry):
+                return DeliveryOutcome("unsupported", reason="reconcile unavailable")
+
+        first = watch_board(self.reader(transport), self._state(), adapter=LostReplyAdapter())
+        adapter = CannotReconcile()
+        second = watch_board(self.reader(transport), first.state, adapter=adapter)
+        self.assertEqual(adapter.batches, [])
+        self.assertEqual([e.state for e in second.pending], ["unknown"])
+
+    def test_pending_delivery_is_not_replayed_after_a_failed_observation_or_save(self):
+        transport = FakeTransport({1: issue(1, 1)}, {1: [comment(1, board_text())]})
+        path = Path(self.tmp.name) / "state.json"
+        adapter = AcceptingAdapter()
+
+        def failing_save(state):
+            raise OSError("disk full")
+
+        with self.assertRaisesRegex(OSError, "disk full"):
+            watch_board(self.reader(transport), self._state(), adapter=adapter,
+                        persist=failing_save)
+        self.assertEqual(adapter.batches, [])
+        first = boards.watch_board_file(self.reader(transport), path, self._state())
+        before = path.read_bytes()
+        broken = FakeTransport({1: issue(1, 150)}, {1: [
+            comment(n, board_text(f"m-{n}")) for n in range(1, 151)]})
+        broken.fail_page_two = True
+        with self.assertRaisesRegex(BoardReadError, "boom"):
+            boards.watch_board_file(ConditionalBoardReader(broken, scope="broken"),
+                                    path, self._state(), adapter=adapter)
+        self.assertEqual(path.read_bytes(), before)
+        self.assertEqual(load_delivery_state(path), first.state)
+        self.assertEqual(adapter.batches, [])
+
+    def test_prelaunch_watermark_survives_restart_and_does_not_skip_launch_gap(self):
+        transport = FakeTransport({1: issue(1, 1)}, {1: [comment(1, board_text("old"))]})
+        path = Path(self.tmp.name) / "state.json"
+        adapter = AcceptingAdapter()
+        first = boards.watch_board_file(self.reader(transport), path, self._state(),
+                                        capture=True, adapter=adapter)
+        self.assertEqual(first.state.watermark, {1: 1})
+        self.assertEqual(adapter.batches, [])
+        transport.comments[1].append(comment(2, board_text("launch-gap")))
+        transport.issues[1]["comments"] = 2
+        for endpoint, _etag in transport.requests:
+            transport.touch(endpoint)
+        second = boards.watch_board_file(self.reader(transport), path, self._state(),
+                                         adapter=adapter)
+        self.assertEqual([[m.comment_id for m in b] for b in adapter.batches], [[2]])
+        self.assertEqual(second.state.watermark, {1: 1})
+        before = path.read_bytes()
+        with self.assertRaisesRegex(BoardReadError, "only for creating"):
+            boards.watch_board_file(self.reader(transport), path, self._state(), capture=True)
+        with self.assertRaisesRegex(BoardReadError, "do not match"):
+            boards.watch_board_file(self.reader(transport), path,
+                                    self._state(binding_generation=2))
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_informational_message_cannot_be_redefined_as_action_under_one_id(self):
+        transport = FakeTransport({1: issue(1, 2)}, {1: [
+            comment(1, board_text("m-1", message_type="STATUS")),
+            comment(2, board_text("m-1", message_type="REQUEST"))]})
+        adapter = AcceptingAdapter()
+        result = watch_board(self.reader(transport), self._state(), adapter=adapter)
+        self.assertEqual(adapter.batches, [])
+        self.assertEqual([e.comment_id for e in result.conflicts], [2])
+
+    def test_reader_memo_cache_corruption_and_http_failures_remain_visible(self):
+        transport = FakeTransport({1: issue(1, 0)}, {1: []})
+        reader = self.reader(transport)
+        marks = capture_watermark(reader, repository="example/board-repo", root_issue=1,
+                                  run="run-1")
+        read_board(reader, repository="example/board-repo", root_issue=1, run="run-1",
+                   recipient_role="manager", watermark=marks)
+        self.assertEqual(len(transport.requests), 2)
+        for cached in self.cache.glob("*.json"):
+            cached.write_text("{broken", encoding="utf-8")
+        transport.requests.clear()
+        self.read(transport)
+        self.assertTrue(all(etag is None for _endpoint, etag in transport.requests))
+        for status in (401, 403, 429, 500):
+            with self.subTest(status=status), self.assertRaisesRegex(BoardReadError, str(status)):
+                read_board(ConditionalBoardReader(
+                    lambda endpoint, etag: FetchResult(status, None), scope="unavailable"),
+                    repository="example/board-repo", root_issue=1, run="run-1",
+                    recipient_role="manager")
+
+    def test_gh_transport_handles_conditional_status_and_rejects_bad_json(self):
+        import subprocess
+        endpoint = "/repos/example/board-repo/issues/1"
+        for output, code, expected in (
+            ('HTTP/2.0 200 OK\r\nETag: "v1"\r\n\r\n{"number": 1}', 0, 200),
+            ('HTTP/2.0 304 Not Modified\r\nETag: "v1"\r\n\r\n', 1, 304),
+            ('HTTP/2.0 200 OK\n\nnot-json', 0, None),
+            ('HTTP/2.0 401 Unauthorized\n\n{}', 1, None),
+        ):
+            with self.subTest(expected=expected), patch.object(
+                    boards.subprocess, "run", return_value=subprocess.CompletedProcess(
+                        [], code, stdout=output, stderr="private provider detail")) as run:
+                if expected is None:
+                    with self.assertRaises(BoardReadError) as error:
+                        boards._gh_transport(endpoint, '"v1"')
+                    self.assertNotIn("private provider detail", str(error.exception))
+                else:
+                    response = boards._gh_transport(endpoint, '"v1"')
+                    self.assertEqual(response.status, expected)
+                self.assertIn('If-None-Match: "v1"', run.call_args.args[0])
+                self.assertEqual(run.call_args.args[0][-1], endpoint)
+
+    def test_unavailable_credential_context_cannot_reuse_a_shared_cache_scope(self):
+        import subprocess
+        with patch.dict(boards.os.environ, {}, clear=True), patch.object(
+                boards.subprocess, "run", return_value=subprocess.CompletedProcess(
+                    [], 1, stdout="", stderr="not logged in")):
+            with self.assertRaisesRegex(BoardReadError, "credential context"):
+                boards.board_credential_scope()
+
+    def test_cli_uses_declared_vocabulary_and_explicit_wake_and_author_filters(self):
+        from otto.cli import main
+        from otto.config import load_workspace
+        root = Path(__file__).resolve().parents[1] / "dev"
+        self.assertIn("READY-PROOF", load_workspace(root).config.board_type_extensions)
+        text = board_text().replace("type: REQUEST", "type: READY-PROOF")
+        transport = FakeTransport({1: issue(1, 2)}, {1: [
+            comment(1, text), comment(2, board_text("m-other"), author="outsider")]})
+        with patch.object(boards, "_gh_transport", transport), \
+                patch.object(boards, "board_credential_scope", return_value="cli"), \
+                redirect_stdout(io.StringIO()) as out:
+            code = main(["--root", str(root), "board", "read", "--repo", "example/board-repo",
+                         "--issue", "1", "--run", "run-1", "--to", "manager",
+                         "--to-session", "mgr-1", "--trusted-author", "sender",
+                         "--actionable-type", "READY-PROOF", "--cache-dir", str(self.cache),
+                         "--json"])
+        self.assertEqual(code, 0)
+        payload = json.loads(out.getvalue())
+        self.assertEqual([m["classification"] for m in payload["messages"]],
+                         [ACTIONABLE, "filtered_untrusted_author"])
+        self.assertEqual(payload["messages"][0]["type"], "READY-PROOF")
+
+    def test_cli_bad_cursor_and_failed_read_never_report_success(self):
+        from otto.cli import main
+        transport = FakeTransport({1: issue(1, 1)}, {1: []})
+        for args in (["--scan", "0:1"], ["--scan", "1:1", "--scan", "1:2"], []):
+            with self.subTest(args=args), patch.object(boards, "_gh_transport", transport), \
+                    patch.object(boards, "board_credential_scope", return_value="cli"), \
+                    redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err:
+                code = main(["board", "read", "--repo", "example/board-repo", "--issue", "1",
+                             "--run", "run-1", "--to", "manager", "--cache-dir", str(self.cache),
+                             "--json", *args])
+            self.assertEqual(code, 1)
+            self.assertEqual(out.getvalue(), "")
+            self.assertTrue(err.getvalue())
 
 
 if __name__ == "__main__":
