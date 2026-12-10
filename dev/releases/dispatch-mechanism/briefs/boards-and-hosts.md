@@ -51,8 +51,8 @@ The cards in each project's tasks table are the queue. Do not copy them here.
 
 ## Roles
 
-- **Orchestrator:** accountable for both projects. It decides within this brief and the cards, and records each decision in one line in `tasks.md`.
-- **Dispatcher:** runs every card's worker or chat, and its proof, in this lane.
+- **Orchestrator:** advises both projects, coordinates within this brief and the cards, gives every `GO`, and records each decision in one line in `tasks.md`. It creates no task worker.
+- **Dispatcher:** the accountable manager for both projects; it runs every card's worker or chat, and its proof, in this lane.
 - **Advisor:** the Lead, `otto-lead`, on the Lead's board.
 
 ## Standing rulings
