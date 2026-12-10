@@ -145,28 +145,28 @@
     "targets": [
       {
         "owner": "project:66",
-        "table": "tasks",
+        "table": "Tasks",
         "key": "CC-13b",
         "line": 59,
         "ticked": true
       },
       {
         "owner": "project:66",
-        "table": "tasks",
+        "table": "Tasks",
         "key": "CC-14",
         "line": 60,
         "ticked": true
       },
       {
         "owner": "project:70",
-        "table": "tasks",
+        "table": "Tasks",
         "key": "CC-7d",
         "line": 25,
         "ticked": true
       },
       {
         "owner": "project:67",
-        "table": "tasks",
+        "table": "Tasks",
         "key": "CS-13",
         "line": 48,
         "ticked": false
