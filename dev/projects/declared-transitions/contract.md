@@ -46,7 +46,7 @@ The following is the complete admission list for DT-3a; no additional generic po
 | Unique row binding | Select one live exact-header table, then one row by a declared immutable key or tuple of keys; absent, malformed or duplicate matches refuse. Reuse Otto's table parsing and task-ID reader. | Dev task IDs (`otto_dev.py:466–473,1013–1025`) and Marketing's multiple same-channel/same-day deliverables (`workspace.py:57–63,128–159`; package template `33–38`). A line number or channel alone can select the wrong post. |
 | `actor-allowed` | Compare complete canonical `(role, session)` values against a resolved set; never compare a mailbox string with a session ID. Source resolution and delegation policy stay local. | Dev role/session checks (`930–983,3744–3754`) and Marketing's permitted-poster rule (`agent/start.md:43–44`, channel records `13–15`). |
 | `set-field` | Set a declared existing header/frontmatter field or non-key row cell; preserve unrelated bytes, expected source identity and idempotence. Status is an ordinary field. | Dev status/owner changes (`2300–2303`) and Marketing campaign activation/confirmed Posts cells. |
-| `append-row` | Append one completely supplied row to a uniquely selected table. Its immutable key is absent, or already present with the same authored values (no-op); different/duplicate data fails. It grants no approval. | Dev review finding insertion/collision handling (`5504–5544`) and Marketing's independently keyed planned Posts (`templates/piece/README.md:42–47`, package template `33–38`). These are two authored table uses, not two proven live send implementations. |
+| `append-row` | Append one completely supplied row to a uniquely selected table named in the effect inputs from an existing owner record (contained file/section, exact header, immutable key columns, full row; §4.1). No new binding kind: a row binding still requires an existing row. Its immutable key is absent (insert), or already present with the same authored values (identical retry, no-op); conflicting content, duplicate table/key and a changed target fail before writes. It grants no approval. | Dev review finding insertion/collision handling (`5504–5544`) and Marketing's independently keyed planned Posts (`templates/piece/README.md:42–47`, package template `33–38`). These are two authored table uses, not two proven live send implementations. |
 | `tick-row` | Reuse `tick_table_row`; a caller supplies the approved suffix, and this primitive does not judge its proof. | Already exists: Otto `effects.py:255–274`; Dev review/task progress uses. |
 | `record-template`, `update-row` | Declaration bindings over the existing exact-previous-content and exact-row effects. No second implementation of their file/row writer. | Otto `effects.py:125–165,174–252`; existing Dev factories. |
 | `board-issue`, `board-comment` | Bind existing Otto effects and their safe confirmed outputs. Message/envelope/routing policy remains local. The old list-marker retry guarantee is not strengthened by a new name. | Existing effects `354–384`; concrete duplicate-issue failure [Otto #71](https://github.com/banodoco/otto/issues/71). Safe-send/result binding owns the missing guarantee. |
@@ -88,7 +88,7 @@ Every command file uses `version = 1`, a nonempty token `name`, and a one-line `
 | --- | --- |
 | `arguments` | Ordered array. Each entry has `name`, `type` (`string`, `integer`, `boolean`), either positive `position` or nonempty `flags`, optional `required`, `repeat`, `choices`, `default`, `help`. Unique names/flags/positions; positionals are contiguous. Boolean options are flags with false default; repeat produces an ordered array (empty default). No abbreviations. Names such as `as_role` may bind flag `--as`. `--dry-run` remains reserved to the runner. |
 | `state` | Optional closed table `{reader = "registered-name"}`. One invocation-local reader, described below. A reader sees the immutable invocation arguments and records; no declaration supplies Python. |
-| `bindings` | Ordered array with unique `name`, `kind = "record"` or `"row"`, and the fields in §4.1. |
+| `bindings` | Ordered array with unique `name`, `kind = "record"` or `"row"`, and the fields in §4.1. The closed set has no append binding kind; `append-row` names its not-yet-existing row in its own effect inputs from an existing record binding (§4.1). |
 | `authority` | Closed table `{actor = ValueRef, allowed = ValueRef, roles = [literal roles], source = SourceRef}`. Compiles to `actor-allowed`; no default actors/roles. **Required for every effectful declaration** and exempt only when effect-free; see “Authority requirement and readback traces” below. |
 | `guards` | Ordered array with unique `id`; exactly one of `builtin`, `rule`, `check`; fixed `inputs` map; optional `context` only for `check`; `source` identifying the declaration/rule. A local rule may additionally declare `satisfied_by = [registered decision-reader names]`. |
 | `effects` | Ordered array with unique `id`; exactly one of `builtin` or `rule`; fixed `inputs` map; optional `purpose = "fix"`; optional `record` result binding; optional `requires = [prior effect IDs]`. References to results may name only earlier effects. A non-empty array makes the declaration effectful and triggers the authority requirement below. |
@@ -197,6 +197,32 @@ A row binding has `name`, `kind = "row"`, `owner` (an earlier record binding), o
 
 Key fields are immutable within the operation; effects cannot update them. Non-key updates preserve unrelated text, indentation, row delimiters and line endings. On a changed target, re-resolve and check expected relevant input bytes; do not overwrite an intervening authored change. This preserves current per-file effect protections, not a new guarantee of concurrent writers in one checkout.
 
+#### `append-row` target signature (no new binding kind)
+
+A row binding above requires one existing matching row, so it cannot name the row `append-row` creates. The append target is therefore named in the effect's own fixed `inputs` map, from an existing owner record; the closed binding set gains no third kind, and `update-row` keeps using row bindings. Every input is a `ValueRef` (§3.2) resolving at preflight against the invocation snapshot:
+
+| Input | Resolved shape | Rule |
+| --- | --- | --- |
+| `owner` | existing `RecordHandle` | Required `{ binding = … }` naming an earlier `record` binding. This is the only record the append may extend. |
+| `file` | contained sibling path string | Optional `{ literal = "…" }`; omitted means the owner's source. Same containment rules as a row binding's `file` (no absolute/`..`/symlink escape). The file must exist and be readable. |
+| `section` | literal heading string | Optional `{ literal = "…" }`; when present the table must lie in that section. |
+| `header` | array of strings | Required; the exact header cells, in order, of the target table. |
+| `key_columns` | nonempty array of strings | Required; immutable key columns, each a member of `header`, with no duplicates. Key equality is literal cell equality (trimmed cell text); there is no `key_mode` for append. |
+| `row` | field-name-to-`ValueRef` map | Required and fully supplied: its keys are exactly `header` (every column, no extras), each value resolving to one string cell. The key tuple is `row` restricted to `key_columns`. |
+
+Before any write, resolve `owner`/`file`/`section`/`header` to exactly one live table with that exact header; zero or multiple candidate tables (including two same-header tables in the selected file or section) refuse. Then look up the key tuple in that table only. An effect factory or probe must not invent the table, scan other files, or fall back to the first match. Capture the owner source identity, the selected table's identity and its existing rows at preflight; at apply, re-resolve the same identity and refuse as a changed target if the selected table's rows differ from that snapshot in any way (a row added, edited or removed in that table). Unrelated bytes outside the table are preserved. A missing/unreadable file, an absent section, a malformed header, a `row` that does not cover `header` exactly, or a `key_columns` entry outside `header` refuses at structural/type validation or preflight, before writes.
+
+| Case at preflight/apply | Outcome (zero writes unless stated) |
+| --- | --- |
+| Absent key: no row carries the key tuple | Append exactly one new row, rendered in header order as the table's last row in its existing delimiter and line-ending style; unrelated bytes preserved. Success. |
+| Identical retry: exactly one row carries the key tuple and every cell equals the supplied `row` | No-op (`needed()` is false); zero writes. Success. |
+| Conflicting content: exactly one row carries the key tuple but any cell differs from `row` | Refuse (Gate) before writes; the existing row is never overwritten or duplicated. |
+| Duplicate table: zero or multiple exact-header tables in the selected file/section | Refuse (Gate) before writes. |
+| Duplicate key: multiple rows carry the key tuple | Refuse (Gate) before writes, even if one of them matches `row` exactly — the key must stay unique for retry to be defined. |
+| Changed target: at apply the selected table's rows differ from the preflight snapshot, or the owner/file identity no longer matches | Stop with a refusal; no write and no partial append. A fresh invocation re-resolves from the new state. |
+
+One complete worked fragment is in §8.5. DT-3a executes the six cases above as fixtures with zero writes on every refusal.
+
 Marketing currently has no universal Post ID. The worked fixture uses the existing package header and unique `(Deliverable, Channel, Planned)` tuples, explicitly checked for uniqueness and frozen for the operation. Neither current code nor this contract asserts that all live rows are unique on that tuple. Duplicate or changed tuples refuse; DT-6 uses disposable records and does not silently add an ID column, edit an approval or pick a line number. Any live normalization is separately reviewed work. Ordinary five-column Posts can use `(Channel, Planned)` only if the selected operation proves it unique; channel alone is insufficient.
 
 ### 4.2 Registered-check reference
@@ -296,7 +322,7 @@ DT-6 uses disposable records and two fake transports for the complete two-channe
 
 ## 8. Worked declarations
 
-The four complete TOML specimens below are **design artifacts**, not files installed in either consumer. Their names, references and fixed parameters are expressible by the preceding schema. The small registry manifest after them specifies every proposed local name they use. DT-2/3/5/6 implement and execute them; TOML parsing here proves syntax only.
+The four complete TOML specimens below are **design artifacts**, not files installed in either consumer. Their names, references and fixed parameters are expressible by the preceding schema. The small registry manifest after them specifies every proposed local name they use. DT-2/3/5/6 implement and execute them; TOML parsing here proves syntax only. Section 8.5 adds one complete `append-row` fragment (RS1 finding 6), which reuses the Marketing Posts header and the registrations already named here and adds no binding kind and no new local rule name.
 
 ### 8.1 `task-claim.toml`
 
@@ -687,7 +713,59 @@ requires = ["activate"]
 
 An effect with `record` exposes a reserved internal completion ID `<effect-id>.record`; declared IDs cannot contain `.` or collide with it. That record completion includes confirmation of its producer. On Saturday, the send wrappers operate in reconcile mode: confirmed Discord can finish its record and first view refresh; unconfirmed X prevents its record and activation and reports the incomplete launch without a new send. If both had already confirmed, both rows and activation can complete on Saturday. Initial mismatches in either pending send are aggregated before any send; a later withdrawal or clock boundary stops that send at apply without erasing an earlier confirmation.
 
-### 8.5 Required local registrations for these specimens
+### 8.5 Worked `append-row` fragment: `plan-post.toml`
+
+This complete command fragment exercises the §4.1 append signature before the keyed row exists. It plans one Posts row on an existing piece record: the piece is an ordinary `record` binding, and the not-yet-existing row is named only in the effect inputs (`owner` RecordHandle, contained `file`, `section`, exact `header`, `key_columns`, fully supplied `row`). There is no `row` binding and no new binding kind. It reuses `marketing.launch-state` for actor/authority and the registered `marketing-posts` check, as in §8.4; it grants no approval and sends nothing.
+
+```toml
+version = 1
+name = "plan-post"
+description = "Plan one approved Posts row on a piece before launch"
+arguments = [
+  { name = "piece", type = "string", position = 1, required = true },
+  { name = "session", type = "string", flags = ["--session"], required = true },
+  { name = "deliverable", type = "string", flags = ["--deliverable"], default = "creative-work", choices = ["creative-work", "making-of", "combined"] },
+  { name = "channel", type = "string", flags = ["--channel"], required = true },
+  { name = "planned", type = "string", flags = ["--planned"], required = true },
+  { name = "approved_by", type = "string", flags = ["--approved-by"], required = true },
+]
+
+[state]
+reader = "marketing.launch-state"
+
+[[bindings]]
+name = "piece"
+kind = "record"
+record_kind = "piece"
+id = { arg = "piece" }
+
+[authority]
+actor = { state = "actor" }
+allowed = { state = "allowed_actors" }
+roles = ["owner", "producer"]
+source = "agent/start.md"
+
+[[guards]]
+id = "posts-structure"
+check = "marketing-posts"
+source = "scripts/workspace.py"
+
+[[effects]]
+id = "plan-row"
+builtin = "append-row"
+
+[effects.inputs]
+owner = { binding = "piece" }
+file = { literal = "README.md" }
+section = { literal = "Posts" }
+header = { literal = ["Deliverable", "Channel", "Planned", "Status", "Approved by", "Link"] }
+key_columns = { literal = ["Deliverable", "Channel", "Planned"] }
+row = { Deliverable = { arg = "deliverable" }, Channel = { arg = "channel" }, Planned = { arg = "planned" }, Status = { literal = "planned" }, "Approved by" = { arg = "approved_by" }, Link = { literal = "—" } }
+```
+
+Read back against §4.1: `owner` is the earlier `piece` record binding; `file` is a contained sibling literal and `section` selects the Posts table in it; `header` is the exact §8.4 Posts header; `key_columns` is a nonempty duplicate-free subset of it; `row` supplies every header column exactly once, so the key tuple is `(deliverable, channel, planned)`. The six outcomes in §4.1 then apply: absent tuple inserts one row, an identical retry no-ops, conflicting content refuses, zero/multiple exact-header tables refuse, multiple rows on the tuple refuse, and any change to the selected table between preflight and apply stops the append for a fresh invocation. DT-3a owns executing those fixtures; this fragment claims syntax and structural/type readback only.
+
+### 8.6 Required local registrations for these specimens
 
 These are proposed names for implementation, not claims that the functions already exist. All unspecified policy stays in the inventory's retained-local entries. Rule inputs are exactly the named handles/data in the specimens; all receive the shared Context. Every state field below has a declared type, source and explicit missing state; it is not executable text.
 
@@ -710,13 +788,13 @@ These are proposed names for implementation, not claims that the functions alrea
 | `marketing.launch-prerequisites` | Check selected piece belongs to selected campaign, targets correspond to bound rows, both pending sends have exact consent and authorized poster, handles are real, and the declared window holds. In reconcile mode require record/recovery authority and operation identity, but no new-send window. Missing discretionary consent is a Decision to owner with exact item; mismatches are Gates. |
 | `marketing.send-discord`, `marketing.send-x` | Consumer-owned ResultEffects wrapping safe-send. Expose confirmed `url`, `provider_id`, `operation_id` and content/target evidence. Both invoke the local consent/window recheck immediately before a new send and never create/send in reconcile mode. |
 
-The manifest does not authorize implementation of the other command families. It makes the four specimens typeable without turning conditionals, provider calls or evidence interpretation into a TOML language.
+The manifest does not authorize implementation of the other command families. It makes the four specimens and the §8.5 append fragment typeable without turning conditionals, provider calls or evidence interpretation into a TOML language.
 
 ## 9. Required evidence and migration proof
 
 DT-2 proves structural discovery has zero callback/provider/write/secret activity; checks registry shape, unknown names, duplicates and signatures before writes; exercises legacy-only, declarations-only, mixed, absent folder, malformed and out-of-root inputs; preserves legacy `list`/`show`; executes the §3.2 RS1.1 readbacks exactly — Trace A and A2 refuse structurally with reader/factory spies uncalled and zero writes or posts, Trace B refuses `authority-denied` (and `authority-unresolved` for a missing actor) with zero writes or posts, Trace C applies once for a valid recorded actor, Trace D runs effect-free with no authority block, and a legacy `Transition` with empty guards invokes unchanged; binds PR-check context including missing-context refusal; aggregates two independent gates and one decision; shows a fix in dry-run and application; and counts one reader across guards/effects. A faithful plan-claim or review-verdict confirmed-result fixture must resume in a fresh process.
 
-DT-3a proves each admitted built-in's passing/failing target shape with zero writes on refusal. DT-3b proves lost acknowledgement, restart before record, same-key content/target conflict, two independent callers, unknown outcome, direct confirmed lookup and redaction on both error and redirect. Tests need no credentials.
+DT-3a proves each admitted built-in's passing/failing target shape with zero writes on refusal. For `append-row` (§4.1, §8.5) it executes absent-key insert, identical retry, conflicting existing content, duplicate table, duplicate key and changed-target fixtures, each refusal with zero writes. DT-3b proves lost acknowledgement, restart before record, same-key content/target conflict, two independent callers, unknown outcome, direct confirmed lookup and redaction on both error and redirect. Tests need no credentials.
 
 DT-5 re-pins astrid-dev main again, compares current code/tests/dispositions with this inventory, and obtains authorization for the named DIV changes before changing any incompatible assertion. Freeze by status, actual effects and refusal kind/role, not English message punctuation. Use both `otto transition` and the Dev wrapper, exact argument forms including repeats, dry-run, exits, receipts and a fresh-process retry. A declaration mutation must change observed behavior; removing the old registration must not break the declared route or reveal fallback. A dependency closed by claim/close/accept policy must satisfy the same shared reader in one- and two-repository cases. Preserve `submit-formats.json` as one authored source when its family migrates; conditional role/type fields, full-match patterns, duplicate/empty/placeholder rejection and dedicated READY-PROOF/verdict readers remain.
 
