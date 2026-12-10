@@ -641,7 +641,11 @@ def _build_packages(root: Path, published: list[bool], config: SkillConfig) -> l
                                          ignore_cleanup_errors=True) as scratch:
             # Keep the staged generation at the public generation's depth so
             # relative repo links resolve to the same workspace during exchange.
+            # Recreate the random path with mkdir's normal umask-based mode;
+            # TemporaryDirectory itself is always restricted to the owner.
             stage = Path(scratch)
+            stage.rmdir()
+            stage.mkdir()
             if output.exists():
                 shutil.copytree(output, stage, symlinks=True, dirs_exist_ok=True)
             actions = _build_output(stage, expected, config)

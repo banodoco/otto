@@ -1004,6 +1004,13 @@ with b._build_lock(Path(sys.argv[1]), CONFIG):
         self.assertIn("Published.", skill.read_text())
         self.assertEqual(check_packages(self.root, CONFIG), [])
 
+    def test_first_publication_uses_normal_directory_permissions(self):
+        normal = self.root / "normal"
+        normal.mkdir()
+        build_packages(self.root, CONFIG)
+        output = self.root / ".generated" / "skills"
+        self.assertEqual(output.stat().st_mode & 0o777, normal.stat().st_mode & 0o777)
+
     def test_staged_repo_link_resolves_to_workspace_at_exchange(self):
         from otto.skills.builder import _exchange_paths
         build_packages(self.root, CONFIG)
