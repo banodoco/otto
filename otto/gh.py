@@ -22,6 +22,7 @@ from __future__ import annotations
 import atexit
 import hashlib
 import json
+import math
 import os
 import random
 import re
@@ -195,8 +196,9 @@ def _number(value):
 
 
 def _positive(value, label):
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
-        raise ValueError(f"{label} must be a positive number of seconds")
+    if (isinstance(value, bool) or not isinstance(value, (int, float))
+            or not math.isfinite(value) or value <= 0):
+        raise ValueError(f"{label} must be a positive finite number of seconds")
     return float(value)
 
 

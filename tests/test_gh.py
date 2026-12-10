@@ -315,8 +315,10 @@ class WatchTests(GhTestCase):
         self.assertEqual(slept, [300.0])
         self.assertEqual(len(self.calls()), 2)
 
-    def test_watch_refuses_a_nonpositive_interval_or_timeout_before_any_gh_call(self):
-        for arguments in ({"interval": 0}, {"interval": -1}, {"timeout": 0}, {"interval": True}):
+    def test_watch_refuses_a_nonfinite_or_nonpositive_interval_or_timeout_before_any_gh_call(self):
+        for arguments in ({"interval": 0}, {"interval": -1}, {"timeout": 0}, {"interval": True},
+                          {"interval": float("nan")}, {"interval": float("inf")},
+                          {"timeout": float("nan")}, {"timeout": float("inf")}):
             with self.subTest(arguments=arguments), self.assertRaises(ValueError):
                 gh.watch(REPOSITORY, 7, sleep=lambda _seconds: None, clock=lambda: 0.0,
                          **arguments)  # type: ignore[arg-type]
