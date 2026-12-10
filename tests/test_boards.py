@@ -302,6 +302,63 @@ class BoardReadWatchTests(unittest.TestCase):
         self.assertEqual(other.cache_stats["cache_hits"], 0)
         self.assertTrue(all(etag is None for _ep, etag in transport.requests))
 
+    def test_unchanged_read_accepts_weak_200_then_strong_304_etags(self):
+        import subprocess
+
+        payloads = [issue(1, 1), [comment(1, board_text("m-1"))]]
+        validators = ['"issue-v1"', '"comments-v1"']
+        responses = [subprocess.CompletedProcess(
+            [], 0, stdout=f"HTTP/2.0 200 OK\r\nETag: W/{etag}\r\n\r\n"
+            + json.dumps(payload), stderr="")
+            for etag, payload in zip(validators, payloads)]
+        responses += [subprocess.CompletedProcess(
+            [], 1, stdout=f"HTTP/2.0 304 Not Modified\r\nETag: {etag}\r\n\r\n",
+            stderr="") for etag in validators]
+        with patch.object(boards.subprocess, "run", side_effect=responses) as run:
+            # Separate invocations share the cache, credentials and exact session.
+            first = self.read(boards._gh_transport)
+            second = self.read(boards._gh_transport)
+        self.assertEqual(second.messages, first.messages)
+        self.assertEqual(second.messages[0].body, board_text("m-1"))
+        self.assertEqual(second.proposed_scan, {1: 1})
+        self.assertTrue(second.complete)
+        self.assertEqual(first.cache_stats, {"requests": 2, "cache_hits": 0, "cache_misses": 2})
+        self.assertEqual(second.cache_stats, {"requests": 2, "cache_hits": 2, "cache_misses": 0})
+        self.assertEqual(run.call_count, 4)
+        for index, etag in enumerate(validators):
+            initial, repeated = (run.call_args_list[n].args[0]
+                                 for n in (index, index + 2))
+            self.assertFalse(any(arg.startswith("If-None-Match:") for arg in initial))
+            self.assertIn(f"If-None-Match: W/{etag}", repeated)
+            self.assertEqual(initial[-1], repeated[-1])
+
+    def test_304_with_nonmatching_opaque_validator_is_refused(self):
+        import subprocess
+
+        endpoint = "/repos/example/board-repo/issues/1"
+        for index, (cached, returned) in enumerate((
+            ('W/"v1"', '"v2"'), ('"v1"', 'W/"v2"'),
+            ('W/"v1"', '"V1"'), ('W/"W/v1"', '"v1"'),
+        )):
+            responses = [
+                subprocess.CompletedProcess(
+                    [], 0, stdout=f"HTTP/2.0 200 OK\r\nETag: {cached}\r\n\r\n"
+                    + json.dumps(issue(1, 0)), stderr=""),
+                subprocess.CompletedProcess(
+                    [], 1, stdout=f"HTTP/2.0 304 Not Modified\r\nETag: {returned}\r\n\r\n",
+                    stderr=""),
+            ]
+            with self.subTest(cached=cached, returned=returned), patch.object(
+                    boards.subprocess, "run", side_effect=responses) as run:
+                scope = f"mismatch-{index}"
+                first = self.reader(boards._gh_transport, scope=scope)
+                self.assertEqual(first.get_json(endpoint), issue(1, 0))
+                second = self.reader(boards._gh_transport, scope=scope)
+                with self.assertRaisesRegex(BoardReadError, "304 without a matching cached body"):
+                    second.get_json(endpoint)
+                self.assertEqual(second.stats["cache_hits"], 0)
+                self.assertIn(f"If-None-Match: {cached}", run.call_args_list[1].args[0])
+
     def test_304_without_cached_body_and_failed_page_are_visible(self):
         transport = FakeTransport({1: issue(1, 1)}, {1: [comment(1, board_text("m-1"))]})
         transport.force_304 = True

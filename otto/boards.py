@@ -330,7 +330,10 @@ class ConditionalBoardReader:
         self._stats["requests"] += 1
         result = self._transport(endpoint, etag)
         if result.status == 304:
-            if cached is None or (result.etag is not None and result.etag != etag):
+            # If-None-Match uses weak comparison: ignore only the W/ prefix,
+            # preserving the opaque validator and the original request header.
+            if cached is None or (result.etag is not None
+                    and result.etag.removeprefix("W/") != cached["etag"].removeprefix("W/")):
                 raise BoardReadError(
                     f"board GET {endpoint} returned 304 without a matching cached body")
             self._stats["cache_hits"] += 1
