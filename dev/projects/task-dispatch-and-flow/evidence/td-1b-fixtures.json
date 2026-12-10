@@ -25,7 +25,194 @@
     "hashes_are_synthetic": true,
     "external_ports_are_fake": true,
     "known_red_steward": "actor:alpha/orchestrator/session-orch-a/g1",
-    "body_inputs": "normalized typed events after fake HB observation, not an alternate wire format"
+    "body_inputs": "normalized typed events after fake HB observation, not an alternate wire format",
+    "fake_port_expansion": {
+      "rule": "deterministic expansion before reading; a missing required production field is never invented by the reader or the fake port",
+      "supplied_by_fake_port": {
+        "observed_source": "logical_board, native_id, created_at and provider_identity_verified are copied verbatim into the snapshot event identity and ordering; they are observation facts, not payload fields",
+        "content_digest": "data.content_digest on delivery-observed (and the content digest the snapshot derives for every event) is the digest of the native content; the fake port supplies the synthetic value named in the fixture, production HB derives it, and a caller never sets it (contract section 4.1)",
+        "event_identity": "(workspace, run, logical_board, event_id) from the envelope plus observed_source"
+      },
+      "never_supplied_by_reader": [
+        "subject",
+        "attempt",
+        "task",
+        "causes",
+        "data.holder",
+        "data.base",
+        "data.route",
+        "data.operation_id",
+        "data.gate",
+        "data.needed_action",
+        "data.evidence_refs",
+        "data.stop_cause",
+        "data.decider",
+        "data.instruction_id",
+        "data.content_digest",
+        "data.ticket",
+        "data.repositories[].branch",
+        "data.branches[].branch",
+        "data.reason",
+        "data.decision_id"
+      ],
+      "separately_verified_facts": {
+        "actor_aliases_and_binding_generation": "E08 (scoped trusted bindings); not supplied by expansion",
+        "holder_chain_for_proof": "the proof envelope actor, subject and attempt must match the reserved holder and attempt (E01 proof-p2); an earlier holder additionally needs the holder-chain decision in D03",
+        "provider_time_and_native_identity": "observed_source from the fake HB port, verified_format E10/E11 for replay, edit and coverage faults"
+      },
+      "scope": "Only E01-E04 and E06 (input.events), E07.positive_counterpart, and fixture_context.positive_form_templates are typed-form roundtrip examples. H, A, D, K, C, V, Q and J inputs are behaviour oracles for their owner card and must not be fed to the event form validator as events."
+    },
+    "positive_form_templates": {
+      "progress": {
+        "version": 1,
+        "event_id": "progress-a1",
+        "kind": "progress",
+        "run": "fixture-run",
+        "task": "task:alpha/A-1",
+        "attempt": "reserve-a1",
+        "actor": "actor:alpha/worker-1/session-worker-1/g1",
+        "subject": "actor:alpha/worker-1/session-worker-1/g1",
+        "causes": [
+          "start-a1"
+        ],
+        "data": {
+          "binding": "worker-1/g1",
+          "evidence_refs": [
+            "fixture-chat-1"
+          ]
+        },
+        "observed_source": {
+          "logical_board": "board:alpha",
+          "native_id": "progress-a1",
+          "created_at": "2026-12-10T09:05:00Z",
+          "provider_identity_verified": true
+        }
+      },
+      "answered": {
+        "version": 1,
+        "event_id": "answer-b1",
+        "kind": "answered",
+        "run": "fixture-run",
+        "task": "task:alpha/A-1",
+        "attempt": "reserve-a1",
+        "actor": "actor:alpha/orchestrator/session-orch-a/g1",
+        "subject": "actor:alpha/worker-1/session-worker-1/g1",
+        "causes": [
+          "block-b1"
+        ],
+        "data": {
+          "stop_cause": "block-b1",
+          "decider": "actor:alpha/orchestrator/session-orch-a/g1",
+          "decision_id": "answer-b1",
+          "permitted_scope": "resume-requested"
+        },
+        "observed_source": {
+          "logical_board": "board:alpha",
+          "native_id": "answer-b1",
+          "created_at": "2026-12-10T09:20:00Z",
+          "provider_identity_verified": true
+        }
+      },
+      "nudge": {
+        "version": 1,
+        "event_id": "nudge-a1",
+        "kind": "nudge",
+        "run": "fixture-run",
+        "task": "task:alpha/A-1",
+        "attempt": "reserve-a1",
+        "actor": "actor:alpha/orchestrator/session-orch-a/g1",
+        "subject": "actor:alpha/worker-1/session-worker-1/g1",
+        "causes": [],
+        "data": {},
+        "observed_source": {
+          "logical_board": "board:alpha",
+          "native_id": "nudge-a1",
+          "created_at": "2026-12-10T09:15:00Z",
+          "provider_identity_verified": true
+        }
+      },
+      "decision-recorded": {
+        "version": 1,
+        "event_id": "decision-d01-1",
+        "kind": "decision-recorded",
+        "run": "fixture-run",
+        "task": "task:alpha/A-1",
+        "attempt": "reserve-a1",
+        "actor": "actor:alpha/orchestrator/session-orch-a/g1",
+        "subject": "actor:alpha/worker-1/session-worker-1/g1",
+        "causes": [
+          "proof-p2"
+        ],
+        "data": {
+          "decision_id": "decision-d01-1",
+          "gate": "proof-result/otto",
+          "repository": "fixture/one",
+          "candidate_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "evidence_refs": [
+            "fixture-run-c7"
+          ]
+        },
+        "observed_source": {
+          "logical_board": "board:alpha",
+          "native_id": "decision-d01-1",
+          "created_at": "2026-12-10T09:25:00Z",
+          "provider_identity_verified": true
+        }
+      },
+      "decision-revoked": {
+        "version": 1,
+        "event_id": "decision-d01-1-revoked",
+        "kind": "decision-revoked",
+        "run": "fixture-run",
+        "task": "task:alpha/A-1",
+        "attempt": "reserve-a1",
+        "actor": "actor:alpha/orchestrator/session-orch-a/g1",
+        "subject": "actor:alpha/worker-1/session-worker-1/g1",
+        "causes": [
+          "decision-d01-1"
+        ],
+        "data": {
+          "decision_id": "decision-d01-1",
+          "reason": "superseded ruling",
+          "evidence_refs": [
+            "fixture-ruling-superseded"
+          ]
+        },
+        "observed_source": {
+          "logical_board": "board:alpha",
+          "native_id": "decision-d01-1-revoked",
+          "created_at": "2026-12-10T09:26:00Z",
+          "provider_identity_verified": true
+        }
+      },
+      "terminal-record-confirmed": {
+        "version": 1,
+        "event_id": "terminal-a1",
+        "kind": "terminal-record-confirmed",
+        "run": "fixture-run",
+        "task": "task:alpha/A-1",
+        "attempt": "reserve-a1",
+        "actor": "actor:alpha/dispatcher/session-dispatch-a/g1",
+        "subject": "actor:alpha/worker-1/session-worker-1/g1",
+        "causes": [
+          "proof-p2"
+        ],
+        "data": {
+          "repository": "fixture/one",
+          "branch": "task/alpha/A-1",
+          "accepted_heads": [
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          ],
+          "verified_closure_receipt": "close-1"
+        },
+        "observed_source": {
+          "logical_board": "board:alpha",
+          "native_id": "terminal-a1",
+          "created_at": "2026-12-10T09:40:00Z",
+          "provider_identity_verified": true
+        }
+      }
+    }
   },
   "case_count": 60,
   "cases": [
@@ -99,7 +286,11 @@
             "causes": [],
             "data": {
               "gate": "proof-question",
-              "decider": "actor:alpha/orchestrator/session-orch-a/g1"
+              "decider": "actor:alpha/orchestrator/session-orch-a/g1",
+              "needed_action": "answer-proof-question",
+              "evidence_refs": [
+                "fixture-evidence-b1"
+              ]
             },
             "observed_source": {
               "logical_board": "board:alpha",
@@ -120,7 +311,12 @@
             "causes": [
               "block-b1"
             ],
-            "data": {},
+            "data": {
+              "stop_cause": "block-b1",
+              "decider": "actor:alpha/orchestrator/session-orch-a/g1",
+              "instruction_id": "resume-r1",
+              "permitted_scope": "resume-requested"
+            },
             "observed_source": {
               "logical_board": "board:alpha",
               "native_id": "resume-r1",
@@ -198,7 +394,8 @@
             "data": {
               "binding": "worker-1/g1",
               "result": "accepted",
-              "receipt": "delivery-r1"
+              "receipt": "delivery-r1",
+              "content_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
             },
             "observed_source": {
               "logical_board": "board:alpha",
@@ -214,7 +411,11 @@
           "with_kind": "blocked",
           "with_data": {
             "gate": "new-question",
-            "decider": "actor:alpha/orchestrator/session-orch-a/g1"
+            "decider": "actor:alpha/orchestrator/session-orch-a/g1",
+            "needed_action": "answer-new-question",
+            "evidence_refs": [
+              "fixture-evidence-b2"
+            ]
           }
         }
       },
@@ -233,7 +434,7 @@
         },
         "delivery_for_resume_r1": "accepted"
       },
-      "note": ""
+      "note": "Every event is fully instantiated for its section 4.2 form; only observed_source is fake-port supplied (fixture_context.fake_port_expansion). Removing data.content_digest, data.stop_cause, a subject, or a branch must refuse at that field path in the TD-7 positive-form proof."
     },
     {
       "id": "E02",
@@ -518,7 +719,8 @@
               "branches": [
                 {
                   "repository": "fixture/one",
-                  "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                  "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "branch": "task/alpha/A-1"
                 }
               ],
               "stop_receipt": "stopped-1"
@@ -543,7 +745,7 @@
         ],
         "tombstone_retained": true
       },
-      "note": ""
+      "note": "Released form carries reason, per-repository branch and head, preserved notes and stop evidence; removing data.reason or data.branches[].branch must refuse at that field path in the TD-7 positive-form proof. Required production fields are not weakened to fit an abbreviated example."
     },
     {
       "id": "E05",
@@ -672,15 +874,34 @@
           ],
           "claims_left": []
         },
-        "operation_id": "bad-post-1"
+        "operation_id": "bad-post-1",
+        "positive_counterpart": {
+          "envelope_type": "RESERVE",
+          "payload_kind": "reserved",
+          "payload": {
+            "holder": "actor:alpha/worker-1/session-worker-1/g1",
+            "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "repository": "fixture/one",
+            "route": "web",
+            "binding": "worker-1/g1",
+            "admission_ticket": "ticket-a1",
+            "operation_id": "claim-a1"
+          }
+        }
       },
       "expected": {
         "status": "refused",
         "code": "event-form-mismatch",
         "required_form": "RESERVE/task+attempt+holder+base+route+operation",
-        "provider_posts": 0
+        "provider_posts": 0,
+        "positive_counterpart": {
+          "status": "valid",
+          "code": "form-valid",
+          "required_form": "RESERVE/task+attempt+holder+base+route+operation",
+          "failed_field": null
+        }
       },
-      "note": ""
+      "note": "The refused payload above is not a success example. positive_counterpart is the complete RESERVE form; TD-7 expands it through the actual form validator and normalized reader, and removing any required field refuses at that field path."
     },
     {
       "id": "E08",

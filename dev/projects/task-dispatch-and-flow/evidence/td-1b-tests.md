@@ -390,3 +390,24 @@ TD-5a creates `tests/test_dispatch_dev_adoption.py`; its live evidence must name
 ## Verification of the inventory itself
 
 The TD-1b document audit checks the fetched source blob identity, AST method list and line numbers against all 231 rows; 129 exact proposed source targets, all 60 worked fixture IDs and 10 configuration methods; final card ownership; scoped paths; immutable source links; and the hand-counted V01 arithmetic. This is source/document validation only. The proof record lists the actual commands and exits. Runtime and merged-head `otto check` remain with the dispatcher.
+
+## Positive-form expansion proof (RS1 finding 9 — TD-7)
+
+E07's wrong-type refusal is necessary but not sufficient: it does not prove a complete successful form. TD-7 therefore adds `tests/test_dispatch_events.py::ContractFixtures::test_positive_forms_expand_and_refuse_missing_evidence`. This is a future TD-7 requirement, not a result claimed here. For each row, TD-7 expands the named success example through the actual registered form validator (via `otto/dispatch_ports.py`) and the normalized reader (`read_dispatch`), applying only the deterministic fake-port expansion in `fixture_context.fake_port_expansion` — never inventing a required field. The expanded event must validate and reduce to the named case's expected state. Then TD-7 removes each listed required field from a copy and requires a located refusal naming that field path, with no state change and, at write time, no provider post. Required production fields are not weakened to fit an abbreviated example.
+
+| Kind | Success example expanded | Removed field → located refusal |
+| --- | --- | --- |
+| `reserved` | E01 `reserve-a1`; E07 `positive_counterpart` payload | `subject` → `/subject`; `data.holder`, `data.base`, `data.route`, `data.operation_id` → `/data/<field>` |
+| `started` | E01 `start-a1` | reservation cause in `causes`; `data.binding`, `data.chat`, `data.base`, `data.launch_receipt` → `/data/<field>` |
+| `progress` | `fixture_context.positive_form_templates.progress` | `data.evidence_refs` → `/data/evidence_refs`; `subject` → `/subject` |
+| `proof` | E01 `proof-p2` | `data.repositories[0].branch` → `/data/repositories/0/branch`; candidate/base/run fields and `subject` (the holder-chain evidence is the envelope actor/subject/attempt matching the reservation) → their field paths |
+| `blocked` | E01 `block-b1` | `data.gate`, `data.needed_action`, `data.evidence_refs` → `/data/<field>` |
+| `answered` / `resume-requested` | `fixture_context.positive_form_templates.answered`; E01 `resume-r1` | `data.stop_cause`, `data.decider`, `data.instruction_id` → `/data/<field>`; `subject` → `/subject` |
+| `resume-admitted` | E01 `admit-r1` | `data.ticket` → `/data/ticket`; instruction cause in `causes` |
+| `delivery-observed` | E01 `deliver-r1` | `data.content_digest` → `/data/content_digest`; `data.binding`, `data.result`, `data.receipt` → `/data/<field>` |
+| `nudge` | `fixture_context.positive_form_templates.nudge` | `subject` → `/subject`; `attempt` → `/attempt` (no `data` field is required for this kind) |
+| `released` | E04 `release-a1` | `data.reason` → `/data/reason`; `data.branches[0].branch` → `/data/branches/0/branch`; `subject` → `/subject` |
+| `merged` / `terminal-record-confirmed` | E03 `merge-a1`; `fixture_context.positive_form_templates.terminal-record-confirmed` | accepted head(s) and `verified_closure_receipt` → their field paths; `subject` → `/subject` |
+| `decision-recorded` / `decision-revoked` | `fixture_context.positive_form_templates.decision-recorded`, `.decision-revoked` | `data.decision_id`, `data.gate` (recorded) or `data.reason` (revoked), `data.evidence_refs` → `/data/<field>` |
+
+TD-7 also verifies every narrative fixture reference in `contract.md` names the intended JSON case, by case ID and title. The corrected references are: D03 is the earlier-holder transfer case and E08 is the actor-alias case (contract section 6.1); Q01 is the seven-signal one-base-owner case holding no permission request (section 8.2). A reference whose ID and title disagree is a documentation failure in that proof, not a licence to reinterpret the fixture.
