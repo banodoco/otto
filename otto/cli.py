@@ -173,6 +173,74 @@ def _parser() -> argparse.ArgumentParser:
     from .usage import add_arguments as add_usage_arguments
     add_usage_arguments(usage)
 
+    host = commands.add_parser(
+        "host", help="host adapter operations (HB-3); exit 0 accepted, 1 refused/unsupported, 3 unknown/blocked")
+    host_commands = host.add_subparsers(dest="host_command", required=True)
+
+    def _host_adapter(parser):
+        parser.add_argument("--adapter", default="omp-relay",
+                            help="host adapter id (only evidenced adapters are registered)")
+        parser.add_argument("--base-url", help="relay base URL for omp-relay")
+        parser.add_argument("--state-dir", type=Path,
+                            help="durable adapter state (bindings, journal, restart budget)")
+
+    def _host_binding(parser, required=True):
+        parser.add_argument("--binding-id", required=required)
+
+    host_cap = host_commands.add_parser(
+        "capabilities", help="advertise only evidenced capabilities for a binding")
+    _host_adapter(host_cap)
+    _host_binding(host_cap, required=False)
+    host_cap.add_argument("--url")
+    host_cap.add_argument("--native-id")
+    host_cap.add_argument("--json", action="store_true")
+
+    host_start = host_commands.add_parser("start", help="start or exactly adopt a session tab")
+    _host_adapter(host_start)
+    _host_binding(host_start)
+    host_start.add_argument("--url", required=True)
+    host_start.add_argument("--run", default="")
+    host_start.add_argument("--actor", default="")
+    host_start.add_argument("--session", default="")
+    host_start.add_argument("--json", action="store_true")
+
+    host_deliver = host_commands.add_parser(
+        "deliver", help="journal then deliver one message; mode wake|resume|queue")
+    _host_adapter(host_deliver)
+    _host_binding(host_deliver)
+    host_deliver.add_argument("--message-id", required=True)
+    host_deliver.add_argument("--digest")
+    host_deliver.add_argument("--text")
+    host_deliver.add_argument("--text-file", type=Path)
+    host_deliver.add_argument("--mode", default="wake", choices=("wake", "resume", "queue"))
+    host_deliver.add_argument("--json", action="store_true")
+
+    host_rec = host_commands.add_parser("reconcile", help="reconcile by marker; never resends")
+    _host_adapter(host_rec)
+    _host_binding(host_rec)
+    host_rec.add_argument("--message-id", required=True)
+    host_rec.add_argument("--digest", required=True)
+    host_rec.add_argument("--json", action="store_true")
+
+    for name, help_text in (("observe", "liveness observation for a binding"),
+                            ("heartbeat", "record a controller heartbeat and observe"),
+                            ("stop", "stop an adapter-owned binding, confirmed by the host"),
+                            ("artifacts", "retrieve artifacts; absent evidence is unknown")):
+        sub = host_commands.add_parser(name, help=help_text)
+        _host_adapter(sub)
+        _host_binding(sub)
+        sub.add_argument("--json", action="store_true")
+
+    host_restart = host_commands.add_parser(
+        "restart", help="record one restart event against the persisted per-binding cap")
+    _host_adapter(host_restart)
+    _host_binding(host_restart)
+    host_restart.add_argument("--kind", default="crash",
+                              choices=("crash", "waiting-resume", "deliberate-resume"))
+    host_restart.add_argument("--cap", type=int, default=3,
+                              help="automatic restart cap recorded with the binding (default 3)")
+    host_restart.add_argument("--json", action="store_true")
+
     transition = commands.add_parser("transition", help="validate and apply a named transition")
     transition.add_argument("--dry-run", action="store_true", help="show edits and posts without applying")
     transition.add_argument("name", help="registered transition name")
@@ -1194,6 +1262,87 @@ def _board_command(args) -> int:
     return 3 if result.pending else 0
 
 
+def _host_command(args) -> int:
+    """`otto host ...` (HB-3). Exit 0 accepted, 1 refused/unsupported, 3 unknown/blocked."""
+    from hashlib import sha256
+    from .hosts import Binding, BindingStore, RestartBudget, get_adapter
+    from .hosts.base import DeliveryStatus, LivenessStatus
+
+    if not args.state_dir and args.host_command != "capabilities":
+        raise ValueError("--state-dir is required (durable bindings, journal and restart budget)")
+    store = BindingStore(args.state_dir) if args.state_dir else None
+    backend = None
+    if args.base_url:
+        from .hosts.omp_relay import CdpRelayBackend
+        backend = CdpRelayBackend(args.base_url)
+    adapter = get_adapter(args.adapter, store=store, backend=backend)
+
+    def binding(required=True):
+        if store is not None and args.binding_id:
+            found = store.get_binding(args.binding_id)
+            if found:
+                return found
+        if required:
+            raise ValueError(f"unknown binding: {args.binding_id} (start it first)")
+        return Binding(args.binding_id or "", args.adapter,
+                       native_id=getattr(args, "native_id", "") or "",
+                       native_url=getattr(args, "url", "") or "")
+
+    def emit(payload, code):
+        if args.json:
+            print(json.dumps(payload, sort_keys=True))
+        else:
+            for key, value in payload.items():
+                print(f"{key}: {value}")
+        return code
+
+    def delivery_code(status):
+        return {DeliveryStatus.ACCEPTED: 0, DeliveryStatus.WOKEN: 0,
+                DeliveryStatus.RESUMED: 0, DeliveryStatus.QUEUED: 0,
+                DeliveryStatus.READ: 0, DeliveryStatus.UNKNOWN: 3}.get(status, 1)
+
+    cmd = args.host_command
+    if cmd == "capabilities":
+        caps = adapter.capabilities(binding(required=False))
+        return emit({"adapter": args.adapter,
+                     "capabilities": {k: v.to_dict() for k, v in caps.items()}}, 0)
+    if cmd == "start":
+        b = Binding(args.binding_id, args.adapter, run=args.run, actor=args.actor,
+                    session=args.session, native_url=args.url)
+        result = adapter.start(b)
+        return emit({**result.to_dict(), "native_id": b.native_id,
+                     "url": b.native_url, "owned": b.owned}, delivery_code(result.status))
+    if cmd == "deliver":
+        text = (args.text_file.read_text() if args.text_file
+                else args.text or "")
+        digest = args.digest or sha256(text.encode()).hexdigest()
+        result = adapter.deliver(binding(), args.message_id, digest, text, mode=args.mode)
+        return emit(result.to_dict(), delivery_code(result.status))
+    if cmd == "reconcile":
+        result = adapter.reconcile(binding(), args.message_id, args.digest)
+        return emit(result.to_dict(), delivery_code(result.status))
+    if cmd == "observe":
+        obs = adapter.observe(binding())
+        code = 3 if obs.status in (LivenessStatus.BLOCKED, LivenessStatus.UNKNOWN) else 0
+        return emit(obs.to_dict(), code)
+    if cmd == "heartbeat":
+        obs = adapter.heartbeat(binding(), store)
+        code = 3 if obs.status == LivenessStatus.BLOCKED else 0
+        return emit(obs.to_dict(), code)
+    if cmd == "stop":
+        result = adapter.stop(binding())
+        return emit(result.to_dict(), delivery_code(result.status))
+    if cmd == "artifacts":
+        result = adapter.artifacts(binding())
+        code = 0 if result.status == "retrieved" else 1
+        return emit(result.to_dict(), code)
+    if cmd == "restart":
+        obs = RestartBudget(store, cap=args.cap).record(args.binding_id, args.kind)
+        code = 3 if obs.status == LivenessStatus.BLOCKED else 0
+        return emit(obs.to_dict(), code)
+    raise ValueError(f"unknown host command: {cmd}")
+
+
 def main(argv: list[str] | None = None) -> int:
     """Dispatch an Otto command and return its exit status."""
     parser = _parser()
@@ -1246,6 +1395,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "usage":
             from .usage import run_usage_command
             return run_usage_command(args)
+        if args.command == "host":
+            return _host_command(args)
         workspace = load_workspace(args.root, validate_registrations=False)
         return _dispatch(args, workspace)
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as exc:
