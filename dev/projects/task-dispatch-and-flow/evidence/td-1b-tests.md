@@ -322,7 +322,7 @@ These 60 exact target tests are required in addition to the applicable source-de
 | H05 | TD-2a | `tests/test_dispatch_holders.py::ContractFixtures::test_H05` | Two opportunities use declared slots and lateness |
 | A01 | TD-2b | `tests/test_dispatch_admission.py::ContractFixtures::test_A01` | Resumes first under shared limit; blocked is free |
 | A02 | TD-2b | `tests/test_dispatch_admission.py::ContractFixtures::test_A02` | Persisted per-slot starts survive repeat and restart |
-| A03 | TD-2b | `tests/test_dispatch_admission.py::ContractFixtures::test_A03` | Concurrent final-slot commits have one winner |
+| A03 | TD-2b | `tests/test_dispatch_admission.py::ContractFixtures::test_A03` | Concurrent final-slot commits have one winner; RS1.5 variants reject overlap before writes (same route and same canonical account aliases), and disjoint pools with independent capacity stores each commit distinct tasks despite the same lane/slot budget key suffix; global limit declarations and split custody domains refuse. Exercise actual config validator and commit with fake ports, both caller orders. |
 | A04 | TD-2b | `tests/test_dispatch_admission.py::ContractFixtures::test_A04` | Held route uses exact expiry and does not invent fallback |
 | A05 | TD-2b | `tests/test_dispatch_admission.py::ContractFixtures::test_A05` | A late tick can allocate once but never catch up in bursts |
 | A06 | TD-2b | `tests/test_dispatch_admission.py::ContractFixtures::test_A06` | Location and repositories are typed card facts |
@@ -342,7 +342,7 @@ These 60 exact target tests are required in addition to the applicable source-de
 | K06 | TD-6a | `tests/test_dispatch_known_red.py::ContractFixtures::test_K06` | Known-red cannot cover missing runs or permission |
 | C01 | TD-3 | `tests/test_dispatch_commands.py::ContractFixtures::test_C01` | All independent refusals are returned in one pass |
 | C02 | TD-3 | `tests/test_dispatch_commands.py::ContractFixtures::test_C02` | Release preserves notes and attempt identity at same head |
-| C03 | TD-3 | `tests/test_dispatch_commands.py::ContractFixtures::test_C03` | Overlapping claims are serialized by exact task attempt |
+| C03 | TD-3 | `tests/test_dispatch_commands.py::ContractFixtures::test_C03` | Overlapping claims are serialized by exact TaskRef across routes/pools, including two initial unheld previews and a first unknown POST with no event on a complete board. One durable intent, at most one POST/attempt, loser consumes no start/charge; reverse order, exact reconciliation, and missing custody coverage are explicit variants. Use TD-2b guard/store and actual command entry point with fake HB. |
 | C04 | TD-3 | `tests/test_dispatch_commands.py::ContractFixtures::test_C04` | Claim obeys board closure and board release before projection |
 | C05 | TD-3 | `tests/test_dispatch_commands.py::ContractFixtures::test_C05` | Partial multi-repository promotion resumes without extra merge |
 | C06 | TD-3 | `tests/test_dispatch_commands.py::ContractFixtures::test_C06` | Unknown post result is reconciled, never blindly resent |
@@ -373,8 +373,8 @@ These ten exact tests live in `tests/test_dispatch_config.py::DispatchConfigTest
 | TD-7 | `test_manifest_opt_in_and_unknown_keys` | Absent opt-in changes nothing; wrong types/versions and unknown keys have source/line diagnostics. |
 | TD-7 | `test_manifest_not_discovered_as_transition_command` | Nested dispatch manifest is not a direct DT command file; existing command schema remains unchanged. |
 | TD-7 | `test_duplicate_moves_and_unresolved_form_registrations` | Conflicting moving rules and missing body-form bindings refuse, rather than choosing an order. |
-| TD-2a | `test_routes_and_cadence_reference_one_host_slot_table` | No local duplicated cadence; unknown host capabilities and slot identity stay explicit. |
-| TD-2b | `test_shared_pool_requires_one_coordinator` | Independent local stores cannot claim shared serialization; limits and revision binding are validated. |
+| TD-2a | `test_routes_and_cadence_reference_one_host_slot_table` | No local duplicated cadence; unknown host capabilities and slot identity stay explicit. RS1.5: also validate exact one-pool route membership, canonical account aliases in the same pool, explicit pool-local maps for each eligible lane, disjoint pools sharing a lane with separate budgets, and reject overlapping/unknown membership, global/nonlocal limit or missing/aliased duplicate lane key; located refusals before effects (A03). |
+| TD-2b | `test_shared_pool_requires_one_coordinator` | Independent local stores cannot claim shared serialization; limits and revision binding are validated. RS1.5: distinct pool store identities (no path aliases), one verified coordinator and TaskRef custody directory across pools; separate custody directories or unresolved identities refuse, while disjoint capacity stores remain usable. A03 variants prove no commit on invalid config and independent per-pool budgets on valid config. |
 | TD-6a | `test_known_red_requires_steward_and_exact_bindings` | Missing steward, wildcard subject and floating head are invalid. |
 | TD-3 | `test_decision_kind_gate_allowlist` | A decision kind cannot satisfy an undeclared gate, including permission/custody/source/unknown-send. |
 | TD-4 | `test_views_use_declared_metrics_and_threshold_sources` | View IDs, scope and positive windows validate; health values reference HB rather than copied constants. |
