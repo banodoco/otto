@@ -366,5 +366,3 @@ def _build_rows(ref, source, table, canonical, heading, scope_location,
         ref, source, table, canonical, heading, scope_location, header,
         tuple(item[1] for item in matched), tuple(item[1] for item in omitted),
         tuple(rows), key_column)
-
-
