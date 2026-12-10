@@ -41,3 +41,7 @@ Read Otto's [operating contract](otto:operating-contract) before acting and the 
 - Record decisions, failures, remaining claims and the next action. Use the agreed review and handoff boundaries, and do not claim a task complete until the evidence is linked. Escalate a blocker rather than silently changing the outcome or authority.
 
 Run `otto check` after updating the workspace records; a green check verifies structure, not the quality of the work or permission to do it.
+
+## Declare a command
+
+To add a guarded workspace command — preconditions first, then record changes or posts — declare it as TOML instead of writing a Python callback. Read `otto guidance show otto:workstreams/declare-a-command` for the declaration anatomy, the named-rule escape hatch for behaviour TOML cannot say, the admission rule for growing Otto's built-in vocabulary, and the proof sequence (check, dry-run preview, apply, retry, refusal cases). Start from this workspace's own `otto.toml` names and records; the page's example uses different names on purpose.
