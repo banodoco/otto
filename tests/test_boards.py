@@ -1229,6 +1229,145 @@ class BoardReadWatchTests(unittest.TestCase):
                 self.assertIsNotNone(second.next_mover)
                 self.assertEqual(watch_board(reader(), second.state, adapter=adapter).batch, ())
 
+    def test_hb2c_filtered_broadcast_metadata_edit_cannot_block_recipient(self):
+        broadcast = board_text("broadcast", to_session="all")
+        transport = FakeTransport({1: issue(1, 1)}, {1: [comment(1, broadcast)]})
+        path = Path(self.tmp.name) / "broadcast.json"
+        adapter = AcceptingAdapter()
+
+        def poll():
+            return boards.watch_board_file(ConditionalBoardReader(transport, scope="broadcast-edit"),
+                                           path, self._state(), adapter=adapter)
+
+        first = poll()
+        original = first.state.journal[0]
+        self.assertEqual((original.state, original.classification), ("filtered", FILTERED_BROADCAST))
+        transport.comments[1][0] = comment(1, broadcast, updated_at=EDIT_TIME)
+        second = poll()
+        self.assertEqual(second.read.messages[0].classification, FILTERED_BROADCAST)
+        self.assertEqual(second.read.messages[0].provenance.status, "edited")
+        self.assertEqual(second.conflicts, ())
+        self.assertEqual(second.pending, ())
+        self.assertIsNone(second.next_mover)
+        self.assertIn(original, second.state.journal)
+        diagnostic = second.state.journal[1]
+        self.assertEqual((diagnostic.state, diagnostic.classification), ("filtered", boards.FILTERED_EDIT))
+        self.assertIn(EDIT_TIME, diagnostic.reason)
+        self.assertEqual(diagnostic.digest, original.digest)
+        self.assertIsNone(diagnostic.receipt)
+        self.assertEqual(poll().state.journal, second.state.journal)
+        transport.comments[1].append(comment(2, board_text("manager-work")))
+        transport.issues[1]["comments"] = 2
+        third = poll()
+        self.assertEqual([[m.comment_id for m in batch] for batch in adapter.batches], [[2]])
+        self.assertEqual(third.state.frontier_comment_id, 2)
+        self.assertEqual(third.conflicts, ())
+        self.assertEqual(third.pending, ())
+        self.assertEqual(poll().batch, ())
+
+    def test_hb2c_untrusted_author_metadata_edit_cannot_block_recipient(self):
+        raw = board_text("untrusted")
+        transport = FakeTransport({1: issue(1, 1)}, {1: [comment(1, raw, author="outsider")]})
+        path = Path(self.tmp.name) / "untrusted.json"
+        adapter = AcceptingAdapter()
+
+        def poll():
+            return boards.watch_board_file(ConditionalBoardReader(transport, scope="author-edit"),
+                                           path, self._state(), adapter=adapter,
+                                           trusted_authors={"sender"})
+
+        first = poll()
+        original = first.state.journal[0]
+        self.assertEqual((original.state, original.classification), ("filtered", boards.FILTERED_UNTRUSTED_AUTHOR))
+        transport.comments[1][0] = comment(1, raw, author="outsider", updated_at=EDIT_TIME)
+        second = poll()
+        self.assertEqual(second.read.messages[0].classification, boards.FILTERED_UNTRUSTED_AUTHOR)
+        self.assertEqual(second.read.messages[0].provenance.status, "edited")
+        self.assertEqual(second.conflicts, ())
+        self.assertEqual(second.pending, ())
+        self.assertIsNone(second.next_mover)
+        self.assertIn(original, second.state.journal)
+        diagnostic = second.state.journal[1]
+        self.assertEqual((diagnostic.state, diagnostic.classification), ("filtered", boards.FILTERED_EDIT))
+        self.assertIn(EDIT_TIME, diagnostic.reason)
+        self.assertIsNone(diagnostic.receipt)
+        self.assertEqual(poll().state.journal, second.state.journal)
+        # Untrusted traffic cannot reserve the logical identity either.
+        transport.comments[1].append(comment(2, raw, author="sender"))
+        transport.issues[1]["comments"] = 2
+        third = poll()
+        self.assertEqual([[m.comment_id for m in batch] for batch in adapter.batches], [[2]])
+        self.assertEqual(third.state.frontier_comment_id, 2)
+        self.assertEqual(third.conflicts, ())
+        self.assertEqual(third.pending, ())
+        self.assertEqual(poll().batch, ())
+
+    def test_hb2c_unchanged_filtered_missing_metadata_is_not_an_edit(self):
+        types = {"REPORT": "Report.\n@body-fields: subject, result"}
+        invalid_form = format_message(replace(parse_message(board_text()), message_type="REPORT",
+                                              body="subject: incomplete"), extra_types=types)
+        cases = ("not an envelope", invalid_form)
+        for index, raw in enumerate(cases):
+            with self.subTest(index=index):
+                transport = FakeTransport({1: issue(1, 1)}, {1: [
+                    comment(1, raw, created_at=None, updated_at=None)]})
+                path = Path(self.tmp.name) / f"missing-{index}.json"
+                adapter = AcceptingAdapter()
+
+                def poll():
+                    return boards.watch_board_file(ConditionalBoardReader(transport, scope="missing-filter"),
+                                                   path, self._state(), adapter=adapter, extra_types=types,
+                                                   actionable_types={"REPORT", "REQUEST"})
+
+                first = poll()
+                self.assertEqual(first.read.messages[0].classification, FILTERED_MALFORMED)
+                self.assertEqual(first.read.messages[0].provenance.status, "unverified")
+                self.assertEqual(len(first.state.journal), 1)
+                self.assertEqual(first.state.journal[0].state, "filtered")
+                second = poll()
+                self.assertEqual(second.state.journal, first.state.journal)
+                self.assertEqual(second.conflicts, ())
+                self.assertEqual(second.pending, ())
+                self.assertIsNone(second.next_mover)
+                self.assertEqual(adapter.batches, [])
+                transport.comments[1].append(comment(2, board_text("manager-work")))
+                transport.issues[1]["comments"] = 2
+                third = poll()
+                self.assertEqual([[m.comment_id for m in batch] for batch in adapter.batches], [[2]])
+                self.assertEqual(third.state.frontier_comment_id, 2)
+                self.assertEqual(third.conflicts, ())
+                self.assertEqual(third.pending, ())
+
+    def test_hb2c_filtered_edit_crossing_authoritative_scope_still_conflicts(self):
+        raw = board_text("crossing")
+        transport = FakeTransport({1: issue(1, 1)}, {1: [comment(1, raw, author="outsider")]})
+        path = Path(self.tmp.name) / "author-crossing.json"
+        adapter = AcceptingAdapter()
+
+        def poll():
+            return boards.watch_board_file(ConditionalBoardReader(transport, scope="author-crossing"),
+                                           path, self._state(), adapter=adapter,
+                                           trusted_authors={"sender"})
+
+        first = poll()
+        self.assertEqual(first.state.journal[0].classification, boards.FILTERED_UNTRUSTED_AUTHOR)
+        transport.comments[1][0] = comment(1, raw, author="outsider", updated_at=EDIT_TIME)
+        second = poll()
+        self.assertEqual(second.conflicts, ())
+        self.assertEqual(second.state.journal[-1].classification, boards.FILTERED_EDIT)
+        # A recorded filtered diagnostic is not permission to promote the
+        # disputed native observation when it later appears authoritative.
+        transport.comments[1][0] = comment(1, raw, author="sender", updated_at=EDIT_TIME)
+        transport.comments[1].append(comment(2, board_text("next")))
+        transport.issues[1]["comments"] = 2
+        third = poll()
+        self.assertEqual(third.read.messages[0].classification, boards.EDIT_CONFLICT)
+        self.assertEqual([e.comment_id for e in third.conflicts], [1])
+        self.assertEqual(third.batch, ())
+        self.assertEqual(adapter.batches, [])
+        self.assertIsNotNone(third.next_mover)
+        self.assertEqual(poll().batch, ())
+
     def test_hb2c_declared_form_mismatch_does_not_wake(self):
         types = {"REPORT": "A report.\n@body-fields: subject, result"}
         message = replace(parse_message(board_text()), message_type="REPORT", body="subject: demo")

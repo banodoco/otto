@@ -290,7 +290,13 @@ UNVERIFIED_ORIGINAL = "unverified_original"
 LOGICAL_CONFLICT = "logical_conflict"
 DUPLICATE_LOGICAL = "duplicate_logical"
 FILTERED_EDIT = "filtered_edit"
-_OUTSIDE_RECIPIENT = frozenset({FILTERED_WRONG_RECIPIENT, FILTERED_WRONG_RUN})
+# Explicit non-authoritative classifications, not delivery conflicts. A
+# native edit which stays in one of these classes is only a diagnostic if
+# its original observation was also filtered.
+_NON_AUTHORITATIVE = frozenset({FILTERED_WRONG_RECIPIENT, FILTERED_WRONG_RUN,
+                                FILTERED_MALFORMED, FILTERED_UNBOUND_SESSION,
+                                FILTERED_UNTRUSTED_AUTHOR, FILTERED_BROADCAST,
+                                FILTERED_UNKNOWN_TYPE})
 
 
 class BoardReadError(ValueError):
@@ -762,7 +768,7 @@ def read_board(reader: ConditionalBoardReader, *, repository: str, root_issue: i
                extra_types: Mapping[str, str] | None = None,
                actionable_types=None, informational_types=None,
                trusted_authors=None, known_comments=None, known_conflicts=None,
-               known_logical=None, known_unrelated=None) -> BoardRead:
+               known_logical=None, known_unrelated=None, known_filtered_edits=None) -> BoardRead:
     """Read-only transport (section 5.2): classify every comment after the
     scan/watermark floor, in chain order, and propose a new scan position.
 
@@ -815,26 +821,44 @@ def read_board(reader: ConditionalBoardReader, *, repository: str, root_issue: i
                 recipient_session=recipient_session, author=author,
                 trusted_authors=trusted_authors, extra_types=extra_types,
                 actionable_types=actionable, informational_types=informational)
+            # A malformed form is non-authoritative independently of the
+            # timestamp evidence; an earlier authoritative native still
+            # retains its edit-conflict protection below.
+            if classification in (ACTIONABLE, INFORMATIONAL):
+                try:
+                    validate_body_form(message, extra_types=extra_types)
+                except BoardFormatError as exc:
+                    classification, reason = FILTERED_MALFORMED, str(exc)
+            was_filtered = native in (known_unrelated or ())
+            still_filtered = was_filtered and classification in _NON_AUTHORITATIVE
+            recorded_filtered_edit = (segment, comment_id, digest) in (known_filtered_edits or ())
             if recorded_conflict:
                 classification, reason = LOGICAL_CONFLICT, "native observation already recorded as disputed"
             elif prior and digest not in prior:
                 provenance = replace(provenance, status="edited",
                                      reason="native comment payload changed after observation")
-                # Preserve the routing filter only if both the original and
-                # changed observation are explicitly outside this recipient.
-                if not (native in (known_unrelated or ())
-                        and classification in _OUTSIDE_RECIPIENT):
+                if not still_filtered:
                     classification, reason = EDIT_CONFLICT, provenance.reason
+            elif still_filtered:
+                # Missing metadata on the same filtered bytes is not edit
+                # evidence. Suppress repeated diagnostics, not authority
+                # checks if the observation later crosses into scope.
+                if comment_id <= floor and (provenance.status != "edited" or recorded_filtered_edit):
+                    continue
             elif classification in (ACTIONABLE, INFORMATIONAL):
-                if provenance.status == "edited":
+                if recorded_filtered_edit:
+                    classification, reason = EDIT_CONFLICT, "previously recorded filtered edit entered authoritative scope"
+                    already_scanned = False
+                elif provenance.status == "edited":
                     classification, reason = EDIT_CONFLICT, provenance.reason
                 elif provenance.status != "verified_original":
                     classification, reason = UNVERIFIED_ORIGINAL, provenance.reason
-                else:
-                    try:
-                        validate_body_form(message, extra_types=extra_types)
-                    except BoardFormatError as exc:
-                        classification, reason = FILTERED_MALFORMED, str(exc)
+                elif was_filtered and already_scanned:
+                    # No new native observation/receipt for this binding.
+                    # Do not let a previously filtered ID seed the map.
+                    continue
+            elif prior and not was_filtered and provenance.status == "edited":
+                classification, reason = EDIT_CONFLICT, provenance.reason
             if classification in (ACTIONABLE, INFORMATIONAL):
                 identity = message.message_id
                 if identity in logical:
@@ -1291,21 +1315,24 @@ def watch_board(reader: ConditionalBoardReader, state: BoardDeliveryState, *,
     _validate_delivery_state(state)
     adapter = adapter or NoBoardAdapter()
     known_native, known_conflicts, original_native, known_logical = {}, set(), {}, {}
+    known_filtered_edits = set()
     for entry in state.journal:
         native = (entry.segment_issue, entry.comment_id)
         known_native.setdefault(native, set()).add(entry.digest)
         # The earliest journalled native identity survives subsequent edits,
         # including edits that change or erase the envelope.
         original_native.setdefault(native, entry)
-        if entry.state == "conflict" or entry.classification == FILTERED_EDIT:
+        if entry.state == "conflict":
             known_conflicts.add((*native, entry.digest))
+        elif entry.classification == FILTERED_EDIT:
+            known_filtered_edits.add((*native, entry.digest))
         elif entry.logical_id and entry.classification in (ACTIONABLE, INFORMATIONAL):
             known_logical.setdefault(entry.logical_id, entry.digest)
     for entry in state.journal:
         if entry.state == "conflict" and entry.logical_id:
             known_logical.setdefault(entry.logical_id, None)
     known_unrelated = {native for native, entry in original_native.items()
-                       if entry.state == "filtered" and entry.classification in _OUTSIDE_RECIPIENT}
+                       if entry.state == "filtered" and entry.classification in _NON_AUTHORITATIVE}
     read = read_board(reader, repository=state.repository, root_issue=state.root_issue,
                       run=state.run, logical_board=state.logical_board,
                       recipient_role=state.recipient_role,
@@ -1315,7 +1342,7 @@ def watch_board(reader: ConditionalBoardReader, state: BoardDeliveryState, *,
                       informational_types=informational_types,
                       trusted_authors=trusted_authors, known_comments=known_native,
                       known_conflicts=known_conflicts, known_logical=known_logical,
-                      known_unrelated=known_unrelated)
+                      known_unrelated=known_unrelated, known_filtered_edits=known_filtered_edits)
     if state.segments and read.segments[:len(state.segments)] != state.segments:
         raise BoardReadError("verified board continuation chain changed under the delivery binding")
     journal = list(state.journal)
@@ -1349,10 +1376,13 @@ def watch_board(reader: ConditionalBoardReader, state: BoardDeliveryState, *,
 
     for comment in read.messages:
         native = (comment.segment_issue, comment.comment_id)
-        if native in known_unrelated and comment.classification in _OUTSIDE_RECIPIENT:
-            # Keep edit evidence, including metadata-only edits, without
-            # assigning another recipient's conflict to this delivery binding.
+        if native in known_unrelated and comment.classification in _NON_AUTHORITATIVE:
+            # Keep actual edit evidence without assigning a non-authoritative
+            # observation's conflict to this delivery binding. Unchanged
+            # unverified metadata alone cannot create a new obligation.
             proof = comment.provenance
+            if proof.status != "edited":
+                continue
             reason = (f"{comment.reason}; {proof.reason}; "
                       f"created_at={proof.created_at}; updated_at={proof.updated_at}")
             diagnostic = _entry_for(state, replace(comment, classification=FILTERED_EDIT),
