@@ -328,7 +328,19 @@ def _quiet_findings(members, observations, settings, now):
         unknown_time = any(o.message is not None
                            and o.message.from_role == member["role"]
                            and o.observed_at is None for o in observations)
-        if len(missed) >= threshold:
+        if unknown_time and not tick_starts:
+            # Untimed live posts may be the missing ticks; never claim the
+            # slots were conclusively missed from timing we do not have.
+            findings.append(Finding(
+                "quiet", subject, settings_run_scope(observations),
+                "slot ticks cannot be timed from live board reads (no timestamps)",
+                f"quiet_missed_slots={threshold}",
+                settings.source("quiet_missed_slots"), "warning",
+                tuple(o.evidence for o in observations
+                      if o.message is not None and o.message.from_role == member["role"]),
+                "unknown", member["role"],
+                "supply timestamped tick evidence to judge quiet between live reads"))
+        elif len(missed) >= threshold:
             findings.append(Finding(
                 "quiet", subject, settings_run_scope(observations),
                 f"missed {len(missed)} of {len(due)} due slot(s) in window; "
@@ -339,17 +351,23 @@ def _quiet_findings(members, observations, settings, now):
                       if o.message is not None and o.message.from_role == member["role"]),
                 "complete", member["role"],
                 "check the session host/schedule, then confirm its next tick"))
-        elif unknown_time and not tick_starts:
-            findings.append(Finding(
-                "quiet", subject, settings_run_scope(observations),
-                "slot ticks cannot be timed from live board reads (no timestamps)",
-                f"quiet_missed_slots={threshold}",
-                settings.source("quiet_missed_slots"), "warning",
-                tuple(o.evidence for o in observations
-                      if o.message is not None and o.message.from_role == member["role"]),
-                "unknown", member["role"],
-                "supply timestamped tick evidence to judge quiet between live reads"))
     return findings
+
+
+def _next_slot(member, settings, now):
+    """Next scheduled slot at or after now (deadline uses lateness)."""
+    lateness = member["slot_lateness_minutes"]
+    if lateness is None:
+        lateness = settings.get("slot_lateness_minutes")
+    day = now.date()
+    for _ in range(370):
+        for minute in member["slots"]:
+            scheduled = datetime(day.year, day.month, day.day, tzinfo=timezone.utc) \
+                + timedelta(minutes=minute)
+            if scheduled >= now:
+                return scheduled + timedelta(minutes=lateness)
+        day += timedelta(days=1)
+    return None
 
 
 def settings_run_scope(observations):
@@ -579,7 +597,8 @@ def build_roster(members, observations, settings, now):
                      "waiting_on": [], "evidence": []}
             entries[key] = entry
         entry["last_comment_id"] = item.comment_id
-        if item.observed_at is not None:
+        if item.observed_at is not None and (entry["last_post_at"] is None
+                or item.observed_at >= _parse_time(entry["last_post_at"])):
             entry["last_post_at"] = item.observed_at.isoformat()
             entry["last_tick_at"] = item.observed_at.isoformat()
         entry["evidence"].append(item.evidence)
@@ -593,9 +612,8 @@ def build_roster(members, observations, settings, now):
                        if (m["role"], m["session"]) == (entry["role"], entry["session"])),
                       None)
         if member is not None and member["slots"]:
-            upcoming = [s for s, _d in _slot_occurrences(member, settings, now)
-                        if s >= now]
-            entry["next_expected_tick"] = upcoming[0].isoformat() if upcoming else None
+            upcoming = _next_slot(member, settings, now)
+            entry["next_expected_tick"] = upcoming.isoformat() if upcoming else None
     return [entries[key] for key in sorted(entries, key=lambda k: (k[0], k[1] or ""))]
 
 

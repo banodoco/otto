@@ -173,11 +173,6 @@ def _parser() -> argparse.ArgumentParser:
     from .health import add_arguments as add_health_arguments
     add_health_arguments(board_health)
 
-    board_health = board_commands.add_parser(
-        "health", help="board roster and health signals; thresholds are workspace settings (HB-4)")
-    from .health import add_arguments as add_health_arguments
-    add_health_arguments(board_health)
-
     usage = commands.add_parser(
         "usage", help="record private model usage and summarise it publicly (HB-5)")
     from .usage import add_arguments as add_usage_arguments
