@@ -767,31 +767,521 @@
       "id": "E10",
       "owner": "TD-7",
       "family": "events",
-      "title": "Replay deduplicates but edited identity conflicts",
+      "title": "Original receipt survives replay/edit; a fresh reader cannot promote an unverified edit",
       "input": {
+        "context": {
+          "board": "board:alpha",
+          "task": "task:alpha/A-1",
+          "coverage": "complete",
+          "clock": "2026-12-10T10:01:00Z",
+          "otherwise_valid_reservation_evidence": true,
+          "authorized_releaser": "actor:alpha/dispatcher/session-dispatch-a/g1",
+          "confirmed_stop_receipt": "stopped-1"
+        },
+        "event_payloads": {
+          "original": {
+            "version": 1,
+            "event_id": "reserve-a1",
+            "kind": "reserved",
+            "run": "fixture-run",
+            "task": "task:alpha/A-1",
+            "attempt": "reserve-a1",
+            "actor": "actor:alpha/dispatcher/session-dispatch-a/g1",
+            "subject": "actor:alpha/worker-1/session-worker-1/g1",
+            "causes": [],
+            "data": {
+              "holder": "actor:alpha/worker-1/session-worker-1/g1",
+              "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "repository": "fixture/one",
+              "route": "web",
+              "binding": "worker-1/g1",
+              "admission_ticket": "ticket-a1",
+              "operation_id": "claim-a1"
+            },
+            "observed_source": {
+              "logical_board": "board:alpha",
+              "native_id": "reserve-a1",
+              "created_at": "2026-12-10T09:00:00Z",
+              "provider_identity_verified": true
+            }
+          },
+          "edited": {
+            "version": 1,
+            "event_id": "reserve-a1",
+            "kind": "reserved",
+            "run": "fixture-run",
+            "task": "task:alpha/A-1",
+            "attempt": "reserve-a1",
+            "actor": "actor:alpha/dispatcher/session-dispatch-a/g1",
+            "subject": "actor:alpha/worker-1/session-worker-1/g1",
+            "causes": [],
+            "data": {
+              "holder": "actor:alpha/worker-1/session-worker-1/g1",
+              "base": "cccccccccccccccccccccccccccccccccccccccc",
+              "repository": "fixture/one",
+              "route": "web",
+              "binding": "worker-1/g1",
+              "admission_ticket": "ticket-a1",
+              "operation_id": "claim-a1"
+            },
+            "observed_source": {
+              "logical_board": "board:alpha",
+              "native_id": "reserve-a1",
+              "created_at": "2026-12-10T09:00:00Z",
+              "provider_identity_verified": true
+            }
+          },
+          "correction": {
+            "version": 1,
+            "event_id": "release-a1",
+            "kind": "released",
+            "run": "fixture-run",
+            "task": "task:alpha/A-1",
+            "attempt": "reserve-a1",
+            "actor": "actor:alpha/dispatcher/session-dispatch-a/g1",
+            "subject": "actor:alpha/worker-1/session-worker-1/g1",
+            "causes": [
+              "reserve-a1"
+            ],
+            "data": {
+              "holder": "actor:alpha/worker-1/session-worker-1/g1",
+              "reason": "split card",
+              "notes": [
+                "retain the old head",
+                "see fixture-note-1"
+              ],
+              "branches": [
+                {
+                  "repository": "fixture/one",
+                  "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "branch": "task/alpha/A-1"
+                }
+              ],
+              "stop_receipt": "stopped-1"
+            },
+            "observed_source": {
+              "logical_board": "board:alpha",
+              "native_id": "release-a1",
+              "created_at": "2026-12-10T10:00:00Z",
+              "provider_identity_verified": true
+            }
+          },
+          "wrong_actor": {
+            "version": 1,
+            "event_id": "release-a1",
+            "kind": "released",
+            "run": "fixture-run",
+            "task": "task:alpha/A-1",
+            "attempt": "reserve-a1",
+            "actor": "actor:alpha/worker-1/session-worker-1/g1",
+            "subject": "actor:alpha/worker-1/session-worker-1/g1",
+            "causes": [
+              "reserve-a1"
+            ],
+            "data": {
+              "holder": "actor:alpha/worker-1/session-worker-1/g1",
+              "reason": "split card",
+              "notes": [
+                "retain the old head",
+                "see fixture-note-1"
+              ],
+              "branches": [
+                {
+                  "repository": "fixture/one",
+                  "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "branch": "task/alpha/A-1"
+                }
+              ],
+              "stop_receipt": "stopped-1"
+            },
+            "observed_source": {
+              "logical_board": "board:alpha",
+              "native_id": "release-a1",
+              "created_at": "2026-12-10T10:00:00Z",
+              "provider_identity_verified": true
+            }
+          },
+          "missing_cause": {
+            "version": 1,
+            "event_id": "release-a1",
+            "kind": "released",
+            "run": "fixture-run",
+            "task": "task:alpha/A-1",
+            "attempt": "reserve-a1",
+            "actor": "actor:alpha/dispatcher/session-dispatch-a/g1",
+            "subject": "actor:alpha/worker-1/session-worker-1/g1",
+            "causes": [
+              "missing-original"
+            ],
+            "data": {
+              "holder": "actor:alpha/worker-1/session-worker-1/g1",
+              "reason": "split card",
+              "notes": [
+                "retain the old head",
+                "see fixture-note-1"
+              ],
+              "branches": [
+                {
+                  "repository": "fixture/one",
+                  "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "branch": "task/alpha/A-1"
+                }
+              ],
+              "stop_receipt": "stopped-1"
+            },
+            "observed_source": {
+              "logical_board": "board:alpha",
+              "native_id": "release-a1",
+              "created_at": "2026-12-10T10:00:00Z",
+              "provider_identity_verified": true
+            }
+          }
+        },
         "observations": [
           {
             "event_id": "reserve-a1",
-            "digest": "digest-1"
+            "message_id": "message-reserve-a1",
+            "digest": "digest-1",
+            "native_id": "reserve-a1",
+            "payload_ref": "original",
+            "original_receipt": {
+              "receipt_id": "hb-receipt-1",
+              "message_id": "message-reserve-a1",
+              "body_digest": "digest-1",
+              "verification": "verified"
+            },
+            "reply_to": null
           },
           {
             "event_id": "reserve-a1",
-            "digest": "digest-1"
+            "message_id": "message-reserve-a1",
+            "digest": "digest-1",
+            "native_id": "reserve-a1",
+            "payload_ref": "original",
+            "original_receipt": {
+              "receipt_id": "hb-receipt-1",
+              "message_id": "message-reserve-a1",
+              "body_digest": "digest-1",
+              "verification": "verified"
+            },
+            "reply_to": null
           },
           {
             "event_id": "reserve-a1",
-            "digest": "digest-2"
+            "message_id": "message-reserve-a1",
+            "digest": "digest-2",
+            "native_id": "reserve-a1",
+            "payload_ref": "edited",
+            "original_receipt": {
+              "receipt_id": "hb-receipt-1",
+              "message_id": "message-reserve-a1",
+              "body_digest": "digest-1",
+              "verification": "verified"
+            },
+            "reply_to": null
           }
-        ]
+        ],
+        "variants": {
+          "unchanged_only": {
+            "observations": [
+              {
+                "event_id": "reserve-a1",
+                "message_id": "message-reserve-a1",
+                "digest": "digest-1",
+                "native_id": "reserve-a1",
+                "payload_ref": "original",
+                "original_receipt": {
+                  "receipt_id": "hb-receipt-1",
+                  "message_id": "message-reserve-a1",
+                  "body_digest": "digest-1",
+                  "verification": "verified"
+                },
+                "reply_to": null
+              },
+              {
+                "event_id": "reserve-a1",
+                "message_id": "message-reserve-a1",
+                "digest": "digest-1",
+                "native_id": "reserve-a1",
+                "payload_ref": "original",
+                "original_receipt": {
+                  "receipt_id": "hb-receipt-1",
+                  "message_id": "message-reserve-a1",
+                  "body_digest": "digest-1",
+                  "verification": "verified"
+                },
+                "reply_to": null
+              }
+            ]
+          },
+          "fresh_edited_only": {
+            "prior_reader_state": null,
+            "observations": [
+              {
+                "event_id": "reserve-a1",
+                "message_id": "message-reserve-a1",
+                "digest": "digest-2",
+                "native_id": "reserve-a1",
+                "payload_ref": "edited",
+                "original_receipt": null,
+                "reply_to": null
+              }
+            ]
+          },
+          "fresh_edited_unverifiable_receipt": {
+            "prior_reader_state": null,
+            "observations": [
+              {
+                "event_id": "reserve-a1",
+                "message_id": "message-reserve-a1",
+                "digest": "digest-2",
+                "native_id": "reserve-a1",
+                "payload_ref": "edited",
+                "original_receipt": {
+                  "receipt_id": "hb-receipt-1",
+                  "message_id": "message-reserve-a1",
+                  "body_digest": "digest-1",
+                  "verification": "unverifiable"
+                },
+                "reply_to": null
+              }
+            ]
+          },
+          "fresh_edited_reachable_receipt": {
+            "prior_reader_state": null,
+            "observations": [
+              {
+                "event_id": "reserve-a1",
+                "message_id": "message-reserve-a1",
+                "digest": "digest-2",
+                "native_id": "reserve-a1",
+                "payload_ref": "edited",
+                "original_receipt": {
+                  "receipt_id": "hb-receipt-1",
+                  "message_id": "message-reserve-a1",
+                  "body_digest": "digest-1",
+                  "verification": "verified"
+                },
+                "reply_to": null
+              }
+            ]
+          },
+          "append_only_correction": {
+            "observations": [
+              {
+                "event_id": "reserve-a1",
+                "message_id": "message-reserve-a1",
+                "digest": "digest-1",
+                "native_id": "reserve-a1",
+                "payload_ref": "original",
+                "original_receipt": {
+                  "receipt_id": "hb-receipt-1",
+                  "message_id": "message-reserve-a1",
+                  "body_digest": "digest-1",
+                  "verification": "verified"
+                },
+                "reply_to": null
+              },
+              {
+                "event_id": "release-a1",
+                "message_id": "message-release-a1",
+                "digest": "digest-3",
+                "native_id": "release-a1",
+                "payload_ref": "correction",
+                "original_receipt": {
+                  "receipt_id": "hb-receipt-3",
+                  "message_id": "message-release-a1",
+                  "body_digest": "digest-3",
+                  "verification": "verified"
+                },
+                "reply_to": "message-reserve-a1"
+              }
+            ]
+          },
+          "correction_wrong_actor": {
+            "observations": [
+              {
+                "event_id": "reserve-a1",
+                "message_id": "message-reserve-a1",
+                "digest": "digest-1",
+                "native_id": "reserve-a1",
+                "payload_ref": "original",
+                "original_receipt": {
+                  "receipt_id": "hb-receipt-1",
+                  "message_id": "message-reserve-a1",
+                  "body_digest": "digest-1",
+                  "verification": "verified"
+                },
+                "reply_to": null
+              },
+              {
+                "event_id": "release-a1",
+                "message_id": "message-release-a1",
+                "digest": "digest-4",
+                "native_id": "release-a1",
+                "payload_ref": "wrong_actor",
+                "original_receipt": {
+                  "receipt_id": "hb-receipt-3",
+                  "message_id": "message-release-a1",
+                  "body_digest": "digest-4",
+                  "verification": "verified"
+                },
+                "reply_to": "message-reserve-a1"
+              }
+            ]
+          },
+          "correction_missing_cause": {
+            "observations": [
+              {
+                "event_id": "reserve-a1",
+                "message_id": "message-reserve-a1",
+                "digest": "digest-1",
+                "native_id": "reserve-a1",
+                "payload_ref": "original",
+                "original_receipt": {
+                  "receipt_id": "hb-receipt-1",
+                  "message_id": "message-reserve-a1",
+                  "body_digest": "digest-1",
+                  "verification": "verified"
+                },
+                "reply_to": null
+              },
+              {
+                "event_id": "release-a1",
+                "message_id": "message-release-a1",
+                "digest": "digest-5",
+                "native_id": "release-a1",
+                "payload_ref": "missing_cause",
+                "original_receipt": {
+                  "receipt_id": "hb-receipt-3",
+                  "message_id": "message-release-a1",
+                  "body_digest": "digest-5",
+                  "verification": "verified"
+                },
+                "reply_to": "message-reserve-a1"
+              }
+            ]
+          },
+          "correction_missing_reply_to": {
+            "observations": [
+              {
+                "event_id": "reserve-a1",
+                "message_id": "message-reserve-a1",
+                "digest": "digest-1",
+                "native_id": "reserve-a1",
+                "payload_ref": "original",
+                "original_receipt": {
+                  "receipt_id": "hb-receipt-1",
+                  "message_id": "message-reserve-a1",
+                  "body_digest": "digest-1",
+                  "verification": "verified"
+                },
+                "reply_to": null
+              },
+              {
+                "event_id": "release-a1",
+                "message_id": "message-release-a1",
+                "digest": "digest-6",
+                "native_id": "release-a1",
+                "payload_ref": "correction",
+                "original_receipt": {
+                  "receipt_id": "hb-receipt-3",
+                  "message_id": "message-release-a1",
+                  "body_digest": "digest-6",
+                  "verification": "verified"
+                },
+                "reply_to": null
+              }
+            ]
+          }
+        }
       },
       "expected": {
         "unique_initial_events": 1,
         "replays": 1,
         "finding": "event-identity-conflict",
         "affected_task_readiness": "CHECK",
-        "new_allocations": 0
+        "new_allocations": 0,
+        "original_receipt_retained": "hb-receipt-1",
+        "authoritative_event_digest": "digest-1",
+        "authoritative_base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "edited_event_reductions": 0,
+        "edited_receipt_reuses": 0,
+        "edited_host_signals": 0,
+        "conflict_has_named_resolver": true,
+        "variants": {
+          "unchanged_only": {
+            "unique_initial_events": 1,
+            "replays": 1,
+            "authoritative_event_digest": "digest-1",
+            "finding": null
+          },
+          "fresh_edited_only": {
+            "finding": "event-provenance-unknown",
+            "authoritative_events": 0,
+            "authoritative_replacement": false,
+            "affected_task_readiness": "CHECK",
+            "new_allocations": 0,
+            "edited_receipt_reuses": 0,
+            "edited_host_signals": 0
+          },
+          "fresh_edited_unverifiable_receipt": {
+            "finding": "event-provenance-unknown",
+            "authoritative_events": 0,
+            "authoritative_replacement": false,
+            "affected_task_readiness": "CHECK",
+            "new_allocations": 0,
+            "edited_receipt_reuses": 0,
+            "edited_host_signals": 0
+          },
+          "fresh_edited_reachable_receipt": {
+            "finding": "event-identity-conflict",
+            "original_receipt_retained": "hb-receipt-1",
+            "authoritative_events": 0,
+            "authoritative_replacement": false,
+            "affected_task_readiness": "CHECK",
+            "new_allocations": 0,
+            "edited_receipt_reuses": 0,
+            "edited_host_signals": 0
+          },
+          "append_only_correction": {
+            "accepted_event_ids": [
+              "reserve-a1",
+              "release-a1"
+            ],
+            "retained_original_receipt": "hb-receipt-1",
+            "correction_receipt": "hb-receipt-3",
+            "accepted_releases": 1,
+            "state": "released",
+            "writer_charge": 0
+          },
+          "correction_wrong_actor": {
+            "accepted_event_ids": [
+              "reserve-a1"
+            ],
+            "accepted_releases": 0,
+            "authority_check": "refuse",
+            "original_receipt_retained": "hb-receipt-1"
+          },
+          "correction_missing_cause": {
+            "accepted_event_ids": [
+              "reserve-a1"
+            ],
+            "accepted_releases": 0,
+            "finding": "cause-unresolved",
+            "original_receipt_retained": "hb-receipt-1"
+          },
+          "correction_missing_reply_to": {
+            "accepted_event_ids": [
+              "reserve-a1"
+            ],
+            "accepted_releases": 0,
+            "correction_reference_check": "refuse",
+            "original_receipt_retained": "hb-receipt-1"
+          }
+        }
       },
-      "note": ""
+      "note": "Independent fake HB traces; each variant starts from an empty TD invocation and uses only its listed observations (the base observations are in order). Resolve payload_ref against event_payloads; digest is a synthetic exact body digest supplied by HB, not a hash of this normalized JSON. A reachable verified original receipt is supplied by the binding journal, not inferred from the current body. In the fresh-with-reachable-receipt variant, HB supplies the original digest/receipt but not the original payload, so TD can identify the conflict but cannot reconstruct an event. In the fresh-only variants the otherwise valid changed reservation must not enter the authoritative stream. The correction is a new referenced release of the original attempt, not an edit; wrong authority, missing cause and missing reply_to fail independently. No HB implementation or live host signal is exercised by these contract examples."
     },
     {
       "id": "E11",

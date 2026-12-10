@@ -312,7 +312,7 @@ These 60 exact target tests are required in addition to the applicable source-de
 | E07 | TD-7 | `tests/test_dispatch_events.py::ContractFixtures::test_E07` | Wrong body type refuses before post |
 | E08 | TD-7 | `tests/test_dispatch_state.py::ContractFixtures::test_E08` | Actor aliases resolve by scoped trusted bindings |
 | E09 | TD-7 | `tests/test_dispatch_state.py::ContractFixtures::test_E09` | Scope union counts once and shows unassigned projects |
-| E10 | TD-7 | `tests/test_dispatch_events.py::ContractFixtures::test_E10` | Replay deduplicates but edited identity conflicts |
+| E10 | TD-7 | `tests/test_dispatch_events.py::ContractFixtures::test_E10` | Assert independent traces: original + unchanged replay + edit retains original receipt/digest, conflicts/CHECK, zero edited reductions, receipt reuse or host signals; fresh edited-only with absent/unverifiable receipt is provenance unknown/CHECK, with a reachable original digest but no original body is conflict/CHECK (no fabricated event); all refuse affected new allocations. New referenced correction with its own receipt reduces only with normal authority and causal checks; wrong actor, missing cause and missing reply_to each refuse. HB reader regressions remain HB-2a's proof. |
 | E11 | TD-7 | `tests/test_dispatch_state.py::ContractFixtures::test_E11` | Incomplete board is unknown, not empty |
 | E12 | TD-7 | `tests/test_dispatch_events.py::ContractFixtures::test_E12` | Causal references and task IDs are exact |
 | H01 | TD-2a | `tests/test_dispatch_holders.py::ContractFixtures::test_H01` | Every holder state has a mover and one charge projection |
