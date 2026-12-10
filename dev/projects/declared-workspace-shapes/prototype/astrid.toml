@@ -1,0 +1,45 @@
+# Binding adapter-owned identities by canonical source; not a new registry.
+version = 0
+repository = "banodoco/astrid-dev"
+# Runner takes the allowed issue types from the selected consumer declaration.
+ledger_issue_types = ["observation", "proposal", "decision", "—"]
+
+[[record_kinds]]
+name = "project"
+checks = ["local:project_vision"]
+[record_kinds.fields]
+Project = { required = true }
+Goal = { required = true }
+Status = { required = true }
+Owner = { required = true }
+Estimate = { required = true }
+"Waiting on" = { required = true }
+"Vision gaps" = { ref = "gap", syntax = "markdown", many = true, grammar = "local:vision_gaps", relation = "addresses" }
+"Vision role" = {}
+[record_kinds.lifecycle]
+field = "Status"
+states = { queued = "waiting", active = "active", blocked = "blocked", paused = "waiting", done = "done", cancelled = "cancelled" }
+[record_kinds.tables.Tasks]
+document = "tasks.md"
+scope = "document"
+match = "all"
+header = ["Task / outcome", "Route", "Depends on", "Scope", "Focused proof", "Progress"]
+key = { column = "Task / outcome", leading = true }
+reject_orphans = true
+
+[[record_kinds]]
+name = "release"
+only_ids = ["14", "15", "16", "17"]
+checks = ["local:ledger_check"]
+[record_kinds.fields]
+State = { required = true, one_of = ["Draft", "Final"] }
+[record_kinds.tables.Issues]
+document = "."
+scope = "heading"
+heading = "Issues"
+level = 2
+match = "one"
+header = ["Issue", "Type", "State", "Via"]
+# Read-only: issue identity is not a mutable row-key string.
+columns = { Issue = { ref = "issue" }, State = { one_of = ["open", "done", "decided not to act", "duplicate"] } }
+emit = { column = "Issue", relation = "listed-in", role = "frozen", direction = "reference-to-owner", when = "local:ledger_frozen" }

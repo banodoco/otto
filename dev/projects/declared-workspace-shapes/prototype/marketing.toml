@@ -1,0 +1,147 @@
+# DS-1 sidecar transport. DS-2 moves these shapes into otto.toml.
+# Authored tables have no ID. Keyed-layout fixtures add one; DS-9 owns backfill.
+version = 0
+repository = "banodoco/astrid-marketing"
+
+[kinds.piece]
+checks = ["local:folder_exclusivity"]
+[kinds.piece.fields]
+Status = { required = true }
+Series = { ref = "series", syntax = "slug", many = true, max = 1, relation = "in-series", role = "member" }
+Channels = { ref = "channel", syntax = "slug", many = true, relation = "on-channel", role = "planned" }
+Campaign = { ref = "campaign", syntax = "slug", many = true, max = 1, relation = "in-campaign", role = "included" }
+[kinds.piece.lifecycle]
+field = "Status"
+states = { queued = "waiting", active = "active", blocked = "blocked", paused = "waiting", done = "done", cancelled = "cancelled" }
+
+[kinds.piece.tables.Posts]
+document = "."
+scope = "heading"
+heading = "Posts"
+level = 2
+match = "one"
+header = ["Channel", "Planned", "Status", "Approved by", "Link"]
+checks = ["local:exact_approval"]
+columns = { Channel = { ref = "channel", within = "Channels" }, Planned = { type = "date", allow = ["TBD"] }, Status = { one_of = ["draft", "approved", "posted"] } }
+[[kinds.piece.tables.Posts.layouts]]
+field = "Series"
+values = ["made-with-astrid"]
+header = ["Deliverable", "Channel", "Planned", "Status", "Approved by", "Link"]
+columns = { Deliverable = { one_of = ["creative-work", "making-of", "combined"], required = true } }
+
+[kinds.project.fields]
+Campaign = { ref = "campaign", syntax = "slug", many = true, max = 1, relation = "in-campaign", role = "included" }
+[kinds.series.fields]
+Format = { required = true }
+Length = { required = true }
+Voice = { required = true }
+Tone = { required = true }
+"Default channels" = { required = true, ref = "channel", syntax = "slug", many = true, relation = "defaults-to", role = "default" }
+[kinds.channel.fields]
+Platform = { required = true }
+Owner = { required = true, one_of = ["Astrid", "POM"] }
+Handle = { required = true }
+"Aspect ratio" = { required = true }
+"Max length" = { required = true }
+"Who may post" = { required = true }
+[kinds.campaign.fields]
+Status = { required = true }
+Dates = { required = true, type = "date-range", allow = ["TBD"], normalize = "local:campaign_dates" }
+Owner = { required = true }
+[kinds.campaign.lifecycle]
+field = "Status"
+states = { proposed = "waiting", queued = "waiting", active = "active", blocked = "blocked", paused = "waiting", done = "done", cancelled = "cancelled" }
+
+[[projections]]
+name = "pieces"
+type = "list"
+kinds = ["piece"]
+target = "README.md"
+region = "block:pieces"
+sources = ["projects/*/README.md", "projects/*/plan.md", "series/*/README.md", "channels/*.md", "campaigns/*.md"]
+header = ["Piece", "Status", "Series", "Channels", "Campaign"]
+empty = "No pieces yet."
+columns = [
+  { type = "link" },
+  { type = "field", field = "Status" },
+  { type = "relation", relation = "in-series" },
+  { type = "relation", relation = "on-channel" },
+  { type = "relation", relation = "in-campaign" },
+]
+
+[[projections]]
+name = "series-{id}"
+type = "backlinks"
+for_kind = "series"
+relation = "in-series"
+kinds = ["piece", "project"]
+target = "$record"
+region = "block:pieces"
+sources = ["projects/*/README.md", "projects/*/plan.md", "series/*/README.md", "channels/*.md", "campaigns/*.md"]
+header = ["Piece", "Status", "Channels", "Campaign"]
+empty = "No pieces name this series yet."
+columns = [
+  { type = "link" },
+  { type = "field", field = "Status" },
+  { type = "relation", relation = "on-channel" },
+  { type = "relation", relation = "in-campaign" },
+]
+
+[[projections]]
+name = "channel-{id}"
+type = "backlinks"
+for_kind = "channel"
+relation = "on-channel"
+kinds = ["piece", "project"]
+target = "$record"
+region = "block:pieces"
+sources = ["projects/*/README.md", "projects/*/plan.md", "series/*/README.md", "channels/*.md", "campaigns/*.md"]
+header = ["Piece", "Status", "Series", "Posts here"]
+empty = "No pieces name this channel yet."
+columns = [
+  { type = "link" },
+  { type = "field", field = "Status" },
+  { type = "relation", relation = "in-series" },
+  { type = "rows-summary", table = "Posts", match_column = "Channel", parts = ["Planned", "Status"], label_column = "Deliverable", labels = { creative-work = "Creative work", making-of = "Making-of", combined = "Creative work + making-of" }, empty = "none planned" },
+]
+
+[[projections]]
+name = "campaign-{id}"
+type = "backlinks"
+for_kind = "campaign"
+relation = "in-campaign"
+kinds = ["piece", "project"]
+target = "$record"
+region = "block:work"
+sources = ["projects/*/README.md", "projects/*/plan.md", "series/*/README.md", "channels/*.md", "campaigns/*.md"]
+header = ["Work", "Kind", "Status"]
+empty = "No piece or project names this campaign yet."
+columns = [
+  { type = "link" },
+  { type = "kind" },
+  { type = "field", field = "Status" },
+]
+
+[[projections]]
+name = "calendar"
+type = "calendar"
+kinds = ["piece"]
+table = "Posts"
+date = "Planned"
+unset = "TBD"
+sort_columns = ["Channel"]
+target = "views/calendar.md"
+sources = ["projects/*/README.md"]
+header = ["Planned", "Channel", "Piece", "Status", "Approved by", "Link"]
+empty = "No posts planned yet."
+preamble = """# Posts calendar
+
+Every row of every piece's Posts table, across all channels, by planned date (TBD last). Edit the piece's README, then run `otto views generate`. A row here is a plan, not permission to post: each post needs the owner's approval of that exact post first."""
+columns = [
+  { type = "row", column = "Planned" },
+  { type = "row", column = "Channel" },
+  { type = "link", label_column = "Deliverable", labels = { creative-work = "Creative work", making-of = "Making-of", combined = "Creative work + making-of" } },
+  { type = "row", column = "Status" },
+  { type = "row", column = "Approved by" },
+  { type = "row", column = "Link" },
+]
