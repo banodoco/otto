@@ -36,7 +36,7 @@ PACKAGE_DOCUMENTS = {
     "workstreams/boards", "workstreams/building-on-otto", "workstreams/find-workstream",
     "workstreams/improve", "workstreams/iterate", "workstreams/merge", "workstreams/packet-dispatch",
     "workstreams/plan", "workstreams/queue-sweep", "workstreams/review", "workstreams/start-session",
-    "workstreams/hand-over", "workstreams/workspace-setup",
+    "workstreams/hand-over", "workstreams/workspace-setup", "workstreams/milestones",
     "workstreams/release-lane-delivery",
     "workstreams/release-qualification",
 }
