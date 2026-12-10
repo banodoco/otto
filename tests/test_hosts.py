@@ -3677,7 +3677,7 @@ class DeclaredScheduleTest(unittest.TestCase):
             self.assertFalse(disposition(fresh, first, t1, t2))
             # A stale release cannot settle the later frontier. A stale rebind
             # also carries independent successor evidence, exercised in H8.
-            self.assertFalse(disposition(fresh, "released", t3, t4["observed_at"] + 1))
+            self.assertFalse(disposition(fresh, "released", t3, t4["observed_at"] + .5))
             self.assertFalse(disposition(fresh, settle, t4, t4["observed_at"]))
             self.assertFalse(fresh.schedule_accounted(b.binding_id, b.generation))
             self.assertFalse(fresh.schedule_accounted(b.binding_id, 1))
@@ -4595,8 +4595,16 @@ class DeclaredScheduleTest(unittest.TestCase):
                     else:
                         self.assertTrue(self._handover_disable(fresh, b, t1, t2 + 1))
                     final = BindingStore(Path(tmp))
-                    self.assertEqual(final.schedule_evidence_history(b.binding_id, 1)["temporal_conflicts"],
-                                     {t1["native_id"]: [ambiguous]})
+                    temporal = final.schedule_evidence_history(b.binding_id, 1)["temporal_conflicts"][t1["native_id"]]
+                    self.assertIn(ambiguous, temporal)
+                    if kind == "primary-rebind":
+                        # The attempted same-time disable is itself verified
+                        # contradictory settlement evidence, not just a failed
+                        # request. Both receipts remain in history.
+                        self.assertEqual({e["settlement"]["state"] for e in temporal if "settlement" in e},
+                                         {"released", "rebound"})
+                    else:
+                        self.assertEqual(temporal, [ambiguous])
                     self.assertTrue(final.schedule_accounted(b.binding_id, 1))
                     self.assertTrue(final.put_binding(successor))
 
@@ -4716,6 +4724,262 @@ class DeclaredScheduleTest(unittest.TestCase):
                 self.assertFalse(confirm_retirement(again, b))
                 self._handover_blocked(tmp, backend, b, successor)
                 self.assertEqual(backend.sent, [])
+
+    def test_equal_time_settlement_receipts_block_carry_in_both_import_orders(self):
+        from otto.hosts.schedule import plan_schedule
+        for release_first in (True, False):
+            for transfer in (True, False):
+                for final_rebind in (True, False):
+                    with self.subTest(release_first=release_first, transfer=transfer,
+                                      final_rebind=final_rebind), tempfile.TemporaryDirectory() as tmp:
+                        adapter, backend, store = make(tmp)
+                        b, table = self.fixture()
+                        self.assertEqual(adapter.start(b).status, DeliveryStatus.ACCEPTED)
+                        plan = plan_schedule(b, table)
+                        successor, _, next_plan = self._handover_successor(b, table, 2, "next", transfer=transfer)
+                        t1 = self.readback(plan)
+                        at = t1["observed_at"]
+                        t2 = self.readback(next_plan, observed_at=at + 1)
+                        self.assertTrue(store.record_schedule_installation(plan, t1))
+
+                        def release(controller):
+                            return self._handover_disable(controller, b, t1, at + 1)
+
+                        def rebind(controller):
+                            return self._handover_rebind(controller, b, t1, next_plan, t2)
+
+                        first, second = (release, rebind) if release_first else (rebind, release)
+                        self.assertTrue(first(store))
+                        original = store.schedule_frontier(b.binding_id, 1)[1]
+                        fresh = BindingStore(Path(tmp))
+                        self.assertFalse(second(fresh))
+                        again = BindingStore(Path(tmp))
+                        self.assertEqual(again.schedule_frontier(b.binding_id, 1), (t1, original))
+                        self.assertEqual(again.schedule_installation(b.binding_id, 2), t2)
+                        history = again.schedule_evidence_history(b.binding_id, 1)
+                        self.assertEqual({r["state"] for r in history["settlements"]}, {"released", "rebound"})
+                        self.assertEqual({r["settlement"]["state"] for r in
+                            history["temporal_conflicts"][t1["native_id"]]}, {"released", "rebound"})
+                        self.assertFalse(again.schedule_accounted(b.binding_id, 1))
+                        self.assertFalse(first(again))
+                        self.assertFalse(second(again))
+                        self.assertEqual(again.schedule_evidence_history(b.binding_id, 1), history)
+                        self.assertTrue(self._handover_retire(again, b, successor, transfer))
+                        blocked, _ = self._handover_blocked(tmp, backend, b, successor)
+                        self.assertEqual(blocked.get_binding(b.binding_id).custody, "retired")
+                        if final_rebind:
+                            t3 = self.readback(next_plan, observed_at=at + 2)
+                            self.assertTrue(self._handover_rebind(blocked, b, t1, next_plan, t3))
+                        else:
+                            self.assertTrue(self._handover_disable(blocked, b, t1, at + 2))
+                            self.assertFalse(blocked.put_binding(successor))
+                            self.assertTrue(self._handover_disable(blocked, successor, t2, at + 3))
+                        final = BindingStore(Path(tmp))
+                        self.assertEqual(final.schedule_disposition_history(b.binding_id, 1), [original])
+                        self.assertEqual(final.schedule_evidence_history(b.binding_id, 1)["temporal_conflicts"],
+                                         history["temporal_conflicts"])
+                        self.assertTrue(final.schedule_accounted(b.binding_id, 1))
+                        self.assertTrue(final.put_binding(successor))
+                        self.assertEqual(OmpRelayAdapter(backend=backend, store=final).start(successor).status,
+                                         DeliveryStatus.ACCEPTED)
+                        self.assertEqual(backend.sent, [])
+
+    def test_scheduler_inception_survives_provisional_prepared_active_and_archived_boundaries(self):
+        from otto.hosts.schedule import plan_schedule
+        for transfer in (True, False):
+            for phase in ("provisional", "registered", "active", "archived"):
+                with self.subTest(transfer=transfer, phase=phase), tempfile.TemporaryDirectory() as tmp:
+                    adapter, backend, store = make(tmp)
+                    b, table = self.fixture()
+                    self.assertEqual(adapter.start(b).status, DeliveryStatus.ACCEPTED)
+                    plan = plan_schedule(b, table)
+                    t0 = self.readback(plan)
+                    at = t0["observed_at"]
+                    nominated, next_table, next_plan = self._handover_successor(b, table, 2, "next", transfer=transfer)
+                    t1 = self.readback(next_plan, observed_at=at + 1)
+                    self.assertTrue(store.record_schedule_installation(plan, t0))
+                    self.assertTrue(self._handover_rebind(store, b, t0, next_plan, t1))
+                    inception = store.schedule_assignment_inception(b.binding_id, 2)
+                    self.assertEqual(inception, t1["observed_at"])
+                    # Independent readback predates browser object construction,
+                    # but follows the durable exact scheduler nomination.
+                    t2 = self.readback(next_plan, native_id="delayed-extra", observed_at=at + 2)
+                    successor = Binding.from_dict(nominated.to_dict())
+                    successor.created_at = at + 3
+                    self.assertTrue(self._handover_retire(store, b, successor, transfer))
+                    fresh = BindingStore(Path(tmp))
+                    self.assertFalse(fresh.record_schedule_installation(next_plan, {**t2, "observed_at": at + .5}))
+                    self.assertFalse(fresh.record_schedule_installation(next_plan, {**t2, "session": "unrelated"}))
+                    if phase != "provisional":
+                        self.assertTrue(fresh.put_binding(successor))
+                    if phase in ("active", "archived"):
+                        self.assertEqual(OmpRelayAdapter(backend=backend, store=fresh).start(successor).status,
+                                         DeliveryStatus.ACCEPTED)
+                    if phase == "archived":
+                        self.assertTrue(self._handover_disable(fresh, successor, t1, at + 4))
+                        third, third_table, _ = self._handover_successor(successor, next_table, 3, "third", transfer=transfer)
+                        if transfer:
+                            # This fixture uses explicit observation times; the
+                            # retirement witness must also follow construction.
+                            self.assertTrue(fresh.record_custody_transfer(successor.binding_id, 2, 3,
+                                successor.governing_owner, successor.governing_owner, successor.session,
+                                "fixture: verified writer retirement", old_writer_evidence_at=at + 4.5,
+                                new_writer=third.session, changes_evidence="fixture: accounted changes",
+                                confirmation_evidence="fixture: owner confirmation"))
+                        else:
+                            self.assertTrue(self._handover_retire(fresh, successor, third, transfer))
+                        self.assertTrue(fresh.put_binding(third))
+                        self.assertEqual(OmpRelayAdapter(backend=backend, store=fresh).start(third).status,
+                                         DeliveryStatus.ACCEPTED)
+                    restarted = BindingStore(Path(tmp))
+                    self.assertEqual(restarted.schedule_assignment_inception(b.binding_id, 2), inception)
+                    self.assertTrue(confirm_absence(restarted, successor, at=at + 2.5))
+                    self.assertTrue(restarted.record_schedule_installation(next_plan, t2))
+                    again = BindingStore(Path(tmp))
+                    self.assertEqual(again.schedule_installation(b.binding_id, 2), t1)
+                    self.assertEqual(again.schedule_task_conflicts(b.binding_id, 2)[t2["native_id"]]["observation"], t2)
+                    self.assertTrue(again.record_schedule_installation(next_plan, t2))
+                    self.assertFalse(again.record_schedule_installation(next_plan, {**t2, "observed_at": at + 1.5}))
+                    self.assertFalse(again.schedule_accounted(b.binding_id, 2))
+                    fresh_adapter = OmpRelayAdapter(backend=backend, store=again)
+                    if phase == "provisional":
+                        self.assertFalse(again.put_binding(successor))
+                        self.assertEqual(fresh_adapter.start(successor).status, DeliveryStatus.REFUSED)
+                    elif phase == "registered" and not transfer:
+                        before = backend.create_calls
+                        self.assertEqual(fresh_adapter.start(successor).status, DeliveryStatus.REFUSED)
+                        self.assertEqual(backend.create_calls, before)
+                    else:
+                        # Established successor custody is not retroactively revoked.
+                        current = third if phase == "archived" else successor
+                        self.assertEqual(again.get_binding(b.binding_id).generation, current.generation)
+                        self.assertIn(again.get_binding(b.binding_id).custody, ("created", "adopted"))
+                        self.assertEqual(fresh_adapter.start(current).status, DeliveryStatus.ACCEPTED)
+                    self.assertEqual(fresh_adapter.start(b).status, DeliveryStatus.REFUSED)
+                    self.assertTrue(self._handover_disable(again, successor, t2, at + 5))
+                    final = BindingStore(Path(tmp))
+                    if phase == "provisional":
+                        self.assertTrue(final.put_binding(successor))
+                    if phase != "archived":
+                        self.assertEqual(OmpRelayAdapter(backend=backend, store=final).start(successor).status,
+                                         DeliveryStatus.ACCEPTED)
+                    self.assertEqual(final.schedule_assignment_inception(b.binding_id, 2), inception)
+                    self.assertEqual(backend.sent, [])
+
+    def test_prepared_successor_accepts_exact_scheduler_evidence_before_browser_custody(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            adapter, backend, store = make(tmp)
+            b, table = self.fixture()
+            self.assertEqual(adapter.start(b).status, DeliveryStatus.ACCEPTED)
+            self.assertTrue(confirm_absence(store, b))
+            self.assertTrue(confirm_retirement(store, b))
+            successor, _, next_plan = self._handover_successor(b, table, 2, "next")
+            self.assertTrue(store.put_binding(successor))
+            fresh = BindingStore(Path(tmp))
+            prepared = fresh.get_binding(b.binding_id).to_dict()
+            self.assertFalse(prepared["relay_authority"])
+            inception = fresh.schedule_assignment_inception(b.binding_id, 2)
+            self.assertIsNotNone(inception)
+            observed = self.readback(next_plan, observed_at=inception + 1, native_expression="17 * * * *")
+            for invalid in ({**observed, "session": b.session}, {**observed, "observed_at": inception - 1},
+                            {**observed, "relay_authority": {"foreign": True}}):
+                self.assertFalse(fresh.record_schedule_installation(next_plan, invalid))
+            self.assertTrue(fresh.record_schedule_installation(next_plan, observed))
+            again = BindingStore(Path(tmp))
+            self.assertEqual(again.get_binding(b.binding_id).to_dict(), prepared)
+            self.assertFalse(again.schedule_accounted(b.binding_id, 2))
+            self.assertEqual(again.schedule_task_conflicts(b.binding_id, 2)[observed["native_id"]]["observation"], observed)
+            self.assertTrue(confirm_absence(again, successor, at=inception + 2))
+            self.assertFalse(again.schedule_accounted(b.binding_id, 2))
+            fresh_adapter = OmpRelayAdapter(backend=backend, store=again)
+            self.assertEqual(fresh_adapter.start(successor).status, DeliveryStatus.REFUSED)
+            self.assertEqual(backend.create_calls, 1)
+            self.assertTrue(self._handover_disable(again, successor, observed, inception + 3))
+            final = BindingStore(Path(tmp))
+            self.assertEqual(final.get_binding(b.binding_id).to_dict(), prepared)
+            self.assertEqual(OmpRelayAdapter(backend=backend, store=final).start(successor).status,
+                             DeliveryStatus.ACCEPTED)
+            self.assertEqual(final.schedule_assignment_inception(b.binding_id, 2), inception)
+            self.assertEqual(backend.sent, [])
+
+    def test_first_drifted_rebind_retains_nominee_without_authority(self):
+        from otto.hosts.schedule import plan_schedule
+        for semantics in ("drift", "unqualified"):
+            for transfer in (True, False):
+                with self.subTest(semantics=semantics, transfer=transfer), tempfile.TemporaryDirectory() as tmp:
+                    adapter, backend, store = make(tmp)
+                    b, table = self.fixture()
+                    self.assertEqual(adapter.start(b).status, DeliveryStatus.ACCEPTED)
+                    plan = plan_schedule(b, table)
+                    t1 = self.readback(plan)
+                    at = t1["observed_at"]
+                    self.assertTrue(store.record_schedule_installation(plan, t1))
+                    self.assertTrue(self._handover_disable(store, b, t1, at + 1))
+                    successor, _, next_plan = self._handover_successor(b, table, 2, "next", transfer=transfer)
+                    observed = self.readback(next_plan, observed_at=at + 2,
+                        **({"native_expression": "17 * * * *"} if semantics == "drift" else {"dialect": "unknown"}))
+                    self.assertFalse(self._handover_rebind(store, b, t1, next_plan, observed))
+                    fresh = BindingStore(Path(tmp))
+                    self.assertEqual(fresh.schedule_assignment_inception(b.binding_id, 2), observed["observed_at"])
+                    self.assertEqual(fresh.schedule_frontier(b.binding_id, 2), (None, None))
+                    self.assertEqual(fresh.schedule_task_conflicts(b.binding_id, 2)[observed["native_id"]]["observation"], observed)
+                    self.assertFalse(fresh.schedule_accounted(b.binding_id, 2))
+                    self.assertEqual(fresh.schedule_evidence_history(b.binding_id, 1)["settlements"][-1]
+                                     ["successor_readback"], observed)
+                    self.assertTrue(self._handover_retire(fresh, b, successor, transfer))
+                    again, _ = self._handover_blocked(tmp, backend, b, successor)
+                    self.assertEqual(again.get_binding(b.binding_id).custody, "retired")
+                    self.assertTrue(self._handover_disable(again, b, t1, at + 3))
+                    self.assertFalse(again.put_binding(successor))
+                    self.assertTrue(self._handover_disable(again, successor, observed, at + 4))
+                    final = BindingStore(Path(tmp))
+                    self.assertTrue(final.put_binding(successor))
+                    self.assertEqual(OmpRelayAdapter(backend=backend, store=final).start(successor).status,
+                                     DeliveryStatus.ACCEPTED)
+                    self.assertEqual(backend.sent, [])
+
+    def test_first_native_custody_rechecks_predecessor_after_registration(self):
+        from otto.hosts.schedule import plan_schedule
+        for alias in (False, True):
+            for adopt in (False, True):
+                with self.subTest(alias=alias, adopt=adopt), tempfile.TemporaryDirectory() as tmp:
+                    adapter, backend, store = make(tmp)
+                    b, table = self.fixture()
+                    self.assertEqual(adapter.start(b).status, DeliveryStatus.ACCEPTED)
+                    plan = plan_schedule(b, table)
+                    self.assertTrue(confirm_absence(store, b))
+                    self.assertTrue(confirm_retirement(store, b))
+                    successor, _, _ = self._handover_successor(b, table, 2, "next")
+                    if alias:
+                        successor.binding_id, successor.generation = "replacement", 1
+                    if adopt:
+                        successor.native_url, successor.native_id, successor.custody = (
+                            "https://chatgpt.com/c/explicit-successor", "existing-next", "adopted")
+                        backend.targets[successor.native_id] = {"id": successor.native_id, "type": "page",
+                                                               "url": successor.native_url}
+                        backend.history[successor.native_id] = []
+                    self.assertTrue(store.put_binding(successor))
+                    prepared = store.get_binding(successor.binding_id).to_dict()
+                    historical = self.readback(plan)
+                    fresh = BindingStore(Path(tmp))
+                    self.assertTrue(fresh.record_schedule_installation(plan, historical))
+                    again = BindingStore(Path(tmp))
+                    fresh_adapter = OmpRelayAdapter(backend=backend, store=again)
+                    count = backend.create_calls
+                    self.assertEqual(fresh_adapter.start(successor).status, DeliveryStatus.REFUSED)
+                    self.assertEqual(backend.create_calls, count)
+                    self.assertEqual(again.get_binding(successor.binding_id).to_dict(), prepared)
+                    self.assertEqual(fresh_adapter.start(b).status, DeliveryStatus.REFUSED)
+                    alternate = Binding("second-alias", b.adapter_id, run=b.run, actor=b.actor, session="other",
+                        governing_owner=b.governing_owner, native_url="https://chatgpt.com/")
+                    self.assertFalse(again.put_binding(alternate))
+                    self.assertNotEqual(fresh_adapter.start(alternate).status, DeliveryStatus.ACCEPTED)
+                    self.assertTrue(self._handover_disable(again, b, historical, historical["observed_at"] + 1))
+                    final = BindingStore(Path(tmp))
+                    self.assertEqual(OmpRelayAdapter(backend=backend, store=final).start(successor).status,
+                                     DeliveryStatus.ACCEPTED)
+                    self.assertEqual(backend.create_calls, count if adopt else count + 1)
+                    self.assertEqual(backend.sent, [])
 
     def test_legacy_retirement_does_not_bypass_schedule_accounting(self):
         from otto.hosts.schedule import plan_schedule

@@ -1354,7 +1354,12 @@ class OmpRelayAdapter(HostAdapter):
             recorded, disposition = (self.store.schedule_frontier(eff.binding_id, eff.generation)
                                      if self.store is not None else (None, None))
             from .schedule import schedule_result
-            result = schedule_result(eff, slot, installed, recorded=recorded,
+            scheduler_binding = Binding.from_dict(eff.to_dict())
+            inception = (self.store.schedule_assignment_inception(eff.binding_id, eff.generation)
+                         if self.store is not None else None)
+            if inception is not None:
+                scheduler_binding.created_at = inception
+            result = schedule_result(scheduler_binding, slot, installed, recorded=recorded,
                                      disposition=disposition)
             if self.store is not None:
                 installation = result["installation"]
@@ -1402,6 +1407,11 @@ class OmpRelayAdapter(HostAdapter):
             return self._pending_creation_result(binding)
         if self._tab_closed(binding):
             return self._closed_tab_result(binding)
+        recorded = self.store.get_binding(binding.binding_id)
+        if (recorded is None or not self._verified_custody(recorded)) and not self.store.first_custody_ready(binding):
+            return DeliveryResult(DeliveryStatus.REFUSED, binding.binding_id,
+                                  reason="first native custody requires confirmed predecessor retirement and schedule accounting",
+                                  next_mover="the governing owner reconciles outstanding scheduler evidence")
         try:
             parsed = urlsplit(binding.native_url)
             if parsed.scheme not in ("http", "https") or not parsed.hostname:
