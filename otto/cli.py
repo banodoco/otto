@@ -24,7 +24,7 @@ def _parser() -> argparse.ArgumentParser:
         epilog=(
             "Commands: new, list, check, views generate, skills build, "
             "skills check, skills install, pipeline list, pipeline show, guidance list, guidance show, "
-            "workstreams, agent-test, transition."
+            "workstreams, agent-test, transition, gh read, gh checks."
         ),
     )
     parser.add_argument("--version", action="store_true", help="show Otto's version")
@@ -84,6 +84,21 @@ def _parser() -> argparse.ArgumentParser:
     from .impact import add_arguments
     add_arguments(impact)
 
+    gh = commands.add_parser("gh", help="read GitHub on the shared token without exhausting it")
+    gh_commands = gh.add_subparsers(dest="gh_command", required=True)
+    gh_read = gh_commands.add_parser("read", help="cached REST read; an unchanged read is free")
+    gh_read.add_argument("endpoint", help="slash-prefixed REST path, e.g. /repos/owner/name/pulls/1")
+    gh_checks = gh_commands.add_parser(
+        "checks", help="one batched rollup of a pull request's checks, not one call per check")
+    gh_checks.add_argument("repository", help="owner/name")
+    gh_checks.add_argument("number", type=int, help="pull request number")
+    gh_checks.add_argument("--watch", action="store_true",
+                           help="poll until the checks finish or --timeout elapses")
+    gh_checks.add_argument("--interval", type=float, default=60.0, metavar="SECONDS",
+                           help="minimum gap between polls while pending (default 60)")
+    gh_checks.add_argument("--timeout", type=float, default=1800.0, metavar="SECONDS",
+                           help="stop watching after this long (default 1800)")
+    gh_checks.add_argument("--json", action="store_true", help="print the rollup as JSON")
     run = commands.add_parser("run", help="read-only run preparation and start checks")
     run_commands = run.add_subparsers(dest="run_command", required=True)
     from .runs import add_arguments as add_run_arguments
@@ -147,6 +162,16 @@ def _parser() -> argparse.ArgumentParser:
     transition.add_argument("name", help="registered transition name")
     transition.add_argument("arguments", nargs=argparse.REMAINDER,
                             help="transition arguments; use <name> --help for details")
+
+    transitions_parser = commands.add_parser(
+        "transitions", help="inspect declared transitions without running callbacks")
+    transitions_subcommands = transitions_parser.add_subparsers(
+        dest="transitions_command", required=True)
+    transitions_list = transitions_subcommands.add_parser(
+        "list", help="list declared transitions")
+    transitions_show = transitions_subcommands.add_parser(
+        "show", help="show one declared transition source")
+    transitions_show.add_argument("name", help="declared transition name")
 
     for group, description, children in (
         ("views", "manage views", ("generate",)),
@@ -871,7 +896,50 @@ def _workspace_registry(workspace, *, listing=False, include_prerequisite_errors
         entries += (checks.Check("agent-tests", "always",
                                  "Check agent-test cases and run sheets",
                                  lambda context: agent_tests.validate(context.root)),)
+    if (workspace.config.transitions is not None
+            and workspace.config.transitions.directory is not None
+            and not any(entry.id == "declared-transitions" for entry in entries)):
+        from .declarations import check_diagnostics
+        entries += (checks.Check(
+            "declared-transitions", "always", "Declared transitions are well-formed",
+            lambda context, _workspace=workspace: check_diagnostics(_workspace)),)
     return entries
+
+
+def _transitions_inspect(args) -> int:
+    """Module-free declared-transition inspection (list/show)."""
+    from .declarations import discover_declarations, load_declaration_workspace
+    workspace = load_declaration_workspace(args.root)
+    registration = workspace.config.transitions
+    if registration is None or registration.directory is None:
+        if args.transitions_command == "list":
+            return 0
+        print(f"unknown declared transition {args.name!r}", file=sys.stderr)
+        return 1
+    declarations, errors = discover_declarations(
+        workspace.root, registration.directory, config_source=workspace.source_map)
+    if args.transitions_command == "list":
+        if errors:
+            for error in errors:
+                print(str(error), file=sys.stderr)
+            return 1
+        for declaration in declarations:
+            print(f"{declaration.name} — {declaration.description} ({declaration.path})")
+        return 0
+    # show
+    for declaration in declarations:
+        if declaration.name == args.name:
+            text = (workspace.root / declaration.path).read_text(encoding="utf-8")
+            print(text, end="" if text.endswith("\n") else "\n")
+            return 0
+    relevant = [e for e in errors
+                if e.source.path.endswith(f"/{args.name}.toml")
+                or e.source.path == f"{registration.directory}/{args.name}.toml"]
+    for error in relevant or errors:
+        print(str(error), file=sys.stderr)
+    if not relevant:
+        print(f"unknown declared transition {args.name!r}", file=sys.stderr)
+    return 1
 
 
 def _dispatch(args, workspace) -> int:
@@ -974,6 +1042,16 @@ def _guidance(args) -> int:
     return 0
 
 
+def _gh(args) -> int:
+    from . import gh
+    if args.gh_command == "read":
+        print(json.dumps(gh.read(args.endpoint), ensure_ascii=False, indent=2))
+        return 0
+    rollup = (gh.watch(args.repository, args.number, interval=args.interval, timeout=args.timeout)
+              if args.watch else gh.checks(args.repository, args.number))
+    print(json.dumps(rollup, ensure_ascii=False, indent=2) if args.json
+          else gh.format_rollup(rollup))
+    return gh.STATES[rollup["state"]]
 def _board_marks(values) -> dict:
     marks = {}
     for value in values or ():
@@ -1116,6 +1194,10 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "impact":
             from .impact import run
             return run(args.root, args, registry_factory=_workspace_registry)
+        if args.command == "gh":
+            return _gh(args)
+        if args.command == "transitions":
+            return _transitions_inspect(args)
         if args.command == "run":
             from .runs import run_command
             workspace = load_workspace(args.root, validate_registrations=False)

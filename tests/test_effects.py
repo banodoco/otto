@@ -223,6 +223,139 @@ class FileEffectsTests(unittest.TestCase):
         self.assertEqual(effect.apply(), "tasks.md")
         self.assertEqual(self.path.read_bytes(), latest.replace("| X  |", "| S  |").encode())
 
+    POSTS_HEADER = ("Deliverable", "Channel", "Planned", "Status", "Approved by", "Link")
+    POSTS_TABLE = ("| Deliverable | Channel | Planned | Status | Approved by | Link |\n"
+                   "| --- | --- | --- | --- | --- | --- |\n"
+                   "| creative-work | scratch-x | 2026-12-11 | approved | POM | — |\n"
+                   "| creative-work | scratch-discord | 2026-12-11 | approved | POM | — |\n"
+                   "| making-of | scratch-x | 2026-12-11 | approved | POM | — |\n"
+                   "| making-of | scratch-discord | 2026-12-11 | approved | POM | — |\n")
+
+    def _posts_effect(self, **extra):
+        kwargs = dict(
+            section="Posts",
+            compound_key=(("Deliverable", "creative-work"),
+                          ("Channel", "scratch-x"), ("Planned", "2026-12-11")),
+            expected={"Deliverable": "creative-work", "Channel": "scratch-x",
+                      "Planned": "2026-12-11", "Status": "approved", "Link": "—"})
+        kwargs.update(extra)
+        return self.effects.update_table_row(
+            self.root, "tasks.md", self.POSTS_HEADER, None,
+            {"Status": "posted", "Link": "https://example.invalid/x"}, **kwargs)
+
+    def test_compound_key_selects_one_row_of_four_by_tuple(self):
+        original = "# Piece\n\n## Posts\n\n" + self.POSTS_TABLE
+        self.path.write_text(original, encoding="utf-8")
+        effect = self._posts_effect()
+        dry = self.run_effects(effect, dry_run=True)
+        self.assertEqual(dry.planned_changes, (effect.name,))
+        self.assertEqual(self.path.read_text(encoding="utf-8"), original)
+        self.assertEqual(effect.apply(), "tasks.md")
+        expected = original.replace(
+            "scratch-x | 2026-12-11 | approved | POM | —",
+            "scratch-x | 2026-12-11 | posted | POM | https://example.invalid/x", 1)
+        self.assertEqual(self.path.read_text(encoding="utf-8"), expected)
+        self.assertFalse(effect.needed())
+        self.assertIsNone(effect.apply())
+        self.assertEqual(self.path.read_text(encoding="utf-8"), expected)
+
+    def test_section_selects_one_of_two_same_header_tables(self):
+        original = ("## Posts\n\n" + self.POSTS_TABLE + "\n## Archive\n\n"
+                    + self.POSTS_TABLE)
+        self.path.write_text(original, encoding="utf-8")
+        effect = self._posts_effect()
+        self.assertEqual(effect.apply(), "tasks.md")
+        changed = self.path.read_text(encoding="utf-8")
+        self.assertEqual(changed.count("| posted |"), 1)
+        self.assertLess(changed.index("| posted |"),
+                        changed.index("## Archive"))
+        # Without a section the same key matches in both tables: refuse.
+        self.path.write_text(original, encoding="utf-8")
+        unscoped = self.effects.update_table_row(
+            self.root, "tasks.md", self.POSTS_HEADER, None,
+            {"Status": "posted"},
+            compound_key=(("Deliverable", "creative-work"),
+                          ("Channel", "scratch-x"), ("Planned", "2026-12-11")))
+        self.assertFalse(self.run_effects(unscoped).ok)
+        self.assertEqual(self.path.read_text(encoding="utf-8"), original)
+
+    def test_duplicate_tuple_refuses_with_zero_writes(self):
+        duplicate = self.POSTS_TABLE.replace(
+            "| creative-work | scratch-x | 2026-12-11 | approved | POM | — |\n",
+            "| creative-work | scratch-x | 2026-12-11 | posted | POM | https://example.invalid/x |\n"
+            "| creative-work | scratch-x | 2026-12-11 | approved | POM | — |\n", 1)
+        original = "## Posts\n\n" + duplicate
+        self.path.write_text(original, encoding="utf-8")
+        self.assertFalse(self.run_effects(self._posts_effect()).ok)
+        self.assertEqual(self.path.read_text(encoding="utf-8"), original)
+
+    def test_expected_refuses_intervening_relevant_edit_and_preserves_it(self):
+        original = "## Posts\n\n" + self.POSTS_TABLE
+        self.path.write_text(original, encoding="utf-8")
+        effect = self._posts_effect()
+        self.assertTrue(effect.needed())
+        withdrawn = original.replace("approved", "withdrawn", 1)
+        self.path.write_text(withdrawn, encoding="utf-8")
+        self.assertFalse(self.run_effects(effect).ok)
+        self.assertEqual(self.path.read_text(encoding="utf-8"), withdrawn)
+
+    def test_expected_preserves_unrelated_intervening_edit(self):
+        lines = ["# Piece", "", "## Posts", ""]
+        table = self.POSTS_TABLE.replace("\n", "\r\n")
+        original = "\r\n".join(lines) + "\r\n" + table
+        self.path.write_bytes(original.encode())
+        effect = self._posts_effect()
+        edited = original.replace("# Piece", "# Piece, edited").replace(
+            "scratch-discord | 2026-12-11 | approved | POM | —",
+            "scratch-discord | 2026-12-11 | approved | POM | https://example.invalid/other")
+        self.path.write_bytes(edited.encode())
+        self.assertEqual(effect.apply(), "tasks.md")
+        result = self.path.read_bytes().decode()
+        self.assertIn("# Piece, edited", result)
+        self.assertIn("https://example.invalid/other", result)
+        self.assertIn("scratch-x | 2026-12-11 | posted | POM | "
+                      "https://example.invalid/x", result)
+        self.assertIn("\r\n", result)
+
+    def test_section_ignores_fenced_headings_and_refuses_missing(self):
+        fence = chr(96) * 3
+        original = (f"{fence}md\n## Posts\n{fence}\n\n## Posts\n\n"
+                    + self.POSTS_TABLE)
+        self.path.write_text(original, encoding="utf-8")
+        self.assertEqual(self._posts_effect().apply(), "tasks.md")
+        self.path.write_text(original, encoding="utf-8")
+        missing = self._posts_effect(section="Nope")
+        self.assertFalse(self.run_effects(missing).ok)
+        self.assertEqual(self.path.read_text(encoding="utf-8"), original)
+
+    def test_compound_and_expected_factory_validation(self):
+        original = self.path.read_bytes()
+        attempts = [
+            dict(key="A-1", compound_key=(("Route", "X"),)),
+            dict(key=None),
+            dict(key=None, compound_key=(("Route", "X"),), task_id=True),
+            dict(key=None, compound_key=(("Route", "X"),), key_column="Route"),
+            dict(key=None, compound_key=(("Route", "X"), ("Route", "Y"))),
+            dict(key=None, compound_key=(("Missing", "X"),)),
+            dict(key=None, compound_key=(("Route", ""),)),
+            dict(key=None, compound_key=(("Route", "X"),),
+                 expected={"Missing": "x"}),
+        ]
+        for kwargs in attempts:
+            with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
+                key = kwargs.pop("key")
+                self.effects.update_table_row(
+                    self.root, "tasks.md", HEADER, key, {"Progress": "[x]"}, **kwargs)
+        with self.assertRaises(ValueError):
+            self.effects.update_table_row(
+                self.root, "tasks.md", HEADER, None, {"Route": "S"},
+                compound_key=(("Route", "X"),))
+        with self.assertRaises(ValueError):
+            self.effects.update_table_row(
+                self.root, "tasks.md", HEADER, "A-1", {"Route": "S"},
+                section="  ", task_id=True)
+        self.assertEqual(self.path.read_bytes(), original)
+
 
 class RestEffectsTests(unittest.TestCase):
     def setUp(self):
