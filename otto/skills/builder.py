@@ -641,15 +641,15 @@ def _build_packages(root: Path, published: list[bool], config: SkillConfig) -> l
                                          ignore_cleanup_errors=True) as scratch:
             # Keep the staged generation at the public generation's depth so
             # relative repo links resolve to the same workspace during exchange.
-            # TemporaryDirectory is owner-only. A child mkdir observes the
-            # process umask; copy its mode without replacing the reserved path.
+            # Populate a child first: copytree onto the stage itself would copy
+            # the public root's permissions and expose the stage during building.
             stage = Path(scratch)
-            mode_probe = stage / ".mkdir-mode"
-            mode_probe.mkdir()
-            stage.chmod(mode_probe.stat().st_mode & 0o7777)
-            mode_probe.rmdir()
             if output.exists():
-                shutil.copytree(output, stage, symlinks=True, dirs_exist_ok=True)
+                seed = stage / ".seed"
+                shutil.copytree(output, seed, symlinks=True)
+                for child in seed.iterdir():
+                    os.replace(child, stage / child.name)
+                seed.rmdir()
             actions = _build_output(stage, expected, config)
             if not actions and output.exists():
                 return actions
@@ -665,9 +665,17 @@ def _build_packages(root: Path, published: list[bool], config: SkillConfig) -> l
             # Initial publication creates an empty owned directory without
             # replacing an existing path; subsequent publication exchanges it.
             created = False
-            if not output.exists():
+            if output.exists():
+                shutil.copystat(output, stage)
+            else:
                 output.mkdir()
                 created = True
+                # A child mkdir observes the process umask. Apply its normal
+                # publication mode only after the private stage is validated.
+                mode_probe = stage / ".mkdir-mode"
+                mode_probe.mkdir()
+                stage.chmod(mode_probe.stat().st_mode & 0o7777)
+                mode_probe.rmdir()
             try:
                 _exchange_paths(output, stage)
                 published[0] = True

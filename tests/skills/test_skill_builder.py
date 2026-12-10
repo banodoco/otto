@@ -1011,6 +1011,18 @@ with b._build_lock(Path(sys.argv[1]), CONFIG):
         output = self.root / ".generated" / "skills"
         self.assertEqual(output.stat().st_mode & 0o777, normal.stat().st_mode & 0o777)
 
+    def test_staging_is_owner_only_while_building(self):
+        from otto.skills.builder import _build_output
+        build_packages(self.root, CONFIG)
+        source = self.root / "agent" / "start.md"
+        source.write_text(source.read_text() + "\nChanged.\n")
+        def assert_private(stage, expected, config):
+            self.assertEqual(stage.stat().st_mode & 0o777, 0o700)
+            return _build_output(stage, expected, config)
+        with patch("otto.skills.builder._build_output", side_effect=assert_private):
+            build_packages(self.root, CONFIG)
+        self.assertEqual(check_packages(self.root, CONFIG), [])
+
     def test_staged_repo_link_resolves_to_workspace_at_exchange(self):
         from otto.skills.builder import _exchange_paths
         build_packages(self.root, CONFIG)
