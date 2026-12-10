@@ -1,0 +1,485 @@
+"""DS-8a: ordinary installed front doors, one emitted batch and accepted rows."""
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+import venv
+import zipfile
+
+from otto import views
+from otto.config import load_workspace
+from otto.ids import RecordRef
+from otto.records import load_records
+from otto.tables import select_table
+
+SOURCE = Path(__file__).resolve().parents[1]
+BASE = "a98b7b7725422ff49a2c3c79fc426a319a395533"
+
+CONFIG = '''version = 1
+[workspace]
+name = "ds8a"
+skill_namespace = "ds8a-"
+[paths]
+campaigns = "campaigns"
+channels = "channels"
+[ids.campaign]
+policy = "slug"
+source = "stem"
+[ids.channel]
+policy = "slug"
+source = "stem"
+[[record_kinds]]
+name = "campaign"
+root = "campaigns"
+files = ["*.md"]
+reader = "headers"
+[[record_kinds]]
+name = "channel"
+root = "channels"
+files = ["*.md"]
+reader = "headers"
+[[relation_kinds]]
+name = "raises"
+sources = ["campaign"]
+targets = ["issue"]
+roles = ["critique"]
+per_source = "exactly-one"
+[issues]
+repository = "owner/repo"
+[check_policies.skill-packages-current]
+allow_missing_output = true
+[adapters]
+module = "workspace.py"
+records = "read_records"
+{tables}
+[views]
+register = "register_views"
+'''
+
+ADAPTER = '''from otto.checks import DeclaredTable, RowRelation, GrandfatherBoundary
+from otto.config import FieldBinding
+from otto.ids import RecordRef
+from otto.records import RecordBatch, load_records
+from otto.views import View, RowReference, backlinks_view, calendar_view
+import json
+
+loads = 0
+table_loads = 0
+boundary_loads = 0
+def read_records(workspace):
+    global loads
+    loads += 1
+    return RecordBatch()
+
+def allow_row(owner, row):
+    return row.cells["Note"] != "local-gated"
+
+HEADER = ("Issue", "Channel", "Date", "State", "Note")
+COLUMNS = (
+    FieldBinding("Issue", type="ref", ref="issue", required=True, many=True),
+    FieldBinding("Channel", type="ref", ref="channel", required=True),
+    FieldBinding("Date", type="date", date_role="due", required=True),
+    FieldBinding("State", type="one_of", one_of=("ready", "draft")),
+    FieldBinding("Note", required=True),
+)
+RELATIONS = (RowRelation("Issue", "raises", "critique"),)
+TABLES = (
+    DeclaredTable("critiques", HEADER, "campaign", heading="Critiques",
+        key_column="Note", columns=COLUMNS, relations=RELATIONS,
+        owner_emit_states=("Active",), row_state_column="State",
+        row_emit_states=("ready",), gate="local:allow_row"),
+    DeclaredTable("owner-gated", HEADER, "campaign", heading="Owner gated",
+        key_column="Note", columns=COLUMNS, relations=RELATIONS,
+        owner_emit_states=("Inactive",)),
+    DeclaredTable("dates", ("Date", "Note"), "campaign", heading="Dates",
+        key_column="Note", columns=(
+            FieldBinding("Date", type="date", date_role="due", required=True),
+            FieldBinding("Note", required=True))),
+    DeclaredTable("validation", ("Channel", "Date", "Note"), "campaign",
+        heading="Validation only", key_column="Note", columns=(
+            FieldBinding("Channel", type="ref", ref="channel", required=True),
+            FieldBinding("Date", type="date", date_role="due", required=True),
+            FieldBinding("Note", required=True))),
+)
+
+def declared_tables(workspace):
+    global table_loads
+    table_loads += 1
+    return TABLES
+
+def grandfather_boundary(workspace):
+    global boundary_loads
+    boundary_loads += 1
+    return GrandfatherBoundary(workspace.root, json.loads(
+        (workspace.root / "inventory.json").read_text(encoding="utf-8")))
+
+def register_views(workspace):
+    opted = getattr(workspace.config.adapters, "tables", None) is not None
+    batch = load_records(workspace)
+    pairs = getattr(batch, "accepted_rows", None) or ()
+    rows = tuple(row for table, row in pairs)
+
+    def edges(root):
+        served = load_records(workspace)
+        if opted:
+            assert served is batch and loads == table_loads == 1
+            assert boundary_loads == int(workspace.config.adapters.grandfather is not None)
+        return "".join(f"{e.source} {e.kind}/{e.role} {e.target} "
+                       f"{e.source_path}:{e.source_line}\\n" for e in served.relationships)
+
+    def accepted(root):
+        served = load_records(workspace)
+        if opted:
+            assert served is batch and loads == 1
+        return "".join(f"{table.name}: {row.key} at {row.source.path}:{row.source.line}\\n"
+                       for table, row in (getattr(served, "accepted_rows", None) or ()))
+
+    return (
+        View("edges", ("campaigns/tires.md",), "edges.md", edges),
+        View("accepted", ("campaigns/tires.md",), "accepted.md", accepted),
+        backlinks_view(workspace, "backlinks", "backlinks.md",
+            RecordRef("channel", "scratch"), rows=rows,
+            row_references=(RowReference("Channel", "channel"),)),
+        calendar_view(workspace, "calendar", "calendar.md",
+            rows=rows, date_column="Date"),
+    ), []
+'''
+
+HEADER = "| Issue | Channel | Date | State | Note |\n| --- | --- | --- | --- | --- |\n"
+VALID = (
+    "# Tires\n**Status:** Active\n\n## Critiques\n\n" + HEADER
+    + "| #7 (critique) | scratch | 2026-01-01 | ready | valid |\n"
+    + "| #10 | scratch | 2026-01-10 | draft | row-gated |\n"
+    + "| #11 | scratch | 2026-01-11 | ready | local-gated |\n"
+    + "\n## Owner gated\n\n" + HEADER
+    + "| #12 | scratch | 2026-01-12 | ready | owner-gated |\n"
+    + "\n## Dates\n\n| Date | Note |\n| --- | --- |\n"
+    + "| 2026-01-02 | date-only |\n"
+    + "\n## Validation only\n\n| Channel | Date | Note |\n| --- | --- | --- |\n"
+    + "| scratch | 2026-01-03 | validation-only |\n"
+)
+REFUSED = "| #8 (critique), #9 (idea) | scratch | 2026-01-08 | ready | refused |\n"
+INVALID = VALID.replace("| #10 |", REFUSED + "| #10 |", 1)
+TARGETS = ("edges.md", "accepted.md", "backlinks.md", "calendar.md")
+ROW_PATH = "campaigns/tires.md"
+
+
+def make_workspace(root, *, tables=True, grandfather=False):
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "campaigns").mkdir()
+    (root / "channels").mkdir()
+    (root / "channels/scratch.md").write_text("# Scratch\n", encoding="utf-8")
+    (root / ROW_PATH).write_text(VALID, encoding="utf-8")
+    (root / "workspace.py").write_text(ADAPTER, encoding="utf-8")
+    configure(root, tables=tables, grandfather=grandfather)
+
+
+def configure(root, *, tables=True, grandfather=False):
+    keys = 'tables = "declared_tables"\n' if tables else ""
+    if grandfather:
+        keys += 'grandfather = "grandfather_boundary"\n'
+    config = CONFIG.format(tables=keys)
+    if not tables:
+        config = config.replace('per_source = "exactly-one"', 'per_source = "any"')
+    (root / "otto.toml").write_text(config, encoding="utf-8")
+    return config
+
+
+def read_targets(root):
+    return {name: (root / name).read_bytes() for name in TARGETS}
+
+
+def workspace_bytes(root):
+    return {path.relative_to(root).as_posix(): path.read_bytes()
+            for path in root.rglob("*")
+            if path.is_file() and ".git" not in path.relative_to(root).parts}
+
+
+def row_line(content, fragment):
+    return next(i for i, line in enumerate(content.splitlines(), 1) if fragment in line)
+
+
+def diagnostic(content):
+    return (f"ERROR declared-tables: {ROW_PATH}:{row_line(content, '| refused |')}: "
+            "column 'Issue' role 'idea' disagrees with declared role 'critique'")
+
+
+class DeclaredFrontDoorTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix="otto-ds8a-focused-")
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        make_workspace(self.root)
+
+    def test_adapter_declaration_errors_are_located(self):
+        config = (self.root / "otto.toml").read_text()
+        adapter = self.root / "workspace.py"
+        toml = self.root / "otto.toml"
+        cases = [
+            ("tables", 'tables = "x.y"', ADAPTER, "bare identifier"),
+            ("tables", 'tables = "missing"', ADAPTER, "missing or not callable"),
+            ("tables", 'tables = "bad"', ADAPTER + "\nbad = 4\n", "missing or not callable"),
+            ("tables", 'tables = "bad"', ADAPTER + "\ndef bad(workspace): raise RuntimeError('broken factory')\n", "broken factory"),
+            ("tables", 'tables = "bad"', ADAPTER + "\ndef bad(workspace): return []\n", "expected a tuple"),
+            ("tables", 'tables = "bad"', ADAPTER + "\ndef bad(workspace): return (42,)\n", "expected a tuple"),
+            ("grandfather", 'grandfather = "grandfather_boundary"', ADAPTER, "requires adapters.tables"),
+            ("grandfather", 'tables = "declared_tables"\ngrandfather = "bad.name"', ADAPTER, "bare identifier"),
+            ("grandfather", 'tables = "declared_tables"\ngrandfather = "missing"', ADAPTER, "missing or not callable"),
+            ("grandfather", 'tables = "declared_tables"\ngrandfather = "bad"', ADAPTER + "\nbad = 4\n", "missing or not callable"),
+            ("grandfather", 'tables = "declared_tables"\ngrandfather = "bad"', ADAPTER + "\ndef bad(workspace): raise RuntimeError('broken boundary')\n", "broken boundary"),
+            ("grandfather", 'tables = "declared_tables"\ngrandfather = "bad"', ADAPTER + "\ndef bad(workspace): return {}\n", "expected a GrandfatherBoundary"),
+            ("grandfather", 'tables = "declared_tables"\ngrandfather = "bad"', ADAPTER + "\ndef bad(workspace): return GrandfatherBoundary(workspace.root.parent, {})\n", "belongs to another workspace"),
+        ]
+        for key, registration, code, message in cases:
+            with self.subTest(registration=registration, message=message):
+                text = config.replace('tables = "declared_tables"', registration)
+                toml.write_text(text, encoding="utf-8")
+                adapter.write_text(code, encoding="utf-8")
+                line = row_line(text, key + " =")
+                for validate in (True, False):
+                    with self.assertRaises(ValueError) as caught:
+                        load_workspace(self.root, validate_registrations=validate)
+                    self.assertTrue(str(caught.exception).startswith(f"otto.toml:{line}: "),
+                                    str(caught.exception))
+                    self.assertIn(message, str(caught.exception))
+
+    def test_one_batch_and_accepted_row_inputs(self):
+        (self.root / ROW_PATH).write_text(INVALID, encoding="utf-8")
+        workspace = load_workspace(self.root)
+        batch = load_records(workspace)
+        self.assertIs(batch, load_records(workspace))
+        self.assertEqual([r.key for _, r in batch.accepted_rows],
+                         ["valid", "date-only", "validation-only"])
+        self.assertEqual([(edge.target, edge.source_line) for edge in batch.relationships],
+                         [(RecordRef("issue", "owner/repo#7"), row_line(INVALID, "| valid |"))])
+        self.assertEqual(batch.external_refs, (RecordRef("issue", "owner/repo#7"),))
+        self.assertEqual(workspace._declared_provider.findings(),
+                         [diagnostic(INVALID).removeprefix("ERROR declared-tables: ")])
+        registered, errors = views.load_views(workspace)
+        self.assertEqual(errors, [])
+        for view in registered:
+            views.expected(view, self.root)
+        self.assertEqual(workspace._module.loads, 1)
+        self.assertEqual(workspace._module.table_loads, 1)
+        # Even an explicitly supplied rejected or gated input cannot reach
+        # the opted-in row projection. This raw selection is a negative test,
+        # not how the ordinary registered view obtains its row inputs.
+        owner = next(r for r in batch.records if r.ref.kind == "campaign")
+        table = workspace._module.TABLES[0]
+        raw = select_table(INVALID, owner=owner, table=table.name,
+                           header=table.header, heading=table.heading,
+                           key_column=table.key_column).rows
+        grouped = views.grouped_backlinks(
+            batch, RecordRef("channel", "scratch"), rows=raw,
+            row_references=(views.RowReference("Channel", "channel"),))
+        self.assertEqual([entry.row.key for entry in grouped[owner.ref]], ["valid"])
+        calendar = views.calendar_view(workspace, "test", "test.md",
+                                       rows=raw, date_column="Date")
+        rendered = calendar.render(self.root)
+        self.assertIn("2026-01-01", rendered)
+        for day in ("08", "10", "11"):
+            self.assertNotIn("2026-01-" + day, rendered)
+        self.assertIs(batch, load_records(workspace))
+
+    def test_no_declaration_retains_uncached_reader(self):
+        configure(self.root, tables=False)
+        workspace = load_workspace(self.root)
+        a, b = load_records(workspace), load_records(workspace)
+        self.assertIsNot(a, b)
+        self.assertEqual(a, b)
+        self.assertIsNone(a.accepted_rows)
+        self.assertEqual(workspace._module.loads, 2)
+
+
+class InstalledFrontDoorTests(unittest.TestCase):
+    """Build and install actual base and candidate wheels outside the checkout."""
+
+    @classmethod
+    def setUpClass(cls):
+        temp = tempfile.TemporaryDirectory(prefix="otto-ds8a-installed-")
+        cls.addClassCleanup(temp.cleanup)
+        cls.scratch = Path(temp.name).resolve()
+        cls.env = dict(os.environ)
+        for key in ("PYTHONPATH", "PYTHONHOME"):
+            cls.env.pop(key, None)
+        cls.env["PYTHONDONTWRITEBYTECODE"] = "1"
+        candidate = cls.scratch / "candidate-source"
+        candidate.mkdir()
+        # The wheel must represent the exact task (or merged) HEAD. Refuse a
+        # dirty authored package rather than qualifying an uncommitted copy.
+        package_paths = ("pyproject.toml", "README.md", "LICENSE",
+                         "otto", "templates", "guidance", "docs")
+        dirty = subprocess.check_output(
+            ["git", "-C", str(SOURCE), "status", "--porcelain", "--untracked-files=normal",
+             "--", *package_paths], text=True)
+        if dirty:
+            raise AssertionError("candidate package source is not clean:\n" + dirty)
+        head = subprocess.check_output(
+            ["git", "-C", str(SOURCE), "rev-parse", "HEAD"], text=True).strip()
+        candidate_archive = subprocess.check_output(
+            ["git", "-C", str(SOURCE), "archive", "--format=zip", head, "--", *package_paths])
+        with zipfile.ZipFile(io.BytesIO(candidate_archive)) as source:
+            source.extractall(candidate)
+        print("DS-8a installed candidate HEAD:", head)
+        baseline = cls.scratch / "baseline-source"
+        baseline.mkdir()
+        archive = subprocess.check_output(
+            ["git", "-C", str(SOURCE), "archive", "--format=zip", BASE, "--",
+             "pyproject.toml", "README.md", "LICENSE", "otto", "templates", "guidance", "docs"])
+        with zipfile.ZipFile(io.BytesIO(archive)) as source:
+            source.extractall(baseline)
+        cls.candidate = cls.install(candidate, "candidate")
+        cls.baseline = cls.install(baseline, "baseline")
+
+    @classmethod
+    def install(cls, source, name):
+        environment = cls.scratch / (name + "-venv")
+        venv.EnvBuilder(with_pip=True).create(environment)
+        scripts = environment / ("Scripts" if os.name == "nt" else "bin")
+        python = scripts / ("python.exe" if os.name == "nt" else "python")
+        otto = scripts / ("otto.exe" if os.name == "nt" else "otto")
+        wheels = cls.scratch / (name + "-wheel")
+        wheels.mkdir()
+        def checked(*args):
+            result = subprocess.run([str(x) for x in args], cwd=cls.scratch,
+                                    env=cls.env, capture_output=True, text=True,
+                                    timeout=300)
+            if result.returncode:
+                raise AssertionError(f"{args}\n{result.stdout}\n{result.stderr}")
+            return result
+        checked(python, "-m", "pip", "wheel", "--no-deps", "--wheel-dir", wheels, source)
+        artifacts = list(wheels.glob("banodoco_otto-*.whl"))
+        if len(artifacts) != 1:
+            raise AssertionError(artifacts)
+        wheel = artifacts[0]
+        checked(python, "-m", "pip", "install", "--no-index", "--no-deps", wheel)
+        checked(python, "-I", "-c",
+                "import otto, sys, importlib.metadata, hashlib, json; from pathlib import Path; "
+                "p=Path(sys.argv[1]).resolve(); d=importlib.metadata.distribution('banodoco-otto'); "
+                "assert Path(otto.__file__).resolve().is_relative_to(Path(sys.prefix).resolve()); "
+                "u=json.loads(d.read_text('direct_url.json')); assert u['url']==p.as_uri(); "
+                "a=u['archive_info']; h=a.get('hashes',{}).get('sha256') or a.get('hash','').removeprefix('sha256='); "
+                "assert h==hashlib.sha256(p.read_bytes()).hexdigest()", wheel)
+        # Verify the authored Python code installed in the wheel matches
+        # the exact source copy, not a package cache or a checkout import.
+        with zipfile.ZipFile(wheel) as archive:
+            for path in ("otto/config.py", "otto/records.py", "otto/checks.py",
+                         "otto/views.py", "otto/cli.py"):
+                if archive.read(path) != (source / path).read_bytes():
+                    raise AssertionError(f"wheel source mismatch: {path}")
+        return otto
+
+    def invoke(self, otto, repo, root, *args):
+        command = [str(otto)]
+        if root != repo:
+            command += ["--root", str(root.relative_to(repo))]
+        result = subprocess.run(command + list(args), cwd=repo, env=self.env,
+                                capture_output=True, text=True, timeout=120)
+        return result.returncode, result.stdout, result.stderr
+
+    def new(self, label, nested, *, tables=True):
+        repo = self.scratch / label
+        repo.mkdir()
+        subprocess.run(["git", "init", "-q", str(repo)], check=True,
+                       capture_output=True)
+        root = repo / "work" / "nested" if nested else repo
+        make_workspace(root, tables=tables)
+        return repo, root
+
+    def assert_outputs(self, root, content):
+        outputs = {key: value.decode("utf-8") for key, value in read_targets(root).items()}
+        self.assertIn(f"campaign:tires raises/critique issue:owner/repo#7 "
+                      f"{ROW_PATH}:{row_line(content, '| valid |')}\n", outputs["edges.md"])
+        self.assertEqual(len(outputs["edges.md"].splitlines()), 2)
+        for key in ("valid", "date-only", "validation-only"):
+            self.assertIn(key + " at " + ROW_PATH, outputs["accepted.md"])
+        self.assertEqual(len(outputs["accepted.md"].splitlines()), 4)
+        self.assertIn("row valid at " + ROW_PATH, outputs["backlinks.md"])
+        self.assertIn("row validation-only at " + ROW_PATH, outputs["backlinks.md"])
+        for day in ("01", "02", "03"):
+            self.assertIn("2026-01-" + day, outputs["calendar.md"])
+        for output in outputs.values():
+            for absent in ("refused", "row-gated", "local-gated", "owner-gated",
+                           "issue:owner/repo#8", "issue:owner/repo#9",
+                           "issue:owner/repo#10", "issue:owner/repo#11", "issue:owner/repo#12",
+                           "2026-01-08", "2026-01-10", "2026-01-11", "2026-01-12"):
+                self.assertNotIn(absent, output)
+        return read_targets(root)
+
+    def test_real_installed_commands_root_and_nested(self):
+        for nested in (False, True):
+            with self.subTest(nested=nested):
+                repo, root = self.new(f"declared-{nested}", nested)
+                run = lambda *args: self.invoke(self.candidate, repo, root, *args)
+                self.assertEqual(run("views", "generate"), (0, "\n".join(TARGETS) + "\n", ""))
+                before = self.assert_outputs(root, VALID)
+                self.assertEqual(run("check"), (0, "", ""))
+                self.assertEqual(run("views", "generate"), (0, "", ""))
+                self.assertEqual(read_targets(root), before)
+                # The actual graph needs exactly one campaign -> issue edge;
+                # missing declared wiring fails relationship-validity.
+                (root / ROW_PATH).write_text(INVALID, encoding="utf-8")
+                refused = diagnostic(INVALID)
+                status, output, error = run("check")
+                self.assertEqual((status, error), (1, ""))
+                self.assertIn(refused, output.splitlines())
+                self.assertNotIn("ERROR relationship-validity:", output)
+                self.assertIn("ERROR generated-views:", output)
+                status, output, error = run("views", "generate")
+                self.assertEqual((status, error), (1, ""))
+                self.assertIn(refused, output.splitlines())
+                regenerated = self.assert_outputs(root, INVALID)
+                self.assertEqual(run("check"), (1, refused + "\n", ""))
+                self.assertEqual(run("views", "generate"), (1, refused + "\n", ""))
+                self.assertEqual(read_targets(root), regenerated)
+
+                # Grandfathering exempts diagnostics on the exact bytes,
+                # never includes the refused row or changes projection bytes.
+                inventory = {ROW_PATH: hashlib.sha256((root / ROW_PATH).read_bytes()).hexdigest()}
+                (root / "inventory.json").write_text(json.dumps(inventory), encoding="utf-8")
+                configure(root, grandfather=True)
+                self.assertEqual(run("check"), (0, "", ""))
+                self.assertEqual(run("views", "generate"), (0, "", ""))
+                self.assertEqual(read_targets(root), regenerated)
+                (root / ROW_PATH).write_text(INVALID + "\n", encoding="utf-8")
+                self.assertEqual(run("check"), (1, refused + "\n", ""))
+                self.assertEqual(run("views", "generate"), (1, refused + "\n", ""))
+                self.assertEqual(read_targets(root), regenerated)
+                (root / ROW_PATH).write_text(INVALID, encoding="utf-8")
+                self.assertEqual(run("check"), (0, "", ""))
+                # Stale generated bytes are still refused under grandfathering.
+                with (root / "calendar.md").open("a", encoding="utf-8") as target:
+                    target.write("planted stale output\n")
+                status, output, error = run("check")
+                self.assertEqual((status, error), (1, ""))
+                self.assertIn("ERROR generated-views: view calendar:", output)
+                self.assertNotIn("ERROR declared-tables:", output)
+                self.assertEqual(run("views", "generate"), (0, "calendar.md\n", ""))
+                self.assertEqual(read_targets(root), regenerated)
+                self.assertEqual(run("check"), (0, "", ""))
+                self.assertEqual(run("views", "generate"), (0, "", ""))
+                self.assertEqual(read_targets(root), regenerated)
+
+    def test_no_declaration_installed_base_parity_root_and_nested(self):
+        for nested in (False, True):
+            with self.subTest(nested=nested):
+                old_repo, old_root = self.new(f"plain-base-{nested}", nested, tables=False)
+                new_repo, new_root = self.new(f"plain-candidate-{nested}", nested, tables=False)
+                for args in (("list",), ("views", "generate"), ("check",),
+                             ("views", "generate"), ("check",)):
+                    old = self.invoke(self.baseline, old_repo, old_root, *args)
+                    new = self.invoke(self.candidate, new_repo, new_root, *args)
+                    self.assertEqual(old[0], 0, old)
+                    self.assertEqual(new, old)
+                self.assertEqual(read_targets(new_root), read_targets(old_root))
+                self.assertEqual(workspace_bytes(new_root), workspace_bytes(old_root))
+                self.assertNotIn(b"declared-tables", self.invoke(
+                    self.candidate, new_repo, new_root, "list")[1].encode())
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -541,7 +541,8 @@ def _validate_row(table, owner, row, document, workspace, refs, by_path):
 def _evaluate_declared_tables(workspace, batch, tables):
     """One validation pass deciding both refusal and emission.
 
-    Returns (errors, emitted RelationshipRows, external issue refs). A row
+    Returns (errors, emitted RelationshipRows, external issue refs,
+    accepted (DeclaredTable, LocatedRow) pairs). A row
     emits only when this validation reports no error for it, the owner
     and row state gates pass, and any named local gate hook accepts it.
     Invalid or gated rows emit nothing and materialize no record.
@@ -557,6 +558,7 @@ def _evaluate_declared_tables(workspace, batch, tables):
     emitted: list = []
     emitted_keys = set()
     external = set()
+    accepted_rows = []
     refs = {record.ref for record in batch.records}
     by_path: dict[str, list] = {}
 
@@ -576,7 +578,11 @@ def _evaluate_declared_tables(workspace, batch, tables):
         hook_failed = False
         if table.gate is not None:
             try:
-                hook = workspace.local_hook(table.gate, declaration=("checks", "register"))
+                registration = getattr(workspace.config, "adapters", None)
+                declaration = (("adapters", "tables")
+                               if getattr(registration, "tables", None) is not None
+                               else ("checks", "register"))
+                hook = workspace.local_hook(table.gate, declaration=declaration)
             except LocatedError as exc:
                 errors.append(str(exc))
                 hook_failed = True
@@ -626,6 +632,11 @@ def _evaluate_declared_tables(workspace, batch, tables):
                         continue
                     if not accepted:
                         continue
+                # Stage the whole row. A late role disagreement must not
+                # leak any earlier edge or external endpoint.
+                staged = []
+                staged_external = set()
+                role_errors = []
                 for relation in table.relations:
                     binding = {c.name: c for c in table.columns}[relation.column]
                     target_kind = relation.ref or binding.ref
@@ -633,7 +644,7 @@ def _evaluate_declared_tables(workspace, batch, tables):
                         if target_kind != binding.ref or target.kind != target_kind:
                             continue
                         if authored_role and authored_role != relation.role:
-                            errors.append(
+                            role_errors.append(
                                 f"{row.source.path}:{row.source.line}: column "
                                 f"{relation.column!r} role {authored_role!r} disagrees "
                                 f"with declared role {relation.role!r}")
@@ -645,18 +656,24 @@ def _evaluate_declared_tables(workspace, batch, tables):
                         emitted_row = RelationshipRow(
                             source, relation.relation, dest, relation.role,
                             row.source.path, row.source.line)
-                        key = (emitted_row.source, emitted_row.kind,
-                               emitted_row.target, emitted_row.role,
-                               emitted_row.source_path, emitted_row.source_line)
-                        if key in emitted_keys:
-                            continue
+                        staged.append(emitted_row)
+                        if target.kind == "issue":
+                            staged_external.add(target)
+                        if source.kind == "issue":
+                            staged_external.add(source)
+                if role_errors:
+                    errors.extend(role_errors)
+                    continue
+                accepted_rows.append((table, row))
+                for emitted_row in staged:
+                    key = (emitted_row.source, emitted_row.kind,
+                           emitted_row.target, emitted_row.role,
+                           emitted_row.source_path, emitted_row.source_line)
+                    if key not in emitted_keys:
                         emitted_keys.add(key)
                         emitted.append(emitted_row)
-                        if target.kind == "issue":
-                            external.add(target)
-                        if source.kind == "issue":
-                            external.add(source)
-    return errors, tuple(emitted), external
+                external.update(staged_external)
+    return errors, tuple(emitted), external, tuple(accepted_rows)
 
 
 def check_declared_tables(workspace, batch, tables) -> list[str]:
@@ -665,11 +682,11 @@ def check_declared_tables(workspace, batch, tables) -> list[str]:
     This is the same validation that decides emission: a row refused
     here emits no relation.
     """
-    errors, _, _ = _evaluate_declared_tables(workspace, batch, tables)
+    errors, _, _, _ = _evaluate_declared_tables(workspace, batch, tables)
     return errors
 
 
-def emit_declared_tables(workspace, batch, tables):
+def emit_declared_tables(workspace, batch, tables, *, _evaluated=None):
     """Return the bound batch with validated row relations wired in.
 
     Only rows passing the check's own validation (and the declared
@@ -678,7 +695,9 @@ def emit_declared_tables(workspace, batch, tables):
     once in ``external_refs``. No record is materialized for an issue.
     """
     from .records import RecordBatch
-    _, emitted, external = _evaluate_declared_tables(workspace, batch, tables)
+    _, emitted, external, accepted_rows = (
+        _evaluate_declared_tables(workspace, batch, tables)
+        if _evaluated is None else _evaluated)
     relationships = tuple(batch.relationships)
     known = {(r.source, r.kind, r.target, r.role, r.source_path, r.source_line)
              for r in relationships}
@@ -691,7 +710,7 @@ def emit_declared_tables(workspace, batch, tables):
             merged.append(row)
     external_refs = tuple(sorted(set(batch.external_refs) | external))
     return RecordBatch(tuple(batch.records), tuple(merged),
-                       batch.categories, batch.dates, external_refs)
+                       batch.categories, batch.dates, external_refs, accepted_rows)
 
 
 # --- Grandfathering (DS-4b) ------------------------------------------------
@@ -1108,6 +1127,97 @@ def grandfather_declared_registry(workspace, boundary, *, declared_tables, **opt
                               grandfather_boundary=boundary, **options)
 
 
+class _DeclaredBatchProvider:
+    """The opted-in workspace's one canonical identity and emission snapshot.
+
+    Grandfathering affects diagnostics only; emission always validates every
+    row. Its existing reader and scoped diagnostic evaluator remain unchanged.
+    A generation command validates before writing and all its renderers then
+    consume the frozen batch (including when a generated region is in an
+    authored record). Read-only checks reverify the grandfathered snapshot.
+    """
+
+    def __init__(self, workspace):
+        self.workspace = workspace
+        self.tables = None
+        self.boundary = None
+        self._reader = None
+        self._raw = None
+        self._batch = None
+        self._errors = None
+        self._findings = None
+        self._loading = False
+        self._failure = None
+
+    def _export(self, key, validate):
+        workspace = self.workspace
+        declaration = ("adapters", key)
+        name = getattr(workspace.config.adapters, key)
+        factory = workspace.export(name, declaration=declaration)
+        try:
+            value = factory(workspace)
+            validate(value)
+        except Exception as exc:
+            raise workspace.source_map.error(
+                declaration, f"adapter export {name!r}: {exc}") from exc
+        return value
+
+    def load_declarations(self):
+        def validate_tables(value):
+            if (not isinstance(value, tuple)
+                    or not all(isinstance(table, DeclaredTable) for table in value)):
+                raise ValueError("expected a tuple of DeclaredTable values")
+
+        self.tables = self._export("tables", validate_tables)
+        if self.workspace.config.adapters.grandfather is not None:
+            self.boundary = self._export(
+                "grandfather", lambda boundary: _check_grandfather_boundary(
+                    self.workspace, boundary))
+        from .records import _load_bound_records
+        reader = lambda: _load_bound_records(self.workspace)
+        self._reader = (_GrandfatherRecordReader(self.workspace, reader)
+                        if self.boundary is not None else reader)
+
+    def served(self):
+        if self._reader is None or self._loading:
+            raise ValueError("declared batch cannot be read recursively during its construction")
+        if self._failure is not None:
+            raise self._failure
+        if self._batch is None:
+            self._loading = True
+            try:
+                self._raw = self._reader()
+                result = _evaluate_declared_tables(
+                    self.workspace, self._raw, self.tables)
+                self._errors = tuple(result[0])
+                self._batch = emit_declared_tables(
+                    self.workspace, self._raw, self.tables, _evaluated=result)
+            except Exception as exc:
+                self._failure = exc
+                raise
+            finally:
+                self._loading = False
+        return self._batch
+
+    def verify_current(self):
+        if self.boundary is not None:
+            self._reader.verify_current()
+
+    def verified_batch(self):
+        batch = self.served()
+        self.verify_current()
+        return batch
+
+    def findings(self):
+        self.verified_batch()
+        if self._findings is None:
+            self._findings = (self._errors if self.boundary is None else tuple(
+                _check_grandfathered_batch(
+                    self.workspace, self._raw, self.tables, self.boundary,
+                    self.verify_current)))
+        return list(self._findings)
+
+
 def _load_checks(workspace, generic_ids):
     registration = workspace.config.checks
     if registration is None:
@@ -1198,6 +1308,9 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
     from .relationships import RelationshipIndex, RelationshipSchema
     from .templates import check_pack_shape
 
+    provider = getattr(workspace, "_declared_provider", None)
+    if provider is not None and (declared_tables or grandfather_boundary is not None):
+        raise ValueError("use the workspace's registered declared-table provider")
     if grandfather_boundary is not None:
         _check_grandfather_boundary(workspace, grandfather_boundary)
         declared_tables = tuple(declared_tables)
@@ -1218,10 +1331,13 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
         nonlocal batch
         if batch is not_loaded:
             try:
-                batch = load_records(workspace)
+                batch = (provider.verified_batch() if provider is not None
+                         else load_records(workspace))
             except (OSError, ValueError) as exc:
                 record_errors.append(str(exc))
                 batch = None
+        if provider is not None and batch is not None:
+            provider.verify_current()
         return batch
 
     if grandfather_boundary is not None:
@@ -1251,6 +1367,8 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
         current = records()
         if current is None:
             return list(record_errors) if include_prerequisite_errors else []
+        if provider is not None:
+            return provider.findings()
         return check_declared_tables(workspace, current, declared_tables)
 
     def pack(context):
@@ -1296,6 +1414,10 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
     def generated_views(context):
         if view_error is not None:
             return [view_error]
+        if provider is not None:
+            if records() is None:
+                return record_errors if include_prerequisite_errors else []
+            provider.verify_current()
         if not views_policy or preflight:
             return views.check_registered(workspace, declared_views, preflight)
         # Keep the safety guard over all declarations, even those out of scope.
@@ -1325,7 +1447,7 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
         Check("pack-shape", "always", "Check pack shape and templates", pack),
         Check("relationship-validity", "always", "Check declared relationships", relations),
     ]
-    if declared_tables:
+    if declared_tables or provider is not None:
         generic.append(Check("declared-tables", "always",
                              "Check declared tables and validated row relations", declared))
     generic += [

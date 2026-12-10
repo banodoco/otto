@@ -632,6 +632,31 @@ def _row_target(raw, declaration):
     return RecordRef(declaration.target_kind, text)
 
 
+def _accepted_projection_rows(batch, rows):
+    """Use only canonical accepted occurrences for opt-in row projections.
+
+    A factory chooses its table(s) from batch.accepted_rows. Existing callers
+    passing explicit rows retain their declared order, but cannot introduce a
+    refused or gated row into an opted-in projection. The old path is intact.
+    """
+    pairs = getattr(batch, "accepted_rows", None)
+    if pairs is None:
+        return rows
+    remaining = [row for _, row in pairs]
+    selected = []
+    for row in rows:
+        # Prefer the exact accepted object; otherwise match its complete
+        # occurrence, including cells, not just a key or a graph endpoint.
+        index = next((i for i, candidate in enumerate(remaining)
+                      if candidate is row), None)
+        if index is None:
+            index = next((i for i, candidate in enumerate(remaining)
+                          if candidate == row), None)
+        if index is not None:
+            selected.append(remaining.pop(index))
+    return tuple(selected)
+
+
 def grouped_backlinks(batch, target, *, rows=(), row_references=()):
     """Backlinks to one typed target, grouped by owning record.
 
@@ -657,7 +682,7 @@ def grouped_backlinks(batch, target, *, rows=(), row_references=()):
                               SourceLocation(edge.source_path, edge.source_line),
                               edge.kind, edge.role,
                               record=by_ref.get(edge.source)))
-    for row in rows:
+    for row in _accepted_projection_rows(batch, rows):
         for declaration in row_references:
             if declaration.column not in row.cells:
                 continue
@@ -774,7 +799,8 @@ def calendar_view(workspace, name, target, *, kind=None, date_field=None, rows=(
                      for entry in entries]
         else:
             entries = calendar_entries(
-                rows, date_of=lambda row: row.cells.get(date_column, ""),
+                _accepted_projection_rows(batch, rows),
+                date_of=lambda row: row.cells.get(date_column, ""),
                 unset=unset, allow_empty_unset=allow_empty_unset)
             lines = [f"- {entry.raw} — {entry.row.owner} "
                      f"{entry.row.source.path}:{entry.row.source.line}"

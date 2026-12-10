@@ -309,6 +309,8 @@ class Pin:
 class AdapterRegistration:
     module: str
     records: str | None = None
+    tables: str | None = None
+    grandfather: str | None = None
 
 
 @dataclass(frozen=True)
@@ -399,6 +401,7 @@ class Workspace:
     source_map: DeclarationSourceMap
     sources: Mapping[str, tuple[str, ...]]
     _module: ModuleType | None = field(default=None, repr=False, compare=False)
+    _declared_provider: object = field(default=None, init=False, repr=False, compare=False)
     skill_config: SkillConfig = field(init=False, repr=False)
 
     def __post_init__(self):
@@ -978,14 +981,17 @@ class _Validator:
         adapter_path = None
         if "adapters" in data:
             key = ("adapters",)
-            raw = self.table(data["adapters"], key, {"module", "records"})
+            raw = self.table(data["adapters"], key, {"module", "records", "tables", "grandfather"})
+            if "grandfather" in raw and "tables" not in raw:
+                self.fail(key + ("grandfather",), "adapters.grandfather requires adapters.tables")
             if "module" not in raw:
                 if any(kind.reader == "adapter" for kind in kinds):
                     self.fail(key, "adapter record kinds require adapters.module and adapters.records")
                 transition_raw = data.get("transitions") if isinstance(data.get("transitions"), dict) else {}
                 needs_adapter = (isinstance(transition_raw, dict)
                                  and any(name in transition_raw for name in ("register", "rules")))
-                if "records" in raw or "checks" in data or "views" in data or needs_adapter:
+                if (any(name in raw for name in ("records", "tables", "grandfather"))
+                        or "checks" in data or "views" in data or needs_adapter):
                     self.fail(key, "registrations require adapters.module")
                 self.table(raw, key, required=("module",))
             module = self.string(raw["module"], key + ("module",))
@@ -994,7 +1000,11 @@ class _Validator:
                 self.fail(key + ("module",), "adapters.module must name a .py file inside the workspace")
             records = (self.export_name(raw["records"], key + ("records",))
                        if "records" in raw else None)
-            adapters = AdapterRegistration(module, records)
+            tables = (self.export_name(raw["tables"], key + ("tables",))
+                      if "tables" in raw else None)
+            grandfather = (self.export_name(raw["grandfather"], key + ("grandfather",))
+                           if "grandfather" in raw else None)
+            adapters = AdapterRegistration(module, records, tables, grandfather)
         if any(kind.reader == "adapter" for kind in kinds) and (not adapters or not adapters.records):
             self.fail(("adapters",), "adapter record kinds require adapters.module and adapters.records")
         if "checks" in data:
@@ -1330,6 +1340,13 @@ class _Validator:
         result = Workspace(self.root, config, self.source, sources, module)
         if adapters and adapters.records:
             result.export(adapters.records, declaration=("adapters", "records"))
+        if adapters and adapters.tables is not None:
+            # One provider per loaded workspace, including the workspace passed
+            # to trusted factories and their renderers. No opt-in, no cache.
+            from .checks import _DeclaredBatchProvider
+            provider = _DeclaredBatchProvider(result)
+            object.__setattr__(result, "_declared_provider", provider)
+            provider.load_declarations()
         if validate_registrations and checks:
             result.export(checks.register, declaration=("checks", "register"))
         if validate_registrations and views:

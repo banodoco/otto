@@ -970,6 +970,13 @@ def _dispatch(args, workspace) -> int:
         context = checks.Context(workspace.root, args.base, args.event, args.body_file)
         return checks.run_registry(context, entries, ordered=True)
     if args.command == "views":
+        provider = workspace._declared_provider
+        # Validate before generation writes anything, then render the same
+        # accepted snapshot. Refused rows are absent even from refreshed
+        # outputs; the command still exits nonzero and reports their lines.
+        findings = provider.findings() if provider is not None else []
+        for message in checks._ordered(findings):
+            print(f"ERROR declared-tables: {message}")
         declared, errors = views.load_views(workspace)
         if errors:
             for message in errors:
@@ -977,7 +984,7 @@ def _dispatch(args, workspace) -> int:
             return 1
         for target in views.sync(workspace.root, declared):
             print(target)
-        return 0
+        return int(bool(findings))
     if args.command == "skills":
         config = checks.skill_config(workspace)
         if args.subcommand == "check":
