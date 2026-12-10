@@ -289,6 +289,8 @@ EDIT_CONFLICT = "edit_conflict"
 UNVERIFIED_ORIGINAL = "unverified_original"
 LOGICAL_CONFLICT = "logical_conflict"
 DUPLICATE_LOGICAL = "duplicate_logical"
+FILTERED_EDIT = "filtered_edit"
+_OUTSIDE_RECIPIENT = frozenset({FILTERED_WRONG_RECIPIENT, FILTERED_WRONG_RUN})
 
 
 class BoardReadError(ValueError):
@@ -760,7 +762,7 @@ def read_board(reader: ConditionalBoardReader, *, repository: str, root_issue: i
                extra_types: Mapping[str, str] | None = None,
                actionable_types=None, informational_types=None,
                trusted_authors=None, known_comments=None, known_conflicts=None,
-               known_logical=None) -> BoardRead:
+               known_logical=None, known_unrelated=None) -> BoardRead:
     """Read-only transport (section 5.2): classify every comment after the
     scan/watermark floor, in chain order, and propose a new scan position.
 
@@ -803,15 +805,26 @@ def read_board(reader: ConditionalBoardReader, *, repository: str, root_issue: i
             recorded_conflict = (segment, comment_id, digest) in (known_conflicts or ())
             already_scanned = comment_id <= floor and (not prior or (digest in prior and
                 (provenance.status == "verified_original" or recorded_conflict)))
+            # A journalled disputed observation cannot become a verified
+            # logical identity merely because its digest is now known and
+            # the provider still reports equal timestamps.
+            if recorded_conflict and already_scanned:
+                continue
             classification, reason, message = _classify(
                 body, run=run, recipient_role=recipient_role,
                 recipient_session=recipient_session, author=author,
                 trusted_authors=trusted_authors, extra_types=extra_types,
                 actionable_types=actionable, informational_types=informational)
-            if prior and digest not in prior:
+            if recorded_conflict:
+                classification, reason = LOGICAL_CONFLICT, "native observation already recorded as disputed"
+            elif prior and digest not in prior:
                 provenance = replace(provenance, status="edited",
                                      reason="native comment payload changed after observation")
-                classification, reason = EDIT_CONFLICT, provenance.reason
+                # Preserve the routing filter only if both the original and
+                # changed observation are explicitly outside this recipient.
+                if not (native in (known_unrelated or ())
+                        and classification in _OUTSIDE_RECIPIENT):
+                    classification, reason = EDIT_CONFLICT, provenance.reason
             elif classification in (ACTIONABLE, INFORMATIONAL):
                 if provenance.status == "edited":
                     classification, reason = EDIT_CONFLICT, provenance.reason
@@ -1030,6 +1043,8 @@ def _validate_delivery_state(state: BoardDeliveryState) -> None:
         valid_keys = {expected_key}
         if entry.state == "conflict":
             valid_keys.add(expected_key + ":conflict")
+        elif entry.state == "filtered" and entry.classification == FILTERED_EDIT:
+            valid_keys.add(expected_key + ":filtered-edit")
         if (entry.key not in valid_keys or entry.key in keys
                 or entry.comment_id > state.scan.get(entry.segment_issue, -1)
                 or entry.segment_issue not in state.segments):
@@ -1213,6 +1228,8 @@ def _entry_for(state: BoardDeliveryState, comment: ClassifiedComment,
     logical_id = original.logical_id if original is not None else comment.logical_id
     logical = logical_id or "-"
     suffix = ":conflict" if entry_state == "conflict" else ""
+    if entry_state == "filtered" and comment.classification == FILTERED_EDIT:
+        suffix = ":filtered-edit"
     return JournalEntry(
         key=f"g{state.binding_generation}:{comment.segment_issue}:"
             f"{comment.comment_id}:{logical}:{comment.digest[:16]}{suffix}",
@@ -1280,13 +1297,15 @@ def watch_board(reader: ConditionalBoardReader, state: BoardDeliveryState, *,
         # The earliest journalled native identity survives subsequent edits,
         # including edits that change or erase the envelope.
         original_native.setdefault(native, entry)
-        if entry.state == "conflict":
+        if entry.state == "conflict" or entry.classification == FILTERED_EDIT:
             known_conflicts.add((*native, entry.digest))
         elif entry.logical_id and entry.classification in (ACTIONABLE, INFORMATIONAL):
             known_logical.setdefault(entry.logical_id, entry.digest)
     for entry in state.journal:
         if entry.state == "conflict" and entry.logical_id:
             known_logical.setdefault(entry.logical_id, None)
+    known_unrelated = {native for native, entry in original_native.items()
+                       if entry.state == "filtered" and entry.classification in _OUTSIDE_RECIPIENT}
     read = read_board(reader, repository=state.repository, root_issue=state.root_issue,
                       run=state.run, logical_board=state.logical_board,
                       recipient_role=state.recipient_role,
@@ -1295,7 +1314,8 @@ def watch_board(reader: ConditionalBoardReader, state: BoardDeliveryState, *,
                       extra_types=extra_types, actionable_types=actionable_types,
                       informational_types=informational_types,
                       trusted_authors=trusted_authors, known_comments=known_native,
-                      known_conflicts=known_conflicts, known_logical=known_logical)
+                      known_conflicts=known_conflicts, known_logical=known_logical,
+                      known_unrelated=known_unrelated)
     if state.segments and read.segments[:len(state.segments)] != state.segments:
         raise BoardReadError("verified board continuation chain changed under the delivery binding")
     journal = list(state.journal)
@@ -1329,6 +1349,17 @@ def watch_board(reader: ConditionalBoardReader, state: BoardDeliveryState, *,
 
     for comment in read.messages:
         native = (comment.segment_issue, comment.comment_id)
+        if native in known_unrelated and comment.classification in _OUTSIDE_RECIPIENT:
+            # Keep edit evidence, including metadata-only edits, without
+            # assigning another recipient's conflict to this delivery binding.
+            proof = comment.provenance
+            reason = (f"{comment.reason}; {proof.reason}; "
+                      f"created_at={proof.created_at}; updated_at={proof.updated_at}")
+            diagnostic = _entry_for(state, replace(comment, classification=FILTERED_EDIT),
+                                    "filtered", reason, original=original_native[native])
+            if not any(e.key == diagnostic.key for e in journal):
+                journal.append(diagnostic)
+            continue
         if (comment.classification in (EDIT_CONFLICT, UNVERIFIED_ORIGINAL, LOGICAL_CONFLICT)
                 or native in known_native):
             original = original_native.get(native)
