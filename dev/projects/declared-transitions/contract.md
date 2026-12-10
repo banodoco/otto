@@ -46,7 +46,7 @@ The following is the complete admission list for DT-3a; no additional generic po
 | Unique row binding | Select one live exact-header table, then one row by a declared immutable key or tuple of keys; absent, malformed or duplicate matches refuse. Reuse Otto's table parsing and task-ID reader. | Dev task IDs (`otto_dev.py:466–473,1013–1025`) and Marketing's multiple same-channel/same-day deliverables (`workspace.py:57–63,128–159`; package template `33–38`). A line number or channel alone can select the wrong post. |
 | `actor-allowed` | Compare complete canonical `(role, session)` values against a resolved set; never compare a mailbox string with a session ID. Source resolution and delegation policy stay local. | Dev role/session checks (`930–983,3744–3754`) and Marketing's permitted-poster rule (`agent/start.md:43–44`, channel records `13–15`). |
 | `set-field` | Set a declared existing header/frontmatter field or non-key row cell; preserve unrelated bytes, expected source identity and idempotence. Status is an ordinary field. | Dev status/owner changes (`2300–2303`) and Marketing campaign activation/confirmed Posts cells. |
-| `append-row` | Append one completely supplied row to a uniquely selected table. Its immutable key is absent, or already present with the same authored values (no-op); different/duplicate data fails. It grants no approval. | Dev review finding insertion/collision handling (`5504–5544`) and Marketing's independently keyed planned Posts (`templates/piece/README.md:42–47`, package template `33–38`). These are two authored table uses, not two proven live send implementations. |
+| `append-row` | Append one completely supplied row to a uniquely selected table named in the effect inputs from an existing owner record (contained file/section, exact header, immutable key columns, full row; §4.1). No new binding kind: a row binding still requires an existing row. Its immutable key is absent (insert), or already present with the same authored values (identical retry, no-op); conflicting content, duplicate table/key and a changed target fail before writes. It grants no approval. | Dev review finding insertion/collision handling (`5504–5544`) and Marketing's independently keyed planned Posts (`templates/piece/README.md:42–47`, package template `33–38`). These are two authored table uses, not two proven live send implementations. |
 | `tick-row` | Reuse `tick_table_row`; a caller supplies the approved suffix, and this primitive does not judge its proof. | Already exists: Otto `effects.py:255–274`; Dev review/task progress uses. |
 | `record-template`, `update-row` | Declaration bindings over the existing exact-previous-content and exact-row effects. No second implementation of their file/row writer. | Otto `effects.py:125–165,174–252`; existing Dev factories. |
 | `board-issue`, `board-comment` | Bind existing Otto effects and their safe confirmed outputs. Message/envelope/routing policy remains local. The old list-marker retry guarantee is not strengthened by a new name. | Existing effects `354–384`; concrete duplicate-issue failure [Otto #71](https://github.com/banodoco/otto/issues/71). Safe-send/result binding owns the missing guarantee. |
@@ -88,16 +88,87 @@ Every command file uses `version = 1`, a nonempty token `name`, and a one-line `
 | --- | --- |
 | `arguments` | Ordered array. Each entry has `name`, `type` (`string`, `integer`, `boolean`), either positive `position` or nonempty `flags`, optional `required`, `repeat`, `choices`, `default`, `help`. Unique names/flags/positions; positionals are contiguous. Boolean options are flags with false default; repeat produces an ordered array (empty default). No abbreviations. Names such as `as_role` may bind flag `--as`. `--dry-run` remains reserved to the runner. |
 | `state` | Optional closed table `{reader = "registered-name"}`. One invocation-local reader, described below. A reader sees the immutable invocation arguments and records; no declaration supplies Python. |
-| `bindings` | Ordered array with unique `name`, `kind = "record"` or `"row"`, and the fields in §4.1. |
-| `authority` | Optional closed table `{actor = ValueRef, allowed = ValueRef, roles = [literal roles], source = SourceRef}`. Compiles to `actor-allowed`; no default actors/roles. The examples require it. |
+| `bindings` | Ordered array with unique `name`, `kind = "record"` or `"row"`, and the fields in §4.1. The closed set has no append binding kind; `append-row` names its not-yet-existing row in its own effect inputs from an existing record binding (§4.1). |
+| `authority` | Closed table `{actor = ValueRef, allowed = ValueRef, roles = [literal roles], source = SourceRef}`. Compiles to `actor-allowed`; no default actors/roles. **Required for every effectful declaration** and exempt only when effect-free; see “Authority requirement and readback traces” below. |
 | `guards` | Ordered array with unique `id`; exactly one of `builtin`, `rule`, `check`; fixed `inputs` map; optional `context` only for `check`; `source` identifying the declaration/rule. A local rule may additionally declare `satisfied_by = [registered decision-reader names]`. |
-| `effects` | Ordered array with unique `id`; exactly one of `builtin` or `rule`; fixed `inputs` map; optional `purpose = "fix"`; optional `record` result binding; optional `requires = [prior effect IDs]`. References to results may name only earlier effects. |
+| `effects` | Ordered array with unique `id`; exactly one of `builtin` or `rule`; fixed `inputs` map; optional `purpose = "fix"`; optional `record` result binding; optional `requires = [prior effect IDs]`. References to results may name only earlier effects. A non-empty array makes the declaration effectful and triggers the authority requirement below. |
 
 `ValueRef` is a table with **exactly one** of `literal`, `arg`, `binding`, `state`, `result`. `literal` contains ordinary TOML data without expansion. `arg`/`binding` are exact declared names. `state` is a fixed dotted field path in the reader's declared output; `result` is `effect-id.field` in an earlier effect's declared result. Dot selection only selects immutable fields: no indexing, wildcard, arithmetic, concatenation, substitution, comparisons, fallbacks or method calls. Nested `inputs`/row-update maps are literal field-name-to-ValueRef maps. Lists contain only literals or ValueRefs of the declared parameter type; they do not imply iteration or filtering. A missing optional argument remains absent, not the string `"None"`. A consumer rule decides what absence means.
 
 `SourceRef` is a located workspace path/anchor or an immutable external permalink. Structural errors cite the TOML line; runtime findings also cite the actual record/rule location. Source metadata describes provenance and never grants authority.
 
 Argument types, repeat/default semantics and destination keys are validated before any callback. Usage errors keep exit 2. A valid invocation returns the existing receipt and exits 0 only for successful applied/no-op/dry-run results; refusal or execution failure exits 1. The Dev wrapper keeps its existing command spelling and status conversion (`scripts/astrid_dev.py:30–51`).
+
+#### Authority requirement and readback traces (RS1.1)
+
+A declaration is **effectful** when its `effects` array is non-empty. Any entry counts: a `builtin`, a `rule` effect factory, and a `purpose = "fix"` effect alike, because each can write or post. Effectfulness is decided by the declaration alone, never by a runtime result: a rule factory that would return an empty tuple for this invocation is still an effect of the declaration. A `reconcile`-only path that records confirmed results is likewise effectful, since recording writes.
+
+Every effectful declaration **must** declare the closed `[authority]` table. There are no default actors or roles, and no substitute: an arbitrary predicate or built-in guard, however named, does not satisfy this requirement, and no local-guard equivalent is retained. Only the `[authority]` block, compiled to `actor-allowed` (§2), counts. The active actor passes only when **both** hold: the resolved canonical `(role, session)` actor is a member of the resolved `allowed` set, and the actor's role appears in the declared `roles` list.
+
+Missing and unresolved authority refuse with zero effects, in two located forms:
+
+- **No `[authority]` block on an effectful declaration** is a structural refusal (`missing-authority`). `otto check` fails it at the declaration file and the line of the command's first `[[effects]]` entry (naming the command), and selecting the command refuses at structural validation, before the state read, bindings beyond structure, guards, effect factories or any preflight. The finding cites the declaration path; no reader or factory runs; zero writes or posts occur; exit is 1.
+- **A present block that cannot be resolved** — the `actor` or `allowed` ValueRef resolves to no value, or the state reader reports the actor unknown — is a Gate, `authority-unresolved`, located at the block's `source` and the declaration. It aggregates with the other independent gates in one pass (§§5–6). An actor that resolves but is outside the recorded permission (not in `allowed`, or its role not in `roles`) is likewise a Gate, `authority-denied`, at the same locations. On any of these refusals no effect applies, including a fix (§5).
+
+An **effect-free inspection declaration is exempt**: with `effects = []` and no effect factory it may omit `[authority]`, no authority gate is synthesised, and it runs read-only subject to its guards. If an effect-free declaration does declare `[authority]`, the block is evaluated normally; declared authority is never silently ignored. The module-free `otto transitions list/show` inspection (§3.1) needs no authority in either case and runs no callbacks.
+
+**Legacy invocation is unchanged.** This requirement applies only to TOML declarations discovered under `[transitions].directory`. A legacy Python `Transition` supplied through `[transitions].register` keeps its existing semantics exactly — including an empty `guards` tuple — and gains no authority prerequisite. The four §8 specimens all have non-empty `effects` and declare `[authority]`, so they remain valid under this rule without change.
+
+The minimal readbacks below pin the outcomes. They share this skeleton; `test.actor-state` is a DT-2 fixture reader returning the stated `actor` and `allowed_actors`, and no trace writes or posts except the valid case's single declared field write. DT-2 executes these exact fixtures (§9).
+
+```toml
+version = 1
+name = "note-set"
+description = "Set the note field on the bound record"
+arguments = [
+  { name = "record", type = "string", position = 1, required = true },
+  { name = "session", type = "string", flags = ["--session"], required = true },
+]
+[state]
+reader = "test.actor-state"
+[[bindings]]
+name = "target"
+kind = "record"
+record_kind = "note"
+id = { arg = "record" }
+```
+
+**Trace A — missing authority (built-in effect).** Append the effect below and no `[authority]` table:
+
+```toml
+[[effects]]
+id = "set-note"
+builtin = "set-field"
+inputs = { target = { binding = "target" }, field = { literal = "Note" }, value = { literal = "ready" } }
+```
+
+Outcome: structural refusal `missing-authority`, located at `transitions/note-set.toml` (first `[[effects]]` line); `otto check` fails; invocation exits 1 with the reader and every factory uncalled, and **zero writes or posts**.
+
+**Trace A2 — missing authority (factory may return empty).** Replace the effect with the rule effect below — its factory returns `()` for this invocation — and still declare no `[authority]`:
+
+```toml
+[[effects]]
+id = "maybe-write"
+rule = "test.maybe-write"
+```
+
+Outcome: identical structural refusal before the factory is called; the runtime empty result is irrelevant, and **zero writes or posts** occur.
+
+**Trace B — actor outside the recorded permission.** Declare authority and the Trace A effect:
+
+```toml
+[authority]
+actor = { state = "actor" }
+allowed = { state = "allowed_actors" }
+roles = ["manager"]
+source = "test/authority.md#note-set"
+```
+
+With fixture state `actor = (manager, sess-2)`, `allowed_actors = [(manager, sess-1)]`: Gate `authority-denied` located at `test/authority.md#note-set` and the declaration, exit 1, **zero writes or posts**. A role outside `roles` (e.g. `(deployer, sess-1)` against the same block) is the same Gate. With fixture state reporting no actor, the Gate is `authority-unresolved` instead, with the same zero-effect outcome.
+
+**Trace C — valid recorded actor.** The same declaration with `actor = (manager, sess-1)`: the actor is in `allowed_actors` and its role is in `roles`, so the authority step passes; the `set-note` effect preflights and applies once, the receipt exits 0, and a retry is the existing idempotent no-op.
+
+**Trace D — effect-free inspection, exempt.** The skeleton with a top-level `effects = []` declared before `[state]`, no `[[effects]]` entry and no `[authority]` table: no `missing-authority` finding is raised, the command runs read-only subject to its guards, exits 0, and writes or posts nothing because it declares no effects.
 
 ### 3.3 One named-rule registration contract
 
@@ -125,6 +196,32 @@ A record binding has `name`, `kind = "record"`, `record_kind` and `id = ValueRef
 A row binding has `name`, `kind = "row"`, `owner` (an earlier record binding), optional contained sibling `file` (e.g. `tasks.md`, otherwise the owner's source), optional literal `section`, exact `header`, `key_columns`, equally sized `key` ValueRefs, and optional `key_mode = "task-id"`. Default mode is literal text equality; task-ID mode uses the existing leading task-ID reader and only the first column. Require one matching live table and one well-formed matching row. Missing or multiple candidates are gates. Store the key plus source identity, not the line number. Re-resolve the same identity at apply; never update the first match.
 
 Key fields are immutable within the operation; effects cannot update them. Non-key updates preserve unrelated text, indentation, row delimiters and line endings. On a changed target, re-resolve and check expected relevant input bytes; do not overwrite an intervening authored change. This preserves current per-file effect protections, not a new guarantee of concurrent writers in one checkout.
+
+#### `append-row` target signature (no new binding kind)
+
+A row binding above requires one existing matching row, so it cannot name the row `append-row` creates. The append target is therefore named in the effect's own fixed `inputs` map, from an existing owner record; the closed binding set gains no third kind, and `update-row` keeps using row bindings. Every input is a `ValueRef` (§3.2) resolving at preflight against the invocation snapshot:
+
+| Input | Resolved shape | Rule |
+| --- | --- | --- |
+| `owner` | existing `RecordHandle` | Required `{ binding = … }` naming an earlier `record` binding. This is the only record the append may extend. |
+| `file` | contained sibling path string | Optional `{ literal = "…" }`; omitted means the owner's source. Same containment rules as a row binding's `file` (no absolute/`..`/symlink escape). The file must exist and be readable. |
+| `section` | literal heading string | Optional `{ literal = "…" }`; when present the table must lie in that section. |
+| `header` | array of strings | Required; the exact header cells, in order, of the target table. |
+| `key_columns` | nonempty array of strings | Required; immutable key columns, each a member of `header`, with no duplicates. Key equality is literal cell equality (trimmed cell text); there is no `key_mode` for append. |
+| `row` | field-name-to-`ValueRef` map | Required and fully supplied: its keys are exactly `header` (every column, no extras), each value resolving to one string cell. The key tuple is `row` restricted to `key_columns`. |
+
+Before any write, resolve `owner`/`file`/`section`/`header` to exactly one live table with that exact header; zero or multiple candidate tables (including two same-header tables in the selected file or section) refuse. Then look up the key tuple in that table only. An effect factory or probe must not invent the table, scan other files, or fall back to the first match. Capture the owner source identity, the selected table's identity and its existing rows at preflight; at apply, re-resolve the same identity and refuse as a changed target if the selected table's rows differ from that snapshot in any way (a row added, edited or removed in that table). Unrelated bytes outside the table are preserved. A missing/unreadable file, an absent section, a malformed header, a `row` that does not cover `header` exactly, or a `key_columns` entry outside `header` refuses at structural/type validation or preflight, before writes.
+
+| Case at preflight/apply | Outcome (zero writes unless stated) |
+| --- | --- |
+| Absent key: no row carries the key tuple | Append exactly one new row, rendered in header order as the table's last row in its existing delimiter and line-ending style; unrelated bytes preserved. Success. |
+| Identical retry: exactly one row carries the key tuple and every cell equals the supplied `row` | No-op (`needed()` is false); zero writes. Success. |
+| Conflicting content: exactly one row carries the key tuple but any cell differs from `row` | Refuse (Gate) before writes; the existing row is never overwritten or duplicated. |
+| Duplicate table: zero or multiple exact-header tables in the selected file/section | Refuse (Gate) before writes. |
+| Duplicate key: multiple rows carry the key tuple | Refuse (Gate) before writes, even if one of them matches `row` exactly — the key must stay unique for retry to be defined. |
+| Changed target: at apply the selected table's rows differ from the preflight snapshot, or the owner/file identity no longer matches | Stop with a refusal; no write and no partial append. A fresh invocation re-resolves from the new state. |
+
+One complete worked fragment is in §8.5. DT-3a executes the six cases above as fixtures with zero writes on every refusal.
 
 Marketing currently has no universal Post ID. The worked fixture uses the existing package header and unique `(Deliverable, Channel, Planned)` tuples, explicitly checked for uniqueness and frozen for the operation. Neither current code nor this contract asserts that all live rows are unique on that tuple. Duplicate or changed tuples refuse; DT-6 uses disposable records and does not silently add an ID column, edit an approval or pick a line number. Any live normalization is separately reviewed work. Ordinary five-column Posts can use `(Channel, Planned)` only if the selected operation proves it unique; channel alone is insufficient.
 
@@ -178,7 +275,7 @@ The inventory classifies every current claim/close/accept refusal site and disti
 
 ## 6. Execution and compatibility
 
-The order is fixed: structural validation; registration/type/collision validation; arguments and local records; one state read; bindings and authority; all independent guards; all effect factories and read-only preflights; dry-run return or ordered application; safe result recording and final receipt. No early guard failure suppresses unrelated known refusals. No effect application occurs before all initial guards and all effect preflights have passed.
+The order is fixed: structural validation; registration/type/collision validation; arguments and local records; one state read; bindings and authority; all independent guards; all effect factories and read-only preflights; dry-run return or ordered application; safe result recording and final receipt. No early guard failure suppresses unrelated known refusals. No effect application occurs before all initial guards and all effect preflights have passed. Structural validation includes the §3.2 authority requirement: an effectful declaration with no `[authority]` block is refused there, located, before the state read, with zero effects. A present block whose actor is unresolved or outside the recorded permission contributes its Gate (`authority-unresolved` or `authority-denied`) to the same one-pass aggregation at the authority step; as for every refusal, no effect — including a fix — then applies. An effect-free declaration has no authority step unless it declares a block.
 
 Every effect declares its target and can be safely inspected before its predecessor has produced a value. A deferred result does not make target selection deferred: target identity and field permissions must already be known. `requires` can name only earlier effects and requires their confirmed result/complete operation, not merely an `apply()` call. Actual application still rechecks its own live preconditions. On failure, stop later effects, preserve earlier confirmed changes/posts, and report uncertain outcomes without claiming rollback.
 
@@ -190,13 +287,32 @@ Legacy-only, declaration-only, mixed, empty-directory, malformed and out-of-root
 
 ### 7.1 Operation identity and authority
 
-The generic helper wraps the existing Effect seam; Marketing owns Discord/X transport and consent policy. An outbound operation has a stable logical ID, workspace/record identity, provider, exact target channel/account, permitted poster, content/version digest (including media/attachments and relevant formatting), and its approval evidence identity. Bind the logical ID to that immutable tuple. Do not derive a fresh key automatically when content changes: the same key with changed content/target/poster is a collision gate and requires a deliberately authorized new operation.
+The generic helper wraps the existing Effect seam; Marketing owns Discord/X transport and consent policy. An outbound operation has a stable logical ID, workspace/record identity, provider, exact target channel/account, permitted poster, content/version digest (including media/attachments and relevant formatting), its approval evidence identity, and its **governing launch timezone with the window interpretation bound to it** (§7.1.1) when the operation is window-bound. Bind the logical ID to that immutable tuple. Do not derive a fresh key automatically when content changes: the same key with changed content/target/poster is a collision gate and requires a deliberately authorized new operation.
 
 A live transport obtains destination-scoped credentials only after the exact remote operation is authorized: either a new send or a read-only confirmation lookup during reconciliation. Inspection, ordinary checks, previews and fake-transport proofs need no credential. Secrets are not command-file literals, receipt values, stored target URLs or exception text. The adapter supplies a sanitized destination identity even when a webhook URL contains a secret. Redact exceptions, redirect locations, headers and nested transport errors before they reach the runner, which currently renders exception text. Do not forward credentials to a changed redirect authority. This is a narrow send interface, not a claim to sandbox trusted Python.
 
 Before each **new send**, under the operation's writer protection, re-read exact-item consent and compare actual outgoing bytes/version, attachments, channel, account and permitted poster with the owner's recorded approval; reject withdrawal or mismatch. Marketing's existing nonempty `Approved by` check is retained but is insufficient for this decision. Its authoritative places remain the piece's Posts row and exact version/copy/account/date in direction (`agent/start.md:43–44`; `agent/roles/producer/review-content.md:26`). Campaign activation, a merge, an agent's assurance or an available credential is never approval.
 
-The Friday rule stays `marketing.launch-window`, with an explicit IANA timezone and injected clock in proof. Check the weekday again immediately before **each new send**, not just at initial preflight. If Discord confirms before local midnight and X would send after it, retain Discord's truth, send no X, and leave the campaign inactive. These send-time checks do not re-run the invocation state reader.
+The Friday rule stays `marketing.launch-window`, governed by the fixed policy timezone (§7.1.1) and an injected clock in proof. Check the weekday **in the governing timezone** again immediately before **each new send**, not just at initial preflight. If Discord confirms before governing-zone midnight and X would send after it, retain Discord's truth, send no X, and leave the campaign inactive. These send-time checks do not re-run the invocation state reader.
+
+#### 7.1.1 Governing launch timezone and readback traces (RS1.4)
+
+Each window-bound operation — the Marketing campaign launch — has exactly one authoritative timezone, its **governing timezone**. RS1.4 chooses the **fixed declaration policy** home: the `campaign-launch` declaration names the governing timezone as a literal (`Europe/Berlin` in the §8.4 specimen, as a fixed input to `marketing.launch-prerequisites` and as the timezone `marketing.launch-state` binds into every SendSpec), never a value derived from a caller argument or from re-read state. Recorded approval evidence fixes the approved date and item; the date is **interpreted in the governing timezone**. No new Otto time primitive is admitted: the Friday rule and this policy stay local to Marketing (§2, §8.6).
+
+A caller-supplied `--timezone` may remain in the specimen only as an assertion against that policy, never as a redefinition of the window:
+
+- **Equality is required.** The caller's timezone (the `--timezone` value, or its declared default when the flag is omitted) must equal the governing timezone exactly. A different value is Gate `launch-timezone-mismatch`, located at the declaration's `--timezone` argument and the fixed policy literal's source, aggregated with the other independent prerequisite findings in one pass (§5). It refuses before any send and before any effect applies — on the first attempt and on every fresh-process retry alike, because the requirement is evaluated from the declaration and the stored operation each invocation, not from process-local state.
+- **The stored operation binds the governing timezone.** The immutable operation tuple (§7.1) and the SendSpec manifest (§8.6) carry the governing timezone taken from fixed policy, together with the window interpretation (approved date read in that timezone; weekday evaluated in that timezone). A stored operation whose timezone differs from the governing policy is the same key with a changed window interpretation: a collision refusal before any send (§7.2). A retry re-derives the window from the governing timezone and the stored operation; it never re-interprets the approved date in a caller-selected zone.
+- **Re-checked before each new send.** `marketing.launch-prerequisites` checks equality at preflight, and each send wrapper re-checks equality **and** the governing-zone weekday immediately before a new send, under the operation's writer protection (§7.1) — including a fresh-process retry of a pending operation. Withdrawal, a governing-zone midnight crossing, or a timezone mismatch at that point stops that send; an earlier confirmation already recorded stands (§7.1, §7.3).
+- **Reconcile.** `campaign-launch --mode reconcile` never sends (§7.3), so no weekday/window check gates it; but the equality requirement still applies, so a reconcile invocation cannot record results under a caller-selected window interpretation either. Reconciliation with the governing timezone records confirmed results without sending, on Friday or Saturday alike.
+
+The three readbacks below pin the outcomes. They share the §8.4 fixture: intended Friday launch, governing timezone `Europe/Berlin`, planned date `2026-12-11` (a Friday in `Europe/Berlin`), Discord and X operations pending with exact approval recorded. DT-6 executes these exact fixtures with its injected clock (§9); no fixture sends.
+
+**Trace T1 — different timezone on the first attempt.** Friday 2026-12-11, 10:00 `Europe/Berlin`; invocation passes `--timezone America/Los_Angeles`. Gate `launch-timezone-mismatch` (caller `America/Los_Angeles` ≠ governing `Europe/Berlin`), exit 1, **zero sends, zero writes or posts**. The weekday in any caller zone is never evaluated because the window interpretation is not the caller's to choose.
+
+**Trace T2 — pending operation retried after governing midnight in a still-Friday caller zone.** Friday 2026-12-11, 23:40 `Europe/Berlin`: Discord confirms and is recorded; X is still pending. A fresh-process retry at Saturday 2026-12-12, 00:10 `Europe/Berlin` (= Friday 2026-12-11, 15:10 `America/Los_Angeles`) passes `--timezone America/Los_Angeles` and the same planned date. The retry refuses before any new send: Gate `launch-timezone-mismatch` on the caller zone, and independently the governing-zone weekday is Saturday, outside the Friday window. **Zero sends on the retry**; Discord's confirmed result and row stand, X stays pending, the campaign stays inactive. That the planned date is still Friday in `America/Los_Angeles` does not pass, because the approved date is interpreted only in `Europe/Berlin`.
+
+**Trace T3 — same-policy reconciliation the next day.** Saturday 2026-12-12, `Europe/Berlin`; the Trace T2 state (Discord confirmed and recorded, X pending) is reconciled with `--mode reconcile` and the governing timezone (`--timezone Europe/Berlin`, or the flag omitted so the declared default applies). No weekday/window gate applies in reconcile mode and the equality check passes, so reconciliation records the already-confirmed Discord result without sending: **zero sends**, no new X attempt, X stays pending, and the campaign stays inactive until X is confirmed (§7.3). Had both sends confirmed on Friday, the same Saturday reconcile would complete both rows and activation, likewise with zero sends. A reconcile invocation passing a different `--timezone` refuses with Gate `launch-timezone-mismatch` and records nothing.
 
 ### 7.2 Durable recovery and independent callers
 
@@ -206,7 +322,7 @@ Each adapter must provide either provider-supported atomic idempotency or a dura
 | --- | --- |
 | No attempt, exact binding recorded, writer acquired | Recheck consent/window, durably record attempt identity before the call, then send once. |
 | Confirmed provider result | Directly verify/recover that result and complete missing record effects; never send again. |
-| Proven not sent | A new attempt is possible only with a fresh live authorization/window check and the same protected operation identity. |
+| Proven not sent | A new attempt is possible only with a fresh live authorization/window check — in the operation's governing timezone, with caller-timezone equality (§7.1.1) — and the same protected operation identity. |
 | Unknown (timeout, lost acknowledgement, crash before confirmation, unreadable provider) | Stop automatic resend. Preserve operation identity and uncertainty. Perform confirmed lookup or explicit reconciliation. Absence from an eventually consistent list is not proof of no send. |
 | Same key, different content or destination | Refuse collision before provider/write; do not overwrite recovery state. |
 | Another writer owns the operation | Return a located custody gate/pending outcome; do not race the provider call. |
@@ -219,13 +335,13 @@ These requirements are earned by [Otto #71](https://github.com/banodoco/otto/iss
 
 `campaign-launch --mode reconcile` is a read/record recovery invocation: it never invokes a provider create/send, even on Friday. It may confirm and record a Friday send on Saturday, and refresh views. The unsent or unknown X operation remains pending; a fake or absent URL is never written. An unknown result blocks dependent record/activation effects, with a truthful partial/failed receipt and the unresolved operation named. Successful recovery of Discord is not a successful complete launch.
 
-Activation is an ordinary `set-field` on the selected campaign, dependent on **both required send confirmations and both stable Posts writes**. It is a no-op on an already matching complete campaign. No expression such as `if all(sent)` belongs in TOML; the named launch-state rule supplies the exact required operation set, and effect result dependencies enforce completion. Unrelated campaigns/pieces are never selected by a global search.
+Activation is an ordinary `set-field` on the selected campaign, dependent on **both required send confirmations and both stable Posts writes** — the writes to the two distinct rows established by the §8.4 (RS1.5) prerequisites, not merely to two completion IDs. It is a no-op on an already matching complete campaign. No expression such as `if all(sent)` belongs in TOML; the named launch-state rule supplies the exact required operation set, and effect result dependencies enforce completion. Unrelated campaigns/pieces are never selected by a global search.
 
 DT-6 uses disposable records and two fake transports for the complete two-channel proof. The actual Marketing dispatch records still have placeholder handles and no Discord channel. The separately approved live scratch Discord operation proves only that destination/adapter. X access/tier and credentials are unverified, and X remains fake under D4. Existing Marketing checks and views remain registered; after a successful fixture launch require a green `otto check` including views, then one invalid hand edit must fail for that specific row.
 
 ## 8. Worked declarations
 
-The four complete TOML specimens below are **design artifacts**, not files installed in either consumer. Their names, references and fixed parameters are expressible by the preceding schema. The small registry manifest after them specifies every proposed local name they use. DT-2/3/5/6 implement and execute them; TOML parsing here proves syntax only.
+The four complete TOML specimens below are **design artifacts**, not files installed in either consumer. Their names, references and fixed parameters are expressible by the preceding schema. The small registry manifest after them specifies every proposed local name they use. DT-2/3/5/6 implement and execute them; TOML parsing here proves syntax only. Section 8.5 adds one complete `append-row` fragment (RS1 finding 6), which reuses the Marketing Posts header and the registrations already named here and adds no binding kind and no new local rule name.
 
 ### 8.1 `task-claim.toml`
 
@@ -499,7 +615,7 @@ The local fast-forward factory expands a finite verified repository list into un
 
 ### 8.4 `campaign-launch.toml`
 
-This example intentionally uses a **disposable Made with Astrid package** with two already approved, uniquely keyed Posts rows and scratch channel records. The supplied `planned` date is part of row identity; it is not an instruction to schedule. The timezone has one declared home. The reader binds each operation to the approval's date/window and this timezone. The fixture's `owner`/`producer` role list grants no posting permission by itself: its scratch channel records must explicitly name any permitted producer. Current live records authorize POM, with later explicit delegation possible only for Astrid accounts; personal accounts remain POM-only (`agent/start.md:43–44`, channel records `13–15`).
+This example intentionally uses a **disposable Made with Astrid package** with two already approved, uniquely keyed Posts rows and scratch channel records. The supplied `planned` date is part of row identity; it is not an instruction to schedule. The launch timezone has one declared home: the fixed policy literal `Europe/Berlin`, passed to `marketing.launch-prerequisites` as `governing_timezone` and bound by `marketing.launch-state` into every operation's SendSpec (§7.1.1). The reader binds each operation to the approval's date/window interpreted in that governing timezone. The `--timezone` argument (default `Europe/Berlin`) is only an equality assertion against the policy literal; a different value refuses with Gate `launch-timezone-mismatch` before any send, on first attempt and on retry. The fixture's `owner`/`producer` role list grants no posting permission by itself: its scratch channel records must explicitly name any permitted producer. Current live records authorize POM, with later explicit delegation possible only for Astrid accounts; personal accounts remain POM-only (`agent/start.md:43–44`, channel records `13–15`).
 
 ```toml
 version = 1
@@ -580,7 +696,7 @@ source = "scripts/workspace.py"
 [[guards]]
 id = "exact-items-and-window"
 rule = "marketing.launch-prerequisites"
-inputs = { campaign = { binding = "campaign" }, piece = { binding = "piece" }, discord = { binding = "discord-post" }, x = { binding = "x-post" }, mode = { arg = "mode" } }
+inputs = { campaign = { binding = "campaign" }, piece = { binding = "piece" }, discord = { binding = "discord-post" }, x = { binding = "x-post" }, mode = { arg = "mode" }, caller_timezone = { arg = "timezone" }, governing_timezone = { literal = "Europe/Berlin" } }
 source = "agent/roles/producer/review-content.md#procedure"
 
 [[effects]]
@@ -616,7 +732,76 @@ requires = ["activate"]
 
 An effect with `record` exposes a reserved internal completion ID `<effect-id>.record`; declared IDs cannot contain `.` or collide with it. That record completion includes confirmation of its producer. On Saturday, the send wrappers operate in reconcile mode: confirmed Discord can finish its record and first view refresh; unconfirmed X prevents its record and activation and reports the incomplete launch without a new send. If both had already confirmed, both rows and activation can complete on Saturday. Initial mismatches in either pending send are aggregated before any send; a later withdrawal or clock boundary stops that send at apply without erasing an earlier confirmation.
 
-### 8.5 Required local registrations for these specimens
+#### Distinct Posts rows and provider-compatible channels (RS1.5)
+
+The two required operations must each have their own Posts row and their own correctly typed destination. Three local prerequisite rules, checked during initial prerequisite validation before either send, state this; uniqueness of each row lookup alone does not:
+
+1. **Distinct selected rows.** `marketing.launch-state` reports a stable identity for each bound row — the piece source identity, the selected Posts table identity and its `(Deliverable, Channel, Planned)` key tuple (§4.1). `marketing.launch-prerequisites` requires the `discord-post` and `x-post` identities to differ. Equal channel arguments select the same tuple and therefore the same row, however valid each lookup is on its own, and refuse.
+2. **Provider-compatible channels.** The reader resolves each channel argument to Marketing's channel record for that handle and reports its recorded `Platform`. The Discord operation requires `Platform` `Discord`; the X operation requires `Platform` `X`. These are Marketing record values, not an Otto-core provider vocabulary. An argument resolving to no channel record, or to a channel whose `Platform` does not match its operation's provider, refuses.
+3. **Operation-to-row mapping.** Each typed SendSpec (`discord_operation`, `x_operation`) carries its provider, its resolved channel identity and that channel's `Platform`, and the stable identity of the row it must record to. The prerequisite requires, for each operation, that the SendSpec's row identity equal the corresponding binding's identity, its channel equal that row's `Channel` key, and its provider match that channel's `Platform`. A crossed or mismatched assignment (for example the X SendSpec bound to the Discord row) refuses, even if both rows and both channels exist.
+
+All three rules live only in `marketing.launch-state` (facts) and `marketing.launch-prerequisites` (judgement) under §8.6; Otto core gains no provider, platform or Posts vocabulary. A breach is a Gate, not a Decision: it is an objective precondition that is false, aggregated with the other initial prerequisite findings in one pass (§§5–6). Because guards run before effect factories and application, a breach means **zero sends, zero Posts row writes, zero view refreshes and no campaign activation change** — no effect, including a fix, applies on a refusing invocation (§5). The checks use invocation-frozen bindings and the one reader snapshot; no second reader run is introduced.
+
+Readback traces (DT-6 executes them on disposable records with fake transports; §9). Common fixture unless a trace varies it: piece with two approved rows `(creative-work, scratch-discord, 2026-12-11)` and `(creative-work, scratch-x, 2026-12-11)` in one Posts table, channel records `scratch-discord` (`Platform` `Discord`) and `scratch-x` (`Platform` `X`), all consent, poster and window facts valid.
+
+- **Trace A — equal channel arguments.** `--discord-channel scratch-discord --x-channel scratch-discord`. Both bindings uniquely resolve, but to the same stable row identity. Gate `aliased-post-rows` at the prerequisites source, exit 1, zero sends, both rows and the campaign `Status` unchanged.
+- **Trace B — swapped provider channels.** `--discord-channel scratch-x --x-channel scratch-discord`. The rows are distinct, but the Discord operation's channel `Platform` is `X` and the X operation's is `Discord`. `channel-platform-mismatch` Gates (one per operation, aggregated), exit 1, zero sends and zero row or activation changes.
+- **Trace C — wrong Platform, distinct rows.** `--discord-channel scratch-x --x-channel scratch-x-alt`, where `scratch-x-alt` is a second channel record with `Platform` `X` and its own approved row for the same deliverable and planned date. The rows are distinct and the X operation is correctly typed, but the Discord operation's channel `Platform` is `X`, not `Discord`. One `channel-platform-mismatch` Gate, exit 1, zero sends and zero row or activation changes. A SendSpec crossed between the two rows (rule 3) refuses the same way as `operation-row-mismatch`.
+- **Trace D — ordinary valid launch.** Defaults `--discord-channel scratch-discord --x-channel scratch-x`: distinct rows, matching platforms, correct operation-to-row mapping. Both fake sends confirm, each confirmed link is recorded on its own row (`send-discord.record` on `discord-post`, `send-x.record` on `x-post`), and activation applies only after both records, per the specimen's `requires` (§7.3).
+
+### 8.5 Worked `append-row` fragment: `plan-post.toml`
+
+This complete command fragment exercises the §4.1 append signature before the keyed row exists. It plans one Posts row on an existing piece record: the piece is an ordinary `record` binding, and the not-yet-existing row is named only in the effect inputs (`owner` RecordHandle, contained `file`, `section`, exact `header`, `key_columns`, fully supplied `row`). There is no `row` binding and no new binding kind. It reuses `marketing.launch-state` for actor/authority and the registered `marketing-posts` check, as in §8.4; it grants no approval and sends nothing.
+
+```toml
+version = 1
+name = "plan-post"
+description = "Plan one approved Posts row on a piece before launch"
+arguments = [
+  { name = "piece", type = "string", position = 1, required = true },
+  { name = "session", type = "string", flags = ["--session"], required = true },
+  { name = "deliverable", type = "string", flags = ["--deliverable"], default = "creative-work", choices = ["creative-work", "making-of", "combined"] },
+  { name = "channel", type = "string", flags = ["--channel"], required = true },
+  { name = "planned", type = "string", flags = ["--planned"], required = true },
+  { name = "approved_by", type = "string", flags = ["--approved-by"], required = true },
+]
+
+[state]
+reader = "marketing.launch-state"
+
+[[bindings]]
+name = "piece"
+kind = "record"
+record_kind = "piece"
+id = { arg = "piece" }
+
+[authority]
+actor = { state = "actor" }
+allowed = { state = "allowed_actors" }
+roles = ["owner", "producer"]
+source = "agent/start.md"
+
+[[guards]]
+id = "posts-structure"
+check = "marketing-posts"
+source = "scripts/workspace.py"
+
+[[effects]]
+id = "plan-row"
+builtin = "append-row"
+
+[effects.inputs]
+owner = { binding = "piece" }
+file = { literal = "README.md" }
+section = { literal = "Posts" }
+header = { literal = ["Deliverable", "Channel", "Planned", "Status", "Approved by", "Link"] }
+key_columns = { literal = ["Deliverable", "Channel", "Planned"] }
+row = { Deliverable = { arg = "deliverable" }, Channel = { arg = "channel" }, Planned = { arg = "planned" }, Status = { literal = "planned" }, "Approved by" = { arg = "approved_by" }, Link = { literal = "—" } }
+```
+
+Read back against §4.1: `owner` is the earlier `piece` record binding; `file` is a contained sibling literal and `section` selects the Posts table in it; `header` is the exact §8.4 Posts header; `key_columns` is a nonempty duplicate-free subset of it; `row` supplies every header column exactly once, so the key tuple is `(deliverable, channel, planned)`. The six outcomes in §4.1 then apply: absent tuple inserts one row, an identical retry no-ops, conflicting content refuses, zero/multiple exact-header tables refuse, multiple rows on the tuple refuse, and any change to the selected table between preflight and apply stops the append for a fresh invocation. DT-3a owns executing those fixtures; this fragment claims syntax and structural/type readback only.
+
+### 8.6 Required local registrations for these specimens
 
 These are proposed names for implementation, not claims that the functions already exist. All unspecified policy stays in the inventory's retained-local entries. Rule inputs are exactly the named handles/data in the specimens; all receive the shared Context. Every state field below has a declared type, source and explicit missing state; it is not executable text.
 
@@ -635,23 +820,23 @@ These are proposed names for implementation, not claims that the functions alrea
 | `dev.claim-notes`, `dev.close-notes`, `dev.accept-notes` | Ordinary idempotent fixes, often empty. Preserve complete authoritative notes/claims and produce bounded projections; no evidence or consent invented. |
 | `dev.reservation`, `dev.merged-post` | Local message shape, markers, reply routing and permitted replacement over Otto board effects/safe-send. Reconcile a previously confirmed post and retain exact-content collision checks. |
 | `dev.accept-fast-forwards` | Existing local non-forced ref effects, one verified effect per repository. Keep partial results and stop before closing on an incomplete group. |
-| `marketing.launch-state` | Read piece/campaign/channel relation, both stable post identities, direction approval/version, canonical actor and permitted roles once; return `discord_operation`/`x_operation` as typed SendSpecs with public destination identity, content digest, approval source, timezone and required result set. It never loads credentials. |
-| `marketing.launch-prerequisites` | Check selected piece belongs to selected campaign, targets correspond to bound rows, both pending sends have exact consent and authorized poster, handles are real, and the declared window holds. In reconcile mode require record/recovery authority and operation identity, but no new-send window. Missing discretionary consent is a Decision to owner with exact item; mismatches are Gates. |
-| `marketing.send-discord`, `marketing.send-x` | Consumer-owned ResultEffects wrapping safe-send. Expose confirmed `url`, `provider_id`, `operation_id` and content/target evidence. Both invoke the local consent/window recheck immediately before a new send and never create/send in reconcile mode. |
+| `marketing.launch-state` | Read piece/campaign/channel relation, both stable post identities, direction approval/version, canonical actor and permitted roles once; return `discord_operation`/`x_operation` as typed SendSpecs with public destination identity, content digest, approval source, **governing timezone from the fixed declaration policy (§7.1.1)** and required result set. Each SendSpec also carries its provider, its resolved channel identity and that channel's recorded `Platform`, and the stable identity of its bound Posts row (§8.4, RS1.5). It never loads credentials and never takes the operation timezone from a caller argument. |
+| `marketing.launch-prerequisites` | Check selected piece belongs to selected campaign, targets correspond to bound rows, the two selected rows are distinct stable identities, each operation's provider matches its channel's `Platform` and its SendSpec maps to its bound row (§8.4, RS1.5), both pending sends have exact consent and authorized poster, handles are real, and the declared window holds **in the governing timezone**. Require `caller_timezone` == `governing_timezone` in both modes (Gate `launch-timezone-mismatch` on inequality, §7.1.1). In reconcile mode require record/recovery authority and operation identity, but no new-send window. Missing discretionary consent is a Decision to owner with exact item; mismatches are Gates. |
+| `marketing.send-discord`, `marketing.send-x` | Consumer-owned ResultEffects wrapping safe-send. Expose confirmed `url`, `provider_id`, `operation_id` and content/target evidence. Both invoke the local consent/window recheck — governing-zone weekday and caller-timezone equality against the operation's stored governing timezone — immediately before a new send, including on fresh-process retry, and never create/send in reconcile mode. |
 
-The manifest does not authorize implementation of the other command families. It makes the four specimens typeable without turning conditionals, provider calls or evidence interpretation into a TOML language.
+The manifest does not authorize implementation of the other command families. It makes the four specimens and the §8.5 append fragment typeable without turning conditionals, provider calls or evidence interpretation into a TOML language.
 
 ## 9. Required evidence and migration proof
 
-DT-2 proves structural discovery has zero callback/provider/write/secret activity; checks registry shape, unknown names, duplicates and signatures before writes; exercises legacy-only, declarations-only, mixed, absent folder, malformed and out-of-root inputs; preserves legacy `list`/`show`; binds PR-check context including missing-context refusal; aggregates two independent gates and one decision; shows a fix in dry-run and application; and counts one reader across guards/effects. A faithful plan-claim or review-verdict confirmed-result fixture must resume in a fresh process.
+DT-2 proves structural discovery has zero callback/provider/write/secret activity; checks registry shape, unknown names, duplicates and signatures before writes; exercises legacy-only, declarations-only, mixed, absent folder, malformed and out-of-root inputs; preserves legacy `list`/`show`; executes the §3.2 RS1.1 readbacks exactly — Trace A and A2 refuse structurally with reader/factory spies uncalled and zero writes or posts, Trace B refuses `authority-denied` (and `authority-unresolved` for a missing actor) with zero writes or posts, Trace C applies once for a valid recorded actor, Trace D runs effect-free with no authority block, and a legacy `Transition` with empty guards invokes unchanged; binds PR-check context including missing-context refusal; aggregates two independent gates and one decision; shows a fix in dry-run and application; and counts one reader across guards/effects. A faithful plan-claim or review-verdict confirmed-result fixture must resume in a fresh process.
 
-DT-3a proves each admitted built-in's passing/failing target shape with zero writes on refusal. DT-3b proves lost acknowledgement, restart before record, same-key content/target conflict, two independent callers, unknown outcome, direct confirmed lookup and redaction on both error and redirect. Tests need no credentials.
+DT-3a proves each admitted built-in's passing/failing target shape with zero writes on refusal. For `append-row` (§4.1, §8.5) it executes absent-key insert, identical retry, conflicting existing content, duplicate table, duplicate key and changed-target fixtures, each refusal with zero writes. DT-3b proves lost acknowledgement, restart before record, same-key content/target conflict, two independent callers, unknown outcome, direct confirmed lookup and redaction on both error and redirect. Tests need no credentials.
 
 DT-5 re-pins astrid-dev main again, compares current code/tests/dispositions with this inventory, and obtains authorization for the named DIV changes before changing any incompatible assertion. Freeze by status, actual effects and refusal kind/role, not English message punctuation. Use both `otto transition` and the Dev wrapper, exact argument forms including repeats, dry-run, exits, receipts and a fresh-process retry. A declaration mutation must change observed behavior; removing the old registration must not break the declared route or reveal fallback. A dependency closed by claim/close/accept policy must satisfy the same shared reader in one- and two-repository cases. Preserve `submit-formats.json` as one authored source when its family migrates; conditional role/type fields, full-match patterns, duplicate/empty/placeholder rejection and dedicated READY-PROOF/verdict readers remain.
 
 For strict ordinary closure, require four distinct fixtures: READY-PROOF plus Actions proof succeeds; READY-PROOF plus board proof succeeds; missing READY-PROOF refuses; missing merge proof refuses. Additional negatives cover changed Actions attempt after jobs/logs, wrong checkout/ref/candidate, missing cleanup evidence, applicable review missing or mismatched, and an invalid no-review-stop claim. Keep the final PR's immutable source `head.sha` for every required repository; squash/rebase merge SHA is not that source identity. These are local evidence rules, not Otto defaults.
 
-DT-6 proves both confirmed links and activation on disposable records, no duplicate send after retry/restart or with independent callers, zero sends for each initial consent/window/destination/poster failure, send-time midnight/withdrawal behavior, Saturday reconciliation with no new send, a green check including views, and the specific hand-edit negative. Its approved scratch Discord run is separately scoped; fake X is never described as live proof.
+DT-6 proves both confirmed links and activation on disposable records, no duplicate send after retry/restart or with independent callers, zero sends for each initial consent/window/destination/poster failure, send-time midnight/withdrawal behavior, Saturday reconciliation with no new send, a green check including views, and the specific hand-edit negative. It also executes the §7.1.1 RS1.4 traces exactly: Trace T1 (different `--timezone` on the first attempt) refuses `launch-timezone-mismatch` with zero sends; Trace T2 (pending X retried in a fresh process after `Europe/Berlin` midnight with `--timezone America/Los_Angeles`, still Friday there) refuses before any new send with Discord's confirmation standing; Trace T3 (same-policy Saturday reconcile) records confirmed results with zero sends. It also executes the §8.4 RS1.5 traces exactly: equal channel arguments refuse `aliased-post-rows`, swapped provider channels and a wrong-`Platform` channel refuse `channel-platform-mismatch` (a crossed SendSpec refuses `operation-row-mismatch`), each with zero sends and zero row or activation changes, while the ordinary two-distinct-channel case records both confirmed links on their own rows before activation. Its approved scratch Discord run is separately scoped; fake X is never described as live proof.
 
 DT-M1/M2/M3 own inventory, shadow comparison, approved normalization and actual cutover/revert. DT-1 does not hand-normalize live cards, select another project's source pin, or restart their work. Use one installable candidate containing the guidance for both consumer trials and R, record full source SHA and package digest, and repeat affected proofs on a successor. Tags/consumer pins require their later authorization. Report transition-only local Python, shared-reader size, declaration size and newly maintained Otto code separately; code reduction is not the acceptance oracle.
 
@@ -662,7 +847,7 @@ DT-M1/M2/M3 own inventory, shadow comparison, approved normalization and actual 
 | Existing location | Required amendment |
 | --- | --- |
 | §1, line 16, blanket non-goals “execution, transitions” | Replace that blanket exclusion with the bounded opt-in exception below. Retain scheduler, general state machine, granting approval/publication authority, expression language and sandbox non-goals. Keep the promise that declaration inspection never calls providers or writes. |
-| §2, lines 18–28, discovery/schema | Add opt-in shallow transition discovery, stem/name identity, contained paths, closed version-1 schema and source-line diagnostics. Do not opt old workspaces in by presence of a directory. |
+| §2, lines 18–28, discovery/schema | Add opt-in shallow transition discovery, stem/name identity, contained paths, closed version-1 schema and source-line diagnostics. Do not opt old workspaces in by presence of a directory. Include §3.2's authority rule: a declaration with any effect (including a factory that may return no effects) must declare `[authority]`; missing authority is a located structural refusal with zero effects, unresolved or unauthorised actors are located Gates, effect-free declarations are exempt, and legacy Python invocation is unchanged. No guard substitutes for the block. |
 | §3, lines 32–50, top-level keys | Add `[transitions]` with `register?`, `directory?`, `rules?`, the adapter requirements and coexistence rules of §3 here. Retain existing fields and legacy configs. |
 | §4, lines 231–262, trusted adapter/check/view boundary | Add the single trusted named-rule registry, immutable invocation Context, one-reader contract, exact callback signatures and typed results. Explicitly separate module-free structural inspection from registry validation/import. Keep `Guard.from_check` context and existing checks/views interfaces. |
 | §5, lines 264 onward, pipeline declarations | Keep pipeline queries read-only; a transition is a separate explicitly invoked command, not a pipeline status engine or executor. |
@@ -673,7 +858,7 @@ DT-M1/M2/M3 own inventory, shadow comparison, approved normalization and actual 
 
 The new public scope paragraph must say, in substance:
 
-> An opted-in workspace may declare an explicitly invoked guarded command as fixed argument bindings, registered guards and ordered effects. The command can change its bound records or perform a separately authorized outbound effect only after its guards and effect preflight pass. Discovery and structural validation execute no adapter callbacks, contact no provider and write no record. Runtime trusted adapters remain repository code, not sandboxed extensions. Otto records and checks authority evidence; it does not grant authority, schedule work, infer a state machine or evaluate expressions.
+> An opted-in workspace may declare an explicitly invoked guarded command as fixed argument bindings, registered guards and ordered effects. A declaration with any effect, including a rule factory that may return no effects at runtime, must declare its recorded authority; missing authority is a located refusal with zero effects, and an unresolved or unauthorised actor refuses the same way. An effect-free declaration may omit authority. The command can change its bound records or perform a separately authorized outbound effect only after its authority check, guards and effect preflight pass. Legacy Python-registered commands keep their existing invocation behaviour. Discovery and structural validation execute no adapter callbacks, contact no provider and write no record. Runtime trusted adapters remain repository code, not sandboxed extensions. Otto records and checks authority evidence; it does not grant authority, schedule work, infer a state machine or evaluate expressions.
 
 The public send paragraph must retain the actual limit: the runner returns a receipt and has no cross-effect rollback or generic durable ledger; each send needs exact-content/target operation identity, a proven writer/idempotency mechanism, confirmed lookup or explicit reconciliation, and no automatic resend after unknown outcome. A printed URL or an eventually consistent marker list is not sufficient recovery state. Consent is checked again for the exact outgoing item immediately before a new send.
 
@@ -686,6 +871,8 @@ The public compatibility matrix must include:
 | Unrelated legacy `otto transition NAME` with another malformed declaration | Preserve the unique legacy route; no fallback for a conflicting stem/name | Its existing guards/effects, under existing semantics |
 | Selected declared `otto transition NAME --dry-run` | Validate chosen schema, bindings, names, one state and all guards/effect preflights | Read-only callbacks; no application, credential retrieval or send |
 | Selected declared live invocation | Same preflight and typed receipt, then ordered effects | Only authorized effect applications; fresh per-effect identity/consent/window checks |
+| Selected declared effectful command with no `[authority]` | Located structural error at the declaration; `otto check` fails | None: no state read, guard, factory, preflight, write or post |
+| Selected declared effect-free command with no `[authority]` | Valid; no authority gate synthesised | Read-only callbacks only; the command declares no effects to apply |
 
 No public documentation may call current dispatch behavior strict parity, describe R1.10 as green, turn declined Plan 117 concurrency findings into this project's work, or claim a live X/Discord capability that the named proof has not established.
 
