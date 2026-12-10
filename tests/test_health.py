@@ -55,9 +55,9 @@ def fixture_observations():
     add(msg("w-dec9", mtype="TICK", body="tick\n"), "2026-12-09 10:05")
     add(msg("w-dec10", mtype="TICK", body="tick\n"), "2026-12-10 10:05")
     add(msg("lead-dec9", frm="lead", frm_session="lead-1", to="manager",
-            mtype="TICK", body="tick\n"), "2026-12-09 10:06")
+            mtype="TICK", body="binding-generation: 3\n"), "2026-12-09 10:06")
     add(msg("lead-dec10", frm="lead", frm_session="lead-1", to="manager",
-            mtype="TICK", body="tick\n"), "2026-12-10 10:06")
+            mtype="TICK", body="binding-generation: 3\n"), "2026-12-10 10:06")
     # Unanswered ask to the lead (36h old); a bystander's reply does not answer it.
     add(msg("ask-lead", frm="manager", frm_session="m-1", to="lead",
             to_session="lead-1", mtype="REQUEST", body="decide please\n"),

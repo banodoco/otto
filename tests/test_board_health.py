@@ -514,6 +514,134 @@ class QuietTests(unittest.TestCase):
         self.assertIsNone(report["roster"][0]["last_tick_at"])
         self.assertIn("missed 1 of 1", signals(report, "quiet")[0]["observed"])
 
+    def test_tick_binding_and_schedule_must_match_current_declaration(self):
+        at = lambda mm: NOW.replace(hour=10, minute=mm)
+        member = self.member(slots=[600], binding_generation=2,
+                             binding_id="bind-2", schedule_version="v2")
+        settings = health_settings({"members": [member], "quiet_window_hours": 2,
+                                    "quiet_missed_slots": 1})
+
+        def receipt(mid, cid, generation=2, binding="bind-2", version="v2", minute=5):
+            lines = ["slot-id: slot-1000", "scheduled-for: " + at(0).isoformat()]
+            for field, value in (("binding-generation", generation),
+                                 ("binding-id", binding), ("schedule-version", version)):
+                if value is not None:
+                    lines.append(f"{field}: {value}")
+            return obs(msg(mid, kind="TICK", body="\n".join(lines) + "\n"), cid, at(minute))
+
+        old = receipt("old", 1, generation=1, binding="bind-1", version="v1")
+        other_version = receipt("old-schedule", 2, version="v1")
+        for item in (old, other_version,
+                     receipt("different-binding", 4, binding="bind-other")):
+            with self.subTest(message=item.message.message_id):
+                report = board_health([item], settings, now=at(10))
+                self.assertEqual(len(signals(report, "quiet")), 1)
+                self.assertIsNone(report["roster"][0]["last_tick_at"])
+                self.assertEqual(report["diagnostics"][0]["classification"], "other-binding")
+        # No identity component may be inferred from actor/session alone.
+        for kwargs in ({"generation": None, "binding": None}, {"binding": None},
+                       {"version": None}, {"generation": 1}):
+            with self.subTest(missing=kwargs):
+                report = board_health([receipt("missing", 1, **kwargs)], settings, now=at(10))
+                self.assertEqual(signals(report, "quiet")[0]["coverage"], "unknown")
+                self.assertIsNone(report["roster"][0]["last_tick_at"])
+                self.assertEqual(report["diagnostics"][0]["classification"], "unresolved-binding")
+        # HB-1's exact binding ID and schedule version identify the current
+        # generation even if the receipt does not repeat the generation.
+        exact = receipt("exact-binding", 5, generation=None)
+        self.assertEqual(signals(board_health([exact], settings, now=at(10)), "quiet"), [])
+        current = receipt("current", 5, minute=6)
+        # Historical receipts using the same slot ID do not poison or
+        # supply the active binding's execution. Arrival order is irrelevant.
+        for order in ([old, other_version, current], [current, other_version, old]):
+            report = board_health(order, settings, now=at(10))
+            self.assertEqual(signals(report, "quiet"), [])
+            entry = report["roster"][0]
+            self.assertEqual(entry["binding_id"], "bind-2")
+            self.assertEqual(entry["schedule_version"], "v2")
+            self.assertEqual(entry["last_tick_at"], at(6).isoformat())
+            self.assertEqual(entry["last_tick_binding_id"], "bind-2")
+            self.assertEqual(entry["last_tick_binding_generation"], 2)
+            self.assertEqual(entry["last_tick_schedule_version"], "v2")
+            self.assertIn("last_tick_schedule_version=v2", health.render_report(report))
+        # The exact review witness also works with only generation declared.
+        generation_only = health_settings({"members": [self.member(slots=[600],
+            binding_generation=2)], "quiet_window_hours": 2, "quiet_missed_slots": 1})
+        for body in ("binding-generation: 1\n", "tick\n"):
+            report = board_health([obs(msg("unbound", kind="TICK", body=body), 1, at(5))],
+                                  generation_only, now=at(10))
+            self.assertEqual(len(signals(report, "quiet")), 1)
+            self.assertIsNone(report["roster"][0]["last_tick_at"])
+        valid = obs(msg("generation-2", kind="TICK", body="binding-generation: 2\n"), 1, at(5))
+        self.assertEqual(signals(board_health([valid], generation_only, now=at(10)), "quiet"), [])
+        # Reusing a slot ID under a different schedule version must not
+        # poison its new explicit occurrence mapping. Both current slots
+        # have their own receipts; the historical one supplies neither.
+        half_hourly = health_settings({"members": [{**member, "slots": [600, 630]}],
+                                       "quiet_window_hours": 2, "quiet_missed_slots": 1})
+        current_first = obs(msg("first", kind="TICK", body=(
+            "slot-id: different-id\nscheduled-for: " + at(0).isoformat() + "\n"
+            "binding-id: bind-2\nschedule-version: v2\n")), 6, at(5))
+        current_second = obs(msg("second", kind="TICK", body=(
+            "slot-id: slot-1000\nscheduled-for: " + at(30).isoformat() + "\n"
+            "binding-id: bind-2\nschedule-version: v2\n")), 7, at(35))
+        report = board_health([old, other_version, current_first, current_second],
+                              half_hourly, now=at(40))
+        self.assertEqual(signals(report, "quiet"), [])
+        self.assertEqual(report["roster"][0]["last_tick_at"], at(35).isoformat())
+        retired = health_settings({"members": [{**member, "custody": "retired"}]})
+        report = board_health([current], retired, now=at(10))
+        self.assertEqual(signals(report, "quiet"), [])
+        self.assertIsNone(report["roster"][0]["last_tick_at"])
+
+    def test_binding_and_schedule_fixture_metadata_and_payload_reconciliation(self):
+        at = lambda mm: NOW.replace(hour=10, minute=mm)
+        member = self.member(slots=[600], binding_generation=2,
+                             binding_id="bind-2", schedule_version="v2")
+        settings = health_settings({"members": [member], "quiet_window_hours": 2,
+                                    "quiet_missed_slots": 1})
+        # The HB-1 snake_case vocabulary is recognized in exact body fields.
+        wire = format_message(msg("tick-id", kind="TICK", body=(
+            "slot_id: slot-1\nscheduled_for: " + at(0).isoformat() + "\n"
+            "binding_id: bind-2\nbinding_generation: 2\nschedule_version: v2\n"
+            "tick_started_at: " + at(5).isoformat() + "\n")), extra_types=EXTRA)
+        tick = {"binding_id": "bind-2", "binding_generation": 2,
+                "schedule_version": "v2", "slot_id": "slot-1"}
+        item = {"message": wire, "observed_at": at(5).isoformat(), "tick": tick}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, "ticks.json")
+            def report(items):
+                path.write_text(json.dumps(items), encoding="utf-8")
+                return board_health(load_fixture(path, extra_types=EXTRA), settings, now=at(10))
+            self.assertEqual(signals(report([item]), "quiet"), [])
+            for name, value in (("binding_id", "wrong"), ("binding_generation", 1),
+                                ("schedule_version", "v1"), ("schedule_version", "")):
+                with self.subTest(name=name, value=value):
+                    # Contradictory nested/flat metadata, even on identical
+                    # native bytes, never supplies current execution.
+                    result = report([{**item, name: value}])
+                    self.assertEqual(signals(result, "quiet")[0]["coverage"], "unknown")
+                    self.assertIsNone(result["roster"][0]["last_tick_at"])
+                    result = report([item, {**item, "tick": {**tick, name: value}}])
+                    self.assertEqual(signals(result, "quiet")[0]["coverage"], "unknown")
+                    self.assertEqual({d["classification"] for d in result["diagnostics"]},
+                                     {"logical-conflict"})
+            # Repeated aliases and a missing/empty body version cannot
+            # be hidden by otherwise valid metadata.
+            for body in ("schedule-version: v2\n", "binding-id:\n"):
+                result = report([{**item, "message": wire + body}])
+                self.assertEqual(signals(result, "quiet")[0]["coverage"], "unknown")
+                self.assertIsNone(result["roster"][0]["last_tick_at"])
+
+    def test_nested_list_tick_example_does_not_serve_slot(self):
+        settings = self._single_slot_settings()
+        for example in ("- ```\n  tick-started: 2026-12-10T10:05:00Z\n  ```\n",
+                        "1. Example\n   ~~~\n   tick-started: 2026-12-10T10:05:00Z\n   ~~~\n"):
+            status = obs(msg("example", body=example), 1, NOW.replace(hour=10, minute=5))
+            report = board_health([status], settings, now=NOW.replace(hour=10, minute=10))
+            self.assertIsNone(report["roster"][0]["last_tick_at"])
+            self.assertIn("missed 1 of 1", signals(report, "quiet")[0]["observed"])
+
 class AskTests(unittest.TestCase):
     def ask(self, when, message_id="ask-1"):
         return obs(msg(message_id, kind="REQUEST", body="decision please\n"),
@@ -644,7 +772,13 @@ class AskTests(unittest.TestCase):
                     "    supersedes: ask-1\n", "<!--\nsupersedes: ask-1\n-->\n",
                     "Example <!-- hidden\nsupersedes: ask-1\n-->\n",
                     "Example <!-- first --> prose <!-- second\nsupersedes: ask-1\n-->\n",
-                    "Example <!--\n```\nsupersedes: ask-1\n-->\n")
+                    "Example <!--\n```\nsupersedes: ask-1\n-->\n",
+                    "- ```\n  supersedes: ask-1\n  ```\n",
+                    "1. ~~~text\n   supersedes: ask-1\n   ~~~\n",
+                    "- Example\n  ```\n  supersedes: ask-1\n  ```\n",
+                    "- Example\n  - ```\n    supersedes: ask-1\n    ```\n",
+                    "- > Example\n  supersedes: ask-1\n",
+                    "- Example\nsupersedes: ask-1\n")
         for example in examples:
             with self.subTest(example=example):
                 replacement = obs(msg("ask-2", kind="REQUEST",
@@ -664,6 +798,17 @@ class AskTests(unittest.TestCase):
         report = board_health([ask, different], health_settings(), now=NOW)
         self.assertIn("ask-1", [f["subject"] for f in signals(report, "unanswered-ask")])
 
+
+    def test_genuine_fields_after_nested_fence_remain_asserted(self):
+        ask = self.ask(NOW - timedelta(hours=48))
+        example = "- ```\n  supersedes: other\n  ```\n"
+        # A dedented line after a closed nested fence is a genuine field;
+        # a blank separator must also preserve the existing 1-space form.
+        for assertion in ("supersedes: ask-1\n", "\n supersedes: ask-1\n"):
+            replacement = obs(msg("ask-2", kind="REQUEST", body=example + assertion),
+                              2, NOW - timedelta(hours=47))
+            report = board_health([ask, replacement], health_settings(), now=NOW)
+            self.assertNotIn("ask-1", [f["subject"] for f in signals(report, "unanswered-ask")])
 
 class LoadTests(unittest.TestCase):
     def test_total_and_per_actor_thresholds_from_settings(self):
@@ -1088,7 +1233,7 @@ class MergeTests(unittest.TestCase):
                     # Exercise the actual health adapter at the HB-2a seam;
                     # a separate transport test exercises the real reader.
                     with patch.object(health, "read_board", return_value=SimpleNamespace(
-                            messages=native, cache_stats={})):
+                            messages=native, cache_stats={}, segments=(1,))):
                         live, _ = collect_from_board(None, repository="example/repo",
                                                      root_issue=1, run="run-1")
                     self.assertEqual([o.payload_digest for o in live], [m.digest for m in native])
@@ -1100,6 +1245,27 @@ class MergeTests(unittest.TestCase):
                                          int(classification == "logical-conflict"))
                         self.assertEqual(report["signal_coverage"]["load"]["timed_observations"]
                                          + report["signal_coverage"]["load"]["untimed_observations"], 3)
+
+    def test_nested_list_examples_cannot_assert_review_or_close_forms(self):
+        settings = health_settings({"reviewer_roles": ["manager"]})
+        close = "task: HB-9\nhead: abc123\nevidence: proof-1\n"
+        review = "task: HB-9\nhead: abc123\nverdict: ACCEPT\nreceipt: rcpt-1\n"
+        def nested(form):
+            return "- ```\n" + "".join("  " + line for line in form.splitlines(True)) + "  ```\n"
+        merge = self.merge(close)
+        hidden = self.review(2, NOW - timedelta(hours=1), body=nested(review))
+        self.assertEqual(len(signals(board_health([merge, hidden], settings, now=NOW),
+                                     "merge-without-review")), 1)
+        bad = self.merge(nested(close))
+        self.assertEqual(len(signals(board_health([bad], settings, now=NOW), "closed-line")), 1)
+        valid = self.review(2, NOW - timedelta(hours=1), body=review)
+        for suffix in ("", "head:\n", " head: other\n"):
+            # A hidden duplicate cannot invalidate a genuine form. A
+            # genuine empty or repeated field after the list still must.
+            actual = self.merge(nested("head: hidden\n") + close + suffix)
+            result = board_health([actual, valid], settings, now=NOW)
+            self.assertEqual(len(signals(result, "closed-line")), int(bool(suffix)))
+            self.assertEqual(len(signals(result, "merge-without-review")), int(bool(suffix)))
 
 class MovedDependencyTests(unittest.TestCase):
     def settings(self, pin="aaa111"):
@@ -1845,6 +2011,81 @@ class RosterTests(unittest.TestCase):
         self.assertEqual(entry["custody"], "retired")
         self.assertIsNone(entry["next_expected_tick"])
 
+
+class ContinuationOrderTests(unittest.TestCase):
+    def witnesses(self):
+        ask = msg("ask-1", kind="REQUEST", body="please decide\n")
+        answer = msg("decision-1", frm="lead", frm_session="lead-1", to="worker",
+                     to_session="work-1", kind="DECISION", reply_to="ask-1")
+        progress = msg("later-status", body="done waiting\n")
+        return ask, answer, progress
+
+    def assert_chain(self, observations):
+        # Shuffled input must preserve an already verified segment order.
+        for order in (observations, list(reversed(observations))):
+            report = board_health(order, health_settings(), now=NOW, expected_run="run-1")
+            self.assertEqual(signals(report, "unanswered-ask"), [])
+            roster = {e["subject"]: e for e in report["roster"]}
+            self.assertEqual(roster["lead/lead-1"]["waiting_on"], [])
+            self.assertEqual(roster["worker/work-1"]["segments"], [200, 190])
+            self.assertEqual(roster["worker/work-1"]["last_comment_id"], 12)
+            replays = [d for d in report["diagnostics"] if d["classification"] == "logical-replay"]
+            self.assertEqual(len(replays), 1)
+            self.assertEqual(replays[0]["segment_issue"], 190)
+            self.assertEqual(replays[0]["segment_position"], 1)
+            self.assertEqual(replays[0]["comment_id"], 11)
+            self.assertIn("issue 200 comment 100", replays[0]["reason"])
+            self.assertEqual(report["signal_coverage"]["load"]["timed_observations"]
+                             + report["signal_coverage"]["load"]["untimed_observations"], 4)
+
+    def test_fixture_explicit_and_declared_continuation_order(self):
+        ask, answer, progress = self.witnesses()
+        data = [{"message": format_message(m), "segment_issue": issue,
+                 "comment_id": cid, "observed_at": NOW.isoformat()}
+                for m, issue, cid in ((ask, 200, 100), (answer, 190, 10),
+                                      (ask, 190, 11), (progress, 190, 12))]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, "board.json")
+            path.write_text(json.dumps(data), encoding="utf-8")
+            self.assert_chain(load_fixture(path))
+            explicit = [{**item, "segment_position": 0 if item["segment_issue"] == 200 else 1}
+                        for item in data]
+            path.write_text(json.dumps(list(reversed(explicit))), encoding="utf-8")
+            self.assert_chain(load_fixture(path))
+            explicit[1]["segment_position"] = 0
+            path.write_text(json.dumps(explicit), encoding="utf-8")
+            with self.assertRaisesRegex(HealthError, "inconsistent board continuation"):
+                load_fixture(path)
+
+    def test_verified_reader_continuation_resolves_ask_and_replay(self):
+        ask, answer, progress = self.witnesses()
+        def comment(cid, message):
+            return {"id": cid, "body": format_message(message), "user": {"login": "sender"}}
+
+        class Reader:
+            # Only transport is fake. HB-2a verifies both links, then reads
+            # the real continuation stream in root-to-successor order.
+            stats = {}
+            def get_issue(self, repository, issue):
+                if issue == 200:
+                    return {"comments": 1, "body": (
+                        "otto-board-continuation: successor=example/repo#190 board=b run=run-1")}
+                if issue == 190:
+                    return {"comments": 3, "body": (
+                        "otto-board-continuation: predecessor=example/repo#200 board=b run=run-1")}
+                raise AssertionError(issue)
+
+            def get_comments_page(self, repository, issue, page):
+                self_case.assertEqual(page, 1)
+                return ([comment(100, ask)] if issue == 200 else
+                        [comment(10, answer), comment(11, ask), comment(12, progress)])
+
+        self_case = self
+        observations, _ = collect_from_board(Reader(), repository="example/repo",
+            root_issue=200, run="run-1", logical_board="b")
+        self.assertEqual([(o.segment_issue, o.segment_position) for o in observations],
+                         [(200, 0), (190, 1), (190, 1), (190, 1)])
+        self.assert_chain(observations)
 
 class SettingsTests(unittest.TestCase):
     def test_defaults_name_the_module_as_source(self):
