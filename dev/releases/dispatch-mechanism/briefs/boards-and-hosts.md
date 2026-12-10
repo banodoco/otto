@@ -77,11 +77,17 @@ The cards in each project's tasks table are the queue. Do not copy them here.
 
 ## Launch
 
-The Lead creates this lane's session as an idle placeholder and gives the owner its link with this line. The owner sends it in that session:
+The owner started this lane's orchestrator on 10 December 2026 as a local OMP session, after claude.ai was restricted, and sent it this line:
 
 ~~~text
-You are boards-hosts-orchestrator for the boards-and-hosts lane of Otto's dispatch mechanism release in banodoco/otto. Read dev/releases/dispatch-mechanism.md on main, then dev/releases/dispatch-mechanism/briefs/boards-and-hosts.md and the bootstrap it links, dispatcher option and Lane launch first. The brief is your whole job. First use lane board #176, push both project branches from main, and open and merge your records PR as Lane launch says. Then create one Claude cloud worker each for HB-1 and DS-1, with GO on each project board. Set your check-in at :17 and :47. Then give me the dispatcher's LAUNCH, from the bootstrap's dispatcher launch message, to paste into a new OMP session on my computer. Report every 30 minutes on your lane board to otto-lead, whose board is https://github.com/banodoco/otto/issues/174.
+You are boards-hosts-orchestrator for the boards-and-hosts lane of Otto's dispatch mechanism release in banodoco/otto. Read dev/releases/dispatch-mechanism.md on main, then dev/releases/dispatch-mechanism/briefs/boards-and-hosts.md and the bootstrap it links, dispatcher option and Lane launch first. The brief is your whole job. First use lane board #176, push both project branches from main, and open and merge your records PR as Lane launch says. Set your check-in at :17 and :47. Then give me the dispatcher's LAUNCH, from the bootstrap's dispatcher launch message, to paste into a new OMP session on my computer. Report every 30 minutes on your lane board to otto-lead, whose board is https://github.com/banodoco/otto/issues/174.
 ~~~
+
+The owner's launch message as sent also said to create one Claude cloud worker each for HB-1 and DS-1. The owner corrected that on 10 December 2026: the dispatcher launches every task worker, HB-1 and DS-1 included, and the orchestrator creates none.
+
+### Dispatcher launch
+
+The dispatcher's filled `LAUNCH boards-hosts-manager` is [on the lane board](https://github.com/banodoco/otto/issues/176#issuecomment-7571326741). The owner pastes it into a new OMP session on the owner's computer. It assigns every worker to `boards-hosts-manager`: HB-1 and DS-1 go to ChatGPT chats at Pro on the orchestrator's `GO`, and no author starts before the dispatcher.
 
 ## Relationships
 
@@ -89,3 +95,4 @@ You are boards-hosts-orchestrator for the boards-and-hosts lane of Otto's dispat
 | --- | --- | --- |
 | includes-project | project:agent-hosts-and-boards | included |
 | includes-project | project:declared-workspace-shapes | included |
+
