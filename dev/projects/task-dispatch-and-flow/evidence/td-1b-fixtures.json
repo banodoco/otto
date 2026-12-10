@@ -2456,7 +2456,410 @@
           "call-a",
           "call-b"
         ],
-        "both_preview_before_either_commit": true
+        "both_preview_before_either_commit": true,
+        "topology_variants": [
+          {
+            "id": "overlap-route",
+            "routes": [
+              {
+                "id": "r1",
+                "account": "account:a",
+                "limit": 1
+              },
+              {
+                "id": "r2",
+                "account": "account:b",
+                "limit": 1
+              }
+            ],
+            "pools": [
+              {
+                "id": "p1",
+                "routes": [
+                  "r1"
+                ],
+                "limit": 1,
+                "coordinator_binding": "coordinator:one",
+                "store": "capacity/p1",
+                "custody_lock_dir": "custody/workspace",
+                "lane_limits": {
+                  "alpha": 1
+                },
+                "new_starts_per_slot": {
+                  "alpha": 1
+                }
+              },
+              {
+                "id": "p2",
+                "routes": [
+                  "r1",
+                  "r2"
+                ],
+                "limit": 1,
+                "coordinator_binding": "coordinator:one",
+                "store": "capacity/p2",
+                "custody_lock_dir": "custody/workspace",
+                "lane_limits": {
+                  "alpha": 1
+                },
+                "new_starts_per_slot": {
+                  "alpha": 1
+                }
+              }
+            ],
+            "both_callers_preview_last_slot": true
+          },
+          {
+            "id": "overlap-account-alias",
+            "routes": [
+              {
+                "id": "r1",
+                "account": "account:a",
+                "limit": 1
+              },
+              {
+                "id": "r2",
+                "account": "alias:a",
+                "limit": 1
+              }
+            ],
+            "verified_account_aliases": {
+              "alias:a": "account:a"
+            },
+            "pools": [
+              {
+                "id": "p1",
+                "routes": [
+                  "r1"
+                ],
+                "limit": 1,
+                "coordinator_binding": "coordinator:one",
+                "store": "capacity/p1",
+                "custody_lock_dir": "custody/workspace",
+                "lane_limits": {
+                  "alpha": 1
+                },
+                "new_starts_per_slot": {
+                  "alpha": 1
+                }
+              },
+              {
+                "id": "p2",
+                "routes": [
+                  "r2"
+                ],
+                "limit": 1,
+                "coordinator_binding": "coordinator:one",
+                "store": "capacity/p2",
+                "custody_lock_dir": "custody/workspace",
+                "lane_limits": {
+                  "alpha": 1
+                },
+                "new_starts_per_slot": {
+                  "alpha": 1
+                }
+              }
+            ],
+            "both_callers_preview_last_slot": true
+          },
+          {
+            "id": "disjoint",
+            "routes": [
+              {
+                "id": "r1",
+                "account": "account:a",
+                "limit": 1
+              },
+              {
+                "id": "r2",
+                "account": "account:b",
+                "limit": 1
+              }
+            ],
+            "pools": [
+              {
+                "id": "p1",
+                "routes": [
+                  "r1"
+                ],
+                "limit": 1,
+                "coordinator_binding": "coordinator:one",
+                "store": "capacity/p1",
+                "custody_lock_dir": "custody/workspace",
+                "lane_limits": {
+                  "alpha": 1
+                },
+                "new_starts_per_slot": {
+                  "alpha": 1
+                }
+              },
+              {
+                "id": "p2",
+                "routes": [
+                  "r2"
+                ],
+                "limit": 1,
+                "coordinator_binding": "coordinator:one",
+                "store": "capacity/p2",
+                "custody_lock_dir": "custody/workspace",
+                "lane_limits": {
+                  "alpha": 1
+                },
+                "new_starts_per_slot": {
+                  "alpha": 1
+                }
+              }
+            ],
+            "verified_store_ids": {
+              "p1": "store:p1",
+              "p2": "store:p2"
+            },
+            "verified_custody_domain": "coordinator:one/custody/workspace",
+            "slot": {
+              "binding": "dispatcher:alpha",
+              "slot_id": "slot-1",
+              "schedule_version": 1
+            },
+            "callers": [
+              {
+                "id": "call-a",
+                "task": "task:alpha/A-1",
+                "route": "r1",
+                "pool": "p1",
+                "lane": "alpha",
+                "expected_revision": 7
+              },
+              {
+                "id": "call-b",
+                "task": "task:alpha/A-2",
+                "route": "r2",
+                "pool": "p2",
+                "lane": "alpha",
+                "expected_revision": 7
+              }
+            ],
+            "initial": {
+              "p1": {
+                "revision": 7,
+                "charge": 0,
+                "used_starts": 0
+              },
+              "p2": {
+                "revision": 7,
+                "charge": 0,
+                "used_starts": 0
+              }
+            },
+            "both_preview_before_either_commit": true
+          },
+          {
+            "id": "global-budget",
+            "routes": [
+              {
+                "id": "r1",
+                "account": "account:a",
+                "limit": 1
+              },
+              {
+                "id": "r2",
+                "account": "account:b",
+                "limit": 1
+              }
+            ],
+            "pools": [
+              {
+                "id": "p1",
+                "routes": [
+                  "r1"
+                ],
+                "limit": 1,
+                "coordinator_binding": "coordinator:one",
+                "store": "capacity/p1",
+                "custody_lock_dir": "custody/workspace",
+                "lane_limits": {
+                  "alpha": 1
+                },
+                "new_starts_per_slot": {
+                  "alpha": 1
+                }
+              },
+              {
+                "id": "p2",
+                "routes": [
+                  "r2"
+                ],
+                "limit": 1,
+                "coordinator_binding": "coordinator:one",
+                "store": "capacity/p2",
+                "custody_lock_dir": "custody/workspace",
+                "lane_limits": {
+                  "alpha": 1
+                },
+                "new_starts_per_slot": {
+                  "alpha": 1
+                }
+              }
+            ],
+            "undeclared_global_lane_limit": {
+              "alpha": 1
+            },
+            "undeclared_global_start_limit": {
+              "alpha": 1
+            }
+          },
+          {
+            "id": "split-custody",
+            "routes": [
+              {
+                "id": "r1",
+                "account": "account:a",
+                "limit": 1
+              },
+              {
+                "id": "r2",
+                "account": "account:b",
+                "limit": 1
+              }
+            ],
+            "pools": [
+              {
+                "id": "p1",
+                "routes": [
+                  "r1"
+                ],
+                "limit": 1,
+                "coordinator_binding": "coordinator:one",
+                "store": "capacity/p1",
+                "custody_lock_dir": "custody/workspace",
+                "lane_limits": {
+                  "alpha": 1
+                },
+                "new_starts_per_slot": {
+                  "alpha": 1
+                }
+              },
+              {
+                "id": "p2",
+                "routes": [
+                  "r2"
+                ],
+                "limit": 1,
+                "coordinator_binding": "coordinator:one",
+                "store": "capacity/p2",
+                "custody_lock_dir": "custody/other",
+                "lane_limits": {
+                  "alpha": 1
+                },
+                "new_starts_per_slot": {
+                  "alpha": 1
+                }
+              }
+            ]
+          },
+          {
+            "id": "aliased-store",
+            "routes": [
+              {
+                "id": "r1",
+                "account": "account:a",
+                "limit": 1
+              },
+              {
+                "id": "r2",
+                "account": "account:b",
+                "limit": 1
+              }
+            ],
+            "pools": [
+              {
+                "id": "p1",
+                "routes": [
+                  "r1"
+                ],
+                "limit": 1,
+                "coordinator_binding": "coordinator:one",
+                "store": "capacity/p1",
+                "custody_lock_dir": "custody/workspace",
+                "lane_limits": {
+                  "alpha": 1
+                },
+                "new_starts_per_slot": {
+                  "alpha": 1
+                }
+              },
+              {
+                "id": "p2",
+                "routes": [
+                  "r2"
+                ],
+                "limit": 1,
+                "coordinator_binding": "coordinator:one",
+                "store": "capacity/p2",
+                "custody_lock_dir": "custody/workspace",
+                "lane_limits": {
+                  "alpha": 1
+                },
+                "new_starts_per_slot": {
+                  "alpha": 1
+                }
+              }
+            ],
+            "verified_store_ids": {
+              "p1": "store:same",
+              "p2": "store:same"
+            }
+          },
+          {
+            "id": "missing-lane-budget",
+            "routes": [
+              {
+                "id": "r1",
+                "account": "account:a",
+                "limit": 1
+              },
+              {
+                "id": "r2",
+                "account": "account:b",
+                "limit": 1
+              }
+            ],
+            "pools": [
+              {
+                "id": "p1",
+                "routes": [
+                  "r1"
+                ],
+                "limit": 1,
+                "coordinator_binding": "coordinator:one",
+                "store": "capacity/p1",
+                "custody_lock_dir": "custody/workspace",
+                "lane_limits": {
+                  "alpha": 1
+                },
+                "new_starts_per_slot": {
+                  "alpha": 1
+                }
+              },
+              {
+                "id": "p2",
+                "routes": [
+                  "r2"
+                ],
+                "limit": 1,
+                "coordinator_binding": "coordinator:one",
+                "store": "capacity/p2",
+                "custody_lock_dir": "custody/workspace",
+                "lane_limits": {
+                  "alpha": 1
+                },
+                "new_starts_per_slot": {}
+              }
+            ],
+            "eligible_lanes": [
+              "alpha"
+            ]
+          }
+        ]
       },
       "expected": {
         "committed": [
@@ -2468,9 +2871,81 @@
         "final_revision": 8,
         "final_charge": 1,
         "reverse_order_winner": "call-b",
-        "total_winners_in_either_order": 1
+        "total_winners_in_either_order": 1,
+        "topology_variants": {
+          "overlap-route": {
+            "configuration": "refused",
+            "code": "overlapping-capacity-pools",
+            "located_pools": [
+              "p1",
+              "p2"
+            ],
+            "commits": 0,
+            "reservation_posts": 0
+          },
+          "overlap-account-alias": {
+            "configuration": "refused",
+            "code": "overlapping-capacity-pools",
+            "located_pools": [
+              "p1",
+              "p2"
+            ],
+            "commits": 0,
+            "reservation_posts": 0
+          },
+          "disjoint": {
+            "configuration": "valid",
+            "committed": [
+              "call-a",
+              "call-b"
+            ],
+            "reverse_order_committed": [
+              "call-b",
+              "call-a"
+            ],
+            "final": {
+              "p1": {
+                "revision": 8,
+                "charge": 1,
+                "used_starts": 1
+              },
+              "p2": {
+                "revision": 8,
+                "charge": 1,
+                "used_starts": 1
+              }
+            },
+            "reservation_posts": 2,
+            "repeated_start_in_either_pool": "refused",
+            "other_pool_budget_not_consumed_by_first": true
+          },
+          "global-budget": {
+            "configuration": "refused",
+            "reason": "global/nonlocal limits not in v1 schema",
+            "commits": 0,
+            "reservation_posts": 0
+          },
+          "split-custody": {
+            "configuration": "refused",
+            "reason": "different verified custody domains",
+            "commits": 0,
+            "reservation_posts": 0
+          },
+          "aliased-store": {
+            "configuration": "refused",
+            "reason": "same verified capacity store identity for distinct pools",
+            "commits": 0,
+            "reservation_posts": 0
+          },
+          "missing-lane-budget": {
+            "configuration": "refused",
+            "reason": "missing explicit pool-local lane start budget",
+            "commits": 0,
+            "reservation_posts": 0
+          }
+        }
       },
-      "note": ""
+      "note": "RS1.5 adds topology inputs to the original single-pool race; configuration fragments use fake verified bindings and abbreviated common route fields. Invalid configurations are refused before admission or effects. The valid disjoint trace has two distinct tasks, not two claims for one task (C03). Lane and HB slot identity suffixes are intentionally equal across pools."
     },
     {
       "id": "A04",
@@ -3587,15 +4062,191 @@
           "worker-1",
           "worker-2"
         ],
-        "both_observed_unheld": true
+        "both_observed_unheld": true,
+        "cross_route_variants": {
+          "task": "task:alpha/A-1",
+          "initial_custody": null,
+          "topology": "A03/disjoint",
+          "callers": [
+            {
+              "id": "call-a",
+              "holder": "worker-1",
+              "task": "task:alpha/A-1",
+              "route": "r1",
+              "pool": "p1",
+              "operation_id": "claim-a",
+              "allocation_id": "alloc-a",
+              "expected_revision": 7,
+              "event_id": "reserve-a"
+            },
+            {
+              "id": "call-b",
+              "holder": "worker-2",
+              "task": "task:alpha/A-1",
+              "route": "r2",
+              "pool": "p2",
+              "operation_id": "claim-b",
+              "allocation_id": "alloc-b",
+              "expected_revision": 7,
+              "event_id": "reserve-b"
+            }
+          ],
+          "both_preview_unheld_before_commit": true,
+          "variants": [
+            {
+              "id": "confirmed",
+              "order": [
+                "call-a",
+                "call-b"
+              ],
+              "first_post": "confirmed",
+              "board_after_first": [
+                "reserve-a"
+              ]
+            },
+            {
+              "id": "reverse",
+              "order": [
+                "call-b",
+                "call-a"
+              ],
+              "first_post": "confirmed",
+              "board_after_first": [
+                "reserve-b"
+              ]
+            },
+            {
+              "id": "unknown-post",
+              "order": [
+                "call-a",
+                "call-b"
+              ],
+              "first_post": "unknown",
+              "board_coverage": "complete",
+              "board_after_first": [],
+              "first_capacity_observation": {
+                "pool": "p1",
+                "store_identity": "store:p1",
+                "revision": 8,
+                "coverage": "complete",
+                "receipt": {
+                  "operation_id": "claim-a",
+                  "allocation_id": "alloc-a",
+                  "task": "task:alpha/A-1",
+                  "route": "r1",
+                  "pool": "p1",
+                  "expected_event_id": "reserve-a",
+                  "outcome": "unknown"
+                }
+              },
+              "reconcile": {
+                "verified_event": "reserve-a",
+                "operation_id": "claim-a",
+                "allocation_id": "alloc-a",
+                "task": "task:alpha/A-1",
+                "attempt": "reserve-a",
+                "pool": "p1"
+              }
+            },
+            {
+              "id": "unknown-coverage",
+              "order": [
+                "call-b"
+              ],
+              "board_coverage": "complete",
+              "board_after_first": [],
+              "other_relevant_store": {
+                "pool": "p1",
+                "coverage": "unavailable"
+              }
+            }
+          ]
+        }
       },
       "expected": {
         "holder": "worker-1",
         "reservation_posts": 1,
         "worker_2_refusal": "task-held",
-        "refusal_names_reservation": true
+        "refusal_names_reservation": true,
+        "cross_route_variants": {
+          "confirmed": {
+            "holder": "worker-1",
+            "attempt": "reserve-a",
+            "refused": "call-b",
+            "refusal": "task-held",
+            "reservation_posts": 1,
+            "allocation_receipts": 1,
+            "charges": {
+              "p1": 1,
+              "p2": 0
+            },
+            "starts": {
+              "p1": 1,
+              "p2": 0
+            }
+          },
+          "reverse": {
+            "holder": "worker-2",
+            "attempt": "reserve-b",
+            "refused": "call-a",
+            "refusal": "task-held",
+            "reservation_posts": 1,
+            "allocation_receipts": 1,
+            "charges": {
+              "p1": 0,
+              "p2": 1
+            },
+            "starts": {
+              "p1": 0,
+              "p2": 1
+            }
+          },
+          "unknown-post": {
+            "before_reconciliation": {
+              "authoritative_attempt": null,
+              "custody_intent": "claim-a",
+              "refused": "call-b",
+              "refusal": "pending-or-unknown custody",
+              "reservation_posts": 1,
+              "allocation_receipts": 1,
+              "charges": {
+                "p1": 1,
+                "p2": 0
+              },
+              "unknown_charge": 1,
+              "starts": {
+                "p1": 1,
+                "p2": 0
+              }
+            },
+            "after_reconciliation": {
+              "holder": "worker-1",
+              "attempt": "reserve-a",
+              "reservation_posts": 1,
+              "allocation_receipts": 1,
+              "charges": {
+                "p1": 1,
+                "p2": 0
+              },
+              "unknown_charge": 0,
+              "starts": {
+                "p1": 1,
+                "p2": 0
+              },
+              "second_claim_refusal": "task-held",
+              "retry_new_posts": 0
+            }
+          },
+          "unknown-coverage": {
+            "refused": "call-b",
+            "refusal": "unknown relevant custody coverage",
+            "new_receipts": 0,
+            "new_starts": 0,
+            "new_posts": 0
+          }
+        }
       },
-      "note": ""
+      "note": "RS1.5: two callers choose routes in different valid disjoint pools with independent capacity revisions. Both hold the same canonical TaskRef guard before the selected pool lock. Revalidate exact-task board custody and RS1.3 task-relevant pending receipts across both pools; no event is fabricated for an unknown POST. The loser must not consume capacity or a start. Missing relevant store coverage and failure to acquire the common guard refuse; distinct tasks in A03 still progress independently."
     },
     {
       "id": "C04",
