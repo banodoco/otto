@@ -188,7 +188,8 @@ def _resolve_prerequisite(token, milestone, written, owner_refs=()):
     and are refused at the dependent's row rather than silently picked.
     A bare interpretation whose owner ID is shared by several read
     owners is ambiguous in its own right, even when only one of them
-    carries the named key.
+    carries the named key, and stays ambiguous through the final
+    decision even when another split yields the sole matching milestone.
     """
     location = milestone.row.source
     known_owners = set(owner_refs) | {identity.owner for identity in written}
@@ -249,12 +250,15 @@ def _resolve_prerequisite(token, milestone, written, owner_refs=()):
             f"{milestone.identity}: competing matches {names}")
     if len(matches) == 1:
         identity, via_ambiguous_bare = next(iter(matches.items()))
-        if not via_ambiguous_bare:
+        if not via_ambiguous_bare and not ambiguous_bare:
             return identity
-        # The sole match arrived through an ambiguous bare split; name
-        # that split's owners (every read owner sharing the bare ID).
+        # The sole match arrived through an ambiguous bare split, or a
+        # competing bare split's owner ID is shared by several read
+        # owners even though it contributed no match; name that split's
+        # owners (every read owner sharing the bare ID).
         owners = next((group for group in ambiguous_bare
-                       if identity.owner in group), {identity.owner})
+                       if identity.owner in group),
+                      ambiguous_bare[0] if ambiguous_bare else {identity.owner})
         names = ", ".join(str(owner) for owner in sorted(owners, key=str))
         raise LocatedError(
             location,

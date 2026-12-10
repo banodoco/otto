@@ -388,6 +388,43 @@ class ColonReferenceTests(MilestoneFixture):
             ])
 
 
+    def test_ambiguous_bare_owner_refused_despite_colon_owner_match(self):
+        # The token's bare split at the first colon (owner "alpha", key
+        # "phase:review") is ambiguous between project:alpha and the
+        # empty-tabled campaign:alpha, independently of key existence.
+        # The split at the second colon yields the sole written match
+        # (project:alpha:phase's completed "review"); the outstanding
+        # bare-owner ambiguity must still refuse the reference at the
+        # dependent's row instead of letting build inherit readiness.
+        dependent = row("build", state="active",
+                        prerequisites="alpha:phase:review")
+        text_beta = document(dependent)
+        line = text_beta.splitlines().index(dependent) + 1
+        files = {
+            "projects/alpha/plan.md": document(
+                row("design", state="planned")),
+            "campaigns/alpha/plan.md": document(),
+            "projects/alpha-phase/plan.md": document(
+                row("review", state="complete")),
+            "projects/beta/plan.md": text_beta,
+        }
+        with self.assertRaises(LocatedError) as caught:
+            self.read(files, [
+                ("project", "alpha", "projects/alpha/plan.md"),
+                ("campaign", "alpha", "campaigns/alpha/plan.md"),
+                ("project", "alpha:phase", "projects/alpha-phase/plan.md"),
+                ("project", "beta", "projects/beta/plan.md"),
+            ], declarations=(table(), table(owner_kind="campaign")))
+        message = str(caught.exception)
+        self.assertIn("ambiguous milestone prerequisite "
+                      "'alpha:phase:review'", message)
+        self.assertIn("campaign:alpha", message)
+        self.assertIn("project:alpha", message)
+        source = caught.exception.source
+        self.assertEqual(f"{source.path}:{source.line}",
+                         f"projects/beta/plan.md:{line}")
+
+
 class ChronologyTests(MilestoneFixture):
     def assess_one(self, due, as_of, state="active", **overrides):
         files = {"projects/alpha/plan.md": document(row("a", state=state, due=due))}
