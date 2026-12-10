@@ -211,7 +211,8 @@ def exercise_pre_f6_front_door(test, root, candidate_starter, invoke):
     test.assertEqual(front.read_bytes(), original)
     test.assertTrue(evidence.is_file())
 
-    # Select only the three guidance paragraphs changed by F-6, rather than
+    # Select only the three guidance paragraphs changed by F-6 plus the
+    # "Declare a command" section appended by DT-4, rather than
     # overwriting an authored front door with the current starter.
     candidate_lines = candidate_starter.splitlines(keepends=True)
     desired = original
@@ -229,10 +230,21 @@ def exercise_pre_f6_front_door(test, root, candidate_starter, invoke):
         test.assertEqual(desired.count(old_lines[0]), 1)
         test.assertNotEqual(old_lines[0], new_lines[0])
         desired = desired.replace(old_lines[0], new_lines[0], 1)
+    # DT-4 appended "Declare a command" after the final pre-F6 paragraph.
+    # The reviewed update inserts that exact section before the authored
+    # Local notes, preserving them at the end of the front door.
+    test.assertEqual(candidate_starter.count(b"\n## Declare a command\n"), 1)
+    test.assertNotIn(b"Declare a command", PRE_F6_START)
+    declare_section = candidate_starter[
+        candidate_starter.index(b"\n## Declare a command\n"):]
+    test.assertTrue(desired.endswith(LOCAL_FRONT_DOOR_RULE))
+    desired = (desired[:-len(LOCAL_FRONT_DOOR_RULE)] + declare_section
+               + LOCAL_FRONT_DOOR_RULE)
     test.assertEqual(desired, candidate_starter + LOCAL_FRONT_DOOR_RULE)
     test.assertNotIn(b"run-contract", desired)
     test.assertIn(b"otto:operating-contract", desired)
     test.assertIn(b"otto:settings", desired)
+    test.assertIn(b"otto:workstreams/declare-a-command", desired)
 
     # Real Git context, but no real repository or consumer is touched.
     subprocess.run(["git", "init", "-q", str(root)], check=True, capture_output=True)
@@ -271,7 +283,7 @@ def exercise_pre_f6_front_door(test, root, candidate_starter, invoke):
         fromfile="existing agent/start.md", tofile="reviewed agent/start.md")))
     updates = {"agent/start.md": {
         "before": effect["before"], "owner": "README.md",
-        "authority": "scratch receipt: reviewed three guidance paragraphs only",
+        "authority": "scratch receipt: reviewed three guidance paragraphs and Declare a command section only",
     }}
     preview = setup(updates)
     test.assertFalse(preview["refusals"])
