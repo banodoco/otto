@@ -369,6 +369,23 @@ class WorkspaceConfig:
                                  if name not in DEFAULT_BOARD_TYPES})
 
 
+def parse_local_hook(value: str) -> str:
+    """Return the bare export name named by a `local:<name>` declaration.
+
+    The value is only inspected, never evaluated: anything other than the
+    `local:` prefix followed by one bare identifier (not a keyword) is
+    refused, including qualified names and expression-shaped strings.
+    """
+    if not isinstance(value, str) or not value.startswith("local:"):
+        raise ValueError(f"local hook {value!r} must have the form 'local:<name>'")
+    name = value[len("local:"):]
+    if not name.isidentifier() or keyword.iskeyword(name):
+        raise ValueError(
+            f"local hook {value!r} must name one bare callable export; "
+            "qualified names and expressions are not evaluated")
+    return name
+
+
 @dataclass(frozen=True)
 class Workspace:
     """Resolved root, immutable declaration, and sorted discovered sources.
@@ -442,6 +459,33 @@ class Workspace:
             raise self.source_map.error(declaration,
                                         f"adapter export {name!r} is missing or not callable")
         return value
+
+    def local_hook(self, value: str, *, declaration: KeyPath) -> Callable:
+        """Resolve a `local:<name>` hook to a callable of the loaded module.
+
+        Only the named bare export of the already-loaded workspace module is
+        resolved; the declaration value is never evaluated and no module is
+        imported from it. An invalid, missing or non-callable name fails
+        closed with a located refusal at the declaration, never a pass.
+        """
+        try:
+            name = parse_local_hook(value)
+        except ValueError as exc:
+            raise self.source_map.error(declaration, str(exc)) from exc
+        if self._module is None:
+            raise self.source_map.error(
+                declaration,
+                f"local hook {value!r} cannot resolve: no workspace module is loaded")
+        try:
+            hook = getattr(self._module, name, None)
+        except Exception as exc:
+            raise self.source_map.error(
+                declaration, f"local hook {value!r} cannot resolve: {exc}") from exc
+        if not callable(hook):
+            raise self.source_map.error(
+                declaration,
+                f"local hook {value!r} does not name a callable export of the workspace module")
+        return hook
 
 
 def _freeze(value):
