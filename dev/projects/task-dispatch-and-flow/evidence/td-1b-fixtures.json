@@ -1570,36 +1570,159 @@
     },
     {
       "id": "D05",
-      "owner": "TD-3",
+      "owner": "TD-7",
       "family": "decisions",
-      "title": "Manual condition stamp binds exact clause and source",
+      "title": "Preclaim manual condition stamp binds exact task, gate, clause, source and checker",
       "input": {
+        "card_state": {
+          "task": "task:alpha/stamped",
+          "lifecycle": "open",
+          "holder_state": "unheld",
+          "reservation_attempt": null,
+          "other_readiness_gates": "pass"
+        },
         "condition": {
+          "task": "task:alpha/stamped",
+          "gate": "readiness/manual-1",
           "id": "manual-1",
           "digest": "clause-v1",
-          "card_digest": "card-v1"
+          "card_digest": "card-v1",
+          "source_digest": "source-v1"
         },
         "stamp": {
+          "id": "decision-condition-1",
           "kind": "condition-confirmed",
+          "version": 1,
+          "task": "task:alpha/stamped",
+          "gate": "readiness/manual-1",
+          "decider": "actor:alpha/orchestrator/session-orch-a/g1",
+          "authority_source": "fixture-authority:alpha/manual-1",
+          "issued_at": "2026-12-10T10:00:00Z",
+          "expires_at": "2026-12-10T12:00:00Z",
+          "evidence_refs": [
+            "fixture-evidence-1"
+          ],
+          "conditions": [],
+          "revoked": false,
+          "supersedes": null,
           "condition_id": "manual-1",
           "condition_digest": "clause-v1",
           "card_digest": "card-v1",
-          "checker": "actor:alpha/orchestrator/session-orch-a/g1",
-          "at": "2026-12-10T10:00:00Z",
-          "evidence": "fixture-evidence-1"
+          "source_digest": "source-v1"
         },
+        "authority_observation": {
+          "task": "task:alpha/stamped",
+          "gate": "readiness/manual-1",
+          "condition_id": "manual-1",
+          "checker": "actor:alpha/orchestrator/session-orch-a/g1",
+          "authority_source": "fixture-authority:alpha/manual-1",
+          "provider_verified": true,
+          "current": true
+        },
+        "evidence_observations": [
+          {
+            "id": "fixture-evidence-1",
+            "task": "task:alpha/stamped",
+            "gate": "readiness/manual-1",
+            "condition_id": "manual-1",
+            "condition_digest": "clause-v1",
+            "card_digest": "card-v1",
+            "source_digest": "source-v1",
+            "checker": "actor:alpha/orchestrator/session-orch-a/g1",
+            "checked_at": "2026-12-10T10:00:00Z",
+            "verified": true
+          }
+        ],
+        "now": "2026-12-10T11:59:00Z",
         "variants": [
-          "condition-changed",
-          "card-source-changed",
-          "checker-unregistered",
-          "evidence-missing"
+          {
+            "id": "wrong-task",
+            "op": "replace",
+            "path": "/stamp/task",
+            "value": "task:beta/stamped"
+          },
+          {
+            "id": "wrong-gate",
+            "op": "replace",
+            "path": "/stamp/gate",
+            "value": "proof-result/fixture-one"
+          },
+          {
+            "id": "wrong-source",
+            "op": "replace",
+            "path": "/condition/source_digest",
+            "value": "source-v2"
+          },
+          {
+            "id": "card-source-changed",
+            "op": "replace",
+            "path": "/condition/card_digest",
+            "value": "card-v2"
+          },
+          {
+            "id": "wrong-checker",
+            "op": "replace",
+            "path": "/stamp/decider",
+            "value": "actor:alpha/worker-1/session-worker-1/g1"
+          },
+          {
+            "id": "wrong-authority",
+            "op": "replace",
+            "path": "/stamp/authority_source",
+            "value": "fixture-authority:beta/manual-1"
+          },
+          {
+            "id": "condition-changed",
+            "op": "replace",
+            "path": "/condition/digest",
+            "value": "clause-v2"
+          },
+          {
+            "id": "evidence-missing",
+            "op": "replace",
+            "path": "/evidence_observations",
+            "value": []
+          },
+          {
+            "id": "evidence-ref-missing",
+            "op": "remove",
+            "path": "/stamp/evidence_refs"
+          },
+          {
+            "id": "expired",
+            "op": "replace",
+            "path": "/now",
+            "value": "2026-12-10T12:00:00Z"
+          },
+          {
+            "id": "invented-reservation",
+            "op": "add",
+            "path": "/stamp/attempt",
+            "value": "invented-attempt"
+          }
         ]
       },
       "expected": {
         "base_readiness": "READY",
-        "all_variants_readiness": "CHECK"
+        "satisfied_by": "decision-condition-1",
+        "base_holder_state": "unheld",
+        "reservation_created": false,
+        "all_variants_readiness": "CHECK",
+        "variants": {
+          "wrong-task": "CHECK",
+          "wrong-gate": "CHECK",
+          "wrong-source": "CHECK",
+          "card-source-changed": "CHECK",
+          "wrong-checker": "CHECK",
+          "wrong-authority": "CHECK",
+          "condition-changed": "CHECK",
+          "evidence-missing": "CHECK",
+          "evidence-ref-missing": "CHECK",
+          "expired": "CHECK",
+          "invented-reservation": "CHECK"
+        }
       },
-      "note": ""
+      "note": "Specification trace, not execution: each JSON Pointer operation independently changes a fresh copy of the input (never the expected output). The unchanged card has no reservation; the trusted authority and evidence observations come from fake external ports, not a stamp's self-attestation. The TD-7 state reader must resolve them and validate the actual closed condition kind; TD-4 V03's valid-D05 and J01's stamped row reuse this input/result. A failed stamp leaves the clause unresolved and no variant creates custody."
     },
     {
       "id": "D06",
@@ -2878,7 +3001,14 @@
           "H02",
           "D05",
           "V03"
-        ]
+        ],
+        "stamped_input": {
+          "task": "task:alpha/stamped",
+          "fixture": "D05",
+          "variant": "unchanged",
+          "holder_state": "unheld",
+          "reservation_attempt": null
+        }
       },
       "expected": {
         "all_readers_same_readiness_and_state": true,
@@ -2894,7 +3024,7 @@
         "stamped_wait_reason": "shared-cap",
         "cap_wait_does_not_change_readiness": "READY"
       },
-      "note": ""
+      "note": "Derive the stamped row from D05's real condition reader before admission, not from its expected READY value. The semantic_fixture_cards are expected state/readiness/eligibility oracles for the joined components, not injected computed results. V03 references the same D05 input."
     },
     {
       "id": "J02",
