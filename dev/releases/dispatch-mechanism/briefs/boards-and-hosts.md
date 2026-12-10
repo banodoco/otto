@@ -87,7 +87,7 @@ The owner's launch message as sent also said to create one Claude cloud worker e
 
 ### Dispatcher launch
 
-The dispatcher's filled `LAUNCH boards-hosts-manager` is [on the lane board](https://github.com/banodoco/otto/issues/176#issuecomment-7571326741). The owner pastes it into a new OMP session on the owner's computer. It assigns every worker to `boards-hosts-manager`: HB-1 and DS-1 go to ChatGPT chats at Pro on the orchestrator's `GO`, and no author starts before the dispatcher.
+The dispatcher's filled `LAUNCH boards-hosts-manager` is [on the lane board](https://github.com/banodoco/otto/issues/176#issuecomment-7571672685). The owner pastes it into a new OMP session on the owner's computer. It assigns every worker to `boards-hosts-manager`: HB-1 and DS-1 go to ChatGPT chats at Pro on the orchestrator's `GO`, and no author starts before the dispatcher.
 
 ## Relationships
 
