@@ -8,7 +8,8 @@ import tomllib
 from otto.config import load_workspace, DeclarationSourceMap
 from otto.declarations import discover, load_rule_registry, Invocation, StateRead
 from otto.dispatch_config import (parse_manifest, parse_decision_kinds, parse_known_red,
-                                  parse_health_thresholds, parse_signals, parse_views)
+                                  parse_health_thresholds, parse_obligations, parse_signals,
+                                  parse_views, missing_signal_routes)
 from otto.ids import LocatedError
 from test_dispatch_events import manifest_raw, SRC, World, CASES
 
@@ -274,3 +275,70 @@ class ViewConfigCases(unittest.TestCase):
         raw["health"] = {"source": SRC, "thresholds": "health/defaults.py"}
         with self.assertRaises(LocatedError):
             parse_manifest(raw, source)
+
+
+class ObligationConfigCases(unittest.TestCase):
+    """TD-6b parse_obligations and signal-to-obligation validation."""
+
+    def signals(self):
+        source = DeclarationSourceMap(SRC, {})
+        return parse_signals([
+            {"id": "proof-waiting", "source": SRC, "predicate": "dispatch.proof-waiting",
+             "subject_key": "dispatch.task-subject", "owner": "orchestrator",
+             "clear": "dispatch.proof-disposed", "action": "task-accept",
+             "due": {"seconds": 3600}},
+            {"id": "next-mover", "source": SRC, "predicate": "dispatch.next-mover",
+             "subject_key": "dispatch.task-subject", "owner": "orchestrator",
+             "clear": "dispatch.next-mover-moved", "action": "task-release",
+             "due": {"elapsed_opportunities": 2, "role": "orchestrator"}},
+        ], source)
+
+    def duty(self, **changes):
+        row = {"id": "proof-duty", "source": SRC, "signal": "proof-waiting",
+               "owner": "orchestrator", "clear": "dispatch.proof-disposed",
+               "action": "task-accept", "due": {"seconds": 3600},
+               "escalation": ["orchestrator", "lead"]}
+        row.update(changes)
+        return row
+
+    def test_parse_obligations_typed_and_manifest_wiring(self):
+        source = DeclarationSourceMap(SRC, {})
+        signals = self.signals()
+        parsed = parse_obligations([self.duty()], source, signals)
+        decl = parsed["proof-duty"]
+        self.assertEqual((decl.signal, decl.owner, decl.escalation),
+                         ("proof-waiting", "orchestrator", ("orchestrator", "lead")))
+        self.assertEqual(decl["signal"], "proof-waiting")  # mapping-style access preserved
+        self.assertEqual(missing_signal_routes(signals, parsed), ("next-mover",))
+        raw = manifest_raw()
+        raw["signals"] = [
+            {"id": "proof-waiting", "source": SRC, "predicate": "dispatch.proof-waiting",
+             "subject_key": "dispatch.task-subject", "owner": "orchestrator",
+             "clear": "dispatch.proof-disposed", "action": "task-accept",
+             "due": {"seconds": 3600}}]
+        raw["obligations"] = [self.duty()]
+        manifest = parse_manifest(raw, source)
+        self.assertEqual(manifest.other["obligations"]["proof-duty"].signal, "proof-waiting")
+
+    def test_parse_obligations_refusals(self):
+        source = DeclarationSourceMap(SRC, {})
+        signals = self.signals()
+        bad = [
+            [self.duty(signal="undeclared-signal")],
+            [self.duty(owner="lead")],
+            [self.duty(action="task-release")],
+            [self.duty(clear="dispatch.other-clear")],
+            [self.duty(due={"seconds": 60})],
+            [self.duty(due={"elapsed_opportunities": 2})],
+            [self.duty(foreign=True)],
+            [self.duty(escalation=["lead", "lead"])],
+            [self.duty(), self.duty(id="second-duty")],
+            [self.duty(), self.duty()],
+            [{k: v for k, v in self.duty().items() if k != "escalation"}],
+        ]
+        for raw in bad:
+            with self.assertRaises(LocatedError, msg=str(raw)):
+                parse_obligations(raw, source, signals)
+        with self.assertRaises(LocatedError) as err:
+            parse_obligations([self.duty(signal="undeclared-signal")], source, signals)
+        self.assertIn("signal-obligation-missing", str(err.exception))

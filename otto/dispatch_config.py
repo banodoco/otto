@@ -72,6 +72,26 @@ class SignalDeclaration:
 
 
 @dataclass(frozen=True)
+class ObligationDeclaration:
+    """One signal routed to one owning role with its escalation chain (TD-6b)."""
+    id: str
+    source: str
+    signal: str
+    owner: str
+    clear: str
+    action: str
+    due: Mapping
+    escalation: tuple[str, ...] = ()
+
+    def __post_init__(self):
+        object.__setattr__(self, "due", frozen(self.due))
+        object.__setattr__(self, "escalation", tuple(self.escalation))
+
+    def __getitem__(self, key):
+        return getattr(self, key)
+
+
+@dataclass(frozen=True)
 class KnownRedDeclaration:
     source: str
     record_binding: str
@@ -271,6 +291,63 @@ def parse_signals(raw, source):
     return frozen(result)
 
 
+def _signal_field(signal, name):
+    if isinstance(signal, Mapping):
+        return signal[name]
+    return getattr(signal, name)
+
+
+def parse_obligations(raw, source, signals=None):
+    """Closed obligation declarations routing typed signals to owners (TD-6b).
+
+    Each obligation names exactly one declared signal and must agree with
+    that signal's owner, clear predicate, action and due rule; a second
+    obligation for the same signal is competing ownership and refuses.
+    An obligation naming an undeclared signal refuses as
+    ``signal-obligation-missing``. Completeness for signals emitted at
+    runtime is enforced by the queue builder (``dispatch_queues``), which
+    refuses an emitted signal with no route the same way.
+    """
+    p = Parser(source)
+    result = {}
+    owners = {}
+    for ident, (key, row) in p.named(raw, "obligations",
+            {"signal", "owner", "clear", "action", "due", "escalation"}).items():
+        for field in ("owner", "action", "signal"):
+            p.text(row[field], (*key, field), _ID)
+        p.rule(row["clear"], (*key, "clear"))
+        p.due(row["due"], (*key, "due"))
+        escalation = p.strings(row["escalation"], (*key, "escalation"),
+                                nonempty=False, pattern=_ID)
+        if row["signal"] in owners:
+            p.fail((*key, "signal"),
+                   f"duplicate obligation for signal {row['signal']!r} "
+                   f"(already routed by {owners[row['signal']]!r})")
+        owners[row["signal"]] = ident
+        if signals is not None:
+            signal = signals.get(row["signal"]) if isinstance(signals, Mapping) else None
+            if signal is None:
+                p.fail((*key, "signal"),
+                       f"signal-obligation-missing: obligation {ident!r} names "
+                       f"undeclared signal {row['signal']!r}")
+            if any(row[k] != _signal_field(signal, k)
+                   for k in ("owner", "action", "clear")) \
+                    or dict(row["due"]) != dict(_signal_field(signal, "due")):
+                p.fail(key, "obligation must agree with its declared signal")
+        result[ident] = ObligationDeclaration(ident, row["source"], row["signal"],
+                                              row["owner"], row["clear"], row["action"],
+                                              frozen(row["due"]), escalation)
+    return frozen(result)
+
+
+def missing_signal_routes(signals, obligations):
+    """Declared signal ids with no obligation route, in declaration order."""
+    routed = set()
+    for decl in (obligations or {}).values():
+        routed.add(decl["signal"] if isinstance(decl, Mapping) else decl.signal)
+    return tuple(sid for sid in signals if sid not in routed)
+
+
 def parse_manifest(raw, source):
     p = Parser(source)
     required = {"version", "bindings", "scope", "forms", "statuses", "moves",
@@ -405,24 +482,8 @@ def parse_manifest(raw, source):
             if signal_id not in other["signals"]:
                 p.fail(("views", ident, "signals"),
                        f"view {ident!r} names undeclared signal {signal_id!r}")
-    other["obligations"] = {}
-    for ident, (key, row) in p.named(raw.get("obligations", []), "obligations",
-            {"signal", "owner", "clear", "action", "due", "escalation"}).items():
-        for field in ("owner", "action", "clear", "signal"):
-            p.text(row[field], (*key, field))
-        p.due(row["due"], (*key, "due"))
-        p.strings(row["escalation"], (*key, "escalation"), nonempty=False)
-        signal = other["signals"].get(row["signal"])
-        if signal is None or any(row[k] != getattr(signal, k) for k in ("owner", "action", "clear")) \
-                or dict(row["due"]) != dict(signal.due):
-            p.fail(key, "obligation must agree with its declared signal")
-        other["obligations"][ident] = row
-    other["obligations"] = frozen(other["obligations"])
-    owners = set()
-    for ident, row in other["obligations"].items():
-        if row["signal"] in owners:
-            p.fail(("obligations",), f"duplicate obligation for {row['signal']}")
-        owners.add(row["signal"])
+    other["obligations"] = parse_obligations(raw.get("obligations", []), source,
+                                              other["signals"])
     return DispatchManifest(source.path, bindings, scope, Forms(forms), statuses,
                             tuple(moves), readiness, decisions, pools, routes, other,
                             known_red=known_red)
