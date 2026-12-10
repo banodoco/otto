@@ -6,12 +6,13 @@ authority to act. Factories and probes are read-only; apply rechecks live state.
 
 File writers cooperate through a short-lived per-target lock and publish a
 whole file atomically. An unrelated editor must still not write concurrently.
-GitHub has no atomic marker-conditional POST: use one writer per marker, as for
-the workflow's task reservations. A retry or a post observed before application
-is skipped; this is not an exactly-once guarantee across concurrent machines.
+GitHub writes use the safe-send attempt fence. The deployment must supply
+one durable authoritative operation database shared by every caller; a
+marker scan is discovery only, never proof that an attempt did not occur.
 """
 from collections.abc import Mapping
 from contextlib import contextmanager
+import http.client
 import json
 import os
 from pathlib import Path
@@ -24,6 +25,8 @@ from .markdown import markdown_heading_anchors
 from .records import _live_lines
 from .templates import TASK_ID, _cells, _tables, read_task_rows
 from .transitions import Effect
+from .send import (Confirmation, Credentials, Destination, SendEffect, SendError,
+                   SendSpec, SQLiteStore, content_digest, safe_send)
 
 
 def _target(root, path):
@@ -397,68 +400,273 @@ def _marked_body(body, marker):
     return body + ("\n\n" if body else "") + marker
 
 
-def _api(method, endpoint, payload=None):
-    command = ["gh", "api", "--hostname", "github.com", "--method", method, endpoint]
-    if payload is not None:
-        command += ["--input", "-"]
-    # Do not echo body, stderr or arbitrary API response in a board receipt.
+def _board_binding():
+    """No implicit clone-local store or anonymous/default posting identity.
+
+    The deployment provisions one absolute durable database path on a
+    filesystem with SQLite locking/durability, shared by ALL board writers,
+    including declared transitions and CLI callers. Do not reset, copy, or
+    replace it when changing clones. The caller owns that deployment invariant.
+    """
+    raw = os.environ.get("OTTO_BOARD_SEND_STORE", "")
+    poster = os.environ.get("OTTO_BOARD_POSTER", "")
+    if not raw or not Path(raw).is_absolute():
+        raise ValueError("configure OTTO_BOARD_SEND_STORE as the absolute shared operation database")
+    path = Path(raw).resolve()
+    if not path.parent.is_dir() or path.is_dir():
+        raise ValueError("shared board operation database parent is unavailable")
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]*", poster):
+        raise ValueError("configure OTTO_BOARD_POSTER as the permitted GitHub login")
+    return path, poster.lower()
+
+
+def _api(method, endpoint, payload=None, *, credentials):
+    """Fixed-authority HTTPS REST request; never retry or follow a redirect.
+
+    Only the original fixed GitHub API authority receives the token. No
+    response body, header, token or raw transport error crosses this seam.
+    """
+    if method not in ("GET", "POST") or not endpoint.startswith("/") or endpoint.startswith("//"):
+        raise ValueError("invalid GitHub board request")
+    token = dict(credentials.values)["token"]
+    connection = None
     try:
-        result = subprocess.run(command, input=json.dumps(payload) if payload is not None else "",
-                                capture_output=True, encoding="utf-8", timeout=60, check=False)
-    except (OSError, UnicodeError, subprocess.TimeoutExpired) as exc:
-        raise ValueError(f"gh api {method} {endpoint} could not complete") from exc
-    if result.returncode:
-        raise ValueError(f"gh api {method} {endpoint} failed (exit {result.returncode})")
+        connection = http.client.HTTPSConnection("api.github.com", timeout=60)
+        connection.request(method, endpoint, body=payload, headers={
+            "Authorization": "Bearer " + token,
+            "Accept": "application/vnd.github+json",
+            "Content-Type": "application/json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "otto-board-send",
+        })
+        response = connection.getresponse()
+        if response.status != (201 if method == "POST" else 200):
+            raise ValueError("GitHub board request did not return the required status")
+        return json.loads(response.read())
+    except Exception:
+        pass
+    finally:
+        if connection is not None:
+            try:
+                connection.close()
+            except Exception:
+                pass
+    raise ValueError("GitHub board request could not be verified")
+
+
+def _board_credentials(destination):
+    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+    if not token:
+        try:
+            result = subprocess.run(["gh", "auth", "token", "--hostname", "github.com"],
+                                    capture_output=True, encoding="utf-8", timeout=15, check=False)
+            token = result.stdout.strip() if result.returncode == 0 else None
+        except (OSError, UnicodeError, subprocess.TimeoutExpired):
+            token = None
+    if not token:
+        raise SendError("credentials")
+    creds = Credentials(destination, (("token", token),))
     try:
-        return json.loads(result.stdout)
-    except ValueError as exc:
-        raise ValueError(f"gh api {method} {endpoint} returned invalid JSON") from exc
+        identity = _api("GET", "/user", credentials=creds)
+        if (isinstance(identity, dict) and isinstance(identity.get("login"), str)
+                and identity["login"].lower() == destination.poster):
+            return creds
+    except Exception:
+        pass
+    raise SendError("credentials")
 
 
-def _has_marker(endpoint, marker, *, issues):
-    page = 1
-    while True:
-        query = ("state=all&" if issues else "") + f"per_page=100&page={page}"
-        items = _api("GET", endpoint + "?" + query)
-        if not isinstance(items, list) or len(items) > 100:
-            raise ValueError("GitHub marker lookup did not return an issue/comment page")
-        for item in items:
-            if not isinstance(item, dict):
-                raise ValueError("GitHub marker lookup returned a malformed item")
-            if issues and "pull_request" in item:
-                continue
-            if "body" not in item or (item["body"] is not None and not isinstance(item["body"], str)):
-                raise ValueError("GitHub marker lookup returned a malformed body")
-            if marker in (item["body"] or "").splitlines():
-                return True
-        if len(items) < 100:
-            return False
-        page += 1
+class _BoardTransport:
+    """Discover by exact marker, verify by native ID and exact provider content."""
+
+    def __init__(self, repo, endpoint, payload, marker, *, issues):
+        self.repo, self.endpoint, self.payload, self.marker = repo, endpoint, payload, marker
+        self.issues = issues
+        self.repository_url = "https://api.github.com/repos/" + repo
+
+    def candidates(self, credentials):
+        found = []
+        # A scan is only a discovery hint. Even a complete scan cannot prove
+        # absence of a previously attempted provider create.
+        for page in range(1, 10001):
+            query = ("state=all&" if self.issues else "") + f"per_page=100&page={page}"
+            items = _api("GET", self.endpoint + "?" + query, credentials=credentials)
+            if not isinstance(items, list) or len(items) > 100:
+                raise ValueError("GitHub board lookup returned a malformed page")
+            for item in items:
+                if not isinstance(item, dict):
+                    raise ValueError("GitHub board lookup returned a malformed item")
+                if self.issues and "pull_request" in item:
+                    continue
+                if "body" not in item or (item["body"] is not None
+                                         and not isinstance(item["body"], str)):
+                    raise ValueError("GitHub board lookup returned a malformed body")
+                if self.marker in (item["body"] or "").splitlines():
+                    found.append(item)
+            if len(items) < 100:
+                return found
+        raise ValueError("GitHub board lookup exceeded bounded pagination")
+
+    def _identity(self, item, spec):
+        if not isinstance(item, dict):
+            raise SendError("confirmation")
+        key = "number" if self.issues else "id"
+        native = item.get(key)
+        if type(native) is not int or native < 1:
+            raise SendError("confirmation")
+        if self.issues:
+            url = f"https://github.com/{self.repo}/issues/{native}"
+            target = item.get("repository_url")
+            expected_target = self.repository_url
+        else:
+            issue = self.endpoint.split("/")[-2]
+            url = f"https://github.com/{self.repo}/issues/{issue}#issuecomment-{native}"
+            target = item.get("issue_url")
+            expected_target = self.repository_url + "/issues/" + issue
+        user = item.get("user")
+        if (not isinstance(item.get("html_url"), str)
+                or item["html_url"].lower() != url.lower()
+                or not isinstance(target, str) or target.lower() != expected_target.lower()
+                or not isinstance(user, dict) or not isinstance(user.get("login"), str)
+                or user["login"].lower() != spec.destination.poster
+                or item.get("body") != self.payload["body"]):
+            raise SendError("confirmation")
+        if self.issues:
+            labels = item.get("labels")
+            if ("pull_request" in item or item.get("title") != self.payload["title"]
+                    or not isinstance(labels, list)
+                    or any(not isinstance(label, dict) or not isinstance(label.get("name"), str)
+                           for label in labels)
+                    or sorted(label["name"] for label in labels) != sorted(self.payload["labels"])):
+                raise SendError("confirmation")
+        return str(native), url
+
+    def _readback(self, native, spec, attempt_id, credentials):
+        if not isinstance(native, str) or not re.fullmatch(r"[1-9][0-9]*", native):
+            raise SendError("confirmation")
+        endpoint = (self.endpoint + "/" + native if self.issues
+                    else self.repository_url.removeprefix("https://api.github.com")
+                    + "/issues/comments/" + native)
+        item = _api("GET", endpoint, credentials=credentials)
+        actual, url = self._identity(item, spec)
+        if actual != native:
+            raise SendError("confirmation")
+        return Confirmation(spec.operation_id, spec.binding_digest, attempt_id, actual, url)
+
+    def send(self, spec, attempt_id, payload, credentials, *, follow_redirects):
+        if follow_redirects:
+            raise SendError("redirect")
+        # No retry even for a non-2xx response; it may have created an item.
+        item = _api("POST", self.endpoint, payload, credentials=credentials)
+        native, _ = self._identity(item, spec)
+        return self._readback(native, spec, attempt_id, credentials)
+
+    def lookup(self, spec, attempt_id, credentials, *, known_id, reconciliation,
+               follow_redirects):
+        if follow_redirects:
+            raise SendError("redirect")
+        if known_id is None:
+            candidates = self.candidates(credentials)
+            if not candidates:
+                return None
+            if len(candidates) != 1:
+                raise SendError("confirmation")
+            known_id, _ = self._identity(candidates[0], spec)
+        return self._readback(known_id, spec, attempt_id, credentials)
 
 
-def _post_effect(name, endpoint, payload, marker, url_pattern, *, issues):
+def _post_effect(name, repo, endpoint, payload, marker, *, issues, reconcile=False):
+    path, poster = _board_binding()
+    store = SQLiteStore(path)
+    # The marker is the operation identity, NOT a hash of mutable content or
+    # target. Its namespace is the single configured store across repositories.
+    # An intentional new write requires a different stable marker.
+    data = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("ascii")
+    destination = Destination("github", endpoint, poster, poster)
+    spec = SendSpec(marker, repo, marker, destination, content_digest(data), marker)
+    transport = _BoardTransport(repo, endpoint, payload, marker, issues=issues)
+    def binding_matches():
+        return _board_binding() == (path, poster)
+
+    def authorize_lookup(candidate, reconciliation):
+        # The invoking caller/transition owns workspace/run authority; this
+        # verifies the exact immutable request and current deployment binding.
+        return candidate == spec and binding_matches()
+
+    def credentials(candidate):
+        if candidate != destination or not binding_matches():
+            raise SendError("credentials")
+        creds = _board_credentials(candidate)
+        row = store.read(spec.operation_id)
+        if row is None or row.spec != spec:
+            raise SendError("credentials")
+        # A new send holds a reserved row here; recovery has an attempted
+        # or confirmed row. Do not start a new attempt on an unbound marker.
+        # This read is under the authoritative reservation, not process-local
+        # mutable state and not a test of whether an old attempt was sent.
+        if row.state == "reserved":
+            if transport.candidates(creds):
+                raise SendError("authorization")
+        elif row.state not in ("attempted", "confirmed"):
+            raise SendError("custody")
+        return creds
+
+    def authorize_send(candidate, actual):
+        # Called twice under the reservation, around credential resolution.
+        return candidate == spec and actual == data and binding_matches()
+
+    effect = safe_send(spec, data, store=store, transport=transport,
+                       authorize_send=authorize_send, authorize_lookup=authorize_lookup,
+                       credentials=credentials, reconcile=reconcile)
+
     def needed():
-        return not _has_marker(endpoint, marker, issues=issues)
+        # First reject collisions locally, before accessing credentials or
+        # provider. Keep the existing read-only all-effect preflight gate:
+        # a failed/malformed lookup must not allow earlier record writes.
+        effect.needed()
+        row = store.read(spec.operation_id)
+        if row is not None and row.spec != spec:
+            raise SendError("operation-collision")
+        if not authorize_lookup(spec, None):
+            raise SendError("authorization")
+        creds = _board_credentials(destination)
+        if row is not None and row.state == "reserved":
+            raise SendError("custody")
+        if row is not None and row.state in ("attempted", "confirmed"):
+            # Read-only verification in preflight; only safe_send.apply()
+            # can publish a durable confirmation. A list miss is unknown.
+            known_id = row.confirmation.provider_id if row.confirmation else None
+            found = transport.lookup(spec, row.attempt_id, creds, known_id=known_id,
+                                     reconciliation=None, follow_redirects=False)
+            if found is None:
+                raise SendError("unknown")
+            if row.confirmation is not None and found != row.confirmation:
+                raise SendError("confirmation")
+        elif reconcile:
+            raise SendError("pending")
+        elif transport.candidates(creds):
+            raise ValueError("existing board marker lacks a matching authoritative attempt; reconcile custody")
+        return True
 
-    def apply():
-        if not needed():
-            return None
-        result = _api("POST", endpoint, payload)
-        url = result.get("html_url") if isinstance(result, dict) else None
-        if not isinstance(url, str) or not re.fullmatch(url_pattern, url, re.IGNORECASE):
-            raise ValueError("GitHub POST returned no confirmed issue/comment URL; inspect before retry")
-        return url
+    def confirmed_result():
+        values = effect.confirmed_result()
+        if values is not None and issues:
+            values = dict(values, number=values["provider_id"])
+        return values
 
-    return Effect(name, "post", needed, apply)
+    # Keep the existing post effect name/kind and expose the durable result
+    # even when apply returns None for a confirmed recovery.
+    return SendEffect(name, effect.kind, needed, effect.apply, confirmed_result)
 
 
 def create_issue(repo: str, title: str, body: str, marker: str, *,
-                 labels: tuple[str, ...] = ()) -> Effect:
-    """Create an issue unless its exact marker line already exists in any issue.
+                 labels: tuple[str, ...] = (), reconcile: bool = False) -> Effect:
+    """Create one issue under the stable marker's authoritative send record.
 
-    Closed issues count; pull requests do not. Markers must be stable and unique
-    for the intended post. The body is sent as JSON on stdin, never shell text.
+    All callers must configure the same shared store and permitted poster.
+    A prior unbound marker refuses; an attempted operation only looks up.
     """
+    repo = _repository_name(repo).lower()
     endpoint = _repository(repo)
     _single_line(title, "issue title")
     body = _marked_body(body, marker)
@@ -467,19 +675,18 @@ def create_issue(repo: str, title: str, body: str, marker: str, *,
     for label in labels:
         _single_line(label, "issue label")
     payload = {"title": title, "body": body, "labels": list(labels)}
-    pattern = r"https://github\.com/" + re.escape(repo) + r"/issues/[1-9][0-9]*"
-    return _post_effect(f"create issue in {repo}: {marker}", endpoint, payload, marker,
-                        pattern, issues=True)
+    return _post_effect(f"create issue in {repo}: {marker}", repo, endpoint, payload, marker,
+                        issues=True, reconcile=reconcile)
 
 
-def comment_issue(repo: str, number: int, body: str, marker: str) -> Effect:
-    """Post one comment unless the exact marker line exists on that issue."""
+def comment_issue(repo: str, number: int, body: str, marker: str, *,
+                  reconcile: bool = False) -> Effect:
+    """Post one comment, or read back its original verified provider identity."""
+    repo = _repository_name(repo).lower()
     base = _repository(repo)
     if type(number) is not int or number < 1:
         raise ValueError("GitHub issue number must be a positive integer")
     body = _marked_body(body, marker)
     endpoint = f"{base}/{number}/comments"
-    pattern = (r"https://github\.com/" + re.escape(repo)
-               + rf"/issues/{number}#issuecomment-[1-9][0-9]*")
-    return _post_effect(f"comment on {repo}#{number}: {marker}", endpoint, {"body": body},
-                        marker, pattern, issues=False)
+    return _post_effect(f"comment on {repo}#{number}: {marker}", repo, endpoint,
+                        {"body": body}, marker, issues=False, reconcile=reconcile)
