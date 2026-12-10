@@ -968,8 +968,13 @@ class BindingStore:
             if old and (old.get("native_id") != observed["native_id"]
                         or old.get("observed_at", 0) >= observed["observed_at"]):
                 return False  # no stale or equal-time contradictory overwrite
-            if not self._schedule_native_available(d, key, observed):
-                if old is None and self._schedule_native_reserved_elsewhere(d, key, observed):
+            # Updating an existing primary's exact task advances its accounting
+            # frontier, not its authorization. A foreign conflict must not hide
+            # newer installation evidence and thereby make a delayed disable
+            # receipt appear sufficient. Availability still gates first primary
+            # admission, readback diagnosis and successor rebind.
+            if old is None and not self._schedule_native_available(d, key, observed):
+                if self._schedule_native_reserved_elsewhere(d, key, observed):
                     # No primary installation yet. Keep the independently
                     # verified contradiction without claiming this task or
                     # changing the foreign binding's reservation/disposition.
