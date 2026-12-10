@@ -1390,16 +1390,212 @@
           "result": "unknown",
           "charge": 1
         },
-        "retry_operation_id": "claim-a1"
+        "retry_operation_id": "claim-a1",
+        "cap_one_trace": {
+          "pool": "pool:p1",
+          "pool_cap": 1,
+          "lane": "alpha",
+          "route": "web",
+          "lane_cap": 1,
+          "route_cap": 1,
+          "starts_per_slot": 2,
+          "slot_id": "slot:alpha/fixture-1",
+          "store_identity": "host-a/store@g1",
+          "initial_revision": 7,
+          "initial_board_event_ids": [],
+          "candidate": "task:alpha/A-1",
+          "other_candidate": "task:alpha/A-2",
+          "other_candidate_readiness": "READY",
+          "durable_commit": {
+            "operation_id": "claim-a1",
+            "allocation_id": "alloc-a1",
+            "task": "task:alpha/A-1",
+            "pool": "pool:p1",
+            "lane": "alpha",
+            "route": "web",
+            "worker_binding": "worker-1/g1",
+            "admission_ticket": "ticket-a1",
+            "expected_event_id": "reserve-a1",
+            "post_outcome": "unknown",
+            "revision_after_unknown": 8,
+            "used_starts": 1
+          },
+          "event_source": "E01: use only the exact reserved event reserve-a1 and then started event start-a1; use its normalized trusted HB identities, task, operation, binding and ticket, with the cap-one trace's declared scope membership. No other E01 events.",
+          "observations": [
+            {
+              "step": "fresh-after-unknown-post",
+              "store_revision": 8,
+              "coverage": "complete",
+              "board_event_ids": [],
+              "receipt_outcome": "unknown",
+              "verified_event_link": null
+            },
+            {
+              "step": "event-visible-before-store-reconcile",
+              "store_revision": 8,
+              "coverage": "complete",
+              "board_event_ids": [
+                "reserve-a1"
+              ],
+              "receipt_outcome": "unknown",
+              "verified_event_link": null
+            },
+            {
+              "step": "after-reconcile-reopen-store",
+              "store_revision": 9,
+              "coverage": "complete",
+              "board_event_ids": [
+                "reserve-a1"
+              ],
+              "receipt_outcome": "confirmed",
+              "verified_event_link": {
+                "operation_id": "claim-a1",
+                "allocation_id": "alloc-a1",
+                "event_id": "reserve-a1",
+                "attempt": "reserve-a1"
+              }
+            },
+            {
+              "step": "reconciled-store-earlier-board-frontier",
+              "store_revision": 9,
+              "coverage": "complete",
+              "board_event_ids": [],
+              "receipt_outcome": "confirmed",
+              "verified_event_link": {
+                "operation_id": "claim-a1",
+                "allocation_id": "alloc-a1",
+                "event_id": "reserve-a1",
+                "attempt": "reserve-a1"
+              }
+            },
+            {
+              "step": "confirmed-start",
+              "store_revision": 9,
+              "coverage": "complete",
+              "board_event_ids": [
+                "reserve-a1",
+                "start-a1"
+              ],
+              "receipt_outcome": "confirmed",
+              "verified_event_link": {
+                "operation_id": "claim-a1",
+                "allocation_id": "alloc-a1",
+                "event_id": "reserve-a1",
+                "attempt": "reserve-a1"
+              }
+            }
+          ],
+          "negative_variants": [
+            "missing-observer",
+            "unverified-store",
+            "partial-store-coverage",
+            "wrong-event-operation-or-ticket"
+          ]
+        }
       },
       "expected": {
         "preview_allowed": true,
         "new_commit": "capacity-coordinator-unavailable",
         "unknown_charge": 1,
         "automatic_new_send": false,
-        "retry_identity_unchanged": true
+        "retry_identity_unchanged": true,
+        "cap_one_trace": {
+          "observations": [
+            {
+              "step": "fresh-after-unknown-post",
+              "active": 0,
+              "reserved": 0,
+              "unknown": 1,
+              "total_charge": 1,
+              "free": 0,
+              "allocation_ids": [
+                "alloc-a1"
+              ],
+              "visible_reservation": false,
+              "used_starts": 1,
+              "other_preview_refusal": "shared-cap",
+              "other_commit": "refused",
+              "other_commit_effects": 0
+            },
+            {
+              "step": "event-visible-before-store-reconcile",
+              "active": 0,
+              "reserved": 1,
+              "unknown": 0,
+              "total_charge": 1,
+              "free": 0,
+              "allocation_ids": [
+                "alloc-a1"
+              ],
+              "visible_reservation": true,
+              "used_starts": 1,
+              "other_preview_refusal": "shared-cap",
+              "other_commit": "refused",
+              "other_commit_effects": 0
+            },
+            {
+              "step": "after-reconcile-reopen-store",
+              "active": 0,
+              "reserved": 1,
+              "unknown": 0,
+              "total_charge": 1,
+              "free": 0,
+              "allocation_ids": [
+                "alloc-a1"
+              ],
+              "visible_reservation": true,
+              "used_starts": 1,
+              "other_preview_refusal": "shared-cap",
+              "other_commit": "refused",
+              "other_commit_effects": 0
+            },
+            {
+              "step": "reconciled-store-earlier-board-frontier",
+              "active": 0,
+              "reserved": 0,
+              "unknown": 1,
+              "total_charge": 1,
+              "free": 0,
+              "allocation_ids": [
+                "alloc-a1"
+              ],
+              "visible_reservation": false,
+              "used_starts": 1,
+              "other_preview_refusal": "shared-cap",
+              "other_commit": "refused",
+              "other_commit_effects": 0
+            },
+            {
+              "step": "confirmed-start",
+              "active": 1,
+              "reserved": 0,
+              "unknown": 0,
+              "total_charge": 1,
+              "free": 0,
+              "allocation_ids": [
+                "alloc-a1"
+              ],
+              "visible_reservation": true,
+              "used_starts": 1,
+              "other_preview_refusal": "shared-cap",
+              "other_commit": "refused",
+              "other_commit_effects": 0
+            }
+          ],
+          "negative_variants": {
+            "capacity_coverage": "unknown",
+            "known_receipts_remain_charged": true,
+            "exact_free_claim_allowed": false,
+            "new_allocation": "refused",
+            "speculative_identity_merge": false
+          },
+          "original_operation_post_count": 1,
+          "reconciliation_additional_posts": 0,
+          "reader_writes": 0,
+          "observation_calls_per_pool_per_read": 1
+        }
       },
-      "note": ""
+      "note": "Original independent-store refusal remains separate from the verified shared-store cap-one trace. The expected observations are fixed oracles, not fabricated runtime passes. TD-7 injects fake capacity observations; TD-2b produces them via the durable store and hook; R exercises the complete trace (J01). The lagging-frontier checkpoint is a board observation made before the reservation became visible and joined with the later store revision."
     },
     {
       "id": "D01",
@@ -2878,7 +3074,12 @@
           "H02",
           "D05",
           "V03"
-        ]
+        ],
+        "additional_capacity_trace": {
+          "fixture": "A08.input.cap_one_trace",
+          "oracle": "A08.expected.cap_one_trace",
+          "execution": "real TD-2b durable store and registration, fresh read_dispatch per checkpoint with fake HB board observations, then admission preview, flow and pulse on the same immutable snapshot; attempt another allocation through real commit, reconcile original exact operation, reopen store, and test lagging frontier; no mocked dispatch reader, projection or views"
+        }
       },
       "expected": {
         "all_readers_same_readiness_and_state": true,
@@ -2892,9 +3093,38 @@
           "ready"
         ],
         "stamped_wait_reason": "shared-cap",
-        "cap_wait_does_not_change_readiness": "READY"
+        "cap_wait_does_not_change_readiness": "READY",
+        "additional_capacity_trace": {
+          "all_consumers_match_each_A08_component_and_total": true,
+          "flow_writer_charge_by_checkpoint": [
+            1,
+            1,
+            1,
+            1,
+            1
+          ],
+          "pulse_writer_charge_by_checkpoint": [
+            1,
+            1,
+            1,
+            1,
+            1
+          ],
+          "admission_writer_charge_by_checkpoint": [
+            1,
+            1,
+            1,
+            1,
+            1
+          ],
+          "other_allocation_refused_at_every_checkpoint": true,
+          "original_operation_total_post_count": 1,
+          "no_fabricated_reservation_on_empty_board": true,
+          "no_loss_or_double_count_on_reconcile": true,
+          "unknown_coverage_blocks_affected_allocations": true
+        }
       },
-      "note": ""
+      "note": "Run both the original per-card example and the separate A08 cap-one trace, using real package interfaces at R. The prior pool-cap-two assertions are unchanged."
     },
     {
       "id": "J02",
