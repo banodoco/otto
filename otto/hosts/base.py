@@ -208,7 +208,7 @@ def _empty_store():
     return {"bindings": {}, "restart": {}, "journal": {}, "heartbeats": {},
             "custody_transfers": {}, "retired_bindings": {}, "writer_retirements": {},
             "relay_claims": {}, "schedule_installations": {}, "schedule_dispositions": {},
-            "schedule_disposition_history": {}}
+            "schedule_disposition_history": {}, "schedule_task_conflicts": {}}
 
 
 class BindingStore:
@@ -756,8 +756,28 @@ class BindingStore:
                 return receipt
         return None
 
+    @staticmethod
+    def _conflicting_task_released(entry):
+        """Only a positive disable receipt for the latest exact task settles it."""
+        from .schedule import readback_time
+        observation = entry.get("observation")
+        receipts = entry.get("releases") or []
+        receipt = receipts[-1] if receipts else None
+        if (not receipt or receipt.get("state") != "released"
+                or receipt.get("previous") != observation or receipt.get("disabled") is not True):
+            return False
+        before, after = readback_time(observation), readback_time(receipt)
+        return before is not None and after is not None and after > before
+
+    @classmethod
+    def _conflicting_tasks_accounted_in(cls, data, key):
+        return all(cls._conflicting_task_released(entry) for entry in
+                   data["schedule_task_conflicts"].get(key, {}).values())
+
     @classmethod
     def _schedule_accounted_in(cls, data, *, key, successor=None, new_writer=None):
+        if not cls._conflicting_tasks_accounted_in(data, key):
+            return False
         if key not in data["schedule_installations"]:
             return key not in data["schedule_dispositions"]
         receipt = cls._schedule_disposition_in(data, key)
@@ -785,6 +805,44 @@ class BindingStore:
             disposition = cls._schedule_disposition_in(data, other_key)
             if (disposition is None or readback_time(observed) <= readback_time(disposition)):
                 return False
+        return cls._conflicting_task_available(data, key, observed)
+
+    @classmethod
+    def _conflicting_task_available(cls, data, key, observed):
+        from .schedule import readback_time
+        for other_key, tasks in data["schedule_task_conflicts"].items():
+            if other_key == key:
+                continue
+            entry = tasks.get(observed.get("native_id"))
+            if entry is not None and (not cls._conflicting_task_released(entry)
+                    or readback_time(observed) <= readback_time(entry["releases"][-1])):
+                return False
+        return True
+
+    @classmethod
+    def _record_conflicting_task_in(cls, data, key, observed):
+        """Retain additional exact-assignment task evidence, not installation authority.
+
+        Each distinct ID has its own observation and disable frontier; a receipt
+        for the primary task proves nothing about these tasks. Keep the primary
+        installation, disposition and any provisional successor untouched.
+        """
+        from .schedule import readback_time
+        tasks = data["schedule_task_conflicts"].setdefault(key, {})
+        entry = tasks.get(observed["native_id"])
+        if entry is None:
+            tasks[observed["native_id"]] = {"observation": copy.deepcopy(observed), "releases": []}
+            return True
+        at = readback_time(observed)
+        releases = entry["releases"]
+        if releases and at <= readback_time(releases[-1]):
+            return False
+        previous = entry["observation"]
+        if previous == observed:
+            return True
+        if at <= readback_time(previous):
+            return False
+        entry["observation"] = copy.deepcopy(observed)
         return True
 
     def record_schedule_installation(self, plan, observed):
@@ -804,6 +862,9 @@ class BindingStore:
         against later native changes. Until successor activation, a newer
         verified observation of the same task assigned to the old generation
         supersedes that receipt for accounting, without authorizing an install.
+        Independently verified additional task IDs are retained as accounting
+        conflicts, never as a second authorized installation. True means the
+        observation was retained, not that the task is authorized or conformant.
         """
         from .schedule import installation_observation_error
         if installation_observation_error(plan, observed) is not None:
@@ -828,6 +889,14 @@ class BindingStore:
                     and (key in d["writer_retirements"] or key in d["custody_transfers"]))):
                 return False
             old = d["schedule_installations"].get(key)
+            if old and old.get("native_id") != observed["native_id"]:
+                if observed["observed_at"] < binding.get("created_at", 0):
+                    return False
+                # A different task can remain installed even if the primary
+                # task was positively disabled or rebound. Its own exact
+                # observation is sufficient to block handover; don't compare
+                # its time with a receipt about a DIFFERENT native ID.
+                return self._record_conflicting_task_in(d, key, observed)
             if disposition is not None:
                 from .schedule import readback_time
                 # Only the existing exact native task can contradict a prior
@@ -898,6 +967,7 @@ class BindingStore:
                 or not isinstance(evidence, str) or not evidence.strip()
                 or readback_time({"observed_at": observed_at}) is None
                 or not isinstance(previous, dict) or readback_time(previous) is None
+                or not isinstance(previous.get("native_id"), str) or not previous["native_id"]
                 or observed_at <= readback_time(previous)):
             return False
         rebind = successor_plan is not None
@@ -916,7 +986,6 @@ class BindingStore:
             if (not old or old.get("generation") != generation
                     or old.get("governing_owner") != governing_owner or old.get("session") != writer
                     or not old.get("relay_authority") or old["relay_authority"] != d.get("relay_authority")
-                    or installation != previous
                     or any(previous.get(k) != v for k, v in {
                         "binding_id": binding_id, "generation": generation,
                         "session": writer, "run": old.get("run"), "role": old.get("actor")}.items())):
@@ -931,6 +1000,22 @@ class BindingStore:
                        "evidence": evidence, "disabled": disabled,
                        "governing_owner": governing_owner, "confirmed_by": confirmed_by,
                        "writer": writer, "relay_authority": copy.deepcopy(old["relay_authority"])}
+            if installation != previous:
+                # Only a verified disable of the additional task can settle
+                # a conflict. Rebinding it would create another successor
+                # schedule. Preserve the primary task's receipt verbatim.
+                entry = d["schedule_task_conflicts"].get(key, {}).get(previous.get("native_id"))
+                if rebind or entry is None or entry.get("observation") != previous:
+                    return False
+                releases = entry["releases"]
+                if releases:
+                    if receipt == releases[-1]:
+                        return True
+                    if (self._conflicting_task_released(entry)
+                            or observed_at <= readback_time(releases[-1])):
+                        return False
+                releases.append(receipt)
+                return True
             prior = d["schedule_dispositions"].get(key)
             next_key = self._transfer_key(binding_id, generation + 1)
             superseded = False
@@ -968,6 +1053,8 @@ class BindingStore:
                 if self._assignment_owner_in(d, {**old, "session": target["session"]}):
                     return False
                 receipt.update(successor=target, successor_readback=copy.deepcopy(observed))
+                if not self._conflicting_task_available(d, key, observed):
+                    return False
                 if (next_key in d["schedule_installations"] and not superseded) or any(
                         k != key and not (superseded and k == next_key)
                         and v.get("native_id") == previous["native_id"]
@@ -1014,6 +1101,11 @@ class BindingStore:
         return self.transact(lambda d: (d["schedule_installations"].get(key),
             d["schedule_dispositions"].get(key)), save=False)
 
+    def schedule_task_conflicts(self, binding_id, generation):
+        """Additional task observations and their independently verified disable receipts."""
+        key = self._transfer_key(binding_id, generation)
+        return self.transact(lambda d: d["schedule_task_conflicts"].get(key, {}), save=False)
+
     def schedule_disposition_history(self, binding_id, generation):
         """Earlier handover receipts superseded by later verified native evidence."""
         key = self._transfer_key(binding_id, generation)
@@ -1026,6 +1118,8 @@ class BindingStore:
             return "scheduler readback lacks a usable observation time"
         key = self._transfer_key(binding_id, generation)
         def read(d):
+            if not self._conflicting_tasks_accounted_in(d, key):
+                return "additional verified native scheduler tasks are unresolved; positive disable evidence required"
             if any(existing.get("binding_id") == binding_id
                     and type(existing.get("generation")) is int
                     and existing["generation"] < generation

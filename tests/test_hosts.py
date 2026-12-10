@@ -3582,7 +3582,15 @@ class DeclaredScheduleTest(unittest.TestCase):
             self.assertTrue(fresh.record_schedule_installation(new_plan, rebound))
             newer = self.readback(new_plan, observed_at=rebound["observed_at"] + 1)
             self.assertTrue(fresh.record_schedule_installation(new_plan, newer))
-            self.assertFalse(fresh.record_schedule_installation(new_plan, {**newer, "native_id": "duplicate-task"}))
+            duplicate = {**newer, "native_id": "duplicate-task"}
+            # Refuse a second authorized installation, but retain independent
+            # evidence of the additional task as an accounting conflict.
+            self.assertTrue(fresh.record_schedule_installation(new_plan, duplicate))
+            self.assertEqual(fresh.schedule_task_conflicts(b.binding_id, 2)["duplicate-task"],
+                             {"observation": duplicate, "releases": []})
+            self.assertEqual(successor_adapter.schedule(successor, successor_table, installed=self.readback(
+                new_plan, observed_at=newer["observed_at"] + 1))["installation"]["status"], "unknown")
+            self.assertFalse(confirm_retirement(fresh, successor))
             self.assertEqual(fresh.schedule_installation(b.binding_id, 2), newer)
             self.assertEqual(fresh.schedule_installation(b.binding_id, 1), old)
             self.assertEqual(backend.create_calls, 1)
@@ -3640,7 +3648,8 @@ class DeclaredScheduleTest(unittest.TestCase):
             # writer-retirement receipt if no successor has yet activated.
             t3 = self.readback(plan, observed_at=t2 + 1, native_expression="17 * * * *")
             for invalid in ({**t3, "observed_at": t2}, {**t3, "observed_at": t1["observed_at"]},
-                            {**t3, "native_id": "unrelated-task"}, {**t3, "session": "other"},
+                            {**t3, "native_id": "unrelated-task", "run": "other-run"},
+                            {**t3, "session": "other"},
                             {**t3, "evidence": ""}):
                 self.assertFalse(store.record_schedule_installation(plan, invalid))
             self.assertTrue(store.record_schedule_installation(plan, t3))
@@ -3805,6 +3814,132 @@ class DeclaredScheduleTest(unittest.TestCase):
                     self.assertEqual(settled.schedule_installation(b.binding_id, 1), observed)
                     self.assertEqual(settled.schedule_installation(b.binding_id, 2),
                                      rebound if settlement == "rebind" else None)
+                    self.assertEqual(backend.sent, [])
+
+    def test_different_native_task_after_disposition_requires_its_own_release(self):
+        from otto.hosts.schedule import plan_schedule
+        for handover in ("released", "rebound"):
+            for retired_first in (True, False):
+                with self.subTest(handover=handover, retired_first=retired_first), \
+                        tempfile.TemporaryDirectory() as tmp:
+                    adapter, backend, store = make(tmp)
+                    b, table = self.fixture()
+                    self.assertEqual(adapter.start(b).status, DeliveryStatus.ACCEPTED)
+                    plan = plan_schedule(b, table)
+                    s1 = self.readback(plan)
+                    self.assertTrue(store.record_schedule_installation(plan, s1))
+                    t2 = s1["observed_at"] + 1
+                    identity = (b.binding_id, 1, "owner", "owner", b.session)
+                    if handover == "rebound":
+                        successor = Binding.from_dict(b.to_dict())
+                        successor.generation, successor.session = 2, "next"
+                    else:
+                        successor = Binding(b.binding_id, b.adapter_id, run=b.run, actor=b.actor,
+                            session="next", generation=2, governing_owner=b.governing_owner,
+                            native_url="https://chatgpt.com/")
+                    next_table = {"slots": [{**table["slots"][0], "generation": 2, "session": "next"}]}
+                    next_plan = plan_schedule(successor, next_table)
+                    rebound = self.readback(next_plan, observed_at=t2)
+                    release_s1 = dict(previous=s1, observed_at=t2, disabled=True,
+                                      evidence="fixture: S1 independently disabled")
+                    if handover == "released":
+                        self.assertTrue(store.record_schedule_release(*identity, **release_s1))
+                    else:
+                        self.assertTrue(store.record_schedule_rebind(*identity, previous=s1,
+                            successor_plan=next_plan, observed=rebound,
+                            evidence="fixture: S1 independently rebound"))
+                    primary = store.schedule_frontier(b.binding_id, 1)
+                    self.assertEqual(primary[1]["state"], handover)
+                    transfer = dict(old_writer_evidence="fixture: writer actually retired",
+                        changes_evidence="fixture: changes accounted for", new_writer="next",
+                        confirmation_evidence="fixture: governing owner receipt")
+
+                    def retire(controller):
+                        if handover == "released":
+                            return confirm_retirement(controller, b)
+                        return controller.record_custody_transfer(b.binding_id, 1, 2, "owner", "owner",
+                                                                 b.session, **transfer)
+
+                    if retired_first:
+                        self.assertTrue(retire(store))
+                    old_binding = store.get_binding(b.binding_id).to_dict()
+                    fresh = BindingStore(Path(tmp))
+                    # S2 is independently verified to belong to the exact old
+                    # assignment. S1's receipt proves nothing about S2, even
+                    # when the old writer has already retired.
+                    s2 = self.readback(plan, native_id="native-task-2", observed_at=t2 + 1,
+                        due_minutes=[17], native_expression="17 * * * *")
+                    for invalid in ({**s2, "session": "other"}, {**s2, "evidence": ""},
+                                    {**s2, "observed_at": b.created_at - 1}):
+                        self.assertFalse(fresh.record_schedule_installation(plan, invalid))
+                    self.assertTrue(fresh.record_schedule_installation(plan, s2))
+                    # Another independently discovered ID is distinct even if
+                    # its observation precedes the unrelated S1 release.
+                    s3 = self.readback(plan, native_id="native-task-3", observed_at=t2 - .5)
+                    self.assertTrue(fresh.record_schedule_installation(plan, s3))
+                    again = BindingStore(Path(tmp))
+                    self.assertEqual(again.schedule_frontier(b.binding_id, 1), primary)
+                    self.assertEqual(again.get_binding(b.binding_id).to_dict(), old_binding)
+                    self.assertEqual(again.schedule_task_conflicts(b.binding_id, 1), {
+                        s2["native_id"]: {"observation": s2, "releases": []},
+                        s3["native_id"]: {"observation": s3, "releases": []}})
+                    self.assertTrue(again.record_schedule_installation(plan, s2))
+                    self.assertFalse(again.record_schedule_installation(plan, {**s2, "native_expression": "47 * * * *"}))
+                    self.assertFalse(retire(again))
+                    self.assertFalse(again.put_binding(successor))
+                    fresh_adapter = OmpRelayAdapter(backend=backend, store=again)
+                    self.assertEqual(fresh_adapter.start(successor).status, DeliveryStatus.REFUSED)
+                    alias = Binding("alias", b.adapter_id, run=b.run, actor=b.actor, session="next",
+                                    governing_owner=b.governing_owner, native_url="https://chatgpt.com/")
+                    self.assertFalse(again.put_binding(alias))
+                    self.assertNotEqual(fresh_adapter.start(alias).status, DeliveryStatus.ACCEPTED)
+                    if retired_first:
+                        self.assertEqual(fresh_adapter.start(Binding.from_dict(old_binding)).status,
+                                         DeliveryStatus.REFUSED)
+                    # S1's receipt cannot settle S2, nor may an extra task be
+                    # nominated as an additional rebound successor schedule.
+                    self.assertFalse(again.record_schedule_rebind(*identity, previous=s2,
+                        successor_plan=next_plan, observed=self.readback(next_plan,
+                            native_id=s2["native_id"], observed_at=t2 + 2), evidence="fixture: attempted extra rebind"))
+                    newer = {**s2, "observed_at": t2 + 2}
+                    self.assertTrue(again.record_schedule_installation(plan, newer))
+                    release = dict(previous=newer, observed_at=t2 + 3, disabled=True,
+                                   evidence="fixture: exact S2 independently disabled")
+                    for invalid in ({"previous": s2}, {"disabled": False}, {"evidence": ""},
+                                    {"observed_at": newer["observed_at"]}):
+                        self.assertFalse(again.record_schedule_release(*identity, **{**release, **invalid}))
+                    self.assertFalse(again.record_schedule_release(b.binding_id, 1, "stranger", "stranger",
+                                                                    b.session, **release))
+                    self.assertTrue(again.record_schedule_release(*identity, **release))
+                    self.assertTrue(again.record_schedule_release(*identity, **release))
+                    self.assertFalse(again.record_schedule_installation(plan, newer))
+                    self.assertFalse(again.put_binding(successor))  # S3 is still unaccounted
+                    self.assertTrue(again.record_schedule_release(*identity, previous=s3,
+                        observed_at=t2 + 4, disabled=True, evidence="fixture: S3 independently disabled"))
+                    # A further reappearance of S2 invalidates ONLY its own
+                    # release. Preserve the earlier positive receipts.
+                    reverted = {**newer, "observed_at": t2 + 5}
+                    self.assertTrue(again.record_schedule_installation(plan, reverted))
+                    again = BindingStore(Path(tmp))
+                    self.assertFalse(again.put_binding(successor))
+                    self.assertFalse(again.record_schedule_release(*identity, **release))
+                    self.assertTrue(again.record_schedule_release(*identity, previous=reverted,
+                        observed_at=t2 + 6, disabled=True, evidence="fixture: reverted S2 independently disabled"))
+                    final = BindingStore(Path(tmp))
+                    self.assertEqual(final.schedule_frontier(b.binding_id, 1), primary)
+                    history = final.schedule_task_conflicts(b.binding_id, 1)[s2["native_id"]]
+                    self.assertEqual(history["observation"], reverted)
+                    self.assertEqual([r["previous"] for r in history["releases"]], [newer, reverted])
+                    self.assertEqual(final.get_binding(b.binding_id).to_dict(), old_binding)
+                    if not retired_first:
+                        self.assertTrue(retire(final))
+                    self.assertTrue(final.put_binding(successor))
+                    successor_adapter = OmpRelayAdapter(backend=backend, store=final)
+                    self.assertEqual(successor_adapter.start(successor).status, DeliveryStatus.ACCEPTED)
+                    self.assertEqual(final.schedule_frontier(b.binding_id, 1), primary)
+                    self.assertEqual(final.schedule_installation(b.binding_id, 2),
+                                     rebound if handover == "rebound" else None)
+                    self.assertFalse(final.record_schedule_installation(plan, {**reverted, "observed_at": t2 + 7}))
                     self.assertEqual(backend.sent, [])
 
     def test_legacy_retirement_does_not_bypass_schedule_accounting(self):
