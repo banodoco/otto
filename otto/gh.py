@@ -1,0 +1,320 @@
+"""Canonical GitHub reads and pull-request check monitoring.
+
+Agents on one machine share one GitHub token, so GitHub reads must be cheap.
+Watching a pull request with per-check REST calls (`gh pr checks --watch`,
+`gh pr view`, `gh run view`) drains the shared REST core quota. Two rules keep
+it cheap, and both have a single home here:
+
+* An unchanged REST read is free. `read` sends `If-None-Match` with the ETag of
+  the last response for that exact endpoint; GitHub answers `304 Not Modified`,
+  which does not count against the rate limit, and the cached body is returned.
+* A pull request's checks come from one batched GraphQL rollup per poll, not one
+  REST call per check, and `watch` bounds the polling with a fixed interval, an
+  overall timeout and a wait for the reported rate-limit reset.
+
+Entries live under `${XDG_CACHE_HOME:-~/.cache}/otto/gh-etag`, one file per
+endpoint, written atomically so concurrent processes on one machine share them
+safely. `OTTO_GH_CACHE=0` turns the cache off; `OTTO_GH_CACHE_STATS=1` prints a
+one-line `304`/`200` count to stderr when the process exits.
+"""
+from __future__ import annotations
+
+import atexit
+import hashlib
+import json
+import os
+import random
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from datetime import datetime
+from pathlib import Path
+
+from .effects import _repository_name
+
+STATS = {"304": 0, "200": 0}
+STATES = {"success": 0, "failure": 1, "pending": 3}
+_TIMEOUT = 60
+_PRUNE_DAYS = 7
+_STATUS = re.compile(r"HTTP/\S+\s+(\d{3})")
+# GitHub's own rollup states, in the words a reader acts on.
+_REPORTED = {"SUCCESS": "success", "FAILURE": "failure", "ERROR": "failure",
+             "PENDING": "pending", "EXPECTED": "pending"}
+_GREEN = frozenset({"SUCCESS", "NEUTRAL", "SKIPPED"})
+
+ROLLUP_QUERY = """query($owner: String!, $name: String!, $number: Int!) {
+  rateLimit { cost remaining resetAt }
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      number
+      headRefOid
+      state
+      merged
+      commits(last: 1) { nodes { commit { statusCheckRollup {
+        state
+        contexts(first: 100) { totalCount nodes {
+          __typename
+          ... on CheckRun { name status conclusion }
+          ... on StatusContext { context state }
+        } }
+      } } } }
+    }
+  }
+}"""
+
+
+def enabled() -> bool:
+    return os.environ.get("OTTO_GH_CACHE", "1") != "0"
+
+
+def cache_dir() -> Path:
+    base = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
+    return Path(base) / "otto" / "gh-etag"
+
+
+def _entry_path(endpoint: str) -> Path:
+    return cache_dir() / (hashlib.sha256(endpoint.encode("utf-8")).hexdigest() + ".json")
+
+
+def _load(endpoint: str):
+    """The cached {etag, body} for `endpoint`, or None when absent or unusable."""
+    try:
+        entry = json.loads(_entry_path(endpoint).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if (not isinstance(entry, dict) or entry.get("endpoint") != endpoint
+            or not isinstance(entry.get("etag"), str) or not entry["etag"]
+            or "body" not in entry):
+        return None
+    return entry
+
+
+def _store(endpoint: str, etag: str, body) -> None:
+    directory = cache_dir()
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        handle, temporary = tempfile.mkstemp(dir=directory, prefix=".tmp-", suffix=".json")
+        try:
+            with os.fdopen(handle, "w", encoding="utf-8") as file:
+                json.dump({"endpoint": endpoint, "etag": etag, "body": body}, file)
+            os.replace(temporary, _entry_path(endpoint))
+        except BaseException:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
+            raise
+    except OSError:
+        return  # A cache that cannot be written only costs the next read.
+    if random.random() < 0.01:
+        _prune(directory)
+
+
+def _prune(directory: Path) -> None:
+    # Reads with a changing query (`page=`) leave entries nobody asks for again.
+    cutoff = time.time() - _PRUNE_DAYS * 86400
+    for path in directory.glob("*.json"):
+        try:
+            if path.stat().st_mtime < cutoff:
+                path.unlink()
+        except OSError:
+            pass
+
+
+def _parse(stdout: str):
+    """(status, etag, body text) from `gh api -i` output."""
+    parts = re.split(r"\r?\n\r?\n", stdout, maxsplit=1)
+    head, body = parts[0], parts[1] if len(parts) > 1 else ""
+    lines = head.splitlines()
+    match = _STATUS.match(lines[0]) if lines else None
+    status = int(match[1]) if match else None
+    etag = None
+    for line in lines[1:]:
+        name, sep, value = line.partition(":")
+        if sep and name.strip().lower() == "etag":
+            etag = value.strip()
+    return status, etag, body
+
+
+def _report() -> None:
+    print(f"gh: 304={STATS['304']} 200={STATS['200']}", file=sys.stderr)
+
+
+if os.environ.get("OTTO_GH_CACHE_STATS") == "1":
+    atexit.register(_report)
+
+
+def _run(command, text=""):
+    """The single `gh` subprocess seam; tests replace it or preload a fake `gh`."""
+    try:
+        return subprocess.run(command, input=text, capture_output=True, encoding="utf-8",
+                              timeout=_TIMEOUT, check=False)
+    except (OSError, UnicodeError, subprocess.TimeoutExpired) as exc:
+        raise ValueError(f"gh {' '.join(command[1:])} could not complete") from exc
+
+
+def read(endpoint: str, *, run=None):
+    """GET a GitHub REST endpoint as parsed JSON; free when it has not changed."""
+    if (not isinstance(endpoint, str) or not endpoint.startswith("/")
+            or any(character.isspace() or not character.isprintable() for character in endpoint)):
+        raise ValueError("endpoint must be a printable slash-prefixed REST path")
+    run = run or _run
+    cached = _load(endpoint) if enabled() else None
+    command = ["gh", "api", "--hostname", "github.com", "--include"]
+    if cached is not None:
+        command += ["-H", f"If-None-Match: {cached['etag']}"]
+    command.append(endpoint)
+    result = run(command)
+    status, etag, body = _parse(result.stdout or "")
+    if status == 304 and cached is not None:
+        # gh exits 1 on a 304; the status line, not the exit code, says what happened.
+        STATS["304"] += 1
+        try:
+            os.utime(_entry_path(endpoint))
+        except OSError:
+            pass
+        return cached["body"]
+    if status != 200 or result.returncode:
+        raise ValueError(f"gh api GET {endpoint} failed (exit {result.returncode or 1})")
+    try:
+        parsed = json.loads(body)
+    except ValueError as exc:
+        raise ValueError(f"gh api GET {endpoint} returned invalid JSON") from exc
+    STATS["200"] += 1
+    if etag and enabled():
+        _store(endpoint, etag, parsed)
+    return parsed
+
+
+def _number(value):
+    if type(value) is not int or value <= 0:
+        raise ValueError("pull request number must be a positive integer")
+    return value
+
+
+def _positive(value, label):
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+        raise ValueError(f"{label} must be a positive number of seconds")
+    return float(value)
+
+
+def _row(node):
+    if not isinstance(node, dict):
+        return None
+    if node.get("__typename") == "CheckRun":
+        name, status, conclusion = node.get("name"), node.get("status"), node.get("conclusion")
+        pending = status != "COMPLETED"
+        failed = not pending and (conclusion or "").upper() not in _GREEN
+    else:
+        name, status = node.get("context"), node.get("state")
+        conclusion = status
+        pending = status == "PENDING"
+        failed = not pending and status != "SUCCESS"
+    return {"name": name, "status": status, "conclusion": conclusion,
+            "pending": pending, "failed": failed}
+
+
+def _rollup(payload, repository: str, number: int) -> dict:
+    """Interpret one GraphQL response; report fixed text, never raw API output."""
+    if not isinstance(payload, dict) or payload.get("errors"):
+        raise ValueError("GitHub rejected the pull request checks query")
+    data = payload.get("data")
+    repository_data = data.get("repository") if isinstance(data, dict) else None
+    pull = repository_data.get("pullRequest") if isinstance(repository_data, dict) else None
+    if not isinstance(pull, dict):
+        raise ValueError(f"pull request {repository}#{number} was not found")
+    commits = pull.get("commits")
+    commit_nodes = commits.get("nodes") if isinstance(commits, dict) else None
+    first = (commit_nodes[0] if isinstance(commit_nodes, list) and commit_nodes
+             and isinstance(commit_nodes[0], dict) else {})
+    commit = first.get("commit")
+    rollup = commit.get("statusCheckRollup") if isinstance(commit, dict) else None
+    rollup = rollup if isinstance(rollup, dict) else {}
+    contexts = rollup.get("contexts")
+    contexts = contexts if isinstance(contexts, dict) else {}
+    context_nodes = contexts.get("nodes")
+    rows = [row for row in (_row(node) for node in
+                            (context_nodes if isinstance(context_nodes, list) else [])) if row]
+    total = contexts.get("totalCount")
+    total = total if type(total) is int else len(rows)
+    reported = rollup.get("state")
+    reported = reported if isinstance(reported, str) else None
+    # No contexts yet means the checks have not been created; keep waiting.
+    state = _REPORTED.get(reported, "pending") if total else "pending"
+    limit = data.get("rateLimit") if isinstance(data, dict) else None
+    return {
+        "repository": repository,
+        "number": pull.get("number") if type(pull.get("number")) is int else number,
+        "sha": pull.get("headRefOid"),
+        "merged": bool(pull.get("merged")),
+        "state": state,
+        "reported_state": reported,
+        "total": total,
+        "checks": tuple(rows),
+        "failing": tuple(row["name"] for row in rows if row["failed"]),
+        "rate_limit": ({"cost": limit.get("cost"), "remaining": limit.get("remaining"),
+                        "reset_at": limit.get("resetAt")} if isinstance(limit, dict) else None),
+    }
+
+
+def checks(repository: str, number: int, *, run=None) -> dict:
+    """One batched GraphQL request: a pull request's current check rollup."""
+    owner, name = _repository_name(repository).split("/")
+    number = _number(number)
+    body = json.dumps({"query": ROLLUP_QUERY,
+                       "variables": {"owner": owner, "name": name, "number": number}})
+    result = (run or _run)(["gh", "api", "--hostname", "github.com", "--input", "-", "graphql"], body)
+    if result.returncode:
+        raise ValueError(f"gh api graphql failed (exit {result.returncode})")
+    try:
+        payload = json.loads(result.stdout or "")
+    except ValueError as exc:
+        raise ValueError("gh api graphql returned invalid JSON") from exc
+    return _rollup(payload, repository, number)
+
+
+def _delay(rollup: dict, interval: float, clock) -> float:
+    """The gap before the next poll: the interval, or the reported limit reset."""
+    limit = rollup.get("rate_limit") or {}
+    reset = limit.get("reset_at")
+    if limit.get("remaining") == 0 and isinstance(reset, str):
+        try:
+            moment = datetime.fromisoformat(reset.replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            return interval
+        return max(interval, moment - clock())
+    return interval
+
+
+def watch(repository: str, number: int, *, interval: float = 60.0, timeout: float = 1800.0,
+          sleep=time.sleep, clock=time.time, run=None) -> dict:
+    """Poll a pull request's checks until they finish or the timeout elapses.
+
+    The first rollup is immediate. While it is pending, polls are at least
+    `interval` apart (60 s, as astrid-dev's own merge-when-green uses), never a
+    tight loop, and a poll that reports the rate limit exhausted waits for the
+    reported reset instead. The result is the last rollup seen; a still-pending
+    one means the timeout elapsed first.
+    """
+    interval = _positive(interval, "poll interval")
+    deadline = clock() + _positive(timeout, "timeout")
+    run = run or checks
+    while True:
+        rollup = run(repository, number)
+        if rollup["state"] != "pending":
+            return rollup
+        remaining = deadline - clock()
+        if remaining <= 0:
+            return rollup
+        sleep(min(_delay(rollup, interval, clock), remaining))
+
+
+def format_rollup(rollup: dict) -> str:
+    """One line a reader can act on, with the failing check names."""
+    line = (f"{rollup['repository']}#{rollup['number']} "
+            f"{(rollup.get('sha') or '-')[:8]} {rollup['state']}  {rollup['total']} checks")
+    if rollup["failing"]:
+        line += "  failing [" + ", ".join(rollup["failing"]) + "]"
+    return line
