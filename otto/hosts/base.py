@@ -17,6 +17,7 @@ import os
 import tempfile
 import threading
 import time
+import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass, field, asdict
 from enum import Enum
@@ -87,6 +88,7 @@ class Binding:
     watermark: dict = field(default_factory=dict)
     created_at: float = field(default_factory=time.time)
     governing_owner: str = ""   # trusted pre-launch assignment
+    relay_authority: dict = field(default_factory=dict)  # verified controller/relay namespace
 
     def to_dict(self):
         return asdict(self)
@@ -190,8 +192,13 @@ class HostAdapter:
     def stop(self, binding: Binding) -> DeliveryResult:
         return unsupported(binding.binding_id, "stop")
 
-    def schedule(self, binding: Binding, slot: dict) -> DeliveryResult:
-        return unsupported(binding.binding_id, "schedule")
+    def schedule(self, binding: Binding, slot: dict, installed=None):
+        """Generate and diagnose a declared cadence; native installation is separate."""
+        from .schedule import plan_schedule, diagnose_schedule
+        plan = plan_schedule(binding, slot)
+        return {"plan": plan.to_dict(), "installation": diagnose_schedule(plan, installed),
+                "native_status": DeliveryStatus.UNSUPPORTED.value,
+                "next_mover": "the assigned scheduler owner: install and verify native readback"}
 
     def artifacts(self, binding: Binding, destination: str = "") -> ArtifactResult:
         return ArtifactResult(
@@ -202,7 +209,8 @@ class HostAdapter:
 
 def _empty_store():
     return {"bindings": {}, "restart": {}, "journal": {}, "heartbeats": {},
-            "custody_transfers": {}, "retired_bindings": {}}
+            "custody_transfers": {}, "retired_bindings": {}, "writer_retirements": {},
+            "relay_claims": {}, "schedule_installations": {}}
 
 
 class BindingStore:
@@ -325,16 +333,116 @@ class BindingStore:
         with self._locked():
             pass
 
+    # -- controller-wide relay authority -------------------------------
+    @staticmethod
+    def _authority_dir():
+        # Fixed, private, per local controller account; deliberately not
+        # derived from --state-dir, the workspace, or the relay URL. All
+        # independent Otto controllers for this account share this registry.
+        import pwd
+        return Path(pwd.getpwuid(os.getuid()).pw_dir) / ".otto" / "relay-authority-v1"
+
+    @classmethod
+    def _authority_store(cls):
+        root = cls._authority_dir()
+        root.mkdir(parents=True, mode=0o700, exist_ok=True)
+        stat = root.stat()
+        if root.is_symlink() or stat.st_uid != os.getuid() or stat.st_mode & 0o077:
+            raise PermissionError("relay authority registry must be private and controller-owned")
+        return cls(root)
+
+    def relay_authority(self):
+        return self.transact(lambda d: d.get("relay_authority"), save=False)
+
+    def claim_relay_authority(self, descriptor):
+        """Reserve one native namespace to ONE durable local custody store.
+
+        The private controller registry is the authority across independent
+        state directories and processes. A copied store is not its owner;
+        neither a new endpoint nor a different instance can repin it. Do not
+        recover a lost registry by silently claiming an existing binding.
+        """
+        if not isinstance(descriptor, dict) or set(descriptor) != {"endpoint", "instance", "transport"} \
+                or any(not isinstance(v, str) or not v for v in descriptor.values()):
+            return None
+        with self.lifecycle_lock():
+            existing_authority = self.relay_authority()
+            if existing_authority:
+                return (existing_authority if existing_authority.get("relay") == descriptor
+                        and self.checks_relay_authority(existing_authority, descriptor["endpoint"]) else None)
+            registry = self._authority_store()
+            if self.path.resolve() == registry.path.resolve():
+                return None
+            def prepare(d):
+                existing = d.get("relay_authority")
+                if existing and existing.get("relay") != descriptor:
+                    return None
+                if not existing and any(self._verified(b) or self._unresolved(b)
+                                        or b.get("relay_authority")
+                                        or b.get("custody") == "retired"
+                                        for b in d["bindings"].values()):
+                    # No auto-upgrade of custody whose native namespace was
+                    # never evidenced. Only an unverified preparation may bind.
+                    return None
+                return {"store_id": d.setdefault("store_id", uuid.uuid4().hex),
+                        "existing": existing}
+            prepared = self.transact(prepare)
+            if prepared is None:
+                return None
+            store_id, existing = prepared["store_id"], prepared["existing"]
+            path = str(self.path.resolve())
+            def reserve(d):
+                if existing and not d.get("controller_id"):
+                    return None
+                controller = d.setdefault("controller_id", uuid.uuid4().hex)
+                candidate = {"controller_id": controller, "store_id": store_id,
+                             "store_path": path, "relay": copy.deepcopy(descriptor)}
+                if existing and existing != candidate:
+                    return None
+                claims = d["relay_claims"]
+                if store_id in claims and claims[store_id] != candidate:
+                    return None
+                for claim in claims.values():
+                    relay = claim["relay"]
+                    # Also reserve the configured endpoint and actual transport
+                    # across instance changes; aliases cannot fork custody.
+                    if (relay["instance"] == descriptor["instance"]
+                            or relay["endpoint"] == descriptor["endpoint"]
+                            or relay["transport"] == descriptor["transport"]
+                            or claim["store_path"] == path):
+                        return candidate if claim == candidate else None
+                if existing:
+                    return None  # a missing authority record is not consent
+                claims[store_id] = candidate
+                return candidate
+            authority = registry.transact(reserve)
+            if authority is not None:
+                self.transact(lambda d: d.update(relay_authority=authority))
+            return authority
+
+    def checks_relay_authority(self, authority, endpoint):
+        if not authority or authority.get("relay", {}).get("endpoint") != endpoint:
+            return False
+        if authority.get("store_path") != str(self.path.resolve()):
+            return False
+        if self.relay_authority() != authority:
+            return False
+        registry = self._authority_store()
+        return registry.transact(lambda d: (
+            d.get("controller_id") == authority.get("controller_id")
+            and d["relay_claims"].get(authority.get("store_id")) == authority), save=False)
+
     # -- bindings ------------------------------------------------------
     _CUSTODY_KEYS = frozenset({"creation_intent", "stop_unconfirmed",
                                "stop_confirmed", "custody_verified",
-                               "custody_transfer_confirmation", "custody_transfer"})
+                               "custody_transfer_confirmation", "custody_transfer", "tab_closed",
+                               "writer_retirement"})
 
     @staticmethod
     def _identity(record):
         return tuple(record.get(k) for k in (
             "adapter_id", "run", "actor", "session", "governing_owner",
-            "generation", "native_id", "native_url", "owned", "custody"))
+            "generation", "native_id", "native_url", "owned", "custody", "relay_authority"))
 
     @staticmethod
     def _unresolved(record):
@@ -369,7 +477,9 @@ class BindingStore:
                 continue
             transfer = data["custody_transfers"].get(
                 cls._transfer_key(bid, other.get("generation", 1)))
-            if other.get("custody") == "retired" and transfer is None:
+            retirement = data["writer_retirements"].get(
+                cls._transfer_key(bid, other.get("generation", 1)))
+            if other.get("custody") == "retired" and transfer is None and retirement:
                 continue
             if ((native_id and other.get("native_id") == native_id)
                     or (conv and conversation(other.get("native_url")) == conv)):
@@ -385,6 +495,23 @@ class BindingStore:
                             and launch.scheme == candidate.scheme
                             and launch.netloc == candidate.netloc)):
                     return bid
+        return None
+
+    @classmethod
+    def _assignment_owner_in(cls, data, binding):
+        """A different binding id cannot replace an unreleased assigned writer."""
+        run, actor, session = (binding.get(k) for k in ("run", "actor", "session"))
+        if not run or not (actor or session):
+            return None
+        for bid, other in data["bindings"].items():
+            if bid == binding["binding_id"] or other.get("run") != run:
+                continue
+            key = cls._transfer_key(bid, other.get("generation", 1))
+            if (other.get("custody") == "retired" and key in data["writer_retirements"]):
+                continue
+            if ((actor and actor == other.get("actor"))
+                    or (session and session == other.get("session"))):
+                return bid
         return None
 
     def native_owner(self, binding_id, native_id, native_url=""):
@@ -404,7 +531,7 @@ class BindingStore:
                     and new.get("custody") == receipt.get("prior_custody")
                     and all(old.get(k) == new.get(k) for k in (
                         "adapter_id", "run", "actor", "governing_owner",
-                        "native_id", "native_url", "owned")))
+                        "native_id", "native_url", "owned", "relay_authority")))
 
     def put_binding(self, binding: Binding) -> bool:
         """Prepare a binding, or activate a separately confirmed successor.
@@ -424,8 +551,9 @@ class BindingStore:
                 return True
             if old is not None and payload["generation"] <= old["generation"]:
                 return False
-            if self._native_owner_in(d, binding.binding_id,
-                                     binding.native_id, binding.native_url):
+            if (self._assignment_owner_in(d, payload)
+                    or self._native_owner_in(d, binding.binding_id,
+                                             binding.native_id, binding.native_url)):
                 return False
             transfer = False
             if old is not None:
@@ -440,12 +568,14 @@ class BindingStore:
                     transfer = self._recorded_transfer_confirmed(d, old, payload)
                     if not transfer:
                         return False
-                elif not (old.get("watermark") or {}).get("stop_confirmed"):
+                elif not d["writer_retirements"].get(self._transfer_key(
+                        binding.binding_id, old["generation"])):
                     return False
             if transfer:
                 # Keep the actual native custody receipt, not caller flags.
                 payload["watermark"] = copy.deepcopy(old["watermark"])
             elif (binding.owned or binding.custody not in ("", "adopted")
+                    or binding.relay_authority
                     or self._CUSTODY_KEYS.intersection(binding.watermark or {})):
                 return False
             if old is not None:
@@ -455,6 +585,9 @@ class BindingStore:
             d["bindings"][binding.binding_id] = payload
             return True
         with self.lifecycle_lock():
+            authority = self.relay_authority()
+            if authority and not self.checks_relay_authority(authority, authority["relay"]["endpoint"]):
+                return False
             return self.transact(mutate)
 
     def _transition_binding(self, binding: Binding, expected: Binding | None) -> bool:
@@ -475,10 +608,13 @@ class BindingStore:
                 if (old.get("generation", 1) != binding.generation
                         or old.get("custody") == "retired"
                         or any(old.get(k) and old[k] != payload.get(k) for k in (
-                            "adapter_id", "run", "actor", "session", "governing_owner", "native_id"))):
+                            "adapter_id", "run", "actor", "session", "governing_owner", "native_id",
+                            "relay_authority"))):
                     return False
-            if binding.custody != "retired" and self._native_owner_in(
-                    d, binding.binding_id, binding.native_id, binding.native_url):
+            if not binding.relay_authority or binding.relay_authority != d.get("relay_authority"):
+                return False
+            if binding.custody != "retired" and (self._assignment_owner_in(d, payload)
+                    or self._native_owner_in(d, binding.binding_id, binding.native_id, binding.native_url)):
                 return False
             d["bindings"][binding.binding_id] = payload
             return True
@@ -511,7 +647,10 @@ class BindingStore:
             if (not old or old.get("generation", 1) != from_generation
                     or old.get("governing_owner") != governing_owner
                     or old.get("session") != old_writer or not self._verified(old)
-                    or self._unresolved(old) or at < old.get("created_at", 0)):
+                    or self._unresolved(old) or (old.get("watermark") or {}).get("tab_closed")
+                    or not old.get("relay_authority")
+                    or old.get("relay_authority") != d.get("relay_authority")
+                    or at < old.get("created_at", 0)):
                 return False
             if self._unresolved_delivery_in(d, binding_id, from_generation):
                 return False
@@ -530,7 +669,94 @@ class BindingStore:
             old["custody"] = "retired"
             return True
         with self.lifecycle_lock():
+            authority = self.relay_authority()
+            if not authority or not self.checks_relay_authority(authority, authority["relay"]["endpoint"]):
+                return False
             return self.transact(mutate)
+
+    def record_writer_retirement(self, binding_id, generation, governing_owner,
+                                 confirmed_by, writer, *, retirement_evidence,
+                                 changes_evidence, confirmation_evidence):
+        """Trusted administrative confirmation of actual writer retirement.
+
+        Native tab closure is NOT this evidence. The governing controller must
+        establish that the assigned writer can no longer act and its changes
+        are accounted for. The receipt is bound to the exact old generation
+        and namespace, not to a caller-supplied lifecycle flag.
+        """
+        if (not governing_owner or confirmed_by != governing_owner or not writer
+                or not all(isinstance(v, str) and v.strip() for v in
+                           (retirement_evidence, changes_evidence, confirmation_evidence))):
+            return False
+        def mutate(d):
+            old = d["bindings"].get(binding_id)
+            if (not old or old.get("generation") != generation
+                    or old.get("governing_owner") != governing_owner
+                    or old.get("session") != writer or not self._verified(old)
+                    or self._unresolved(old) or not old.get("relay_authority")
+                    or old.get("relay_authority") != d.get("relay_authority")
+                    or self._unresolved_delivery_in(d, binding_id, generation)):
+                return False
+            key = self._transfer_key(binding_id, generation)
+            if key in d["writer_retirements"] or key in d["custody_transfers"]:
+                return False
+            d["writer_retirements"][key] = {
+                "binding_id": binding_id, "generation": generation,
+                "governing_owner": governing_owner, "confirmed_by": confirmed_by,
+                "writer": writer, "relay_authority": copy.deepcopy(old["relay_authority"]),
+                "retirement_evidence": retirement_evidence, "changes_evidence": changes_evidence,
+                "confirmation_evidence": confirmation_evidence, "at": time.time()}
+            old["custody"] = "retired"
+            return True
+        with self.lifecycle_lock():
+            authority = self.relay_authority()
+            if not authority or not self.checks_relay_authority(authority, authority["relay"]["endpoint"]):
+                return False
+            return self.transact(mutate)
+
+    def writer_retirement(self, binding_id, generation):
+        return self.transact(lambda d: d["writer_retirements"].get(
+            self._transfer_key(binding_id, generation)), save=False)
+
+    def record_schedule_installation(self, plan, observed):
+        """Record an externally verified scheduler readback, not an install.
+
+        Native adapters must obtain that readback from their scheduler. The
+        trusted local controller may import an independently verified receipt.
+        Never record expected bytes as a native observation without provenance.
+        """
+        from .schedule import diagnose_schedule
+        if diagnose_schedule(plan, observed)["status"] != "match":
+            return False
+        def mutate(d):
+            binding = d["bindings"].get(plan.binding_id)
+            if (not binding or not self._verified(binding) or self._unresolved(binding)
+                    or (binding.get("watermark") or {}).get("tab_closed")
+                    or binding.get("relay_authority") != d.get("relay_authority")
+                    or observed["observed_at"] < binding.get("created_at", 0)
+                    or binding.get("generation") != plan.generation
+                    or binding.get("session") != plan.session
+                    or binding.get("actor") != plan.role or binding.get("run") != plan.run):
+                return False
+            key = self._transfer_key(plan.binding_id, plan.generation)
+            for k, existing in d["schedule_installations"].items():
+                if k != key and existing.get("native_id") == observed["native_id"]:
+                    return False
+            old = d["schedule_installations"].get(key)
+            if old and (old.get("native_id") != observed["native_id"]
+                        or old.get("observed_at", 0) > observed["observed_at"]):
+                return False  # disable/rebind the previous task explicitly first; no stale overwrite
+            d["schedule_installations"][key] = copy.deepcopy(observed)
+            return True
+        with self.lifecycle_lock():
+            authority = self.relay_authority()
+            if not authority or not self.checks_relay_authority(authority, authority["relay"]["endpoint"]):
+                return False
+            return self.transact(mutate)
+
+    def schedule_installation(self, binding_id, generation):
+        return self.transact(lambda d: d["schedule_installations"].get(
+            self._transfer_key(binding_id, generation)), save=False)
 
     def get_binding(self, binding_id: str) -> Binding | None:
         def read(d):
@@ -609,13 +835,40 @@ class BindingStore:
                 earlier.add(old)
                 self._supersede_activity(entry)
                 for key in ("target_activity", "activity_fingerprint", "activity_turn",
-                            "activity_evidence_id"):
+                            "activity_evidence_id", "current_response", "current_response_at",
+                            "earlier_responses"):
                     entry.pop(key, None)
             earlier.update(visible_turns[:-1])
             entry["earlier_turns"] = sorted(earlier)
             if old != turn_id or "current_turn" not in entry:
                 entry["current_turn"] = turn_id
                 entry["current_turn_at"] = native_at
+            return True
+        return self.transact(mutate)
+
+    def observe_current_response(self, binding_id, turn_id, response_id, native_at,
+                                 visible_responses):
+        """Remember a later response even when it has no final status line."""
+        def mutate(d):
+            entry = d["heartbeats"].setdefault(binding_id, {})
+            if entry.get("current_turn") != turn_id:
+                return False
+            old = entry.get("current_response") or entry.get("activity_evidence_id")
+            old_at = entry.get("current_response_at")
+            earlier = set(entry.get("earlier_responses") or [])
+            if response_id in earlier:
+                return False
+            if old and old != response_id:
+                if native_at is not None and old_at is not None and native_at < old_at:
+                    return False
+                if old not in visible_responses[:-1] and not (
+                        native_at is not None and old_at is not None and native_at > old_at):
+                    return False
+                earlier.add(old)
+            earlier.update(visible_responses[:-1])
+            entry["earlier_responses"] = sorted(earlier)
+            if old != response_id or "current_response" not in entry:
+                entry["current_response"], entry["current_response_at"] = response_id, native_at
             return True
         return self.transact(mutate)
 
@@ -868,8 +1121,9 @@ class BindingStore:
 class RestartBudget:
     """Persisted restart cap per binding (section 6.3).
 
-    Automatic crash restarts consume the budget; a deliberate resume from
-    WAITING does not. Exhaustion yields BLOCKED with a named next mover.
+    Automatic recovery attempts consume the bounded budget; diagnostic
+    probes are counted separately from native restart attempts. Deliberate
+    resumes do not consume it. Exhaustion yields BLOCKED immediately.
     The store is re-read on construction, so a new supervisor process
     inherits the consumed attempts instead of resetting them.
     """
@@ -885,7 +1139,8 @@ class RestartBudget:
         # budget object (even with a larger --cap) never replaces it, so
         # cap replacement cannot reset or raise an exhausted budget.
         return data["restart"].setdefault(
-            binding_id, {"cap": self.cap, "consumed": 0, "events": []})
+            binding_id, {"cap": self.cap, "consumed": 0, "events": [],
+                         "diagnostic_probes": 0, "native_attempts": 0})
 
     def _read_entry(self, binding_id):
         def read(d):
@@ -916,8 +1171,12 @@ class RestartBudget:
         entry = self._read_entry(binding_id)
         return entry["consumed"] < entry["cap"]
 
-    def record(self, binding_id: str, kind: str) -> Observation:
-        """kind: crash | waiting-resume | deliberate-resume"""
+    def record(self, binding_id: str, kind: str, *, diagnostic=False) -> Observation:
+        """Reserve an attempt before work; a diagnostic is not a native restart.
+
+        The final admitted attempt is allowed to run. Its post-attempt
+        observation must reflect exhaustion if no recovery was proved.
+        """
         at = time.time()
 
         def mutate(d):
@@ -926,7 +1185,10 @@ class RestartBudget:
             blocked = kind == "crash" and entry["consumed"] >= cap
             if kind == "crash" and not blocked:
                 entry["consumed"] += 1
+                counter = "diagnostic_probes" if diagnostic else "native_attempts"
+                entry[counter] = entry.get(counter, 0) + 1
             entry["events"].append({"kind": kind, "at": at, "blocked": blocked,
+                                    "effect": "diagnostic" if diagnostic else "native_attempt",
                                     "consumed": entry["consumed"]})
             return {"cap": cap, "consumed": entry["consumed"], "blocked": blocked}
 
@@ -935,13 +1197,14 @@ class RestartBudget:
         if result["blocked"]:
             return Observation(
                 LivenessStatus.BLOCKED, binding_id=binding_id,
-                reason=(f"restart cap exhausted: {consumed} automatic restarts "
+                reason=(f"restart cap exhausted: {consumed} automatic recovery attempts "
                         f"used of cap {cap}"),
                 next_mover="the named manual receiver for this binding", at=at)
-        status = (LivenessStatus.WAITING if kind == "waiting-resume"
-                  else LivenessStatus.STARTING if consumed else LivenessStatus.PREPARED)
+        status = (LivenessStatus.UNKNOWN if diagnostic else
+                  LivenessStatus.WAITING if kind == "waiting-resume" else
+                  LivenessStatus.STARTING if consumed else LivenessStatus.PREPARED)
         return Observation(status, binding_id=binding_id, at=at,
-                           reason=f"{kind} recorded; consumed {consumed} of cap {cap}")
+                           reason=f"{kind} {'diagnostic probe' if diagnostic else 'attempt'} recorded; consumed {consumed} of cap {cap}")
 
     def consumed(self, binding_id: str) -> int:
         return int(self._read_entry(binding_id)["consumed"])

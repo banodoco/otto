@@ -20,12 +20,15 @@ import base64
 import hashlib
 import http.client
 import io
+import ipaddress
 import json
 import math
 import os
 import re
 import socket
 import struct
+import shutil
+import subprocess
 import time
 import uuid
 from urllib.parse import urlsplit
@@ -455,6 +458,25 @@ def correlated_activation(entries, marker, payload=None, start=0,
 class RelayBackend:
     """Backend protocol; tests substitute a fake with the same surface."""
 
+    def relay_endpoint(self):
+        """Configured local endpoint identity, if this backend exposes one."""
+        return None
+
+    def relay_identity(self, version):
+        """A stable native namespace, never Browser/version or tab ids alone."""
+        instance = version.get("RelayInstanceId")
+        transport = version.get("webSocketDebuggerUrl")
+        endpoint = self.relay_endpoint()
+        if not all(isinstance(v, str) and v for v in (instance, transport, endpoint)):
+            raise RelayUnavailable("relay/controller instance identity is not evidenced")
+        return {"instance": instance, "transport": transport, "endpoint": endpoint}
+
+    def pin_relay_identity(self, identity):
+        previous = getattr(self, "_pinned_relay_identity", None)
+        if previous is not None and previous != identity:
+            raise RelayUnavailable("relay instance changed during this controller operation")
+        self._pinned_relay_identity = dict(identity)
+
     def version(self) -> dict:
         raise NotImplementedError
 
@@ -537,11 +559,80 @@ class CdpRelayBackend(RelayBackend):
     def __init__(self, base_url: str = DEFAULT_BASE_URL):
         self.base_url = base_url.rstrip("/")
 
+    @staticmethod
+    def _local_endpoint(url, schemes):
+        parsed = urlsplit(url)
+        host = parsed.hostname
+        try:
+            local = host == "localhost" or ipaddress.ip_address(host or "").is_loopback
+        except ValueError:
+            local = False
+        if (parsed.scheme not in schemes or not local or parsed.username or parsed.password
+                or parsed.fragment):
+            raise RelayUnavailable("only a direct local controller relay is supported")
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        # Conservative equivalence for loopback aliases, including localhost.
+        return (f"{parsed.scheme}://loopback:{port}{parsed.path.rstrip('/')}"
+                + ("?" + parsed.query if parsed.query else "")), port
+
+    def relay_endpoint(self):
+        return self._local_endpoint(self.base_url, ("http", "https"))[0]
+
+    @staticmethod
+    def _listener_identity(port):
+        """Fallback for the local OMP relay's generic CDP discovery path.
+
+        The managed listener's actual process identity and start time must
+        be observable on the same local controller account. No endpoint-only
+        fallback; an unavailable/ambiguous listener is unknown custody.
+        """
+        lsof = shutil.which("lsof")
+        if lsof is None:
+            raise RelayUnavailable("relay has no instance id and local listener evidence is unavailable")
+        try:
+            result = subprocess.run([lsof, "-nP", "-a", "-u", str(os.getuid()),
+                                     f"-iTCP:{port}", "-sTCP:LISTEN", "-Fp"],
+                                    capture_output=True, text=True, timeout=3, check=False)
+            pids = {line[1:] for line in result.stdout.splitlines()
+                    if line.startswith("p") and line[1:].isdigit()}
+            if result.returncode or len(pids) != 1:
+                raise RelayUnavailable("local relay listener is absent or ambiguous")
+            pid = next(iter(pids))
+            ps = subprocess.run(["ps", "-p", pid, "-o", "uid=", "-o", "lstart="],
+                                capture_output=True, text=True, timeout=3, check=False)
+            fields = ps.stdout.strip().split(maxsplit=1)
+            if ps.returncode or len(fields) != 2 or fields[0] != str(os.getuid()):
+                raise RelayUnavailable("local relay listener ownership/start time is unverified")
+            return f"listener:{pid}:{fields[1]}"
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise RelayUnavailable(f"local relay listener identity unavailable: {exc}") from exc
+
+    def relay_identity(self, version):
+        endpoint, port = self._local_endpoint(self.base_url, ("http", "https"))
+        transport, ws_port = self._local_endpoint(version.get("webSocketDebuggerUrl", ""), ("ws",))
+        raw = version.get("RelayInstanceId")
+        if isinstance(raw, str) and raw.strip():
+            instance = "relay:" + raw
+        else:
+            path = urlsplit(version["webSocketDebuggerUrl"]).path
+            match = re.fullmatch(r"/devtools/browser/([0-9a-fA-F-]{36})", path)
+            if match:
+                try:
+                    instance = "browser:" + str(uuid.UUID(match.group(1)))
+                except ValueError as exc:
+                    raise RelayUnavailable("invalid native browser instance identity") from exc
+            else:
+                instance = self._listener_identity(port)
+                if ws_port != port and self._listener_identity(ws_port) != instance:
+                    raise RelayUnavailable("discovery and websocket are not the same evidenced relay listener")
+        return {"endpoint": endpoint, "instance": instance, "transport": transport}
+
     def _get(self, path: str):
         """Size and overall reception deadline cover status, headers and body."""
         deadline = time.monotonic() + HTTP_DEADLINE_SECONDS
         conn = response = None
         try:
+            self.relay_endpoint()  # refuse remote/ambiguous controller namespaces
             url = urlsplit(self.base_url)
             if (url.scheme not in ("http", "https") or not url.hostname
                     or url.username or url.password or url.query or url.fragment):
@@ -610,11 +701,22 @@ class CdpRelayBackend(RelayBackend):
         return pages
 
     def _browser_ws(self) -> _WebSocket:
-        url = self.version().get("webSocketDebuggerUrl")
+        version = self.version()
+        identity = self.relay_identity(version)
+        if identity != getattr(self, "_pinned_relay_identity", None):
+            raise RelayUnavailable("relay instance changed or no authoritative custody namespace is pinned")
+        url = version.get("webSocketDebuggerUrl")
         if not isinstance(url, str) or not url:
             raise RelayUnavailable(
                 "relay /json/version: missing webSocketDebuggerUrl")
-        return _WebSocket(url, timeout=WS_HANDSHAKE_SECONDS)
+        ws = _WebSocket(url, timeout=WS_HANDSHAKE_SECONDS)
+        try:
+            if self.relay_identity(self.version()) != identity:
+                raise RelayUnavailable("relay instance changed while connecting to native transport")
+        except BaseException:
+            ws.close()
+            raise
+        return ws
 
     def create_target(self, url: str) -> str:
         ws = self._browser_ws()
@@ -785,8 +887,41 @@ def marker_for(message_id: str, digest: str, binding_id: str = "",
 # A declared status line only: RUN-STATUS anchored at the start of a
 # line in an assistant entry. Incidental prose mentioning RUN-STATUS
 # mid-sentence is not a terminal declaration.
-TERMINAL_RE = re.compile(
-    r"(?m)^[ \t]*RUN-STATUS:[ \t]*(DONE|BLOCKED|WAITING|RUNNING)\b", re.I)
+TERMINAL_RE = re.compile(r"RUN-STATUS: (?:(DONE|WAITING|RUNNING)|BLOCKED: (\S.*))")
+
+
+def final_status_line(text):
+    """Only a final declared status line, not a quoted/example/prefix match.
+
+    The donor declares DONE, WAITING, or BLOCKED: <reason>; RUNNING is
+    retained as a nonterminal report. No arbitrary suffix on other states.
+    """
+    lines = text.rstrip().splitlines()
+    if not lines:
+        return None
+    fence, in_comment = None, False
+    for line in lines[:-1]:
+        match = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line)
+        if match and not in_comment:
+            marker, tail = match.groups()
+            if fence is None:
+                fence = marker
+            elif marker[0] == fence[0] and len(marker) >= len(fence) and not tail.strip():
+                fence = None
+            continue
+        if fence is None:
+            for token in re.findall(r"<!--|-->", line):
+                if token == "<!--":
+                    in_comment = True
+                elif in_comment:
+                    in_comment = False
+    if fence is not None or in_comment:
+        return None
+    line = lines[-1]
+    match = TERMINAL_RE.fullmatch(line)
+    if not match:
+        return None
+    return match.group(1) or "BLOCKED", line
 
 
 class OmpRelayAdapter(HostAdapter):
@@ -844,6 +979,18 @@ class OmpRelayAdapter(HostAdapter):
         stop = (binding.watermark or {}).get("stop_unconfirmed") or {}
         return stop.get("state") == "unconfirmed"
 
+    @staticmethod
+    def _tab_closed(binding):
+        # Legacy stop_confirmed only established tab closure, never retirement.
+        return bool((binding.watermark or {}).get("tab_closed")
+                    or (binding.watermark or {}).get("stop_confirmed"))
+
+    def _closed_tab_result(self, binding, message_id="", digest=""):
+        return DeliveryResult(DeliveryStatus.UNKNOWN, binding.binding_id,
+                              message_id=message_id, digest=digest, target=binding.native_id,
+                              reason="native tab closure confirmed; assigned writer retirement is unverified",
+                              next_mover="the governing owner confirms actual writer retirement and accounts for changes")
+
     def _pending_creation_result(self, binding, message_id="", digest=""):
         return DeliveryResult(
             DeliveryStatus.UNKNOWN, binding.binding_id,
@@ -884,6 +1031,7 @@ class OmpRelayAdapter(HostAdapter):
         persisted = self.store.get_binding(binding.binding_id) if self.store else None
         if persisted is None:
             if for_start and (binding.owned or binding.custody not in ("", "adopted")
+                              or binding.relay_authority
                               or BindingStore._CUSTODY_KEYS.intersection(binding.watermark or {})):
                 return binding, "caller cannot assert native custody or a lifecycle receipt"
             return binding, ""
@@ -895,7 +1043,19 @@ class OmpRelayAdapter(HostAdapter):
         if (persisted.generation > 1 and persisted.session
                 and binding.session != persisted.session):
             return persisted, "successor generation requires its exact assigned writer session"
-        unresolved = self._pending_creation(persisted) or self._unconfirmed_stop(persisted)
+        if persisted.relay_authority:
+            try:
+                endpoint = self.backend.relay_endpoint()
+                if not self.store.checks_relay_authority(persisted.relay_authority, endpoint):
+                    return persisted, "recorded controller/relay authority conflicts with configured endpoint or store"
+            except _TRANSPORT_EXC as exc:
+                return persisted, f"controller/relay authority unavailable: {exc}"
+            if binding.relay_authority and binding.relay_authority != persisted.relay_authority:
+                return persisted, "caller relay authority conflicts with recorded namespace"
+        elif self._verified_custody(persisted) or self._pending_creation(persisted) or self._tab_closed(persisted):
+            return persisted, "legacy custody lacks authoritative relay/controller identity; governing owner must reconcile"
+        unresolved = (self._pending_creation(persisted) or self._unconfirmed_stop(persisted)
+                      or self._tab_closed(persisted))
         may_prepare = (for_start and not unresolved and not self._verified_custody(persisted)
                        and persisted.custody != "retired")
         for name, label in (("native_url", "URL"), ("run", "run"),
@@ -918,7 +1078,7 @@ class OmpRelayAdapter(HostAdapter):
         if may_prepare and not persisted.native_id and binding.custody == "adopted":
             persisted.custody = "adopted"
         for name in ("native_id", "native_url", "owned", "custody", "run", "actor",
-                     "session", "governing_owner", "watermark", "created_at"):
+                     "session", "governing_owner", "watermark", "created_at", "relay_authority"):
             setattr(binding, name, getattr(persisted, name))
         return binding, ""
 
@@ -946,8 +1106,8 @@ class OmpRelayAdapter(HostAdapter):
         """Exact id and URL; only read a provisional conversation for an
         outstanding first-send attempt. Never silently establish custody.
         """
-        if binding.custody == "retired":
-            return None, "binding is retired"
+        if binding.custody == "retired" or self._tab_closed(binding):
+            return None, "binding retired or native tab closed; writer custody cannot be reused"
         if not binding.native_url:
             return None, "no exact recorded URL"
         if binding.native_id:
@@ -973,13 +1133,24 @@ class OmpRelayAdapter(HostAdapter):
         target, _ = self._custody_check(binding, targets)
         return target
 
-    def _probe(self):
+    def _probe(self, *, establish=False):
         version = self.backend.version()
         if not isinstance(version, dict):
             raise RelayUnavailable(
                 f"relay version response is not an object "
                 f"({type(version).__name__})")
+        identity = self.backend.relay_identity(version)
+        if self.store is None:
+            raise RelayUnavailable("relay custody requires the authoritative local controller store")
+        authority = (self.store.claim_relay_authority(identity) if establish
+                     else self.store.relay_authority())
+        if (not authority or authority.get("relay") != identity
+                or not self.store.checks_relay_authority(authority, identity["endpoint"])):
+            raise RelayUnavailable("relay/controller authority conflict; namespace is not held by this store")
+        self.backend.pin_relay_identity(identity)
         targets = self.backend.list_targets()
+        if self.backend.relay_identity(self.backend.version()) != identity:
+            raise RelayUnavailable("relay instance changed during target discovery")
         if (not isinstance(targets, list) or any(not isinstance(t, dict)
                 or not isinstance(t.get("id"), str) or not t["id"]
                 or not isinstance(t.get("url"), str) for t in targets)):
@@ -1014,8 +1185,8 @@ class OmpRelayAdapter(HostAdapter):
             exact = None
         registered = (self.store is not None and self.store.get_binding(eff.binding_id) is not None
                       and self._verified_custody(eff))
-        if self._pending_creation(eff):
-            exact, custody_reason = None, "unresolved creation intent"
+        if self._pending_creation(eff) or self._tab_closed(eff):
+            exact, custody_reason = None, "unresolved creation or confirmed tab closure"
         # Start is evidenced while the relay answers, a durable store
         # records custody, and the binding is not retired: creation
         # needs no pre-existing tab, recorded sessions verify exact
@@ -1024,7 +1195,7 @@ class OmpRelayAdapter(HostAdapter):
         # and wake/resume/stop additionally require registration below.
         if eff.custody != "retired" and not err and self.store is not None \
                 and not self._unconfirmed_stop(eff) \
-                and not self._pending_creation(eff):
+                and not self._pending_creation(eff) and not self._tab_closed(eff):
             c = caps["start"]
             c.supported, c.evidence, c.evidence_at = True, ev, now
             c.detail = ("create a tab under this binding, or verify/adopt an "
@@ -1054,22 +1225,35 @@ class OmpRelayAdapter(HostAdapter):
                 c.detail = "readable exact-target submitted history; not a claim of activity"
             except _TRANSPORT_EXC as exc:
                 caps["observe"].detail = f"submitted history unavailable: {exc}"
-        if eff.owned and exact is not None and registered:
-            c = caps["stop"]
-            c.supported, c.evidence, c.evidence_at = True, ev, now
-            c.detail = "adapter-created exact target; stop requires positive close and absence evidence"
-        elif not eff.owned:
-            caps["stop"].detail = ("adopted tab: releasing a driver is not stopping "
-                                   "the owner's session; only adapter-created tabs stop")
-        else:
-            caps["stop"].detail = custody_reason or "no exact custody target"
+        # Browser close is available for verified owned tabs, but the relay
+        # does not prove that the hosted conversational writer stopped.
+        caps["stop"].detail = ("native tab close only; actual writer retirement requires governing-owner evidence"
+                               if eff.owned and exact is not None and registered else
+                               custody_reason or "no evidenced writer stop")
         caps["queue"].detail = "relay has no durable queue; a send is not a queue receipt"
         caps["interrupt"].detail = "no evidenced interrupt of an owned active turn"
-        caps["schedule"].detail = "relay does not schedule ticks; slot timing is the caller's"
+        caps["schedule"].detail = "declared slot planning available; native scheduler installation is unsupported"
         caps["artifacts"].detail = "relay exposes no artifact store"
         return caps
 
     # -- lifecycle -----------------------------------------------------
+    def schedule(self, binding: Binding, slot: dict, installed=None):
+        with self._lifecycle():
+            eff, err = self._effective(binding)
+            if err or eff.custody == "retired" or self._tab_closed(eff) \
+                    or self._unconfirmed_stop(eff) or self._pending_creation(eff):
+                raise ValueError(err or "schedule planning requires an active exact assignment")
+            recorded = (self.store.schedule_installation(eff.binding_id, eff.generation)
+                        if self.store is not None else None)
+            result = super().schedule(eff, slot, installed if installed is not None else recorded)
+            if installed is None and recorded is not None:
+                diagnosis = result["installation"]
+                diagnosis["source"] = "recorded readback, not a fresh native observation"
+                if diagnosis["status"] == "match":
+                    diagnosis["status"] = "unknown"
+                    diagnosis["reason"] = "last recorded schedule matched; current native readback unavailable"
+            return result
+
     def start(self, binding: Binding) -> DeliveryResult:
         """Deliberate start: create, explicitly adopt, or verify recorded.
 
@@ -1103,15 +1287,17 @@ class OmpRelayAdapter(HostAdapter):
             return self._unconfirmed_stop_result(binding)
         if self._pending_creation(binding):
             return self._pending_creation_result(binding)
+        if self._tab_closed(binding):
+            return self._closed_tab_result(binding)
         try:
             parsed = urlsplit(binding.native_url)
             if parsed.scheme not in ("http", "https") or not parsed.hostname:
                 return DeliveryResult(DeliveryStatus.REFUSED, binding.binding_id,
                                       reason="start requires an exact HTTP(S) target URL")
-            _, targets = self._probe()
+            _, targets = self._probe(establish=True)
         except _TRANSPORT_EXC as exc:
             return DeliveryResult(DeliveryStatus.UNKNOWN, binding.binding_id,
-                                  reason=f"relay unreachable at start: {exc}")
+                                  reason=f"relay unreachable or authority unverified at start: {exc}")
         if binding.native_id or binding.custody == "adopted":
             target, reason = self._custody_check(binding, targets)
             if target is None:
@@ -1214,11 +1400,18 @@ class OmpRelayAdapter(HostAdapter):
         # a refused zero-cap recovery must not leave the budget for a
         # later larger cap to establish.
         budget.ensure(eff.binding_id)
+        if eff.custody == "retired":
+            result = DeliveryResult(DeliveryStatus.REFUSED, eff.binding_id,
+                                    reason="binding retired; no recovery operation permitted",
+                                    next_mover="the governing owner uses the authorized successor")
+            return Observation(LivenessStatus.BLOCKED, binding_id=eff.binding_id,
+                               reason=result.reason, next_mover=result.next_mover), result
         # A known unconfirmed stop is BLOCKED custody, consistently in
         # recovery as in observation/lifecycle -- never generic UNKNOWN
         # liveness and never a consumed restart attempt.
-        if self._unconfirmed_stop(eff) or self._pending_creation(eff):
-            result = (self._unconfirmed_stop_result(eff) if self._unconfirmed_stop(eff)
+        if self._unconfirmed_stop(eff) or self._pending_creation(eff) or self._tab_closed(eff):
+            result = (self._closed_tab_result(eff) if self._tab_closed(eff) else
+                      self._unconfirmed_stop_result(eff) if self._unconfirmed_stop(eff)
                       else self._pending_creation_result(eff))
             return Observation(
                 LivenessStatus.BLOCKED, binding_id=eff.binding_id,
@@ -1228,7 +1421,7 @@ class OmpRelayAdapter(HostAdapter):
             obs = Observation(
                 LivenessStatus.BLOCKED, binding_id=eff.binding_id,
                 reason=(f"restart cap exhausted: {budget.consumed(eff.binding_id)} "
-                        f"automatic restarts used of cap "
+                        f"automatic recovery attempts used of cap "
                         f"{budget.stored_cap(eff.binding_id)}"),
                 next_mover="the named manual receiver for this binding")
             return obs, DeliveryResult(
@@ -1236,7 +1429,8 @@ class OmpRelayAdapter(HostAdapter):
                 reason="restart cap exhausted; automatic recovery refused before "
                        "any host operation",
                 next_mover="the named manual receiver for this binding")
-        obs = budget.record(eff.binding_id, kind)
+        # This adapter only performs a bounded diagnostic, never a native restart.
+        obs = budget.record(eff.binding_id, kind, diagnostic=True)
         if obs.status == LivenessStatus.BLOCKED:
             return obs, DeliveryResult(
                 DeliveryStatus.REFUSED, eff.binding_id,
@@ -1261,8 +1455,15 @@ class OmpRelayAdapter(HostAdapter):
             obs.reason = result.reason
             obs.next_mover = result.next_mover
             return obs, result
+        if kind == "crash" and budget.exhausted(eff.binding_id):
+            obs.status = LivenessStatus.BLOCKED
+            obs.reason = (f"restart cap exhausted after diagnostic recovery attempt: "
+                          f"{budget.consumed(eff.binding_id)} of {budget.stored_cap(eff.binding_id)}; "
+                          f"no native restart performed; {result.reason}")
+            obs.next_mover = "the named manual receiver for this binding"
+            return obs, result
         obs.status = LivenessStatus.UNKNOWN
-        obs.reason = f"recovery not proven: {result.reason}"
+        obs.reason = f"diagnostic recovery not proven (no native restart performed): {result.reason}"
         obs.next_mover = (result.next_mover
                           or "the binding owner: verify the recorded "
                              "session explicitly")
@@ -1290,6 +1491,8 @@ class OmpRelayAdapter(HostAdapter):
         # caller-supplied native id.
         if self._pending_creation(binding):
             return self._pending_creation_result(binding)
+        if self._tab_closed(binding):
+            return self._closed_tab_result(binding)
         if not self._verified_custody(binding) or self.store.get_binding(binding.binding_id) is None:
             return DeliveryResult(DeliveryStatus.UNKNOWN, binding.binding_id,
                                   reason="no established native target to recover; start is not restart proof",
@@ -1342,6 +1545,8 @@ class OmpRelayAdapter(HostAdapter):
             if self._pending_creation(eff):
                 return self._pending_creation_result(
                     eff, message_id=message_id, digest=digest)
+            if self._tab_closed(eff):
+                return self._closed_tab_result(eff, message_id, digest)
             return self._deliver(eff, message_id, digest, text, mode)
 
     def _receipt(self, binding, message_id, digest):
@@ -1437,8 +1642,17 @@ class OmpRelayAdapter(HostAdapter):
                 or entry.get("generation") != binding.generation):
             return self._result(DeliveryStatus.UNKNOWN, binding, entry["message_id"], entry["digest"],
                                 "historical record lacks exact identity, payload or receipt")
+        # Historical receipts remain durable, but a different live relay must
+        # not receive a successful result as if it were the same namespace.
+        try:
+            current = self.backend.relay_identity(self.backend.version())
+        except _TRANSPORT_EXC:
+            current = None  # absence cannot erase a settled historical fact
+        if current is not None and current != binding.relay_authority.get("relay"):
+            return self._result(DeliveryStatus.REFUSED, binding, entry["message_id"], entry["digest"],
+                                "historical receipt retained; current relay instance conflicts with its namespace")
         return self._result(DeliveryStatus(entry["state"]), binding, entry["message_id"],
-                            entry["digest"], "historical receipt reused; not resent",
+                            entry["digest"], "historical receipt for recorded namespace reused; not resent",
                             receipt=entry.get("receipt", ""), target=binding.native_id)
 
     def _submitted_entries(self, binding, *, allow_landing=False):
@@ -1552,6 +1766,8 @@ class OmpRelayAdapter(HostAdapter):
                 return self._unconfirmed_stop_result(eff, message_id, digest)
             if self._pending_creation(eff):
                 return self._pending_creation_result(eff, message_id, digest)
+            if self._tab_closed(eff):
+                return self._closed_tab_result(eff, message_id, digest)
             if not self._durably_registered(eff):
                 return self._result(DeliveryStatus.REFUSED, eff, message_id, digest,
                                     "no durable verified custody for reconciliation")
@@ -1599,12 +1815,16 @@ class OmpRelayAdapter(HostAdapter):
                           else "unresolved creation intent")
             obs.next_mover = "the binding owner reconciles native custody before replacement"
             return obs
+        if eff.custody == "retired" and self.store.writer_retirement(eff.binding_id, eff.generation):
+            obs.status = LivenessStatus.STOPPED
+            obs.reason = "governing owner confirmed writer retirement and accounted for changes"
+            return obs
+        if self._tab_closed(eff):
+            result = self._closed_tab_result(eff)
+            obs.status, obs.reason, obs.next_mover = LivenessStatus.BLOCKED, result.reason, result.next_mover
+            return obs
         if eff.custody == "retired":
-            if (eff.watermark or {}).get("stop_confirmed"):
-                obs.status = LivenessStatus.STOPPED
-                obs.reason = "confirmed native stop"
-            else:
-                obs.reason = "retired binding; retirement alone does not prove native stop"
+            obs.reason = "retired binding; retirement alone does not prove native stop"
             return obs
         if not self._durably_registered(eff):
             obs.reason = "binding has no verified native custody"
@@ -1635,33 +1855,30 @@ class OmpRelayAdapter(HostAdapter):
             return obs
         state = self.store.activity_state(eff.binding_id)
         obs.target_activity_at = state.get("target_activity")
-        matches = []
-        for idx in range(last_user + 1, len(entries)):
-            entry = entries[idx]
-            if entry_role(entry) != "assistant" or not _answers(entry, user):
-                continue
-            user_at, assistant_at = entry_native_ts(user), entry_native_ts(entry)
-            if user_at is not None and assistant_at is not None and assistant_at < user_at:
-                continue
-            in_fence = False
-            for line in entry_text(entry).splitlines():
-                if line.lstrip().startswith(("```", "~~~")):
-                    in_fence = not in_fence
-                    continue
-                if in_fence:
-                    continue
-                match = TERMINAL_RE.match(line)
-                if match:
-                    matches.append((match.group(1).upper(), match.group(0), idx))
-        if not matches:
-            obs.reason = "no current-turn assistant RUN-STATUS; presence is not activity"
+        # Only the latest assistant response in this turn can conclude it.
+        # An earlier status, even one in a correlated response, is not a
+        # terminal outcome when the latest response has no final declaration.
+        assistants = [(i, e) for i, e in enumerate(entries[last_user + 1:], last_user + 1)
+                      if entry_role(e) == "assistant"]
+        if not assistants:
+            obs.reason = "no current-turn assistant response"
             return obs
-        outcome, line, idx = matches[-1]
-        entry = entries[idx]
+        idx, entry = assistants[-1]
+        user_at, assistant_at = entry_native_ts(user), entry_native_ts(entry)
         evidence = entry_native_id(entry)
         if not evidence:
-            obs.reason = "terminal evidence lacks stable native identity"
+            obs.reason = "latest response lacks a stable native identity"
             return obs
+        if not self.store.observe_current_response(eff.binding_id, turn_id, evidence, assistant_at,
+                [entry_native_id(e) for _, e in assistants if entry_native_id(e)]):
+            obs.reason = "latest response not established; history may be incomplete or superseded"
+            return obs
+        declaration = final_status_line(entry_text(entry))
+        if (not declaration or not _answers(entry, user)
+                or (user_at is not None and assistant_at is not None and assistant_at < user_at)):
+            obs.reason = "latest current-turn response lacks a correlated final RUN-STATUS declaration"
+            return obs
+        outcome, line = declaration
         fingerprint = f"{turn_id}|{outcome}|id:{evidence}|{line}"
         native_at = entry_native_ts(entry)
         recorded_at = state.get("target_activity")
@@ -1711,6 +1928,8 @@ class OmpRelayAdapter(HostAdapter):
             return self._pending_creation_result(eff)
         if self._unconfirmed_stop(eff):
             return self._unconfirmed_stop_result(eff)
+        if self._tab_closed(eff):
+            return self._closed_tab_result(eff)
         if not self._durably_registered(eff) or not eff.owned or eff.custody != "created":
             return DeliveryResult(DeliveryStatus.REFUSED, eff.binding_id,
                                   reason="only a verified adapter-created target may be closed",
@@ -1737,14 +1956,15 @@ class OmpRelayAdapter(HostAdapter):
             return self._unconfirmed_stop_result(eff)
         if confirmed is not True or any(t.get("id") == eff.native_id for t in targets):
             return self._unconfirmed_stop_result(eff)
-        eff.custody = "retired"
+        # Positive close + absence proves only that the browser tab closed.
+        # Hosted work may continue. Retain active writer custody and reserve
+        # the conversation until the governing owner records retirement.
         eff.watermark.pop("stop_unconfirmed", None)
-        eff.watermark["stop_confirmed"] = {"target_id": eff.native_id, "at": time.time()}
+        eff.watermark["tab_closed"] = {"target_id": eff.native_id, "at": time.time(),
+                                       "receipt": f"tab-closed:{eff.native_id}"}
         if not self._persist(eff):
             return self._custody_write_failed(eff)
-        return DeliveryResult(DeliveryStatus.ACCEPTED, eff.binding_id,
-                              receipt=f"stopped:{eff.native_id}", target=eff.native_id,
-                              reason="native close and absence confirmed, retirement recorded")
+        return self._closed_tab_result(eff)
 
     def _custody_write_failed(self, binding):
         return DeliveryResult(DeliveryStatus.UNKNOWN, binding.binding_id,
@@ -1757,6 +1977,10 @@ class OmpRelayAdapter(HostAdapter):
         if verified:
             binding.watermark = {**(binding.watermark or {}), "custody_verified": True}
         try:
+            authority = self.store.relay_authority()
+            if not authority or (binding.relay_authority and binding.relay_authority != authority):
+                return False
+            binding.relay_authority = authority
             expected = self.store.get_binding(binding.binding_id)
             return self.store._transition_binding(binding, expected)
         except OSError:

@@ -180,9 +180,9 @@ def _parser() -> argparse.ArgumentParser:
     def _host_adapter(parser):
         parser.add_argument("--adapter", default="omp-relay",
                             help="host adapter id (only evidenced adapters are registered)")
-        parser.add_argument("--base-url", help="relay base URL for omp-relay")
+        parser.add_argument("--base-url", help="local relay base URL (must match the recorded controller/relay authority)")
         parser.add_argument("--state-dir", type=Path,
-                            help="durable adapter state (bindings, journal, restart budget)")
+                            help="authoritative durable relay state; another directory cannot claim the same relay")
 
     def _host_binding(parser, required=True):
         parser.add_argument("--binding-id", required=required)
@@ -233,7 +233,7 @@ def _parser() -> argparse.ArgumentParser:
 
     for name, help_text in (("observe", "liveness observation for a binding"),
                             ("heartbeat", "record a controller heartbeat and observe"),
-                            ("stop", "stop an adapter-owned binding, confirmed by the host"),
+                            ("stop", "close a verified owned tab; writer retirement requires separate owner evidence"),
                             ("artifacts", "retrieve artifacts; absent evidence is unknown")):
         sub = host_commands.add_parser(name, help=help_text)
         _host_adapter(sub)
@@ -241,14 +241,24 @@ def _parser() -> argparse.ArgumentParser:
         sub.add_argument("--json", action="store_true")
 
     host_restart = host_commands.add_parser(
-        "restart", help="record one restart event against the persisted per-binding cap")
+        "restart", help="bounded recovery diagnostic; a probe is not a native restart")
     _host_adapter(host_restart)
     _host_binding(host_restart)
     host_restart.add_argument("--kind", default="crash",
                               choices=("crash", "waiting-resume", "deliberate-resume"))
     host_restart.add_argument("--cap", type=int, default=3,
-                              help="automatic restart cap recorded with the binding (default 3)")
+                              help="automatic recovery-attempt cap recorded with the binding (default 3)")
     host_restart.add_argument("--json", action="store_true")
+
+    host_schedule = host_commands.add_parser(
+        "schedule", help="generate declared slot cadence and launch text; diagnose native readback without installing")
+    _host_adapter(host_schedule)
+    _host_binding(host_schedule)
+    host_schedule.add_argument("--slot-table", type=Path, required=True,
+                               help="normalized declared slot table JSON")
+    host_schedule.add_argument("--readback", type=Path,
+                               help="optional actual native scheduler readback JSON")
+    host_schedule.add_argument("--json", action="store_true")
 
     transition = commands.add_parser("transition", help="validate and apply a named transition")
     transition.add_argument("--dry-run", action="store_true", help="show edits and posts without applying")
@@ -1363,6 +1373,14 @@ def _host_command(args) -> int:
         result = adapter.artifacts(binding())
         code = 0 if result.status == "retrieved" else 1
         return emit(result.to_dict(), code)
+    if cmd == "schedule":
+        table = json.loads(args.slot_table.read_text())
+        readback = json.loads(args.readback.read_text()) if args.readback else None
+        payload = adapter.schedule(binding(), table, installed=readback)
+        # A generated plan is successful planning, never native installation.
+        status = payload["installation"]["status"]
+        code = 1 if status == "drift" else (3 if args.readback and status == "unknown" else 0)
+        return emit(payload, code)
     if cmd == "restart":
         # The persisted budget gates the actual recovery path: crash
         # (automatic) recovery is refused before any host operation once

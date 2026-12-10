@@ -10,6 +10,8 @@ import tempfile
 import threading
 import time
 import unittest
+import uuid
+from unittest.mock import patch
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -20,6 +22,28 @@ from otto.hosts.base import (CapabilityName, DeliveryResult, DeliveryStatus,
 from otto.hosts.omp_relay import (OmpRelayAdapter, RelayBackend,
                                   RelayUnavailable, _WebSocket,
                                   correlated_activation, marker_for)
+
+
+# No test reads or writes the controller account's actual custody registry.
+def setUpModule():
+    global _registry_dir, _registry_patch
+    _registry_dir = tempfile.TemporaryDirectory()
+    _registry_patch = patch.object(BindingStore, "_authority_dir",
+                                   return_value=Path(_registry_dir.name))
+    _registry_patch.start()
+
+
+def tearDownModule():
+    _registry_patch.stop()
+    _registry_dir.cleanup()
+
+
+def confirm_retirement(store, binding):
+    return store.record_writer_retirement(binding.binding_id, binding.generation,
+        binding.governing_owner, binding.governing_owner, binding.session,
+        retirement_evidence="fixture: writer actually stopped",
+        changes_evidence="fixture: local changes accounted for",
+        confirmation_evidence="fixture: governing owner receipt")
 
 
 class _StampedList(list):
@@ -98,6 +122,8 @@ class FakeBackend(RelayBackend):
     """
 
     def __init__(self):
+        self.relay_instance = uuid.uuid4().hex
+        self.endpoint = "fixture:" + uuid.uuid4().hex
         self.targets = {}   # id -> {"id","url","type"}
         self.pages = {}     # id -> visible text
         self.history = _HistoryDict(self)  # id -> submitted entries
@@ -128,9 +154,13 @@ class FakeBackend(RelayBackend):
         if self.down:
             raise RelayUnavailable("relay down")
 
+    def relay_endpoint(self):
+        return self.endpoint
+
     def version(self):
         self._check()
-        return {"Browser": "Chrome/test", "webSocketDebuggerUrl": "ws://x/cdp"}
+        return {"Browser": "Chrome/test", "RelayInstanceId": self.relay_instance,
+                "webSocketDebuggerUrl": "ws://fixture/" + self.relay_instance}
 
     def list_targets(self):
         self._check()
@@ -218,7 +248,7 @@ class CapabilitiesTest(unittest.TestCase):
             self.assertTrue(caps["start"].supported)
             self.assertTrue(caps["wake"].supported)
             self.assertTrue(caps["resume"].supported)
-            self.assertTrue(caps["stop"].supported)   # adapter-created tab
+            self.assertFalse(caps["stop"].supported)  # tab close does not prove writer stop
             self.assertTrue(caps["observe"].supported)
             for name in ("queue", "interrupt", "schedule", "artifacts"):
                 self.assertFalse(caps[name].supported, name)
@@ -674,11 +704,13 @@ class UniformCustodyTest(unittest.TestCase):
 
     def test_retired_binding_refused_everywhere(self):
         with tempfile.TemporaryDirectory() as tmp:
-            adapter, backend, _ = make(tmp)
-            b = Binding("b1", "omp-relay", native_url="https://example.com/?hb3")
+            adapter, backend, store = make(tmp)
+            b = Binding("b1", "omp-relay", native_url="https://example.com/?hb3",
+                        session="writer", governing_owner="owner")
             adapter.start(b)
-            self.assertEqual(adapter.stop(b).status, DeliveryStatus.ACCEPTED)
-            self.assertEqual(b.custody, "retired")
+            self.assertEqual(adapter.stop(b).status, DeliveryStatus.UNKNOWN)
+            self.assertTrue(confirm_retirement(store, b))
+            self.assertEqual(store.get_binding("b1").custody, "retired")
             self.assertEqual(adapter.start(b).status, DeliveryStatus.REFUSED)
             self.assertEqual(adapter.deliver(b, "m1", "d1", "x").status,
                              DeliveryStatus.REFUSED)
@@ -699,12 +731,11 @@ class RestartGateTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             adapter, backend, store = make(tmp)
             b = self._started(adapter)
-            # Readable history is not recovery: with no evidenced
-            # restart/resume for a recorded target the attempt is
-            # UNKNOWN (never ACCEPTED/STARTING) but still consumes cap.
+            # The last diagnostic exhausts the bounded recovery cap now,
+            # not at the next invocation; no native restart was performed.
             obs, result = adapter.recover(b, kind="crash", cap=1)
             self.assertEqual(result.status, DeliveryStatus.UNKNOWN)
-            self.assertEqual(obs.status, LivenessStatus.UNKNOWN)
+            self.assertEqual(obs.status, LivenessStatus.BLOCKED)
             self.assertEqual(RestartBudget(store).consumed("b1"), 1)
             lists = backend.list_calls
             creates = backend.create_calls
@@ -768,15 +799,15 @@ class ObservationTruthTest(unittest.TestCase):
             b = self._started(adapter)
             backend.history[b.native_id] = [
                 {"role": "user", "text": "first question"},
-                {"role": "assistant", "text": "RUN-STATUS: DONE earlier turn"},
+                {"role": "assistant", "text": "earlier turn\nRUN-STATUS: DONE"},
                 {"role": "user", "text": "second question"},
-                {"role": "assistant", "text": "RUN-STATUS: BLOCKED current turn"},
+                {"role": "assistant", "text": "RUN-STATUS: BLOCKED: current turn"},
             ]
             obs = adapter.observe(b)
             self.assertEqual(obs.status, LivenessStatus.BLOCKED)
             self.assertEqual(obs.terminal_outcome, "BLOCKED")
             backend.history[b.native_id][3] = {
-                "role": "assistant", "text": "RUN-STATUS: DONE current"}
+                "role": "assistant", "text": "current\nRUN-STATUS: DONE"}
             obs = adapter.observe(b)
             self.assertEqual(obs.status, LivenessStatus.DONE)
             self.assertEqual(obs.terminal_outcome, "DONE")
@@ -931,9 +962,10 @@ class ConcurrentCustodyTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             adapter, _, store = make(tmp)
             current = Binding("b1", "omp-relay", native_url="https://example.com/?hb3",
-                              generation=2)
+                              generation=2, session="writer", governing_owner="owner")
             self.assertEqual(adapter.start(current).status, DeliveryStatus.ACCEPTED)
-            self.assertEqual(adapter.stop(current).status, DeliveryStatus.ACCEPTED)
+            self.assertEqual(adapter.stop(current).status, DeliveryStatus.UNKNOWN)
+            self.assertTrue(confirm_retirement(store, current))
             stale = Binding("b1", "omp-relay", native_id="T1",
                             native_url="https://example.com/?hb3",
                             generation=1, custody="created")
@@ -1092,7 +1124,7 @@ class ObservationCurrentTurnTest(unittest.TestCase):
             b = self._started(adapter)
             backend.history[b.native_id] = [
                 {"role": "user", "text": "q", "at": 1000.0},
-                {"role": "assistant", "text": "RUN-STATUS: DONE all",
+                {"role": "assistant", "text": "all\nRUN-STATUS: DONE",
                  "at": 2000.0}]
             first = adapter.observe(b)
             self.assertEqual(first.status, LivenessStatus.DONE)
@@ -1110,7 +1142,7 @@ class ObservationCurrentTurnTest(unittest.TestCase):
             b = self._started(adapter)
             backend.history[b.native_id] = [
                 {"role": "user", "text": "q1"},
-                {"role": "assistant", "text": "RUN-STATUS: DONE all"}]
+                {"role": "assistant", "text": "all\nRUN-STATUS: DONE"}]
             done = adapter.observe(b)
             self.assertEqual(done.status, LivenessStatus.DONE)
             backend.history[b.native_id].append(
@@ -1156,7 +1188,7 @@ class ObserveStopArtifactsTest(unittest.TestCase):
             backend.history[b.native_id] = [
                 {"role": "user", "text": "do the work"},
                 {"role": "assistant",
-                 "text": "RUN-STATUS: BLOCKED waiting on review"}]
+                 "text": "RUN-STATUS: BLOCKED: waiting on review"}]
             obs = adapter.observe(b)
             self.assertEqual(obs.status, LivenessStatus.BLOCKED)
             self.assertEqual(obs.terminal_outcome, "BLOCKED")
@@ -1167,9 +1199,10 @@ class ObserveStopArtifactsTest(unittest.TestCase):
             b = Binding("b1", "omp-relay", native_url="https://example.com/?hb3")
             adapter.start(b)
             result = adapter.stop(b)
-            self.assertEqual(result.status, DeliveryStatus.ACCEPTED)
+            self.assertEqual(result.status, DeliveryStatus.UNKNOWN)
             self.assertNotIn(b.native_id, backend.targets)
-            self.assertEqual(b.custody, "retired")
+            self.assertEqual(b.custody, "created")
+            self.assertTrue(b.watermark.get("tab_closed"))
 
     def test_artifacts_absent_is_unknown_not_passing(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1216,10 +1249,8 @@ class HostCliTest(unittest.TestCase):
         from contextlib import redirect_stderr, redirect_stdout
         from otto.cli import main
         with tempfile.TemporaryDirectory() as tmp:
-            # Seed the recorded binding the recovery path acts on. The relay
-            # is unreachable, so unblocked attempts report UNKNOWN (exit 3)
-            # from the recovery attempt, while the third attempt must be
-            # the cap itself: BLOCKED before any host operation.
+            # The final diagnostic reports BLOCKED immediately; further
+            # calls are blocked before any host operation.
             BindingStore(Path(tmp)).put_binding(Binding(
                 "b1", "omp-relay", native_url="https://example.com/?hb3"))
             payload = None
@@ -1231,8 +1262,7 @@ class HostCliTest(unittest.TestCase):
                                  "--base-url", "http://127.0.0.1:9", "--json"])
                 self.assertEqual(code, 3, out.getvalue())
                 payload = jsonlib.loads(out.getvalue())
-                if attempt < 3:
-                    self.assertNotEqual(payload["status"], "blocked")
+                self.assertEqual(payload["status"], "unknown" if attempt == 1 else "blocked")
             self.assertEqual(payload["status"], "blocked")
             self.assertEqual(payload["recovery"]["status"], "refused")
             self.assertIn("restart cap exhausted", payload["recovery"]["reason"])
@@ -1602,14 +1632,14 @@ class PublicRecoveryTruthTest(unittest.TestCase):
             # Failed/evaluation-failure histories are equally unproven.
             backend.history[b.native_id] = [
                 {"role": "user", "text": "q"},
-                {"role": "assistant", "text": "RUN-STATUS: BLOCKED failed"}]
+                {"role": "assistant", "text": "RUN-STATUS: BLOCKED: failed"}]
             obs, result = adapter.recover(b, kind="crash", cap=3)
             self.assertEqual(result.status, DeliveryStatus.UNKNOWN)
             self.assertEqual(obs.status, LivenessStatus.UNKNOWN)
             backend.history_entries = lambda tid: None
             obs, result = adapter.recover(b, kind="crash", cap=3)
             self.assertEqual(result.status, DeliveryStatus.UNKNOWN)
-            self.assertEqual(obs.status, LivenessStatus.UNKNOWN)
+            self.assertEqual(obs.status, LivenessStatus.BLOCKED)
 
     def test_unconfirmed_stop_is_unresolved_custody_blocked(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1648,7 +1678,7 @@ class PublicObservationActivityTest(unittest.TestCase):
             b = self._started(adapter)
             backend.history[b.native_id] = [
                 {"role": "user", "text": "q", "at": 1000.0},
-                {"role": "assistant", "text": "RUN-STATUS: DONE old",
+                {"role": "assistant", "text": "old\nRUN-STATUS: DONE",
                  "at": 2000.0}]
             obs = adapter.observe(b)
             self.assertEqual(obs.status, LivenessStatus.DONE)
@@ -1660,7 +1690,7 @@ class PublicObservationActivityTest(unittest.TestCase):
             adapter, backend, _ = make(tmp)
             b = self._started(adapter)
             full = [{"role": "user", "text": "q", "at": 1000.0},
-                    {"role": "assistant", "text": "RUN-STATUS: DONE old",
+                    {"role": "assistant", "text": "old\nRUN-STATUS: DONE",
                      "at": 2000.0}]
             backend.history[b.native_id] = list(full)
             self.assertEqual(adapter.observe(b).target_activity_at, 2000.0)
@@ -1693,7 +1723,7 @@ class PublicObservationActivityTest(unittest.TestCase):
             b = self._started(adapter)
             backend.history[b.native_id] = [
                 {"role": "user", "text": "q"},
-                {"role": "assistant", "text": "RUN-STATUS: DONE timed-out"}]
+                {"role": "assistant", "text": "timed-out\nRUN-STATUS: DONE"}]
             # Stable native ids stay; strip native times so the entry
             # carries identity but no timestamp evidence.
             for entry in backend.history[b.native_id]:
@@ -2113,7 +2143,7 @@ class Round5RegressionTest(unittest.TestCase):
             backend.history[b.native_id] = [
                 {"id": "u1", "role": "user", "text": "q1", "at": 1000.0},
                 {"id": "a1", "role": "assistant",
-                 "text": "RUN-STATUS: DONE first", "at": 2000.0}]
+                 "text": "first\nRUN-STATUS: DONE", "at": 2000.0}]
             self.assertEqual(adapter.observe(b).status, LivenessStatus.DONE)
             turn1 = list(backend.history[b.native_id])
             backend.history[b.native_id].append(
@@ -2129,7 +2159,7 @@ class Round5RegressionTest(unittest.TestCase):
             restored = turn1 + [
                 {"id": "u2", "role": "user", "text": "q2", "at": 3000.0},
                 {"id": "a2", "role": "assistant",
-                 "text": "RUN-STATUS: DONE second", "at": 4000.0}]
+                 "text": "second\nRUN-STATUS: DONE", "at": 4000.0}]
             backend.history[b.native_id] = restored
             done2 = adapter.observe(b)
             self.assertEqual(done2.status, LivenessStatus.DONE)
@@ -2141,7 +2171,7 @@ class Round5RegressionTest(unittest.TestCase):
             b = self._started(adapter)
             backend.history[b.native_id] = [
                 {"role": "user", "text": "q"},
-                {"role": "assistant", "text": "RUN-STATUS: DONE x"}]
+                {"role": "assistant", "text": "x\nRUN-STATUS: DONE"}]
             for entry in backend.history[b.native_id]:
                 entry.pop("id", None)
             obs = adapter.observe(b)
@@ -2164,6 +2194,7 @@ class _FakeRelayServer:
         import http.server
         import threading
         self.mode = mode
+        self.instance_id = uuid.uuid4().hex
         self.targets = {}       # id -> {"id","url","type"}
         self.history = []       # submitted entries for the created tab
         self.inserted = []
@@ -2203,7 +2234,7 @@ class _FakeRelayServer:
                     if outer.mode == "missing_ws_url":
                         self._send({"Browser": "Chrome/test"})
                     else:
-                        self._send({"Browser": "Chrome/test",
+                        self._send({"Browser": "Chrome/test", "RelayInstanceId": outer.instance_id,
                                     "webSocketDebuggerUrl": outer.ws_url})
                 elif self.path == "/json/list":
                     if outer.mode == "oversize_list":
@@ -2397,7 +2428,7 @@ class _FakeRelayServer:
                     {"role": "user", "text": text,
                      "id": f"m{self._n}-u", "timestamp": now})
                 self.history.append(
-                    {"role": "assistant", "text": "RUN-STATUS: DONE via cdp",
+                    {"role": "assistant", "text": "via cdp\nRUN-STATUS: DONE",
                      "id": f"m{self._n}-a", "parent_id": f"m{self._n}-u",
                      "timestamp": now + 0.01})
                 self.submitted_event.set()
@@ -2615,8 +2646,9 @@ class CumulativeInvariantTest(unittest.TestCase):
             self.assertFalse(store.record_custody_transfer("b1", 1, 2, "owner", "owner", "old", "retirement",
                 new_writer="new", changes_evidence="changes", confirmation_evidence="owner receipt"))
             self.assertEqual(store.get_binding("b1").custody, "created")
-            # Even a confirmed native stop does not settle a pending delivery.
-            self.assertEqual(adapter.stop(b).status, DeliveryStatus.ACCEPTED)
+            # Even a confirmed tab closure does not settle a pending delivery.
+            self.assertEqual(adapter.stop(b).status, DeliveryStatus.UNKNOWN)
+            self.assertFalse(confirm_retirement(store, b))
             self.assertFalse(store.put_binding(Binding("b1", "omp-relay", generation=2, native_url=b.native_url)))
             self.assertEqual(store.journal_find("b1", 1, "m")["state"], "unknown")
 
@@ -2682,7 +2714,7 @@ class CumulativeInvariantTest(unittest.TestCase):
             adapter, backend, store = make(tmp)
             b = self.started(adapter)
             backend.history[b.native_id] = [{"role": "user", "id": "old-u", "text": "old", "at": 1000},
-                                            {"role": "assistant", "id": "old-a", "text": "RUN-STATUS: DONE old", "at": 2000}]
+                                            {"role": "assistant", "id": "old-a", "text": "old\nRUN-STATUS: DONE", "at": 2000}]
             self.assertEqual(adapter.observe(b).status, LivenessStatus.DONE)
             old = list(backend.history[b.native_id])
             backend.respond_on_send = False
@@ -2690,11 +2722,11 @@ class CumulativeInvariantTest(unittest.TestCase):
             current = list(backend.history[b.native_id])
             backend.history[b.native_id] = old
             # Even a changed old fingerprint must not resurrect its native turn.
-            backend.history[b.native_id][-1]["text"] = "RUN-STATUS: BLOCKED old"
+            backend.history[b.native_id][-1]["text"] = "RUN-STATUS: BLOCKED: old"
             fresh = OmpRelayAdapter(backend=backend, store=BindingStore(Path(tmp)))
             self.assertEqual(fresh.observe(b).status, LivenessStatus.UNKNOWN)
             backend.history[b.native_id] = current
-            backend.history[b.native_id].append({"role": "assistant", "text": "RUN-STATUS: DONE new"})
+            backend.history[b.native_id].append({"role": "assistant", "text": "new\nRUN-STATUS: DONE"})
             self.assertEqual(fresh.observe(b).status, LivenessStatus.DONE)
             self.assertNotEqual(store.activity_state("b1")["current_turn"], "id:old-u")
 
@@ -2720,7 +2752,7 @@ class CumulativeInvariantTest(unittest.TestCase):
             b = Binding("b1", "omp-relay", native_url="https://chatgpt.com/")
             self.assertTrue(store.put_binding(b))
             obs, result = adapter.recover(b, cap=1)
-            self.assertEqual(obs.status, LivenessStatus.UNKNOWN)
+            self.assertEqual(obs.status, LivenessStatus.BLOCKED)
             self.assertEqual(result.status, DeliveryStatus.UNKNOWN)
             self.assertEqual(backend.create_calls, 0)
             obs, _ = adapter.recover(b, cap=99)
@@ -2893,6 +2925,407 @@ class CumulativeRealTransportTest(unittest.TestCase):
                     self.assertEqual(server.history, [])
                     self.assertEqual(len(server.inserted), 0 if mode == "evaluation_exception" else 1)
 
+
+
+class FinalReviewRegressionTest(unittest.TestCase):
+    """The five cumulative review findings on the exact manager-applied head."""
+
+    def test_tab_closure_is_not_writer_retirement_or_successor_authority(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            adapter, backend, store = make(tmp)
+            b = Binding("b1", "omp-relay", run="run", actor="worker", session="old",
+                        governing_owner="owner", native_url="https://chatgpt.com/c/work")
+            self.assertEqual(adapter.start(b).status, DeliveryStatus.ACCEPTED)
+            # Native browser closure leaves the hosted writer running.
+            hosted_writer_active = True
+            stopped = adapter.stop(b)
+            self.assertEqual(stopped.status, DeliveryStatus.UNKNOWN)
+            self.assertEqual(stopped.receipt, "")
+            self.assertTrue(hosted_writer_active)
+            persisted = store.get_binding("b1")
+            self.assertEqual(persisted.custody, "created")
+            self.assertEqual(persisted.watermark["tab_closed"]["target_id"], b.native_id)
+            self.assertIsNone(store.writer_retirement("b1", 1))
+            self.assertNotIn(b.native_id, backend.targets)
+            fresh = OmpRelayAdapter(backend=backend, store=BindingStore(Path(tmp)))
+            self.assertEqual(fresh.observe(b).status, LivenessStatus.BLOCKED)
+            self.assertEqual(fresh.recover(b, cap=3)[0].status, LivenessStatus.BLOCKED)
+            self.assertEqual(fresh.stop(b).status, DeliveryStatus.UNKNOWN)
+            self.assertEqual(backend.close_calls, [b.native_id])
+            self.assertEqual(fresh.start(b).status, DeliveryStatus.UNKNOWN)
+            self.assertEqual(fresh.deliver(b, "m", "d", "body").status, DeliveryStatus.UNKNOWN)
+            self.assertEqual(fresh.reconcile(b, "m", "d").status, DeliveryStatus.UNKNOWN)
+            replacement = Binding("b1", "omp-relay", run="run", actor="worker", session="new",
+                                  generation=2, governing_owner="owner", native_url="https://chatgpt.com/")
+            self.assertFalse(store.put_binding(replacement))
+            self.assertEqual(fresh.start(replacement).status, DeliveryStatus.REFUSED)
+            alias = Binding("other", "omp-relay", run="run", actor="worker", session="new",
+                            governing_owner="owner", native_url="https://chatgpt.com/")
+            self.assertFalse(store.put_binding(alias))
+            self.assertNotEqual(fresh.start(alias).status, DeliveryStatus.ACCEPTED)
+            self.assertEqual(backend.create_calls, 1)
+            # A different tab for the same conversation cannot adopt the
+            # still-reserved writer either.
+            backend.targets["alias"] = {"id": "alias", "url": b.native_url, "type": "page"}
+            other = Binding("other2", "omp-relay", native_id="alias", native_url=b.native_url,
+                            custody="adopted")
+            self.assertEqual(fresh.start(other).status, DeliveryStatus.REFUSED)
+            self.assertFalse(store.record_custody_transfer("b1", 1, 2, "owner", "owner", "old",
+                "retirement", new_writer="new", changes_evidence="changes", confirmation_evidence="receipt"))
+            self.assertFalse(store.record_writer_retirement("b1", 1, "stranger", "stranger", "old",
+                retirement_evidence="claim", changes_evidence="claim", confirmation_evidence="claim"))
+            self.assertFalse(store.record_writer_retirement("b1", 1, "owner", "owner", "old",
+                retirement_evidence="claim", changes_evidence="", confirmation_evidence="claim"))
+            hosted_writer_active = False  # independently verified by the governing owner
+            self.assertFalse(hosted_writer_active)
+            self.assertTrue(confirm_retirement(store, b))
+            self.assertEqual(fresh.observe(b).status, LivenessStatus.STOPPED)
+            self.assertTrue(store.put_binding(replacement))
+            self.assertEqual(fresh.start(replacement).status, DeliveryStatus.ACCEPTED)
+            self.assertEqual(backend.create_calls, 2)
+            self.assertEqual(fresh.deliver(b, "old", "d", "stale").status, DeliveryStatus.REFUSED)
+
+    def test_legacy_tab_stop_flag_cannot_authorize_successor(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = BindingStore(Path(tmp))
+            old = Binding("b1", "omp-relay", native_id="T1", native_url="https://chatgpt.com/c/work",
+                          custody="retired", owned=True, watermark={"stop_confirmed": {"target_id": "T1"}})
+            # Reproduce an old persisted record, not a permitted public transition.
+            store.transact(lambda d: d["bindings"].update(b1=old.to_dict()))
+            self.assertFalse(store.put_binding(Binding("b1", "omp-relay", generation=2,
+                                                       native_url="https://chatgpt.com/")))
+            self.assertEqual(store.native_owner("different", "T2", old.native_url), "b1")
+
+    def test_independent_controller_directories_cannot_share_native_relay(self):
+        server = _FakeRelayServer()
+        self.addCleanup(server.close)
+        with tempfile.TemporaryDirectory() as tmp:
+            dirs = [Path(tmp) / "one", Path(tmp) / "two"]
+            adapters = [RealCdpPathTest._adapter(self, d, server)[0] for d in dirs]
+            # Separate controller/backend instances and state paths. Race the
+            # initial namespace claim, not just two objects sharing a store.
+            barrier = threading.Barrier(2)
+            outcomes = [None, None]
+            def launch(i):
+                b = Binding(f"b{i}", "omp-relay", native_url="https://chatgpt.com/")
+                barrier.wait(timeout=5)
+                outcomes[i] = adapters[i].start(b)
+            threads = [threading.Thread(target=launch, args=(i,)) for i in range(2)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(timeout=10)
+                self.assertFalse(t.is_alive())
+            self.assertTrue(all(outcomes))
+            winners = [i for i, r in enumerate(outcomes) if r.status == DeliveryStatus.ACCEPTED]
+            self.assertEqual(len(winners), 1)
+            self.assertEqual(len(server.targets), 1)
+            winner = winners[0]
+            old = adapters[winner].store.get_binding(f"b{winner}")
+            self.assertTrue(old.relay_authority["controller_id"])
+            self.assertEqual(old.relay_authority["store_path"], str(adapters[winner].store.path.resolve()))
+            self.assertEqual(old.relay_authority["relay"]["instance"], "relay:" + server.instance_id)
+            rival = adapters[1 - winner]
+            claimant = Binding("rival", "omp-relay", native_id=old.native_id,
+                               native_url=old.native_url, custody="adopted")
+            self.assertNotEqual(rival.start(claimant).status, DeliveryStatus.ACCEPTED)
+            self.assertEqual(len(server.targets), 1)
+            self.assertEqual(rival.deliver(claimant, "m", "d", "body").status, DeliveryStatus.REFUSED)
+            self.assertEqual(server.inserted, [])
+            # Another controller with the authoritative path is allowed.
+            fresh, _ = RealCdpPathTest._adapter(self, dirs[winner], server)
+            self.assertEqual(fresh.start(old).status, DeliveryStatus.ACCEPTED)
+
+    def test_namespace_claim_is_serialized_across_separate_processes(self):
+        import subprocess
+        server = _FakeRelayServer()
+        self.addCleanup(server.close)
+        # Each subprocess has an independent interpreter, adapter, store and
+        # lifecycle-lock registry. Only the controller-wide durable registry
+        # is shared; its flock must prevent two starts against one relay.
+        code = ("import json,sys; from pathlib import Path; "
+                "from otto.hosts import Binding,BindingStore; "
+                "from otto.hosts.omp_relay import OmpRelayAdapter,CdpRelayBackend; "
+                "BindingStore._authority_dir=staticmethod(lambda:Path(sys.argv[1])); "
+                "store=BindingStore(Path(sys.argv[2])); "
+                "adapter=OmpRelayAdapter(CdpRelayBackend(sys.argv[3]),store); "
+                "b=Binding(sys.argv[4],'omp-relay',native_url='https://chatgpt.com/'); "
+                "print(json.dumps(adapter.start(b).to_dict()))")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            procs = [subprocess.Popen([sys.executable, "-c", code, str(root / "registry"),
+                        str(root / str(i)), server.base_url, f"b{i}"],
+                        cwd=Path(__file__).resolve().parent.parent,
+                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for i in range(2)]
+            results = []
+            try:
+                for proc in procs:
+                    stdout, stderr = proc.communicate(timeout=20)
+                    self.assertEqual(proc.returncode, 0, stderr)
+                    results.append(json.loads(stdout)["status"])
+            finally:
+                for proc in procs:
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.communicate()
+            self.assertEqual(results.count("accepted"), 1)
+            self.assertEqual(len(server.targets), 1)
+
+    def test_reconfigured_relay_cannot_reuse_matching_native_id_and_url(self):
+        first, second = _FakeRelayServer(), _FakeRelayServer()
+        self.addCleanup(first.close)
+        self.addCleanup(second.close)
+        with tempfile.TemporaryDirectory() as tmp:
+            adapter, store = RealCdpPathTest._adapter(self, tmp, first)
+            b = Binding("b1", "omp-relay", native_url="https://chatgpt.com/c/work")
+            self.assertEqual(adapter.start(b).status, DeliveryStatus.ACCEPTED)
+            first_receipt = adapter.deliver(b, "m", "d", "hello")
+            self.assertEqual(first_receipt.status, DeliveryStatus.WOKEN)
+            second.targets[b.native_id] = dict(first.targets[b.native_id])
+            second.history = [dict(e) for e in first.history]
+            wrong, _ = RealCdpPathTest._adapter(self, tmp, second)
+            self.assertEqual(wrong.start(b).status, DeliveryStatus.REFUSED)
+            self.assertEqual(wrong.deliver(b, "new", "d2", "foreign").status, DeliveryStatus.REFUSED)
+            self.assertEqual(wrong.reconcile(b, "m", "d").status, DeliveryStatus.REFUSED)
+            self.assertEqual(wrong.stop(b).status, DeliveryStatus.REFUSED)
+            self.assertEqual(wrong.observe(b).status, LivenessStatus.UNKNOWN)
+            self.assertEqual(second.inserted, [])
+            self.assertIn(b.native_id, second.targets)
+            # The same endpoint reporting a new native instance must also
+            # refuse, even with perfectly matching native tab data.
+            old_authority = store.get_binding("b1").relay_authority
+            first.instance_id = uuid.uuid4().hex
+            switched, _ = RealCdpPathTest._adapter(self, tmp, first)
+            self.assertNotEqual(switched.deliver(b, "new", "d2", "foreign").status, DeliveryStatus.WOKEN)
+            self.assertEqual(switched.reconcile(b, "m", "d").status, DeliveryStatus.REFUSED)
+            self.assertEqual(switched.observe(b).status, LivenessStatus.UNKNOWN)
+            self.assertEqual(switched.stop(b).status, DeliveryStatus.UNKNOWN)
+            self.assertEqual(len(first.inserted), 1)
+            self.assertIn(b.native_id, first.targets)
+            self.assertEqual(store.get_binding("b1").relay_authority, old_authority)
+            self.assertEqual(store.journal_find("b1", 1, "m")["receipt"], first_receipt.receipt)
+
+    def test_copied_state_or_missing_authority_registry_fails_closed(self):
+        import shutil
+        with tempfile.TemporaryDirectory() as tmp:
+            adapter, backend, store = make(Path(tmp) / "original")
+            b = Binding("b1", "omp-relay", native_url="https://chatgpt.com/c/work")
+            self.assertEqual(adapter.start(b).status, DeliveryStatus.ACCEPTED)
+            copy_dir = Path(tmp) / "copy"
+            shutil.copytree(store.state_dir, copy_dir)
+            copied = OmpRelayAdapter(backend=backend, store=BindingStore(copy_dir))
+            self.assertEqual(copied.deliver(b, "m", "d", "body").status, DeliveryStatus.REFUSED)
+            self.assertEqual(copied.stop(b).status, DeliveryStatus.REFUSED)
+            # Loss of the controller registry is not authorization to repin
+            # an already verified binding. Use an isolated empty registry.
+            with tempfile.TemporaryDirectory() as empty, patch.object(BindingStore, "_authority_dir",
+                                                                    return_value=Path(empty)):
+                self.assertEqual(adapter.start(b).status, DeliveryStatus.REFUSED)
+                self.assertEqual(adapter.deliver(b, "m", "d", "body").status, DeliveryStatus.REFUSED)
+            self.assertEqual(backend.sent, [])
+            self.assertEqual(backend.close_calls, [])
+
+    def test_generic_relay_endpoint_requires_actual_instance_evidence(self):
+        from otto.hosts.omp_relay import CdpRelayBackend
+        backend = CdpRelayBackend("http://localhost:9224")
+        version = {"Browser": "Chrome/test", "webSocketDebuggerUrl": "ws://127.0.0.1:9224/devtools/browser"}
+        with patch.object(backend, "_listener_identity", side_effect=RelayUnavailable("not observed")):
+            with self.assertRaises(RelayUnavailable):
+                backend.relay_identity(version)
+        with patch.object(backend, "_listener_identity", return_value="listener:123:fixture-start"):
+            identity = backend.relay_identity(version)
+            self.assertEqual(identity["instance"], "listener:123:fixture-start")
+            self.assertEqual(identity["endpoint"], "http://loopback:9224")
+        # Remote instances have no common local controller custody authority.
+        with self.assertRaises(RelayUnavailable):
+            CdpRelayBackend("http://192.0.2.1:9224").relay_endpoint()
+
+    def test_status_must_be_the_declared_final_line(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            adapter, backend, _ = make(tmp)
+            b = Binding("b1", "omp-relay", native_url="https://chatgpt.com/c/work")
+            adapter.start(b)
+            examples = ["RUN-STATUS: DONE is not appropriate yet.\n\nI still need to finish the remaining tests.",
+                        "RUN-STATUS: DONE is not appropriate yet.", "RUN-STATUS: DONE\nMore work remains.",
+                        "RUN-STATUS: BLOCKED without declared reason separator", "RUN-STATUS: WAITING for you",
+                        "```\nRUN-STATUS: DONE", "<!--\nRUN-STATUS: DONE", "    RUN-STATUS: DONE"]
+            for text in examples:
+                with self.subTest(text=text):
+                    backend.history[b.native_id].extend([{"role": "user", "text": "question"},
+                                                         {"role": "assistant", "text": text}])
+                    obs = adapter.observe(b)
+                    self.assertEqual(obs.status, LivenessStatus.UNKNOWN)
+                    self.assertEqual(obs.terminal_outcome, "")
+            for text, status in [("Tests passed.\nRUN-STATUS: DONE\n\n", LivenessStatus.DONE),
+                                 ("RUN-STATUS: BLOCKED: owner ruling needed", LivenessStatus.BLOCKED),
+                                 ("RUN-STATUS: WAITING", LivenessStatus.WAITING),
+                                 ("RUN-STATUS: RUNNING", LivenessStatus.RUNNING)]:
+                backend.history[b.native_id].extend([{"role": "user", "text": "question"},
+                                                     {"role": "assistant", "text": text}])
+                self.assertEqual(adapter.observe(b).status, status)
+
+    def test_latest_response_supersedes_earlier_status_even_on_partial_read(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            adapter, backend, _ = make(tmp)
+            b = Binding("b1", "omp-relay", native_url="https://chatgpt.com/c/work")
+            adapter.start(b)
+            backend.history[b.native_id] = [{"role": "user", "id": "u", "text": "q", "at": 1000},
+                {"role": "assistant", "id": "a1", "text": "RUN-STATUS: DONE", "at": 2000}]
+            self.assertEqual(adapter.observe(b).status, LivenessStatus.DONE)
+            earlier = list(backend.history[b.native_id])
+            backend.history[b.native_id].append({"role": "assistant", "id": "a2", "text": "Correction: more work needed.", "at": 3000})
+            self.assertEqual(adapter.observe(b).status, LivenessStatus.UNKNOWN)
+            newer = list(backend.history[b.native_id])
+            backend.history[b.native_id] = earlier
+            fresh = OmpRelayAdapter(backend=backend, store=BindingStore(Path(tmp)))
+            self.assertEqual(fresh.observe(b).status, LivenessStatus.UNKNOWN)
+            backend.history[b.native_id] = newer
+            backend.history[b.native_id][-1]["text"] = "Correction.\nRUN-STATUS: BLOCKED: review needed"
+            self.assertEqual(fresh.observe(b).status, LivenessStatus.BLOCKED)
+
+    def test_final_failed_diagnostic_reports_exhaustion_and_no_restart(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            adapter, backend, store = make(tmp)
+            b = Binding("b1", "omp-relay", native_url="https://chatgpt.com/c/work")
+            adapter.start(b)
+            backend.targets.pop(b.native_id)
+            self.assertEqual(adapter.recover(b, cap=2)[0].status, LivenessStatus.UNKNOWN)
+            obs, result = adapter.recover(b, cap=2)
+            self.assertEqual(obs.status, LivenessStatus.BLOCKED)
+            self.assertIn("manual receiver", obs.next_mover)
+            self.assertNotEqual(result.status, DeliveryStatus.ACCEPTED)
+            state = store.transact(lambda d: d["restart"]["b1"], save=False)
+            self.assertEqual(state["consumed"], 2)
+            self.assertEqual(state["diagnostic_probes"], 2)
+            self.assertEqual(state.get("native_attempts", 0), 0)
+            self.assertTrue(all(e["effect"] == "diagnostic" for e in state["events"]))
+            lists = backend.list_calls
+            fresh = OmpRelayAdapter(backend=backend, store=BindingStore(Path(tmp)))
+            self.assertEqual(fresh.recover(b, cap=99)[0].status, LivenessStatus.BLOCKED)
+            self.assertEqual(backend.list_calls, lists)
+            self.assertEqual(backend.create_calls, 1)
+            self.assertEqual(backend.sent, [])
+
+
+class DeclaredScheduleTest(unittest.TestCase):
+    def fixture(self):
+        b = Binding("lane", "omp-relay", run="release", actor="boards-hosts-orchestrator",
+                    session="writer", governing_owner="owner", native_url="https://chatgpt.com/c/lane")
+        row = {"role": b.actor, "run": b.run, "binding_id": b.binding_id, "generation": b.generation,
+               "session": b.session, "timezone": "Europe/Berlin", "recurrence": "hourly",
+               "due_minutes": [17, 47], "scope": "boards-and-hosts lane",
+               "check_in": "Read the lane brief and serve its due queue", "resource_policy": "One writer per tab"}
+        return b, {"slots": [row]}
+
+    @staticmethod
+    def readback(plan, **overrides):
+        return {**plan.identity(), **plan.semantic(), "schedule_version": plan.schedule_version,
+                "native_id": "native-task-1", "evidence": "fixture: scheduler readback", "observed_at": time.time(),
+                "dialect": "cron5", "native_expression": plan.to_dict()["representations"]["cron5"], **overrides}
+
+    def test_one_declared_row_generates_cadence_prompt_digest_and_dialects(self):
+        from otto.hosts.schedule import plan_schedule
+        b, table = self.fixture()
+        plan = plan_schedule(b, table)
+        data = plan.to_dict()
+        self.assertIn(":17, :47", data["launch_prompt"])
+        self.assertIn("Europe/Berlin", data["launch_prompt"])
+        self.assertIn(table["slots"][0]["check_in"], data["launch_prompt"])
+        self.assertIn("even if late", data["launch_prompt"])
+        self.assertEqual(data["representations"], {"cron5": "17,47 * * * *", "cron6": "0 17,47 * * * *",
+                                                "rrule": "FREQ=HOURLY;BYMINUTE=17,47;BYSECOND=0"})
+        self.assertEqual(len(plan.schedule_version), 64)
+        table["slots"][0]["due_minutes"] = [47, 17]
+        self.assertEqual(plan_schedule(b, table).schedule_version, plan.schedule_version)
+        table["slots"][0]["due_minutes"] = [20, 50]
+        newer = plan_schedule(b, table)
+        self.assertNotEqual(newer.schedule_version, plan.schedule_version)
+        self.assertIn(":20, :50", newer.to_dict()["launch_prompt"])
+        self.assertEqual(newer.to_dict()["representations"]["cron5"], "20,50 * * * *")
+        self.assertNotIn(":17", newer.to_dict()["launch_prompt"])
+        table["slots"][0]["check_in"] = "Read the revised pointer"
+        self.assertNotEqual(plan_schedule(b, table).schedule_version, newer.schedule_version)
+
+    def test_schedule_drift_compares_native_expression_not_just_claimed_digest(self):
+        from otto.hosts.schedule import plan_schedule, diagnose_schedule
+        b, table = self.fixture()
+        plan = plan_schedule(b, table)
+        self.assertEqual(diagnose_schedule(plan, self.readback(plan))["status"], "match")
+        drift = diagnose_schedule(plan, self.readback(plan, native_expression="17 * * * *"))
+        self.assertEqual(drift["status"], "drift")
+        self.assertIn("native_expression", drift["mismatches"])
+        self.assertIn("not host lateness", drift["reason"])
+        self.assertEqual(diagnose_schedule(plan, self.readback(plan, dialect="cron6", native_expression="0 47,17 * * * *"))["status"], "match")
+        self.assertEqual(diagnose_schedule(plan, self.readback(plan, dialect="rrule", native_expression="FREQ=HOURLY;BYMINUTE=17,47;BYSECOND=0"))["status"], "match")
+        self.assertEqual(diagnose_schedule(plan, self.readback(plan, dialect="unknown"))["status"], "unknown")
+        self.assertEqual(diagnose_schedule(plan, self.readback(plan, evidence=""))["status"], "unknown")
+        table["slots"][0]["due_minutes"] = [20, 50]
+        drift = diagnose_schedule(plan_schedule(b, table), self.readback(plan))
+        self.assertEqual(drift["status"], "drift")
+        self.assertIn("schedule_version", drift["mismatches"])
+
+    def test_no_guessed_slot_binding_or_invalid_recurrence(self):
+        from otto.hosts.schedule import plan_schedule
+        b, table = self.fixture()
+        row = table["slots"][0]
+        for overrides in ({"session": "other"}, {"role": "other"}, {"run": "other"}, {"generation": 2},
+                          {"timezone": "bad/timezone"}, {"due_minutes": [17, 17]}, {"due_minutes": [True]},
+                          {"due_minutes": [60]}, {"recurrence": "daily"}, {"check_in": "two\nlines"}):
+            with self.subTest(overrides=overrides), self.assertRaises(ValueError):
+                plan_schedule(b, {"slots": [{**row, **overrides}]})
+        with self.assertRaises(ValueError):
+            plan_schedule(b, {"slots": [row, dict(row)]})
+
+    def test_installation_receipt_is_durable_but_not_current_native_proof(self):
+        from otto.hosts.schedule import plan_schedule
+        with tempfile.TemporaryDirectory() as tmp:
+            adapter, backend, store = make(tmp)
+            b, table = self.fixture()
+            self.assertEqual(adapter.start(b).status, DeliveryStatus.ACCEPTED)
+            plan = plan_schedule(b, table)
+            before = adapter.schedule(b, table)
+            self.assertEqual(before["native_status"], "unsupported")
+            self.assertEqual(before["installation"]["status"], "unknown")
+            observed = self.readback(plan)
+            self.assertFalse(store.record_schedule_installation(plan, {**observed, "native_expression": "1 * * * *"}))
+            self.assertTrue(store.record_schedule_installation(plan, observed))
+            fresh_store = BindingStore(Path(tmp))
+            self.assertEqual(fresh_store.schedule_installation(b.binding_id, 1), observed)
+            fresh = OmpRelayAdapter(backend=backend, store=fresh_store)
+            self.assertEqual(fresh.schedule(b, table)["installation"]["status"], "unknown")
+            table["slots"][0]["due_minutes"] = [20, 50]
+            self.assertEqual(fresh.schedule(b, table)["installation"]["status"], "drift")
+            self.assertEqual(backend.create_calls, 1)
+            self.assertEqual(backend.sent, [])
+            self.assertFalse(fresh.capabilities(b)["schedule"].supported)
+
+    def test_cli_schedule_generates_plan_without_native_install(self):
+        import io
+        from contextlib import redirect_stdout
+        from otto.cli import main
+        with tempfile.TemporaryDirectory() as tmp:
+            adapter, backend, store = make(tmp)
+            b, table = self.fixture()
+            adapter.start(b)
+            slot_file = Path(tmp) / "slots.json"
+            slot_file.write_text(json.dumps(table))
+            common = ["host", "schedule", "--binding-id", b.binding_id, "--session", b.session,
+                      "--state-dir", tmp, "--slot-table", str(slot_file), "--json"]
+            with patch("otto.hosts.get_adapter", return_value=adapter):
+                out = io.StringIO()
+                with redirect_stdout(out):
+                    self.assertEqual(main(common), 0)
+                result = json.loads(out.getvalue())
+                self.assertEqual(result["native_status"], "unsupported")
+                self.assertIn(":17, :47", result["plan"]["launch_prompt"])
+                from otto.hosts.schedule import plan_schedule
+                readback = Path(tmp) / "readback.json"
+                readback.write_text(json.dumps(self.readback(plan_schedule(b, table), native_expression="17 * * * *")))
+                out = io.StringIO()
+                with redirect_stdout(out):
+                    self.assertEqual(main([*common, "--readback", str(readback)]), 1)
+                self.assertEqual(json.loads(out.getvalue())["installation"]["status"], "drift")
+            self.assertEqual(backend.sent, [])
 
 
 if __name__ == "__main__":
