@@ -639,11 +639,11 @@ def _build_packages(root: Path, published: list[bool], config: SkillConfig) -> l
         _probe_exchange(output.parent, config)
         with tempfile.TemporaryDirectory(prefix=config.build_stage_prefix, dir=output.parent,
                                          ignore_cleanup_errors=True) as scratch:
-            stage = Path(scratch) / "skills"
+            # Keep the staged generation at the public generation's depth so
+            # relative repo links resolve to the same workspace during exchange.
+            stage = Path(scratch)
             if output.exists():
-                shutil.copytree(output, stage, symlinks=True)
-            else:
-                stage.mkdir()
+                shutil.copytree(output, stage, symlinks=True, dirs_exist_ok=True)
             actions = _build_output(stage, expected, config)
             if not actions and output.exists():
                 return actions
