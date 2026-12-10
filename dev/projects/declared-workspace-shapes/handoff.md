@@ -37,9 +37,9 @@ Expected evidence locations, all inside the test's temporary scratch (printed pr
 
 | Command | Expected | Dispatcher exit/count (fill at proof) |
 | --- | --- | --- |
-| `python3 -m unittest tests.test_ds8_installed_proof -v` | 5 tests, OK | _pending dispatcher exact-head proof_ |
-| `python3 -m py_compile tests/test_ds8_installed_proof.py` | exit 0 | _pending_ |
-| `git diff --check` | exit 0 | _pending_ |
+| `python3 -m unittest tests.test_ds8_installed_proof -v` | 5 tests, OK | exit 0; 5 tests, OK, 119.244s on Python 3.14.3 at `c1789a63077b1e9d100d63f847772cb260927cd0` |
+| `python3 -m py_compile tests/test_ds8_installed_proof.py` | exit 0 | exit 0 at `c1789a63077b1e9d100d63f847772cb260927cd0` |
+| `git diff --check` | exit 0 | exit 0 at `c1789a63077b1e9d100d63f847772cb260927cd0` |
 
 The full-suite CI gate (`.github/workflows/test.yml`: `python3 -m unittest discover -s tests` with `setuptools==84.2.1`) discovers this file like every other `tests/test_*.py`; it runs in about a minute locally and builds four wheels plus three installs in its venv.
 
