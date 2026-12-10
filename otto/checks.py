@@ -766,7 +766,7 @@ class GrandfatherBoundary:
         def git(*args):
             try:
                 return subprocess.run(
-                    ["git", "--literal-pathspecs", "-C", str(root), *args],
+                    ["git", "--no-replace-objects", "--literal-pathspecs", "-C", str(root), *args],
                     check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout
             except subprocess.CalledProcessError as exc:
                 detail = exc.stderr.decode("utf-8", errors="replace").strip()
@@ -812,19 +812,23 @@ class GrandfatherBoundary:
             # Missing or unreadable content cannot prove the exact-byte predicate.
             return True
 
-    def filter_findings(self, findings):
+    def filter_findings(self, findings, *, source_groups):
         """Keep every finding except an unchanged admitted primary source.
 
-        Consume the existing check's authored path:line: message convention.
-        Preserve unlocated/non-source diagnostics and the complete original
-        messages and ordering. Never use a mentioned target as the source.
+        A source group includes the primary authored file and every other
+        authored input of the applicable declared check (for example its
+        owner and sibling table document). All must satisfy the same exact
+        byte predicate. Keep diagnostics outside the declared source groups.
+        Preserve the original messages and order, never using a mentioned
+        target as the source.
         """
         decisions = {}
         retained = []
         for finding in findings:
             match = re.match(r"^([^\r\n]+?):([1-9]\d*): ", finding)
             path = match[1] if match else None
-            if path not in self.inventory:
+            group = source_groups.get(path)
+            if path not in self.inventory or not group or path not in group:
                 retained.append(finding)
                 continue
             # A filename can itself contain a location-like separator. Do
@@ -835,7 +839,8 @@ class GrandfatherBoundary:
                     continue
                 try:
                     candidate = _grandfather_path(finding[:marker.start()])
-                    if (self.root / candidate).exists() or (self.root / candidate).is_symlink():
+                    if (candidate in source_groups or (self.root / candidate).exists()
+                            or (self.root / candidate).is_symlink()):
                         ambiguous = True
                         break
                 except (OSError, ValueError):
@@ -843,24 +848,71 @@ class GrandfatherBoundary:
             if ambiguous:
                 retained.append(finding)
                 continue
-            if path not in decisions:
-                decisions[path] = self.requires_check(path)
-            if decisions[path]:
+            for member in group:
+                if member not in decisions:
+                    decisions[member] = self.requires_check(member)
+            if any(decisions[member] for member in group):
                 retained.append(finding)
         return retained
 
 
-def grandfather_declared_registry(registry, boundary):
+def grandfather_declared_sources(batch, tables):
+    """Map possible primary locations to the authored inputs of their checks.
+
+    Use the complete bound batch and DS-4a's applicability/DS-3's document
+    resolution, including missing documents. If several checks can report
+    at the same path, require unchanged bytes for all their authored inputs;
+    an unresolved declaration cannot establish an exemption at its owner.
+    """
+    from .tables import resolve_document
+    groups = {}
+    unresolved = set()
+    for table in tables:
+        for owner in batch.records:
+            if not table.applies_to(owner):
+                continue
+            try:
+                owner_path = _grandfather_path(owner.source.path)
+            except ValueError:
+                continue
+            try:
+                document = _grandfather_path(resolve_document(owner_path, table.document))
+            except ValueError:
+                unresolved.add(owner_path)
+                continue
+            for path in (owner_path, document):
+                groups.setdefault(path, set()).update((owner_path, document))
+    result = {path: frozenset(group) for path, group in groups.items()}
+    result.update({path: None for path in unresolved})
+    return result
+
+
+def check_grandfathered_tables(workspace, batch, tables, boundary):
+    """Check opted-in tables against a boundary on the same complete batch."""
+    if not isinstance(boundary, GrandfatherBoundary):
+        raise ValueError("expected a GrandfatherBoundary")
+    if Path(workspace.root).resolve(strict=True) != boundary.root:
+        raise ValueError("grandfathering boundary belongs to another workspace")
+    tables = tuple(tables)
+    findings = check_declared_tables(workspace, batch, tables)
+    return boundary.filter_findings(
+        findings, source_groups=grandfather_declared_sources(batch, tables))
+
+
+def grandfather_declared_registry(registry, boundary, *, source_groups):
     """Opt in at the check boundary, without changing DS-4a or old guards.
 
-    Use on the registry returned by workspace_registry(..., declared_tables=...).
-    Run the full declared check first so historical records remain available to
+    Use on the registry returned by workspace_registry(..., declared_tables=...),
+    supplying grandfather_declared_sources from the same bound inputs. Run
+    the full declared check first so historical records remain available to
     resolve live references and DS-4a's validated emission remains authoritative.
     Only the declared-tables check's located findings are grandfathered. Existing
     PR triggers, Final guards, relationship checks and generated views stay intact.
     """
     if not isinstance(boundary, GrandfatherBoundary):
         raise ValueError("expected a GrandfatherBoundary")
+    source_groups = {path: None if group is None else frozenset(group)
+                     for path, group in source_groups.items()}
     registry = tuple(registry)
     if sum(entry.id == "declared-tables" for entry in registry) != 1:
         raise ValueError("grandfathering requires exactly one declared-tables check")
@@ -869,7 +921,7 @@ def grandfather_declared_registry(registry, boundary):
         def run(context):
             if Path(context.root).resolve(strict=True) != boundary.root:
                 raise ValueError("grandfathering boundary belongs to another workspace")
-            return boundary.filter_findings(entry.run(context))
+            return boundary.filter_findings(entry.run(context), source_groups=source_groups)
         return replace(entry, run=run)
 
     return tuple(wrap(entry) if entry.id == "declared-tables" else entry
