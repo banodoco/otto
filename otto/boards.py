@@ -1338,6 +1338,8 @@ def watch_board(reader: ConditionalBoardReader, state: BoardDeliveryState, *,
         cutoff = min(conflict_at) if conflict_at else None
         conflict_ids = {e.logical_id for e in journal
                         if e.state == "conflict" and e.logical_id}
+        conflict_natives = {(e.segment_issue, e.comment_id) for e in journal
+                            if e.state == "conflict"}
         # A new, explicitly linked correction is a separate logical message.
         # It may be delivered without treating the disputed event as accepted
         # or advancing the contiguous frontier through that conflict.
@@ -1350,12 +1352,13 @@ def watch_board(reader: ConditionalBoardReader, state: BoardDeliveryState, *,
                     message.message_id not in conflict_ids)
 
         retryable = [e for e in ready
-                     if cutoff is None
-                     or (order.get(e.segment_issue, len(order)), e.comment_id) < cutoff
-                     or correction(e)]
+                     if (e.segment_issue, e.comment_id) not in conflict_natives
+                     and (cutoff is None
+                          or (order.get(e.segment_issue, len(order)), e.comment_id) < cutoff
+                          or correction(e))]
         retryable.sort(key=lambda e: (order[e.segment_issue], e.comment_id))
-        fresh = {(m.segment_issue, m.comment_id): m for m in read.messages}
-        batch = tuple(fresh.get((e.segment_issue, e.comment_id))
+        fresh = {(m.segment_issue, m.comment_id, m.digest): m for m in read.messages}
+        batch = tuple(fresh.get((e.segment_issue, e.comment_id, e.digest))
                       or _retry_comment(e, extra_types) for e in retryable)
         # Every attempt, including a retry after affirmative non-submission,
         # is ambiguous if the controller dies during the adapter call.

@@ -935,6 +935,31 @@ class BoardReadWatchTests(unittest.TestCase):
         self.assertEqual(len(adapter.batches), 1)
         self.assertEqual(len(third.conflicts), 1)
 
+    def test_hb2c_edited_retry_of_correction_cannot_bypass_conflict(self):
+        original = board_text("original")
+        correction = format_message(replace(parse_message(original),
+                                           message_id="correction", reply_to="original"))
+        transport = FakeTransport({1: issue(1, 2)}, {1: [
+            comment(1, original, updated_at=EDIT_TIME), comment(2, correction)]})
+
+        class RefusingAdapter:
+            def deliver(self, batch):
+                return DeliveryOutcome("refused", reason="confirmed not submitted")
+
+        first = watch_board(self.reader(transport), self._state(), adapter=RefusingAdapter())
+        self.assertEqual([m.logical_id for m in first.batch], ["correction"])
+        self.assertEqual(first.outcome.status, "refused")
+        # A native edit changes even the logical ID. Never retry this native
+        # comment, even though its old bytes linked to the earlier conflict.
+        changed = format_message(replace(parse_message(correction), message_id="different"))
+        transport.comments[1][1] = comment(2, changed, updated_at=EDIT_TIME)
+        transport.touch("/repos/example/board-repo/issues/1/comments?per_page=100&page=1")
+        adapter = AcceptingAdapter()
+        second = watch_board(self.reader(transport), first.state, adapter=adapter)
+        self.assertEqual(adapter.batches, [])
+        self.assertEqual({e.comment_id for e in second.conflicts}, {1, 2})
+        self.assertIsNotNone(second.next_mover)
+
     def test_hb2c_declared_form_mismatch_does_not_wake(self):
         types = {"REPORT": "A report.\n@body-fields: subject, result"}
         message = replace(parse_message(board_text()), message_type="REPORT", body="subject: demo")
