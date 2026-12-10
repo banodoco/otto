@@ -12,7 +12,7 @@
 
 **Orchestrator:** `transitions-dispatch-orchestrator`, a Claude cloud session with banodoco/otto attached for push, which the Lead creates as an idle placeholder.
 
-**Dispatcher:** one for both projects, signing `transitions-dispatch-manager`: a Codex-app or Antigravity thread on the owner's computer, with Chrome signed in to the owner's ChatGPT account and Muse Code signed in, which the owner opens from the orchestrator's `LAUNCH`. Wherever the bootstrap or a bound page says "the manager", read the dispatcher.
+**Dispatcher:** one for both projects, signing `transitions-dispatch-manager`: an OMP session on the owner's computer, with the OMP Browser Relay connected to Chrome signed in to the owner's ChatGPT account and Muse Code signed in, which the owner opens from the orchestrator's `LAUNCH`. Wherever the bootstrap or a bound page says "the manager", read the dispatcher.
 
 **Reviewer:** one fresh ChatGPT Pro chat per declared review (RS1 and R in each project), opened by the dispatcher on the orchestrator's `GO`.
 
@@ -79,7 +79,7 @@ The cards in each project's tasks table are the queue. Do not copy them here.
 The Lead creates this lane's session as an idle placeholder and gives the owner its link with this line. The owner sends it in that session:
 
 ~~~text
-You are transitions-dispatch-orchestrator for the transitions-and-dispatch lane of Otto's dispatch mechanism release in banodoco/otto. Read dev/releases/dispatch-mechanism.md on main, then dev/releases/dispatch-mechanism/briefs/transitions-and-dispatch.md and the bootstrap it links, dispatcher option and Lane launch first. The brief is your whole job. First use lane board #175 and task dispatch and flow's project board #177, push both project branches from main, and open and merge your records PR as Lane launch says. Then create one Claude cloud worker each for DT-1 and TD-1a, the read-only inventories, with GO on each project board. Set your check-in at :02 and :32. Then give me the dispatcher's LAUNCH, from the bootstrap's dispatcher launch message, to paste into a new Codex-app or Antigravity thread on my computer. Report every 30 minutes on your lane board to otto-lead, whose board is https://github.com/banodoco/otto/issues/174.
+You are transitions-dispatch-orchestrator for the transitions-and-dispatch lane of Otto's dispatch mechanism release in banodoco/otto. Read dev/releases/dispatch-mechanism.md on main, then dev/releases/dispatch-mechanism/briefs/transitions-and-dispatch.md and the bootstrap it links, dispatcher option and Lane launch first. The brief is your whole job. First use lane board #175 and task dispatch and flow's project board #177, push both project branches from main, and open and merge your records PR as Lane launch says. Then create one Claude cloud worker each for DT-1 and TD-1a, the read-only inventories, with GO on each project board. Set your check-in at :02 and :32. Then give me the dispatcher's LAUNCH, from the bootstrap's dispatcher launch message, to paste into a new OMP session on my computer. Report every 30 minutes on your lane board to otto-lead, whose board is https://github.com/banodoco/otto/issues/174.
 ~~~
 
 ## Relationships
