@@ -117,6 +117,11 @@ def grandfather_boundary(workspace):
     return GrandfatherBoundary(workspace.root, json.loads(
         (workspace.root / "inventory.json").read_text(encoding="utf-8")))
 
+def grandfather_from_base(workspace):
+    global boundary_loads
+    boundary_loads += 1
+    return GrandfatherBoundary.from_base(workspace.root, "HEAD", ("campaigns/tires.md",))
+
 def register_views(workspace):
     opted = getattr(workspace.config.adapters, "tables", None) is not None
     batch = load_records(workspace)
@@ -164,6 +169,8 @@ VALID = (
 )
 REFUSED = "| #8 (critique), #9 (idea) | scratch | 2026-01-08 | ready | refused |\n"
 INVALID = VALID.replace("| #10 |", REFUSED + "| #10 |", 1)
+LEGACY = (VALID + "\n## Relationships\n\n| Relation | Target | Role |\n"
+          "| --- | --- | --- |\n| raises | issue:owner/repo#77 | critique |\n")
 TARGETS = ("edges.md", "accepted.md", "backlinks.md", "calendar.md")
 ROW_PATH = "campaigns/tires.md"
 
@@ -173,7 +180,7 @@ def make_workspace(root, *, tables=True, grandfather=False):
     (root / "campaigns").mkdir()
     (root / "channels").mkdir()
     (root / "channels/scratch.md").write_text("# Scratch\n", encoding="utf-8")
-    (root / ROW_PATH).write_text(VALID, encoding="utf-8")
+    (root / ROW_PATH).write_text(VALID if tables else LEGACY, encoding="utf-8")
     (root / "workspace.py").write_text(ADAPTER, encoding="utf-8")
     configure(root, tables=tables, grandfather=grandfather)
 
@@ -183,8 +190,6 @@ def configure(root, *, tables=True, grandfather=False):
     if grandfather:
         keys += 'grandfather = "grandfather_boundary"\n'
     config = CONFIG.format(tables=keys)
-    if not tables:
-        config = config.replace('per_source = "exactly-one"', 'per_source = "any"')
     (root / "otto.toml").write_text(config, encoding="utf-8")
     return config
 
@@ -284,6 +289,26 @@ class DeclaredFrontDoorTests(unittest.TestCase):
         for day in ("08", "10", "11"):
             self.assertNotIn("2026-01-" + day, rendered)
         self.assertIs(batch, load_records(workspace))
+
+    def test_zero_edge_invalid_date_is_not_accepted(self):
+        content = VALID.replace("| 2026-01-02 | date-only |",
+                                "| 2026-01-02 | date-only |\n| 2026-02-31 | bad-date |")
+        (self.root / ROW_PATH).write_text(content, encoding="utf-8")
+        workspace = load_workspace(self.root)
+        batch = load_records(workspace)
+        self.assertEqual([r.key for _, r in batch.accepted_rows],
+                         ["valid", "date-only", "validation-only"])
+        findings = workspace._declared_provider.findings()
+        self.assertEqual(len(findings), 1, findings)
+        self.assertTrue(findings[0].startswith(
+            f"{ROW_PATH}:{row_line(content, '| bad-date |')}: "), findings)
+        registered, errors = views.load_views(workspace)
+        self.assertEqual(errors, [])
+        for view in registered:
+            content = views.expected(view, self.root)
+            self.assertNotIn("bad-date", content)
+            self.assertNotIn("2026-02-31", content)
+        self.assertEqual(workspace._module.loads, 1)
 
     def test_no_declaration_retains_uncached_reader(self):
         configure(self.root, tables=False)
@@ -451,6 +476,26 @@ class InstalledFrontDoorTests(unittest.TestCase):
                 self.assertEqual(read_targets(root), regenerated)
                 (root / ROW_PATH).write_text(INVALID, encoding="utf-8")
                 self.assertEqual(run("check"), (0, "", ""))
+                # The same adapter interface can supply the existing pinned
+                # Git-base boundary; nested workspace paths remain relative.
+                subprocess.run(["git", "-C", str(repo), "add", "."],
+                               check=True, capture_output=True)
+                subprocess.run(["git", "-C", str(repo), "-c", "user.name=Test",
+                                "-c", "user.email=test@example.invalid",
+                                "-c", "commit.gpgsign=false", "commit", "-qm", "adoption"],
+                               check=True, capture_output=True)
+                config = root / "otto.toml"
+                config.write_text(config.read_text(encoding="utf-8").replace(
+                    'grandfather = "grandfather_boundary"',
+                    'grandfather = "grandfather_from_base"'), encoding="utf-8")
+                self.assertEqual(run("check"), (0, "", ""))
+                self.assertEqual(run("views", "generate"), (0, "", ""))
+                self.assertEqual(read_targets(root), regenerated)
+                (root / ROW_PATH).write_text(INVALID + "\n", encoding="utf-8")
+                self.assertEqual(run("check"), (1, refused + "\n", ""))
+                self.assertEqual(run("views", "generate"), (1, refused + "\n", ""))
+                (root / ROW_PATH).write_text(INVALID, encoding="utf-8")
+                self.assertEqual(run("check"), (0, "", ""))
                 # Stale generated bytes are still refused under grandfathering.
                 with (root / "calendar.md").open("a", encoding="utf-8") as target:
                     target.write("planted stale output\n")
@@ -477,6 +522,12 @@ class InstalledFrontDoorTests(unittest.TestCase):
                     self.assertEqual(new, old)
                 self.assertEqual(read_targets(new_root), read_targets(old_root))
                 self.assertEqual(workspace_bytes(new_root), workspace_bytes(old_root))
+                # Nontrivial legacy graph and generated bytes, not just empty
+                # views: both packages must project the authored header edge.
+                self.assertIn(b"campaign:tires raises/critique issue:owner/repo#77",
+                              (new_root / "edges.md").read_bytes())
+                self.assertNotIn(b"issue:owner/repo#7 ",
+                                 (new_root / "edges.md").read_bytes())
                 self.assertNotIn(b"declared-tables", self.invoke(
                     self.candidate, new_repo, new_root, "list")[1].encode())
 
