@@ -84,7 +84,7 @@ class DeclaredDate:
 
 _DATE_ONLY = re.compile(r"(\d{4})-(\d{2})-(\d{2})")
 _DATETIME = re.compile(
-    r"(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?"
+    r"(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?"
     r"(Z|[+-]\d{2}:\d{2}|[+-]\d{4})?")
 _IANA_TOKEN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:/[A-Za-z0-9_+\-]+)+")
 
@@ -97,18 +97,25 @@ def _calendar_date(year, month, day, raw):
         raise ValueError(f"impossible date {raw!r}") from None
 
 
-def _parse_instant(text):
-    """Parse one endpoint: a real ISO date, or a zoned datetime.
+def _parse_instant_parts(text):
+    """Parse one endpoint, returning (value, sub-microsecond fraction).
 
     A datetime must carry an explicit UTC offset or IANA zone; no host
     timezone is inferred, and ambiguous/nonexistent zone-local times are
     refused so the author can supply an explicit offset.
+
+    Fractional seconds are preserved to microsecond precision in the
+    returned datetime. Digits beyond six cannot be stored in a datetime,
+    so they are truncated there deterministically; they are returned
+    separately as a fraction of a second so range ordering can still
+    use them instead of silently treating distinct instants as equal.
     """
     import datetime as _dt
+    from fractions import Fraction
     text = text.strip()
     match = _DATE_ONLY.fullmatch(text)
     if match:
-        return _calendar_date(*match.groups(), text)
+        return _calendar_date(*match.groups(), text), Fraction(0)
     zone_name = None
     bracket = re.search(r"\[([^\]]+)\]\s*$", text)
     if bracket:
@@ -122,11 +129,14 @@ def _parse_instant(text):
     match = _DATETIME.fullmatch(text.strip())
     if not match:
         raise ValueError(f"invalid date or datetime {text!r}")
-    year, month, day, hour, minute, second, offset = match.groups()
+    year, month, day, hour, minute, second, fraction, offset = match.groups()
+    microsecond = int(fraction[:6].ljust(6, "0")) if fraction else 0
+    extra = (Fraction(int(fraction[6:]), 10 ** (6 + len(fraction[6:])))
+             if fraction and len(fraction) > 6 else Fraction(0))
     base = _calendar_date(year, month, day, text)
     try:
         naive = _dt.datetime(base.year, base.month, base.day, int(hour), int(minute),
-                             int(second or 0))
+                             int(second or 0), microsecond)
     except ValueError:
         raise ValueError(f"impossible date or time {text!r}") from None
     tz = None
@@ -162,10 +172,15 @@ def _parse_instant(text):
         # An IANA zone and an offset must describe the same instant.
         if tz is not None and aware.astimezone(zone).replace(tzinfo=None) != naive:
             raise ValueError(f"time zone {zone_name!r} disagrees with the offset in {text!r}")
-        return aware
+        return aware, extra
     if tz is None:
         raise ValueError(f"datetime {text!r} requires an explicit UTC offset or IANA zone")
-    return naive.replace(tzinfo=tz)
+    return naive.replace(tzinfo=tz), extra
+
+
+def _parse_instant(text):
+    """Parse one endpoint: a real ISO date, or a zoned datetime."""
+    return _parse_instant_parts(text)[0]
 
 
 def parse_declared_date(value, *, roles, unset=None):
@@ -188,9 +203,10 @@ def parse_declared_date_range(value, *, unset=None):
     parts = raw.split("..")
     if len(parts) != 2 or not all(part.strip() for part in parts):
         raise ValueError(f"invalid date range {value!r}; expected '<start>..<end>'")
-    start, end = _parse_instant(parts[0]), _parse_instant(parts[1])
+    start, start_extra = _parse_instant_parts(parts[0])
+    end, end_extra = _parse_instant_parts(parts[1])
     if type(start) is not type(end):
         raise ValueError(f"date range {value!r} mixes date and datetime endpoints")
-    if end < start:
+    if (end, end_extra) < (start, start_extra):
         raise ValueError(f"date range {value!r} ends before it starts")
     return DeclaredDate(raw, ("starts", "ends"), start=start, end=end, is_range=True)
