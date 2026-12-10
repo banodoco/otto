@@ -1064,3 +1064,42 @@ Declaration loading, binding and invocation live in
 admitted built-in operations live in `otto/builtins.py` and the
 safe-send helper in `otto/send.py` when those cards land. Consumer
 policy and providers stay in their trusted modules.
+
+## Task dispatch and flow
+
+Task dispatch is opt-in. The workspace declares `[dispatch]` in `otto.toml`, pointing
+`manifest` to a TOML file beneath the workspace root. The manifest declares its
+scope, board forms, status vocabulary, moving rules, decision kinds and named
+bindings. A workspace rules factory calls `otto.dispatch_ports.bind_dispatch_rules`
+with its DT rule registry. The registered `dispatch.snapshot` reader returns one
+immutable snapshot (including task states, scope signals, findings, board coverage,
+allocation projections and decision evidence). Consumers use that snapshot rather
+than calling the inputs again. Named dispatch predicates and the condition-confirmed
+decision resolver inspect that snapshot. No dispatch registration is implicit for
+a workspace that has not opted in.
+
+The board port is deliberately layered. `prepare_dispatch_post` validates the
+closed typed dispatch payload, including unknown fields, missing fields and field
+types, before calling the HB port. Errors name the offending field path. HB still
+checks its own required-field presence gate; the board reader and writer remain
+HB's responsibility. A workspace may use a raw JSON body or an HB-declared
+`payload` presence field for that JSON. Dispatch does not interpret unrelated
+untyped comments as events.
+
+On read, an authoritative event requires original provider provenance, exact
+board/run/subject identity, a trusted scoped sender binding, and the declared
+authority and evidence rules. Edits and unverified originals are not authoritative,
+even on a fresh read. The snapshot retains original verified message bytes and
+native provenance; a consumer may supply those observations on the next read via
+the retained-evidence port. A later edit cannot manufacture an original receipt.
+A correction is a new message with its own message ID. Replayed originals are
+deduplicated by logical identity and exact digest. Missing coverage and disputed
+identities produce explicit findings, not fabricated task or capacity facts.
+
+Task lifecycle, worker allocation, decision evidence, and scope signals are distinct.
+Status names and moving rules are declared beside transition rules; rule evaluation
+does not bypass custody, authority, causality or terminal checks. Dependencies
+reference exact tasks. Unknown evidence or ambiguous operational ownership yields
+CHECK. Read-only capacity observations are optional; absent or partial observations
+remain unknown rather than being treated as free capacity. Admission effects and
+later view/queue consumers are separate from this reader.

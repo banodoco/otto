@@ -1,0 +1,326 @@
+"""Versioned, located dispatch declaration parser.
+
+Only names and literals are accepted. Runtime registrations are resolved
+against the existing DT rule registry by dispatch_ports; no import paths or
+expression evaluation are supported.
+"""
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+import re
+from .dispatch_types import frozen, canonical_scope
+from .dispatch_events import EventForm, Forms, EVENT_KINDS
+
+
+@dataclass(frozen=True)
+class DecisionKind:
+    id: str
+    source: str
+    resolver: str
+    allowed_gate_ids: tuple[str, ...]
+    authority: str
+
+
+@dataclass(frozen=True)
+class Status:
+    id: str
+    source: str
+    terminal: bool
+    next_mover: str
+    charge: str
+
+
+@dataclass(frozen=True)
+class Move:
+    id: str
+    source: str
+    event: str
+    from_statuses: tuple[str, ...]
+    to: str
+    guard: str
+
+
+@dataclass(frozen=True)
+class DispatchManifest:
+    path: str
+    bindings: Mapping
+    scope: Mapping
+    forms: Forms
+    statuses: Mapping
+    moves: tuple[Move, ...]
+    readiness: Mapping
+    decision_kinds: Mapping
+    pools: Mapping
+    routes: Mapping
+    other: Mapping
+
+    def __post_init__(self):
+        for name in ("bindings", "scope", "statuses", "moves", "readiness",
+                     "decision_kinds", "pools", "routes", "other"):
+            object.__setattr__(self, name, frozen(getattr(self, name)))
+
+
+_RULE = re.compile(r"[a-z][a-z0-9_-]*(?:\.[a-z][a-z0-9_-]*)*")
+_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]*")
+_KINDS = frozenset({"condition-confirmed", "no-new-failures", "forward-proof",
+                    "holder-chain", "claims-carried", "known-red"})
+
+
+class Parser:
+    def __init__(self, source):
+        self.source = source
+
+    def fail(self, key, detail):
+        raise self.source.error(tuple(key), detail)
+
+    def table(self, data, key, required, optional=()):
+        if not isinstance(data, dict):
+            self.fail(key, "dispatch declaration must be a table")
+        for k in data:
+            if k not in required and k not in optional:
+                self.fail((*key, k), f"unknown dispatch field {k!r}")
+        for k in required:
+            if k not in data:
+                self.fail((*key, k), f"missing required dispatch field {k!r}")
+        return data
+
+    def text(self, value, key, pattern=None):
+        if not isinstance(value, str) or not value.strip() or value != value.strip():
+            self.fail(key, "expected nonempty string")
+        if pattern is not None and not pattern.fullmatch(value):
+            self.fail(key, "invalid declared identifier")
+        return value
+
+    def strings(self, value, key, *, nonempty=True, pattern=None):
+        if not isinstance(value, list) or (nonempty and not value):
+            self.fail(key, "expected " + ("nonempty " if nonempty else "") + "array of strings")
+        result = tuple(self.text(v, (*key, i), pattern) for i, v in enumerate(value))
+        if len(set(result)) != len(result):
+            self.fail(key, "duplicate declared identifier")
+        return result
+
+    def rule(self, value, key):
+        return self.text(value, key, _RULE)
+
+    def boolean(self, value, key):
+        if type(value) is not bool:
+            self.fail(key, "expected boolean")
+        return value
+
+    def limit(self, value, key):
+        if value != "unlimited" and (type(value) is not int or value < 0):
+            self.fail(key, "expected nonnegative integer or unlimited")
+        return value
+
+    def named(self, data, name, required, optional=()):
+        if not isinstance(data, list):
+            self.fail((name,), "expected an array of named tables")
+        found = {}
+        for i, entry in enumerate(data):
+            key = (name, i)
+            item = self.table(entry, key, {"id", "source", *required}, optional)
+            ident = self.text(item["id"], (*key, "id"), _ID)
+            if ident in found:
+                self.fail((*key, "id"), f"duplicate {name} id {ident!r}")
+            self.text(item["source"], (*key, "source"))
+            found[ident] = (key, item)
+        return found
+
+    def rules(self, table, key, names):
+        for name in names:
+            self.rule(table[name], (*key, name))
+
+    def due(self, raw, key):
+        self.table(raw, key, (), {"seconds", "elapsed_opportunities", "role"})
+        if set(raw) == {"seconds"}:
+            n = raw["seconds"]
+        elif set(raw) == {"elapsed_opportunities", "role"}:
+            n = raw["elapsed_opportunities"]
+            self.text(raw["role"], (*key, "role"), _ID)
+        else:
+            self.fail(key, "due requires seconds or elapsed_opportunities with role")
+        if type(n) is not int or n <= 0:
+            self.fail(key, "due amount must be a positive integer")
+
+
+def parse_decision_kinds(raw, source):
+    """Common closed decision-kind declarations, not command-specific readers."""
+    p = Parser(source)
+    result = {}
+    gates = {}
+    for ident, (key, item) in p.named(raw, "decision_kinds",
+            {"resolver", "allowed_gate_ids", "authority"}).items():
+        if ident not in _KINDS:
+            p.fail((*key, "id"), "unknown decision kind")
+        p.rules(item, key, ("resolver", "authority"))
+        allowed = p.strings(item["allowed_gate_ids"], (*key, "allowed_gate_ids"), pattern=_ID)
+        if ident == "condition-confirmed" and item["resolver"] != "dispatch.condition-confirmed":
+            p.fail((*key, "resolver"), "condition-confirmed must bind dispatch.condition-confirmed")
+        # A manual gate belongs exclusively to its condition reader.
+        for gate in allowed:
+            if gate in gates and "condition-confirmed" in (ident, gates[gate]):
+                p.fail((*key, "allowed_gate_ids"), f"manual readiness gate {gate!r} belongs to condition-confirmed only")
+            gates[gate] = ident
+        result[ident] = DecisionKind(ident, item["source"], item["resolver"], allowed, item["authority"])
+    return frozen(result)
+
+
+def parse_manifest(raw, source):
+    p = Parser(source)
+    required = {"version", "bindings", "scope", "forms", "statuses", "moves",
+                "readiness", "decision_kinds"}
+    optional = {"routes", "pools", "cadence", "health", "known_red", "views", "signals", "obligations"}
+    p.table(raw, (), required, optional)
+    if type(raw["version"]) is not int or raw["version"] != 1:
+        p.fail(("version",), "unsupported dispatch version; expected integer 1")
+
+    bindings = p.table(raw["bindings"], ("bindings",), {"source", "cards", "actors", "authority", "boards", "proofs"},
+                       {"capacity_observer"})
+    p.text(bindings["source"], ("bindings", "source"))
+    p.rules(bindings, ("bindings",), set(bindings) - {"source"})
+    scope = p.table(raw["scope"], ("scope",), {"source", "workspace", "release_lane_relation",
+                    "lane_project_relation", "task_owner_binding"})
+    p.text(scope["source"], ("scope", "source"))
+    try:
+        if not canonical_scope(scope["workspace"]).startswith("workspace:"):
+            raise ValueError("expected workspace scope")
+    except ValueError as exc:
+        p.fail(("scope", "workspace"), str(exc))
+    for k in ("release_lane_relation", "lane_project_relation", "task_owner_binding"):
+        p.text(scope[k], ("scope", k), _ID)
+
+    forms = []
+    kinds = set()
+    for ident, (key, row) in p.named(raw["forms"], "forms",
+            {"board_type", "event_kind", "schema", "formatter"}).items():
+        for k in ("board_type", "event_kind", "schema", "formatter"):
+            p.text(row[k], (*key, k))
+        if row["event_kind"] in kinds:
+            p.fail((*key, "event_kind"), "duplicate kind registration")
+        try:
+            forms.append(EventForm(row["board_type"], row["event_kind"], row["schema"], row["formatter"]))
+        except ValueError as exc:
+            p.fail(key, str(exc))
+        kinds.add(row["event_kind"])
+    if not forms:
+        p.fail(("forms",), "at least one form required")
+
+    statuses = {}
+    for ident, (key, row) in p.named(raw["statuses"], "statuses",
+            {"terminal", "next_mover", "charge"}).items():
+        p.rules(row, key, ("next_mover", "charge"))
+        statuses[ident] = Status(ident, row["source"], p.boolean(row["terminal"], (*key, "terminal")),
+                                 row["next_mover"], row["charge"])
+    if not statuses:
+        p.fail(("statuses",), "at least one status required")
+    moves = []
+    signatures = set()
+    for ident, (key, row) in p.named(raw["moves"], "moves", {"event", "from", "to", "guard"}).items():
+        p.rule(row["guard"], (*key, "guard"))
+        event = p.text(row["event"], (*key, "event"), _ID)
+        if event not in kinds or event not in EVENT_KINDS:
+            p.fail((*key, "event"), "moving event has no registered form")
+        start = p.strings(row["from"], (*key, "from"), pattern=_ID)
+        to = p.text(row["to"], (*key, "to"), _ID)
+        if to not in statuses:
+            p.fail((*key, "to"), "unknown destination status")
+        for name in start:
+            if name not in statuses:
+                p.fail((*key, "from"), f"unknown origin status {name!r}")
+            if statuses[name].terminal and name != to:
+                p.fail((*key, "from"), "terminal status cannot be reopened")
+            signature = (event, name, row["guard"])
+            if signature in signatures:
+                p.fail((*key, "from"), "conflicting duplicate move")
+            signatures.add(signature)
+        moves.append(Move(ident, row["source"], event, start, to, row["guard"]))
+
+    decisions = parse_decision_kinds(raw["decision_kinds"], source)
+    readiness = p.table(raw["readiness"], ("readiness",), {"source", "rules", "condition_decision"})
+    p.text(readiness["source"], ("readiness", "source"))
+    p.strings(readiness["rules"], ("readiness", "rules"), nonempty=False, pattern=_RULE)
+    if readiness["condition_decision"] != "condition-confirmed" or "condition-confirmed" not in decisions:
+        p.fail(("readiness", "condition_decision"), "manual readiness must bind the declared condition-confirmed kind")
+
+    routes, pools = {}, {}
+    for ident, (key, row) in p.named(raw.get("routes", []), "routes",
+            {"host", "account", "model_binding", "allowed_work", "capabilities", "limit", "state", "fallback"},
+            {"until"}).items():
+        for k in ("host", "account", "model_binding", "state", "fallback"):
+            p.text(row[k], (*key, k), _ID)
+        p.strings(row["allowed_work"], (*key, "allowed_work"))
+        p.strings(row["capabilities"], (*key, "capabilities"), nonempty=False)
+        p.limit(row["limit"], (*key, "limit"))
+        if row["state"] not in {"available", "limited", "held-until"} or ("until" in row) != (row["state"] == "held-until"):
+            p.fail((*key, "state"), "invalid route state/until")
+        if "until" in row:
+            from .dispatch_types import utc
+            try:
+                utc(row["until"])
+            except (ValueError, TypeError) as exc:
+                p.fail((*key, "until"), str(exc))
+        routes[ident] = row
+    for ident, (key, row) in p.named(raw.get("pools", []), "pools",
+            {"routes", "limit", "coordinator_binding", "store", "custody_lock_dir",
+             "lane_limits", "new_starts_per_slot"}).items():
+        p.strings(row["routes"], (*key, "routes"), pattern=_ID)
+        p.limit(row["limit"], (*key, "limit"))
+        for k in ("coordinator_binding", "store", "custody_lock_dir"):
+            p.text(row[k], (*key, k))
+        for k in ("store", "custody_lock_dir"):
+            path = Path(row[k])
+            if path.is_absolute() or ".." in path.parts or path == Path("."):
+                p.fail((*key, k), "expected contained durable path")
+        for k in ("lane_limits", "new_starts_per_slot"):
+            if not isinstance(row[k], dict):
+                p.fail((*key, k), "expected pool-local map")
+            for lane, limit in row[k].items():
+                p.text(lane, (*key, k, lane), _ID)
+                p.limit(limit, (*key, k, lane))
+        pools[ident] = row
+
+    other = {}
+    for name, fields in (("cadence", {"slot_table"}), ("health", {"thresholds"}),
+                         ("known_red", {"record_binding", "steward", "matcher"})):
+        if name in raw:
+            row = p.table(raw[name], (name,), {"source", *fields})
+            for k, v in row.items():
+                p.text(v, (name, k))
+            other[name] = row
+    specs = {
+        "views": ({"scope", "window_seconds", "metrics", "signals"}, {"owed_by"}),
+        "signals": ({"predicate", "subject_key", "owner", "clear", "action", "due"}, ()),
+        "obligations": ({"signal", "owner", "clear", "action", "due", "escalation"}, ()),
+    }
+    for name, (req, opt) in specs.items():
+        rows = p.named(raw.get(name, []), name, req, opt)
+        other[name] = {}
+        for ident, (key, row) in rows.items():
+            for field in set(row) - {"window_seconds", "metrics", "signals", "due", "escalation"}:
+                p.text(row[field], (*key, field))
+            if name == "views":
+                if type(row["window_seconds"]) is not int or row["window_seconds"] <= 0:
+                    p.fail((*key, "window_seconds"), "expected positive integer")
+                for k in ("metrics", "signals"):
+                    p.strings(row[k], (*key, k), nonempty=False)
+            else:
+                p.due(row["due"], (*key, "due"))
+                if name == "obligations":
+                    p.strings(row["escalation"], (*key, "escalation"), nonempty=False)
+                    signal = other["signals"].get(row["signal"])
+                    if signal is None or any(row[k] != signal[k] for k in ("owner", "action", "clear", "due")):
+                        p.fail(key, "obligation must agree with its declared signal")
+            other[name][ident] = row
+    owners = set()
+    for ident, row in other["obligations"].items():
+        if row["signal"] in owners:
+            p.fail(("obligations",), f"duplicate obligation for {row['signal']}")
+        owners.add(row["signal"])
+    return DispatchManifest(source.path, bindings, scope, Forms(forms), statuses,
+                            tuple(moves), readiness, decisions, pools, routes, other)
+
+
+def load_manifest(path, *, display_path=None):
+    from .config import read_declaration
+    raw, source = read_declaration(path, display_path=display_path)
+    return parse_manifest(raw, source)

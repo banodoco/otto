@@ -70,7 +70,7 @@ Each full source ID below is prefixed by its real file. The line links use the f
 | 213 | `scripts/test_dev_transitions.py::DevTaskReadyHoldersTests::test_task_ready_held_release_or_merged_reply_ends_the_hold` | [L5924](https://github.com/banodoco/astrid-dev/blob/379d61682c0dcaa710fa494f2bd4dafb3a8e419a/scripts/test_dev_transitions.py#L5924) | `tests/test_dispatch_state.py::ImportedBehaviorTests::test_task_ready_held_release_or_merged_reply_ends_the_hold` Matching terminal event ends hold. |
 | 214 | `scripts/test_dev_transitions.py::DevTaskReadyHoldersTests::test_board_closures_read_only_the_tools_merge_marker_and_rebuild_its_tick` | [L5933](https://github.com/banodoco/astrid-dev/blob/379d61682c0dcaa710fa494f2bd4dafb3a8e419a/scripts/test_dev_transitions.py#L5933) | `tests/test_dispatch_state.py::ImportedBehaviorTests::test_board_closures_read_only_the_tools_merge_marker_and_rebuild_its_tick` Closure source must be the tool's verified merge marker; generated tick is output. |
 | 215 | `scripts/test_dev_transitions.py::DevTaskReadyHoldersTests::test_task_ready_held_a_merged_longer_card_id_does_not_end_the_hold` | [L5960](https://github.com/banodoco/astrid-dev/blob/379d61682c0dcaa710fa494f2bd4dafb3a8e419a/scripts/test_dev_transitions.py#L5960) | `tests/test_dispatch_state.py::ImportedBehaviorTests::test_task_ready_held_a_merged_longer_card_id_does_not_end_the_hold` Prefix matching must never close a longer/shorter neighboring task. |
-| 218 | `scripts/test_dev_transitions.py::DevTaskReadyHoldersTests::test_task_ready_held_a_holder_status_after_blocked_is_active_again` | [L5997](https://github.com/banodoco/astrid-dev/blob/379d61682c0dcaa710fa494f2bd4dafb3a8e419a/scripts/test_dev_transitions.py#L5997) | `tests/test_dispatch_state.py::ImportedBehaviorTests::test_task_ready_held_a_holder_status_after_blocked_is_active_again` Source treats a holder STATUS after BLOCKED as active; ANSWER alone does not move it. Target must declare the state-moving semantic explicitly. |
+| 218 | `scripts/test_dev_transitions.py::DevTaskReadyHoldersTests::test_task_ready_held_a_holder_status_after_blocked_is_active_again` | [L5997](https://github.com/banodoco/astrid-dev/blob/379d61682c0dcaa710fa494f2bd4dafb3a8e419a/scripts/test_dev_transitions.py#L5997) | `tests/test_dispatch_state.py::ImportedBehaviorTests::test_task_ready_held_a_holder_status_after_blocked_is_active_again` Source treats a holder STATUS after BLOCKED as active; ANSWER alone does not move it. RS1.7 disposition (align 216): preserve the activity observation and no move on ANSWER alone, but do not port unconditional activation as permission. A current committed admission plus exact ordinary-stop moving rule is required on a capacity-controlled route; missing/stale/wrong-attempt/unverified ticket retains the stop and custody and counts the possible writer as unknown until reconciled. E14/H06/A09 explicitly test this accepted contract divergence; TD-5b retains the source assertion as historical evidence, not a second admission path. |
 | 219 | `scripts/test_dev_transitions.py::DevTaskReadyHoldersTests::test_task_ready_held_a_delivered_ruling_on_a_blocked_card_is_active_again` | [L6009](https://github.com/banodoco/astrid-dev/blob/379d61682c0dcaa710fa494f2bd4dafb3a8e419a/scripts/test_dev_transitions.py#L6009) | `tests/test_dispatch_state.py::ImportedBehaviorTests::test_task_ready_held_a_delivered_ruling_on_a_blocked_card_is_active_again` Delivery of the admitted exact ruling resumes work; another ruling's ACK does not. Later BLOCKED wins. |
 | 222 | `scripts/test_dev_transitions.py::DevTaskReadyHoldersTests::test_task_ready_held_a_holder_status_after_blocked_keeps_an_undelivered_resume` | [L6051](https://github.com/banodoco/astrid-dev/blob/379d61682c0dcaa710fa494f2bd4dafb3a8e419a/scripts/test_dev_transitions.py#L6051) | `tests/test_dispatch_state.py::ImportedBehaviorTests::test_task_ready_held_a_holder_status_after_blocked_keeps_an_undelivered_resume` Holder activity does not erase the still-undelivered resume obligation. |
 | 223 | `scripts/test_dev_transitions.py::DevTaskReadyHoldersTests::test_task_ready_held_a_late_delivered_ack_does_not_hide_the_holders_next_stop` | [L6062](https://github.com/banodoco/astrid-dev/blob/379d61682c0dcaa710fa494f2bd4dafb3a8e419a/scripts/test_dev_transitions.py#L6062) | `tests/test_dispatch_state.py::ImportedBehaviorTests::test_task_ready_held_a_late_delivered_ack_does_not_hide_the_holders_next_stop` Late delivery ACK for an older resume cannot hide a newer proof or stop. |
@@ -299,7 +299,7 @@ Each full source ID below is prefixed by its real file. The line links use the f
 
 ## New contract fixture tests
 
-These 60 exact target tests are required in addition to the applicable source-derived cases. The referenced JSON contains concrete inputs and expected outputs with synthetic identities, fixed clocks and fake external ports. Implementations must test against these independent expected constants; generating expected output with the production reducer is not proof. R's four join tests use real domain components and fake external boundaries only.
+These 65 exact target tests are required in addition to the applicable source-derived cases. The referenced JSON contains concrete inputs and expected outputs with synthetic identities, fixed clocks and fake external ports. Implementations must test against these independent expected constants; generating expected output with the production reducer is not proof. R's five join tests use real domain components and fake external boundaries only.
 
 | Fixture | Owner / execution gate | Proposed exact test | Oracle |
 | --- | --- | --- | --- |
@@ -312,27 +312,32 @@ These 60 exact target tests are required in addition to the applicable source-de
 | E07 | TD-7 | `tests/test_dispatch_events.py::ContractFixtures::test_E07` | Wrong body type refuses before post |
 | E08 | TD-7 | `tests/test_dispatch_state.py::ContractFixtures::test_E08` | Actor aliases resolve by scoped trusted bindings |
 | E09 | TD-7 | `tests/test_dispatch_state.py::ContractFixtures::test_E09` | Scope union counts once and shows unassigned projects |
-| E10 | TD-7 | `tests/test_dispatch_events.py::ContractFixtures::test_E10` | Replay deduplicates but edited identity conflicts |
+| E10 | TD-7 | `tests/test_dispatch_events.py::ContractFixtures::test_E10` | Assert independent traces: original + unchanged replay + edit retains original receipt/digest, conflicts/CHECK, zero edited reductions, receipt reuse or host signals; fresh edited-only with absent/unverifiable receipt is provenance unknown/CHECK, with a reachable original digest but no original body is conflict/CHECK (no fabricated event); all refuse affected new allocations. New referenced correction with its own receipt reduces only with normal authority and causal checks; wrong actor, missing cause and missing reply_to each refuse. HB reader regressions remain HB-2a's proof. |
 | E11 | TD-7 | `tests/test_dispatch_state.py::ContractFixtures::test_E11` | Incomplete board is unknown, not empty |
 | E12 | TD-7 | `tests/test_dispatch_events.py::ContractFixtures::test_E12` | Causal references and task IDs are exact |
-| H01 | TD-2a | `tests/test_dispatch_holders.py::ContractFixtures::test_H01` | Every holder state has a mover and one charge projection |
+| E13 | TD-7 | `tests/test_dispatch_events.py::ContractFixtures::test_E13` | Real registered form normalization and one shared reader of fake native Lead-board REQUEST/TOOL-FAULT without task/attempt; typed scope signals, ACK/STATUS, independent wrong scope/actor/subject controls for both roots, exact answer and repair, closed-form refusal before POST, replay and no task/custody/charge |
+| E14 | TD-7 | `tests/test_dispatch_events.py::ContractFixtures::test_E14` | Cap one: exact current holder progress without admission, stale start or wrong-attempt ticket and uncommitted ticket retain the stop and expose an unknown possible-writer charge; replay does not add a charge; verified current admission after the occupied slot is freed moves the same allocation to active. |
+| H01 | TD-2a | `tests/test_dispatch_holders.py::ContractFixtures::test_H01` | Every holder state has a mover and one charge projection; released ends custody (holder none, charge 0) but the open task keeps the dispatcher mover, while terminal done has no substantive mover |
 | H02 | TD-2a | `tests/test_dispatch_holders.py::ContractFixtures::test_H02` | Owner-only location and chatless role are not worker slots |
 | H03 | TD-2a | `tests/test_dispatch_holders.py::ContractFixtures::test_H03` | Route limitations preserve custody and compatible fallback |
-| H04 | TD-2a | `tests/test_dispatch_holders.py::ContractFixtures::test_H04` | Late and duplicate ticks serve one declared slot |
-| H05 | TD-2a | `tests/test_dispatch_holders.py::ContractFixtures::test_H05` | Two opportunities use declared slots and lateness |
+| H04 | TD-2a | `tests/test_dispatch_holders.py::ContractFixtures::test_H04` | Late and duplicate ticks serve one declared slot; `served_slots` is receipt evidence only, never a due unit |
+| H05 | TD-2a | `tests/test_dispatch_holders.py::ContractFixtures::test_H05` | Two elapsed opportunities at zero served ticks open the obligation; one late served tick and its duplicate advance served evidence only, and two actually served limited ticks advance the rate-limit streak |
+| H06 | TD-2a | `tests/test_dispatch_holders.py::ContractFixtures::test_H06` | From E14's input checkpoints, preserve stopped holder/attempt/decider and count an unknown charge separately from permission; ordinary stopped is free, authorized resume is charged once. |
 | A01 | TD-2b | `tests/test_dispatch_admission.py::ContractFixtures::test_A01` | Resumes first under shared limit; blocked is free |
 | A02 | TD-2b | `tests/test_dispatch_admission.py::ContractFixtures::test_A02` | Persisted per-slot starts survive repeat and restart |
-| A03 | TD-2b | `tests/test_dispatch_admission.py::ContractFixtures::test_A03` | Concurrent final-slot commits have one winner |
+| A03 | TD-2b | `tests/test_dispatch_admission.py::ContractFixtures::test_A03` | Concurrent final-slot commits have one winner; RS1.5 variants reject overlap before writes (same route and same canonical account aliases), and disjoint pools with independent capacity stores each commit distinct tasks despite the same lane/slot budget key suffix; global limit declarations and split custody domains refuse. Exercise actual config validator and commit with fake ports, both caller orders. |
 | A04 | TD-2b | `tests/test_dispatch_admission.py::ContractFixtures::test_A04` | Held route uses exact expiry and does not invent fallback |
 | A05 | TD-2b | `tests/test_dispatch_admission.py::ContractFixtures::test_A05` | A late tick can allocate once but never catch up in bursts |
 | A06 | TD-2b | `tests/test_dispatch_admission.py::ContractFixtures::test_A06` | Location and repositories are typed card facts |
 | A07 | TD-2b | `tests/test_dispatch_admission.py::ContractFixtures::test_A07` | Unknown pool coverage refuses only affected allocations |
-| A08 | TD-2b | `tests/test_dispatch_admission.py::ContractFixtures::test_A08` | Coordinator and uncertain allocation are explicit |
+| A08 (port/projection) | TD-7 | `tests/test_dispatch_state.py::ContractFixtures::test_A08_capacity_observation` | Inject fake read-only capacity observations; fresh reader counts unknown POST with no visible reservation, exact link transfers charge, stale board frontier retains it; missing/partial binding is unknown; once per pool/no writes. |
+| A08 | TD-2b | `tests/test_dispatch_admission.py::ContractFixtures::test_A08` | Keep coordinator-unavailable and retry assertions; use registered real store, persist unknown POST receipt, refuse another cap-one allocation, reconcile exact event with no loss/duplication across revisions/frontiers and restart; no resend. |
+| A09 | TD-2b | `tests/test_dispatch_admission.py::ContractFixtures::test_A09` | From E14's cap-one input through real admission/store: occupied slot refuses new resume, unauthorized observed writer is charged and flagged (OVER CAP at total two), freeing B alone does not resolve A, then independent valid admission charges reserved → active once with no new-start budget use. Retry/refusal/progress add no allocation. |
 | D01 | TD-3 | `tests/test_dispatch_decisions.py::ContractFixtures::test_D01` | No new failures is a scoped by-ID decision |
 | D02 | TD-3 | `tests/test_dispatch_decisions.py::ContractFixtures::test_D02` | Each repository needs its own exact forward proof |
 | D03 | TD-3 | `tests/test_dispatch_decisions.py::ContractFixtures::test_D03` | Earlier-holder proof needs explicit verified transfer |
 | D04 | TD-3 | `tests/test_dispatch_decisions.py::ContractFixtures::test_D04` | Permission never travels with a relay or new session |
-| D05 | TD-3 | `tests/test_dispatch_decisions.py::ContractFixtures::test_D05` | Manual condition stamp binds exact clause and source |
+| D05 | TD-7 | `tests/test_dispatch_state.py::ContractFixtures::test_D05` | Complete unheld preclaim stamp binds task/gate/clause/card/source/checker/authority/validity/evidence and becomes READY; each independent negative stays CHECK, no reservation |
 | D06 | TD-3 | `tests/test_dispatch_decisions.py::ContractFixtures::test_D06` | Carried claims keep exact evidence and receiving owner |
 | K01 | TD-6a | `tests/test_dispatch_known_red.py::ContractFixtures::test_K01` | Known-red validity changes at exact expiry |
 | K02 | TD-6a | `tests/test_dispatch_known_red.py::ContractFixtures::test_K02` | Unowned entry belongs to register steward and never passes |
@@ -342,38 +347,39 @@ These 60 exact target tests are required in addition to the applicable source-de
 | K06 | TD-6a | `tests/test_dispatch_known_red.py::ContractFixtures::test_K06` | Known-red cannot cover missing runs or permission |
 | C01 | TD-3 | `tests/test_dispatch_commands.py::ContractFixtures::test_C01` | All independent refusals are returned in one pass |
 | C02 | TD-3 | `tests/test_dispatch_commands.py::ContractFixtures::test_C02` | Release preserves notes and attempt identity at same head |
-| C03 | TD-3 | `tests/test_dispatch_commands.py::ContractFixtures::test_C03` | Overlapping claims are serialized by exact task attempt |
+| C03 | TD-3 | `tests/test_dispatch_commands.py::ContractFixtures::test_C03` | Overlapping claims are serialized by exact TaskRef across routes/pools, including two initial unheld previews and a first unknown POST with no event on a complete board. One durable intent, at most one POST/attempt, loser consumes no start/charge; reverse order, exact reconciliation, and missing custody coverage are explicit variants. Use TD-2b guard/store and actual command entry point with fake HB. |
 | C04 | TD-3 | `tests/test_dispatch_commands.py::ContractFixtures::test_C04` | Claim obeys board closure and board release before projection |
 | C05 | TD-3 | `tests/test_dispatch_commands.py::ContractFixtures::test_C05` | Partial multi-repository promotion resumes without extra merge |
 | C06 | TD-3 | `tests/test_dispatch_commands.py::ContractFixtures::test_C06` | Unknown post result is reconciled, never blindly resent |
 | C07 | TD-3 | `tests/test_dispatch_commands.py::ContractFixtures::test_C07` | Dry-run and preflight failure perform no writes |
 | V01 | TD-4 | `tests/test_dispatch_views.py::ContractFixtures::test_V01` | Hand-counted release timeline and accepted durations |
 | V02 | TD-4 | `tests/test_dispatch_views.py::ContractFixtures::test_V02` | Every flag carries the declared owner and clearing action |
-| V03 | TD-4 | `tests/test_dispatch_views.py::ContractFixtures::test_V03` | Readiness is one value, never ready-but-check |
+| V03 | TD-4 | `tests/test_dispatch_views.py::ContractFixtures::test_V03` | Readiness is one value, never ready-but-check; `valid-D05` references TD-7's real preclaim input and snapshot result, not a validity stub or TD-3 |
 | V04 | TD-4 | `tests/test_dispatch_views.py::ContractFixtures::test_V04` | Window edges and continuation replays do not double count |
 | V05 | TD-4 | `tests/test_dispatch_views.py::ContractFixtures::test_V05` | Unknown health or board coverage cannot render healthy emptiness |
 | Q01 | TD-6b | `tests/test_dispatch_queues.py::ContractFixtures::test_Q01` | Every flag has exactly one base owner |
-| Q02 | TD-6b | `tests/test_dispatch_queues.py::ContractFixtures::test_Q02` | Acknowledgement alone clears neither ask nor tool fault |
+| Q02 | TD-6b | `tests/test_dispatch_queues.py::ContractFixtures::test_Q02` | Consume E13 typed snapshot checkpoints; one base owner per subject, ACK/STATUS and invalid resolutions leave both open, exact answer then repair remove only their own subject; no queue-side read |
 | Q03 | TD-6b | `tests/test_dispatch_queues.py::ContractFixtures::test_Q03` | Expiry and escalation retain one obligation identity |
 | Q04 | TD-6b | `tests/test_dispatch_queues.py::ContractFixtures::test_Q04` | Permission refusal survives relayed approval |
-| Q05 | TD-6b | `tests/test_dispatch_queues.py::ContractFixtures::test_Q05` | Two-slot orchestrator hold is its own next-action obligation |
+| Q05 | TD-6b | `tests/test_dispatch_queues.py::ContractFixtures::test_Q05` | Two elapsed opportunities at zero served ticks open the orchestrator's own next-action obligation; due basis is `elapsed_opportunities`, not served ticks |
 | Q06 | TD-6b | `tests/test_dispatch_queues.py::ContractFixtures::test_Q06` | Release and moved state discharge their actual predicates |
 | Q07 | TD-6b | `tests/test_dispatch_queues.py::ContractFixtures::test_Q07` | Unknown owner uses steward; missing signal route is an error |
-| J01 | TD-6b authors; R executes after all joined prerequisites | `tests/test_dispatch_join.py::ContractFixtures::test_J01` | Real reader projections agree per card and allocation component |
+| J01 | TD-6b authors; R executes after all joined prerequisites | `tests/test_dispatch_join.py::ContractFixtures::test_J01` | Real reader projections agree per card and allocation component; derive the unheld stamped task from D05 before allocation; additionally execute A08 cap-one trace through actual registered store, fresh real reader, admission preview and commit, flow and pulse (fake HB POST/read only). Compare fixed component totals before event visibility, visible-before-reconcile, after reconciliation, lagging frontier and verified start; refusal, no drop/duplication/resend. |
 | J02 | TD-6b authors; R executes after all joined prerequisites | `tests/test_dispatch_join.py::ContractFixtures::test_J02` | Real accept consumes register; real queue consumes expiry |
-| J03 | TD-6b authors; R executes after all joined prerequisites | `tests/test_dispatch_join.py::ContractFixtures::test_J03` | Every pulse signal enters one role queue, escalation is a view |
-| J04 | TD-6b authors; R executes after all joined prerequisites | `tests/test_dispatch_join.py::ContractFixtures::test_J04` | Actual CLI and transition paths share one invocation reader |
+| J03 | TD-6b authors; R executes after all joined prerequisites | `tests/test_dispatch_join.py::ContractFixtures::test_J03` | Every pulse signal enters one role queue, escalation is a view; E13 raw native scope messages through real forms, reader and queues match Q02 at every checkpoint, one base owner per root |
+| J04 | TD-6b authors; R executes after all joined prerequisites | `tests/test_dispatch_join.py::ContractFixtures::test_J04` | Actual CLI and transition paths share one invocation reader; each real scope-queue invocation over E13 uses one reader and one logical board observation, no secondary reads or fabricated typed inputs |
+| J05 | TD-6b authors; R executes after all joined prerequisites | `tests/test_dispatch_join.py::ContractFixtures::test_J05` | Release ends custody, not the open task: active → released has no old custody, charge zero, dispatcher mover, READY and dispatcher-queued start; owner-only task retains its owner mover and is never admitted; done is not startable and has no substantive mover; holder, readiness, admission and queue projections agree |
 
 ## Configuration boundary tests
 
-These ten exact tests live in `tests/test_dispatch_config.py::DispatchConfigTests`. Each named owner may add only its cases and its validator functions; the rest of the file stays unchanged.
+These eleven exact tests live in `tests/test_dispatch_config.py::DispatchConfigTests`. Each named owner may add only its cases and its validator functions; the rest of the file stays unchanged.
 
 | Owner | Proposed exact method | Required outcome |
 | --- | --- | --- |
 | TD-7 | `test_manifest_opt_in_and_unknown_keys` | Absent opt-in changes nothing; wrong types/versions and unknown keys have source/line diagnostics. |
 | TD-7 | `test_manifest_not_discovered_as_transition_command` | Nested dispatch manifest is not a direct DT command file; existing command schema remains unchanged. |
 | TD-7 | `test_duplicate_moves_and_unresolved_form_registrations` | Conflicting moving rules and missing body-form bindings refuse, rather than choosing an order. |
-| TD-2a | `test_routes_and_cadence_reference_one_host_slot_table` | No local duplicated cadence; unknown host capabilities and slot identity stay explicit. |
+| TD-2a | `test_routes_and_cadence_reference_one_host_slot_table` | No local duplicated cadence; unknown host capabilities and slot identity stay explicit; a `due` slot variant is `elapsed_opportunities` from that one HB table and `served_slots` is refused as a due unit (receipt evidence for start budgets and rate-limit streaks only). |
 | TD-2b | `test_shared_pool_requires_one_coordinator` | Independent local stores cannot claim shared serialization; limits and revision binding are validated. |
 | TD-6a | `test_known_red_requires_steward_and_exact_bindings` | Missing steward, wildcard subject and floating head are invalid. |
 | TD-3 | `test_decision_kind_gate_allowlist` | A decision kind cannot satisfy an undeclared gate, including permission/custody/source/unknown-send. |
@@ -387,6 +393,31 @@ The named existing seam modules are `tests/test_config.py` (TD-7), `tests/test_c
 
 TD-5a creates `tests/test_dispatch_dev_adoption.py`; its live evidence must name exact admission, acceptance, release and schedule receipts on an actually authorized lane, with source/package/config/slot pins. TD-5b creates `scripts/test_otto_dispatch_migration.py`; its three family shadow JSON records and owner-ruling gate are specified in the final cards. These live/migration observations cannot be replaced by the synthetic fixture suite.
 
+## RS1.2 ingress proof allocation
+
+E13 is the early TD-7 proof through real form registration and the shared reader, with only native board, authority and evidence ports faked. It must not import TD-6b. Q02 is TD-6b's typed-consumer proof (the E13 expected typed facts are its input oracle). J03 and J04 are the full join proof at R: run the actual registered forms, `read_dispatch`, TD-6b queues and normal CLI over the same raw E13 input/checkpoints; assert one reader and one logical Lead-board observation per invocation, exact subject/role and clearing, no second reader or task allocation. These are additions to the existing focused modules, not a new suite or a runtime pass claim.
+
 ## Verification of the inventory itself
 
-The TD-1b document audit checks the fetched source blob identity, AST method list and line numbers against all 231 rows; 129 exact proposed source targets, all 60 worked fixture IDs and 10 configuration methods; final card ownership; scoped paths; immutable source links; and the hand-counted V01 arithmetic. This is source/document validation only. The proof record lists the actual commands and exits. Runtime and merged-head `otto check` remain with the dispatcher.
+The TD-1b document audit checks the fetched source blob identity, AST method list and line numbers against all 231 rows; 129 exact proposed source targets, all 65 worked fixture IDs and 10 configuration methods; final card ownership; scoped paths; immutable source links; and the hand-counted V01 arithmetic. This is source/document validation only. The proof record lists the actual commands and exits. Runtime and merged-head `otto check` remain with the dispatcher.
+
+## Positive-form expansion proof (RS1 finding 9 — TD-7)
+
+E07's wrong-type refusal is necessary but not sufficient: it does not prove a complete successful form. TD-7 therefore adds `tests/test_dispatch_events.py::ContractFixtures::test_positive_forms_expand_and_refuse_missing_evidence`. This is a future TD-7 requirement, not a result claimed here. For each row, TD-7 expands the named success example through the actual registered form validator (via `otto/dispatch_ports.py`) and the normalized reader (`read_dispatch`), applying only the deterministic fake-port expansion in `fixture_context.fake_port_expansion` — never inventing a required field. The expanded event must validate and reduce to the named case's expected state. Then TD-7 removes each listed required field from a copy and requires a located refusal naming that field path, with no state change and, at write time, no provider post. Required production fields are not weakened to fit an abbreviated example.
+
+| Kind | Success example expanded | Removed field → located refusal |
+| --- | --- | --- |
+| `reserved` | E01 `reserve-a1`; E07 `positive_counterpart` payload | `subject` → `/subject`; `data.holder`, `data.base`, `data.route`, `data.operation_id` → `/data/<field>` |
+| `started` | E01 `start-a1` | reservation cause in `causes`; `data.binding`, `data.chat`, `data.base`, `data.launch_receipt` → `/data/<field>` |
+| `progress` | `fixture_context.positive_form_templates.progress` | `data.evidence_refs` → `/data/evidence_refs`; `subject` → `/subject` |
+| `proof` | E01 `proof-p2` | `data.repositories[0].branch` → `/data/repositories/0/branch`; candidate/base/run fields and `subject` (the holder-chain evidence is the envelope actor/subject/attempt matching the reservation) → their field paths |
+| `blocked` | E01 `block-b1` | `data.gate`, `data.needed_action`, `data.evidence_refs` → `/data/<field>` |
+| `answered` / `resume-requested` | `fixture_context.positive_form_templates.answered`; E01 `resume-r1` | `data.stop_cause`, `data.decider`, `data.instruction_id` → `/data/<field>`; `subject` → `/subject` |
+| `resume-admitted` | E01 `admit-r1` | `data.ticket` → `/data/ticket`; instruction cause in `causes` |
+| `delivery-observed` | E01 `deliver-r1` | `data.content_digest` → `/data/content_digest`; `data.binding`, `data.result`, `data.receipt` → `/data/<field>` |
+| `nudge` | `fixture_context.positive_form_templates.nudge` | `subject` → `/subject`; `attempt` → `/attempt` (no `data` field is required for this kind) |
+| `released` | E04 `release-a1` | `data.reason` → `/data/reason`; `data.branches[0].branch` → `/data/branches/0/branch`; `subject` → `/subject` |
+| `merged` / `terminal-record-confirmed` | E03 `merge-a1`; `fixture_context.positive_form_templates.terminal-record-confirmed` | accepted head(s) and `verified_closure_receipt` → their field paths; `subject` → `/subject` |
+| `decision-recorded` / `decision-revoked` | `fixture_context.positive_form_templates.decision-recorded`, `.decision-revoked` | `data.decision_id`, `data.gate` (recorded) or `data.reason` (revoked), `data.evidence_refs` → `/data/<field>` |
+
+TD-7 also verifies every narrative fixture reference in `contract.md` names the intended JSON case, by case ID and title. The corrected references are: D03 is the earlier-holder transfer case and E08 is the actor-alias case (contract section 6.1); Q01 is the seven-signal one-base-owner case holding no permission request (section 8.2). A reference whose ID and title disagree is a documentation failure in that proof, not a licence to reinterpret the fixture.

@@ -331,6 +331,11 @@ class TransitionRegistration:
 
 
 @dataclass(frozen=True)
+class DispatchRegistration:
+    manifest: str
+
+
+@dataclass(frozen=True)
 class WorkspaceConfig:
     name: str
     skill_namespace: str
@@ -353,6 +358,7 @@ class WorkspaceConfig:
     # closed mode. None inventory means open syntactic mode (no live fetch).
     issue_repository: str | None = None
     issue_inventory: tuple[str, ...] | None = None
+    dispatch: DispatchRegistration | None = None
 
     def __post_init__(self):
         if self.issue_inventory is not None:
@@ -1232,6 +1238,11 @@ class _Validator:
         for name, description in extensions.items():
             try:
                 resolved[name] = resolve({name: description})[name]
+                if section == "boards":
+                    # Validate the optional field declaration at its authored
+                    # type location, using the same registry as post/read.
+                    from .boards import body_form_registry
+                    body_form_registry({name: description})
             except ValueError as exc:
                 self.fail(key + (name,), str(exc))
         return MappingProxyType(resolved)
@@ -1241,7 +1252,7 @@ class _Validator:
         data = self.table(self.data, (), {
             "version", "otto", "workspace", "paths", "ids", "record_kinds", "kinds",
             "relation_kinds", "adapters", "checks", "views", "transitions", "skills", "link_anchors",
-            "issues", "boards", "check_policies", "guidance", "delivery"},
+            "issues", "boards", "check_policies", "guidance", "delivery", "dispatch"},
             ("version", "workspace"))
         if type(data["version"]) is not int:
             self.fail(("version",), "version must be an integer")
@@ -1283,8 +1294,33 @@ class _Validator:
                                  board_types=self.vocabulary("boards", board_types),
                                  check_policies=self.check_policies(), transitions=transitions,
                                  issue_repository=issue_repository,
-                                 issue_inventory=issue_inventory)
+                                 issue_inventory=issue_inventory,
+                                 dispatch=self.dispatch_registration(data["dispatch"], transitions)
+                                 if "dispatch" in data else None)
         return config, authored, adapter_path
+
+    def dispatch_registration(self, raw, transitions):
+        key = ("dispatch",)
+        table = self.table(raw, key, {"manifest"}, ("manifest",))
+        authored = self.string(table["manifest"], key + ("manifest",))
+        path = self.path(authored, key + ("manifest",), allow_dot=False)
+        if transitions is None or transitions.directory is None or transitions.rules is None:
+            self.fail(key, "dispatch requires a declared transitions directory and rules registration")
+        directory = (self.root / transitions.directory).resolve()
+        try:
+            relative = path.resolve().relative_to(directory)
+        except ValueError:
+            self.fail(key + ("manifest",), "dispatch manifest must be beneath the transitions directory")
+        if len(relative.parts) < 2 or path.suffix != ".toml" or not path.is_file():
+            self.fail(key + ("manifest",), "dispatch manifest must be a nested TOML file, not a transition command")
+        from .dispatch_config import load_manifest
+        from .dispatch_ports import validate_board_forms
+        manifest = load_manifest(path, display_path=authored)
+        try:
+            validate_board_forms(manifest.forms, self.data.get("boards", {}).get("types", {}))
+        except ValueError as exc:
+            self.fail(key + ("manifest",), str(exc))
+        return DispatchRegistration(authored)
 
     def issue_endpoint(self):
         """Read the external issue endpoint declaration (DS-2).
