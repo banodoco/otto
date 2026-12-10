@@ -163,8 +163,7 @@ def diagnose_schedule(plan, observed):
     if not all(isinstance(observed.get(k), str) and observed[k].strip()
                for k in ("native_id", "evidence")):
         return {"status": "unknown", "reason": "native scheduler id or readback evidence is missing"}
-    if (type(observed.get("observed_at")) not in (int, float)
-            or not math.isfinite(observed["observed_at"]) or observed["observed_at"] <= 0):
+    if readback_time(observed) is None:
         return {"status": "unknown", "native_id": observed["native_id"],
                 "reason": "native scheduler readback time is missing or invalid"}
     missing = [k for k in (*expected, "dialect", "native_expression") if k not in observed]
@@ -195,3 +194,78 @@ def diagnose_schedule(plan, observed):
             "schedule_version": plan.schedule_version, "evidence": observed["evidence"],
             "observed_at": observed["observed_at"],
             "reason": "supplied native scheduler readback matches; scheduled-fire proof is separate"}
+
+
+def readback_time(value):
+    """Return a usable native observation time, never an inferred freshness."""
+    at = value.get("observed_at") if isinstance(value, dict) else None
+    if type(at) in (int, float):
+        try:
+            if math.isfinite(at) and at > 0:
+                return at
+        except OverflowError:
+            pass
+    return None
+
+
+def diagnose_installation(plan, observed=None, *, recorded=None, disposition=None,
+                           binding_created_at=None):
+    """Diagnose explicit readback against the durable installation frontier.
+
+    This is read-only. A supplied file is evidence only of its own observation;
+    it cannot override newer durable observations or a release/rebind. A
+    replay of the current stored receipt is historical agreement, not a new
+    native observation. A newer independently verified observation of the same
+    native task may establish a match, without claiming native installation.
+    """
+    diagnosis = diagnose_schedule(plan, observed if observed is not None else recorded)
+    if disposition is not None:
+        return {"status": "unknown", "historical_status": diagnosis["status"],
+                "reason": "generation has a durable schedule release/rebind receipt; "
+                          "no current installation can be asserted for this generation",
+                "source": "schedule handover receipt", "disposition": disposition.get("state"),
+                "frontier_at": readback_time(disposition)}
+    if observed is None:
+        if recorded is not None:
+            diagnosis["source"] = "recorded readback, not a fresh native observation"
+            if diagnosis["status"] == "match":
+                diagnosis["historical_status"] = "match"
+                diagnosis["status"] = "unknown"
+                diagnosis["reason"] = "last recorded schedule matched; current native readback unavailable"
+        return diagnosis
+    at = readback_time(observed)
+    if at is None:
+        return diagnosis
+    if binding_created_at is not None and at < binding_created_at:
+        return {"status": "unknown", "historical_status": diagnosis["status"],
+                "observed_at": at, "reason": "readback predates the binding"}
+    if recorded is not None:
+        frontier = readback_time(recorded)
+        reason = None
+        if frontier is None:
+            reason = "durable installation frontier has no usable observation time"
+        elif at < frontier:
+            reason = "supplied scheduler readback is stale relative to newer durable evidence"
+        elif at == frontier:
+            reason = ("supplied readback replays the durable observation, not current native evidence"
+                      if observed == recorded else
+                      "supplied readback contradicts the durable observation at the same time")
+        elif observed.get("native_id") != recorded.get("native_id"):
+            reason = "different native scheduler task without a release/rebind receipt"
+        if reason:
+            return {"status": "unknown", "reason": reason,
+                    "historical_status": diagnosis["status"], "observed_at": at,
+                    "frontier_at": frontier,
+                    "recorded_native_id": recorded.get("native_id"),
+                    "recorded_status": diagnose_schedule(plan, recorded)["status"]}
+    diagnosis["source"] = "supplied native scheduler readback"
+    return diagnosis
+
+
+def schedule_result(binding, table, installed=None, *, recorded=None, disposition=None):
+    plan = plan_schedule(binding, table)
+    return {"plan": plan.to_dict(), "installation": diagnose_installation(
+                plan, installed, recorded=recorded, disposition=disposition,
+                binding_created_at=binding.created_at),
+            "native_status": "unsupported",
+            "next_mover": "the assigned scheduler owner: install and verify native readback"}

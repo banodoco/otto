@@ -194,11 +194,8 @@ class HostAdapter:
 
     def schedule(self, binding: Binding, slot: dict, installed=None):
         """Generate and diagnose a declared cadence; native installation is separate."""
-        from .schedule import plan_schedule, diagnose_schedule
-        plan = plan_schedule(binding, slot)
-        return {"plan": plan.to_dict(), "installation": diagnose_schedule(plan, installed),
-                "native_status": DeliveryStatus.UNSUPPORTED.value,
-                "next_mover": "the assigned scheduler owner: install and verify native readback"}
+        from .schedule import schedule_result
+        return schedule_result(binding, slot, installed)
 
     def artifacts(self, binding: Binding, destination: str = "") -> ArtifactResult:
         return ArtifactResult(
@@ -210,7 +207,7 @@ class HostAdapter:
 def _empty_store():
     return {"bindings": {}, "restart": {}, "journal": {}, "heartbeats": {},
             "custody_transfers": {}, "retired_bindings": {}, "writer_retirements": {},
-            "relay_claims": {}, "schedule_installations": {}}
+            "relay_claims": {}, "schedule_installations": {}, "schedule_dispositions": {}}
 
 
 class BindingStore:
@@ -479,7 +476,9 @@ class BindingStore:
                 cls._transfer_key(bid, other.get("generation", 1)))
             retirement = data["writer_retirements"].get(
                 cls._transfer_key(bid, other.get("generation", 1)))
-            if other.get("custody") == "retired" and transfer is None and retirement:
+            if (other.get("custody") == "retired" and transfer is None and retirement
+                    and cls._schedule_accounted_in(data, key=cls._transfer_key(
+                        bid, other.get("generation", 1)))):
                 continue
             if ((native_id and other.get("native_id") == native_id)
                     or (conv and conversation(other.get("native_url")) == conv)):
@@ -507,10 +506,16 @@ class BindingStore:
             if bid == binding["binding_id"] or other.get("run") != run:
                 continue
             key = cls._transfer_key(bid, other.get("generation", 1))
-            if (other.get("custody") == "retired" and key in data["writer_retirements"]):
+            if (other.get("custody") == "retired" and key in data["writer_retirements"]
+                    and cls._schedule_accounted_in(data, key=key)
+                    and (data["schedule_dispositions"].get(key) or {}).get("state") != "rebound"):
+                # A rebound task reserves the nominated successor assignment,
+                # not an arbitrary new binding id for the same role/session.
                 continue
+            disposition = cls._schedule_disposition_in(data, key)
+            rebound_session = ((disposition or {}).get("successor") or {}).get("session")
             if ((actor and actor == other.get("actor"))
-                    or (session and session == other.get("session"))):
+                    or (session and session in (other.get("session"), rebound_session))):
                 return bid
         return None
 
@@ -560,7 +565,9 @@ class BindingStore:
                 if (payload["generation"] != old["generation"] + 1
                         or old.get("custody") != "retired" or self._unresolved(old)):
                     return False
-                if self._unresolved_delivery_in(d, binding.binding_id, old["generation"]):
+                if (self._unresolved_delivery_in(d, binding.binding_id, old["generation"])
+                        or not self._schedule_accounted_in(d, key=self._transfer_key(
+                            binding.binding_id, old["generation"]), successor=payload)):
                     return False
                 receipt = d["custody_transfers"].get(self._transfer_key(
                     binding.binding_id, old["generation"]))
@@ -655,7 +662,8 @@ class BindingStore:
             if self._unresolved_delivery_in(d, binding_id, from_generation):
                 return False
             key = self._transfer_key(binding_id, from_generation)
-            if key in d["custody_transfers"]:
+            if (key in d["custody_transfers"]
+                    or not self._schedule_accounted_in(d, key=key, new_writer=new_writer)):
                 return False
             d["custody_transfers"][key] = {
                 "state": "confirmed", "from_generation": from_generation,
@@ -698,7 +706,8 @@ class BindingStore:
                     or self._unresolved_delivery_in(d, binding_id, generation)):
                 return False
             key = self._transfer_key(binding_id, generation)
-            if key in d["writer_retirements"] or key in d["custody_transfers"]:
+            if (key in d["writer_retirements"] or key in d["custody_transfers"]
+                    or not self._schedule_accounted_in(d, key=key)):
                 return False
             d["writer_retirements"][key] = {
                 "binding_id": binding_id, "generation": generation,
@@ -718,12 +727,73 @@ class BindingStore:
         return self.transact(lambda d: d["writer_retirements"].get(
             self._transfer_key(binding_id, generation)), save=False)
 
+    @staticmethod
+    def _schedule_disposition_in(data, key):
+        """Return only a receipt that settles the exact current installation."""
+        from .schedule import readback_time
+        installation = data["schedule_installations"].get(key)
+        receipt = data["schedule_dispositions"].get(key)
+        if not installation or not receipt or receipt.get("previous") != installation:
+            return None
+        before, after = readback_time(installation), readback_time(receipt)
+        if before is None or after is None or after <= before:
+            return None
+        if receipt.get("state") == "released" and receipt.get("disabled") is True:
+            return receipt
+        if receipt.get("state") == "rebound":
+            successor = receipt.get("successor") or {}
+            successor_key = BindingStore._transfer_key(successor.get("binding_id"),
+                                                       successor.get("generation"))
+            readback = data["schedule_installations"].get(successor_key)
+            # The successor's receipt may itself later be updated or released.
+            # Keep its initial verified rebind readback in the immutable old
+            # receipt, and ensure the durable successor evidence still exists.
+            if (readback and readback.get("native_id") == installation.get("native_id")
+                    and readback_time(readback) is not None
+                    and readback_time(readback) >= after
+                    and all(readback.get(k) == v for k, v in successor.items())):
+                return receipt
+        return None
+
+    @classmethod
+    def _schedule_accounted_in(cls, data, *, key, successor=None, new_writer=None):
+        if key not in data["schedule_installations"]:
+            return key not in data["schedule_dispositions"]
+        receipt = cls._schedule_disposition_in(data, key)
+        if receipt is None:
+            return False
+        if receipt["state"] == "rebound":
+            target = receipt["successor"]
+            if new_writer is not None and target["session"] != new_writer:
+                return False
+            if successor is not None:
+                identity = {"role": successor.get("actor"), "run": successor.get("run"),
+                            "binding_id": successor.get("binding_id"),
+                            "generation": successor.get("generation"), "session": successor.get("session")}
+                return (target == identity
+                        and successor.get("governing_owner") == receipt["governing_owner"])
+        return True
+
+    @classmethod
+    def _schedule_native_available(cls, data, key, observed):
+        """Previously disposed task IDs may be reused, but not before release."""
+        from .schedule import readback_time
+        for other_key, existing in data["schedule_installations"].items():
+            if other_key == key or existing.get("native_id") != observed.get("native_id"):
+                continue
+            disposition = cls._schedule_disposition_in(data, other_key)
+            if (disposition is None or readback_time(observed) <= readback_time(disposition)):
+                return False
+        return True
+
     def record_schedule_installation(self, plan, observed):
         """Record an externally verified scheduler readback, not an install.
 
         Native adapters must obtain that readback from their scheduler. The
         trusted local controller may import an independently verified receipt.
         Never record expected bytes as a native observation without provenance.
+        A handover disposition is final for its generation; the next writer
+        must activate its own binding before installing another task.
         """
         from .schedule import diagnose_schedule
         if diagnose_schedule(plan, observed)["status"] != "match":
@@ -733,19 +803,30 @@ class BindingStore:
             if (not binding or not self._verified(binding) or self._unresolved(binding)
                     or (binding.get("watermark") or {}).get("tab_closed")
                     or binding.get("relay_authority") != d.get("relay_authority")
-                    or observed["observed_at"] < binding.get("created_at", 0)
                     or binding.get("generation") != plan.generation
                     or binding.get("session") != plan.session
                     or binding.get("actor") != plan.role or binding.get("run") != plan.run):
                 return False
             key = self._transfer_key(plan.binding_id, plan.generation)
-            for k, existing in d["schedule_installations"].items():
-                if k != key and existing.get("native_id") == observed["native_id"]:
-                    return False
+            if key in d["schedule_dispositions"]:
+                return False  # handover is final for the old generation
+            # Refuse a legacy successor whose earlier task was not accounted for.
+            if any(existing.get("binding_id") == plan.binding_id
+                    and type(existing.get("generation")) is int
+                    and existing["generation"] < plan.generation
+                    and not self._schedule_accounted_in(d, key=k)
+                    for k, existing in d["schedule_installations"].items()):
+                return False
             old = d["schedule_installations"].get(key)
+            if old == observed:
+                return True  # exact idempotent import, not fresh evidence
+            if observed["observed_at"] < binding.get("created_at", 0):
+                return False
             if old and (old.get("native_id") != observed["native_id"]
-                        or old.get("observed_at", 0) > observed["observed_at"]):
-                return False  # disable/rebind the previous task explicitly first; no stale overwrite
+                        or old.get("observed_at", 0) >= observed["observed_at"]):
+                return False  # no stale or equal-time contradictory overwrite
+            if not self._schedule_native_available(d, key, observed):
+                return False
             d["schedule_installations"][key] = copy.deepcopy(observed)
             return True
         with self.lifecycle_lock():
@@ -754,9 +835,126 @@ class BindingStore:
                 return False
             return self.transact(mutate)
 
+    def _record_schedule_handover(self, binding_id, generation, governing_owner, confirmed_by,
+                                  writer, previous, observed_at, evidence, *, disabled=False,
+                                  successor_plan=None, observed=None):
+        """Trusted-controller CAS of the exact old installation and disposition.
+
+        No scheduler operation is performed. The caller has independently
+        verified actual disable or rebind and governing-owner confirmation.
+        Keep the prior receipt; rebind also reserves the same native task and
+        its verified readback for one exact successor before custody changes.
+        """
+        from .schedule import diagnose_schedule, readback_time
+        if (not governing_owner or confirmed_by != governing_owner or not writer
+                or not isinstance(evidence, str) or not evidence.strip()
+                or readback_time({"observed_at": observed_at}) is None
+                or not isinstance(previous, dict) or readback_time(previous) is None
+                or observed_at <= readback_time(previous)):
+            return False
+        rebind = successor_plan is not None
+        if rebind:
+            if (disabled or diagnose_schedule(successor_plan, observed)["status"] != "match"
+                    or observed["observed_at"] != observed_at
+                    or observed["native_id"] != previous.get("native_id")):
+                return False
+        elif disabled is not True:
+            return False
+
+        def mutate(d):
+            key = self._transfer_key(binding_id, generation)
+            old = d["bindings"].get(binding_id)
+            installation = d["schedule_installations"].get(key)
+            if (not old or old.get("generation") != generation
+                    or old.get("governing_owner") != governing_owner or old.get("session") != writer
+                    or not old.get("relay_authority") or old["relay_authority"] != d.get("relay_authority")
+                    or installation != previous
+                    or any(previous.get(k) != v for k, v in {
+                        "binding_id": binding_id, "generation": generation,
+                        "session": writer, "run": old.get("run"), "role": old.get("actor")}.items())):
+                return False
+            # Also permit settlement of a pre-correction retired binding whose
+            # successor was never activated. Do not invent writer retirement.
+            if not (self._verified(old) or (old.get("custody") == "retired" and
+                    (key in d["writer_retirements"] or key in d["custody_transfers"]))):
+                return False
+            receipt = {"state": "rebound" if rebind else "released",
+                       "previous": copy.deepcopy(previous), "observed_at": observed_at,
+                       "evidence": evidence, "disabled": disabled,
+                       "governing_owner": governing_owner, "confirmed_by": confirmed_by,
+                       "writer": writer, "relay_authority": copy.deepcopy(old["relay_authority"])}
+            if rebind:
+                target = successor_plan.identity()
+                if (target["binding_id"] != binding_id or target["generation"] != generation + 1
+                        or target["role"] != old["actor"] or target["run"] != old["run"]
+                        or target["session"] == writer):
+                    return False
+                transfer = d["custody_transfers"].get(key)
+                if transfer and transfer.get("new_writer") != target["session"]:
+                    return False
+                if self._assignment_owner_in(d, {**old, "session": target["session"]}):
+                    return False
+                next_key = self._transfer_key(binding_id, generation + 1)
+                receipt.update(successor=target, successor_readback=copy.deepcopy(observed))
+                if key in d["schedule_dispositions"]:
+                    return d["schedule_dispositions"][key] == receipt
+                if next_key in d["schedule_installations"] or any(
+                        k != key and v.get("native_id") == previous["native_id"]
+                        and not self._schedule_accounted_in(d, key=k)
+                        for k, v in d["schedule_installations"].items()):
+                    return False
+                d["schedule_installations"][next_key] = copy.deepcopy(observed)
+            elif key in d["schedule_dispositions"]:
+                return d["schedule_dispositions"][key] == receipt
+            d["schedule_dispositions"][key] = receipt
+            return True
+
+        with self.lifecycle_lock():
+            authority = self.relay_authority()
+            if not authority or not self.checks_relay_authority(authority, authority["relay"]["endpoint"]):
+                return False
+            return self.transact(mutate)
+
+    def record_schedule_release(self, binding_id, generation, governing_owner, confirmed_by,
+                                writer, *, previous, observed_at, evidence, disabled):
+        """Record positive disable/absence evidence for this generation's exact task."""
+        return self._record_schedule_handover(binding_id, generation, governing_owner, confirmed_by,
+            writer, previous, observed_at, evidence, disabled=disabled)
+
+    def record_schedule_rebind(self, binding_id, generation, governing_owner, confirmed_by,
+                               writer, *, previous, successor_plan, observed, evidence):
+        """Record independent native readback of the SAME task rebound to the next writer."""
+        from .schedule import readback_time
+        return self._record_schedule_handover(binding_id, generation, governing_owner, confirmed_by,
+            writer, previous, readback_time(observed), evidence,
+            successor_plan=successor_plan, observed=observed)
+
     def schedule_installation(self, binding_id, generation):
-        return self.transact(lambda d: d["schedule_installations"].get(
-            self._transfer_key(binding_id, generation)), save=False)
+        return self.schedule_frontier(binding_id, generation)[0]
+
+    def schedule_frontier(self, binding_id, generation):
+        """Read installation and handover receipt from one durable snapshot."""
+        key = self._transfer_key(binding_id, generation)
+        return self.transact(lambda d: (d["schedule_installations"].get(key),
+            d["schedule_dispositions"].get(key)), save=False)
+
+    def schedule_readback_conflict(self, binding_id, generation, observed):
+        """Check known task ownership and disposition times across generations."""
+        from .schedule import readback_time
+        if readback_time(observed) is None:
+            return "scheduler readback lacks a usable observation time"
+        key = self._transfer_key(binding_id, generation)
+        def read(d):
+            if any(existing.get("binding_id") == binding_id
+                    and type(existing.get("generation")) is int
+                    and existing["generation"] < generation
+                    and not self._schedule_accounted_in(d, key=k)
+                    for k, existing in d["schedule_installations"].items()):
+                return "an earlier generation's scheduler installation is unresolved"
+            if not self._schedule_native_available(d, key, observed):
+                return "native task is reserved by another generation or readback predates its handover"
+            return None
+        return self.transact(read, save=False)
 
     def get_binding(self, binding_id: str) -> Binding | None:
         def read(d):

@@ -33,6 +33,7 @@ import time
 import uuid
 from urllib.parse import urlsplit
 from datetime import datetime
+from html.parser import HTMLParser
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -836,12 +837,25 @@ class CdpRelayBackend(RelayBackend):
                          if expected_url is not None else "")
             value = self._evaluate(ws, sid, (
                 "(() => { " + url_guard + "return [...document.querySelectorAll('[data-message-author-role]')]"
-                ".map(e => ({role: e.getAttribute('data-message-author-role') || '', "
-                "text: e.innerText || '', id: e.getAttribute('data-message-id') || '', "
+                ".map(e => { const role = e.getAttribute('data-message-author-role') || ''; "
+                "const text = e.innerText || ''; "
+                "const roots = e.matches('.markdown') ? [e] : [...e.querySelectorAll('.markdown')]; "
+                "const root = role === 'assistant' && roots.length === 1 ? roots[0] : null; "
+                "const quoted = root && root.closest('blockquote,pre,code,li,ol,ul,table,q'); "
+                "const last = root && root.lastElementChild; "
+                "const visible = last && last.tagName === 'P' && last.getClientRects().length > 0 "
+                "&& getComputedStyle(last).visibility === 'visible'; "
+                # Preserve the rendered content, not merely its flattened text. A
+                # unique renderer root must account for the whole visible message.
+                "const rendered = root && root.tagName === 'DIV' && !quoted "
+                "&& root.innerText.trim() === text.trim() ? root.innerHTML : null; "
+                "return {role, text, rendered_html: rendered, "
+                "rendered_final_text: rendered !== null && visible ? last.innerText : null, "
+                "id: e.getAttribute('data-message-id') || '', "
                 "parent_id: e.getAttribute('data-parent-message-id') || '', "
                 "turn_id: e.getAttribute('data-turn-id') || '', "
                 "timestamp: e.getAttribute('data-timestamp') || "
-                "e.getAttribute('data-created-at') || null})); })()"))
+                "e.getAttribute('data-created-at') || null}; }); })()"))
             if not isinstance(value, list):
                 raise RelayUnavailable("submitted-history evaluation returned no entry list")
             entries = []
@@ -853,7 +867,16 @@ class CdpRelayBackend(RelayBackend):
                                 "id": entry_native_id(e),
                                 "parent_id": e.get("parent_id") if isinstance(e.get("parent_id"), str) else "",
                                 "turn_id": e.get("turn_id") if isinstance(e.get("turn_id"), str) else "",
-                                "timestamp": entry_native_ts(e)})
+                                "timestamp": entry_native_ts(e),
+                                # Native rendered text is never raw Markdown. Missing
+                                # structure cannot prove an unquoted declaration.
+                                "status_source": "rendered-dom",
+                                "rendered_html": (e.get("rendered_html")
+                                                  if isinstance(e.get("rendered_html"), str)
+                                                  else None),
+                                "rendered_final_text": (e.get("rendered_final_text")
+                                                        if isinstance(e.get("rendered_final_text"), str)
+                                                        else None)})
             return entries
         finally:
             ws.close()
@@ -922,6 +945,91 @@ def final_status_line(text):
     if not match:
         return None
     return match.group(1) or "BLOCKED", line
+
+
+class _RenderedFinalParagraph(HTMLParser):
+    """Recognize a final plain paragraph in the serialized rendered content.
+
+    Never flatten a quote, pre/code block, list, table, or an arbitrary
+    nested wrapper into a declaration. HTML comes from one DOM renderer
+    root, not from assistant-authored raw Markdown. Unknown markup fails
+    closed; this is deliberately not a general Markdown/HTML converter.
+    """
+
+    _VOID = frozenset({"area", "base", "br", "col", "embed", "hr", "img", "input",
+                       "link", "meta", "param", "source", "track", "wbr"})
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.stack = []
+        self.valid = True
+        self.last = None
+        self.parts = []
+        self.plain = False
+
+    def handle_starttag(self, tag, attrs):
+        if not self.stack:
+            self.last, self.parts = tag, []
+            self.plain = tag == "p" and not any(k in ("hidden", "style", "aria-hidden")
+                                                for k, _ in attrs)
+        elif self.last == "p":
+            if tag == "br" and len(self.stack) == 1 and not attrs:
+                self.parts.append("\n")
+            else:
+                self.plain = False
+        if tag not in self._VOID:
+            self.stack.append(tag)
+
+    def handle_endtag(self, tag):
+        if not self.stack or self.stack[-1] != tag:
+            self.valid = False
+        else:
+            self.stack.pop()
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+        if tag not in self._VOID:
+            self.handle_endtag(tag)
+
+    def handle_data(self, data):
+        if not self.stack:
+            if data.strip():
+                self.last, self.plain = None, False
+        elif self.last == "p" and self.plain:
+            self.parts.append(data)
+
+    def handle_comment(self, data):
+        if self.stack and self.last == "p":
+            self.plain = False
+
+    def handle_decl(self, decl):
+        self.valid = False
+
+    def declaration(self):
+        if self.valid and not self.stack and self.last == "p" and self.plain:
+            return final_status_line("".join(self.parts))
+        return None
+
+
+def final_status_declaration(entry):
+    """Require both final-line grammar and the source's structural evidence."""
+    candidate = final_status_line(entry_text(entry))
+    if not candidate:
+        return None
+    if entry.get("status_source") == "raw-markdown":
+        return candidate
+    html = entry.get("rendered_html")
+    final_text = entry.get("rendered_final_text")
+    if (entry.get("status_source") != "rendered-dom" or not isinstance(html, str)
+            or not isinstance(final_text, str) or final_status_line(final_text) != candidate):
+        return None
+    parser = _RenderedFinalParagraph()
+    try:
+        parser.feed(html)
+        parser.close()
+    except (ValueError, AssertionError):
+        return None
+    return candidate if parser.declaration() == candidate else None
 
 
 class OmpRelayAdapter(HostAdapter):
@@ -1243,15 +1351,17 @@ class OmpRelayAdapter(HostAdapter):
             if err or eff.custody == "retired" or self._tab_closed(eff) \
                     or self._unconfirmed_stop(eff) or self._pending_creation(eff):
                 raise ValueError(err or "schedule planning requires an active exact assignment")
-            recorded = (self.store.schedule_installation(eff.binding_id, eff.generation)
-                        if self.store is not None else None)
-            result = super().schedule(eff, slot, installed if installed is not None else recorded)
-            if installed is None and recorded is not None:
-                diagnosis = result["installation"]
-                diagnosis["source"] = "recorded readback, not a fresh native observation"
-                if diagnosis["status"] == "match":
-                    diagnosis["status"] = "unknown"
-                    diagnosis["reason"] = "last recorded schedule matched; current native readback unavailable"
+            recorded, disposition = (self.store.schedule_frontier(eff.binding_id, eff.generation)
+                                     if self.store is not None else (None, None))
+            from .schedule import schedule_result
+            result = schedule_result(eff, slot, installed, recorded=recorded,
+                                     disposition=disposition)
+            if self.store is not None and result["installation"]["status"] == "match":
+                conflict = self.store.schedule_readback_conflict(
+                    eff.binding_id, eff.generation, installed)
+                if conflict:
+                    result["installation"].update(status="unknown", historical_status="match",
+                                                  reason=conflict)
             return result
 
     def start(self, binding: Binding) -> DeliveryResult:
@@ -1873,7 +1983,7 @@ class OmpRelayAdapter(HostAdapter):
                 [entry_native_id(e) for _, e in assistants if entry_native_id(e)]):
             obs.reason = "latest response not established; history may be incomplete or superseded"
             return obs
-        declaration = final_status_line(entry_text(entry))
+        declaration = final_status_declaration(entry)
         if (not declaration or not _answers(entry, user)
                 or (user_at is not None and assistant_at is not None and assistant_at < user_at)):
             obs.reason = "latest current-turn response lacks a correlated final RUN-STATUS declaration"

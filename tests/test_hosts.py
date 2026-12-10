@@ -217,7 +217,10 @@ class FakeBackend(RelayBackend):
     def history_entries(self, target_id):
         self._check()
         self.reads += 1
-        return [dict(e) for e in self.history.get(target_id, [])]
+        # This fixture represents raw submitted Markdown rather than a
+        # flattened rendered DOM. CDP never claims this provenance for innerText.
+        return [{"status_source": "raw-markdown", **e}
+                for e in self.history.get(target_id, [])]
 
     def activation_seen(self, target_id, marker):
         return self.active
@@ -2407,6 +2410,7 @@ class _FakeRelayServer:
         if method == "Runtime.evaluate":
             expr = params.get("expression", "")
             if "data-message-author-role" in expr:
+                self.history_expression = expr
                 if self.mode == "evaluation_exception":
                     return {"result": {"value": []}, "exceptionDetails": {"text": "evaluation failed"}}, None
                 value = [dict(e) for e in self.history]
@@ -2429,6 +2433,8 @@ class _FakeRelayServer:
                      "id": f"m{self._n}-u", "timestamp": now})
                 self.history.append(
                     {"role": "assistant", "text": "via cdp\nRUN-STATUS: DONE",
+                     "rendered_html": "<p>via cdp<br>RUN-STATUS: DONE</p>",
+                     "rendered_final_text": "via cdp\nRUN-STATUS: DONE",
                      "id": f"m{self._n}-a", "parent_id": f"m{self._n}-u",
                      "timestamp": now + 0.01})
                 self.submitted_event.set()
@@ -2464,6 +2470,66 @@ class RealCdpPathTest(unittest.TestCase):
             self.assertEqual(obs.status, LivenessStatus.DONE, obs.reason)
             assistant_ts = server.history[-1]["timestamp"]
             self.assertEqual(obs.target_activity_at, assistant_ts)
+
+    def test_real_cdp_rendered_examples_cannot_establish_terminal_status(self):
+        """Use actual CDP transport and normalized rendered-browser history.
+
+        Every example's flattened innerText is indistinguishable from a
+        declaration. The native DOM fragment, not invented Markdown fences,
+        determines whether the final line is an unquoted plain paragraph.
+        """
+        server = _FakeRelayServer()
+        self.addCleanup(server.close)
+        with tempfile.TemporaryDirectory() as tmp:
+            adapter, store = self._adapter(tmp, server)
+            b = Binding("b1", "omp-relay", native_url="https://example.com/c/test")
+            self.assertEqual(adapter.start(b).status, DeliveryStatus.ACCEPTED)
+            examples = [
+                ("<p>Example:</p><blockquote><p>RUN-STATUS: DONE</p></blockquote>", None),
+                ("<p>Example:</p><pre><code>RUN-STATUS: DONE</code></pre>", None),
+                ("<p>Example:</p><ul><li><p>RUN-STATUS: DONE</p></li></ul>", None),
+                ("<p>Example:</p><p><code>RUN-STATUS: DONE</code></p>", "RUN-STATUS: DONE"),
+                ("<p>Example:</p><div><p>RUN-STATUS: DONE</p></div>", None),
+                (None, None),  # renderer missing/ambiguous; plain text is insufficient
+                ("<p>Example:</p><p>RUN-STATUS: DONE</p>", None),  # no visible final-block evidence
+                # Even a contradictory final-block summary cannot turn nested
+                # rendered markup into a top-level paragraph.
+                ("<blockquote><p>RUN-STATUS: DONE</p></blockquote>", "RUN-STATUS: DONE"),
+            ]
+            for i, (html, final_text) in enumerate(examples):
+                with self.subTest(html=html):
+                    now = time.time()
+                    server.history.extend([
+                        {"role": "user", "text": "Explain the expected format",
+                         "id": f"u{i}", "timestamp": now},
+                        {"role": "assistant", "text": "Example:\n\nRUN-STATUS: DONE",
+                         "id": f"a{i}", "parent_id": f"u{i}", "timestamp": now + .01,
+                         "rendered_html": html, "rendered_final_text": final_text}])
+                    entries = adapter.backend.history_entries_checked(b.native_id, b.native_url)
+                    self.assertEqual(entries[-1]["status_source"], "rendered-dom")
+                    self.assertEqual(entries[-1]["rendered_html"], html)
+                    self.assertEqual(entries[-1]["rendered_final_text"], final_text)
+                    obs = adapter.observe(b)
+                    self.assertEqual(obs.status, LivenessStatus.UNKNOWN, obs.reason)
+                    self.assertEqual(obs.terminal_outcome, "")
+                    self.assertIsNone(obs.target_activity_at)
+            # Positive plain paragraph after a rendered example; the later
+            # independently declared status, not the example, is evidence.
+            now = time.time()
+            server.history.extend([
+                {"role": "user", "text": "Finish", "id": "u-final", "timestamp": now},
+                {"role": "assistant", "id": "a-final", "parent_id": "u-final", "timestamp": now + .01,
+                 "text": "Example:\nRUN-STATUS: DONE\n\nRUN-STATUS: BLOCKED: owner ruling needed",
+                 "rendered_html": "<p>Example:</p><blockquote><p>RUN-STATUS: DONE</p></blockquote>"
+                                  "<p>RUN-STATUS: BLOCKED: owner ruling needed</p>",
+                 "rendered_final_text": "RUN-STATUS: BLOCKED: owner ruling needed"}])
+            obs = adapter.observe(b)
+            self.assertEqual(obs.status, LivenessStatus.BLOCKED, obs.reason)
+            self.assertEqual(obs.terminal_outcome, "BLOCKED")
+            self.assertEqual(obs.target_activity_at, now + .01)
+            self.assertIn("root.innerHTML", server.history_expression)
+            self.assertIn("rendered_final_text", server.history_expression)
+            self.assertEqual(server.inserted, [])
 
     def test_real_cdp_missing_ws_url_is_structured_unknown(self):
         server = _FakeRelayServer(mode="missing_ws_url")
@@ -3298,6 +3364,215 @@ class DeclaredScheduleTest(unittest.TestCase):
             self.assertEqual(backend.create_calls, 1)
             self.assertEqual(backend.sent, [])
             self.assertFalse(fresh.capabilities(b)["schedule"].supported)
+
+    def test_schedule_release_required_before_writer_retirement_and_replacement(self):
+        from otto.hosts.schedule import plan_schedule
+        with tempfile.TemporaryDirectory() as tmp:
+            adapter, backend, store = make(tmp)
+            b, table = self.fixture()
+            self.assertEqual(adapter.start(b).status, DeliveryStatus.ACCEPTED)
+            plan = plan_schedule(b, table)
+            initial = self.readback(plan)
+            self.assertTrue(store.record_schedule_installation(plan, initial))
+            # A newer readback of the same installed task supersedes A.
+            current = self.readback(plan, observed_at=initial["observed_at"] + 1)
+            self.assertTrue(store.record_schedule_installation(plan, current))
+            # Closing the browser tab doesn't retire the writer or its schedule.
+            self.assertEqual(adapter.stop(b).status, DeliveryStatus.UNKNOWN)
+            self.assertFalse(confirm_retirement(store, b))
+            successor = Binding(b.binding_id, b.adapter_id, run=b.run, actor=b.actor,
+                                session="next-writer", generation=2, governing_owner=b.governing_owner,
+                                native_url="https://chatgpt.com/")
+            self.assertFalse(store.put_binding(successor))
+            self.assertEqual(adapter.start(successor).status, DeliveryStatus.REFUSED)
+            release = dict(previous=current, observed_at=current["observed_at"] + 1,
+                           evidence="fixture: scheduler confirmed disabled", disabled=True)
+            for invalid in ({"previous": initial}, {"observed_at": current["observed_at"]},
+                            {"disabled": False}, {"evidence": ""}):
+                self.assertFalse(store.record_schedule_release(b.binding_id, 1, "owner", "owner", b.session,
+                                                              **{**release, **invalid}))
+            self.assertFalse(store.record_schedule_release(b.binding_id, 1, "stranger", "stranger", b.session,
+                                                          **release))
+            self.assertFalse(store.record_schedule_release(b.binding_id, 1, "owner", "owner", "other",
+                                                          **release))
+            self.assertTrue(store.record_schedule_release(b.binding_id, 1, "owner", "owner", b.session,
+                                                         **release))
+            # Schedule disposition is not itself writer retirement.
+            self.assertFalse(store.put_binding(successor))
+            fresh = BindingStore(Path(tmp))
+            old, disposition = fresh.schedule_frontier(b.binding_id, 1)
+            self.assertEqual(old, current)
+            self.assertEqual(disposition["state"], "released")
+            self.assertEqual(disposition["previous"], current)
+            self.assertTrue(confirm_retirement(fresh, b))
+            self.assertTrue(fresh.put_binding(successor))
+            successor_adapter = OmpRelayAdapter(backend=backend, store=fresh)
+            self.assertEqual(successor_adapter.start(successor).status, DeliveryStatus.ACCEPTED)
+            table["slots"][0].update(generation=2, session=successor.session)
+            next_plan = plan_schedule(successor, table)
+            # Reuse of a previously disabled ID requires evidence beyond the
+            # durable release boundary, even with new binding fields.
+            stale = self.readback(next_plan, observed_at=release["observed_at"])
+            self.assertFalse(fresh.record_schedule_installation(next_plan, stale))
+            self.assertEqual(successor_adapter.schedule(successor, table, installed=stale)
+                             ["installation"]["status"], "unknown")
+            # A different native task may now be installed, but only after
+            # the previous task's positive disable receipt and retirement.
+            self.assertEqual(successor_adapter.schedule(successor, table, installed=self.readback(
+                next_plan, observed_at=release["observed_at"] + 1))["installation"]["status"], "match")
+            next_readback = self.readback(next_plan, native_id="native-task-2",
+                                          observed_at=release["observed_at"] + 1)
+            self.assertTrue(fresh.record_schedule_installation(next_plan, next_readback))
+            self.assertEqual(fresh.schedule_installation(b.binding_id, 2), next_readback)
+            self.assertEqual(backend.create_calls, 2)
+            self.assertEqual(backend.sent, [])
+
+    def test_schedule_rebind_is_exact_successor_receipt_and_reserves_same_native_task(self):
+        from otto.hosts.schedule import plan_schedule
+        with tempfile.TemporaryDirectory() as tmp:
+            adapter, backend, store = make(tmp)
+            b, table = self.fixture()
+            self.assertEqual(adapter.start(b).status, DeliveryStatus.ACCEPTED)
+            plan = plan_schedule(b, table)
+            old = self.readback(plan)
+            self.assertTrue(store.record_schedule_installation(plan, old))
+            transfer = dict(old_writer_evidence="fixture: retired writer", changes_evidence="fixture: accounted changes",
+                            confirmation_evidence="fixture: governing owner receipt", new_writer="next-writer")
+            self.assertFalse(store.record_custody_transfer(b.binding_id, 1, 2, "owner", "owner", b.session, **transfer))
+            self.assertFalse(confirm_retirement(store, b))
+            successor = Binding.from_dict(b.to_dict())
+            successor.generation, successor.session = 2, "next-writer"
+            successor_table = {"slots": [{**table["slots"][0], "generation": 2, "session": successor.session,
+                                          "due_minutes": [20, 50]}]}
+            new_plan = plan_schedule(successor, successor_table)
+            rebound = self.readback(new_plan, observed_at=old["observed_at"] + 1)
+            evidence = dict(previous=old, successor_plan=new_plan, observed=rebound,
+                            evidence="fixture: independently verified scheduler reassignment")
+            for invalid in ({"observed": {**rebound, "native_id": "different-task"}},
+                            {"observed": {**rebound, "observed_at": old["observed_at"]}},
+                            {"observed": {**rebound, "session": "another-writer"}},
+                            {"evidence": ""}):
+                self.assertFalse(store.record_schedule_rebind(b.binding_id, 1, "owner", "owner", b.session,
+                                                             **{**evidence, **invalid}))
+            self.assertFalse(store.put_binding(successor))
+            self.assertTrue(store.record_schedule_rebind(b.binding_id, 1, "owner", "owner", b.session,
+                                                        **evidence))
+            fresh = BindingStore(Path(tmp))
+            self.assertEqual(fresh.schedule_installation(b.binding_id, 1), old)
+            self.assertEqual(fresh.schedule_installation(b.binding_id, 2), rebound)
+            self.assertEqual(fresh.schedule_frontier(b.binding_id, 1)[1]["successor"], new_plan.identity())
+            self.assertEqual(adapter.schedule(b, table, installed=old)["installation"]["status"], "unknown")
+            self.assertFalse(fresh.record_schedule_installation(plan, self.readback(
+                plan, observed_at=rebound["observed_at"] + 1)))
+            self.assertFalse(fresh.record_custody_transfer(b.binding_id, 1, 2, "owner", "owner", b.session,
+                                                         **{**transfer, "new_writer": "wrong"}))
+            self.assertTrue(fresh.record_custody_transfer(b.binding_id, 1, 2, "owner", "owner", b.session, **transfer))
+            wrong = Binding.from_dict(successor.to_dict())
+            wrong.session = "wrong"
+            self.assertFalse(fresh.put_binding(wrong))
+            self.assertTrue(fresh.put_binding(successor))
+            successor_adapter = OmpRelayAdapter(backend=backend, store=fresh)
+            self.assertEqual(successor_adapter.schedule(successor, successor_table)["installation"]["status"], "unknown")
+            self.assertTrue(fresh.record_schedule_installation(new_plan, rebound))
+            newer = self.readback(new_plan, observed_at=rebound["observed_at"] + 1)
+            self.assertTrue(fresh.record_schedule_installation(new_plan, newer))
+            self.assertFalse(fresh.record_schedule_installation(new_plan, {**newer, "native_id": "duplicate-task"}))
+            self.assertEqual(fresh.schedule_installation(b.binding_id, 2), newer)
+            self.assertEqual(fresh.schedule_installation(b.binding_id, 1), old)
+            self.assertEqual(backend.create_calls, 1)
+            self.assertEqual(backend.sent, [])
+
+    def test_legacy_retirement_does_not_bypass_schedule_accounting(self):
+        from otto.hosts.schedule import plan_schedule
+        with tempfile.TemporaryDirectory() as tmp:
+            adapter, backend, store = make(tmp)
+            b, table = self.fixture()
+            self.assertEqual(adapter.start(b).status, DeliveryStatus.ACCEPTED)
+            plan = plan_schedule(b, table)
+            old = self.readback(plan)
+            # Reproduce prior unsafe persisted state: writer retirement with
+            # a schedule still installed. Only fixture setup bypasses the
+            # new public boundary.
+            self.assertTrue(confirm_retirement(store, b))
+            key = store._transfer_key(b.binding_id, 1)
+            store.transact(lambda d: d["schedule_installations"].update({key: old}))
+            replacement = Binding(b.binding_id, b.adapter_id, run=b.run, actor=b.actor,
+                                  session="next", generation=2, governing_owner="owner",
+                                  native_url="https://chatgpt.com/")
+            alias = Binding("other", b.adapter_id, run=b.run, actor=b.actor, session="next",
+                            governing_owner="owner", native_url="https://chatgpt.com/")
+            self.assertFalse(store.put_binding(replacement))
+            self.assertFalse(store.put_binding(alias))
+            self.assertNotEqual(adapter.start(alias).status, DeliveryStatus.ACCEPTED)
+            table["slots"][0].update(generation=2, session="next")
+            next_plan = plan_schedule(replacement, table)
+            rebound = self.readback(next_plan, observed_at=old["observed_at"] + 1)
+            self.assertTrue(store.record_schedule_rebind(b.binding_id, 1, "owner", "owner", b.session,
+                previous=old, successor_plan=next_plan, observed=rebound, evidence="fixture: scheduler rebound"))
+            self.assertFalse(store.put_binding(alias))  # exact nominated successor only
+            self.assertTrue(store.put_binding(replacement))
+            self.assertEqual(adapter.start(replacement).status, DeliveryStatus.ACCEPTED)
+            self.assertEqual(store.schedule_installation(b.binding_id, 2), rebound)
+            self.assertTrue(store.record_schedule_installation(next_plan, self.readback(
+                next_plan, observed_at=rebound["observed_at"] + 1)))
+            self.assertEqual(backend.create_calls, 2)
+
+    def test_cli_explicit_stale_or_contradictory_scheduler_readback_cannot_match(self):
+        import io
+        from contextlib import redirect_stdout
+        from otto.cli import main
+        from otto.hosts.schedule import plan_schedule
+        with tempfile.TemporaryDirectory() as tmp:
+            adapter, backend, store = make(tmp)
+            b, table = self.fixture()
+            self.assertEqual(adapter.start(b).status, DeliveryStatus.ACCEPTED)
+            plan_a = plan_schedule(b, table)
+            readback_a = self.readback(plan_a)
+            self.assertTrue(store.record_schedule_installation(plan_a, readback_a))
+            table["slots"][0]["due_minutes"] = [20, 50]
+            plan_b = plan_schedule(b, table)
+            readback_b = self.readback(plan_b, observed_at=readback_a["observed_at"] + 1)
+            self.assertTrue(store.record_schedule_installation(plan_b, readback_b))
+            table["slots"][0]["due_minutes"] = [17, 47]  # declaration reverted; installed task remains B
+            self.assertFalse(store.record_schedule_installation(plan_a, readback_a))
+            self.assertFalse(store.record_schedule_installation(plan_a, {**readback_a, "observed_at": readback_b["observed_at"]}))
+            slot_file, readback_file = Path(tmp) / "slots.json", Path(tmp) / "readback.json"
+            slot_file.write_text(json.dumps(table))
+            common = ["host", "schedule", "--binding-id", b.binding_id, "--session", b.session,
+                      "--state-dir", tmp, "--slot-table", str(slot_file), "--readback", str(readback_file), "--json"]
+            fresh = OmpRelayAdapter(backend=backend, store=BindingStore(Path(tmp)))
+            with patch("otto.hosts.get_adapter", return_value=fresh):
+                for explicit in (readback_a, {**readback_a, "observed_at": readback_b["observed_at"]},
+                                 {**readback_a, "observed_at": readback_b["observed_at"] + 1,
+                                  "native_id": "different-task"}):
+                    readback_file.write_text(json.dumps(explicit))
+                    out = io.StringIO()
+                    with redirect_stdout(out):
+                        self.assertEqual(main(common), 3, out.getvalue())
+                    result = json.loads(out.getvalue())["installation"]
+                    self.assertEqual(result["status"], "unknown")
+                    self.assertEqual(result["historical_status"], "match")
+                    self.assertEqual(result["recorded_status"], "drift")
+                    self.assertEqual(result["frontier_at"], readback_b["observed_at"])
+                # Explicit replay of the current recorded receipt is historical
+                # too, even if the declaration once again matches it.
+                table["slots"][0]["due_minutes"] = [20, 50]
+                slot_file.write_text(json.dumps(table))
+                readback_file.write_text(json.dumps(readback_b))
+                out = io.StringIO()
+                with redirect_stdout(out):
+                    self.assertEqual(main(common), 3, out.getvalue())
+                self.assertEqual(json.loads(out.getvalue())["installation"]["historical_status"], "match")
+                # A genuinely newer trusted observation of that same task can
+                # match; diagnosis remains read-only and does not install it.
+                newer = {**readback_b, "observed_at": readback_b["observed_at"] + 1}
+                readback_file.write_text(json.dumps(newer))
+                out = io.StringIO()
+                with redirect_stdout(out):
+                    self.assertEqual(main(common), 0, out.getvalue())
+                self.assertEqual(json.loads(out.getvalue())["installation"]["status"], "match")
+            self.assertEqual(store.schedule_installation(b.binding_id, 1), readback_b)
+            self.assertEqual(backend.sent, [])
 
     def test_cli_schedule_generates_plan_without_native_install(self):
         import io
