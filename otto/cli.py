@@ -186,6 +186,9 @@ def _parser() -> argparse.ArgumentParser:
 
     def _host_binding(parser, required=True):
         parser.add_argument("--binding-id", required=required)
+        parser.add_argument("--generation", type=int,
+                            help="expected binding generation (default 1; never implicitly retargets a successor)")
+        parser.add_argument("--session", default="", help="expected assigned writer session")
 
     host_cap = host_commands.add_parser(
         "capabilities", help="advertise only evidenced capabilities for a binding")
@@ -201,13 +204,13 @@ def _parser() -> argparse.ArgumentParser:
     host_start.add_argument("--url", required=True)
     host_start.add_argument("--run", default="")
     host_start.add_argument("--actor", default="")
-    host_start.add_argument("--session", default="")
+    host_start.add_argument("--governing-owner", default="",
+                            help="governing custody owner from the trusted assignment")
+    host_start.add_argument("--native-id", default="",
+                            help="explicit native target identity for adoption or verification")
     host_start.add_argument("--adopt", action="store_true",
                             help="explicitly adopt the unique exact-URL tab "
                                  "instead of creating a new tab under this binding")
-    host_start.add_argument("--generation", type=int,
-                            help="binding generation (defaults to the recorded "
-                                 "generation, or 1 for a new binding)")
     host_start.add_argument("--json", action="store_true")
 
     host_deliver = host_commands.add_parser(
@@ -1284,15 +1287,16 @@ def _host_command(args) -> int:
     adapter = get_adapter(args.adapter, store=store, backend=backend)
 
     def binding(required=True):
-        if store is not None and args.binding_id:
-            found = store.get_binding(args.binding_id)
-            if found:
-                return found
-        if required:
+        if required and (store is None or store.get_binding(args.binding_id) is None):
             raise ValueError(f"unknown binding: {args.binding_id} (start it first)")
+        # Never construct a successor identity from the current store head.
+        # The adapter verifies the caller's expected generation/session under
+        # the same lock as the operation; an old invocation cannot retarget.
         return Binding(args.binding_id or "", args.adapter,
                        native_id=getattr(args, "native_id", "") or "",
-                       native_url=getattr(args, "url", "") or "")
+                       native_url=getattr(args, "url", "") or "",
+                       generation=args.generation if args.generation is not None else 1,
+                       session=args.session)
 
     def emit(payload, code):
         if args.json:
@@ -1313,63 +1317,15 @@ def _host_command(args) -> int:
         return emit({"adapter": args.adapter,
                      "capabilities": {k: v.to_dict() for k, v in caps.items()}}, 0)
     if cmd == "start":
-        recorded = store.get_binding(args.binding_id) if store else None
-        if recorded is not None:
-            # An existing binding ID keeps its recorded custody. A different
-            # URL (or generation) is unauthorized rebinding, never a silent
-            # overwrite by constructing a fresh binding.
-            if recorded.native_url and args.url != recorded.native_url:
-                result = DeliveryResult(
-                    DeliveryStatus.REFUSED, args.binding_id,
-                    reason=(f"binding {args.binding_id} is already recorded at "
-                            f"{recorded.native_url!r}; refusing to rebind it to "
-                            f"{args.url!r}"),
-                    next_mover="the binding owner: retire this binding explicitly, "
-                               "then start a new binding")
-                return emit({**result.to_dict(), "native_id": recorded.native_id,
-                             "url": recorded.native_url, "owned": recorded.owned}, 1)
-            b = recorded
-            if args.generation is not None and args.generation != recorded.generation:
-                result = DeliveryResult(
-                    DeliveryStatus.REFUSED, args.binding_id,
-                    reason=(f"requested generation {args.generation} does not match "
-                            f"the recorded generation {recorded.generation}"),
-                    next_mover="the binding owner: use the recorded generation")
-                return emit({**result.to_dict(), "native_id": b.native_id,
-                             "url": b.native_url, "owned": b.owned}, 1)
-            # Conflicting recorded run/actor/session refuse outright:
-            # CLI start must never silently substitute the recorded
-            # identity for caller-supplied values (HB-1 section 5.2(7)).
-            # Empty recorded fields may be established by the caller.
-            identity_conflict = None
-            for field_name, supplied in (("run", args.run),
-                                         ("actor", args.actor),
-                                         ("session", args.session)):
-                recorded_value = getattr(recorded, field_name)
-                if supplied and recorded_value and supplied != recorded_value:
-                    identity_conflict = (
-                        f"requested {field_name} {supplied!r} conflicts with "
-                        f"the recorded {field_name} {recorded_value!r}")
-                    break
-                if supplied and not recorded_value:
-                    setattr(b, field_name, supplied)
-            if identity_conflict is not None:
-                result = DeliveryResult(
-                    DeliveryStatus.REFUSED, args.binding_id,
-                    reason=(identity_conflict +
-                            "; refusing silent identity substitution"),
-                    next_mover="the binding owner: use the recorded "
-                               "run/actor/session")
-                return emit({**result.to_dict(), "native_id": b.native_id,
-                             "url": b.native_url, "owned": b.owned}, 1)
-            if args.adopt and not b.native_id:
-                b.custody = "adopted"
-        else:
-            b = Binding(args.binding_id, args.adapter, run=args.run,
-                        actor=args.actor, session=args.session,
-                        native_url=args.url,
-                        generation=args.generation or 1,
-                        custody="adopted" if args.adopt else "")
+        # Pass the caller's actual identity to the adapter; it compares against
+        # the authoritative record under the lifecycle lock. Never mutate the
+        # recorded snapshot or silently substitute conflicting assignment fields.
+        generation = args.generation if args.generation is not None else 1
+        b = Binding(args.binding_id, args.adapter, run=args.run,
+                    actor=args.actor, session=args.session,
+                    governing_owner=args.governing_owner, native_id=args.native_id,
+                    native_url=args.url, generation=generation,
+                    custody="adopted" if args.adopt or args.native_id else "")
         result = adapter.start(b)
         return emit({**result.to_dict(), "native_id": b.native_id,
                      "url": b.native_url, "owned": b.owned}, delivery_code(result.status))

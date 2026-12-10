@@ -12,6 +12,7 @@ from __future__ import annotations
 import copy
 import fcntl
 import json
+import math
 import os
 import tempfile
 import threading
@@ -85,6 +86,7 @@ class Binding:
     custody: str = ""
     watermark: dict = field(default_factory=dict)
     created_at: float = field(default_factory=time.time)
+    governing_owner: str = ""   # trusted pre-launch assignment
 
     def to_dict(self):
         return asdict(self)
@@ -182,8 +184,7 @@ class HostAdapter:
     def heartbeat(self, binding: Binding, store: "BindingStore") -> Observation:
         obs = self.observe(binding)
         obs.controller_heartbeat_at = time.time()
-        store.record_heartbeat(binding.binding_id, obs.controller_heartbeat_at,
-                               obs.target_activity_at)
+        store.record_heartbeat(binding.binding_id, obs.controller_heartbeat_at)
         return obs
 
     def stop(self, binding: Binding) -> DeliveryResult:
@@ -200,7 +201,8 @@ class HostAdapter:
 
 
 def _empty_store():
-    return {"bindings": {}, "restart": {}, "journal": {}, "heartbeats": {}}
+    return {"bindings": {}, "restart": {}, "journal": {}, "heartbeats": {},
+            "custody_transfers": {}, "retired_bindings": {}}
 
 
 class BindingStore:
@@ -315,169 +317,220 @@ class BindingStore:
             return copy.deepcopy(result)
 
     def save(self):
-        # Legacy compatibility for callers that mutated self.data directly.
-        # Internal callers use transact(). Merge the caller's snapshot over
-        # the fresh on-disk state per top-level key (per binding/entry key),
-        # so keys added by another writer after the snapshot survive.
-        caller = copy.deepcopy(self.data)
-        with self._locked() as data:
-            for section, values in caller.items():
-                if isinstance(values, dict) and isinstance(data.get(section), dict):
-                    if section == "journal":
-                        # Monotonic settlement also holds for the legacy
-                        # merge: a stale snapshot can never overwrite a
-                        # settled receipt.
-                        for jkey, jentry in values.items():
-                            existing = data[section].get(jkey)
-                            if existing is not None \
-                                    and existing.get("state") in self.SETTLED_STATES \
-                                    and jentry.get("state") not in self.SETTLED_STATES:
-                                continue
-                            data[section][jkey] = jentry
-                    elif section == "bindings":
-                        # The legacy merge obeys the same custody guards
-                        # as put_binding(): a stale snapshot cannot advance
-                        # an active generation or revive a retired binding.
-                        for bid, entry in values.items():
-                            existing = data[section].get(bid)
-                            if existing is not None and not self._binding_replacement_ok(
-                                    existing, entry):
-                                continue
-                            data[section][bid] = entry
-                    else:
-                        data[section].update(values)
-                else:
-                    data[section] = values
-            self._save_locked(data)
+        """Refresh legacy diagnostic snapshots; never publish stale state.
+
+        Only typed transactions below write custody, journal and evidence.
+        A mutable copy of the JSON file is not a transition API.
+        """
+        with self._locked():
+            pass
 
     # -- bindings ------------------------------------------------------
-    @staticmethod
-    def _recorded_transfer_confirmed(existing, pg) -> bool:
-        """Governing-owner transfer confirmation RECORDED in the store.
-
-        A caller-supplied watermark claiming ``confirmed`` is not proof:
-        only a confirmation previously recorded on the existing binding
-        (via :meth:`record_custody_transfer`) naming the governing owner,
-        with old-writer retirement evidence, authorizes advancement.
-        """
-        conf = ((existing.get("watermark") or {}).get(
-            "custody_transfer_confirmation") or {})
-        if conf.get("state") != "confirmed":
-            return False
-        if conf.get("from_generation") != existing.get("generation", 1) \
-                or conf.get("to_generation") != pg:
-            return False
-        owner = conf.get("governing_owner")
-        if not owner or conf.get("confirmed_by") != owner:
-            return False
-        retired = conf.get("old_writer_retirement") or {}
-        if retired.get("state") != "retired" \
-                or retired.get("generation") != existing.get("generation", 1) \
-                or not retired.get("writer") \
-                or not retired.get("evidence"):
-            return False
-        at = retired.get("at")
-        if isinstance(at, bool) or not isinstance(at, (int, float)) or at <= 0:
-            return False
-        return True
+    _CUSTODY_KEYS = frozenset({"creation_intent", "stop_unconfirmed",
+                               "stop_confirmed", "custody_verified",
+                               "custody_transfer_confirmation", "custody_transfer"})
 
     @staticmethod
-    def _binding_replacement_ok(existing, payload) -> bool:
-        """Custody guard for replacing a recorded binding.
+    def _identity(record):
+        return tuple(record.get(k) for k in (
+            "adapter_id", "run", "actor", "session", "governing_owner",
+            "generation", "native_id", "native_url", "owned", "custody"))
 
-        Advancing the generation of an ACTIVE binding requires confirmed
-        retirement (the recorded binding is retired) or a transfer that
-        the governing owner already recorded in the store together with
-        old-writer retirement evidence. A caller-supplied watermark
-        alone never suffices. A same-generation update may refresh
-        recorded custody fields, but never revives a retired binding and
-        never substitutes a conflicting native id.
-        """
-        eg = existing.get("generation", 1)
-        pg = payload.get("generation", 1)
-        if pg < eg:
-            return False
-        if pg > eg:
-            if existing.get("custody") != "retired" \
-                    and not BindingStore._recorded_transfer_confirmed(
-                        existing, pg):
-                return False
-        elif existing.get("custody") == "retired" \
-                and payload.get("custody") != "retired":
-            return False
-        if existing.get("native_id") and payload.get("native_id") \
-                and existing["native_id"] != payload["native_id"] \
-                and pg == eg:
-            return False
-        return True
+    @staticmethod
+    def _unresolved(record):
+        w = record.get("watermark") or {}
+        return ((w.get("creation_intent") or {}).get("state") == "pending"
+                or (w.get("stop_unconfirmed") or {}).get("state") == "unconfirmed")
+
+    @staticmethod
+    def _verified(record):
+        w = record.get("watermark") or {}
+        return (record.get("custody") in ("created", "adopted")
+                and bool(record.get("native_id") and record.get("native_url"))
+                and w.get("custody_verified") is True)
+
+    @staticmethod
+    def _transfer_key(binding_id, generation):
+        return json.dumps([binding_id, generation], separators=(",", ":"))
+
+    @classmethod
+    def _native_owner_in(cls, data, binding_id, native_id, native_url=""):
+        from urllib.parse import urlparse
+        # A second tab pointing to the same conversation is another writer
+        # for the same session, even when its native target id differs.
+        def conversation(url):
+            parsed = urlparse(url or "")
+            if parsed.path.startswith("/c/"):
+                return (parsed.scheme, parsed.netloc, parsed.path.rstrip("/"))
+            return None
+        conv = conversation(native_url)
+        for bid, other in data["bindings"].items():
+            if bid == binding_id:
+                continue
+            transfer = data["custody_transfers"].get(
+                cls._transfer_key(bid, other.get("generation", 1)))
+            if other.get("custody") == "retired" and transfer is None:
+                continue
+            if ((native_id and other.get("native_id") == native_id)
+                    or (conv and conversation(other.get("native_url")) == conv)):
+                return bid
+            intent = (other.get("watermark") or {}).get("creation_intent") or {}
+            if intent.get("state") == "pending" and native_id:
+                # An unresolved creation reserves a returned target and any
+                # previously unseen target on its launch origin. Do not let a
+                # second binding adopt an unaccounted-for creation.
+                launch, candidate = urlparse(intent.get("url", "")), urlparse(native_url)
+                if (intent.get("target_id") == native_id
+                        or (native_id not in intent.get("pre_ids", [])
+                            and launch.scheme == candidate.scheme
+                            and launch.netloc == candidate.netloc)):
+                    return bid
+        return None
+
+    def native_owner(self, binding_id, native_id, native_url=""):
+        return self.transact(lambda d: self._native_owner_in(
+            d, binding_id, native_id, native_url), save=False)
+
+    @classmethod
+    def _recorded_transfer_confirmed(cls, data, old, new):
+        receipt = data["custody_transfers"].get(cls._transfer_key(
+            old["binding_id"], old["generation"]))
+        return bool(receipt and receipt.get("state") == "confirmed"
+                    and old.get("custody") == "retired"
+                    and receipt.get("to_generation") == new.get("generation")
+                    and receipt.get("new_writer") == new.get("session")
+                    and receipt.get("governing_owner") == old.get("governing_owner")
+                    and receipt.get("old_writer") == old.get("session")
+                    and new.get("custody") == receipt.get("prior_custody")
+                    and all(old.get(k) == new.get(k) for k in (
+                        "adapter_id", "run", "actor", "governing_owner",
+                        "native_id", "native_url", "owned")))
 
     def put_binding(self, binding: Binding) -> bool:
-        """Record a binding, rejecting stale/unsafe replacements.
+        """Prepare a binding, or activate a separately confirmed successor.
 
-        A snapshot from an older generation, an active snapshot over a
-        retired binding, a generation advance over an active binding
-        without confirmed retirement/transfer, or a conflicting native
-        id can never overwrite the recorded binding. Returns True when
-        recorded.
+        Ordinary caller snapshots cannot assert native ownership, settle a
+        creation/stop intent, rewrite a verified assignment or manufacture
+        governing-owner transfer evidence. The adapter uses the private CAS
+        transition below for its observed native effects.
         """
         payload = binding.to_dict()
-
+        if (not binding.binding_id or type(binding.generation) is not int
+                or binding.generation < 1):
+            return False
         def mutate(d):
-            existing = d["bindings"].get(binding.binding_id)
-            if existing is not None and not self._binding_replacement_ok(
-                    existing, payload):
+            old = d["bindings"].get(binding.binding_id)
+            if old is not None and payload == old:
+                return True
+            if old is not None and payload["generation"] <= old["generation"]:
+                return False
+            if self._native_owner_in(d, binding.binding_id,
+                                     binding.native_id, binding.native_url):
+                return False
+            transfer = False
+            if old is not None:
+                if (payload["generation"] != old["generation"] + 1
+                        or old.get("custody") != "retired" or self._unresolved(old)):
+                    return False
+                if self._unresolved_delivery_in(d, binding.binding_id, old["generation"]):
+                    return False
+                receipt = d["custody_transfers"].get(self._transfer_key(
+                    binding.binding_id, old["generation"]))
+                if receipt is not None:
+                    transfer = self._recorded_transfer_confirmed(d, old, payload)
+                    if not transfer:
+                        return False
+                elif not (old.get("watermark") or {}).get("stop_confirmed"):
+                    return False
+            if transfer:
+                # Keep the actual native custody receipt, not caller flags.
+                payload["watermark"] = copy.deepcopy(old["watermark"])
+            elif (binding.owned or binding.custody not in ("", "adopted")
+                    or self._CUSTODY_KEYS.intersection(binding.watermark or {})):
+                return False
+            if old is not None:
+                d["retired_bindings"][self._transfer_key(
+                    binding.binding_id, old["generation"])] = copy.deepcopy(old)
+                d["heartbeats"].pop(binding.binding_id, None)
+            d["bindings"][binding.binding_id] = payload
+            return True
+        with self.lifecycle_lock():
+            return self.transact(mutate)
+
+    def _transition_binding(self, binding: Binding, expected: Binding | None) -> bool:
+        """Adapter-only compare-and-set while holding the lifecycle lock.
+
+        No generation advance or identity change is permitted here. A
+        verified operation may establish missing identity at start, establish
+        its own newly submitted conversation URL, or settle its own intent.
+        """
+        payload = binding.to_dict()
+        previous = expected.to_dict() if expected is not None else None
+        def mutate(d):
+            old = d["bindings"].get(binding.binding_id)
+            # from_dict normalizes new fields on preexisting state.
+            if (Binding.from_dict(old).to_dict() if old else None) != previous:
+                return False
+            if old is not None:
+                if (old.get("generation", 1) != binding.generation
+                        or old.get("custody") == "retired"
+                        or any(old.get(k) and old[k] != payload.get(k) for k in (
+                            "adapter_id", "run", "actor", "session", "governing_owner", "native_id"))):
+                    return False
+            if binding.custody != "retired" and self._native_owner_in(
+                    d, binding.binding_id, binding.native_id, binding.native_url):
                 return False
             d["bindings"][binding.binding_id] = payload
             return True
-
-        return self.transact(mutate)
+        with self.lifecycle_lock():
+            return self.transact(mutate)
 
     def record_custody_transfer(self, binding_id, from_generation,
                                 to_generation, governing_owner, confirmed_by,
                                 old_writer, old_writer_evidence,
-                                old_writer_evidence_at=None) -> bool:
-        """Record governing-owner confirmation of a generation transfer.
+                                old_writer_evidence_at=None, *, new_writer="",
+                                changes_evidence="", confirmation_evidence="") -> bool:
+        """Record a trusted controller's externally verified owner receipt.
 
-        This is the ONLY way transfer evidence enters the store: the
-        governing owner confirms the transfer and evidences that the
-        old-generation writer has retired. A later generation-advancing
-        ``put_binding`` is accepted only against this recorded evidence;
-        a caller watermark carried in that payload proves nothing.
-        Returns False (recording nothing) for incomplete evidence or a
-        missing binding.
+        The governing owner and old writer must already belong to the durable
+        assignment. The next writer is explicitly nominated. Evidence must
+        cover retirement AND accounting for local changes. This is a private
+        trusted administrative boundary, not remote caller authentication.
+        Retire the old generation in the same transaction as the receipt.
         """
-        if not governing_owner or not confirmed_by \
-                or confirmed_by != governing_owner or not old_writer \
-                or not old_writer_evidence or to_generation <= from_generation:
+        if (not governing_owner or confirmed_by != governing_owner
+                or not old_writer or not new_writer or new_writer == old_writer
+                or not old_writer_evidence or not changes_evidence or not confirmation_evidence
+                or to_generation != from_generation + 1):
             return False
-        at = time.time() if old_writer_evidence_at is None \
-            else old_writer_evidence_at
-        if isinstance(at, bool) or not isinstance(at, (int, float)) or at <= 0:
+        at = time.time() if old_writer_evidence_at is None else old_writer_evidence_at
+        if type(at) not in (int, float) or not math.isfinite(at) or at <= 0:
             return False
-
         def mutate(d):
-            existing = d["bindings"].get(binding_id)
-            if existing is None \
-                    or existing.get("generation", 1) != from_generation:
+            old = d["bindings"].get(binding_id)
+            if (not old or old.get("generation", 1) != from_generation
+                    or old.get("governing_owner") != governing_owner
+                    or old.get("session") != old_writer or not self._verified(old)
+                    or self._unresolved(old) or at < old.get("created_at", 0)):
                 return False
-            watermark = dict(existing.get("watermark") or {})
-            watermark["custody_transfer_confirmation"] = {
-                "state": "confirmed",
-                "from_generation": from_generation,
-                "to_generation": to_generation,
-                "governing_owner": governing_owner,
-                "confirmed_by": confirmed_by,
-                "at": time.time(),
-                "old_writer_retirement": {
-                    "state": "retired",
-                    "generation": from_generation,
-                    "writer": old_writer,
-                    "evidence": old_writer_evidence,
-                    "at": float(at)}}
-            existing["watermark"] = watermark
+            if self._unresolved_delivery_in(d, binding_id, from_generation):
+                return False
+            key = self._transfer_key(binding_id, from_generation)
+            if key in d["custody_transfers"]:
+                return False
+            d["custody_transfers"][key] = {
+                "state": "confirmed", "from_generation": from_generation,
+                "to_generation": to_generation, "governing_owner": governing_owner,
+                "confirmed_by": confirmed_by, "old_writer": old_writer,
+                "new_writer": new_writer, "old_writer_evidence": old_writer_evidence,
+                "changes_evidence": changes_evidence,
+                "confirmation_evidence": confirmation_evidence,
+                "old_writer_evidence_at": at,
+                "prior_custody": old["custody"], "at": time.time()}
+            old["custody"] = "retired"
             return True
-
-        return self.transact(mutate)
+        with self.lifecycle_lock():
+            return self.transact(mutate)
 
     def get_binding(self, binding_id: str) -> Binding | None:
         def read(d):
@@ -494,9 +547,8 @@ class BindingStore:
     def record_heartbeat(self, binding_id, at, target_activity_at=None):
         def mutate(d):
             entry = d["heartbeats"].setdefault(binding_id, {})
-            entry["controller"] = at
-            if target_activity_at:
-                entry["target_activity"] = target_activity_at
+            entry["controller"] = max(at, entry.get("controller") or at)
+            # A controller heartbeat is not evidence of native activity.
         self.transact(mutate)
 
     def heartbeat(self, binding_id):
@@ -504,112 +556,98 @@ class BindingStore:
             lambda d: dict(d["heartbeats"].get(binding_id, {})), save=False)
 
     def record_activity(self, binding_id, at, fingerprint=None):
-        """Record target activity for one observed terminal fingerprint.
-
-        Re-observing the unchanged terminal evidence returns the
-        originally recorded time, never a refreshed one. ``at=None``
-        clears activity (a new turn with no terminal evidence of its
-        own). Returns the authoritative activity time.
-        """
-        def mutate(d):
-            entry = d["heartbeats"].setdefault(binding_id, {})
-            if at is None:
-                entry.pop("target_activity", None)
-                entry.pop("activity_fingerprint", None)
-                return None
-            if fingerprint is not None \
-                    and entry.get("activity_fingerprint") == fingerprint \
-                    and entry.get("target_activity"):
-                return entry["target_activity"]
-            entry["target_activity"] = at
-            entry["activity_fingerprint"] = fingerprint
-            return at
-
-        return self.transact(mutate)
+        """Legacy observation cannot replace stable native evidence."""
+        return self.activity_state(binding_id).get("target_activity")
 
     @staticmethod
     def _supersede_activity(entry):
-        """Retain cleared/superseded evidence so it cannot resurrect.
-
-        An incomplete history read that later omits the newer turn must
-        not make the earlier turn's DONE the apparent current outcome
-        again: superseded fingerprints are remembered durably and the
-        adapter refuses to reclassify them as current.
-        """
         fingerprint = entry.get("activity_fingerprint")
         if fingerprint:
             superseded = entry.setdefault("superseded_activity", [])
-            superseded.append({
-                "fingerprint": fingerprint,
-                "turn_id": entry.get("activity_turn"),
-                "target_activity": entry.get("target_activity")})
-            del superseded[:-50]
+            if not any(item.get("fingerprint") == fingerprint for item in superseded):
+                superseded.append({"fingerprint": fingerprint,
+                                   "turn_id": entry.get("activity_turn"),
+                                   "target_activity": entry.get("target_activity")})
 
     def activity_state(self, binding_id):
-        """Durable activity evidence: fingerprint, turn identity, time."""
         def read(d):
             entry = d["heartbeats"].get(binding_id, {})
             superseded = entry.get("superseded_activity") or []
             return {"fingerprint": entry.get("activity_fingerprint"),
                     "turn_id": entry.get("activity_turn"),
+                    "current_turn": entry.get("current_turn"),
+                    "current_turn_at": entry.get("current_turn_at"),
+                    "evidence_id": entry.get("activity_evidence_id"),
                     "target_activity": entry.get("target_activity"),
-                    "superseded_fingerprints": [
-                        s.get("fingerprint") for s in superseded
-                        if isinstance(s, dict)],
-                    "superseded_turns": [
-                        s.get("turn_id") for s in superseded
-                        if isinstance(s, dict)]}
+                    "superseded_fingerprints": [s.get("fingerprint") for s in superseded],
+                    "superseded_turns": [s.get("turn_id") for s in superseded]}
         return self.transact(read, save=False)
 
-    def record_activity_evidence(self, binding_id, fingerprint, turn_id, at):
-        """Record terminal evidence keyed by stable turn/message identity.
+    def observe_current_turn(self, binding_id, turn_id, native_at, visible_turns,
+                             *, proven_new=False):
+        """Advance a durable native-user frontier, including unterminated turns.
 
-        ``at`` is the native evidence time carried by the target entry
-        itself (or None when the target reports no time); it is never
-        the observation time. Evidence for an unchanged fingerprint is
-        IMMUTABLE: re-recording it changes neither the turn identity
-        nor the time, even if a later read carries a different native
-        time. Returns the recorded activity time (possibly None).
+        Do not reclassify a previously seen earlier id as current. An unseen
+        turn must follow the prior frontier in the same history, or have a
+        strictly later native time. Position alone is not native identity.
         """
         def mutate(d):
             entry = d["heartbeats"].setdefault(binding_id, {})
-            if "activity_fingerprint" in entry \
-                    and entry.get("activity_fingerprint") == fingerprint:
-                return entry.get("target_activity")
-            if entry.get("activity_fingerprint") \
-                    and entry.get("activity_turn") != turn_id:
+            old = entry.get("current_turn") or entry.get("activity_turn")
+            old_at = entry.get("current_turn_at")
+            earlier = set(entry.get("earlier_turns") or [])
+            if turn_id in earlier or any(s.get("turn_id") == turn_id
+                    for s in entry.get("superseded_activity", [])
+                    if s.get("turn_id") != old):
+                return False
+            if old and old != turn_id:
+                if (native_at is not None and old_at is not None and native_at < old_at):
+                    return False
+                if not proven_new and old not in visible_turns[:-1] and not (
+                        native_at is not None and old_at is not None and native_at > old_at):
+                    return False
+                earlier.add(old)
                 self._supersede_activity(entry)
-            entry["activity_fingerprint"] = fingerprint
-            entry["activity_turn"] = turn_id
-            if at is not None:
-                entry["target_activity"] = at
+                for key in ("target_activity", "activity_fingerprint", "activity_turn",
+                            "activity_evidence_id"):
+                    entry.pop(key, None)
+            earlier.update(visible_turns[:-1])
+            entry["earlier_turns"] = sorted(earlier)
+            if old != turn_id or "current_turn" not in entry:
+                entry["current_turn"] = turn_id
+                entry["current_turn_at"] = native_at
+            return True
+        return self.transact(mutate)
+
+    def record_activity_evidence(self, binding_id, fingerprint, turn_id, at,
+                                 evidence_id=None):
+        """Native evidence time is immutable, even across status text edits."""
+        def mutate(d):
+            entry = d["heartbeats"].setdefault(binding_id, {})
+            if (entry.get("current_turn") not in (None, turn_id)
+                    or fingerprint == entry.get("activity_fingerprint")
+                    or any(s.get("fingerprint") == fingerprint
+                           for s in entry.get("superseded_activity", []))):
+                return entry.get("target_activity")
+            self._supersede_activity(entry)
+            times = entry.setdefault("native_evidence_times", {})
+            if evidence_id:
+                # First observed native time, including unknown, wins.
+                at_value = times.setdefault(evidence_id, at)
             else:
+                at_value = at
+            entry.update(activity_fingerprint=fingerprint, activity_turn=turn_id,
+                         activity_evidence_id=evidence_id)
+            if at_value is None:
                 entry.pop("target_activity", None)
-            return entry.get("target_activity")
+            else:
+                entry["target_activity"] = at_value
+            return at_value
         return self.transact(mutate)
 
     def clear_activity_for_new_turn(self, binding_id, turn_id):
-        """Clear stale terminal activity only for a genuinely new turn.
-
-        An incomplete history read that temporarily drops the evidence
-        entry keeps the recorded fingerprint/activity: when the same
-        turn's evidence reappears it cannot acquire a fresh timestamp.
-        Cleared evidence is retained as superseded so a later partial
-        read showing only the old turn cannot resurrect it. Returns the
-        surviving activity time (possibly None).
-        """
-        def mutate(d):
-            entry = d["heartbeats"].setdefault(binding_id, {})
-            recorded = entry.get("activity_turn")
-            if recorded is not None and turn_id is not None \
-                    and recorded != turn_id:
-                self._supersede_activity(entry)
-                entry.pop("target_activity", None)
-                entry.pop("activity_fingerprint", None)
-                entry.pop("activity_turn", None)
-                return None
-            return entry.get("target_activity")
-        return self.transact(mutate)
+        """Legacy caller cannot advance a frontier without native evidence."""
+        return self.activity_state(binding_id).get("target_activity")
 
     # -- delivery journal ----------------------------------------------
     # Identity is binding generation + logical message_id + exact digest
@@ -618,7 +656,27 @@ class BindingStore:
     # delivery.
     @staticmethod
     def journal_key(binding_id, generation, message_id, digest):
-        return f"{binding_id}|{generation}|{message_id}|{digest}"
+        return json.dumps([binding_id, generation, message_id, digest], separators=(",", ":"))
+
+    @staticmethod
+    def _unresolved_delivery_in(data, binding_id, generation):
+        return any(j.get("binding_id") == binding_id
+                   and j.get("generation", 1) == generation
+                   and j.get("state", "pending") in ("pending", "unknown")
+                   for j in data["journal"].values())
+
+    def has_unresolved_delivery(self, binding_id, generation):
+        return self.transact(lambda d: self._unresolved_delivery_in(
+            d, binding_id, generation), save=False)
+
+    def delivery_evidence(self, binding_id, generation, status, relay_version):
+        def read(d):
+            return next((e for e in reversed(list(d["journal"].values()))
+                         if e.get("binding_id") == binding_id
+                         and e.get("generation") == generation and e.get("state") == status
+                         and e.get("relay_version") == relay_version and e.get("receipt")
+                         and e.get("attempt_id")), None)
+        return self.transact(read, save=False)
 
     def journal_find(self, binding_id, generation, message_id):
         """The one entry for this logical message (any digest), or None."""
@@ -634,11 +692,9 @@ class BindingStore:
     def journal_get(self, binding_id, message_id, digest, generation=1):
         # Exact generation-aware key only. Generation-less legacy entries
         # never satisfy a lookup for a specific generation.
-        def read(d):
-            entry = d["journal"].get(
-                self.journal_key(binding_id, generation, message_id, digest))
-            return copy.deepcopy(entry) if entry is not None else None
-        return self.transact(read, save=False)
+        entry = self.journal_find(binding_id, generation, message_id)
+        return entry if entry is not None and entry.get("generation") == generation \
+            and entry.get("digest") == digest else None
 
     SETTLED_STATES = frozenset(
         {"accepted", "woken", "resumed", "queued", "read"})
@@ -653,7 +709,8 @@ class BindingStore:
 
     def journal_claim(self, binding_id, generation, message_id, digest,
                       marker, payload="", pre_count=None, pre_ids=None,
-                      boundary_at=None):
+                      boundary_at=None, logical_payload=None, attempt_id=None,
+                      relay_version=None):
         """Atomically admit one logical delivery, in one transaction.
 
         Returns ``{"outcome", "key", "entry"}`` where outcome is
@@ -679,13 +736,12 @@ class BindingStore:
                     # digest alone, decides identity: changed text under
                     # an unchanged digest is a conflict, never a reuse of
                     # the original receipt.
-                    recorded_payload = entry.get("payload") or ""
+                    recorded_payload = entry.get("logical_payload", entry.get("payload")) or ""
+                    candidate = logical_payload if logical_payload is not None else payload
                     payload_conflict = (
                         entry.get("digest") != digest
-                        or (recorded_payload and payload
-                            and recorded_payload != payload)
-                        or (recorded_payload and not payload
-                            and entry.get("state") in self.SETTLED_STATES))
+                        or (recorded_payload and recorded_payload != candidate)
+                        or (not recorded_payload and entry.get("state") in self.SETTLED_STATES))
                     if payload_conflict:
                         entry.setdefault("conflicts", []).append({
                             "digest": digest, "marker": marker,
@@ -714,6 +770,9 @@ class BindingStore:
                         fresh["pre_count"] = pre_count
                         fresh["pre_ids"] = sorted(pre_ids or [])
                         fresh["boundary_at"] = boundary_at
+                    if attempt_id is not None:
+                        fresh.update(attempt_id=attempt_id, logical_payload=logical_payload,
+                                     relay_version=relay_version)
                     d["journal"][key] = fresh
                     return {"outcome": "acquired", "key": key,
                             "entry": copy.deepcopy(fresh)}
@@ -724,6 +783,9 @@ class BindingStore:
                 entry["pre_count"] = pre_count
                 entry["pre_ids"] = sorted(pre_ids or [])
                 entry["boundary_at"] = boundary_at
+            if attempt_id is not None:
+                entry.update(attempt_id=attempt_id, logical_payload=logical_payload,
+                             relay_version=relay_version)
             d["journal"][key] = entry
             return {"outcome": "acquired", "key": key,
                     "entry": copy.deepcopy(entry)}
@@ -732,15 +794,21 @@ class BindingStore:
 
     def journal_pending(self, binding_id, message_id, digest, marker,
                         generation=1, payload=""):
-        key = self.journal_key(binding_id, generation, message_id, digest)
+        """Legacy pending entry still uses exclusive logical admission."""
+        claim = self.journal_claim(binding_id, generation, message_id, digest,
+                                   marker, payload=payload)
+        if claim["outcome"] == "conflict":
+            raise ValueError("conflicting logical delivery identity")
+        return claim["key"]
 
-        def mutate(d):
-            entry = d["journal"].setdefault(key, self._new_entry(
-                binding_id, generation, message_id, digest, marker, payload))
-            if payload and not entry.get("payload"):
-                entry["payload"] = payload
-            return key
-        return self.transact(mutate)
+    def journal_entry_key(self, binding_id, generation, message_id, digest):
+        def read(d):
+            for key, entry in d["journal"].items():
+                if (entry.get("binding_id") == binding_id and entry.get("generation") == generation
+                        and entry.get("message_id") == message_id and entry.get("digest") == digest):
+                    return key
+            return None
+        return self.transact(read, save=False)
 
     def journal_result(self, key, result: DeliveryResult):
         """Settle an entry monotonically.
@@ -749,9 +817,17 @@ class BindingStore:
         overwritten by a later unknown/refused observation.
         """
         def mutate(d):
-            entry = d["journal"].setdefault(key, {"observations": [],
-                                                  "conflicts": []})
+            entry = d["journal"].get(key)
+            if entry is None:
+                return None
+            if any(getattr(result, k) != entry.get(k) for k in (
+                    "binding_id", "message_id", "digest")):
+                return copy.deepcopy(entry)
             if entry.get("state") in self.SETTLED_STATES:
+                return copy.deepcopy(entry)
+            if entry.get("attempt_id") and result.status.value not in self.SETTLED_STATES | {"unknown"}:
+                # This relay has no affirmative non-submission evidence after
+                # an attempted effect. A caller refusal cannot reopen it.
                 return copy.deepcopy(entry)
             entry.update(state=result.status.value, receipt=result.receipt,
                          reason=result.reason, at=time.time())
@@ -777,27 +853,16 @@ class BindingStore:
         return self.transact(mutate)
 
     def journal_forget(self, key):
-        """Drop an entry affirmatively known never to have been submitted."""
-        self.transact(lambda d: d["journal"].pop(key, None))
-
-    def journal_attach_boundary(self, key, boundary, pre_ids, boundary_at=None):
-        """Record the pre-submission history boundary for an entry.
-
-        Persisted BEFORE send_text is invoked, so a crash after submit
-        reconciles only against history appended after this boundary:
-        matching entries already present before the send are historical,
-        never proof of this attempt. Retained for compatibility; the
-        adapter's submission path records the boundary atomically with
-        the claim via ``journal_claim(..., pre_count=...)``.
-        """
+        """Do not erase a possibly submitted or settled operation."""
         def mutate(d):
             entry = d["journal"].get(key)
-            if entry is not None:
-                entry["pre_count"] = boundary
-                entry["pre_ids"] = sorted(pre_ids or [])
-                entry["boundary_at"] = boundary_at
-            return copy.deepcopy(entry) if entry is not None else None
-        return self.transact(mutate)
+            if entry and entry.get("state") in ("refused", "unsupported"):
+                d["journal"].pop(key)
+        self.transact(mutate)
+
+    def journal_attach_boundary(self, key, boundary, pre_ids, boundary_at=None):
+        """A legacy claim cannot acquire retroactive submission evidence."""
+        return self.transact(lambda d: d["journal"].get(key), save=False)
 
 
 class RestartBudget:
@@ -858,18 +923,19 @@ class RestartBudget:
         def mutate(d):
             entry = self._entry_in(d, binding_id)
             cap = entry["cap"]  # stored cap wins; never overwritten
-            if kind == "crash":
+            blocked = kind == "crash" and entry["consumed"] >= cap
+            if kind == "crash" and not blocked:
                 entry["consumed"] += 1
-            entry["events"].append({"kind": kind, "at": at,
+            entry["events"].append({"kind": kind, "at": at, "blocked": blocked,
                                     "consumed": entry["consumed"]})
-            return {"cap": cap, "consumed": entry["consumed"]}
+            return {"cap": cap, "consumed": entry["consumed"], "blocked": blocked}
 
         result = self.store.transact(mutate)
         cap, consumed = result["cap"], result["consumed"]
-        if kind == "crash" and consumed > cap:
+        if result["blocked"]:
             return Observation(
                 LivenessStatus.BLOCKED, binding_id=binding_id,
-                reason=(f"restart cap exhausted: {consumed - 1} automatic restarts "
+                reason=(f"restart cap exhausted: {consumed} automatic restarts "
                         f"used of cap {cap}"),
                 next_mover="the named manual receiver for this binding", at=at)
         status = (LivenessStatus.WAITING if kind == "waiting-resume"
