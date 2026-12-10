@@ -808,6 +808,28 @@ class BindingStore:
         return cls._conflicting_task_available(data, key, observed)
 
     @classmethod
+    def _schedule_native_reserved_elsewhere(cls, data, key, observed):
+        """An unresolved foreign reservation is evidence of conflicting custody.
+
+        Distinguish it from a merely stale readback of an already disposed
+        task. This check never grants the receiving assignment ownership.
+        """
+        native_id, binding_id = observed["native_id"], observed["binding_id"]
+        for other_key, existing in data["schedule_installations"].items():
+            if (other_key != key and existing.get("binding_id") != binding_id
+                    and existing.get("native_id") == native_id
+                    and cls._schedule_disposition_in(data, other_key) is None):
+                return True
+        for other_key, tasks in data["schedule_task_conflicts"].items():
+            if other_key == key:
+                continue
+            entry = tasks.get(native_id)
+            if (entry is not None and entry["observation"].get("binding_id") != binding_id
+                    and not cls._conflicting_task_released(entry)):
+                return True
+        return False
+
+    @classmethod
     def _conflicting_task_available(cls, data, key, observed):
         from .schedule import readback_time
         for other_key, tasks in data["schedule_task_conflicts"].items():
@@ -862,9 +884,10 @@ class BindingStore:
         against later native changes. Until successor activation, a newer
         verified observation of the same task assigned to the old generation
         supersedes that receipt for accounting, without authorizing an install.
-        Independently verified additional task IDs are retained as accounting
-        conflicts, never as a second authorized installation. True means the
-        observation was retained, not that the task is authorized or conformant.
+        Independently verified additional task IDs or first discoveries of
+        tasks reserved by other bindings are retained as accounting conflicts,
+        never as a second authorized installation. True means the observation
+        was retained, not that the task is authorized or conformant.
         """
         from .schedule import installation_observation_error
         if installation_observation_error(plan, observed) is not None:
@@ -889,13 +912,16 @@ class BindingStore:
                     and (key in d["writer_retirements"] or key in d["custody_transfers"]))):
                 return False
             old = d["schedule_installations"].get(key)
-            if old and old.get("native_id") != observed["native_id"]:
+            if ((old and old.get("native_id") != observed["native_id"])
+                    or observed["native_id"] in d["schedule_task_conflicts"].get(key, {})):
                 if observed["observed_at"] < binding.get("created_at", 0):
                     return False
                 # A different task can remain installed even if the primary
                 # task was positively disabled or rebound. Its own exact
                 # observation is sufficient to block handover; don't compare
-                # its time with a receipt about a DIFFERENT native ID.
+                # its time with a receipt about a DIFFERENT native ID. An
+                # already recorded conflict stays on its own disable frontier,
+                # even if a foreign reservation has since been released.
                 return self._record_conflicting_task_in(d, key, observed)
             if disposition is not None:
                 from .schedule import readback_time
@@ -943,6 +969,11 @@ class BindingStore:
                         or old.get("observed_at", 0) >= observed["observed_at"]):
                 return False  # no stale or equal-time contradictory overwrite
             if not self._schedule_native_available(d, key, observed):
+                if old is None and self._schedule_native_reserved_elsewhere(d, key, observed):
+                    # No primary installation yet. Keep the independently
+                    # verified contradiction without claiming this task or
+                    # changing the foreign binding's reservation/disposition.
+                    return self._record_conflicting_task_in(d, key, observed)
                 return False
             d["schedule_installations"][key] = copy.deepcopy(observed)
             return True
@@ -1120,6 +1151,8 @@ class BindingStore:
         def read(d):
             if not self._conflicting_tasks_accounted_in(d, key):
                 return "additional verified native scheduler tasks are unresolved; positive disable evidence required"
+            if observed.get("native_id") in d["schedule_task_conflicts"].get(key, {}):
+                return "native task is conflict evidence, not a primary installation; disable receipt is historical"
             if any(existing.get("binding_id") == binding_id
                     and type(existing.get("generation")) is int
                     and existing["generation"] < generation
