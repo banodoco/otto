@@ -98,6 +98,16 @@ def eff_fix(ctx, bound):
 def eff_shape(ctx, bound):
     return "not-an-effect"
 
+def eff_edit_status(ctx, bound):
+    target = Path(ctx.root) / "notes" / "ready.md"
+    def apply():
+        text = target.read_text(encoding="utf-8")
+        target.write_text(text.replace("| approved |", "| withdrawn |", 1),
+                          encoding="utf-8")
+        return "edited-status"
+    return Effect("edit-status", "change",
+                  lambda: "| approved |" in target.read_text(encoding="utf-8"), apply)
+
 class ResultEffect(Effect):
     result_fields = ("number",)
     def confirmed_result(self):
@@ -140,6 +150,7 @@ def register_rules(workspace):
             "test.write-note": RuleEntry(eff_write),
             "test.maybe-write": RuleEntry(eff_maybe),
             "test.fix": RuleEntry(eff_fix),
+            "test.edit-status": RuleEntry(eff_edit_status),
             "test.shape-effect": RuleEntry(eff_shape),
             "test.post-issue": RuleEntry(eff_post, result_fields=("number",)),
         },
@@ -226,6 +237,64 @@ inputs = { target = { binding = "target" }, field = { literal = "Note" }, value 
 
 def note_set(*, authority=True, effect=SET_FIELD_EFFECT):
     return NOTE_SET.replace("__AUTHORITY__", AUTHORITY if authority else "").replace("__EFFECTS__", effect)
+
+
+POSTS_NOTE_MD = """# Ready
+
+**Status:** proposed
+
+## Posts
+
+| Deliverable | Channel | Planned | Status | Approved by | Link |
+| --- | --- | --- | --- | --- | --- |
+| creative-work | scratch-x | 2026-12-11 | approved | POM | — |
+| creative-work | scratch-discord | 2026-12-11 | approved | POM | — |
+| making-of | scratch-x | 2026-12-11 | approved | POM | — |
+| making-of | scratch-discord | 2026-12-11 | approved | POM | — |
+"""
+
+POST_ROW_EFFECT = '''[[effects]]
+id = "mark-posted"
+builtin = "update-row"
+inputs = { target = { binding = "post" }, values = { Status = { literal = "posted" }, Link = { literal = "https://example.invalid/x" } } }
+'''
+
+EDIT_STATUS_EFFECT = '''[[effects]]
+id = "edit-status"
+rule = "test.edit-status"
+inputs = {}
+'''
+
+
+def post_row(*, extra_effect=""):
+    return f'''version = 1
+name = "post-row"
+description = "Update one Posts row by compound key"
+arguments = [
+  {{ name = "record", type = "string", position = 1, required = true }},
+  {{ name = "session", type = "string", flags = ["--session"], required = true }},
+]
+[state]
+reader = "test.actor-state"
+[[bindings]]
+name = "piece"
+kind = "record"
+record_kind = "note"
+id = {{ arg = "record" }}
+[[bindings]]
+name = "post"
+kind = "row"
+owner = "piece"
+section = "Posts"
+header = ["Deliverable", "Channel", "Planned", "Status", "Approved by", "Link"]
+key_columns = ["Deliverable", "Channel", "Planned"]
+key = [{{ literal = "creative-work" }}, {{ literal = "scratch-x" }}, {{ literal = "2026-12-11" }}]
+[authority]
+actor = {{ state = "actor" }}
+allowed = {{ state = "allowed_actors" }}
+roles = ["manager"]
+source = "test/authority.md#post-row"
+{extra_effect}{POST_ROW_EFFECT}'''
 
 
 class DeclarationTests(unittest.TestCase):
@@ -674,6 +743,100 @@ record = { target = "row", values = { Progress = { result = "post.number" } } }
         self.assertIn("| PLAN-1 do the thing | 42 |",
                       (self.root / "notes/ready.md").read_text(encoding="utf-8"))
         self.assertEqual(self.calls().count("post-apply"), 1)
+
+    def test_every_declared_builtin_resolves_through_builtins_module(self):
+        # DT-3c: no DT-2 inline copies remain in declarations.py.
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from otto import builtins as builtins_module
+        from otto import declarations as declarations_module
+        from otto.transitions import Effect as _Effect
+
+        for helper in ("_row_transform_effect", "_set_record_field",
+                       "_append_effect", "_append_resolve"):
+            self.assertFalse(hasattr(declarations_module, helper), helper)
+        fake = _Effect("fake", "change", lambda: False, lambda: None)
+        seen_effects = []
+
+        def fake_effect_for(name, *, root, workspace=None, bound, source=""):
+            seen_effects.append(name)
+            return [fake]
+
+        workspace = SimpleNamespace(root=self.root)
+        with patch.object(builtins_module, "effect_for", fake_effect_for):
+            for builtin in sorted(declarations_module.EFFECT_BUILTINS):
+                made, _ = declarations_module._builtin_effects(
+                    workspace, None, {"builtin": builtin}, {}, {}, "src")
+                self.assertEqual(made, [fake])
+        self.assertEqual(seen_effects, sorted(declarations_module.EFFECT_BUILTINS))
+        self.assertEqual(set(seen_effects), set(builtins_module.EFFECT_BUILTINS))
+        seen_guards = []
+
+        def fake_guard(name, bound, source, actor=None):
+            seen_guards.append(name)
+            return []
+
+        with patch.object(builtins_module, "guard", fake_guard):
+            for builtin in sorted(declarations_module.GUARD_BUILTINS):
+                self.assertEqual(
+                    declarations_module._builtin_guard(builtin, {}, "src"), [])
+        self.assertEqual(seen_guards, sorted(declarations_module.GUARD_BUILTINS))
+        self.assertEqual(set(seen_guards), set(builtins_module.GUARD_BUILTINS))
+
+    def test_builtin_guard_through_declaration(self):
+        guard = ('[[guards]]\nid = "status-ok"\nbuiltin = "field-in"\n'
+                 'inputs = { record = { binding = "target" }, '
+                 'field = { literal = "Status" }, '
+                 'values = { literal = ["proposed"] } }\n'
+                 'source = "test/source.md#status"')
+        body = note_set().replace(
+            '[[guards]]\nid = "ready"\nrule = "test.ready"\ninputs = {}\n'
+            'source = "test/source.md#ready"', guard)
+        self.write_workspace(declarations={"note-set.toml": body})
+        code, out, err = self.cli("transition", "note-set", "ready",
+                                  "--session", "sess-1")
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("**Note:** ready",
+                      (self.root / "notes/ready.md").read_text(encoding="utf-8"))
+        denied = body.replace('["proposed"]', '["active"]')
+        (self.root / "transitions" / "note-set.toml").write_text(
+            denied, encoding="utf-8")
+        code, out, err = self.cli("transition", "note-set", "ready",
+                                  "--session", "sess-1")
+        self.assertEqual(code, 1, out + err)
+        self.assertIn("field-in-denied", out)
+
+    def test_compound_key_update_row_uses_shared_writer(self):
+        (self.root / "notes" / "ready.md").write_text(POSTS_NOTE_MD,
+                                                      encoding="utf-8")
+        self.write_workspace(declarations={"post-row.toml": post_row()})
+        code, out, err = self.cli("transition", "post-row", "ready",
+                                  "--session", "sess-1")
+        self.assertEqual(code, 0, out + err)
+        text = (self.root / "notes" / "ready.md").read_text(encoding="utf-8")
+        self.assertIn("| creative-work | scratch-x | 2026-12-11 | posted | POM | "
+                      "https://example.invalid/x |", text)
+        self.assertEqual(text.count("| approved |"), 3)
+        code, out, err = self.cli("transition", "post-row", "ready",
+                                  "--session", "sess-1")
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("no-op", out)
+
+    def test_compound_key_update_row_refuses_intervening_edit(self):
+        (self.root / "notes" / "ready.md").write_text(POSTS_NOTE_MD,
+                                                      encoding="utf-8")
+        self.write_workspace(declarations={
+            "post-row.toml": post_row(extra_effect=EDIT_STATUS_EFFECT)})
+        code, out, err = self.cli("transition", "post-row", "ready",
+                                  "--session", "sess-1")
+        self.assertEqual(code, 1, out + err)
+        self.assertIn("application failed", out + err)
+        text = (self.root / "notes" / "ready.md").read_text(encoding="utf-8")
+        self.assertIn("| creative-work | scratch-x | 2026-12-11 | withdrawn |",
+                      text)
+        self.assertNotIn("posted", text)
+        self.assertNotIn("https://example.invalid/x", text)
 
     def test_config_directory_rules_validation(self):
         # Directory-only needs no adapter.
