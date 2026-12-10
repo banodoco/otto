@@ -261,6 +261,133 @@ class RefusalTests(MilestoneFixture):
             table(categories={"planned": "pending"})
 
 
+class ColonReferenceTests(MilestoneFixture):
+    """Colon-bearing owner IDs and keys never resolve by final-colon split."""
+
+    def test_competing_typed_interpretations_are_refused_at_the_row(self):
+        # project:alpha owns "phase:review"; project:alpha:phase owns
+        # "review". The token project:alpha:phase:review matches both
+        # interpretations and must not silently select the done one.
+        dependent = row("build", state="active",
+                        prerequisites="project:alpha:phase:review")
+        text_beta = document(dependent)
+        line = text_beta.splitlines().index(dependent) + 1
+        files = {
+            "projects/alpha/plan.md": document(
+                row("phase:review", state="planned")),
+            "projects/alpha-phase/plan.md": document(
+                row("review", state="complete")),
+            "projects/beta/plan.md": text_beta,
+        }
+        with self.assertRaises(LocatedError) as caught:
+            self.read(files, [
+                ("project", "alpha", "projects/alpha/plan.md"),
+                ("project", "alpha:phase", "projects/alpha-phase/plan.md"),
+                ("project", "beta", "projects/beta/plan.md"),
+            ])
+        message = str(caught.exception)
+        self.assertIn("ambiguous milestone prerequisite "
+                      "'project:alpha:phase:review'", message)
+        self.assertIn("phase:review", message)
+        source = caught.exception.source
+        self.assertEqual(f"{source.path}:{source.line}",
+                         f"projects/beta/plan.md:{line}")
+
+    def test_colon_owner_id_typed_reference_resolves_when_unambiguous(self):
+        files = {
+            "projects/alpha-phase/plan.md": document(
+                row("review", state="complete")),
+            "projects/beta/plan.md": document(row(
+                "build", state="active",
+                prerequisites="project:alpha:phase:review")),
+        }
+        milestones = self.read(files, [
+            ("project", "alpha:phase", "projects/alpha-phase/plan.md"),
+            ("project", "beta", "projects/beta/plan.md"),
+        ])
+        build = next(m for m in milestones if m.identity.key == "build")
+        self.assertEqual(build.prerequisites[0].owner,
+                         RecordRef("project", "alpha:phase"))
+        self.assertEqual(build.prerequisites[0].key, "review")
+
+    def test_colon_owner_id_bare_reference_resolves_when_unambiguous(self):
+        files = {
+            "projects/alpha-phase/plan.md": document(
+                row("review", state="complete")),
+            "projects/beta/plan.md": document(row(
+                "build", state="active", prerequisites="alpha:phase:review")),
+        }
+        milestones = self.read(files, [
+            ("project", "alpha:phase", "projects/alpha-phase/plan.md"),
+            ("project", "beta", "projects/beta/plan.md"),
+        ])
+        build = next(m for m in milestones if m.identity.key == "build")
+        self.assertEqual(build.prerequisites[0].owner,
+                         RecordRef("project", "alpha:phase"))
+        self.assertEqual(build.prerequisites[0].key, "review")
+
+    def test_colon_key_same_owner_reference_resolves(self):
+        files = {"projects/alpha/plan.md": document(
+            row("phase:review", state="complete"),
+            row("build", state="active", prerequisites="phase:review"),
+        )}
+        milestones = self.read(files, [("project", "alpha", "projects/alpha/plan.md")])
+        by_key = {m.identity.key: m for m in milestones}
+        self.assertEqual(by_key["build"].prerequisites[0].key, "phase:review")
+        assessed = {a.milestone.identity.key: a.status
+                    for a in assess_milestones(milestones, as_of="2026-12-01")}
+        self.assertEqual(assessed["build"], "ready")
+
+    def test_colon_key_bare_reference_resolves_when_unambiguous(self):
+        files = {
+            "projects/alpha/plan.md": document(
+                row("phase:review", state="complete")),
+            "projects/beta/plan.md": document(row(
+                "build", state="active", prerequisites="alpha:phase:review")),
+        }
+        milestones = self.read(files, [
+            ("project", "alpha", "projects/alpha/plan.md"),
+            ("project", "beta", "projects/beta/plan.md"),
+        ])
+        build = next(m for m in milestones if m.identity.key == "build")
+        self.assertEqual(build.prerequisites[0].owner, RecordRef("project", "alpha"))
+        self.assertEqual(build.prerequisites[0].key, "phase:review")
+
+    def test_colon_key_typed_reference_resolves_when_unambiguous(self):
+        files = {
+            "projects/alpha/plan.md": document(
+                row("phase:review", state="complete")),
+            "projects/beta/plan.md": document(row(
+                "build", state="active",
+                prerequisites="project:alpha:phase:review")),
+        }
+        milestones = self.read(files, [
+            ("project", "alpha", "projects/alpha/plan.md"),
+            ("project", "beta", "projects/beta/plan.md"),
+        ])
+        build = next(m for m in milestones if m.identity.key == "build")
+        self.assertEqual(build.prerequisites[0].owner, RecordRef("project", "alpha"))
+        self.assertEqual(build.prerequisites[0].key, "phase:review")
+
+    def test_competing_same_owner_and_bare_interpretations_are_refused(self):
+        # alpha's own "phase:review" competes with project:phase's
+        # "review" for the token phase:review written on alpha.
+        files = {
+            "projects/alpha/plan.md": document(
+                row("phase:review", state="planned"),
+                row("build", state="active", prerequisites="phase:review"),
+            ),
+            "projects/phase/plan.md": document(row("review", state="complete")),
+        }
+        with self.assertRaisesRegex(
+                LocatedError,
+                r"ambiguous milestone prerequisite 'phase:review'"):
+            self.read(files, [
+                ("project", "alpha", "projects/alpha/plan.md"),
+                ("project", "phase", "projects/phase/plan.md"),
+            ])
+
+
 class ChronologyTests(MilestoneFixture):
     def assess_one(self, due, as_of, state="active", **overrides):
         files = {"projects/alpha/plan.md": document(row("a", state=state, due=due))}

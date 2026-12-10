@@ -15,8 +15,9 @@ absolute instant, date-only values anchored at 00:00 UTC for mixed
 comparison only, and a valid unset due value undated (ordered after set
 values, never due and never overdue). No second lexical ordering exists
 here. Unknown state words, types and prerequisite references, invalid
-due values, ambiguous owner references and prerequisite cycles are
-located refusals at the milestone's own row.
+due values, ambiguous owner references, competing prerequisite
+interpretations (colon-bearing owner IDs or keys) and prerequisite
+cycles are located refusals at the milestone's own row.
 """
 from __future__ import annotations
 
@@ -175,54 +176,112 @@ def _prerequisite_tokens(raw):
 
 
 def _resolve_prerequisite(token, milestone, written, owner_refs=()):
-    """Resolve one authored prerequisite reference to exactly one milestone."""
+    """Resolve one authored prerequisite reference to exactly one milestone.
+
+    Canonical owner IDs and milestone keys may both contain colons, so a
+    token is never split at a fixed position. Every grammatically valid
+    interpretation is enumerated — a same-owner key (the whole token), a
+    bare ``owner-id:key`` reference at any colon, and a typed
+    ``kind:owner-id:key`` reference at any later colon — against the
+    milestones actually written. Exactly one distinct matching milestone
+    binds; two or more distinct matches are competing interpretations
+    and are refused at the dependent's row rather than silently picked.
+    A bare interpretation whose owner ID is shared by several read
+    owners is ambiguous in its own right, even when only one of them
+    carries the named key.
+    """
     location = milestone.row.source
-    parts = token.split(":")
-    if len(parts) == 1:
-        identity = MilestoneIdentity(milestone.identity.owner,
-                                     milestone.identity.table, parts[0])
-        if identity in written:
-            return identity
+    known_owners = set(owner_refs) | {identity.owner for identity in written}
+    matches: dict = {}
+    ambiguous_bare: list = []
+
+    def note(identity, via_ambiguous_bare=False):
+        matches.setdefault(identity, False)
+        if via_ambiguous_bare:
+            matches[identity] = True
+
+    # Same-owner interpretation: the whole token is this table's key,
+    # which may itself contain colons.
+    same_owner = MilestoneIdentity(milestone.identity.owner,
+                                   milestone.identity.table, token)
+    if same_owner in written:
+        note(same_owner)
+
+    colon_at = [index for index, char in enumerate(token) if char == ":"]
+
+    # Bare-owner interpretations: owner ID is everything before a colon,
+    # the key everything after it; both may contain further colons.
+    for index in colon_at:
+        owner_id, key = token[:index], token[index + 1:]
+        if not owner_id or not key:
+            continue
+        owners = {owner for owner in known_owners if owner.id == owner_id}
+        if len(owners) > 1:
+            ambiguous_bare.append(owners)
+        for identity in written:
+            if identity.owner in owners and identity.key == key:
+                note(identity, via_ambiguous_bare=len(owners) > 1)
+
+    # Typed interpretations: the kind is everything before the first
+    # colon and any later colon separates owner ID from key.
+    if len(colon_at) >= 2:
+        kind = token[:colon_at[0]]
+        rest = token[colon_at[0] + 1:]
+        for offset, char in enumerate(rest):
+            if char != ":":
+                continue
+            owner_id, key = rest[:offset], rest[offset + 1:]
+            if not owner_id or not key:
+                continue
+            try:
+                owner = RecordRef(kind, owner_id)
+            except ValueError:
+                continue
+            for identity in written:
+                if identity.owner == owner and identity.key == key:
+                    note(identity)
+
+    if len(matches) > 1:
+        names = ", ".join(str(match) for match in sorted(matches, key=str))
         raise LocatedError(
             location,
-            f"unknown milestone prerequisite {token!r} for {milestone.identity}: "
-            f"no milestone with key {parts[0]!r} in table "
-            f"{milestone.identity.table!r} of {milestone.identity.owner}")
-    if len(parts) == 2:
-        # Owner uniqueness is established independently of the milestone
-        # key: every read owner (including one whose declared table held
-        # no rows) sharing the bare ID makes the reference ambiguous,
-        # even when only one such owner carries the named key.
-        known_owners = set(owner_refs) | {identity.owner for identity in written}
-        owners = {owner for owner in known_owners if owner.id == parts[0]}
-        if len(owners) > 1:
-            names = ", ".join(str(owner) for owner in sorted(owners, key=str))
-            raise LocatedError(
-                location,
-                f"ambiguous milestone prerequisite {token!r} for "
-                f"{milestone.identity}: owners {names}")
-        key = parts[1]
-    else:
+            f"ambiguous milestone prerequisite {token!r} for "
+            f"{milestone.identity}: competing matches {names}")
+    if len(matches) == 1:
+        identity, via_ambiguous_bare = next(iter(matches.items()))
+        if not via_ambiguous_bare:
+            return identity
+        # The sole match arrived through an ambiguous bare split; name
+        # that split's owners (every read owner sharing the bare ID).
+        owners = next((group for group in ambiguous_bare
+                       if identity.owner in group), {identity.owner})
+        names = ", ".join(str(owner) for owner in sorted(owners, key=str))
+        raise LocatedError(
+            location,
+            f"ambiguous milestone prerequisite {token!r} for "
+            f"{milestone.identity}: owners {names}")
+    if ambiguous_bare:
+        owners = ambiguous_bare[0]
+        names = ", ".join(str(owner) for owner in sorted(owners, key=str))
+        raise LocatedError(
+            location,
+            f"ambiguous milestone prerequisite {token!r} for "
+            f"{milestone.identity}: owners {names}")
+    parts = token.split(":")
+    if len(parts) >= 3:
         try:
-            owner = RecordRef.parse(":".join(parts[:-1]))
+            RecordRef.parse(":".join(parts[:-1]))
         except ValueError:
             raise LocatedError(
                 location,
                 f"malformed milestone prerequisite {token!r} for "
                 f"{milestone.identity}") from None
-        owners = {owner}
-        key = parts[-1]
-    matches = sorted((identity for identity in written
-                      if identity.owner in owners and identity.key == key),
-                     key=str)
-    if len(matches) == 1:
-        return matches[0]
-    if matches:
-        names = ", ".join(str(match) for match in matches)
+    if len(parts) == 1:
         raise LocatedError(
             location,
-            f"ambiguous milestone prerequisite {token!r} for "
-            f"{milestone.identity}: matches {names}")
+            f"unknown milestone prerequisite {token!r} for {milestone.identity}: "
+            f"no milestone with key {parts[0]!r} in table "
+            f"{milestone.identity.table!r} of {milestone.identity.owner}")
     raise LocatedError(
         location,
         f"unknown milestone prerequisite {token!r} for {milestone.identity}")
