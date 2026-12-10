@@ -812,6 +812,88 @@ class QuietTests(unittest.TestCase):
         self.assertEqual(health._slot_occurrences(after.get("members")[0], after, at(50)), [])
         self.assertEqual(signals(board_health([], after, now=at(50)), "quiet"), [])
 
+    def test_historical_slot_mapping_disambiguates_partially_identified_current_receipts(self):
+        at = lambda mm: NOW.replace(hour=10, minute=mm)
+        member = self.member(slots=[600, 630], binding_generation=2,
+                             binding_id="bind-2", schedule_version="v2",
+                             schedule_applicable_from=at(15).isoformat())
+        settings = health_settings({"members": [member], "quiet_missed_slots": 1})
+
+        def receipt(mid, cid, scheduled, started):
+            body = ("binding_id: bind-2\nbinding_generation: 2\nschedule_version: v2\n"
+                    "slot_id: slot-A\n")
+            if scheduled is not None:
+                body += f"scheduled_for: {at(scheduled).isoformat()}\n"
+            if started is not None:
+                body += f"tick_started_at: {at(started).isoformat()}\n"
+            return obs(msg(mid, kind="TICK", body=body), cid,
+                       at(started) if started is not None else None)
+
+        historical = receipt("historical", 1, 0, 5)
+        ambiguous = receipt("partially-identified", 2, None, 35)
+        current_untimed = receipt("current-untimed", 3, 30, None)
+        # Review witness: the 10:35 start could still be a late receipt for
+        # 10:00. The untimed current mapping proves no current execution.
+        for order in ([historical, ambiguous, current_untimed],
+                      [current_untimed, ambiguous, historical],
+                      [ambiguous, historical]):
+            with self.subTest(order=[o.message.message_id for o in order]):
+                report = board_health(order, settings, now=at(40))
+                quiet = signals(report, "quiet")
+                self.assertEqual(len(quiet), 1)
+                self.assertEqual(quiet[0]["coverage"], "unknown")
+                self.assertEqual(report["signal_coverage"]["quiet"]["state"], "unevaluable")
+                entry = report["roster"][0]
+                self.assertIsNone(entry["last_tick_at"])
+                self.assertIsNone(entry["last_tick_scheduled_for"])
+                self.assertEqual(entry["coverage"]["tick_slot"], "unknown")
+                diagnostics = {d["message_id"]: d for d in report["diagnostics"]}
+                self.assertEqual(diagnostics["historical"]["classification"], "other-schedule-scope")
+                self.assertEqual(diagnostics["historical"]["scheduled_for"], at(0).isoformat())
+                self.assertEqual(diagnostics["partially-identified"]["classification"],
+                                 "unresolved-schedule-scope")
+                self.assertIsNone(diagnostics["partially-identified"]["scheduled_for"])
+                self.assertIn("unresolved-schedule-scope", health.render_report(report))
+
+        # An independently and explicitly timed current receipt still
+        # serves its occurrence; the ambiguous later start cannot replace it.
+        current = receipt("current", 4, 30, 32)
+        for extra in ([], [ambiguous], [ambiguous, current_untimed]):
+            with self.subTest(extra=[o.message.message_id for o in extra]):
+                report = board_health([current, historical, *extra], settings, now=at(40))
+                self.assertEqual(signals(report, "quiet"), [])
+                self.assertEqual(report["signal_coverage"]["quiet"]["state"], "measured-healthy")
+                entry = report["roster"][0]
+                self.assertEqual(entry["last_tick_at"], at(32).isoformat())
+                self.assertEqual(entry["last_tick_scheduled_for"], at(30).isoformat())
+                self.assertEqual(entry["last_tick_slot_id"], "slot-A")
+                self.assertEqual(entry["coverage"]["tick_slot"], "unknown" if extra else "resolved")
+
+        # Without evidence of historical use, the unique explicit current
+        # mapping may still resolve the partially identified current receipt.
+        old_version = obs(msg("old-version", kind="TICK", body=(
+            historical.message.body.replace("schedule_version: v2", "schedule_version: v1"))),
+            5, at(5))
+        for extra in ([], [old_version]):
+            with self.subTest(unrelated=[o.message.message_id for o in extra]):
+                report = board_health([current_untimed, ambiguous, *extra], settings, now=at(40))
+                self.assertEqual(signals(report, "quiet"), [])
+                self.assertEqual(report["roster"][0]["last_tick_at"], at(35).isoformat())
+                self.assertEqual(report["roster"][0]["last_tick_scheduled_for"], at(30).isoformat())
+
+        # Quarantined conflicting logical receipts are not execution proof,
+        # but their historical claims cannot make an opaque mapping unique.
+        conflict = receipt("historical", 6, 0, 6)
+        report = board_health([historical, conflict, ambiguous, current_untimed],
+                              settings, now=at(40))
+        self.assertEqual(signals(report, "quiet")[0]["coverage"], "unknown")
+        self.assertIsNone(report["roster"][0]["last_tick_at"])
+        self.assertEqual({d["classification"] for d in report["diagnostics"]},
+                         {"logical-conflict", "unresolved-schedule-scope"})
+        report = board_health([historical, conflict, current], settings, now=at(40))
+        self.assertEqual(signals(report, "quiet"), [])
+        self.assertEqual(report["roster"][0]["last_tick_at"], at(32).isoformat())
+
     def test_applicable_scope_settings_file_round_trip_and_refusal(self):
         member = self.member(slots=[600], schedule_applicable_from="2026-12-10T10:55:00+01:00")
         with tempfile.TemporaryDirectory() as tmp:

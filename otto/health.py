@@ -47,7 +47,9 @@ Historical expected slots require a member's explicit schedule_applicable_from
 UTC slot table and applicable lateness bound jointly took effect. That bound is
 pinned to occurrences within this declared scope; a change to any of these facts
 requires a new applicability start. Previous scopes are not evaluated using the
-current declaration. Without this evidence quiet coverage is unknown, even for
+current declaration. Historical slot-ID use still constrains the interpretation
+of receipts without an explicit occurrence; it never serves a current slot.
+Without applicability evidence quiet coverage is unknown, even for
 a supported generation-one binding. The roster retains the applicability start.
 The verified board continuation position, not the native issue number, orders
 all logical events. Offline fixture arrays declare segment order by first
@@ -879,8 +881,9 @@ def _tick_for_current_binding(item, tick, members):
     # Even a receipt naming the current identity may refer to a slot before
     # this expectation became applicable (e.g. a changed lateness bound).
     # Its scheduled time takes precedence over a later start. Reject it
-    # before named-slot reconciliation so it cannot bind or poison a current
-    # occurrence. Do not mask malformed or contradictory evidence this way.
+    # as current execution, but retain its ID as disambiguation evidence
+    # for partially identified receipts. Do not mask malformed or
+    # contradictory evidence this way.
     applicable_from = _schedule_applicable_from(member)
     occurrence = tick.scheduled_for or tick.started_at
     if (tick.state in ("valid", "untimed") and applicable_from is not None
@@ -897,8 +900,11 @@ def _reconciled_ticks(observations, settings, now, conflicts=()):
     A later receipt for that ID may only serve the same occurrence. Retain
     the earliest valid start for each resolved ID, never a later duplicate
     as a different execution. Inconsistent or missing mappings are unknown.
+    Prior applicability scopes constrain assignment of receipts without an
+    explicit occurrence, even when the binding and version have not changed.
     """
     ticks, named, poisoned = [], {}, set()
+    historical_slots = set()
     members = {(m["role"], m["session"]): m for m in settings.get("members")}
 
     def key(item, tick):
@@ -910,7 +916,11 @@ def _reconciled_ticks(observations, settings, now, conflicts=()):
             tick = _tick_evidence(item, settings, now)
             if tick is not None:
                 tick = _tick_for_current_binding(item, tick, members)
-                if (tick.slot_id and tick.state not in _HISTORICAL_TICK_STATES
+                if tick.slot_id and tick.state == "other-schedule-scope":
+                    # Even quarantined historical claims cannot prove a
+                    # current mapping unique. They never serve an occurrence.
+                    historical_slots.add(key(item, tick))
+                elif (tick.slot_id and tick.state not in _HISTORICAL_TICK_STATES
                         and tick.state != "unresolved-binding"):
                     poisoned.add(key(item, tick))
     for item in _ordered(observations):
@@ -919,6 +929,8 @@ def _reconciled_ticks(observations, settings, now, conflicts=()):
             continue
         tick = _tick_for_current_binding(item, tick, members)
         if tick.state in _HISTORICAL_TICK_STATES or tick.state == "unresolved-binding":
+            if tick.slot_id and tick.state == "other-schedule-scope":
+                historical_slots.add(key(item, tick))
             ticks.append((item, tick))
         elif tick.slot_id:
             named.setdefault(key(item, tick), []).append((item, tick))
@@ -936,6 +948,22 @@ def _reconciled_ticks(observations, settings, now, conflicts=()):
             poisoned.update(identities)
 
     for identity, receipts in named.items():
+        if identity in historical_slots:
+            # This ID has evidence of use before the current applicability
+            # start. A late start lacking scheduled_for could belong to that
+            # scope, even if a separate receipt names a current occurrence.
+            # Never lend the current mapping to such a receipt. Preserve
+            # independently explicit current receipts and existing invalid/
+            # conflicting evidence handling.
+            explicit = []
+            for item, tick in receipts:
+                if tick.scheduled_for is None and tick.state in ("valid", "untimed"):
+                    ticks.append((item, replace(tick, state="unresolved-schedule-scope")))
+                else:
+                    explicit.append((item, tick))
+            receipts = explicit
+            if not receipts:
+                continue
         scheduled = {tick.scheduled_for for _, tick in receipts
                      if tick.scheduled_for is not None}
         bound = next(iter(scheduled)) if len(scheduled) == 1 else None
@@ -1084,7 +1112,11 @@ def _quiet_findings(members, observations, settings, now, scope=None,
                 unresolved_slot = True
             elif tick.state == "invalid":
                 invalid_tick = True
-            elif tick.state == "untimed" or tick.started_at is None:
+            elif (tick.state in ("untimed", "unresolved-schedule-scope")
+                  or tick.started_at is None):
+                # Ambiguous cross-scope receipts cannot serve a current slot.
+                # They make missing execution uncertain, but cannot undo
+                # independent proof of an already served current occurrence.
                 untimed_tick = True
             else:
                 ticks.append((tick.started_at, tick.scheduled_for))
@@ -1117,7 +1149,7 @@ def _quiet_findings(members, observations, settings, now, scope=None,
             findings.append(Finding(
                 "quiet", subject, member_scope,
                 "slot tick evidence is untimed, malformed, contradictory, "
-                "future-dated or has unresolved slot/binding identity and cannot be timed conclusively",
+                "future-dated or has unresolved slot/binding/schedule-scope identity and cannot be timed conclusively",
                 threshold_text,
                 settings.source("quiet_missed_slots"), "warning",
                 evidence, "unknown", member["role"],
@@ -1984,7 +2016,7 @@ def build_roster(members, observations, settings, now, *,
     for item, tick in tick_receipts:
         actor = _actor_of(item)
         entry = entries[actor]
-        if tick.state in ("unresolved-slot", "unresolved-binding"):
+        if tick.state in ("unresolved-slot", "unresolved-binding", "unresolved-schedule-scope"):
             uncertain_actors.add(actor)
         if tick.state == "valid" and tick.started_at is not None and (
                 entry["last_tick_at"] is None
@@ -2182,7 +2214,8 @@ def board_health(observations, settings, *, now=None, expected_run=None,
     tick_receipts = _reconciled_ticks(observations, settings, now, conflicts)
     for item, tick in tick_receipts:
         if (tick.state in _HISTORICAL_TICK_STATES
-                or tick.state in ("unresolved-slot", "unresolved-binding")):
+                or tick.state in ("unresolved-slot", "unresolved-binding",
+                                  "unresolved-schedule-scope")):
             diagnostics.append({
                 "comment_id": item.comment_id, "segment_issue": item.segment_issue,
                 "segment_position": item.segment_position,
@@ -2191,10 +2224,14 @@ def board_health(observations, settings, *, now=None, expected_run=None,
                     "unresolved-binding": "tick cannot be bound to the declared binding and schedule",
                     "other-binding": "tick belongs to a different or retired binding/schedule",
                     "other-schedule-scope": "tick precedes the declared schedule applicability start",
+                    "unresolved-schedule-scope": ("slot ID also has historical use; receipt lacks "
+                                                  "an explicit occurrence to establish its scope"),
                 }[tick.state],
                 "slot_id": tick.slot_id, "binding_id": tick.binding_id,
                 "binding_generation": tick.binding_generation,
                 "schedule_version": tick.schedule_version, "evidence": item.evidence,
+                "scheduled_for": tick.scheduled_for.isoformat() if tick.scheduled_for else None,
+                "tick_started_at": tick.started_at.isoformat() if tick.started_at else None,
                 "payload_digest": item.payload_digest,
                 "message_id": item.message.message_id, "run": item.message.run})
     findings.extend(_quiet_findings(members, observations, settings, now,
