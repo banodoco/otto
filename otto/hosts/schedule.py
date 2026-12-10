@@ -241,6 +241,13 @@ def diagnose_installation(plan, observed=None, *, recorded=None, disposition=Non
     """
     diagnosis = diagnose_schedule(plan, observed if observed is not None else recorded)
     if disposition is not None:
+        disposed_at, installed_at = readback_time(disposition), readback_time(recorded)
+        if disposed_at is not None and installed_at is not None and installed_at > disposed_at:
+            return {"status": "unknown", "historical_status": diagnosis["status"],
+                    "reason": "newer verified installation contradicts the prior schedule disposition; "
+                              "handover requires fresh disable/rebind evidence",
+                    "source": "contradictory recorded readback", "disposition": disposition.get("state"),
+                    "frontier_at": installed_at}
         return {"status": "unknown", "historical_status": diagnosis["status"],
                 "reason": "generation has a durable schedule release/rebind receipt; "
                           "no current installation can be asserted for this generation",

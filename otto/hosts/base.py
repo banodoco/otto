@@ -207,7 +207,8 @@ class HostAdapter:
 def _empty_store():
     return {"bindings": {}, "restart": {}, "journal": {}, "heartbeats": {},
             "custody_transfers": {}, "retired_bindings": {}, "writer_retirements": {},
-            "relay_claims": {}, "schedule_installations": {}, "schedule_dispositions": {}}
+            "relay_claims": {}, "schedule_installations": {}, "schedule_dispositions": {},
+            "schedule_disposition_history": {}}
 
 
 class BindingStore:
@@ -797,23 +798,64 @@ class BindingStore:
         its newest observation so handover and readback use the same frontier.
         Closing the browser tab does not invalidate independent scheduler
         evidence: the assigned writer has not yet been retired.
-        A handover disposition is final for its generation; the next writer
-        must activate its own binding before installing another task.
+        A handover receipt is evidence of a past disposition, not a guarantee
+        against later native changes. Until successor activation, a newer
+        verified observation of the same task assigned to the old generation
+        supersedes that receipt for accounting, without authorizing an install.
         """
         from .schedule import installation_observation_error
         if installation_observation_error(plan, observed) is not None:
             return False
         def mutate(d):
             binding = d["bindings"].get(plan.binding_id)
-            if (not binding or not self._verified(binding) or self._unresolved(binding)
+            key = self._transfer_key(plan.binding_id, plan.generation)
+            disposition = d["schedule_dispositions"].get(key)
+            # The old binding may already have a writer retirement/transfer
+            # receipt, but remains the authoritative assignment until put_binding
+            # activates the successor. Independent contradictory evidence must
+            # still be admitted in that interval, not mistaken for a new install.
+            if (not binding or self._unresolved(binding)
+                    or not binding.get("relay_authority")
                     or binding.get("relay_authority") != d.get("relay_authority")
                     or binding.get("generation") != plan.generation
                     or binding.get("session") != plan.session
                     or binding.get("actor") != plan.role or binding.get("run") != plan.run):
                 return False
-            key = self._transfer_key(plan.binding_id, plan.generation)
-            if key in d["schedule_dispositions"]:
-                return False  # handover is final for the old generation
+            if not (self._verified(binding) or (disposition and binding.get("custody") == "retired"
+                    and (key in d["writer_retirements"] or key in d["custody_transfers"]))):
+                return False
+            old = d["schedule_installations"].get(key)
+            if disposition is not None:
+                from .schedule import readback_time
+                # Only the existing exact native task can contradict a prior
+                # release/rebind. Its new observation must advance BOTH the
+                # installation and disposition frontiers. Retain the old
+                # receipt (including its initial successor readback) verbatim;
+                # _schedule_disposition_in no longer considers it accounting.
+                disposed_at = readback_time(disposition)
+                old_at = readback_time(old)
+                if (not old or old_at is None or disposed_at is None
+                        or disposition.get("relay_authority") != binding["relay_authority"]
+                        or old.get("native_id") != observed["native_id"]
+                        or (disposition.get("previous") or {}).get("native_id") != observed["native_id"]
+                        or observed["observed_at"] <= disposed_at):
+                    return False
+                if old == observed:
+                    return True
+                if observed["observed_at"] <= old_at:
+                    return False
+                if disposition.get("state") == "rebound":
+                    successor = disposition.get("successor") or {}
+                    next_key = self._transfer_key(successor.get("binding_id"), successor.get("generation"))
+                    provisional = d["schedule_installations"].get(next_key)
+                    # No activated successor exists here. Its provisional
+                    # evidence is historical and cannot hide the reversion.
+                    if (provisional != disposition.get("successor_readback")
+                            or readback_time(provisional) is None
+                            or observed["observed_at"] <= readback_time(provisional)):
+                        return False
+                d["schedule_installations"][key] = copy.deepcopy(observed)
+                return True
             # Refuse a legacy successor whose earlier task was not accounted for.
             if any(existing.get("binding_id") == plan.binding_id
                     and type(existing.get("generation")) is int
@@ -821,7 +863,6 @@ class BindingStore:
                     and not self._schedule_accounted_in(d, key=k)
                     for k, existing in d["schedule_installations"].items()):
                 return False
-            old = d["schedule_installations"].get(key)
             if old == observed:
                 return True  # exact idempotent import, not fresh evidence
             if observed["observed_at"] < binding.get("created_at", 0):
@@ -887,6 +928,31 @@ class BindingStore:
                        "evidence": evidence, "disabled": disabled,
                        "governing_owner": governing_owner, "confirmed_by": confirmed_by,
                        "writer": writer, "relay_authority": copy.deepcopy(old["relay_authority"])}
+            prior = d["schedule_dispositions"].get(key)
+            next_key = self._transfer_key(binding_id, generation + 1)
+            superseded = False
+            if prior is not None and readback_time(previous) > (readback_time(prior) or float("inf")):
+                # A later exact-task observation invalidated this disposition.
+                # A new receipt may settle it, but only from the latest native
+                # evidence and without discarding the original disposition.
+                if (prior.get("relay_authority") != old["relay_authority"]
+                        or (prior.get("previous") or {}).get("native_id") != previous["native_id"]
+                        or self._schedule_disposition_in(d, key) is not None):
+                    return False
+                if prior.get("state") == "rebound":
+                    # The next-generation row was a reservation, not an active
+                    # binding. Only supersede that exact provisional readback;
+                    # preserve it inside the archived rebind receipt.
+                    if (d["schedule_installations"].get(next_key) != prior.get("successor_readback")
+                            or prior.get("successor_readback") is None):
+                        return False
+                    superseded = True
+            elif prior is not None:
+                # Existing disposition remains authoritative unless superseded
+                # by newer installation evidence. Permit only exact replay.
+                if rebind:
+                    receipt.update(successor=successor_plan.identity(), successor_readback=copy.deepcopy(observed))
+                return prior == receipt
             if rebind:
                 target = successor_plan.identity()
                 if (target["binding_id"] != binding_id or target["generation"] != generation + 1
@@ -898,18 +964,21 @@ class BindingStore:
                     return False
                 if self._assignment_owner_in(d, {**old, "session": target["session"]}):
                     return False
-                next_key = self._transfer_key(binding_id, generation + 1)
                 receipt.update(successor=target, successor_readback=copy.deepcopy(observed))
-                if key in d["schedule_dispositions"]:
-                    return d["schedule_dispositions"][key] == receipt
-                if next_key in d["schedule_installations"] or any(
-                        k != key and v.get("native_id") == previous["native_id"]
+                if (next_key in d["schedule_installations"] and not superseded) or any(
+                        k != key and not (superseded and k == next_key)
+                        and v.get("native_id") == previous["native_id"]
                         and not self._schedule_accounted_in(d, key=k)
                         for k, v in d["schedule_installations"].items()):
                     return False
                 d["schedule_installations"][next_key] = copy.deepcopy(observed)
-            elif key in d["schedule_dispositions"]:
-                return d["schedule_dispositions"][key] == receipt
+            elif superseded:
+                # The fresh disable settles the reverted task, so the former
+                # provisional successor no longer owns it. Its historical
+                # readback survives in the archived disposition below.
+                d["schedule_installations"].pop(next_key)
+            if prior is not None:
+                d["schedule_disposition_history"].setdefault(key, []).append(copy.deepcopy(prior))
             d["schedule_dispositions"][key] = receipt
             return True
 
@@ -941,6 +1010,11 @@ class BindingStore:
         key = self._transfer_key(binding_id, generation)
         return self.transact(lambda d: (d["schedule_installations"].get(key),
             d["schedule_dispositions"].get(key)), save=False)
+
+    def schedule_disposition_history(self, binding_id, generation):
+        """Earlier handover receipts superseded by later verified native evidence."""
+        key = self._transfer_key(binding_id, generation)
+        return self.transact(lambda d: d["schedule_disposition_history"].get(key, []), save=False)
 
     def schedule_readback_conflict(self, binding_id, generation, observed):
         """Check known task ownership and disposition times across generations."""
