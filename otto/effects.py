@@ -274,12 +274,17 @@ def tick_table_row(root, path, header: tuple[str, ...], key: str, *,
     return _row_effect(root, path, header, key, key_column, task_id, (column,), change, "tick row")
 
 
-def _repository(repo):
+def _repository_name(repo):
+    """One owner/name rule for every GitHub call Otto makes."""
     if (not isinstance(repo, str)
             or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+", repo)
             or repo.split("/")[1] in (".", "..")):
         raise ValueError("GitHub repository must be owner/name")
-    return "/repos/" + repo + "/issues"
+    return repo
+
+
+def _repository(repo):
+    return "/repos/" + _repository_name(repo) + "/issues"
 
 
 def _single_line(value, label):

@@ -24,7 +24,7 @@ def _parser() -> argparse.ArgumentParser:
         epilog=(
             "Commands: new, list, check, views generate, skills build, "
             "skills check, skills install, pipeline list, pipeline show, guidance list, guidance show, "
-            "workstreams, agent-test, transition."
+            "workstreams, agent-test, transition, gh read, gh checks."
         ),
     )
     parser.add_argument("--version", action="store_true", help="show Otto's version")
@@ -83,6 +83,22 @@ def _parser() -> argparse.ArgumentParser:
     impact = commands.add_parser("impact", help="describe affected proof in shadow mode")
     from .impact import add_arguments
     add_arguments(impact)
+
+    gh = commands.add_parser("gh", help="read GitHub on the shared token without exhausting it")
+    gh_commands = gh.add_subparsers(dest="gh_command", required=True)
+    gh_read = gh_commands.add_parser("read", help="cached REST read; an unchanged read is free")
+    gh_read.add_argument("endpoint", help="slash-prefixed REST path, e.g. /repos/owner/name/pulls/1")
+    gh_checks = gh_commands.add_parser(
+        "checks", help="one batched rollup of a pull request's checks, not one call per check")
+    gh_checks.add_argument("repository", help="owner/name")
+    gh_checks.add_argument("number", type=int, help="pull request number")
+    gh_checks.add_argument("--watch", action="store_true",
+                           help="poll until the checks finish or --timeout elapses")
+    gh_checks.add_argument("--interval", type=float, default=60.0, metavar="SECONDS",
+                           help="minimum gap between polls while pending (default 60)")
+    gh_checks.add_argument("--timeout", type=float, default=1800.0, metavar="SECONDS",
+                           help="stop watching after this long (default 1800)")
+    gh_checks.add_argument("--json", action="store_true", help="print the rollup as JSON")
 
     transition = commands.add_parser("transition", help="validate and apply a named transition")
     transition.add_argument("--dry-run", action="store_true", help="show edits and posts without applying")
@@ -916,6 +932,18 @@ def _guidance(args) -> int:
     return 0
 
 
+def _gh(args) -> int:
+    from . import gh
+    if args.gh_command == "read":
+        print(json.dumps(gh.read(args.endpoint), ensure_ascii=False, indent=2))
+        return 0
+    rollup = (gh.watch(args.repository, args.number, interval=args.interval, timeout=args.timeout)
+              if args.watch else gh.checks(args.repository, args.number))
+    print(json.dumps(rollup, ensure_ascii=False, indent=2) if args.json
+          else gh.format_rollup(rollup))
+    return gh.STATES[rollup["state"]]
+
+
 def main(argv: list[str] | None = None) -> int:
     """Dispatch an Otto command and return its exit status."""
     parser = _parser()
@@ -955,6 +983,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "impact":
             from .impact import run
             return run(args.root, args, registry_factory=_workspace_registry)
+        if args.command == "gh":
+            return _gh(args)
         workspace = load_workspace(args.root, validate_registrations=False)
         return _dispatch(args, workspace)
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as exc:
