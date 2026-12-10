@@ -752,5 +752,3 @@ def run_health_command(args):
             print(f"cache: requests={cache_stats['requests']} "
                   f"hits={cache_stats['cache_hits']} misses={cache_stats['cache_misses']}")
     return 1 if report["findings"] else 0
-
-
