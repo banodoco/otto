@@ -1351,7 +1351,17 @@ def _host_command(args) -> int:
     if cmd == "deliver":
         text = (args.text_file.read_text() if args.text_file
                 else args.text or "")
-        digest = args.digest or sha256(text.encode()).hexdigest()
+        computed = sha256(text.encode()).hexdigest()
+        if args.digest and args.digest != computed:
+            result = DeliveryResult(
+                DeliveryStatus.REFUSED, args.binding_id,
+                message_id=args.message_id, digest=args.digest,
+                reason="supplied digest does not match the submitted text; "
+                       "refusing to deliver under a tampered digest",
+                next_mover="the caller: resend with the digest of the exact "
+                           "text, or omit --digest")
+            return emit(result.to_dict(), 1)
+        digest = args.digest or computed
         result = adapter.deliver(binding(), args.message_id, digest, text, mode=args.mode)
         return emit(result.to_dict(), delivery_code(result.status))
     if cmd == "reconcile":

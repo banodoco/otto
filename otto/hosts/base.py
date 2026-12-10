@@ -14,6 +14,7 @@ import fcntl
 import json
 import os
 import tempfile
+import threading
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field, asdict
@@ -215,12 +216,51 @@ class BindingStore:
     its write is applied to the current on-disk state, never over it.
     """
 
+    _lifecycle_registry = {}
+    _lifecycle_registry_guard = threading.Lock()
+
     def __init__(self, state_dir: Path):
         self.state_dir = Path(state_dir)
         self.state_dir.mkdir(parents=True, exist_ok=True)
         self.path = self.state_dir / "hosts.json"
         self._lock_path = self.state_dir / "hosts.json.lock"
+        self._lifecycle_path = self.state_dir / "hosts.json.lifecycle.lock"
         self.data = self._load_fresh()
+
+    @contextmanager
+    def lifecycle_lock(self):
+        """Serialize a whole custody/delivery operation across processes.
+
+        Individual store transactions lock only themselves; this lock is
+        held across check-claim-submit and custody check+transition so
+        two controllers cannot both pass a check before either records
+        its claim. Reentrant for the holding thread (nested adapter
+        operations); held via flock for other processes. The lock file
+        is separate from the per-transaction lock, so transactions
+        inside the operation never deadlock against it.
+        """
+        key = str(self._lifecycle_path.resolve())
+        with BindingStore._lifecycle_registry_guard:
+            entry = BindingStore._lifecycle_registry.setdefault(
+                key, {"rlock": threading.RLock(), "fh": None, "depth": 0})
+        entry["rlock"].acquire()
+        try:
+            if entry["fh"] is None:
+                fh = open(self._lifecycle_path, "a+")
+                fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+                entry["fh"] = fh
+            entry["depth"] += 1
+            try:
+                yield
+            finally:
+                entry["depth"] -= 1
+                if entry["depth"] == 0:
+                    fh = entry["fh"]
+                    entry["fh"] = None
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+                    fh.close()
+        finally:
+            entry["rlock"].release()
 
     # -- durable primitives -------------------------------------------
     def _load_fresh(self):
@@ -283,16 +323,48 @@ class BindingStore:
         with self._locked() as data:
             for section, values in caller.items():
                 if isinstance(values, dict) and isinstance(data.get(section), dict):
-                    data[section].update(values)
+                    if section == "journal":
+                        # Monotonic settlement also holds for the legacy
+                        # merge: a stale snapshot can never overwrite a
+                        # settled receipt.
+                        for jkey, jentry in values.items():
+                            existing = data[section].get(jkey)
+                            if existing is not None \
+                                    and existing.get("state") in self.SETTLED_STATES \
+                                    and jentry.get("state") not in self.SETTLED_STATES:
+                                continue
+                            data[section][jkey] = jentry
+                    else:
+                        data[section].update(values)
                 else:
                     data[section] = values
             self._save_locked(data)
 
     # -- bindings ------------------------------------------------------
-    def put_binding(self, binding: Binding):
+    def put_binding(self, binding: Binding) -> bool:
+        """Record a binding, rejecting stale replacements.
+
+        A snapshot from an older generation, an active snapshot over a
+        retired binding, or a conflicting native id can never overwrite
+        the recorded binding. Returns True when recorded.
+        """
         payload = binding.to_dict()
-        self.transact(lambda d: d["bindings"].__setitem__(
-            binding.binding_id, payload))
+
+        def mutate(d):
+            existing = d["bindings"].get(binding.binding_id)
+            if existing is not None:
+                if existing.get("generation", 1) > payload.get("generation", 1):
+                    return False
+                if existing.get("custody") == "retired" \
+                        and payload.get("custody") != "retired":
+                    return False
+                if existing.get("native_id") and payload.get("native_id") \
+                        and existing["native_id"] != payload["native_id"]:
+                    return False
+            d["bindings"][binding.binding_id] = payload
+            return True
+
+        return self.transact(mutate)
 
     def get_binding(self, binding_id: str) -> Binding | None:
         def read(d):
@@ -318,6 +390,30 @@ class BindingStore:
         return self.transact(
             lambda d: dict(d["heartbeats"].get(binding_id, {})), save=False)
 
+    def record_activity(self, binding_id, at, fingerprint=None):
+        """Record target activity for one observed terminal fingerprint.
+
+        Re-observing the unchanged terminal evidence returns the
+        originally recorded time, never a refreshed one. ``at=None``
+        clears activity (a new turn with no terminal evidence of its
+        own). Returns the authoritative activity time.
+        """
+        def mutate(d):
+            entry = d["heartbeats"].setdefault(binding_id, {})
+            if at is None:
+                entry.pop("target_activity", None)
+                entry.pop("activity_fingerprint", None)
+                return None
+            if fingerprint is not None \
+                    and entry.get("activity_fingerprint") == fingerprint \
+                    and entry.get("target_activity"):
+                return entry["target_activity"]
+            entry["target_activity"] = at
+            entry["activity_fingerprint"] = fingerprint
+            return at
+
+        return self.transact(mutate)
+
     # -- delivery journal ----------------------------------------------
     # Identity is binding generation + logical message_id + exact digest
     # (HB-1 section 5.1). The same logical ID under a changed digest is a
@@ -339,40 +435,106 @@ class BindingStore:
         return self.transact(read, save=False)
 
     def journal_get(self, binding_id, message_id, digest, generation=1):
+        # Exact generation-aware key only. Generation-less legacy entries
+        # never satisfy a lookup for a specific generation.
         def read(d):
             entry = d["journal"].get(
                 self.journal_key(binding_id, generation, message_id, digest))
-            if entry is not None:
-                return copy.deepcopy(entry)
-            # Legacy keys predate generation-aware identity.
-            for candidate in d["journal"].values():
-                if (candidate.get("binding_id") == binding_id
-                        and candidate.get("message_id") == message_id
-                        and candidate.get("digest") == digest):
-                    return copy.deepcopy(candidate)
-            return None
+            return copy.deepcopy(entry) if entry is not None else None
         return self.transact(read, save=False)
 
+    SETTLED_STATES = frozenset(
+        {"accepted", "woken", "resumed", "queued", "read"})
+
+    @staticmethod
+    def _new_entry(binding_id, generation, message_id, digest, marker,
+                   payload=""):
+        return {"binding_id": binding_id, "generation": generation,
+                "message_id": message_id, "digest": digest, "marker": marker,
+                "payload": payload, "state": "pending", "at": time.time(),
+                "observations": [], "conflicts": []}
+
+    def journal_claim(self, binding_id, generation, message_id, digest,
+                      marker, payload=""):
+        """Atomically admit one logical delivery, in one transaction.
+
+        Returns ``{"outcome", "key", "entry"}`` where outcome is
+        ``acquired`` (caller owns the sole right to send), ``settled``
+        (existing receipt stands), ``pending`` (a prior claim may have
+        been submitted; reconcile, never send), or ``conflict`` (same
+        logical id, changed digest; recorded, never sent). Callers
+        hold the lifecycle lock across claim+submit+settle, so two
+        concurrent senders of one logical identity cannot both acquire.
+        """
+        def mutate(d):
+            for key, entry in d["journal"].items():
+                if (entry.get("binding_id") == binding_id
+                        and entry.get("generation", 1) == generation
+                        and entry.get("message_id") == message_id):
+                    if entry.get("digest") != digest:
+                        entry.setdefault("conflicts", []).append({
+                            "digest": digest, "marker": marker,
+                            "payload": payload, "at": time.time(),
+                            "reason": "same logical message_id, changed "
+                                      "payload digest"})
+                        entry.setdefault("observations", []).append(
+                            {"digest": digest, "at": time.time(),
+                             "conflict": True})
+                        return {"outcome": "conflict", "key": key,
+                                "entry": copy.deepcopy(entry)}
+                    state = entry.get("state", "pending")
+                    if state in self.SETTLED_STATES:
+                        return {"outcome": "settled", "key": key,
+                                "entry": copy.deepcopy(entry)}
+                    if state in ("pending", "unknown"):
+                        return {"outcome": "pending", "key": key,
+                                "entry": copy.deepcopy(entry)}
+                    # refused/unsupported: affirmative not-sent outcome.
+                    # This caller alone re-claims the identity.
+                    fresh = self._new_entry(binding_id, generation,
+                                            message_id, digest, marker,
+                                            payload)
+                    fresh["conflicts"] = entry.get("conflicts", [])
+                    d["journal"][key] = fresh
+                    return {"outcome": "acquired", "key": key,
+                            "entry": copy.deepcopy(fresh)}
+            key = self.journal_key(binding_id, generation, message_id, digest)
+            entry = self._new_entry(binding_id, generation, message_id,
+                                    digest, marker, payload)
+            d["journal"][key] = entry
+            return {"outcome": "acquired", "key": key,
+                    "entry": copy.deepcopy(entry)}
+
+        return self.transact(mutate)
+
     def journal_pending(self, binding_id, message_id, digest, marker,
-                        generation=1):
+                        generation=1, payload=""):
         key = self.journal_key(binding_id, generation, message_id, digest)
 
         def mutate(d):
-            d["journal"].setdefault(key, {
-                "binding_id": binding_id, "generation": generation,
-                "message_id": message_id, "digest": digest, "marker": marker,
-                "state": "pending", "at": time.time(), "observations": [],
-                "conflicts": []})
+            entry = d["journal"].setdefault(key, self._new_entry(
+                binding_id, generation, message_id, digest, marker, payload))
+            if payload and not entry.get("payload"):
+                entry["payload"] = payload
             return key
         return self.transact(mutate)
 
     def journal_result(self, key, result: DeliveryResult):
+        """Settle an entry monotonically.
+
+        A settled receipt (accepted/woken/resumed/queued/read) is never
+        overwritten by a later unknown/refused observation.
+        """
         def mutate(d):
             entry = d["journal"].setdefault(key, {"observations": [],
                                                   "conflicts": []})
+            if entry.get("state") in self.SETTLED_STATES:
+                return copy.deepcopy(entry)
             entry.update(state=result.status.value, receipt=result.receipt,
                          reason=result.reason, at=time.time())
-        self.transact(mutate)
+            return copy.deepcopy(entry)
+
+        return self.transact(mutate)
 
     def journal_conflict(self, binding_id, generation, message_id,
                          digest, marker):
@@ -425,6 +587,19 @@ class RestartBudget:
                 return {"cap": self.cap, "consumed": 0, "events": []}
             return copy.deepcopy(entry)
         return self.store.transact(read, save=False)
+
+    def ensure(self, binding_id: str) -> dict:
+        """Persist the authoritative budget entry, including a zero cap.
+
+        The first entry recorded for a binding wins forever; a later
+        budget object never replaces it. Persisting zero matters: a
+        zero-cap invocation must not leave the budget unrecorded for a
+        later larger cap to establish instead.
+        """
+        def mutate(d):
+            return copy.deepcopy(self._entry_in(d, binding_id))
+
+        return self.store.transact(mutate)
 
     def stored_cap(self, binding_id: str) -> int:
         return int(self._read_entry(binding_id)["cap"])

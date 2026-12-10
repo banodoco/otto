@@ -26,6 +26,7 @@ import struct
 import time
 import urllib.error
 import urllib.request
+from contextlib import contextmanager
 from pathlib import Path
 
 from .base import (Binding, BindingStore, Capability, CapabilityName,
@@ -52,10 +53,21 @@ class _WebSocket:
             f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\n"
             "Sec-WebSocket-Version: 13\r\n\r\n").encode())
         buf = b""
+        handshake_deadline = time.time() + timeout
         while b"\r\n\r\n" not in buf:
-            chunk = self.sock.recv(4096)
+            if time.time() >= handshake_deadline:
+                raise RelayUnavailable("websocket handshake timed out")
+            try:
+                chunk = self.sock.recv(4096)
+            except (socket.timeout, TimeoutError) as exc:
+                raise RelayUnavailable(
+                    "websocket handshake timed out") from exc
+            except OSError as exc:
+                raise RelayUnavailable(
+                    f"websocket handshake failed: {exc}") from exc
             if not chunk:
-                raise RelayUnavailable("websocket closed during handshake")
+                raise RelayUnavailable(
+                    "websocket closed (EOF) during handshake")
             buf += chunk
         head, self._pending = buf.split(b"\r\n\r\n", 1)
         if b"101" not in head.splitlines()[0]:
@@ -73,26 +85,54 @@ class _WebSocket:
             hdr = struct.pack("!BBQ", 0x80 | opcode, 0x80 | 127, n)
         self.sock.sendall(hdr + mask + masked)
 
-    def _recv_msg(self) -> bytes:
+    def _fill(self, minimum: int, deadline: float):
+        """Buffer at least ``minimum`` bytes, bounded by ``deadline``.
+
+        An empty recv() is transport EOF, never a retryable pause: it
+        raises RelayUnavailable at once instead of spinning past the
+        caller's deadline. Socket timeouts and OS errors are likewise
+        translated to RelayUnavailable.
+        """
+        while len(self._pending) < minimum:
+            remaining = deadline - time.time()
+            if remaining <= 0:
+                raise RelayUnavailable(
+                    "websocket frame reception timed out")
+            try:
+                self.sock.settimeout(remaining)
+            except (OSError, AttributeError):
+                pass
+            try:
+                chunk = self.sock.recv(65536)
+            except socket.timeout as exc:
+                raise RelayUnavailable(
+                    "websocket frame reception timed out") from exc
+            except OSError as exc:
+                raise RelayUnavailable(
+                    f"websocket recv failed: {exc}") from exc
+            if not chunk:
+                raise RelayUnavailable(
+                    "websocket closed (EOF) during frame reception")
+            self._pending += chunk
+
+    def _recv_msg(self, deadline: float | None = None) -> bytes:
+        if deadline is None:
+            deadline = time.time() + 30
         payload = b""
         while True:
-            while len(self._pending) < 2:
-                self._pending += self.sock.recv(65536)
+            self._fill(2, deadline)
             b0, b1 = self._pending[0], self._pending[1]
             self._pending = self._pending[2:]
             fin, opcode, ln = b0 & 0x80, b0 & 0x0F, b1 & 0x7F
             if ln == 126:
-                while len(self._pending) < 2:
-                    self._pending += self.sock.recv(65536)
+                self._fill(2, deadline)
                 ln = struct.unpack("!H", self._pending[:2])[0]
                 self._pending = self._pending[2:]
             elif ln == 127:
-                while len(self._pending) < 8:
-                    self._pending += self.sock.recv(65536)
+                self._fill(8, deadline)
                 ln = struct.unpack("!Q", self._pending[:8])[0]
                 self._pending = self._pending[8:]
-            while len(self._pending) < ln:
-                self._pending += self.sock.recv(65536)
+            self._fill(ln, deadline)
             frame, self._pending = self._pending[:ln], self._pending[ln:]
             if opcode == 9:
                 self._send_frame(frame, opcode=10)
@@ -112,7 +152,12 @@ class _WebSocket:
         self._send_frame(json.dumps(msg).encode())
         deadline = time.time() + 30
         while time.time() < deadline:
-            got = json.loads(self._recv_msg())
+            raw = self._recv_msg(deadline)
+            try:
+                got = json.loads(raw)
+            except ValueError as exc:
+                raise RelayUnavailable(
+                    f"{method}: undecodable frame: {exc}") from exc
             if got.get("id") == _id[0]:
                 if "error" in got:
                     raise RelayUnavailable(f"{method}: {got['error']}")
@@ -124,6 +169,50 @@ class _WebSocket:
             self.sock.close()
         except OSError:
             pass
+
+
+def entry_role(entry) -> str:
+    return entry.get("role", "") if isinstance(entry, dict) else ""
+
+
+def entry_text(entry) -> str:
+    return entry.get("text", "") if isinstance(entry, dict) else str(entry)
+
+
+def submitted_user_index(entries, marker, payload=None):
+    """Index of the actual submitted USER entry for this delivery.
+
+    The entry must carry the exact binding/generation/message/digest
+    marker and, when the payload is known, the exact submitted payload
+    (marker plus text). Assistant entries, historical markers from an
+    earlier generation, and role-less page text never qualify.
+    """
+    for i, entry in enumerate(entries):
+        if entry_role(entry) != "user":
+            continue
+        text = entry_text(entry)
+        if marker in text and (payload is None or payload in text):
+            return i
+    return None
+
+
+def correlated_activation(entries, marker, payload=None) -> bool:
+    """True only when the turn answering THIS delivery has begun.
+
+    The assistant entry must immediately follow the submitted user
+    entry in the sense that no intervening user turn supersedes it: an
+    assistant reply after another user message answers that later
+    turn, not this delivery.
+    """
+    idx = submitted_user_index(entries, marker, payload)
+    if idx is None:
+        return False
+    for entry in entries[idx + 1:]:
+        if entry_role(entry) == "user":
+            return False
+        if entry_role(entry) == "assistant" and entry_text(entry).strip():
+            return True
+    return False
 
 
 class RelayBackend:
@@ -160,24 +249,12 @@ class RelayBackend:
         return [self.read_text(target_id)]
 
     def activation_for(self, target_id: str, marker: str) -> bool:
-        """A new turn correlated to this delivery: an assistant entry that
-        follows the submitted entry containing ``marker``. A stop button
-        or other page activity alone is not correlated evidence."""
-        entries = self.history_entries(target_id)
-        seen_marker = False
-        for entry in entries:
-            if isinstance(entry, dict):
-                role, text = entry.get("role", ""), entry.get("text", "")
-            else:
-                role, text = "", str(entry)
-            if not seen_marker and marker in text:
-                seen_marker = True
-                continue
-            if seen_marker and role == "assistant" and text.strip():
-                return True
-        # Marker seen but no following assistant entry (or history carries
-        # no roles): no correlated activation evidence.
-        return False
+        """A new turn correlated to this delivery: the assistant entry
+        answering the submitted USER entry carrying ``marker``, with no
+        intervening user turn. A stop button, an assistant-role marker,
+        or page activity alone is not correlated evidence."""
+        return correlated_activation(
+            self.history_entries(target_id), marker)
 
 
 class CdpRelayBackend(RelayBackend):
@@ -290,24 +367,28 @@ class CdpRelayBackend(RelayBackend):
             ws.close()
 
     def activation_for(self, target_id: str, marker: str) -> bool:
-        """True only when an assistant entry follows the submitted user
-        entry containing ``marker`` (a new turn answering that delivery)."""
+        """True only when the assistant entry answering the submitted
+        USER entry carrying ``marker`` has begun (no intervening user
+        turn)."""
         try:
             entries = self.history_entries(target_id)
         except RelayUnavailable:
             return False
-        seen = False
-        for entry in entries:
-            if not seen and marker in entry.get("text", ""):
-                seen = True
-                continue
-            if seen and entry.get("role") == "assistant" \
-                    and entry.get("text", "").strip():
-                return True
-        return False
+        return correlated_activation(entries, marker)
 
 
-def marker_for(message_id: str, digest: str) -> str:
+def marker_for(message_id: str, digest: str, binding_id: str = "",
+               generation=None) -> str:
+    """Native acceptance marker.
+
+    With binding identity and generation the marker binds the exact
+    logical delivery under the exact custody generation: a marker left
+    in a conversation by an earlier generation (or a generation-less
+    legacy marker) can never prove acceptance for a later one.
+    """
+    if binding_id and generation is not None:
+        return (f"[otto-delivery {binding_id} g{generation} "
+                f"{message_id} {digest}]")
     return f"[otto-delivery {message_id} {digest}]"
 
 
@@ -321,6 +402,26 @@ class OmpRelayAdapter(HostAdapter):
                  store: BindingStore | None = None):
         self.backend = backend or CdpRelayBackend()
         self.store = store
+        self._activity_cache = {}   # no-store fallback: fingerprint -> at
+
+    @contextmanager
+    def _lifecycle(self):
+        """Hold the store lifecycle lock across one whole operation.
+
+        Custody check+transition and delivery check+claim+submit+settle
+        are single serialized units; concurrent controllers cannot both
+        pass a check before either records its transition. Without a
+        store there is nothing durable to serialize against.
+        """
+        if self.store is None:
+            yield
+            return
+        with self.store.lifecycle_lock():
+            yield
+
+    def _strong_marker(self, binding, message_id, digest):
+        return marker_for(message_id, digest, binding.binding_id,
+                          binding.generation)
 
     # -- custody -------------------------------------------------------
     def _effective(self, binding: Binding):
@@ -345,7 +446,7 @@ class OmpRelayAdapter(HostAdapter):
             return persisted, ("binding native id conflicts with the recorded "
                                "native id; unauthorized rebinding refused")
         for name in ("native_id", "native_url", "owned", "custody", "run",
-                     "actor", "session"):
+                     "actor", "session", "watermark"):
             value = getattr(persisted, name)
             if value or name in ("owned",):
                 setattr(binding, name, value)
@@ -427,6 +528,10 @@ class OmpRelayAdapter(HostAdapter):
         return version, targets
 
     def capabilities(self, binding: Binding) -> dict[str, Capability]:
+        with self._lifecycle():
+            return self._capabilities_inner(binding)
+
+    def _capabilities_inner(self, binding: Binding) -> dict[str, Capability]:
         caps = {name.value: Capability(name.value, False,
                                        detail="no evidence for this binding")
                 for name in CapabilityName}
@@ -487,13 +592,14 @@ class OmpRelayAdapter(HostAdapter):
         binding creates its own tab -- two bindings starting at the same
         landing URL therefore never adopt each other's tab.
         """
-        eff, err = self._effective(binding)
-        if err:
-            return DeliveryResult(DeliveryStatus.REFUSED, eff.binding_id,
-                                  reason=err,
-                                  next_mover="the binding owner: use the active "
-                                             "generation and recorded native id")
-        return self._start_recorded(eff)
+        with self._lifecycle():
+            eff, err = self._effective(binding)
+            if err:
+                return DeliveryResult(DeliveryStatus.REFUSED, eff.binding_id,
+                                      reason=err,
+                                      next_mover="the binding owner: use the active "
+                                                 "generation and recorded native id")
+            return self._start_recorded(eff)
 
     def _start_recorded(self, binding: Binding) -> DeliveryResult:
         if binding.custody == "retired":
@@ -542,6 +648,25 @@ class OmpRelayAdapter(HostAdapter):
                 receipt=f"adopted:{binding.native_id}",
                 target=binding.native_id,
                 reason="unique exact-URL tab adopted under this binding (not created)")
+        intent = (binding.watermark or {}).get("creation_intent") or {}
+        if intent.get("state") == "pending":
+            # A prior creation may already have produced a tab whose
+            # acknowledgement was lost. Creating another would leave an
+            # unaccounted-for target; unresolved creation never retries
+            # into a second create_target.
+            return DeliveryResult(
+                DeliveryStatus.UNKNOWN, binding.binding_id,
+                reason="unresolved tab-creation intent: a previous creation "
+                       "is unconfirmed and may already have produced a tab; "
+                       "refusing to create a second target",
+                next_mover="the binding owner: verify the relay tab list "
+                           "and record the created tab explicitly")
+        binding.watermark = {**(binding.watermark or {}),
+                             "creation_intent": {
+                                 "state": "pending",
+                                 "url": binding.native_url,
+                                 "at": time.time()}}
+        self._persist(binding)
         try:
             target_id = self.backend.create_target(binding.native_url)
         except RelayUnavailable as exc:
@@ -551,6 +676,12 @@ class OmpRelayAdapter(HostAdapter):
         binding.native_id = target_id
         binding.owned = True
         binding.custody = "created"
+        binding.watermark = {**(binding.watermark or {}),
+                             "creation_intent": {
+                                 "state": "confirmed",
+                                 "url": binding.native_url,
+                                 "target_id": target_id,
+                                 "at": time.time()}}
         self._persist(binding)
         return DeliveryResult(DeliveryStatus.ACCEPTED, binding.binding_id,
                               receipt=f"created:{target_id}", target=target_id,
@@ -587,6 +718,10 @@ class OmpRelayAdapter(HostAdapter):
             return Observation(LivenessStatus.BLOCKED, binding_id=eff.binding_id,
                                reason=result.reason), result
         budget = RestartBudget(self.store, cap=cap)
+        # Persist the authoritative budget first, including cap zero:
+        # a refused zero-cap recovery must not leave the budget for a
+        # later larger cap to establish.
+        budget.ensure(eff.binding_id)
         if kind == "crash" and not budget.can_restart(eff.binding_id):
             obs = Observation(
                 LivenessStatus.BLOCKED, binding_id=eff.binding_id,
@@ -604,24 +739,105 @@ class OmpRelayAdapter(HostAdapter):
             return obs, DeliveryResult(
                 DeliveryStatus.REFUSED, eff.binding_id,
                 reason=obs.reason, next_mover=obs.next_mover)
-        return obs, self._start_recorded(eff)
+        with self._lifecycle():
+            eff, err = self._effective(binding)
+            if err:
+                result = DeliveryResult(DeliveryStatus.REFUSED,
+                                        eff.binding_id, reason=err)
+            else:
+                result = self._recover_prove(eff)
+        if result.status == DeliveryStatus.ACCEPTED:
+            obs.reason = (f"{obs.reason}; recovery proven: {result.reason}")
+            return obs, result
+        # Unproven recovery is never reported STARTING: a surviving or
+        # absent tab is not a restarted/resumed session, and unresolved
+        # custody never creates a replacement.
+        obs.status = LivenessStatus.UNKNOWN
+        obs.reason = f"recovery not proven: {result.reason}"
+        obs.next_mover = (result.next_mover
+                          or "the binding owner: verify the recorded "
+                             "session explicitly")
+        return obs, result
+
+    def _recover_prove(self, binding: Binding) -> DeliveryResult:
+        """Prove an actual restart/resume for ``binding``.
+
+        Presence in the tab list alone proves nothing. A recorded
+        native target must pass exact custody AND answer a submitted-
+        history read (the live session responds); a binding with no
+        recorded target is actually restarted by creating/adopting its
+        tab under the normal start rules. Unresolved creation intent
+        refuses without creating another target.
+        """
+        if binding.custody == "retired":
+            return DeliveryResult(
+                DeliveryStatus.REFUSED, binding.binding_id,
+                reason="binding is retired; cannot recover a retired binding",
+                next_mover="the binding owner: use an active binding")
+        intent = (binding.watermark or {}).get("creation_intent") or {}
+        if intent.get("state") == "pending" and not binding.native_id:
+            return DeliveryResult(
+                DeliveryStatus.UNKNOWN, binding.binding_id,
+                reason="unresolved tab-creation intent: custody is uncertain "
+                       "and no replacement target may be created",
+                next_mover="the binding owner: verify the relay tab list "
+                           "and record the created tab explicitly")
+        if not binding.native_id:
+            return self._start_recorded(binding)
+        try:
+            _, targets = self._probe()
+        except RelayUnavailable as exc:
+            return DeliveryResult(
+                DeliveryStatus.UNKNOWN, binding.binding_id,
+                reason=f"relay unreachable during recovery: {exc}",
+                next_mover="repair the relay, then retry recovery")
+        target, reason = self._custody_check(binding, targets)
+        if target is None:
+            return DeliveryResult(
+                DeliveryStatus.REFUSED, binding.binding_id, reason=reason,
+                next_mover="the binding owner: verify the recorded tab "
+                           "explicitly; no replacement is created")
+        try:
+            entries = self.backend.history_entries(binding.native_id)
+        except RelayUnavailable as exc:
+            return DeliveryResult(
+                DeliveryStatus.UNKNOWN, binding.binding_id,
+                reason=f"recorded session does not answer history reads: "
+                       f"{exc}; a surviving tab is not a recovered session",
+                next_mover="the binding owner: restart the session in the "
+                           "recorded tab, then retry recovery")
+        if not isinstance(entries, list):
+            return DeliveryResult(
+                DeliveryStatus.UNKNOWN, binding.binding_id,
+                reason="recorded session returned no readable history; "
+                       "recovery is not proven",
+                next_mover="the binding owner: verify the recorded session")
+        self._persist(binding)
+        return DeliveryResult(
+            DeliveryStatus.ACCEPTED, binding.binding_id,
+            receipt=f"recovered:{binding.native_id}",
+            target=binding.native_id,
+            reason="exact custody verified and the recorded session "
+                   "answered a submitted-history read (live session, "
+                   "not tab presence alone)")
 
     def deliver(self, binding: Binding, message_id: str, digest: str, text: str,
                 mode: str = "wake") -> DeliveryResult:
         if mode not in ("wake", "resume"):
             return unsupported(binding.binding_id, f"deliver mode {mode!r}",
                                message_id, digest)
-        eff, err = self._effective(binding)
-        if err:
-            return DeliveryResult(DeliveryStatus.REFUSED, eff.binding_id,
-                                  message_id=message_id, digest=digest, reason=err,
-                                  next_mover="the binding owner: use the active generation")
-        if eff.custody == "retired":
-            return DeliveryResult(DeliveryStatus.REFUSED, eff.binding_id,
-                                  message_id=message_id, digest=digest,
-                                  reason="binding is retired; refusing delivery",
-                                  next_mover="the binding owner: use an active binding")
-        return self._deliver(eff, message_id, digest, text, mode)
+        with self._lifecycle():
+            eff, err = self._effective(binding)
+            if err:
+                return DeliveryResult(DeliveryStatus.REFUSED, eff.binding_id,
+                                      message_id=message_id, digest=digest, reason=err,
+                                      next_mover="the binding owner: use the active generation")
+            if eff.custody == "retired":
+                return DeliveryResult(DeliveryStatus.REFUSED, eff.binding_id,
+                                      message_id=message_id, digest=digest,
+                                      reason="binding is retired; refusing delivery",
+                                      next_mover="the binding owner: use an active binding")
+            return self._deliver(eff, message_id, digest, text, mode)
 
     def _receipt(self, binding, message_id, digest):
         return hashlib.sha256(
@@ -629,16 +845,22 @@ class OmpRelayAdapter(HostAdapter):
             .encode()).hexdigest()[:16]
 
     def _deliver(self, binding, message_id, digest, text, mode) -> DeliveryResult:
-        marker = marker_for(message_id, digest)
+        # The caller holds the lifecycle lock across this whole method:
+        # claim, custody check, submit and settlement are one atomic
+        # unit for this logical identity. A concurrent sender of the
+        # same binding+generation+message either waits and then sees
+        # the settled/pending/conflict outcome, or (cross-process) the
+        # flock serializes it the same way.
+        marker = self._strong_marker(binding, message_id, digest)
         payload = f"{marker}\n{text}" if text else marker
         key = None
         if self.store is not None:
-            existing = self.store.journal_find(
-                binding.binding_id, binding.generation, message_id)
-            if existing is not None and existing.get("digest") != digest:
-                self.store.journal_conflict(
-                    binding.binding_id, binding.generation, message_id,
-                    digest, marker)
+            claim = self.store.journal_claim(
+                binding.binding_id, binding.generation, message_id,
+                digest, marker, payload=payload)
+            key = claim["key"]
+            entry = claim["entry"]
+            if claim["outcome"] == "conflict":
                 return DeliveryResult(
                     DeliveryStatus.REFUSED, binding.binding_id,
                     message_id=message_id, digest=digest,
@@ -646,27 +868,22 @@ class OmpRelayAdapter(HostAdapter):
                            "is a conflict, not a new delivery; not sent",
                     next_mover="the named manual receiver: resolve the conflicting "
                                "payload under this logical message_id")
-            if existing is not None:
-                state = existing.get("state", "pending")
-                if state in ("accepted", "woken", "resumed", "queued", "read"):
-                    return DeliveryResult(
-                        DeliveryStatus(state), binding_id=binding.binding_id,
-                        message_id=message_id, digest=digest,
-                        receipt=existing.get("receipt", ""),
-                        reason="already delivered under this generation; "
-                               "existing receipt reused, not resent")
-                if state in ("pending", "unknown"):
-                    # Crash-after-submit (or lost acknowledgement): a previous
-                    # controller may already have sent. Never send again;
-                    # reconcile from the submitted history or pause UNKNOWN.
-                    return self._reconcile_entry(binding, message_id, digest, marker)
-                # refused/unsupported entries are affirmative not-sent
-                # outcomes: a fresh attempt under the same identity is safe.
-                self.store.journal_forget(existing.get("key") or self.store.journal_key(
-                    binding.binding_id, binding.generation, message_id, digest))
-            key = self.store.journal_pending(binding.binding_id, message_id,
-                                             digest, marker,
-                                             generation=binding.generation)
+            if claim["outcome"] == "settled":
+                return DeliveryResult(
+                    DeliveryStatus(entry.get("state", "accepted")),
+                    binding_id=binding.binding_id,
+                    message_id=message_id, digest=digest,
+                    receipt=entry.get("receipt", ""),
+                    target=binding.native_id,
+                    reason="already delivered under this generation; "
+                           "existing receipt reused, not resent")
+            if claim["outcome"] == "pending":
+                # Crash-after-submit (or lost acknowledgement): a previous
+                # controller claimed this identity and may already have
+                # sent. Never send again; reconcile or pause UNKNOWN.
+                return self._reconcile_entry(
+                    binding, message_id, digest, marker,
+                    payload=entry.get("payload") or payload)
         try:
             _, targets = self._probe()
         except RelayUnavailable as exc:
@@ -698,19 +915,15 @@ class OmpRelayAdapter(HostAdapter):
             if key:
                 self.store.journal_result(key, result)
             return result
-        return self._verify(binding, message_id, digest, marker, mode, key)
+        return self._verify(binding, message_id, digest, marker, payload,
+                            mode, key)
 
     def _submitted_entries(self, binding):
         """Submitted history entries for the exact target, or raise."""
         return self.backend.history_entries(binding.native_id)
 
-    @staticmethod
-    def _entry_text(entry):
-        if isinstance(entry, dict):
-            return entry.get("text", "")
-        return str(entry)
-
-    def _verify(self, binding, message_id, digest, marker, mode, key) -> DeliveryResult:
+    def _verify(self, binding, message_id, digest, marker, payload, mode,
+                key) -> DeliveryResult:
         try:
             entries = self._submitted_entries(binding)
         except RelayUnavailable as exc:
@@ -721,20 +934,26 @@ class OmpRelayAdapter(HostAdapter):
             if key:
                 self.store.journal_result(key, result)
             return result
-        if not any(marker in self._entry_text(e) for e in entries):
+        # Acceptance binds the exact delivery: the submitted USER entry
+        # must carry this binding/generation marker and the exact
+        # submitted payload. Assistant-role markers, historical
+        # markers, composer text and tampered payloads do not count.
+        if submitted_user_index(entries, marker, payload) is None:
             result = DeliveryResult(
                 DeliveryStatus.UNKNOWN, binding.binding_id, message_id=message_id,
                 digest=digest,
-                reason="marker not found in a submitted history entry "
-                       "(composer/page text is not acceptance evidence)",
+                reason="exact submitted user entry not found (marker, "
+                       "generation and payload must match a submitted user "
+                       "message; composer/page/assistant text is not "
+                       "acceptance evidence)",
                 next_mover="reconcile by marker; a second send needs affirmative not-sent evidence")
             if key:
                 self.store.journal_result(key, result)
             return result
-        try:
-            correlated = bool(self.backend.activation_for(binding.native_id, marker))
-        except RelayUnavailable:
-            correlated = False
+        # Correlated activation is computed from the same submitted
+        # history, never trusted from a backend flag: the assistant
+        # entry answering this delivery, with no intervening user turn.
+        correlated = correlated_activation(entries, marker, payload)
         if not correlated:
             status = DeliveryStatus.ACCEPTED
             reason = ("marker verified in a submitted history entry; no "
@@ -755,11 +974,17 @@ class OmpRelayAdapter(HostAdapter):
             self.store.journal_result(key, result)
         return result
 
-    def _reconcile_entry(self, binding, message_id, digest, marker) -> DeliveryResult:
+    def _reconcile_entry(self, binding, message_id, digest, marker,
+                         payload=None) -> DeliveryResult:
         """Settle a pending/unknown entry from submitted history. Never sends."""
         key = self.store.journal_key(binding.binding_id, binding.generation,
                                      message_id, digest) \
             if self.store is not None else None
+        if payload is None and self.store is not None:
+            existing = self.store.journal_find(
+                binding.binding_id, binding.generation, message_id)
+            if existing is not None:
+                payload = existing.get("payload") or None
         try:
             _, targets = self._probe()
         except RelayUnavailable as exc:
@@ -793,13 +1018,13 @@ class OmpRelayAdapter(HostAdapter):
             if key:
                 self.store.journal_result(key, result)
             return result
-        if any(marker in self._entry_text(e) for e in entries):
+        if submitted_user_index(entries, marker, payload) is not None:
             result = DeliveryResult(
                 DeliveryStatus.ACCEPTED, binding_id=binding.binding_id,
                 message_id=message_id, digest=digest,
                 receipt=self._receipt(binding, message_id, digest),
                 target=binding.native_id,
-                reason="marker found in a submitted history entry on reconcile; "
+                reason="exact submitted user entry found on reconcile; "
                        "receipt attached without resending (activation is not "
                        "re-evidenced here, so ACCEPTED, not WOKEN/RESUMED)")
             if key:
@@ -816,6 +1041,11 @@ class OmpRelayAdapter(HostAdapter):
         return result
 
     def reconcile(self, binding: Binding, message_id: str, digest: str) -> DeliveryResult:
+        with self._lifecycle():
+            return self._reconcile_inner(binding, message_id, digest)
+
+    def _reconcile_inner(self, binding: Binding, message_id: str,
+                         digest: str) -> DeliveryResult:
         eff, err = self._effective(binding)
         if err:
             return DeliveryResult(DeliveryStatus.REFUSED, eff.binding_id,
@@ -827,7 +1057,7 @@ class OmpRelayAdapter(HostAdapter):
                                   reason="binding is retired; refusing to reconcile "
                                          "against a released tab",
                                   next_mover="the binding owner: use an active binding")
-        marker = marker_for(message_id, digest)
+        marker = self._strong_marker(eff, message_id, digest)
         if self.store is not None:
             entry = self.store.journal_find(eff.binding_id, eff.generation, message_id)
             if entry is not None and entry.get("digest") != digest:
@@ -845,7 +1075,9 @@ class OmpRelayAdapter(HostAdapter):
                                       message_id=message_id, digest=digest,
                                       receipt=entry.get("receipt", ""))
             if entry is not None:
-                return self._reconcile_entry(eff, message_id, digest, marker)
+                return self._reconcile_entry(
+                    eff, message_id, digest, marker,
+                    payload=entry.get("payload") or None)
         # No journal entry: reconcile is still read-only under exact custody.
         try:
             _, targets = self._probe()
@@ -869,13 +1101,13 @@ class OmpRelayAdapter(HostAdapter):
                                   message_id=message_id, digest=digest,
                                   reason=f"cannot read submitted history to reconcile: {exc}",
                                   next_mover="restore relay access, then reconcile; never blind-resend")
-        if any(marker in self._entry_text(e) for e in entries):
+        if submitted_user_index(entries, marker) is not None:
             result = DeliveryResult(
                 DeliveryStatus.ACCEPTED, binding_id=eff.binding_id,
                 message_id=message_id, digest=digest,
                 receipt=self._receipt(eff, message_id, digest),
                 target=eff.native_id,
-                reason="marker found in a submitted history entry on reconcile; "
+                reason="exact submitted user entry found on reconcile; "
                        "receipt attached without sending")
             if self.store is not None:
                 settled = self.store.journal_pending(
@@ -891,13 +1123,21 @@ class OmpRelayAdapter(HostAdapter):
             next_mover="a human/manual receiver decides whether a send is safe")
 
     def observe(self, binding: Binding) -> Observation:
+        with self._lifecycle():
+            return self._observe_inner(binding)
+
+    def _observe_inner(self, binding: Binding) -> Observation:
         """Liveness under exact custody.
 
-        Target presence is not target activity: ``target_activity_at`` is
-        only set when a readable history reports a terminal outcome.
-        Unreadable history stays UNKNOWN (never empty/RUNNING). The
-        current-turn outcome is the last RUN-STATUS reported, not the
-        first anywhere on the page.
+        Evidence is current-turn and role-specific: only RUN-STATUS
+        lines in ASSISTANT entries after the last submitted USER entry
+        count. Historical terminal lines from earlier turns and
+        user-authored status text never become the current outcome,
+        and a new user turn clears the prior terminal state.
+        ``target_activity_at`` is the time that terminal evidence was
+        first observed; re-observing unchanged evidence (or mere tab
+        presence) never refreshes it. Unreadable or role-less history
+        stays UNKNOWN.
         """
         eff, err = self._effective(binding)
         obs = Observation(LivenessStatus.UNKNOWN, binding_id=eff.binding_id)
@@ -926,32 +1166,75 @@ class OmpRelayAdapter(HostAdapter):
             obs.next_mover = "the binding owner: confirm custody before replacing"
             return obs
         try:
-            text = self.backend.read_text(eff.native_id)
+            entries = self.backend.history_entries(eff.native_id)
         except RelayUnavailable as exc:
             obs.reason = (f"target history unreadable: {exc}; unreadable stays "
                           "UNKNOWN, not empty/RUNNING")
             obs.next_mover = "repair relay/page access, then observe again"
             return obs
-        matches = TERMINAL_RE.findall(text or "")
+        if not isinstance(entries, list):
+            obs.reason = ("target history is not role-structured submitted "
+                          "history; cannot classify a current-turn outcome")
+            obs.next_mover = "repair relay/page access, then observe again"
+            return obs
+        roles = [entry_role(e) for e in entries]
+        if entries and not any(roles):
+            obs.reason = ("target history carries no entry roles; page text "
+                          "alone cannot prove a current-turn agent outcome")
+            obs.next_mover = "the target session reports its outcome, or a named manual receiver"
+            return obs
+        last_user = max((i for i, r in enumerate(roles) if r == "user"),
+                        default=-1)
+        turn_no = roles[:last_user + 1].count("user") if last_user >= 0 else 0
+        current_assistant = [entry_text(e) for e in entries[last_user + 1:]
+                             if entry_role(e) == "assistant"]
+        matches = []
+        last_line = ""
+        for text in current_assistant:
+            for m in TERMINAL_RE.finditer(text or ""):
+                matches.append(m.group(1).upper())
+                last_line = m.group(0)
         if matches:
-            outcome = matches[-1].upper()  # current turn: last reported outcome
+            outcome = matches[-1]
             obs.terminal_outcome = outcome
-            obs.target_activity_at = time.time()
+            fingerprint = f"turn{turn_no}|{outcome}|{last_line}"
+            if self.store is not None:
+                obs.target_activity_at = self.store.record_activity(
+                    eff.binding_id, time.time(), fingerprint)
+            else:
+                cached = self._activity_cache.get(eff.binding_id)
+                if cached is None or cached[0] != fingerprint:
+                    cached = (fingerprint, time.time())
+                    self._activity_cache[eff.binding_id] = cached
+                obs.target_activity_at = cached[1]
             obs.status = {"DONE": LivenessStatus.DONE, "BLOCKED": LivenessStatus.BLOCKED,
                           "WAITING": LivenessStatus.WAITING,
                           "RUNNING": LivenessStatus.RUNNING}[outcome]
-            reason = "current (last) RUN-STATUS in target history (reported outcome)"
+            reason = ("current-turn assistant RUN-STATUS (reported outcome)")
             if len(matches) > 1:
-                reason += f"; {len(matches)} RUN-STATUS lines seen, last wins"
+                reason += f"; {len(matches)} RUN-STATUS lines this turn, last wins"
             obs.reason = reason
             return obs
+        # No terminal evidence in the current turn: any earlier DONE is
+        # history, not current activity, and must not be refreshed.
+        if self.store is not None:
+            self.store.record_activity(eff.binding_id, None)
+        else:
+            self._activity_cache.pop(eff.binding_id, None)
+        obs.target_activity_at = None
+        obs.terminal_outcome = ""
         obs.status = LivenessStatus.UNKNOWN
         obs.reason = ("target present under exact custody and readable, but no "
-                      "RUN-STATUS activity reported; presence is not activity")
+                      "current-turn assistant RUN-STATUS reported; presence "
+                      "and historical terminal lines are not activity")
         obs.next_mover = "the target session reports its outcome, or a named manual receiver"
         return obs
 
     def stop(self, binding: Binding) -> DeliveryResult:
+        with self._lifecycle():
+            return self._stop_inner(binding)
+
+    def _stop_inner(self, binding: Binding) -> DeliveryResult:
         eff, err = self._effective(binding)
         if err:
             return DeliveryResult(DeliveryStatus.REFUSED, eff.binding_id,

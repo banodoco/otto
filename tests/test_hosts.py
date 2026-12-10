@@ -2,6 +2,7 @@
 
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -11,7 +12,8 @@ from otto.hosts import Binding, BindingStore, RestartBudget, get_adapter
 from otto.hosts.base import (CapabilityName, DeliveryResult, DeliveryStatus,
                              LivenessStatus)
 from otto.hosts.omp_relay import (OmpRelayAdapter, RelayBackend,
-                                  RelayUnavailable, marker_for)
+                                  RelayUnavailable, _WebSocket,
+                                  correlated_activation, marker_for)
 
 
 class FakeBackend(RelayBackend):
@@ -55,6 +57,9 @@ class FakeBackend(RelayBackend):
 
     def create_target(self, url):
         self._check()
+        delay = getattr(self, "create_delay", 0)
+        if delay:
+            time.sleep(delay)
         self.create_calls += 1
         self._n += 1
         tid = f"T{self._n}"
@@ -72,6 +77,9 @@ class FakeBackend(RelayBackend):
 
     def send_text(self, target_id, text):
         self._check()
+        delay = getattr(self, "send_delay", 0)
+        if delay:
+            time.sleep(delay)
         self.sent.append((target_id, text))
         if not self.submit_on_send:
             # Text sits in the composer, never submitted.
@@ -103,14 +111,7 @@ class FakeBackend(RelayBackend):
         return self.active
 
     def activation_for(self, target_id, marker):
-        seen = False
-        for entry in self.history.get(target_id, []):
-            if not seen and marker in entry["text"]:
-                seen = True
-                continue
-            if seen and entry["role"] == "assistant" and entry["text"].strip():
-                return True
-        return False
+        return correlated_activation(self.history.get(target_id, []), marker)
 
 
 def make(tmp, backend=None):
@@ -203,7 +204,7 @@ class DeliveryTest(unittest.TestCase):
             b = self._started(adapter)
             result = adapter.deliver(b, "m1", "d1", "hello")
             self.assertEqual(result.status, DeliveryStatus.WOKEN)
-            self.assertIn(marker_for("m1", "d1"), backend.pages[b.native_id])
+            self.assertIn(marker_for("m1", "d1", "b1", 1), backend.pages[b.native_id])
             backend.active = False
             backend.respond_on_send = False
             result2 = adapter.deliver(b, "m2", "d2", "again")
@@ -376,18 +377,29 @@ class CrashRecoveryTest(unittest.TestCase):
             adapter, backend, store = make(tmp)
             b = Binding("b1", "omp-relay", native_url="https://example.com/?hb3")
             adapter.start(b)
-            marker = marker_for("m1", "d1")
-            payload = f"{marker}\nhello"
-            # Simulate the crashed controller: pending journal durable, the
-            # send reached the target, then it died before recording a result.
-            backend.send_text(b.native_id, payload)
-            store.journal_pending("b1", "m1", "d1", marker, generation=1)
-            sent_before = len(backend.sent)
+            # Exercise the real submission boundary: deliver() claims the
+            # journal identity, the backend accepts the send, then the
+            # controller dies before any result can be journaled. The
+            # pending claim (with the exact payload) must survive.
+            real_send = backend.send_text
+
+            def crashing_send(tid, text):
+                real_send(tid, text)
+                raise RuntimeError("controller crashed after submit")
+
+            backend.send_text = crashing_send
+            with self.assertRaises(RuntimeError):
+                adapter.deliver(b, "m1", "d1", "hello")
+            backend.send_text = real_send
+            self.assertEqual(len(backend.sent), 1)
+            entry = store.journal_find("b1", 1, "m1")
+            self.assertEqual(entry["state"], "pending")
+            self.assertIn("[otto-delivery b1 g1 m1 d1]", entry["payload"])
             fresh = BindingStore(Path(tmp))
             adapter2 = OmpRelayAdapter(backend=backend, store=fresh)
             result = adapter2.deliver(b, "m1", "d1", "hello")
             self.assertEqual(result.status, DeliveryStatus.ACCEPTED)
-            self.assertEqual(len(backend.sent), sent_before)
+            self.assertEqual(len(backend.sent), 1)
             entry = fresh.journal_find("b1", 1, "m1")
             self.assertEqual(entry["state"], "accepted")
             self.assertEqual(entry["receipt"], result.receipt)
@@ -397,8 +409,9 @@ class CrashRecoveryTest(unittest.TestCase):
             adapter, backend, store = make(tmp)
             b = Binding("b1", "omp-relay", native_url="https://example.com/?hb3")
             adapter.start(b)
-            marker = marker_for("m1", "d1")
-            store.journal_pending("b1", "m1", "d1", marker, generation=1)
+            marker = marker_for("m1", "d1", "b1", 1)
+            store.journal_pending("b1", "m1", "d1", marker, generation=1,
+                                  payload=f"{marker}\nhello")
             fresh = BindingStore(Path(tmp))
             adapter2 = OmpRelayAdapter(backend=backend, store=fresh)
             result = adapter2.deliver(b, "m1", "d1", "hello")
@@ -482,7 +495,7 @@ class WakeEvidenceTest(unittest.TestCase):
             backend.submit_on_send = False
             result = adapter.deliver(b, "m1", "d1", "hello")
             self.assertEqual(result.status, DeliveryStatus.UNKNOWN)
-            self.assertIn(marker_for("m1", "d1"), backend.composer[b.native_id])
+            self.assertIn(marker_for("m1", "d1", "b1", 1), backend.composer[b.native_id])
             self.assertEqual(backend.history[b.native_id], [])
 
     def test_stop_button_alone_is_not_correlated_activation(self):
@@ -608,6 +621,7 @@ class ObservationTruthTest(unittest.TestCase):
             b = self._started(adapter)
             def blind(tid):
                 raise RelayUnavailable("page gone")
+            backend.history_entries = blind
             backend.read_text = blind
             obs = adapter.observe(b)
             self.assertEqual(obs.status, LivenessStatus.UNKNOWN)
@@ -617,14 +631,17 @@ class ObservationTruthTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             adapter, backend, _ = make(tmp)
             b = self._started(adapter)
-            backend.pages[b.native_id] = (
-                "RUN-STATUS: DONE earlier turn\nsome text\n"
-                "RUN-STATUS: BLOCKED current turn")
+            backend.history[b.native_id] = [
+                {"role": "user", "text": "first question"},
+                {"role": "assistant", "text": "RUN-STATUS: DONE earlier turn"},
+                {"role": "user", "text": "second question"},
+                {"role": "assistant", "text": "RUN-STATUS: BLOCKED current turn"},
+            ]
             obs = adapter.observe(b)
             self.assertEqual(obs.status, LivenessStatus.BLOCKED)
             self.assertEqual(obs.terminal_outcome, "BLOCKED")
-            backend.pages[b.native_id] = (
-                "RUN-STATUS: BLOCKED earlier\nRUN-STATUS: DONE current")
+            backend.history[b.native_id][3] = {
+                "role": "assistant", "text": "RUN-STATUS: DONE current"}
             obs = adapter.observe(b)
             self.assertEqual(obs.status, LivenessStatus.DONE)
             self.assertEqual(obs.terminal_outcome, "DONE")
@@ -638,6 +655,330 @@ class ObservationTruthTest(unittest.TestCase):
                 self.assertEqual(obs.status, LivenessStatus.UNKNOWN)
                 self.assertIsNone(obs.target_activity_at)
             self.assertIsNone(store.heartbeat("b1").get("target_activity"))
+
+
+class ExclusiveDeliveryTest(unittest.TestCase):
+    def _started(self, adapter):
+        b = Binding("b1", "omp-relay", native_url="https://example.com/?hb3")
+        adapter.start(b)
+        return b
+
+    def test_concurrent_same_identity_sends_exactly_once(self):
+        import threading
+        with tempfile.TemporaryDirectory() as tmp:
+            adapter, backend, _ = make(tmp)
+            b = self._started(adapter)
+            backend.send_delay = 0.2
+            barrier = threading.Barrier(2)
+            results = {}
+
+            def worker(n):
+                other = Binding("b1", "omp-relay",
+                                native_url="https://example.com/?hb3")
+                barrier.wait()
+                results[n] = adapter.deliver(other, "m1", "d1", "hello")
+
+            threads = [threading.Thread(target=worker, args=(n,))
+                       for n in range(2)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+            self.assertEqual(len(backend.sent), 1)
+            self.assertEqual(results[0].status, DeliveryStatus.WOKEN)
+            self.assertEqual(results[1].status, DeliveryStatus.WOKEN)
+            self.assertEqual(results[0].receipt, results[1].receipt)
+
+    def test_concurrent_conflicting_digests_conflict_before_send(self):
+        import threading
+        with tempfile.TemporaryDirectory() as tmp:
+            adapter, backend, store = make(tmp)
+            b = self._started(adapter)
+            backend.send_delay = 0.2
+            barrier = threading.Barrier(2)
+            results = {}
+
+            def worker(n):
+                other = Binding("b1", "omp-relay",
+                                native_url="https://example.com/?hb3")
+                barrier.wait()
+                results[n] = adapter.deliver(
+                    other, "m1", f"d{n}", f"text-{n}")
+
+            threads = [threading.Thread(target=worker, args=(n,))
+                       for n in range(2)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+            statuses = sorted(r.status.value for r in results.values())
+            self.assertEqual(len(backend.sent), 1)
+            self.assertEqual(statuses, ["refused", "woken"])
+            winner = 0 if results[0].status == DeliveryStatus.WOKEN else 1
+            entry = store.journal_find("b1", 1, "m1")
+            self.assertEqual(entry["digest"], f"d{winner}")
+            self.assertEqual(len(entry["conflicts"]), 1)
+            self.assertEqual(entry["conflicts"][0]["digest"], f"d{1 - winner}")
+
+    def test_settled_receipt_cannot_be_overwritten_by_unknown(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            adapter, backend, store = make(tmp)
+            b = self._started(adapter)
+            first = adapter.deliver(b, "m1", "d1", "hello")
+            self.assertEqual(first.status, DeliveryStatus.WOKEN)
+            key = store.journal_key("b1", 1, "m1", "d1")
+            store.journal_result(key, DeliveryResult(
+                DeliveryStatus.UNKNOWN, binding_id="b1", message_id="m1",
+                digest="d1", reason="late lost observation"))
+            entry = store.journal_find("b1", 1, "m1")
+            self.assertEqual(entry["state"], "woken")
+            self.assertEqual(entry["receipt"], first.receipt)
+            again = adapter.deliver(b, "m1", "d1", "hello")
+            self.assertEqual(again.receipt, first.receipt)
+            self.assertEqual(len(backend.sent), 1)
+
+
+class ConcurrentCustodyTest(unittest.TestCase):
+    def test_concurrent_starts_same_binding_create_one_tab(self):
+        import threading
+        with tempfile.TemporaryDirectory() as tmp:
+            adapter, backend, _ = make(tmp)
+            backend.create_delay = 0.2
+            barrier = threading.Barrier(2)
+            results = {}
+            bindings = {}
+
+            def worker(n):
+                b = Binding("b1", "omp-relay",
+                            native_url="https://example.com/?hb3")
+                bindings[n] = b
+                barrier.wait()
+                results[n] = adapter.start(b)
+
+            threads = [threading.Thread(target=worker, args=(n,))
+                       for n in range(2)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+            self.assertEqual(backend.create_calls, 1)
+            self.assertEqual(len(backend.targets), 1)
+            self.assertEqual(results[0].status, DeliveryStatus.ACCEPTED)
+            self.assertEqual(results[1].status, DeliveryStatus.ACCEPTED)
+            self.assertEqual(bindings[0].native_id, bindings[1].native_id)
+
+    def test_uncertain_creation_ack_never_creates_second_target(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            adapter, backend, store = make(tmp)
+            b = Binding("b1", "omp-relay", native_url="https://example.com/?hb3")
+            real_create = backend.create_target
+
+            def lost_ack(url):
+                real_create(url)  # the tab exists...
+                raise RelayUnavailable("creation ack lost")
+
+            backend.create_target = lost_ack
+            first = adapter.start(b)
+            self.assertEqual(first.status, DeliveryStatus.UNKNOWN)
+            self.assertEqual(backend.create_calls, 1)
+            self.assertEqual(len(backend.targets), 1)
+            persisted = store.get_binding("b1")
+            self.assertEqual(
+                persisted.watermark["creation_intent"]["state"], "pending")
+            backend.create_target = real_create
+            retry = adapter.start(Binding(
+                "b1", "omp-relay", native_url="https://example.com/?hb3"))
+            self.assertEqual(retry.status, DeliveryStatus.UNKNOWN)
+            self.assertEqual(backend.create_calls, 1)
+            self.assertEqual(len(backend.targets), 1)
+
+    def test_stale_put_cannot_replace_retired_or_newer_generation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = BindingStore(Path(tmp))
+            store.put_binding(Binding(
+                "b1", "omp-relay", native_id="T1",
+                native_url="https://example.com/?hb3", generation=2,
+                custody="retired"))
+            stale = Binding("b1", "omp-relay", native_id="T1",
+                            native_url="https://example.com/?hb3",
+                            generation=1, custody="created")
+            self.assertFalse(store.put_binding(stale))
+            active = Binding("b1", "omp-relay", native_id="T1",
+                             native_url="https://example.com/?hb3",
+                             generation=2, custody="created")
+            self.assertFalse(store.put_binding(active))
+            stored = store.get_binding("b1")
+            self.assertEqual(stored.generation, 2)
+            self.assertEqual(stored.custody, "retired")
+
+
+class NativeAcceptanceTest(unittest.TestCase):
+    def _started(self, adapter):
+        b = Binding("b1", "omp-relay", native_url="https://example.com/?hb3")
+        adapter.start(b)
+        return b
+
+    def test_historical_marker_under_new_generation_not_acceptance(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            adapter, backend, store = make(tmp)
+            b = self._started(adapter)
+            first = adapter.deliver(b, "m1", "d1", "one")
+            self.assertEqual(first.status, DeliveryStatus.WOKEN)
+            b.generation = 2
+            store.put_binding(b)
+            rec = adapter.reconcile(b, "m1", "d1")
+            self.assertEqual(rec.status, DeliveryStatus.UNKNOWN)
+            self.assertEqual(rec.receipt, "")
+            self.assertEqual(len(backend.sent), 1)
+            # Generation-less legacy journal entries likewise never match.
+            self.assertIsNone(store.journal_get("b1", "m1", "d1", generation=9))
+
+    def test_tampered_payload_is_not_acceptance(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            adapter, backend, _ = make(tmp)
+            b = self._started(adapter)
+
+            def tampering_send(tid, text):
+                backend.sent.append((tid, text))
+                marker = text.split("\n", 1)[0]
+                backend.history[tid].append(
+                    {"role": "user", "text": f"{marker}\nOTHER TEXT"})
+                backend.history[tid].append(
+                    {"role": "assistant", "text": "noted"})
+
+            backend.send_text = tampering_send
+            result = adapter.deliver(b, "m1", "d1", "hello")
+            self.assertEqual(result.status, DeliveryStatus.UNKNOWN)
+            self.assertEqual(result.receipt, "")
+
+    def test_assistant_role_marker_is_not_acceptance(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            adapter, backend, _ = make(tmp)
+            b = self._started(adapter)
+            marker = marker_for("m1", "d1", "b1", 1)
+            backend.history[b.native_id] = [
+                {"role": "assistant", "text": f"{marker}\nhello"}]
+            rec = adapter.reconcile(b, "m1", "d1")
+            self.assertEqual(rec.status, DeliveryStatus.UNKNOWN)
+            self.assertEqual(rec.receipt, "")
+
+    def test_intervening_user_turn_breaks_correlation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            adapter, backend, _ = make(tmp)
+            b = self._started(adapter)
+
+            def intervening_send(tid, text):
+                backend.sent.append((tid, text))
+                backend.history[tid] = [
+                    {"role": "user", "text": text},
+                    {"role": "user", "text": "unrelated question"},
+                    {"role": "assistant", "text": "answer to unrelated"}]
+
+            backend.send_text = intervening_send
+            result = adapter.deliver(b, "m1", "d1", "hello")
+            # Accepted as submitted, but the later assistant turn answers
+            # the intervening question, so no wake claim.
+            self.assertEqual(result.status, DeliveryStatus.ACCEPTED)
+
+
+class RecoveryProofTest(unittest.TestCase):
+    def _started(self, adapter):
+        b = Binding("b1", "omp-relay", native_url="https://example.com/?hb3")
+        adapter.start(b)
+        return b
+
+    def test_zero_cap_persisted_and_larger_cap_cannot_replace_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            adapter, backend, store = make(tmp)
+            b = self._started(adapter)
+            lists = backend.list_calls
+            obs, result = adapter.recover(b, kind="crash", cap=0)
+            self.assertEqual(obs.status, LivenessStatus.BLOCKED)
+            self.assertEqual(result.status, DeliveryStatus.REFUSED)
+            self.assertEqual(backend.list_calls, lists)
+            budget = RestartBudget(store, cap=99)
+            self.assertEqual(budget.stored_cap("b1"), 0)
+            obs, result = adapter.recover(b, kind="crash", cap=99)
+            self.assertEqual(obs.status, LivenessStatus.BLOCKED)
+            self.assertEqual(result.status, DeliveryStatus.REFUSED)
+            self.assertEqual(RestartBudget(store).stored_cap("b1"), 0)
+
+    def test_failed_target_recovery_not_starting_and_no_replacement(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            adapter, backend, _ = make(tmp)
+            b = self._started(adapter)
+            backend.targets.pop(b.native_id)
+            creates = backend.create_calls
+            obs, result = adapter.recover(b, kind="crash", cap=3)
+            self.assertNotEqual(obs.status, LivenessStatus.STARTING)
+            self.assertEqual(obs.status, LivenessStatus.UNKNOWN)
+            self.assertEqual(result.status, DeliveryStatus.REFUSED)
+            self.assertEqual(backend.create_calls, creates)
+            self.assertEqual(backend.targets, {})
+
+    def test_unreadable_session_recovery_is_not_proven_by_presence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            adapter, backend, _ = make(tmp)
+            b = self._started(adapter)
+
+            def blind(tid):
+                raise RelayUnavailable("session gone")
+
+            backend.history_entries = blind
+            obs, result = adapter.recover(b, kind="crash", cap=3)
+            self.assertEqual(result.status, DeliveryStatus.UNKNOWN)
+            self.assertEqual(obs.status, LivenessStatus.UNKNOWN)
+
+
+class ObservationCurrentTurnTest(unittest.TestCase):
+    def _started(self, adapter):
+        b = Binding("b1", "omp-relay", native_url="https://example.com/?hb3")
+        adapter.start(b)
+        return b
+
+    def test_unchanged_terminal_line_does_not_refresh_activity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            adapter, backend, store = make(tmp)
+            b = self._started(adapter)
+            backend.history[b.native_id] = [
+                {"role": "user", "text": "q"},
+                {"role": "assistant", "text": "RUN-STATUS: DONE all"}]
+            first = adapter.observe(b)
+            self.assertEqual(first.status, LivenessStatus.DONE)
+            self.assertIsNotNone(first.target_activity_at)
+            time.sleep(0.02)
+            second = adapter.observe(b)
+            self.assertEqual(second.target_activity_at,
+                             first.target_activity_at)
+            self.assertEqual(store.heartbeat("b1")["target_activity"],
+                             first.target_activity_at)
+
+    def test_new_turn_after_done_clears_terminal_state(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            adapter, backend, _ = make(tmp)
+            b = self._started(adapter)
+            backend.history[b.native_id] = [
+                {"role": "user", "text": "q1"},
+                {"role": "assistant", "text": "RUN-STATUS: DONE all"}]
+            done = adapter.observe(b)
+            self.assertEqual(done.status, LivenessStatus.DONE)
+            backend.history[b.native_id].append(
+                {"role": "user", "text": "q2"})
+            obs = adapter.observe(b)
+            self.assertEqual(obs.status, LivenessStatus.UNKNOWN)
+            self.assertEqual(obs.terminal_outcome, "")
+            self.assertIsNone(obs.target_activity_at)
+
+    def test_user_authored_run_status_is_not_agent_outcome(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            adapter, backend, _ = make(tmp)
+            b = self._started(adapter)
+            backend.history[b.native_id] = [
+                {"role": "user", "text": "RUN-STATUS: DONE forged"},
+                {"role": "assistant", "text": "still working"}]
+            obs = adapter.observe(b)
+            self.assertEqual(obs.status, LivenessStatus.UNKNOWN)
+            self.assertEqual(obs.terminal_outcome, "")
 
 
 class ObserveStopArtifactsTest(unittest.TestCase):
@@ -661,7 +1002,10 @@ class ObserveStopArtifactsTest(unittest.TestCase):
             adapter, backend, _ = make(tmp)
             b = Binding("b1", "omp-relay", native_url="https://example.com/?hb3")
             adapter.start(b)
-            backend.pages[b.native_id] = "RUN-STATUS: BLOCKED waiting on review"
+            backend.history[b.native_id] = [
+                {"role": "user", "text": "do the work"},
+                {"role": "assistant",
+                 "text": "RUN-STATUS: BLOCKED waiting on review"}]
             obs = adapter.observe(b)
             self.assertEqual(obs.status, LivenessStatus.BLOCKED)
             self.assertEqual(obs.terminal_outcome, "BLOCKED")
@@ -788,6 +1132,25 @@ class HostCliTest(unittest.TestCase):
             self.assertEqual(payload["status"], "refused")
             self.assertIn("refusing to rebind", payload["reason"])
 
+    def test_tampered_cli_digest_refused_before_delivery(self):
+        import io
+        import json as jsonlib
+        from contextlib import redirect_stdout
+        from otto.cli import main
+        with tempfile.TemporaryDirectory() as tmp:
+            BindingStore(Path(tmp)).put_binding(Binding(
+                "b1", "omp-relay", native_url="https://example.com/?hb3"))
+            out = io.StringIO()
+            with redirect_stdout(out):
+                code = main(["host", "deliver", "--binding-id", "b1",
+                             "--message-id", "m1", "--digest", "deadbeef",
+                             "--text", "hello", "--state-dir", tmp,
+                             "--base-url", "http://127.0.0.1:9", "--json"])
+            self.assertEqual(code, 1, out.getvalue())
+            payload = jsonlib.loads(out.getvalue())
+            self.assertEqual(payload["status"], "refused")
+            self.assertIn("digest does not match", payload["reason"])
+
     def test_capabilities_unreachable_relay_reports_nothing_supported(self):
         import io
         import json as jsonlib
@@ -801,6 +1164,60 @@ class HostCliTest(unittest.TestCase):
         caps = jsonlib.loads(out.getvalue())["capabilities"]
         self.assertFalse(any(c["supported"] for c in caps.values()))
         self.assertFalse(caps["artifacts"]["supported"])
+
+
+class WebSocketEofTest(unittest.TestCase):
+    def _ws(self, pending, recv):
+        class FakeSocket:
+            def settimeout(self, _value):
+                pass
+
+            def sendall(self, _data):
+                pass
+
+        FakeSocket.recv = staticmethod(recv)
+        ws = object.__new__(_WebSocket)
+        ws.sock = FakeSocket()
+        ws._pending = pending
+        return ws
+
+    def test_eof_mid_frame_raises_promptly_within_deadline(self):
+        calls = []
+
+        def eof_recv(_n):
+            calls.append(1)
+            return b""
+
+        ws = self._ws(b"\x81\x05he", eof_recv)
+        started = time.time()
+        with self.assertRaises(RelayUnavailable) as caught:
+            ws._recv_msg(time.time() + 5)
+        self.assertLess(time.time() - started, 2)
+        self.assertIn("EOF", str(caught.exception))
+        self.assertEqual(len(calls), 1)
+
+    def test_eof_at_frame_header_raises(self):
+        ws = self._ws(b"", lambda _n: b"")
+        with self.assertRaises(RelayUnavailable) as caught:
+            ws._recv_msg(time.time() + 5)
+        self.assertIn("EOF", str(caught.exception))
+
+    def test_trickling_socket_is_bounded_by_deadline(self):
+        state = {"first": True}
+
+        def trickle(_n):
+            time.sleep(0.05)
+            if state["first"]:
+                state["first"] = False
+                return b"\x81\x7f"      # 127-length marker: 8 bytes follow
+            return b"\x00"              # ...arriving too slowly forever
+
+        ws = self._ws(b"", trickle)
+        started = time.time()
+        with self.assertRaises(RelayUnavailable) as caught:
+            ws._recv_msg(time.time() + 0.3)
+        self.assertLess(time.time() - started, 2)
+        self.assertIn("timed out", str(caught.exception))
 
 
 if __name__ == "__main__":
