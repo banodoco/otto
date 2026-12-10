@@ -41,6 +41,14 @@ class Move:
 
 
 @dataclass(frozen=True)
+class KnownRedDeclaration:
+    source: str
+    record_binding: str
+    steward: str
+    matcher: str
+
+
+@dataclass(frozen=True)
 class DispatchManifest:
     path: str
     bindings: Mapping
@@ -53,6 +61,7 @@ class DispatchManifest:
     pools: Mapping
     routes: Mapping
     other: Mapping
+    known_red: KnownRedDeclaration | None = None
 
     def __post_init__(self):
         for name in ("bindings", "scope", "statuses", "moves", "readiness",
@@ -163,6 +172,19 @@ def parse_decision_kinds(raw, source):
             gates[gate] = ident
         result[ident] = DecisionKind(ident, item["source"], item["resolver"], allowed, item["authority"])
     return frozen(result)
+
+
+def parse_known_red(raw, source):
+    """The single known-red register binding and its steward fallback owner."""
+    from .dispatch_known_red import valid_owner_ref
+    p = Parser(source)
+    row = p.table(raw, ("known_red",), {"source", "record_binding", "steward", "matcher"})
+    p.text(row["source"], ("known_red", "source"))
+    p.rules(row, ("known_red",), ("record_binding", "matcher"))
+    if not valid_owner_ref(row["steward"]):
+        p.fail(("known_red", "steward"),
+               "known-red steward must be a canonical actor or role ref")
+    return KnownRedDeclaration(row["source"], row["record_binding"], row["steward"], row["matcher"])
 
 
 def parse_manifest(raw, source):
@@ -279,9 +301,13 @@ def parse_manifest(raw, source):
                 p.limit(limit, (*key, k, lane))
         pools[ident] = row
 
+    known_red = parse_known_red(raw["known_red"], source) if "known_red" in raw else None
+    if known_red is not None and "known-red" in decisions:
+        if known_red.matcher != decisions["known-red"].resolver:
+            p.fail(("known_red", "matcher"),
+                   "known-red matcher must bind the declared known-red resolver")
     other = {}
-    for name, fields in (("cadence", {"slot_table"}), ("health", {"thresholds"}),
-                         ("known_red", {"record_binding", "steward", "matcher"})):
+    for name, fields in (("cadence", {"slot_table"}), ("health", {"thresholds"})):
         if name in raw:
             row = p.table(raw[name], (name,), {"source", *fields})
             for k, v in row.items():
@@ -317,7 +343,8 @@ def parse_manifest(raw, source):
             p.fail(("obligations",), f"duplicate obligation for {row['signal']}")
         owners.add(row["signal"])
     return DispatchManifest(source.path, bindings, scope, Forms(forms), statuses,
-                            tuple(moves), readiness, decisions, pools, routes, other)
+                            tuple(moves), readiness, decisions, pools, routes, other,
+                            known_red=known_red)
 
 
 def load_manifest(path, *, display_path=None):

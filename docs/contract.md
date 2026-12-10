@@ -1083,3 +1083,37 @@ reference exact tasks. Unknown evidence or ambiguous operational ownership yield
 CHECK. Read-only capacity observations are optional; absent or partial observations
 remain unknown rather than being treated as free capacity. Admission effects and
 later view/queue consumers are separate from this reader.
+
+### Known-red register
+
+`otto/dispatch_known_red.py` owns the canonical known-red entry schema, the
+exact matcher, validity findings and the `known-red` decision reader. The
+manifest's single `[known_red]` declaration (`parse_known_red` in
+`otto/dispatch_config.py`) binds the register `record_binding`, the register
+`steward` and the `matcher`; when a `known-red` decision kind is declared,
+the matcher must bind its resolver. The steward is a canonical actor or role
+ref and is the fallback owner for unowned entries, because an unowned entry
+has no owner of its own to escalate to.
+
+One entry records one known check or test failure: `id`, repository, check
+ID, test IDs, exact failure signature, reason, evidence, repair owner,
+authorizing decider and authority source, created and expiry instants,
+revocation, and explicit bindings of `(TaskRef, gate, candidate SHA or exact
+run+attempt)`. There are no wildcard cards, floating branches or blanket
+future-head approvals; one entry may list several exact bindings. Structural
+errors refuse at parse; semantic validity is reported as findings, so an
+unowned or expired entry still parses and can open its obligation.
+
+At evaluation time an owned, authorized, unrevoked entry with
+`created_at <= now < expires_at` passes only its named gate when the
+repository, check, signature, failing test IDs and one exact binding all
+match. At the exact expiry instant it fails. Gate output retains the failure
+and the satisfying entry ID; it never reports the test green, and an
+unrelated new failure beside the covered IDs still refuses. Known-red cannot
+cover a missing or incomplete run, a custody or permission gate, or any gate
+other than its bound one. Conflicting duplicate entry IDs fail closed.
+An expired entry opens exactly one repair-owner obligation; an
+unowned, malformed-owner, unauthorized or conflicting entry opens exactly
+one register-steward obligation. Expiry is never silently renewed. This
+module records no actual waiver and performs no acceptance or queue effect;
+TD-3 consumes the decision reader and TD-6b routes the findings.

@@ -7,7 +7,7 @@ import tomllib
 
 from otto.config import load_workspace, DeclarationSourceMap
 from otto.declarations import discover, load_rule_registry, Invocation, StateRead
-from otto.dispatch_config import parse_manifest, parse_decision_kinds
+from otto.dispatch_config import parse_manifest, parse_decision_kinds, parse_known_red
 from otto.ids import LocatedError
 from test_dispatch_events import manifest_raw, SRC, World, CASES
 
@@ -116,6 +116,43 @@ class ConfigFixtures(unittest.TestCase):
         self.manifest.write_text(MANIFEST.replace("dispatch.condition-authority", "unregistered.authority"))
         with self.assertRaises(LocatedError):
             load_rule_registry(self.workspace())
+
+    def test_known_red_binding_and_steward(self):
+        source = DeclarationSourceMap(SRC, {})
+        raw = {"source": SRC, "record_binding": "fixture.known-red",
+               "steward": "actor:alpha/orchestrator/session-orch-a/g1",
+               "matcher": "dispatch.known-red"}
+        declaration = parse_known_red(raw, source)
+        self.assertEqual(declaration.steward, "actor:alpha/orchestrator/session-orch-a/g1")
+        self.assertEqual(declaration.matcher, "dispatch.known-red")
+        for changes in ({"steward": "unknown-role"}, {"steward": ""},
+                        {"matcher": "import/path.py"}, {"record_binding": "Not A Rule"},
+                        {"foreign": True}):
+            with self.assertRaises(LocatedError, msg=str(changes)):
+                parse_known_red({**raw, **changes}, source)
+        for missing in ("source", "record_binding", "steward", "matcher"):
+            candidate = {**raw}
+            del candidate[missing]
+            with self.assertRaises(LocatedError, msg=missing):
+                parse_known_red(candidate, source)
+
+    def test_known_red_manifest_binding(self):
+        raw = manifest_raw()
+        source = DeclarationSourceMap(SRC, {})
+        self.assertIsNone(parse_manifest(raw, source).known_red)
+        raw["known_red"] = {"source": SRC, "record_binding": "fixture.known-red",
+                            "steward": "role:register-steward",
+                            "matcher": "fixture.known-red-match"}
+        raw["decision_kinds"].append({
+            "id": "known-red", "source": SRC, "resolver": "fixture.known-red-match",
+            "allowed_gate_ids": ["proof/windows"], "authority": "fixture.known-red-authority"})
+        manifest = parse_manifest(raw, source)
+        self.assertEqual(manifest.known_red.steward, "role:register-steward")
+        self.assertNotIn("known_red", manifest.other)
+        raw["known_red"]["matcher"] = "dispatch.other"
+        with self.assertRaises(LocatedError) as err:
+            parse_manifest(raw, source)
+        self.assertIn("known-red matcher", str(err.exception))
 
     def test_registered_DT_reader_does_not_observe_during_registration(self):
         with patch("otto.boards.default_board_reader") as hb:
