@@ -299,7 +299,7 @@ Each full source ID below is prefixed by its real file. The line links use the f
 
 ## New contract fixture tests
 
-These 60 exact target tests are required in addition to the applicable source-derived cases. The referenced JSON contains concrete inputs and expected outputs with synthetic identities, fixed clocks and fake external ports. Implementations must test against these independent expected constants; generating expected output with the production reducer is not proof. R's four join tests use real domain components and fake external boundaries only.
+These 61 exact target tests are required in addition to the applicable source-derived cases. The referenced JSON contains concrete inputs and expected outputs with synthetic identities, fixed clocks and fake external ports. Implementations must test against these independent expected constants; generating expected output with the production reducer is not proof. R's four join tests use real domain components and fake external boundaries only.
 
 | Fixture | Owner / execution gate | Proposed exact test | Oracle |
 | --- | --- | --- | --- |
@@ -315,6 +315,7 @@ These 60 exact target tests are required in addition to the applicable source-de
 | E10 | TD-7 | `tests/test_dispatch_events.py::ContractFixtures::test_E10` | Replay deduplicates but edited identity conflicts |
 | E11 | TD-7 | `tests/test_dispatch_state.py::ContractFixtures::test_E11` | Incomplete board is unknown, not empty |
 | E12 | TD-7 | `tests/test_dispatch_events.py::ContractFixtures::test_E12` | Causal references and task IDs are exact |
+| E13 | TD-7 | `tests/test_dispatch_events.py::ContractFixtures::test_E13` | Real registered form normalization and one shared reader of fake native Lead-board REQUEST/TOOL-FAULT without task/attempt; typed scope signals, ACK/STATUS, independent wrong scope/actor/subject controls for both roots, exact answer and repair, closed-form refusal before POST, replay and no task/custody/charge |
 | H01 | TD-2a | `tests/test_dispatch_holders.py::ContractFixtures::test_H01` | Every holder state has a mover and one charge projection |
 | H02 | TD-2a | `tests/test_dispatch_holders.py::ContractFixtures::test_H02` | Owner-only location and chatless role are not worker slots |
 | H03 | TD-2a | `tests/test_dispatch_holders.py::ContractFixtures::test_H03` | Route limitations preserve custody and compatible fallback |
@@ -353,7 +354,7 @@ These 60 exact target tests are required in addition to the applicable source-de
 | V04 | TD-4 | `tests/test_dispatch_views.py::ContractFixtures::test_V04` | Window edges and continuation replays do not double count |
 | V05 | TD-4 | `tests/test_dispatch_views.py::ContractFixtures::test_V05` | Unknown health or board coverage cannot render healthy emptiness |
 | Q01 | TD-6b | `tests/test_dispatch_queues.py::ContractFixtures::test_Q01` | Every flag has exactly one base owner |
-| Q02 | TD-6b | `tests/test_dispatch_queues.py::ContractFixtures::test_Q02` | Acknowledgement alone clears neither ask nor tool fault |
+| Q02 | TD-6b | `tests/test_dispatch_queues.py::ContractFixtures::test_Q02` | Consume E13 typed snapshot checkpoints; one base owner per subject, ACK/STATUS and invalid resolutions leave both open, exact answer then repair remove only their own subject; no queue-side read |
 | Q03 | TD-6b | `tests/test_dispatch_queues.py::ContractFixtures::test_Q03` | Expiry and escalation retain one obligation identity |
 | Q04 | TD-6b | `tests/test_dispatch_queues.py::ContractFixtures::test_Q04` | Permission refusal survives relayed approval |
 | Q05 | TD-6b | `tests/test_dispatch_queues.py::ContractFixtures::test_Q05` | Two-slot orchestrator hold is its own next-action obligation |
@@ -361,8 +362,8 @@ These 60 exact target tests are required in addition to the applicable source-de
 | Q07 | TD-6b | `tests/test_dispatch_queues.py::ContractFixtures::test_Q07` | Unknown owner uses steward; missing signal route is an error |
 | J01 | TD-6b authors; R executes after all joined prerequisites | `tests/test_dispatch_join.py::ContractFixtures::test_J01` | Real reader projections agree per card and allocation component; derive the unheld stamped task from D05 before allocation |
 | J02 | TD-6b authors; R executes after all joined prerequisites | `tests/test_dispatch_join.py::ContractFixtures::test_J02` | Real accept consumes register; real queue consumes expiry |
-| J03 | TD-6b authors; R executes after all joined prerequisites | `tests/test_dispatch_join.py::ContractFixtures::test_J03` | Every pulse signal enters one role queue, escalation is a view |
-| J04 | TD-6b authors; R executes after all joined prerequisites | `tests/test_dispatch_join.py::ContractFixtures::test_J04` | Actual CLI and transition paths share one invocation reader |
+| J03 | TD-6b authors; R executes after all joined prerequisites | `tests/test_dispatch_join.py::ContractFixtures::test_J03` | Every pulse signal enters one role queue, escalation is a view; E13 raw native scope messages through real forms, reader and queues match Q02 at every checkpoint, one base owner per root |
+| J04 | TD-6b authors; R executes after all joined prerequisites | `tests/test_dispatch_join.py::ContractFixtures::test_J04` | Actual CLI and transition paths share one invocation reader; each real scope-queue invocation over E13 uses one reader and one logical board observation, no secondary reads or fabricated typed inputs |
 
 ## Configuration boundary tests
 
@@ -387,6 +388,10 @@ These eleven exact tests live in `tests/test_dispatch_config.py::DispatchConfigT
 The named existing seam modules are `tests/test_config.py` (TD-7), `tests/test_cli.py` when a card changes its own CLI registration, and `tests/test_delivery_guards.py` for TD-4's opted-in readiness provider. They exist at the pinned Otto base. Run only the exact filenames listed in the card; no broad suite is authorized by this inventory. Upstream DT/HB suites belong to those cards and their main-landed receipts.
 
 TD-5a creates `tests/test_dispatch_dev_adoption.py`; its live evidence must name exact admission, acceptance, release and schedule receipts on an actually authorized lane, with source/package/config/slot pins. TD-5b creates `scripts/test_otto_dispatch_migration.py`; its three family shadow JSON records and owner-ruling gate are specified in the final cards. These live/migration observations cannot be replaced by the synthetic fixture suite.
+
+## RS1.2 ingress proof allocation
+
+E13 is the early TD-7 proof through real form registration and the shared reader, with only native board, authority and evidence ports faked. It must not import TD-6b. Q02 is TD-6b's typed-consumer proof (the E13 expected typed facts are its input oracle). J03 and J04 are the full join proof at R: run the actual registered forms, `read_dispatch`, TD-6b queues and normal CLI over the same raw E13 input/checkpoints; assert one reader and one logical Lead-board observation per invocation, exact subject/role and clearing, no second reader or task allocation. These are additions to the existing focused modules, not a new suite or a runtime pass claim.
 
 ## Verification of the inventory itself
 
