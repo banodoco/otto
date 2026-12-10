@@ -4,13 +4,13 @@
 
 **Release:** [dispatch-mechanism](../../dispatch-mechanism.md)
 
-**Status:** prepared
+**Status:** active
 
-**State:** set up on 8 December 2026; ready to launch. The orchestrator starts on the owner's launch message below, which the Lead gives the owner.
+**State:** active — launched on 10 December 2026 by the owner's launch message, sent to the orchestrator in an OMP session on the owner's computer. The dispatcher launches every task worker, including HB-1 and DS-1 (owner's correction, 10 December 2026): the orchestrator creates no Claude cloud, local Claude Code or OMP subagent worker, and no author starts before the dispatcher. The owner starts the dispatcher session from the orchestrator's `LAUNCH`.
 
 **Go:** given for this brief (owner, 8 December 2026, approving the [release order](../../README.md#release-order)). It covers this brief, its projects' recorded owner decisions and their review rounds, and delegates merging accepted slices and project PRs to main to the Lead. The lane starts when the release does: now (owner, 8 December 2026; release page, State).
 
-**Orchestrator:** `boards-hosts-orchestrator`, a Claude cloud session with banodoco/otto attached for push, which the Lead creates as an idle placeholder.
+**Orchestrator:** `boards-hosts-orchestrator`, signing the same, an OMP session on the owner's computer with banodoco/otto push through the owner's `gh` login: session `omp-local-boards-hosts-orchestrator-20261210`; it has no public session URL.
 
 **Dispatcher:** one for both projects, signing `boards-hosts-manager`: an OMP session on the owner's computer, with the OMP Browser Relay connected to Chrome signed in to the owner's ChatGPT account and Muse Code signed in, which the owner opens from the orchestrator's `LAUNCH`. Wherever the bootstrap or a bound page says "the manager", read the dispatcher.
 
@@ -28,8 +28,8 @@ Board post, read and watch, with checks at write time, are released. Host adapte
 
 | Project | Starts when | Branch |
 | --- | --- | --- |
-| [Agent hosts and boards](../../../projects/agent-hosts-and-boards/plan.md) | **At launch:** HB-1, the read-only contracts and inventory, in a Claude cloud worker. HB-1 also cuts Plan 119's delivery-guarantee list to what both witnesses need. HB-2a follows its RS1; HB-2b also waits for DT-3b on main. | `project/agent-hosts-and-boards` from main |
-| [Declared workspace shapes](../../../projects/declared-workspace-shapes/plan.md) | **At launch:** DS-1, the prototype in disposable copies, in a Claude cloud worker, by the bootstrap's [DS-1 section](../../organisations/references/astrid-execution.md#ds-1-runs-in-a-claude-cloud-session). Then by its own cards. | `project/declared-workspace-shapes` from main |
+| [Agent hosts and boards](../../../projects/agent-hosts-and-boards/plan.md) | **At launch:** HB-1, the read-only contracts and inventory, in a ChatGPT chat at Pro (route S) started by the dispatcher. HB-1 also cuts Plan 119's delivery-guarantee list to what both witnesses need. HB-2a follows its RS1; HB-2b also waits for DT-3b on main. | `project/agent-hosts-and-boards` from main |
+| [Declared workspace shapes](../../../projects/declared-workspace-shapes/plan.md) | **At launch:** DS-1, the prototype in disposable copies, in a ChatGPT chat at Pro (route S) started by the dispatcher. Then by its own cards. | `project/declared-workspace-shapes` from main |
 
 Agent hosts and boards leads this lane: its HB-2a/HB-2b, HB-3 and HB-4 are joins the other lane waits on.
 
@@ -43,7 +43,7 @@ The cards in each project's tasks table are the queue. Do not copy them here.
 
 - **Option:** the bootstrap's [dispatcher option](../../organisations/references/astrid-execution.md#the-dispatcher-option), with one dispatcher for the lane. Where the bootstrap says "your project", read "the card's project". The dispatcher reads both projects' boards.
 - **Ember:** on (owner, 8 December 2026). `N` cards run as Muse Ember workers; `X` and `S` cards and every review run in ChatGPT.
-- **Initial Claude-cloud cards** are created by the orchestrator. HB-1 is read-only and returns one document at `dev/projects/agent-hosts-and-boards/evidence/hb-1.md`. DS-1 returns `dev/projects/declared-workspace-shapes/evidence/ds-1.md` plus its declared prototype and fixtures on `task/declared-workspace-shapes/DS-1`, using only disposable consumer copies; it writes neither Otto main nor any consumer main.
+- **Initial cards:** HB-1 and DS-1 are route S and run as ChatGPT chats at Pro, which the dispatcher starts on the orchestrator's `GO` (owner, 10 December 2026, replacing Claude cloud workers). HB-1 is read-only and returns one document at `dev/projects/agent-hosts-and-boards/evidence/hb-1.md`. DS-1 returns `dev/projects/declared-workspace-shapes/evidence/ds-1.md` plus its declared prototype and fixtures on `task/declared-workspace-shapes/DS-1`, using only disposable consumer copies; it writes neither Otto main nor any consumer main. The bootstrap's Claude cloud session and its `ds-1-worker` do not apply to this lane.
 - **Slots:** the orchestrator checks in at :17 and :47, and the dispatcher at :27 and :57. Nothing checks in between its two minutes.
 - **Cap:** as the release page's [capacity](../../dispatch-mechanism.md#schedule-and-capacity) says: no lane cap on Ember; up to six ChatGPT sessions at a time, review chats included (owner, 9 December 2026). A ChatGPT `GO` holds its slot until the task is MERGED, its review report is merged, or the dispatcher posts `RELEASE <task>`.
 - **Proof:** the dispatcher proves each task on its own Otto checkout, on the task head and again on the merged project head, whether a chat or an Ember worker wrote it.
@@ -51,8 +51,8 @@ The cards in each project's tasks table are the queue. Do not copy them here.
 
 ## Roles
 
-- **Orchestrator:** accountable for both projects. It decides within this brief and the cards, and records each decision in one line in `tasks.md`.
-- **Dispatcher:** runs every card's worker or chat, and its proof, in this lane.
+- **Orchestrator:** advises both projects, coordinates within this brief and the cards, gives every `GO`, and records each decision in one line in `tasks.md`. It creates no task worker.
+- **Dispatcher:** the accountable manager for both projects; it runs every card's worker or chat, and its proof, in this lane.
 - **Advisor:** the Lead, `otto-lead`, on the Lead's board.
 
 ## Standing rulings
@@ -77,11 +77,17 @@ The cards in each project's tasks table are the queue. Do not copy them here.
 
 ## Launch
 
-The Lead creates this lane's session as an idle placeholder and gives the owner its link with this line. The owner sends it in that session:
+The owner started this lane's orchestrator on 10 December 2026 as a local OMP session, after claude.ai was restricted, and sent it this line:
 
 ~~~text
-You are boards-hosts-orchestrator for the boards-and-hosts lane of Otto's dispatch mechanism release in banodoco/otto. Read dev/releases/dispatch-mechanism.md on main, then dev/releases/dispatch-mechanism/briefs/boards-and-hosts.md and the bootstrap it links, dispatcher option and Lane launch first. The brief is your whole job. First use lane board #176, push both project branches from main, and open and merge your records PR as Lane launch says. Then create one Claude cloud worker each for HB-1 and DS-1, with GO on each project board. Set your check-in at :17 and :47. Then give me the dispatcher's LAUNCH, from the bootstrap's dispatcher launch message, to paste into a new OMP session on my computer. Report every 30 minutes on your lane board to otto-lead, whose board is https://github.com/banodoco/otto/issues/174.
+You are boards-hosts-orchestrator for the boards-and-hosts lane of Otto's dispatch mechanism release in banodoco/otto. Read dev/releases/dispatch-mechanism.md on main, then dev/releases/dispatch-mechanism/briefs/boards-and-hosts.md and the bootstrap it links, dispatcher option and Lane launch first. The brief is your whole job. First use lane board #176, push both project branches from main, and open and merge your records PR as Lane launch says. Set your check-in at :17 and :47. Then give me the dispatcher's LAUNCH, from the bootstrap's dispatcher launch message, to paste into a new OMP session on my computer. Report every 30 minutes on your lane board to otto-lead, whose board is https://github.com/banodoco/otto/issues/174.
 ~~~
+
+The owner's launch message as sent also said to create one Claude cloud worker each for HB-1 and DS-1. The owner corrected that on 10 December 2026: the dispatcher launches every task worker, HB-1 and DS-1 included, and the orchestrator creates none.
+
+### Dispatcher launch
+
+The dispatcher's filled `LAUNCH boards-hosts-manager` is [on the lane board](https://github.com/banodoco/otto/issues/176#issuecomment-7571672685). The owner pastes it into a new OMP session on the owner's computer. It assigns every worker to `boards-hosts-manager`: HB-1 and DS-1 go to ChatGPT chats at Pro on the orchestrator's `GO`, and no author starts before the dispatcher.
 
 ## Relationships
 
@@ -89,3 +95,4 @@ You are boards-hosts-orchestrator for the boards-and-hosts lane of Otto's dispat
 | --- | --- | --- |
 | includes-project | project:agent-hosts-and-boards | included |
 | includes-project | project:declared-workspace-shapes | included |
+

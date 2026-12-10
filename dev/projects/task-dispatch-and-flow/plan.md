@@ -4,7 +4,7 @@
 
 **Goal:** Any Otto workspace can run a lane's tasks through one dispatcher session that admits work under a shared capacity limit. Anyone can see the lane's flow: what is waiting, held, blocked and done, and how long each step takes. Each role, at any level, can see what is waiting on it next.
 
-**Status:** prepared
+**Status:** active
 
 **Owner:** `transitions-dispatch-manager`, the transitions-and-dispatch lane's manager, under `transitions-dispatch-orchestrator`
 

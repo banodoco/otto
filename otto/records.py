@@ -2,13 +2,16 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import posixpath
 import re
 from types import MappingProxyType
 from typing import Mapping
+from urllib.parse import urlparse
 
 from . import markdown
 from .config import DeclarationSourceMap, RecordKind, Workspace, _inside
 from .ids import IdResolver, LocatedError, RecordRef, SourceLocation, identity_from_path, validate_identity
+from .lifecycle import DeclaredDate, parse_declared_date, parse_declared_date_range
 
 
 @dataclass(frozen=True)
@@ -19,10 +22,12 @@ class Record:
     status: str | None = None
     fields: Mapping[str, str] = field(default_factory=dict)
     field_locations: Mapping[str, SourceLocation] = field(default_factory=dict)
+    empty_occurrences: frozenset[str] = field(default_factory=frozenset)
 
     def __post_init__(self):
         object.__setattr__(self, "fields", MappingProxyType(dict(self.fields)))
         object.__setattr__(self, "field_locations", MappingProxyType(dict(self.field_locations)))
+        object.__setattr__(self, "empty_occurrences", frozenset(self.empty_occurrences))
 
     @property
     def status_location(self) -> SourceLocation | None:
@@ -51,9 +56,28 @@ class RelationshipRow:
 class RecordBatch:
     records: tuple[Record, ...] = ()
     relationships: tuple[RelationshipRow, ...] = ()
+    # Declared surface exposed on the one bound batch (DS-2): per-record
+    # lifecycle categories and validated dates, and the canonical external
+    # issue refs actually emitted toward. All empty for undeclared kinds.
+    categories: Mapping[RecordRef, Mapping[str, str]] = field(default_factory=dict)
+    dates: Mapping[RecordRef, Mapping[str, DeclaredDate]] = field(default_factory=dict)
+    external_refs: tuple[RecordRef, ...] = ()
+
+    def __post_init__(self):
+        object.__setattr__(self, "categories", MappingProxyType({
+            ref: MappingProxyType(dict(values)) for ref, values in self.categories.items()}))
+        object.__setattr__(self, "dates", MappingProxyType({
+            ref: MappingProxyType(dict(values)) for ref, values in self.dates.items()}))
+        object.__setattr__(self, "external_refs", tuple(self.external_refs))
 
     def resolver(self) -> IdResolver:
         return IdResolver((record.ref, record.source) for record in self.records)
+
+    def category(self, ref: RecordRef, field_name: str) -> str | None:
+        return self.categories.get(ref, {}).get(field_name)
+
+    def declared_date(self, ref: RecordRef, field_name: str) -> DeclaredDate | None:
+        return self.dates.get(ref, {}).get(field_name)
 
 
 def _live_lines(text: str) -> list[str]:
@@ -316,8 +340,398 @@ def _adapter_records(workspace: Workspace) -> RecordBatch:
     return result
 
 
+# --- Declared field binding (DS-2) ---------------------------------------------
+# One identity load produces one bound batch. For every name a kind opts in
+# by declaration, the located authored occurrences in the record's header
+# region alone decide: the adapter's (or raw reader's) pre-existing value and
+# location for that name are never a fallback. Unbound fields survive
+# unchanged with their provenance. The header region ends where the existing
+# header reader ends it: the first level-2 heading after the record's
+# title/owner line, or the next located record in the same document.
+
+_EMPTY_SPELLINGS = frozenset({"", "—", "–"})
+_REF_EMPTY_SPELLINGS = _EMPTY_SPELLINGS | {"-", "none"}
+_REPO = r"[A-Za-z0-9_.\-]+/[A-Za-z0-9_.\-]+"
+_QUALIFIED_ISSUE = re.compile(rf"^({_REPO})#(\d+)$")
+_UNQUALIFIED_ISSUE = re.compile(r"^#(\d+)$")
+_ISSUE_URL = re.compile(r"^https?://github\.com/([^/]+)/([^/]+)/issues/(\d+)/?$")
+_LINK = re.compile(r"\[([^\]]*)\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
+_ROLE_SUFFIX = re.compile(r"^(.*?)\s*\(([^()]*)\)$")
+_ROLE_ONLY = re.compile(r"^\(([^()]*)\)$")
+
+
+@dataclass(frozen=True)
+class _Occurrence:
+    value: str
+    location: SourceLocation
+
+
+def canonical_issue_id(text: str, repository: str | None = None) -> str:
+    """Return the canonical `owner/repo#number` id for one issue spelling.
+
+    Accepts `#123`, `123`, `owner/repo#123`, `issue:`-prefixed forms and
+    GitHub issue URLs. Unqualified spellings take the configured default
+    repository. Raises ValueError on any other shape. No live fetch occurs.
+    """
+    value = text.strip()
+    if value.startswith("issue:"):
+        value = value[len("issue:"):]
+    url = _ISSUE_URL.match(value)
+    if url:
+        return f"{url.group(1)}/{url.group(2)}#{int(url.group(3))}"
+    qualified = _QUALIFIED_ISSUE.match(value)
+    if qualified:
+        return f"{qualified.group(1)}#{int(qualified.group(2))}"
+    unqualified = _UNQUALIFIED_ISSUE.match(value) or re.fullmatch(r"(\d+)", value)
+    if unqualified:
+        if repository is None:
+            raise ValueError(
+                f"unqualified issue reference {text!r} requires a configured default repository")
+        return f"{repository}#{int(unqualified.group(1))}"
+    raise ValueError(f"invalid issue reference {text!r}")
+
+
+def parse_issue_reference(text: str, repository: str | None = None) -> RecordRef:
+    """Canonical external issue identity for one authored spelling."""
+    return RecordRef("issue", canonical_issue_id(text, repository))
+
+
+def _edit_distance(left: str, right: str) -> int:
+    if left == right:
+        return 0
+    previous = list(range(len(right) + 1))
+    for i, a in enumerate(left, 1):
+        current = [i]
+        for j, b in enumerate(right, 1):
+            current.append(min(previous[j] + 1, current[j - 1] + 1,
+                               previous[j - 1] + (a != b)))
+        previous = current
+    return previous[-1]
+
+
+def _misspelling(label: str, names) -> str | None:
+    normalized = re.sub(r"[^a-z0-9]", "", label.casefold())
+    for name in names:
+        if re.sub(r"[^a-z0-9]", "", name.casefold()) == normalized:
+            return name
+    for name in names:
+        limit = 2 if len(name) >= 5 else 1
+        if _edit_distance(label.casefold(), name.casefold()) <= limit:
+            return name
+    return None
+
+
+def _scan_declared(workspace: Workspace, kind: RecordKind, record: Record,
+                   boundaries: Mapping[str, tuple[int, ...]]) -> dict[str, _Occurrence]:
+    """Locate authored occurrences of declared names in one header region."""
+    names = tuple(binding.name for binding in kind.fields)
+    text = _read_source(workspace, record.source.path)
+    path = record.source.path
+    occurrences: dict[str, _Occurrence] = {}
+
+    def refuse(line, message):
+        raise LocatedError(SourceLocation(path, line), message)
+
+    def note(label, value, index, indent):
+        if label in names:
+            if indent >= 4:
+                refuse(index + 1, f"declared field {label!r} is over-indented")
+            if label in occurrences:
+                first = occurrences[label].location.line
+                refuse(index + 1,
+                       f"duplicate declared field {label!r} (first occurrence at {path}:{first})")
+            occurrences[label] = _Occurrence(value, SourceLocation(path, index + 1))
+            return
+        declared = _misspelling(label, names)
+        if declared is not None:
+            refuse(index + 1,
+                   f"misspelt declared field {label!r}; declared name is {declared!r}")
+
+    if kind.reader == "frontmatter":
+        lines = text.splitlines()
+        if lines and lines[0].strip() == "---":
+            for index, line in enumerate(lines[1:], 1):
+                if line.strip() == "---":
+                    break
+                match = re.fullmatch(r"([a-z][a-z0-9_-]*):[ ]*(.*)", line)
+                if match:
+                    note(match.group(1), match.group(2).strip(), index, 0)
+        return occurrences
+
+    live = _live_lines(text)
+    start = record.source.line - 1
+    later = [line for line in boundaries.get(path, ()) if line > record.source.line]
+    stop = min(later) - 1 if later else len(live)
+    for index in range(start, len(live)):
+        if index >= stop:
+            break
+        line = live[index]
+        if index > start and any(level == 2 for level, _, _ in
+                                  markdown.markdown_heading_anchors(line)):
+            break
+        indent = len(line) - len(line.lstrip(" \t"))
+        stripped = line.strip()
+        exact = re.fullmatch(r"\*\*(.+?):\*\*(?:[ \t]+(.*))?", stripped)
+        if exact:
+            note(exact.group(1).strip(), (exact.group(2) or "").strip(), index,
+                 indent + (4 if "\t" in line[:indent] else 0))
+            continue
+        malformed = re.fullmatch(r"\*\*([^*]+)\*\*(.*)", stripped)
+        if malformed:
+            label = malformed.group(1).strip()
+            if label in names:
+                refuse(index + 1,
+                       f"malformed declared field {label!r}; write **{label}:** value")
+            note(label, malformed.group(2).strip(), index, indent)
+    return occurrences
+
+
+def _is_empty(value: str, binding) -> bool:
+    text = value.strip()
+    if binding.type == "ref" and binding.many:
+        return text.casefold() in _REF_EMPTY_SPELLINGS
+    if binding.type == "ref":
+        return text.casefold() in _REF_EMPTY_SPELLINGS
+    return text in _EMPTY_SPELLINGS
+
+
+def _split_plain(chunk: str):
+    pieces = []
+    for part in re.split(r"[,;]", chunk):
+        pieces.extend(part.split())
+    return pieces
+
+
+def _value_tokens(value: str):
+    """Tokens as (text, link target or None, authored role or None)."""
+    tokens = []
+    position = 0
+    for match in _LINK.finditer(value):
+        for piece in _split_plain(value[position:match.start()]):
+            tokens.append(_token(piece, None))
+        tokens.append((match.group(1).strip(), match.group(2), None))
+        position = match.end()
+    for piece in _split_plain(value[position:]):
+        tokens.append(_token(piece, None))
+    merged = []
+    for text, target, role in tokens:
+        only = _ROLE_ONLY.match(text) if target is None else None
+        if only and merged:
+            previous = merged[-1]
+            merged[-1] = (previous[0], previous[1], only.group(1).strip())
+        else:
+            merged.append((text, target, role))
+    return [(text, target, role) for text, target, role in merged if text]
+
+
+def _token(piece: str, target):
+    suffix = _ROLE_SUFFIX.match(piece)
+    if suffix and suffix.group(1):
+        return (suffix.group(1), target, suffix.group(2).strip())
+    return (piece, target, None)
+
+
+def _resolve_path_token(record, target, anchor, binding, by_path, location):
+    path_part, _, fragment = target.partition("#")
+    wanted_anchor = anchor or (fragment or None)
+    joined = posixpath.normpath(
+        posixpath.join(posixpath.dirname(record.source.path), path_part))
+    candidates = list(by_path.get(joined, ()))
+    if wanted_anchor:
+        anchored = [ref for ref in candidates
+                    if by_path.sources[ref].anchor == wanted_anchor]
+        if anchored:
+            candidates = anchored
+    typed = [ref for ref in candidates if ref.kind == binding.ref]
+    pool = typed or candidates
+    if len(pool) == 1 and pool[0].kind == binding.ref:
+        return pool[0]
+    if not candidates:
+        raise LocatedError(location,
+                           f"field {binding.name!r} names unknown {binding.ref} at {target!r}")
+    raise LocatedError(location,
+                       f"field {binding.name!r} reference {target!r} is ambiguous or names the wrong kind")
+
+
+class _PathIndex(dict):
+    """path -> refs, plus each ref's canonical source, for link resolution."""
+
+    def __init__(self, records):
+        super().__init__()
+        self.sources = {}
+        for record in records:
+            self.setdefault(record.source.path, []).append(record.ref)
+            self.sources[record.ref] = record.source
+
+
+def _issue_token(label, target, binding, workspace, location):
+    repository = workspace.config.issue_repository
+    if target is not None:
+        url = _ISSUE_URL.match(target)
+        if not url:
+            raise LocatedError(location,
+                               f"field {binding.name!r} issue link {target!r} is not a GitHub issue URL")
+        canonical = f"{url.group(1)}/{url.group(2)}#{int(url.group(3))}"
+        label_text = label.strip()
+        if _QUALIFIED_ISSUE.match(label_text) or _UNQUALIFIED_ISSUE.match(label_text) \
+                or re.fullmatch(r"\d+", label_text):
+            try:
+                labelled = canonical_issue_id(label_text, repository)
+            except ValueError:
+                labelled = None
+            if labelled != canonical:
+                raise LocatedError(location,
+                                   f"issue label {label!r} disagrees with its URL {target!r}")
+    else:
+        try:
+            canonical = canonical_issue_id(label, repository)
+        except ValueError as exc:
+            raise LocatedError(location, f"field {binding.name!r}: {exc}") from exc
+    inventory = workspace.config.issue_inventory
+    if inventory is not None and canonical not in inventory:
+        raise LocatedError(location,
+                           f"unknown issue issue:{canonical} outside the closed inventory")
+    return RecordRef("issue", canonical)
+
+
+def _bind_ref(record, binding, value, location, workspace, refs, by_path, rows, external):
+    tokens = _value_tokens(value)
+    if not binding.many and len(tokens) != 1:
+        raise LocatedError(location,
+                           f"field {binding.name!r} takes exactly one value, found {len(tokens)}")
+    seen = set()
+    for text, target, authored_role in tokens:
+        if binding.ref == "issue":
+            resolved = _issue_token(text, target, binding, workspace, location)
+        elif target is not None:
+            resolved = _resolve_path_token(record, target, None, binding, by_path, location)
+        else:
+            typed = re.fullmatch(r"([a-z0-9]+(?:-[a-z0-9]+)*):(.+)", text)
+            if typed and typed.group(1) == binding.ref:
+                resolved = RecordRef(binding.ref, typed.group(2))
+            elif typed:
+                raise LocatedError(location,
+                                   f"field {binding.name!r} names kind {typed.group(1)!r}, expected {binding.ref!r}")
+            elif text.endswith(".md"):
+                resolved = _resolve_path_token(record, text, None, binding, by_path, location)
+            else:
+                resolved = RecordRef(binding.ref, text)
+            if resolved not in refs:
+                raise LocatedError(location,
+                                   f"field {binding.name!r} names unknown {resolved}")
+        if binding.relation is None:
+            continue  # validation-only: checked above, emits nothing
+        role = binding.role or authored_role
+        if authored_role and binding.role and authored_role != binding.role:
+            raise LocatedError(location,
+                               f"field {binding.name!r} role {authored_role!r} disagrees with declared role {binding.role!r}")
+        if role is None:
+            raise LocatedError(location,
+                               f"field {binding.name!r} relation {binding.relation!r} requires a role")
+        identity = (resolved, role)
+        if identity in seen:
+            continue
+        seen.add(identity)
+        rows.append(RelationshipRow(record.ref, binding.relation, resolved, role,
+                                    record.source.path, location.line))
+        if resolved.kind == "issue":
+            external.add(resolved)
+
+
+def _bind_batch(workspace: Workspace, records, rows, boundaries) -> RecordBatch:
+    kinds = {kind.name: kind for kind in workspace.record_kinds}
+    if not any(kind.fields for kind in kinds.values()):
+        return RecordBatch(records, rows)
+    refs = {record.ref for record in records}
+    by_path = _PathIndex(records)
+    bound_rows = list(rows)
+    categories: dict[RecordRef, dict[str, str]] = {}
+    dates: dict[RecordRef, dict[str, DeclaredDate]] = {}
+    external: set[RecordRef] = set()
+    bound_records = []
+    for record in records:
+        kind = kinds[record.ref.kind]
+        if not kind.fields:
+            bound_records.append(record)
+            continue
+        occurrences = _scan_declared(workspace, kind, record, boundaries)
+        fields = dict(record.fields)
+        locations = dict(record.field_locations)
+        empty = set(record.empty_occurrences)
+        record_categories = {}
+        record_dates = {}
+        for binding in kind.fields:
+            fields.pop(binding.name, None)
+            locations.pop(binding.name, None)
+            empty.discard(binding.name)
+            occurrence = occurrences.get(binding.name)
+            if occurrence is None:
+                if binding.required:
+                    raise LocatedError(record.source,
+                                       f"missing required declared field {binding.name!r}")
+                continue
+            location, value = occurrence.location, occurrence.value
+            if _is_empty(value, binding):
+                if not binding.allow_empty:
+                    raise LocatedError(location, f"declared field {binding.name!r} is empty")
+                fields[binding.name] = value
+                locations[binding.name] = location
+                empty.add(binding.name)
+                continue
+            if binding.type == "one_of":
+                candidate = value.split(";", 1)[0].strip()
+                if candidate not in binding.one_of:
+                    raise LocatedError(location,
+                                       f"field {binding.name!r} value {candidate!r} is not one of "
+                                       f"{', '.join(binding.one_of)}")
+            elif binding.type == "url":
+                parsed = urlparse(value)
+                if parsed.scheme not in ("http", "https") or not parsed.netloc:
+                    raise LocatedError(location,
+                                       f"field {binding.name!r} value {value!r} is not an http(s) URL")
+            elif binding.type == "lifecycle":
+                category = binding.categories.get(value)
+                if category is None:
+                    raise LocatedError(location,
+                                       f"field {binding.name!r} value {value!r} is not a declared state word")
+                record_categories[binding.name] = category
+            elif binding.type == "date":
+                try:
+                    record_dates[binding.name] = parse_declared_date(
+                        value, roles=(binding.date_role,), unset=kind.unset)
+                except ValueError as exc:
+                    raise LocatedError(location, str(exc)) from exc
+            elif binding.type == "date-range":
+                try:
+                    record_dates[binding.name] = parse_declared_date_range(value, unset=kind.unset)
+                except ValueError as exc:
+                    raise LocatedError(location, str(exc)) from exc
+            elif binding.type == "ref":
+                _bind_ref(record, binding, value, location, workspace, refs, by_path,
+                          bound_rows, external)
+            fields[binding.name] = value
+            locations[binding.name] = location
+        status = record.status
+        status_name = "status" if kind.reader == "frontmatter" else "Status"
+        if status_name in {binding.name for binding in kind.fields}:
+            status = fields.get(status_name) or None
+        bound_records.append(Record(record.ref, record.source, record.title, status,
+                                    fields, locations, frozenset(empty)))
+        if record_categories:
+            categories[record.ref] = record_categories
+        if record_dates:
+            dates[record.ref] = record_dates
+    return RecordBatch(tuple(bound_records), tuple(bound_rows), categories, dates,
+                       tuple(sorted(external)))
+
+
 def load_records(workspace: Workspace) -> RecordBatch:
-    """Combine generic sources and one adapter batch, without graph semantics."""
+    """Combine generic sources and one adapter batch, without graph semantics.
+
+    Identity is loaded once; declared field bindings then produce the one
+    bound batch graph, checks and views consume. Binding never reads the
+    adapter's raw field map for an opted-in name.
+    """
     records = []
     relationships = []
     for kind in workspace.record_kinds:
@@ -330,7 +744,11 @@ def load_records(workspace: Workspace) -> RecordBatch:
     adapter = _adapter_records(workspace)
     records.extend(adapter.records)
     relationships.extend(adapter.relationships)
-    result = RecordBatch(tuple(records), tuple(relationships))
+    boundaries: dict[str, list[int]] = {}
+    for record in records:
+        boundaries.setdefault(record.source.path, []).append(record.source.line)
+    result = _bind_batch(workspace, tuple(records), tuple(relationships),
+                         {path: tuple(sorted(lines)) for path, lines in boundaries.items()})
     # Identity uniqueness is required by the bidirectional resolver. Do not
     # check graph endpoints, roles, degrees or duplicate edges in this layer.
     result.resolver()

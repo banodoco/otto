@@ -31,6 +31,7 @@ PACKAGE_DOCUMENTS = {
     "workstreams/green", "workstreams/green/proof-receipt",
     "workstreams/coordination", "workstreams/check-in", "workstreams/owner-unavailable",
     "workstreams/owner-unavailable/decisions-ledger", "references/environments/session-liveness",
+    "references/environments/github-requests",
     "roles/leader", "roles/manager", "roles/orchestrator", "roles/worker",
     "workstreams/boards", "workstreams/building-on-otto", "workstreams/find-workstream",
     "workstreams/improve", "workstreams/iterate", "workstreams/merge", "workstreams/packet-dispatch",
