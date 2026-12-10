@@ -1011,6 +1011,22 @@ with b._build_lock(Path(sys.argv[1]), CONFIG):
         output = self.root / ".generated" / "skills"
         self.assertEqual(output.stat().st_mode & 0o777, normal.stat().st_mode & 0o777)
 
+    def test_first_publication_mode_failure_leaves_no_output(self):
+        output = self.root / ".generated" / "skills"
+        with patch.object(Path, "chmod", side_effect=PermissionError("chmod failed")):
+            with self.assertRaisesRegex(PermissionError, "chmod failed"):
+                build_packages(self.root, CONFIG)
+        self.assertFalse(output.exists())
+
+    def test_unchanged_build_supports_read_only_public_root(self):
+        build_packages(self.root, CONFIG)
+        output = self.root / ".generated" / "skills"
+        original_mode = output.stat().st_mode & 0o777
+        self.addCleanup(output.chmod, original_mode)
+        output.chmod(0o555)
+        self.assertEqual(build_packages(self.root, CONFIG), [])
+        self.assertEqual(check_packages(self.root, CONFIG), [])
+
     def test_staging_is_owner_only_while_building(self):
         from otto.skills.builder import _build_output
         build_packages(self.root, CONFIG)

@@ -647,6 +647,7 @@ def _build_packages(root: Path, published: list[bool], config: SkillConfig) -> l
             if output.exists():
                 seed = stage / ".seed"
                 shutil.copytree(output, seed, symlinks=True)
+                seed.chmod(0o700)  # A read-only public root must still permit private moves.
                 for child in seed.iterdir():
                     os.replace(child, stage / child.name)
                 seed.rmdir()
@@ -665,18 +666,19 @@ def _build_packages(root: Path, published: list[bool], config: SkillConfig) -> l
             # Initial publication creates an empty owned directory without
             # replacing an existing path; subsequent publication exchanges it.
             created = False
-            if output.exists():
-                shutil.copystat(output, stage)
-            else:
-                output.mkdir()
-                created = True
-                # A child mkdir observes the process umask. Apply its normal
-                # publication mode only after the private stage is validated.
-                mode_probe = stage / ".mkdir-mode"
-                mode_probe.mkdir()
-                stage.chmod(mode_probe.stat().st_mode & 0o7777)
-                mode_probe.rmdir()
             try:
+                if output.exists():
+                    shutil.copystat(output, stage)
+                else:
+                    # Probe and remove the child before chmod: the process umask
+                    # may remove owner write permission from the published root.
+                    mode_probe = stage / ".mkdir-mode"
+                    mode_probe.mkdir()
+                    stage_mode = mode_probe.stat().st_mode & 0o7777
+                    mode_probe.rmdir()
+                    stage.chmod(stage_mode)
+                    output.mkdir()
+                    created = True
                 _exchange_paths(output, stage)
                 published[0] = True
             except BaseException:
