@@ -143,6 +143,90 @@ class QuietTests(unittest.TestCase):
         settings = health_settings({"members": [self.member(slots=[])]})
         self.assertEqual(signals(board_health([], settings, now=NOW), "quiet"), [])
 
+    def test_undeclared_scheduler_coverage_is_unknown_not_measured_quiet(self):
+        # Declared slots alone cannot produce a measured quiet verdict:
+        # without an explicit scheduler_coverage declaration the
+        # capability stays unknown.
+        member = self.member()
+        del member["scheduler_coverage"]
+        settings = health_settings({"members": [member]})
+        self.assertEqual(settings.get("members")[0]["scheduler_coverage"],
+                         "unknown")
+        report = board_health([], settings, now=NOW)
+        quiet = signals(report, "quiet")
+        self.assertEqual(len(quiet), 1)
+        self.assertEqual(quiet[0]["coverage"], "unknown")
+        self.assertIn("unknown", quiet[0]["observed"])
+        self.assertEqual(report["signal_coverage"]["quiet"]["state"],
+                         "unevaluable")
+        entry = report["roster"][0]
+        self.assertEqual(entry["scheduler_coverage"], "unknown")
+        self.assertEqual(entry["coverage"]["scheduler"], "unknown")
+
+    def test_malformed_tick_timestamp_cannot_serve_or_measure_quiet(self):
+        member = self.member(slots=[600])
+        settings = health_settings({"members": [member],
+                                    "quiet_window_hours": 2,
+                                    "quiet_missed_slots": 1,
+                                    "slot_lateness_minutes": 10})
+        at = lambda hh, mm: NOW.replace(hour=hh, minute=mm)
+        # Observed at a serving time, but the explicit tick-started line
+        # is malformed: it must not fall back to observed_at, serve the
+        # slot, or support a conclusive measured-quiet verdict.
+        tick = obs(msg("t-bad", kind="TICK", to="manager",
+                       to_session="mgr-1",
+                       body="tick-started: not-a-time\n"), 1, at(10, 5))
+        quiet = signals(board_health([tick], settings, now=at(10, 10)),
+                        "quiet")
+        self.assertEqual(len(quiet), 1)
+        self.assertEqual(quiet[0]["coverage"], "unknown")
+        self.assertNotIn("missed 1 of 1", quiet[0]["observed"])
+
+    def test_ambiguous_slot_identity_cannot_serve_or_measure_quiet(self):
+        member = self.member(slots=[600])
+        settings = health_settings({"members": [member],
+                                    "quiet_window_hours": 2,
+                                    "quiet_missed_slots": 1,
+                                    "slot_lateness_minutes": 10})
+        at = lambda hh, mm: NOW.replace(hour=hh, minute=mm)
+        tick = obs(msg("t-amb", kind="TICK", to="manager",
+                       to_session="mgr-1",
+                       body="scheduled-for: 2026-12-10T10:00:00Z\n"
+                            "scheduled-for: 2026-12-10T09:30:00Z\n"
+                            "tick-started: 2026-12-10T10:05:00Z\n"),
+                   1, at(10, 5))
+        quiet = signals(board_health([tick], settings, now=at(10, 10)),
+                        "quiet")
+        self.assertEqual(len(quiet), 1)
+        self.assertEqual(quiet[0]["coverage"], "unknown")
+
+    def test_scheduled_for_binds_tick_to_its_own_slot(self):
+        member = self.member(slots=[600])
+        settings = health_settings({"members": [member],
+                                    "quiet_window_hours": 2,
+                                    "quiet_missed_slots": 1,
+                                    "slot_lateness_minutes": 10})
+        at = lambda hh, mm: NOW.replace(hour=hh, minute=mm)
+        # A valid tick explicitly bound to 10:00 serves only that slot.
+        bound = obs(msg("t-bound", kind="TICK", to="manager",
+                        to_session="mgr-1",
+                        body="scheduled-for: 2026-12-10T10:00:00Z\n"
+                             "tick-started: 2026-12-10T10:10:00Z\n"),
+                    1, at(10, 10))
+        self.assertEqual(signals(board_health([bound], settings,
+                                              now=at(10, 10)), "quiet"), [])
+        # Bound to the previous slot it does not serve 10:00: measured miss.
+        wrong = obs(msg("t-wrong", kind="TICK", to="manager",
+                        to_session="mgr-1",
+                        body="scheduled-for: 2026-12-10T09:30:00Z\n"
+                             "tick-started: 2026-12-10T10:05:00Z\n"),
+                    1, at(10, 5))
+        quiet = signals(board_health([wrong], settings, now=at(10, 10)),
+                        "quiet")
+        self.assertEqual(len(quiet), 1)
+        self.assertEqual(quiet[0]["coverage"], "complete")
+        self.assertIn("missed 1 of 1", quiet[0]["observed"])
+
 
 class AskTests(unittest.TestCase):
     def ask(self, when, message_id="ask-1"):
@@ -200,6 +284,34 @@ class AskTests(unittest.TestCase):
         subjects = [f["subject"] for f in signals(report, "unanswered-ask")]
         self.assertNotIn("ask-1", subjects)
         self.assertIn("ask-2", subjects)  # the replacement itself is still open
+
+    def test_answer_to_unrelated_participant_does_not_discharge(self):
+        # The addressed Lead replies to the exact ask, but addresses the
+        # answer to an unrelated participant instead of the asker: the
+        # asker's obligation is not discharged.
+        ask = self.ask(NOW - timedelta(hours=48))
+        sideways = obs(msg("a-side", frm="lead", frm_session="lead-1",
+                           to="bystander", to_session="by-1",
+                           kind="DECISION", reply_to="ask-1",
+                           body="ruled\n"),
+                       2, NOW - timedelta(hours=1))
+        report = board_health([ask, sideways], health_settings(), now=NOW)
+        subjects = [f["subject"] for f in signals(report, "unanswered-ask")]
+        self.assertIn("ask-1", subjects)
+        # The same answer addressed back to the original asker discharges.
+        home = obs(msg("a-home", frm="lead", frm_session="lead-1",
+                       to="worker", to_session="work-1", kind="DECISION",
+                       reply_to="ask-1", body="ruled\n"),
+                   2, NOW - timedelta(hours=1))
+        report = board_health([ask, home], health_settings(), now=NOW)
+        self.assertEqual(signals(report, "unanswered-ask"), [])
+
+    def test_status_cannot_be_declared_a_resolution_type(self):
+        # Progress must never be configurable into resolution.
+        for name in ("answer_types", "supersession_types"):
+            with self.subTest(setting=name):
+                with self.assertRaisesRegex(HealthError, "STATUS"):
+                    health_settings({name: ["STATUS", "DECISION"]})
 
     def test_age_threshold_comes_from_settings(self):
         ask = self.ask(NOW - timedelta(hours=10))
@@ -270,7 +382,7 @@ class MergeTests(unittest.TestCase):
         self.assertEqual(len(closed), 1)
         self.assertIn("evidence", closed[0]["observed"])
 
-    def review(self, comment_id, when, body="task: HB-9\nhead: abc123\nverdict: ACCEPT\n",
+    def review(self, comment_id, when, body="task: HB-9\nhead: abc123\nverdict: ACCEPT\nreceipt: rcpt-1\n",
                frm="manager", frm_session="mgr-1"):
         return obs(msg(f"r-{comment_id}", frm=frm, frm_session=frm_session,
                        to="worker", kind="REVIEW", body=body),
@@ -347,6 +459,97 @@ class MergeTests(unittest.TestCase):
         report = board_health([self.merge()], settings, now=NOW)
         self.assertEqual(signals(report, "closed-line"), [])
 
+    def test_close_identity_mandatory_even_when_settings_omit_it(self):
+        # Omitting head/task from close_required_fields must not let a
+        # close with no candidate identity pass.
+        settings = health_settings(
+            {"close_required_fields": ["task", "evidence"]})
+        no_head = self.merge("task: HB-9\nevidence: proof-1\n")
+        closed = signals(board_health([no_head], settings, now=NOW),
+                         "closed-line")
+        self.assertEqual(len(closed), 1)
+        self.assertIn("head", closed[0]["observed"])
+        settings = health_settings(
+            {"close_required_fields": ["head", "evidence"]})
+        no_task = self.merge("head: abc123\nevidence: proof-1\n")
+        closed = signals(board_health([no_task], settings, now=NOW),
+                         "closed-line")
+        self.assertEqual(len(closed), 1)
+        self.assertIn("task", closed[0]["observed"])
+
+    def _assigned_settings(self, **overrides):
+        base = {
+            "reviewer_roles": [],
+            "review_workflows": {"standard": "required",
+                                 "docs-only": "not-required"},
+            "review_assignments": [{
+                "task": "HB-9", "reviewer_role": "manager",
+                "reviewer_session": "mgr-1", "round": "r1",
+                "workflow": "standard"}],
+        }
+        base.update(overrides)
+        return health_settings(base)
+
+    def _workflow_merge(self, workflow="standard", round_name="r1"):
+        return self.merge(
+            f"task: HB-9\nhead: abc123\nevidence: proof-1\n"
+            f"workflow: {workflow}\nround: {round_name}\n")
+
+    def test_assigned_review_with_round_workflow_and_receipt_clears(self):
+        settings = self._assigned_settings()
+        review = self.review(
+            1, NOW - timedelta(hours=3),
+            body="task: HB-9\nhead: abc123\nverdict: ACCEPT\n"
+                 "receipt: rcpt-1\nworkflow: standard\nround: r1\n")
+        merge = obs(self._workflow_merge().message, 2,
+                    NOW - timedelta(hours=2))
+        report = board_health([review, merge], settings, now=NOW)
+        self.assertEqual(signals(report, "merge-without-review"), [])
+        self.assertEqual(signals(report, "closed-line"), [])
+
+    def test_unassigned_or_unbound_review_cannot_clear_assigned_merge(self):
+        settings = self._assigned_settings()
+        merge = self._workflow_merge()
+        cases = {
+            # A globally plausible reviewer who is not the assigned one.
+            "unassigned reviewer": self.review(
+                2, NOW - timedelta(hours=1), frm="lead",
+                frm_session="lead-1",
+                body="task: HB-9\nhead: abc123\nverdict: ACCEPT\n"
+                     "receipt: rcpt-1\nworkflow: standard\nround: r1\n"),
+            # The assigned reviewer, but the wrong review round.
+            "wrong round": self.review(
+                2, NOW - timedelta(hours=1),
+                body="task: HB-9\nhead: abc123\nverdict: ACCEPT\n"
+                     "receipt: rcpt-1\nworkflow: standard\nround: r9\n"),
+            # The assigned reviewer in an unrelated workflow context.
+            "wrong workflow": self.review(
+                2, NOW - timedelta(hours=1),
+                body="task: HB-9\nhead: abc123\nverdict: ACCEPT\n"
+                     "receipt: rcpt-1\nworkflow: expedited\nround: r1\n"),
+            # Right reviewer/context but no valid review receipt.
+            "missing receipt": self.review(
+                2, NOW - timedelta(hours=1),
+                body="task: HB-9\nhead: abc123\nverdict: ACCEPT\n"
+                     "workflow: standard\nround: r1\n"),
+        }
+        for label, review in cases.items():
+            with self.subTest(case=label):
+                report = board_health([merge, review], settings, now=NOW)
+                self.assertEqual(
+                    len(signals(report, "merge-without-review")), 1)
+
+    def test_workflow_not_requiring_acceptance_needs_no_review(self):
+        settings = self._assigned_settings()
+        merge = self._workflow_merge(workflow="docs-only")
+        report = board_health([merge], settings, now=NOW)
+        self.assertEqual(signals(report, "merge-without-review"), [])
+        self.assertEqual(signals(report, "closed-line"), [])
+        # The same merge under a required workflow still needs acceptance.
+        required = self._workflow_merge(workflow="standard")
+        report = board_health([required], settings, now=NOW)
+        self.assertEqual(len(signals(report, "merge-without-review")), 1)
+
 
 class MovedDependencyTests(unittest.TestCase):
     def settings(self, pin="aaa111"):
@@ -419,8 +622,11 @@ class MovedDependencyTests(unittest.TestCase):
             batch("bbb222"),
             task_texts={"projects/boards-lane/tasks.md": tasks})
         by_name = {d.name: d for d in deps}
-        self.assertEqual(by_name["DT-3b"].pin, "bbb222")
-        self.assertTrue(any("HB-9" in c for c in by_name["DT-3b"].consumers))
+        # Canonical record identity is kind-qualified, not the bare id.
+        self.assertEqual(by_name["dependency:DT-3b"].pin, "bbb222")
+        self.assertEqual(by_name["dependency:DT-3b"].aliases, ("DT-3b",))
+        self.assertTrue(any("HB-9" in c
+                            for c in by_name["dependency:DT-3b"].consumers))
         findings = signals(board_health(
             [], self.settings(), now=NOW, canonical_dependencies=deps),
             "moved-dependency")
@@ -433,6 +639,114 @@ class MovedDependencyTests(unittest.TestCase):
         self.assertEqual(signals(board_health(
             [], self.settings(), now=NOW,
             canonical_dependencies=corrected), "moved-dependency"), [])
+
+    def test_release_movement_via_canonical_release_lane_project_topology(self):
+        from otto.ids import RecordRef, SourceLocation
+        from otto.records import Record, RecordBatch, RelationshipRow
+
+        release_ref = RecordRef("release", "release-2")
+        lane_ref = RecordRef("lane", "lane-1")
+        project_ref = RecordRef("project", "dep-proj")
+        records = (
+            Record(release_ref, SourceLocation("releases/release-2.md", 1),
+                   status="active"),
+            Record(lane_ref, SourceLocation("releases/release-2/briefs/lane-1.md", 1),
+                   status="active"),
+            Record(project_ref, SourceLocation("projects/dep-proj/plan.md", 1),
+                   status="active", fields={"Pin": "aaa111"}),
+        )
+        # Canonical direction (dev/otto.toml): has-lane is
+        # release -> lane; includes-project is lane -> project.
+        rows = (
+            RelationshipRow(release_ref, "has-lane", lane_ref, "delivery",
+                            "releases/release-2.md", 3),
+            RelationshipRow(lane_ref, "includes-project", project_ref,
+                            "included", "releases/release-2/briefs/lane-1.md", 3),
+        )
+        deps = health.dependencies_from_canonical(RecordBatch(records, rows))
+        dep = next(d for d in deps if d.matches("dep-proj"))
+        self.assertEqual(dep.name, "project:dep-proj")
+        self.assertEqual(dep.pin, "aaa111")
+        self.assertEqual(dep.release, "release:release-2")
+        settings = health_settings({
+            "expected_dependency_pins": {"dep-proj": "aaa111"},
+            "expected_dependency_releases": {"dep-proj": "release:release-1"}})
+        findings = signals(board_health(
+            [], settings, now=NOW, canonical_dependencies=deps),
+            "moved-dependency")
+        # The pin still matches; only the release movement is reported.
+        self.assertEqual(len(findings), 1)
+        self.assertIn("release", findings[0]["observed"])
+        self.assertIn("release:release-2", findings[0]["observed"])
+        self.assertIn("project:dep-proj", findings[0]["subject"])
+
+    def test_pin_release_and_state_are_independent_facts(self):
+        dep = CanonicalDependency(
+            name="dependency:DT-3b", pin="p1", release="release:r2",
+            state="blocked", consumers=("HB-2b",), aliases=("DT-3b",),
+            evidence=("deps/dt.md:5",))
+        settings = health_settings({
+            "expected_dependency_pins": {"DT-3b": "p1"},
+            "expected_dependency_releases": {"DT-3b": "release:r1"},
+            "expected_dependency_states": {"DT-3b": "blocked"}})
+        findings = signals(board_health(
+            [], settings, now=NOW, canonical_dependencies=[dep]),
+            "moved-dependency")
+        self.assertEqual(len(findings), 1)
+        self.assertIn("release", findings[0]["observed"])
+        # A state movement is reported even when pin and release match.
+        settings = health_settings({
+            "expected_dependency_pins": {"DT-3b": "p1"},
+            "expected_dependency_releases": {"DT-3b": "release:r2"},
+            "expected_dependency_states": {"DT-3b": "open"}})
+        findings = signals(board_health(
+            [], settings, now=NOW, canonical_dependencies=[dep]),
+            "moved-dependency")
+        self.assertEqual(len(findings), 1)
+        self.assertIn("state", findings[0]["observed"])
+        self.assertIn("blocked", findings[0]["observed"])
+
+    def test_task_state_comes_from_own_pack_not_consumer_local(self):
+        from otto.ids import RecordRef, SourceLocation
+        from otto.records import Record, RecordBatch
+
+        owner_ref = RecordRef("project", "owner-proj")
+        consumer_ref = RecordRef("project", "consumer-proj")
+        owner = Record(owner_ref,
+                       SourceLocation("projects/owner-proj/plan.md", 1),
+                       status="active")
+        consumer = Record(consumer_ref,
+                          SourceLocation("projects/consumer-proj/plan.md", 1),
+                          status="active")
+        header = ("# Tasks\n\n"
+                  "| Task / outcome | Route | Depends on | Scope | "
+                  "Focused proof | Progress |\n"
+                  "|---|---|---|---|---|---|\n")
+        owner_tasks = header + (
+            "| DT-1 land | N | — | scope | proof | [BLOCKED] waiting |\n")
+        consumer_tasks = header + (
+            "| HB-9 build | N | DT-1 | scope | proof | [ ] |\n"
+            "| DT-1 local copy | N | — | scope | proof | [ ] |\n")
+        deps = health.dependencies_from_canonical(
+            RecordBatch((owner, consumer), ()),
+            task_texts={"projects/owner-proj/tasks.md": owner_tasks,
+                        "projects/consumer-proj/tasks.md": consumer_tasks})
+        dep = next(d for d in deps if d.matches("DT-1"))
+        # Current state is the owner pack's BLOCKED, not the consumer
+        # pack's stale local "[ ]" row for the same id.
+        self.assertEqual(dep.state, "BLOCKED")
+        settings = health_settings(
+            {"expected_dependency_states": {"DT-1": "open"}})
+        findings = signals(board_health(
+            [], settings, now=NOW, canonical_dependencies=deps),
+            "moved-dependency")
+        self.assertEqual(len(findings), 1)
+        self.assertIn("BLOCKED", findings[0]["observed"])
+        settings = health_settings(
+            {"expected_dependency_states": {"DT-1": "BLOCKED"}})
+        self.assertEqual(signals(board_health(
+            [], settings, now=NOW, canonical_dependencies=deps),
+            "moved-dependency"), [])
 
 
 class RosterTests(unittest.TestCase):
@@ -460,6 +774,24 @@ class RosterTests(unittest.TestCase):
         self.assertEqual(roster["lead/lead-1"]["custody"], "unknown")
         self.assertEqual(roster["lead/lead-1"]["coverage"]["target_activity"],
                          "unknown")
+
+    def test_requested_run_and_board_scope_survive_for_silent_members(self):
+        # Scope is what was requested, not reconstructed from senders:
+        # a wholly silent board still reports the requested run/board,
+        # and a silent declared member carries that scope in its entry.
+        members = [{"role": "ghost", "session": "ghost-1", "host": None,
+                    "slots": [600], "scheduler_coverage": "supported"}]
+        report = board_health([], health_settings({"members": members}),
+                              now=NOW, expected_run="run-9",
+                              logical_board="boards-1")
+        self.assertEqual(report["scope"], "run run-9 board boards-1")
+        entry = report["roster"][0]
+        self.assertEqual(entry["subject"], "ghost/ghost-1")
+        self.assertEqual(entry["runs"], ["run-9"])
+        self.assertEqual(entry["boards"], ["boards-1"])
+        quiet = signals(report, "quiet")
+        self.assertEqual(len(quiet), 1)
+        self.assertEqual(quiet[0]["scope"], "run run-9 board boards-1")
 
     def test_later_discovered_actor_keeps_waiting_obligation(self):
         # The ask precedes the addressed actor's first post in board

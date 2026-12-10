@@ -96,7 +96,8 @@ def fixture_observations():
         "2026-12-10 09:30")
     # Valid PRE-MERGE independent acceptance, then the merge it accepts.
     add(msg("review-good", frm="manager", frm_session="m-1", mtype="REVIEW",
-            to="worker", body="task: HB-4\nhead: abc123\nverdict: ACCEPT\n"),
+            to="worker", body="task: HB-4\nhead: abc123\nverdict: ACCEPT\n"
+            "receipt: review-receipt-1\n"),
         "2026-12-10 10:00")
     add(msg("merge-good", mtype="MERGED", to="manager",
             body="task: HB-4\nhead: abc123\nevidence: tests pass\n"),
@@ -108,9 +109,11 @@ def fixture_observations():
 
 MEMBERS = [
     {"role": "lead", "session": "lead-1", "host": "omp", "binding_generation": 3,
-     "slots": [600]},
-    {"role": "worker", "session": "w-1", "host": "omp", "slots": [600]},
-    {"role": "quiet-role", "session": "q-1", "slots": [600]},
+     "slots": [600], "scheduler_coverage": "supported"},
+    {"role": "worker", "session": "w-1", "host": "omp", "slots": [600],
+     "scheduler_coverage": "supported"},
+    {"role": "quiet-role", "session": "q-1", "slots": [600],
+     "scheduler_coverage": "supported"},
 ]
 
 
@@ -210,8 +213,10 @@ class SignalTests(unittest.TestCase):
             "unanswered_ask_after_hours", "ask_types", "answer_types",
             "supersession_types", "tick_types", "load_window_hours",
             "load_max_total", "load_max_per_actor", "merge_types",
-            "review_types", "reviewer_roles", "close_required_fields",
-            "members", "expected_dependency_pins", "dependency_consumers"})
+            "review_types", "reviewer_roles", "review_workflows",
+            "review_assignments", "close_required_fields",
+            "members", "expected_dependency_pins", "expected_dependency_releases",
+            "expected_dependency_states", "dependency_consumers"})
         report = board_health([], health_settings(), now=NOW)
         for name in DEFAULT_SETTINGS:
             self.assertEqual(report["settings"][name]["source"],
