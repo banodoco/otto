@@ -318,8 +318,8 @@ These 60 exact target tests are required in addition to the applicable source-de
 | H01 | TD-2a | `tests/test_dispatch_holders.py::ContractFixtures::test_H01` | Every holder state has a mover and one charge projection |
 | H02 | TD-2a | `tests/test_dispatch_holders.py::ContractFixtures::test_H02` | Owner-only location and chatless role are not worker slots |
 | H03 | TD-2a | `tests/test_dispatch_holders.py::ContractFixtures::test_H03` | Route limitations preserve custody and compatible fallback |
-| H04 | TD-2a | `tests/test_dispatch_holders.py::ContractFixtures::test_H04` | Late and duplicate ticks serve one declared slot |
-| H05 | TD-2a | `tests/test_dispatch_holders.py::ContractFixtures::test_H05` | Two opportunities use declared slots and lateness |
+| H04 | TD-2a | `tests/test_dispatch_holders.py::ContractFixtures::test_H04` | Late and duplicate ticks serve one declared slot; `served_slots` is receipt evidence only, never a due unit |
+| H05 | TD-2a | `tests/test_dispatch_holders.py::ContractFixtures::test_H05` | Two elapsed opportunities at zero served ticks open the obligation; one late served tick and its duplicate advance served evidence only, and two actually served limited ticks advance the rate-limit streak |
 | A01 | TD-2b | `tests/test_dispatch_admission.py::ContractFixtures::test_A01` | Resumes first under shared limit; blocked is free |
 | A02 | TD-2b | `tests/test_dispatch_admission.py::ContractFixtures::test_A02` | Persisted per-slot starts survive repeat and restart |
 | A03 | TD-2b | `tests/test_dispatch_admission.py::ContractFixtures::test_A03` | Concurrent final-slot commits have one winner |
@@ -356,7 +356,7 @@ These 60 exact target tests are required in addition to the applicable source-de
 | Q02 | TD-6b | `tests/test_dispatch_queues.py::ContractFixtures::test_Q02` | Acknowledgement alone clears neither ask nor tool fault |
 | Q03 | TD-6b | `tests/test_dispatch_queues.py::ContractFixtures::test_Q03` | Expiry and escalation retain one obligation identity |
 | Q04 | TD-6b | `tests/test_dispatch_queues.py::ContractFixtures::test_Q04` | Permission refusal survives relayed approval |
-| Q05 | TD-6b | `tests/test_dispatch_queues.py::ContractFixtures::test_Q05` | Two-slot orchestrator hold is its own next-action obligation |
+| Q05 | TD-6b | `tests/test_dispatch_queues.py::ContractFixtures::test_Q05` | Two elapsed opportunities at zero served ticks open the orchestrator's own next-action obligation; due basis is `elapsed_opportunities`, not served ticks |
 | Q06 | TD-6b | `tests/test_dispatch_queues.py::ContractFixtures::test_Q06` | Release and moved state discharge their actual predicates |
 | Q07 | TD-6b | `tests/test_dispatch_queues.py::ContractFixtures::test_Q07` | Unknown owner uses steward; missing signal route is an error |
 | J01 | TD-6b authors; R executes after all joined prerequisites | `tests/test_dispatch_join.py::ContractFixtures::test_J01` | Real reader projections agree per card and allocation component |
@@ -373,7 +373,7 @@ These ten exact tests live in `tests/test_dispatch_config.py::DispatchConfigTest
 | TD-7 | `test_manifest_opt_in_and_unknown_keys` | Absent opt-in changes nothing; wrong types/versions and unknown keys have source/line diagnostics. |
 | TD-7 | `test_manifest_not_discovered_as_transition_command` | Nested dispatch manifest is not a direct DT command file; existing command schema remains unchanged. |
 | TD-7 | `test_duplicate_moves_and_unresolved_form_registrations` | Conflicting moving rules and missing body-form bindings refuse, rather than choosing an order. |
-| TD-2a | `test_routes_and_cadence_reference_one_host_slot_table` | No local duplicated cadence; unknown host capabilities and slot identity stay explicit. |
+| TD-2a | `test_routes_and_cadence_reference_one_host_slot_table` | No local duplicated cadence; unknown host capabilities and slot identity stay explicit; a `due` slot variant is `elapsed_opportunities` from that one HB table and `served_slots` is refused as a due unit (receipt evidence for start budgets and rate-limit streaks only). |
 | TD-2b | `test_shared_pool_requires_one_coordinator` | Independent local stores cannot claim shared serialization; limits and revision binding are validated. |
 | TD-6a | `test_known_red_requires_steward_and_exact_bindings` | Missing steward, wildcard subject and floating head are invalid. |
 | TD-3 | `test_decision_kind_gate_allowlist` | A decision kind cannot satisfy an undeclared gate, including permission/custody/source/unknown-send. |

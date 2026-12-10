@@ -1043,16 +1043,20 @@
         "duplicate_new_starts": 0,
         "schedule_and_prompt_digest_equal": true
       },
-      "note": ""
+      "note": "served_slots here is receipt evidence for the one late tick (and its duplicate adds nothing); it is not a due unit, which is elapsed_opportunities in H05"
     },
     {
       "id": "H05",
       "owner": "TD-2a",
       "family": "holders",
-      "title": "Two opportunities use declared slots and lateness",
+      "title": "Two elapsed opportunities open the obligation with zero served ticks",
       "input": {
         "next_mover": "actor:alpha/orchestrator/session-orch-a/g1",
         "since": "2026-12-10T10:01:00Z",
+        "due_rule": {
+          "elapsed_opportunities": 2
+        },
+        "served_receipts": [],
         "slots": [
           {
             "due": "2026-12-10T10:02:00Z",
@@ -1073,13 +1077,52 @@
           1,
           2
         ],
+        "served_slots": [
+          0,
+          0
+        ],
         "two_slot_obligation": [
           false,
           true
         ],
-        "owner": "actor:alpha/orchestrator/session-orch-a/g1"
+        "owner": "actor:alpha/orchestrator/session-orch-a/g1",
+        "traces": [
+          {
+            "id": "two-elapsed-zero-served",
+            "elapsed_opportunities": [
+              1,
+              2
+            ],
+            "served_slots": [
+              0,
+              0
+            ],
+            "consequence": "two-opportunity obligation opens for the orchestrator at 2 with no served tick and no invented receipt; Q05 carries it as one base obligation"
+          },
+          {
+            "id": "one-late-served-tick",
+            "fixture_ref": "H04",
+            "elapsed_opportunities": 1,
+            "served_slots": "0->1 at the 10:22 receipt for the 10:12 slot",
+            "consequence": "one tick is not two, so no obligation opens from it alone; that served slot consumes its start budget once and creates no catch-up burst"
+          },
+          {
+            "id": "duplicate-receipt",
+            "fixture_ref": "H04",
+            "elapsed_opportunities": "unchanged",
+            "served_slots": "unchanged at 1 for the repeated (binding, slot_id, schedule_version)",
+            "consequence": "no second start and no advance of either counter"
+          },
+          {
+            "id": "two-served-limited-ticks",
+            "fixture_ref": "H03",
+            "elapsed_opportunities": "each distinct slot completes only at its latest_expected",
+            "served_slots": "limited streak 1->2 on the two actually served receipts",
+            "consequence": "wait-one-tick after the first served limit, then replacement-decision after the second, subject to confirmed custody transfer and authorized fallback; elapsed time alone advances no streak"
+          }
+        ]
       },
-      "note": ""
+      "note": "elapsed_opportunities is the due unit counted from HB's slot table past each latest_expected; served_slots is receipt evidence only and never satisfies due_rule"
     },
     {
       "id": "A01",
@@ -2706,14 +2749,20 @@
       "id": "Q05",
       "owner": "TD-6b",
       "family": "queues",
-      "title": "Two-slot orchestrator hold is its own next-action obligation",
+      "title": "Two elapsed opportunities open the orchestrator's own next-action obligation",
       "input": {
         "next_mover": "orchestrator",
-        "elapsed_declared_opportunities": 2,
+        "due_rule": {
+          "elapsed_opportunities": 2
+        },
+        "elapsed_opportunities": 2,
+        "served_slots": 0,
         "card": "task:alpha/A-1",
         "latest_stop": "proof-p2"
       },
       "expected": {
+        "due_basis": "elapsed_opportunities",
+        "served_slots": 0,
         "base_owner": "orchestrator",
         "root_event": "proof-p2",
         "allowed_actions": [
@@ -2722,7 +2771,7 @@
         ],
         "obligations": 1
       },
-      "note": ""
+      "note": "the obligation opens on elapsed schedule evidence from HB's slot table at zero served ticks; served_slots is recorded as evidence only and is not the due basis (trace in H05)"
     },
     {
       "id": "Q06",
