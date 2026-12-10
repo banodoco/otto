@@ -4,6 +4,7 @@ import posixpath
 import re
 
 from otto.views import View
+from shapes import live_lines
 
 
 def cell(value):
@@ -18,8 +19,11 @@ def link(title, source, target):
 def replace_block(text, target, region, body):
     """Prototype's public block helper. Otto still owns final marker/write checks."""
     start, end = f"<!-- {region}:start -->", f"<!-- {region}:end -->"
-    starts = list(re.finditer(r"^" + re.escape(start) + r"$", text, re.M))
-    ends = list(re.finditer(r"^" + re.escape(end) + r"$", text, re.M))
+    # Ignore marker examples while keeping original offsets for the write.
+    masked = "".join(raw if live else re.sub(r"[^\r\n]", " ", raw)
+                     for raw, live in zip(text.splitlines(keepends=True), live_lines(text)))
+    starts = list(re.finditer(r"^" + re.escape(start) + r"$", masked, re.M))
+    ends = list(re.finditer(r"^" + re.escape(end) + r"$", masked, re.M))
     if len(starts) != 1 or len(ends) != 1 or starts[0].end() >= ends[0].start():
         raise ValueError(f"{target}: expected exactly one ordered {region} marker pair")
     return text[:starts[0].end()] + "\n" + body.rstrip("\n") + "\n" + text[ends[0].start():]
@@ -77,7 +81,11 @@ def value(engine, record, row, subject, target, column):
 
 
 def render(engine, spec, subject, target):
+    if spec["type"] not in ("list", "backlinks", "calendar"):
+        raise ValueError(f"unknown projection type {spec['type']!r}")
     records = work(engine, spec["kinds"])
+    if "categories" in spec:
+        records = [r for r in records if engine.lifecycle_category(r) in spec["categories"]]
     if spec["type"] == "backlinks":
         records = [r for r in records if subject.ref.id in relation_ids(engine, r, spec["relation"])]
     entries = []

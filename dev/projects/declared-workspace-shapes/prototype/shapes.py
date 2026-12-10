@@ -90,7 +90,7 @@ def occurrences(text, source, declared):
     """Read every authored bold header occurrence, before reducing to a map."""
     result = {}
     lines = live_lines(text)
-    for i in range(source.line, len(lines)):
+    for i in range(max(source.line - 1, 0), len(lines)):
         if any(level == 2 for level, _, _ in markdown_heading_anchors(lines[i])):
             break
         hit = re.fullmatch(r"( *)\*\*([^*\n]+):\*\*[ \t]*(.*)", lines[i])
@@ -111,16 +111,55 @@ def occurrences(text, source, declared):
 
 def normalize_shapes(data):
     """Both config forms normalize by kind name; neither invents identity."""
+    if data.get("version", 0) != 0:
+        raise ValueError("DS-1 sidecar version must be 0")
     if "kinds" in data and "record_kinds" in data:
         raise ValueError("use one kind declaration form, not both")
-    if "kinds" in data:
-        return {name: dict(spec) for name, spec in data["kinds"].items()}
-    result = {}
-    for spec in data.get("record_kinds", []):
-        name = spec["name"]
-        if name in result:
-            raise ValueError(f"duplicate shape for {name}")
-        result[name] = {key: value for key, value in spec.items() if key != "name"}
+    result = {name: dict(spec) for name, spec in data.get("kinds", {}).items()}
+    if "record_kinds" in data:
+        for spec in data["record_kinds"]:
+            name = spec["name"]
+            if name in result:
+                raise ValueError(f"duplicate shape for {name}")
+            result[name] = {key: value for key, value in spec.items() if key != "name"}
+    field_keys = {"required", "allow", "empty", "one_of", "type", "ref", "syntax",
+                  "many", "max", "relation", "role", "grammar", "normalize", "within", "row_ref", "date_only"}
+    table_keys = {"document", "scope", "heading", "level", "header", "match", "key",
+                  "columns", "layouts", "checks", "emit", "reject_orphans", "only_ids"}
+    for kind, spec in result.items():
+        extra = set(spec) - {"fields", "tables", "checks", "lifecycle", "only_ids"}
+        if extra:
+            raise ValueError(f"{kind}: unknown shape options {sorted(extra)}")
+        lifecycle = spec.get("lifecycle")
+        if lifecycle:
+            if set(lifecycle) != {"field", "states"} or set(lifecycle["states"].values()) - {"waiting", "active", "blocked", "done", "cancelled"}:
+                raise ValueError(f"{kind}: invalid lifecycle mapping")
+        rules = list(spec.get("fields", {}).values())
+        for name, table in spec.get("tables", {}).items():
+            if set(table) - table_keys:
+                raise ValueError(f"{kind}.{name}: unknown table options")
+            if table.get("scope", "document") not in ("document", "heading"):
+                raise ValueError("table scope must be document or heading")
+            if table.get("match", "one") not in ("one", "all"):
+                raise ValueError("table match must be one or all")
+            rules.extend(table.get("columns", {}).values())
+            for layout in table.get("layouts", []):
+                if set(layout) - {"field", "values", "header", "columns"}:
+                    raise ValueError("unknown layout option")
+                rules.extend(layout.get("columns", {}).values())
+            emit = table.get("emit")
+            if emit and (set(emit) - {"column", "relation", "role", "direction", "when", "state_field", "states"}
+                         or emit.get("direction", "reference-to-owner") != "reference-to-owner"):
+                raise ValueError("DS-1 table emission supports only reference-to-owner")
+        for rule in rules:
+            if set(rule) - field_keys:
+                raise ValueError(f"{kind}: unknown field rule")
+            if rule.get("type") not in (None, "date", "date-range", "url"):
+                raise ValueError(f"{kind}: unknown value type {rule['type']!r}")
+            if rule.get("syntax", "slug") not in ("slug", "id", "markdown"):
+                raise ValueError(f"{kind}: unknown reference syntax")
+            if "row_ref" in rule and (set(rule["row_ref"]) - {"kind", "table", "local"}):
+                raise ValueError(f"{kind}: unknown row reference option")
     return result
 
 
@@ -245,9 +284,8 @@ def select_table(text, owner, name, spec, path):
                     raw = values.get(key_spec["column"], "")
                     if key_spec.get("leading", False):
                         # Reuse Otto's supported leading-token grammar.
-                        single = "| " + " | ".join(wanted) + " |\n"
-                        single += "|" + " --- |" * len(wanted) + "\n" + lines[i]
-                        parsed = read_task_rows(single, tuple(wanted))
+                        single = "| Task / outcome |\n| --- |\n| " + raw + " |"
+                        parsed = read_task_rows(single, ("Task / outcome",))
                         key = parsed[0].task_id if parsed else None
                     else:
                         key = raw.strip() or None
@@ -255,7 +293,7 @@ def select_table(text, owner, name, spec, path):
                                 hline, len(cells) == len(wanted)))
             i += 1
     if not matched:
-        fail(SourceLocation(path, start + 1), f"no {name} table with exact header {wanted}")
+        fail(SourceLocation(path, omitted[0] if omitted else start + 1), f"no {name} table with exact header {wanted}")
     if spec.get("match", "one") == "one" and len(matched) != 1:
         fail(SourceLocation(path, matched[-1]), f"ambiguous {name} tables at {matched}")
     orphans = tuple(i + 1 for i in range(start, stop)
@@ -422,7 +460,9 @@ class Engine:
                 fail(source, f"value {value!r} must be one of {rule['one_of']}")
             normalized = self.call(rule["normalize"], value, source) if "normalize" in rule else value
             if rule.get("type") == "date":
-                date_value(normalized, source)
+                parsed_date = date_value(normalized, source)
+                if rule.get("date_only") and isinstance(parsed_date, datetime):
+                    fail(source, "expected a calendar date without a time")
             if rule.get("type") == "date-range":
                 date_range(normalized, source)
             if rule.get("type") == "url" and not HTTP.fullmatch(normalized):
@@ -433,6 +473,18 @@ class Engine:
                     permitted = {ref for ref, _ in self.field_refs(record, rule["within"])}
                     if any(ref not in permitted for ref, _ in refs):
                         fail(source, f"reference is not listed in **{rule['within']}:**")
+            if "row_ref" in rule and value.strip().lower() not in EMPTY:
+                options = rule["row_ref"]
+                if options.get("local"):
+                    address = RowAddress(record.ref, options["table"], value)
+                else:
+                    candidates = [(r.ref, value[len(r.ref.id) + 1:])
+                                  for r in self.records if r.ref.kind == options["kind"]
+                                  and value.startswith(r.ref.id + ":")]
+                    if len(candidates) != 1:
+                        fail(source, "row reference needs one canonical owner ID followed by ':' and a key")
+                    address = RowAddress(candidates[0][0], options["table"], candidates[0][1])
+                self.row(address, source)
         except LocatedError as exc:
             errors.append(str(exc))
         return errors
@@ -445,6 +497,8 @@ class Engine:
 
     def table_spec(self, record, name):
         spec = dict(self.shape(record)["tables"][name])
+        if spec.get("only_ids") is not None and record.ref.id not in spec["only_ids"]:
+            raise ValueError(f"table {name} is not opted in for {record.ref}")
         if "layouts" in spec:
             matches = [layout for layout in spec.pop("layouts")
                        if record.fields.get(layout["field"], "") in layout["values"]]
@@ -455,6 +509,10 @@ class Engine:
                 spec["columns"] = {**spec.get("columns", {}), **matches[0].get("columns", {})}
         return spec
 
+    def table_names(self, record):
+        return [name for name, spec in self.shape(record).get("tables", {}).items()
+                if spec.get("only_ids") is None or record.ref.id in spec["only_ids"]]
+
     def table(self, record, name):
         spec = self.table_spec(record, name)
         doc = spec.get("document", ".")
@@ -462,12 +520,19 @@ class Engine:
             posixpath.join(posixpath.dirname(record.source.path), doc))
         return select_table(self.text(path), record.ref, name, spec, path)
 
-    def row(self, address):
+    def row(self, address, source=None):
         record = self.by_ref.get(address.owner)
-        if not record:
-            raise ValueError(f"unknown row owner {address.owner}")
-        spec = self.table_spec(record, address.table)
-        return select_row(self.table(record, address.table), address.key, spec)
+        try:
+            if not record:
+                raise ValueError(f"unknown row owner {address.owner}")
+            if address.table not in self.table_names(record):
+                raise ValueError(f"unknown or unselected table {address.table!r} on {address.owner}")
+            spec = self.table_spec(record, address.table)
+            return select_row(self.table(record, address.table), address.key, spec)
+        except ValueError as exc:
+            if source:
+                fail(source, str(exc))
+            raise
 
     def errors(self):
         errors = []
@@ -482,7 +547,7 @@ class Engine:
                 errors.append(f"{record.source.path}:{self.location(record, lifecycle['field']).line}: unknown lifecycle state")
             for name in shape.get("checks", []):
                 errors.extend(self.call(name, self, record))
-            for name in shape.get("tables", {}):
+            for name in self.table_names(record):
                 try:
                     spec = self.table_spec(record, name)
                     selection = self.table(record, name)
@@ -506,10 +571,12 @@ class Engine:
                 for target, role in self.field_refs(record, name):
                     result.append(RelationshipRow(record.ref, rule["relation"], target, role,
                                                   source.path, source.line))
-            for name in self.shape(record).get("tables", {}):
+            for name in self.table_names(record):
                 spec = self.table_spec(record, name)
                 emit = spec.get("emit")
                 if not emit:
+                    continue
+                if "states" in emit and record.fields.get(emit["state_field"]) not in emit["states"]:
                     continue
                 gate = emit.get("when")
                 if gate and not self.call(gate, self, record, name):

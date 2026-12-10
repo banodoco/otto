@@ -20,6 +20,7 @@ Estimate = { required = true }
 field = "Status"
 states = { queued = "waiting", active = "active", blocked = "blocked", paused = "waiting", done = "done", cancelled = "cancelled" }
 [record_kinds.tables.Tasks]
+only_ids = ["66", "67", "70", "107", "123"]
 document = "tasks.md"
 scope = "document"
 match = "all"

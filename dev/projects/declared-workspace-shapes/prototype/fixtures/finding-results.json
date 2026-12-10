@@ -1,0 +1,221 @@
+{
+  "schema": 1,
+  "runtime_results_are_not_inferred_from_syntax": true,
+  "findings": [
+    {
+      "finding": 1,
+      "title": "Located authored occurrences",
+      "prototype_tests": [
+        "test_core_cases.CoreFixtures.test_f1_indented_duplicate_empty_occurrences",
+        "test_core_cases.CoreFixtures.test_f1_unknown_ref_duplicate_ref_and_missing_field_located"
+      ],
+      "retained_tests": [],
+      "manager_steps": [
+        "prototype-fixtures",
+        "marketing-diagnostic-parity",
+        "marketing-parity"
+      ],
+      "expected_result": "Indent 0–3, duplicate/empty/missing field, spelling/arity and located role-bearing edges; raw strings stay readable.",
+      "author_runtime_result": "NOT_RUN",
+      "reason": "Connector-only author brief prohibits executing the prototype/consumer. Manager must record exact head, argv, exit and log for every step."
+    },
+    {
+      "finding": 2,
+      "title": "Existing kinds in both configuration forms",
+      "prototype_tests": [
+        "test_core_cases.CoreFixtures.test_f2_both_forms_enrich_adapter_identity",
+        "test_core_cases.CoreFixtures.test_f2_canonical_gap_path_and_enabler_rules"
+      ],
+      "retained_tests": [
+        "test_project_delivery.DeliveryCompositionTests.test_wrong_gap_filename_with_right_id_is_rejected",
+        "test_project_delivery.DeliveryCompositionTests.test_arbitrary_vision_role_cannot_claim_foundational_enabler"
+      ],
+      "manager_steps": [
+        "prototype-fixtures",
+        "astrid-independent-slice"
+      ],
+      "expected_result": "Normalize by kind; bind adapter SourceLocation without second identity; refuse canonical-path mismatch and unsupported enabler.",
+      "author_runtime_result": "NOT_RUN",
+      "reason": "Connector-only author brief prohibits executing the prototype/consumer. Manager must record exact head, argv, exit and log for every step."
+    },
+    {
+      "finding": 3,
+      "title": "Both Posts layouts and explicit tightenings",
+      "prototype_tests": [
+        "test_marketing_cases.MarketingCases.test_f3_ordinary_posts_accept_exact_current_header",
+        "test_marketing_cases.MarketingCases.test_f3_made_with_astrid_accepts_all_three_deliverables",
+        "test_marketing_cases.MarketingCases.test_f3_current_creative_journey_uses_ordinary_header",
+        "test_marketing_cases.MarketingCases.test_f3_creative_journey_rejects_package_header",
+        "test_marketing_cases.MarketingCases.test_f3_package_missing_deliverable_column_is_refused",
+        "test_marketing_cases.MarketingCases.test_f3_package_invalid_deliverable_is_refused_at_row",
+        "test_marketing_cases.MarketingCases.test_f3_post_channel_must_be_named_in_piece_header",
+        "test_marketing_cases.MarketingCases.test_f3_draft_cannot_name_an_approver",
+        "test_marketing_cases.MarketingCases.test_f3_tbd_is_not_an_approver",
+        "test_marketing_cases.MarketingCases.test_f3_posted_markdown_public_url_is_accepted",
+        "test_marketing_cases.MarketingCases.test_f3_posted_missing_public_link_is_refused",
+        "test_marketing_cases.MarketingCases.test_f3_impossible_date_is_an_explicit_tightening"
+      ],
+      "retained_tests": [],
+      "manager_steps": [
+        "prototype-fixtures",
+        "marketing-old-tests",
+        "marketing-diagnostic-parity"
+      ],
+      "expected_result": "Ordinary current Creative Journey; Made with Astrid package discriminator; state/approver/link/channel cases. Impossible 2026-02-31 accepted by old provider and refused by candidate; time remains refused in Marketing.",
+      "author_runtime_result": "NOT_RUN",
+      "reason": "Connector-only author brief prohibits executing the prototype/consumer. Manager must record exact head, argv, exit and log for every step."
+    },
+    {
+      "finding": 4,
+      "title": "Located table selector shared by reads and proposed writes",
+      "prototype_tests": [
+        "test_core_cases.CoreFixtures.test_f4_document_match_all_and_ambiguity_locations",
+        "test_core_cases.CoreFixtures.test_f4_read_and_write_share_heading_scope",
+        "test_core_cases.CoreFixtures.test_f4_duplicate_keys_blank_keys_orphan_and_width"
+      ],
+      "retained_tests": [],
+      "manager_steps": [
+        "prototype-fixtures",
+        "astrid-independent-slice"
+      ],
+      "expected_result": "Sibling document; pre-H2 Plan107 and repeated Plan123 tables; both ambiguity locations; explicit/leading keys; orphan and malformed rows; Archive isolation.",
+      "author_runtime_result": "NOT_RUN",
+      "reason": "Connector-only author brief prohibits executing the prototype/consumer. Manager must record exact head, argv, exit and log for every step."
+    },
+    {
+      "finding": 5,
+      "title": "Structured row address, separately from readiness",
+      "prototype_tests": [
+        "test_core_cases.CoreFixtures.test_f5_hp1_resolution_not_readiness",
+        "test_core_cases.CoreFixtures.test_f5_local_carried_collision_and_milestone_typed_column"
+      ],
+      "retained_tests": [],
+      "manager_steps": [
+        "prototype-fixtures",
+        "astrid-independent-slice"
+      ],
+      "expected_result": "HP1 four qualified addresses; no ready claim; local/carried collision; renamed/unknown/duplicate keys; declared milestone prerequisite; IDs containing colons retain RecordRef identity.",
+      "author_runtime_result": "NOT_RUN",
+      "reason": "Connector-only author brief prohibits executing the prototype/consumer. Manager must record exact head, argv, exit and log for every step."
+    },
+    {
+      "finding": 6,
+      "title": "Frozen external issue graph",
+      "prototype_tests": [
+        "test_core_cases.CoreFixtures.test_f6_frozen_membership_dedupes_identity_not_membership",
+        "test_core_cases.CoreFixtures.test_f6_state_gate_and_issue_reference_rules"
+      ],
+      "retained_tests": [
+        "test_otto_delivery_pipelines.DelegatedDeliveryTests.test_frozen_open_done_and_draft_ledgers_stay_distinct",
+        "test_otto_delivery_pipelines.DelegatedDeliveryTests.test_graph_refuses_bad_role_href_and_duplicate_frozen_row"
+      ],
+      "manager_steps": [
+        "prototype-fixtures",
+        "astrid-independent-slice"
+      ],
+      "expected_result": "One issue in two frozen releases yields one identity and two memberships. Pulled ledger emits zero even when State=Final. Stamp/date/header/repository/ordering validation stays named local.",
+      "author_runtime_result": "NOT_RUN",
+      "reason": "Connector-only author brief prohibits executing the prototype/consumer. Manager must record exact head, argv, exit and log for every step."
+    },
+    {
+      "finding": 7,
+      "title": "Base/inventory boundary and readable frozen evidence",
+      "prototype_tests": [
+        "test_core_cases.CoreFixtures.test_f7_grandfather_exact_bytes_never_terminal_state"
+      ],
+      "retained_tests": [
+        "test_release_status.ReleaseStatusTests.test_final_never_reads_current_plan_or_refreshes",
+        "test_release_status.ReleaseStatusTests.test_pr_gate_checks_changed_snapshot_and_final_transition"
+      ],
+      "manager_steps": [
+        "prototype-fixtures",
+        "retained-domain-fixtures",
+        "retained-domain-fixtures-candidate"
+      ],
+      "expected_result": "Exact-byte adoption predicate for base/inventory; unchanged legacy exempt, changed live orphan and terminal defect checked; historical target readable; changed Final snapshot refused by retained domain guard. Git diff-to-inventory integration remains DS-4b.",
+      "author_runtime_result": "NOT_RUN",
+      "reason": "Connector-only author brief prohibits executing the prototype/consumer. Manager must record exact head, argv, exit and log for every step."
+    },
+    {
+      "finding": 8,
+      "title": "Bounded projections and retained domain outputs",
+      "prototype_tests": [
+        "test_marketing_cases.MarketingCases.test_f8_calendar_retains_tied_rows_puts_tbd_last_and_labels_packages",
+        "test_marketing_cases.MarketingCases.test_f8_title_pipe_is_escaped_and_links_are_relative",
+        "test_marketing_cases.MarketingCases.test_f8_empty_posts_calendar_is_explicit",
+        "test_marketing_cases.MarketingCases.test_f8_channel_lists_linked_piece_even_with_no_posts",
+        "test_marketing_cases.MarketingCases.test_f8_channel_without_linked_work_has_empty_message",
+        "test_marketing_cases.MarketingCases.test_f8_campaign_includes_pieces_and_projects_in_declared_order",
+        "test_marketing_cases.MarketingCases.test_f8_malformed_duplicate_and_reversed_markers_are_refused",
+        "test_marketing_cases.MarketingCases.test_f8_duplicate_view_names_are_refused",
+        "test_marketing_cases.MarketingCases.test_f8_duplicate_view_destinations_are_refused",
+        "test_marketing_cases.MarketingCases.test_f8_render_is_pure_repeatable_and_detects_stale_actual_bytes"
+      ],
+      "retained_tests": [
+        "test_release_status.ReleaseStatusTests.test_progress_uses_otto_rows_with_legacy_final_cell_counts",
+        "test_release_status.ReleaseStatusTests.test_read_only_refresh_check_and_drift",
+        "test_release_status.ReleaseStatusTests.test_final_never_reads_current_plan_or_refreshes",
+        "test_release_status.ReleaseStatusTests.test_pr_gate_checks_changed_snapshot_and_final_transition",
+        "test_views.PlanCatalogViewTests.test_catalog_region_preserves_prose_and_generates_only_marker_and_table",
+        "test_records.ProjectRecordTests.test_projects_partition_open_and_terminal_then_use_priority_and_folder_order",
+        "test_release_carry.RepoTest.test_generates_both_tables",
+        "test_release_carry.RepoTest.test_regeneration_is_idempotent",
+        "test_release_carry.RepoTest.test_published_page_is_untouched_and_not_checked",
+        "test_release_carry.RepoTest.test_fresh_renders_as_fresh_start_and_missing_stays_dash",
+        "test_release_carry.RepoTest.test_rows_line_may_sit_in_next_release_while_source_is_open",
+        "test_release_carry.RepoTest.test_stale_section_is_a_view_error"
+      ],
+      "manager_steps": [
+        "prototype-fixtures",
+        "marketing-parity",
+        "marketing-noop",
+        "retained-domain-fixtures",
+        "retained-domain-fixtures-candidate"
+      ],
+      "expected_result": "Exact synthetic grouped channel, pieces+pack campaign, both calendar layouts, tied dates, TBD, empty cases, escaped titles, markers and relative links. Retained catalog/Draft/Final/carry front doors assert their original fixture bytes.",
+      "author_runtime_result": "NOT_RUN",
+      "reason": "Connector-only author brief prohibits executing the prototype/consumer. Manager must record exact head, argv, exit and log for every step."
+    },
+    {
+      "finding": 9,
+      "title": "Independent producers, candidate isolation, cutover and revert",
+      "prototype_tests": [
+        "test_core_cases.CoreFixtures.test_f9_existing_graph_rejects_duplicate_producers",
+        "test_marketing_cases.MarketingCases.test_f9_same_channel_and_date_do_not_merge_keyed_posts",
+        "test_marketing_cases.MarketingCases.test_f9_duplicate_authored_post_id_is_refused",
+        "test_marketing_cases.MarketingCases.test_f9_edit_with_same_id_does_not_inherit_exact_version_approval"
+      ],
+      "retained_tests": [],
+      "manager_steps": [
+        "prototype-fixtures",
+        "producer-disabled",
+        "marketing-parity",
+        "marketing-diagnostic-parity",
+        "marketing-noop",
+        "marketing-revert"
+      ],
+      "expected_result": "Old configured Marketing producer physically disabled only in candidate; compare full record identity/fields, sorted located-edge multiset, exact view bytes/regions, paired case+primary-location diagnostics, stale outputs, second generation and rollback. Keyed IDs do not authorize a send.",
+      "author_runtime_result": "NOT_RUN",
+      "reason": "Connector-only author brief prohibits executing the prototype/consumer. Manager must record exact head, argv, exit and log for every step."
+    }
+  ],
+  "additional_unit_tests": [
+    "test_core_cases.CoreFixtures.test_dates_zones_range_and_unset",
+    "test_core_cases.CoreFixtures.test_closed_declaration_vocabulary"
+  ],
+  "separate_author_evidence": {
+    "unchanged_heading_locator": {
+      "result": "PASS",
+      "exit": 0,
+      "aspirations_resolved": 7,
+      "new_section_record_required": false
+    },
+    "source_git_blob_verification": {
+      "marketing": 34,
+      "astrid": 197,
+      "otto": 25,
+      "exit": 0
+    },
+    "syntax_and_manifests": "See static_check.py output; does not execute fixture methods"
+  }
+}

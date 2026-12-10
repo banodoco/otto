@@ -1,0 +1,1241 @@
+{
+  "schema": 1,
+  "scope": "read-only witness identities; planning pins are regression witnesses, never migration bases",
+  "task_base": "737ceadf7a0b139d3eed51942d23de548d83f7f8",
+  "otto_main_observed": "5cf9fdd115b9f716c8a00609d71c6873e25b14b4",
+  "pins": {
+    "v0.3.0": "2c444949cf8a691431345c2199ca7df08ca8b65c",
+    "v0.3.1": "c9769e72a1339ca8dcfd9b360374b27e7bab82f9"
+  },
+  "planning": {
+    "marketing": "d81275ff9def01aa452aaada0af783d49b2ea294",
+    "astrid": "fc5ff479869f35ffc2228fb8ac03fb4766a8aaa7",
+    "ad1": "a8af9d2edd399693c37a663db7c0c36203630157"
+  },
+  "witnesses": {
+    "marketing": {
+      "repository": "banodoco/astrid-marketing",
+      "sha": "ff9a8107951c5619404c9fd6dac80c02191f2b08",
+      "otto_tag": "v0.3.0",
+      "files": [
+        {
+          "path": ".github/workflows/otto-check.yml",
+          "git_blob": "0f9975f56616ea6986bfba8bf93a0e8ab34588bc",
+          "sha256": "9797f58066beb58f4949d4e963d10662d1d54e8318ba3d91ef873a4336d0a951",
+          "lines": 55
+        },
+        {
+          "path": "README.md",
+          "git_blob": "cfd091068c2810c6bf2d54f1113efa117767ad39",
+          "sha256": "6d7ac326ec3d5cde063cecadc603895ce8da5bb7bdf13aa6193b09234ce7bf78",
+          "lines": 67
+        },
+        {
+          "path": "agent/start.md",
+          "git_blob": "e58e94931d364d5b11267f3186647711edd9e606",
+          "sha256": "489b9ef8d8d6a6d35b4b9a3cee1eb403ce1e18f9cd789417fc4904283e058f28",
+          "lines": 70
+        },
+        {
+          "path": "agent/studio.md",
+          "git_blob": "e2d92fa4fd59b28141ff9a082e0c3e7c1d04815b",
+          "sha256": "355205cf70cb41df3f8df01fe4ad7ee85f4c1fc9738253f37852bf53e9a438ec",
+          "lines": 42
+        },
+        {
+          "path": "campaigns/README.md",
+          "git_blob": "b4465baf65272ea4e7dd92685ae87e220756e4cc",
+          "sha256": "7cfd91732184ec63ce38f616caa98779236ab0681bf52d5bcb1567db2c974c9e",
+          "lines": 16
+        },
+        {
+          "path": "campaigns/creators-share-samples.md",
+          "git_blob": "5557731ffd5e1a49c6f071b42c3e7d38b160ba9f",
+          "sha256": "c5d4c59b8248826860765c6345ee00939807260b855b8eb424de74e42fdd7eca",
+          "lines": 29
+        },
+        {
+          "path": "campaigns/the-sound-of-the-tires-in-the-snow.md",
+          "git_blob": "95acdb6d44605e404108b77ffe7d2d6e9adeca57",
+          "sha256": "29776bb4707f9e1afa17b03dd73f4ad803a74a3f9e99f1c7a9d31f77280cde5e",
+          "lines": 53
+        },
+        {
+          "path": "channels/README.md",
+          "git_blob": "65e8423cfbc0b65cc476fce4109e77ebc53fc36d",
+          "sha256": "0da05b5122760e5b7f0a4f08394444b297c3c3360b4d9d360281ff6de2f2dd55",
+          "lines": 20
+        },
+        {
+          "path": "channels/astrid-instagram.md",
+          "git_blob": "8666e13d11db34dabf921ddcb421aa65b000483d",
+          "sha256": "3df3b330741e9a282d5c701e1d0e535f86e8a12d28d50073b97f686f651c8fdd",
+          "lines": 22
+        },
+        {
+          "path": "channels/astrid-reddit.md",
+          "git_blob": "7245b128414a4fae466a70c589d03be82ac52e67",
+          "sha256": "9ac9be301506d550a9d78de818029716f151d928a61617fb2bc157459991209e",
+          "lines": 24
+        },
+        {
+          "path": "channels/astrid-x.md",
+          "git_blob": "455f8eb037d146b1898425a578e5ea8c6b694168",
+          "sha256": "e9f43843981c4498b534239aff69b0527148e2eb05208c7dc497bab1a53d9033",
+          "lines": 25
+        },
+        {
+          "path": "channels/astrid-youtube.md",
+          "git_blob": "c0063120bb7dc01a38747af088cbaac610df9f23",
+          "sha256": "595e5e2e95365887bb9d6d1b9a6128a9d6967449324f51a9f585a1ac3112b67f",
+          "lines": 25
+        },
+        {
+          "path": "channels/pom-instagram.md",
+          "git_blob": "7b0a10631d9f4c64ee43b4e58a0e9bfc1276692e",
+          "sha256": "ef384a8bebe80bae0aac90f05b715ddcce168154a6d474a15ff91ea320183847",
+          "lines": 25
+        },
+        {
+          "path": "channels/pom-reddit.md",
+          "git_blob": "46f52d4cb7681e0ce33ffc6c866f7a5117c4c47a",
+          "sha256": "0f8c1091ab6f9c7d642902f634ab20e44bbc566a139ae633cd7fe792aed55ad9",
+          "lines": 22
+        },
+        {
+          "path": "channels/pom-x.md",
+          "git_blob": "d821f0cf9fd396b29b8a02a00fb796476f546b93",
+          "sha256": "e70850ac50fc0bd42a5fea8493edb0a81ea311ca915c2c663181782a2414e026",
+          "lines": 25
+        },
+        {
+          "path": "channels/pom-youtube.md",
+          "git_blob": "560feca236e9c000ae0bd0aa7a82b643445eda92",
+          "sha256": "f01ee166b68935864c88e0d8985e5941a1217db18eeb3fbdf43dff0361be4f50",
+          "lines": 22
+        },
+        {
+          "path": "otto.toml",
+          "git_blob": "7a8eb3c49278428f24bb352263bba830e221c25e",
+          "sha256": "e5f2d156e2d93b3a213540ff187ef5a6984cac83856ece9419a948d03dbc786b",
+          "lines": 91
+        },
+        {
+          "path": "pipelines/campaigns.toml",
+          "git_blob": "7426f1a812b6435bceb71bf862f6fc7d400e5ab7",
+          "sha256": "2ddcfdbf1c296196be025753d2d1c973d7b76ed17d88ba975e2a825648bdf43c",
+          "lines": 23
+        },
+        {
+          "path": "pipelines/production.toml",
+          "git_blob": "bdf7f4b2d6a9c6f8dff497811756a6e36041c657",
+          "sha256": "2f1ccfa80900d0064dbbabb8e2e510159ae92a26f92b5dbb279b86bf2022f647",
+          "lines": 36
+        },
+        {
+          "path": "projects/2084/README.md",
+          "git_blob": "2e6a9a29e8220d95aa905e436917721f93f690e2",
+          "sha256": "e4f11e19712df6adf77c2971e09025cbdf89f71a9c14fec3c6cedc31b22e890e",
+          "lines": 43
+        },
+        {
+          "path": "projects/astrid-app-introduction/README.md",
+          "git_blob": "44baccdf90f93f66f700907494f4ba64246249f2",
+          "sha256": "262b7c49112727b4691052ca3850ab3505931ad48807b89bcf55cb32dda90627",
+          "lines": 44
+        },
+        {
+          "path": "projects/astrid-extension-showcase/README.md",
+          "git_blob": "6a7d3aff15160757814c0fbbffb58c635674a2f5",
+          "sha256": "056b7c2f3b7d0fef70ff78839700367f0aca64c077b39cd7e74d2446306d66e6",
+          "lines": 40
+        },
+        {
+          "path": "projects/into-the-minkhole/README.md",
+          "git_blob": "aff015cb778a76a865da6c8f77fbe995f9ab01ab",
+          "sha256": "f79a42b8c4f25fc1ac172ada647a565afd517c9ea6f9b41dd449366bc02204c3",
+          "lines": 60
+        },
+        {
+          "path": "projects/the-vision-behind-astrid/README.md",
+          "git_blob": "2cfa33f0306871dcf55d5121d9b88d93078059ab",
+          "sha256": "3bd27a725fe2043d67b9cb0929b5ce316bdfd9fcdad1a3524aab70b29de55977",
+          "lines": 42
+        },
+        {
+          "path": "projects/tires-00-introduction/README.md",
+          "git_blob": "0e66ba03a8b73aa9ae6e9a1666372794f28e4a41",
+          "sha256": "a2c4881950a9d47b9fd1740e161879e579733afb8f364bff0aaaece9bd9860d2",
+          "lines": 39
+        },
+        {
+          "path": "projects/tires-01-world-build/README.md",
+          "git_blob": "9b26ba16ff39c0261631c7cff709ee54937695b6",
+          "sha256": "bb591ae74b400b3862970ff3c5244eb6a784da92f4841dc82143e48f33426e3a",
+          "lines": 45
+        },
+        {
+          "path": "projects/two-trees/README.md",
+          "git_blob": "0169ee2d7dcc6c02e2ea339233e02a66dbc6d455",
+          "sha256": "109001d1dc2680e306c76674315aedcb1997cde8cb35c90260aa7252a6f2b105",
+          "lines": 42
+        },
+        {
+          "path": "scripts/workspace.py",
+          "git_blob": "f099e56e91b4b4782d991c2189786c9f0217b1b7",
+          "sha256": "edaa1ec25a2fb2c0faeb723a2cd2001eb9835c32ba5b6f5d2e54864d4392dc2b",
+          "lines": 369
+        },
+        {
+          "path": "series/astrid-explainers/README.md",
+          "git_blob": "af0f86de7c5f0a277d9aafa36b3025516306a6a7",
+          "sha256": "0bba37ba1455c1047c1ff9cdcb1644498eafd3bdf65e061ca85f977d8260529d",
+          "lines": 30
+        },
+        {
+          "path": "series/creative-journey/README.md",
+          "git_blob": "63a95a31cd30c9788345962d4d53099a5db4a1d9",
+          "sha256": "16cebed7a6da9519834a0f52af86ea39a28a593f8226014d5daa915936c625ec",
+          "lines": 33
+        },
+        {
+          "path": "series/made-with-astrid/README.md",
+          "git_blob": "84120d79d84389f946a46b2484c2ddb090f3a5ee",
+          "sha256": "705927cf2ab030964f80d976553090394a828fee4737303fbc73c7f5afb58e80",
+          "lines": 35
+        },
+        {
+          "path": "series/vision-perspectives/README.md",
+          "git_blob": "ff25034ef7bed14f4380c7aa4527b68a922e25dd",
+          "sha256": "d95f56774b147967d4fc0255ea6e395d654565f19b5a6dd51ff4a9779d5fa706",
+          "lines": 33
+        },
+        {
+          "path": "tests/test_made_with_astrid_posts.py",
+          "git_blob": "5722fccb1e25ec95a04e3e1192b1bbc8162ef1f0",
+          "sha256": "1f2d231b5191ac98b543d7bdfe61cbfb7678e939191076bbed1fcec6441b2897",
+          "lines": 115
+        },
+        {
+          "path": "views/calendar.md",
+          "git_blob": "209544e62f03c5e216cc875de3f8d29c2d138ec5",
+          "sha256": "80d003485e27f181b691363fb89d5fb4c2603d1893b493857327857c244ec6ea",
+          "lines": 16
+        }
+      ],
+      "expected_counts": {
+        "record_count": 22,
+        "edge_count": 29,
+        "post_count": 9,
+        "custom_view_count": 16
+      },
+      "default_view_count": 1,
+      "source_content_embedded": false
+    },
+    "astrid": {
+      "repository": "banodoco/astrid-dev",
+      "sha": "c261c5ab845b490e96a41ac0b8f6780bef8e020a",
+      "otto_tag": "v0.3.1",
+      "files": [
+        {
+          "path": "pipelines/delivery.toml",
+          "git_blob": "03372c33107b62dcfc75a5b4401723f3c4c4f3bf",
+          "line_count": 50
+        },
+        {
+          "path": "pipelines/issue.toml",
+          "git_blob": "c05a66e6a8087dc8ae1e54b7606a2425d41e1248",
+          "line_count": 17
+        },
+        {
+          "path": "plans/01-installer-consent/plan.md",
+          "git_blob": "1c1555f565a0a32b502efc1cbf7430a937f9a89c",
+          "line_count": 43
+        },
+        {
+          "path": "plans/02-consistent-generation/plan.md",
+          "git_blob": "ce20b8d1d3e746b3a6d3e9cdbd78ab9e9ecf2233",
+          "line_count": 120
+        },
+        {
+          "path": "plans/04-concurrent-edits/plan.md",
+          "git_blob": "723b180421c030cccd1943f711de67f153b227ee",
+          "line_count": 53
+        },
+        {
+          "path": "plans/05-remaining-fixes/plan.md",
+          "git_blob": "86a48ee837307dd3ea6bcdf981c75df5db1f9ed7",
+          "line_count": 44
+        },
+        {
+          "path": "plans/06-packs/plan.md",
+          "git_blob": "44a0f9fb8fb880ba9b82ecc2ce4a84e4c928d3d1",
+          "line_count": 155
+        },
+        {
+          "path": "plans/07-pinokio/plan.md",
+          "git_blob": "bc8dc50fed590ee337b119327bc562f44d07bad2",
+          "line_count": 63
+        },
+        {
+          "path": "plans/08-release1-install-update/plan.md",
+          "git_blob": "b5c0bbd41c6845870eafa616389d5ae0c29b76ed",
+          "line_count": 56
+        },
+        {
+          "path": "plans/09-install-and-update-confidence/plan.md",
+          "git_blob": "2b196ef441607be2f6dee51e7b7899a93c80b178",
+          "line_count": 79
+        },
+        {
+          "path": "plans/10-pinokio-qualification/plan.md",
+          "git_blob": "0bdfa5bb4d1f0255126fd43f20488a6e5ae6bde0",
+          "line_count": 72
+        },
+        {
+          "path": "plans/100-language-independent-foundation/plan.md",
+          "git_blob": "bac936a695b31c3c12b6f034176836aaff3aa158",
+          "line_count": 56
+        },
+        {
+          "path": "plans/101-native-astrid-application/plan.md",
+          "git_blob": "723cc5c5b6a13d12dddd731b95381dfaa1e92719",
+          "line_count": 55
+        },
+        {
+          "path": "plans/102-one-timeline-engine/plan.md",
+          "git_blob": "7544dcbc139118771f2cc6581c56fa4c1ae195c0",
+          "line_count": 54
+        },
+        {
+          "path": "plans/103-native-workspace-runtime/plan.md",
+          "git_blob": "0436e230de48c2a8d6eee699f1e49f769312e585",
+          "line_count": 53
+        },
+        {
+          "path": "plans/104-provider-independent-agents/plan.md",
+          "git_blob": "6f801288161f38b55be06dbfeaa5ec4d06c40d5a",
+          "line_count": 52
+        },
+        {
+          "path": "plans/105-one-local-cloud-runtime/plan.md",
+          "git_blob": "07af958fe7f9f288e2ac5be309b443db90dccd43",
+          "line_count": 52
+        },
+        {
+          "path": "plans/106-creative-foundation-investigation/plan.md",
+          "git_blob": "4999d914caa52ed77af354cc157ba50f6d28a0f0",
+          "line_count": 50
+        },
+        {
+          "path": "plans/107-h3-passes/inputs.md",
+          "git_blob": "2174b44afcddb914941da93308f40e96b8c63e82",
+          "line_count": 43
+        },
+        {
+          "path": "plans/107-h3-passes/plan.md",
+          "git_blob": "923a00fe367f99cf44c3c1a1430873d3c805e59f",
+          "line_count": 78
+        },
+        {
+          "path": "plans/107-h3-passes/tasks.md",
+          "git_blob": "04dc5e708a1182e2a6c01403de21c56979a57c2d",
+          "line_count": 24
+        },
+        {
+          "path": "plans/108-lane-briefs/plan.md",
+          "git_blob": "46f77506dfcbcb1a2f3129e2b0360a3798043818",
+          "line_count": 87
+        },
+        {
+          "path": "plans/109-agent-tests/plan.md",
+          "git_blob": "6bc7377d064605c7ca0de2a29d79614365aaa0a4",
+          "line_count": 55
+        },
+        {
+          "path": "plans/11-threejs-pack/plan.md",
+          "git_blob": "f0a89bdf8b9cb3380773604c019746dce0591287",
+          "line_count": 51
+        },
+        {
+          "path": "plans/110-app-demo-primitive/plan.md",
+          "git_blob": "785f5cd471001cdd54459a354d9608cf2d19d1eb",
+          "line_count": 79
+        },
+        {
+          "path": "plans/111-outside-lane-run-start/plan.md",
+          "git_blob": "f22fecca49c73745f9d3c325a94323025ca47d52",
+          "line_count": 75
+        },
+        {
+          "path": "plans/112-release-16-friction-sweep/plan.md",
+          "git_blob": "905dba065fd212a90dc509d7e50e8d0d0c9715c4",
+          "line_count": 83
+        },
+        {
+          "path": "plans/113-cloneable-workspace-template/plan.md",
+          "git_blob": "fa4e543d240c12e4a885a4508138b60b7b3a83d2",
+          "line_count": 122
+        },
+        {
+          "path": "plans/114-dev-declares-its-structure-once/plan.md",
+          "git_blob": "57899c6f8aa4bfa6f2d9f2c144d68f2179a4d72d",
+          "line_count": 72
+        },
+        {
+          "path": "plans/115-release-16-qualification/plan.md",
+          "git_blob": "25f853ecb279ec7be99553d8bc0303c2e9ec0c62",
+          "line_count": 68
+        },
+        {
+          "path": "plans/116-h3-optional-steering-extras/plan.md",
+          "git_blob": "22462fa26ccf08ef1e6495406aa55e1ca4d85739",
+          "line_count": 48
+        },
+        {
+          "path": "plans/117-workflow-cli/plan.md",
+          "git_blob": "20d421198b677108a83304d8e483a913c7b7d939",
+          "line_count": 83
+        },
+        {
+          "path": "plans/118-recast-checklist/plan.md",
+          "git_blob": "ef0948de96800bacdeb884c3aecae11c07611fed",
+          "line_count": 97
+        },
+        {
+          "path": "plans/119-board-message-delivery/plan.md",
+          "git_blob": "c90bb68964a497e15ac573debf875954419d76dc",
+          "line_count": 54
+        },
+        {
+          "path": "plans/12-multiple-inference-routes/plan.md",
+          "git_blob": "34d06eea0376adc0f0a9841203ee9bb0b8b9c130",
+          "line_count": 53
+        },
+        {
+          "path": "plans/121-timeline-commit-contract/plan.md",
+          "git_blob": "adabc6d2dbed6b3b827e8482675e646c2520c900",
+          "line_count": 37
+        },
+        {
+          "path": "plans/122-release-17-friction-sweep/plan.md",
+          "git_blob": "d7000c4ceac49a9706f58bce9859bc9063e531b5",
+          "line_count": 32
+        },
+        {
+          "path": "plans/123-openshell-everywhere/plan.md",
+          "git_blob": "4c17e3e8b729283d598873963b59b27d6e7de13f",
+          "line_count": 37
+        },
+        {
+          "path": "plans/123-openshell-everywhere/tasks.md",
+          "git_blob": "f493304a576ac7e75b5fe616534fb2b970e89584",
+          "line_count": 24
+        },
+        {
+          "path": "plans/124-release-17-qualification/plan.md",
+          "git_blob": "23d28b1135c7a70fedeb8238c723269b99f8a583",
+          "line_count": 37
+        },
+        {
+          "path": "plans/125-element-runtime-adapters/plan.md",
+          "git_blob": "154788fe726368684b37979f442e8a0184ca5f3e",
+          "line_count": 87
+        },
+        {
+          "path": "plans/126-timeline-statuses/plan.md",
+          "git_blob": "d36a33a9cc0b8c2a7fa31599dec0b7c8e9c254f5",
+          "line_count": 76
+        },
+        {
+          "path": "plans/127-task-deployer/plan.md",
+          "git_blob": "108374e7e21319f79578395a13482ecf49f04396",
+          "line_count": 63
+        },
+        {
+          "path": "plans/128-pack-renderers-assembled/plan.md",
+          "git_blob": "1dc7a9b208d5f016f8bcbf2e1d7e7f4dc9028c5a",
+          "line_count": 155
+        },
+        {
+          "path": "plans/129-open-creative-documents/plan.md",
+          "git_blob": "401974e94da98d30edcd9682c6dcec4817b56bae",
+          "line_count": 53
+        },
+        {
+          "path": "plans/13-execution-host-refactor/plan.md",
+          "git_blob": "a6186b3cdfcd6a128f75dae72215d0e05b77ed49",
+          "line_count": 75
+        },
+        {
+          "path": "plans/130-adopt-open-timeline-format/plan.md",
+          "git_blob": "458888c559230b0041b650bb8d30cd513c8b5107",
+          "line_count": 44
+        },
+        {
+          "path": "plans/131-media-short-ids-follow-up/plan.md",
+          "git_blob": "ccec89b5404dda55ee48bcc910bde2eb064f9a9c",
+          "line_count": 61
+        },
+        {
+          "path": "plans/132-faster-cloud-takes/plan.md",
+          "git_blob": "effdc161cd1fe68dd126a66c792755801b85b150",
+          "line_count": 63
+        },
+        {
+          "path": "plans/14-repository-cleanup/plan.md",
+          "git_blob": "7df58b6d365880b1980279754b5af686ee9e7b76",
+          "line_count": 48
+        },
+        {
+          "path": "plans/15-openshell-safe-execution/plan.md",
+          "git_blob": "a3d396905bde59b5615d7ed4a856b480fb2cd43c",
+          "line_count": 65
+        },
+        {
+          "path": "plans/16-streamlined-agent-experience/plan.md",
+          "git_blob": "32cdb39527ee15ff48b78f04869a2f5a592a1127",
+          "line_count": 44
+        },
+        {
+          "path": "plans/17-vibecomfy-extensibility/plan.md",
+          "git_blob": "097456f7aba43f5f99934798d0a32bfd556af5cf",
+          "line_count": 173
+        },
+        {
+          "path": "plans/18-timeline-editing/plan.md",
+          "git_blob": "f1b0e77006f72320a22ebb6a5d090855fbac5c46",
+          "line_count": 80
+        },
+        {
+          "path": "plans/19-first-principles-documentation/plan.md",
+          "git_blob": "df4ffd740e18252fbb4f997ca9f62bddfbf9e446",
+          "line_count": 48
+        },
+        {
+          "path": "plans/20-zero-to-first-image/plan.md",
+          "git_blob": "82ff73309ba95f0d017dc9e6b7e8b8fa433cfa22",
+          "line_count": 142
+        },
+        {
+          "path": "plans/21-astrid-website/plan.md",
+          "git_blob": "b62430f77034c499bcde1791866c7c0b39e57501",
+          "line_count": 50
+        },
+        {
+          "path": "plans/22-hivemind-protocol/plan.md",
+          "git_blob": "760929a0537a1fdab41332bc62e94b254fbc46bf",
+          "line_count": 49
+        },
+        {
+          "path": "plans/23-agent-learning-integration/plan.md",
+          "git_blob": "5020315366aa3eb77c501002f58e2b6d30d600c6",
+          "line_count": 45
+        },
+        {
+          "path": "plans/24-liquid-workspace/plan.md",
+          "git_blob": "bac42ea0f465b91ed1b62978b0890a986d524d9e",
+          "line_count": 46
+        },
+        {
+          "path": "plans/25-cloud-assist-v1/plan.md",
+          "git_blob": "787639981fba0cd135ccf805f5ca37f0b8c1cf25",
+          "line_count": 54
+        },
+        {
+          "path": "plans/26-fully-hosted-v2/plan.md",
+          "git_blob": "7673e86f9a601c15dc12a8ee84f6da2e2b34abf1",
+          "line_count": 56
+        },
+        {
+          "path": "plans/27-video-render-options/plan.md",
+          "git_blob": "8b08d20b4e9e9fb7eb2ba65a1cbb1e2e9603a732",
+          "line_count": 54
+        },
+        {
+          "path": "plans/28-contributor-ownership/plan.md",
+          "git_blob": "8a0e3682deb5501215f97999f867aa3f49726b4c",
+          "line_count": 38
+        },
+        {
+          "path": "plans/29-update-and-release/plan.md",
+          "git_blob": "87c91bf2f198625115721d840ca424ee124deb7e",
+          "line_count": 118
+        },
+        {
+          "path": "plans/30-update-everywhere/plan.md",
+          "git_blob": "ebf4f88536633e90c269705dea2989f6aa6e4b85",
+          "line_count": 49
+        },
+        {
+          "path": "plans/31-releases-from-astrid-dev/plan.md",
+          "git_blob": "04844e253695982010ad6e1534378df6d8a15f78",
+          "line_count": 95
+        },
+        {
+          "path": "plans/32-generation-placement-targets/plan.md",
+          "git_blob": "ed197846d7ff72b0f0079fd7d6137fe2ed17dc82",
+          "line_count": 136
+        },
+        {
+          "path": "plans/33-unblock-live-generation/plan.md",
+          "git_blob": "724a7cc16cb30511b181c0f396f23579c218e9ae",
+          "line_count": 101
+        },
+        {
+          "path": "plans/34-real-gpu-proof/plan.md",
+          "git_blob": "a8567209b42a1f058405dde33f38b3a6eef3036a",
+          "line_count": 69
+        },
+        {
+          "path": "plans/35-one-home-for-user-state/plan.md",
+          "git_blob": "32557c52c389f66f4db343e47879d29b2fed668f",
+          "line_count": 63
+        },
+        {
+          "path": "plans/36-one-credential-path/plan.md",
+          "git_blob": "09ceece2a550b9bdb256ceaecc150d6861c12168",
+          "line_count": 38
+        },
+        {
+          "path": "plans/37-generate-time-destination/plan.md",
+          "git_blob": "d799ab70e4c7e520dacb2c81450c1ea6503bdfdd",
+          "line_count": 120
+        },
+        {
+          "path": "plans/38-one-process-identity/plan.md",
+          "git_blob": "b71024a7601637da54dae7673b2b91d2d720e860",
+          "line_count": 121
+        },
+        {
+          "path": "plans/39-green-mains/plan.md",
+          "git_blob": "f75719040855edd1b11a8e50e5a24f5b84a3ca0b",
+          "line_count": 112
+        },
+        {
+          "path": "plans/40-machine-lifetime-controls/plan.md",
+          "git_blob": "33378e5c4ebea669adac2f5d27c6d4a0e2d1e8be",
+          "line_count": 61
+        },
+        {
+          "path": "plans/41-agent-managed-tools/plan.md",
+          "git_blob": "a9baba7b19b21ff707bd21803a440597c17fadc2",
+          "line_count": 51
+        },
+        {
+          "path": "plans/42-hivemind-public-sources/plan.md",
+          "git_blob": "bf41206864fa5ec88a3b4c72386af876a69839c8",
+          "line_count": 48
+        },
+        {
+          "path": "plans/43-nonvideo-editors/plan.md",
+          "git_blob": "6566b0af4a3fec651fb197892b65bbed0fe4a3ba",
+          "line_count": 48
+        },
+        {
+          "path": "plans/44-vision-execution-trail/plan.md",
+          "git_blob": "9976695ae92c1a0d4c88c2f29ce767d2737edd09",
+          "line_count": 46
+        },
+        {
+          "path": "plans/45-component-connections/plan.md",
+          "git_blob": "21b5df0139d9e424fa17cb1168b3f475eae0e7a8",
+          "line_count": 48
+        },
+        {
+          "path": "plans/46-agent-workspace-operations/plan.md",
+          "git_blob": "606fabaab2e5646676627c360a9bf34f85ee49b3",
+          "line_count": 51
+        },
+        {
+          "path": "plans/47-pack-stress-tests/plan.md",
+          "git_blob": "f66bf910dc48b7397e8fe0ef48b8f86586c41a17",
+          "line_count": 50
+        },
+        {
+          "path": "plans/48-one-record-model/plan.md",
+          "git_blob": "5e33bd179425a6905f10584648ffbd42316bfcc5",
+          "line_count": 124
+        },
+        {
+          "path": "plans/49-contribution-discovery/plan.md",
+          "git_blob": "048f261c06360ae2570bfb7eddccd7596914b554",
+          "line_count": 48
+        },
+        {
+          "path": "plans/50-recorded-boundaries/plan.md",
+          "git_blob": "43fdffc4f167b56ea8180e366aba5f74673f8823",
+          "line_count": 102
+        },
+        {
+          "path": "plans/51-astrid-dev-clean-up/plan.md",
+          "git_blob": "66b256502852124ce380ce0afc6e15ec3d3de705",
+          "line_count": 122
+        },
+        {
+          "path": "plans/52-issue-intake/plan.md",
+          "git_blob": "be1b5b6d5699c2e2933537fb759e764bd6c18f8d",
+          "line_count": 127
+        },
+        {
+          "path": "plans/53-vision-aspirations/plan.md",
+          "git_blob": "bfe816469c3313a553c9f310d06b482a21c39771",
+          "line_count": 126
+        },
+        {
+          "path": "plans/54-warm-latency/plan.md",
+          "git_blob": "c774996d5415811bee974e455872ce9c46b35f9f",
+          "line_count": 97
+        },
+        {
+          "path": "plans/55-local-speed/plan.md",
+          "git_blob": "83eab40d423619f71a7fd74f877542aefcbe908e",
+          "line_count": 129
+        },
+        {
+          "path": "plans/56-workflow-setup/plan.md",
+          "git_blob": "dcb13aa6e4b0116d2ffb67a72418648e9512e244",
+          "line_count": 62
+        },
+        {
+          "path": "plans/57-pack-database-extensions/plan.md",
+          "git_blob": "4b4708eaefc2e719789b19e2efe72823bb50545a",
+          "line_count": 83
+        },
+        {
+          "path": "plans/58-strategy-from-releases/plan.md",
+          "git_blob": "e7022c79e419de6a5d4e02c165f93694147174e4",
+          "line_count": 97
+        },
+        {
+          "path": "plans/59-into-the-minkhole-proof-point/plan.md",
+          "git_blob": "8a937d2ef66d1967168ba495c62c5025b6c1f419",
+          "line_count": 61
+        },
+        {
+          "path": "plans/61-run-a-release-branch-locally/plan.md",
+          "git_blob": "0c675a5c41ca6076a4c1f466d221035908ddb1d8",
+          "line_count": 217
+        },
+        {
+          "path": "plans/62-one-manifest-one-stack/plan.md",
+          "git_blob": "f54920d376b2a3c41d51bddaa75306c8fb8ab69a",
+          "line_count": 154
+        },
+        {
+          "path": "plans/63-dependable-saving/plan.md",
+          "git_blob": "f023df78a5d799bfd75afa58f30aa8a5df58b0b9",
+          "line_count": 93
+        },
+        {
+          "path": "plans/64-h3-speaker-references/plan.md",
+          "git_blob": "50b189d37ae260be18139507aaef91dc3414ef85",
+          "line_count": 61
+        },
+        {
+          "path": "plans/65-h3-dynamic-size/plan.md",
+          "git_blob": "2016a48ac599eba4212f9dc4464f4157c44f264d",
+          "line_count": 58
+        },
+        {
+          "path": "plans/66-h3-composable-core/plan.md",
+          "git_blob": "c9a8b50bb64d824684908d6fd4ada74d29efa927",
+          "line_count": 145
+        },
+        {
+          "path": "plans/66-h3-composable-core/tasks.md",
+          "git_blob": "9f32c05df1e1bf09d7f6ca19c4b146524cc7d474",
+          "line_count": 379
+        },
+        {
+          "path": "plans/67-h3-community-steering/plan.md",
+          "git_blob": "8c9e6e2aa4b219ecdc9d8b63eb85ea4aba234360",
+          "line_count": 154
+        },
+        {
+          "path": "plans/67-h3-community-steering/tasks.md",
+          "git_blob": "6c9d6289455b482f30eae6aaff765696729f3902",
+          "line_count": 64
+        },
+        {
+          "path": "plans/68-h3-guides-and-stills/plan.md",
+          "git_blob": "7d9b3ab23245d3d1f7951fed11e44de6264cfb3a",
+          "line_count": 59
+        },
+        {
+          "path": "plans/69-project-elements/plan.md",
+          "git_blob": "b19b4eabf222ff55b046c00a43c8c46e0c928f8a",
+          "line_count": 55
+        },
+        {
+          "path": "plans/70-h3-continuation-bridges-inserts/plan.md",
+          "git_blob": "22f15beea71dd31fc17a98002ba80158f54c9082",
+          "line_count": 60
+        },
+        {
+          "path": "plans/70-h3-continuation-bridges-inserts/tasks.md",
+          "git_blob": "a86d750baa526ac8582d659bc2b79f8e0e3801cb",
+          "line_count": 104
+        },
+        {
+          "path": "plans/71-gap-definition-reconciliation/plan.md",
+          "git_blob": "4ef3653b826f3425bc2f9ee2d80f8105b391ff9f",
+          "line_count": 81
+        },
+        {
+          "path": "plans/72-composable-project-delivery/plan.md",
+          "git_blob": "1f6f508eb371f08bdda798f0eb2612225934904e",
+          "line_count": 78
+        },
+        {
+          "path": "plans/73-markdown-first-agent-skills/plan.md",
+          "git_blob": "2604f021f060b87ac1d25939ce0b7f26e0f85714",
+          "line_count": 108
+        },
+        {
+          "path": "plans/75-fast-saving/plan.md",
+          "git_blob": "b25b9dfc9e10b2d54d6385562521ae116158c341",
+          "line_count": 71
+        },
+        {
+          "path": "plans/76-editing-together/plan.md",
+          "git_blob": "7fc023d53757a436363389a836efc243c9949d9c",
+          "line_count": 65
+        },
+        {
+          "path": "plans/77-saving-holds-on-a-heavy-timeline/plan.md",
+          "git_blob": "7ba2c2950df382439f39c9941b8dccc16d669ae4",
+          "line_count": 72
+        },
+        {
+          "path": "plans/78-live-custom-element-editing/plan.md",
+          "git_blob": "86e739d96c42c867bd060d9fb332975145fc517e",
+          "line_count": 61
+        },
+        {
+          "path": "plans/79-local-media-any-size/plan.md",
+          "git_blob": "1740010256b37dcc836d83291c43fa5612d3eb53",
+          "line_count": 77
+        },
+        {
+          "path": "plans/80-use-media-in-place/plan.md",
+          "git_blob": "843a49dbb64c2a912f7bbd6db097b7efd00d760f",
+          "line_count": 35
+        },
+        {
+          "path": "plans/81-once-per-command/plan.md",
+          "git_blob": "b821fb110dbc8939a84364a15a19337777ed5836",
+          "line_count": 75
+        },
+        {
+          "path": "plans/82-reuse-across-commands/plan.md",
+          "git_blob": "c4fba7ad4d12417964a369688619ae73f63cddb5",
+          "line_count": 53
+        },
+        {
+          "path": "plans/83-execution-host-in-modules/plan.md",
+          "git_blob": "319ade1cb58ecd42ecc9c96f70c90eb5501311d5",
+          "line_count": 59
+        },
+        {
+          "path": "plans/84-living-planet-on-the-vision-page/plan.md",
+          "git_blob": "5e66f20c7253659537ef4a85306602043afcd3d0",
+          "line_count": 89
+        },
+        {
+          "path": "plans/85-one-place-to-measure/plan.md",
+          "git_blob": "327d4a5761e5277f4e041abdd10dc8cfc46ad79c",
+          "line_count": 70
+        },
+        {
+          "path": "plans/86-the-timeline-feels-fast/plan.md",
+          "git_blob": "a40593f107e1e07fa133f7e550e90609fe657ce3",
+          "line_count": 78
+        },
+        {
+          "path": "plans/87-render-works/plan.md",
+          "git_blob": "488692c1d456fa8f8385f3c32f4b23b8ca967e10",
+          "line_count": 141
+        },
+        {
+          "path": "plans/88-timeline-edits-land/plan.md",
+          "git_blob": "0be6c00d405f2698d1b05212a803dbd8fbb0b893",
+          "line_count": 94
+        },
+        {
+          "path": "plans/89-heavy-saves-in-seconds/plan.md",
+          "git_blob": "32cf2cd55a2ab017b882b64f8c4f6e485cbb49b3",
+          "line_count": 54
+        },
+        {
+          "path": "plans/90-workflow-setup-exact-plan/plan.md",
+          "git_blob": "a13f926cab5567c8ddd681c1c057918ef28725e5",
+          "line_count": 59
+        },
+        {
+          "path": "plans/91-agent-main-green/plan.md",
+          "git_blob": "8f74e3cb9a100721b8cb07596614d84b95c5925c",
+          "line_count": 117
+        },
+        {
+          "path": "plans/92-generate-within-a-second/plan.md",
+          "git_blob": "b63ece943dad7412774a59047cd2c7b1a7f63169",
+          "line_count": 56
+        },
+        {
+          "path": "plans/93-comfyui-desktop-and-existing-environments/plan.md",
+          "git_blob": "936242670084498bf1391a5b3e022a3609e4abdc",
+          "line_count": 117
+        },
+        {
+          "path": "plans/94-dependable-environment-setup-and-recovery/plan.md",
+          "git_blob": "275abcd6c0b0502a16a219669e36d0b9f9e13c25",
+          "line_count": 139
+        },
+        {
+          "path": "plans/95-composable-agentic-workspaces/plan.md",
+          "git_blob": "84c69356cd08a9c29b493f7491fb3fac7693b279",
+          "line_count": 118
+        },
+        {
+          "path": "plans/96-astrid-marketing-organisation/plan.md",
+          "git_blob": "3b3bef5940b20204c5f334cac41e225b9a95dcba",
+          "line_count": 62
+        },
+        {
+          "path": "plans/97-extensible-project-templates/plan.md",
+          "git_blob": "33a7c38850377fbfde0086a885d6e5bf561a3d03",
+          "line_count": 55
+        },
+        {
+          "path": "plans/98-project-identity-and-vocabulary/plan.md",
+          "git_blob": "9d63c0a285da9dc62f658046db1729502ad41eb6",
+          "line_count": 53
+        },
+        {
+          "path": "releases/12.md",
+          "git_blob": "abad5419a65b180c2b4e9209733d3418e6a31cf3",
+          "line_count": 262
+        },
+        {
+          "path": "releases/13.md",
+          "git_blob": "0c467db610705cae053903e94bd621ebb921f980",
+          "line_count": 251
+        },
+        {
+          "path": "releases/14.md",
+          "git_blob": "5294ad5fe1195a4787c03d49632bb3f605205fff",
+          "line_count": 466
+        },
+        {
+          "path": "releases/15.md",
+          "git_blob": "feb4565578b97f3917e996c8dc18d4e9a493ab7e",
+          "line_count": 286
+        },
+        {
+          "path": "releases/16.md",
+          "git_blob": "976480551df927fa905a61adac3e69f5ee208c51",
+          "line_count": 404
+        },
+        {
+          "path": "releases/17.md",
+          "git_blob": "f4de446a4d5e5d90bb6c0123246db768f633319c",
+          "line_count": 535
+        },
+        {
+          "path": "releases/18.md",
+          "git_blob": "583df4af9eb5e5293fe8be67ae2a5621bb9544a6",
+          "line_count": 301
+        },
+        {
+          "path": "scripts/agent_reference_inventory.py",
+          "git_blob": "90d196ccfc07444ceac0098519b57d00503f2775",
+          "line_count": 222
+        },
+        {
+          "path": "scripts/board_health.py",
+          "git_blob": "5d983b6b190575ede2d2f7752d8be4164dd8a0e5",
+          "line_count": 754
+        },
+        {
+          "path": "scripts/boards.py",
+          "git_blob": "1c43bfdf05623ae09591e0f08969f73fcdc7d0aa",
+          "line_count": 441
+        },
+        {
+          "path": "scripts/check_gap_boundaries.py",
+          "git_blob": "2f24cecec21d7b988fcc8032ae88ba94477a02a9",
+          "line_count": 231
+        },
+        {
+          "path": "scripts/claim_project.py",
+          "git_blob": "cf531b220a82d016bc9b2205f3e94ee489e8a6e2",
+          "line_count": 166
+        },
+        {
+          "path": "scripts/export_public_vision.py",
+          "git_blob": "8f4be0bac2f045e6d8a1652006733a976123574f",
+          "line_count": 414
+        },
+        {
+          "path": "scripts/gap_relationships.py",
+          "git_blob": "b2505a2b470ec646d79f90f5e02cb522a638ed7b",
+          "line_count": 92
+        },
+        {
+          "path": "scripts/golden.py",
+          "git_blob": "e14bbe1e4c1c7c71afa8ba5b7f80746a3760ed06",
+          "line_count": 86
+        },
+        {
+          "path": "scripts/model_usage.py",
+          "git_blob": "fd0d5127bd40c948dbfd09ad08f0e37568fb3a57",
+          "line_count": 132
+        },
+        {
+          "path": "scripts/otto_dev.py",
+          "git_blob": "3b6f01e48944250fb9af9c6e1909c40208c5c3ce",
+          "line_count": 6356
+        },
+        {
+          "path": "scripts/project_contract.py",
+          "git_blob": "2ace3df46195269e2b97a23adbdaaa3f663eb713",
+          "line_count": 79
+        },
+        {
+          "path": "scripts/project_query.py",
+          "git_blob": "e7f7555d8a667651e3228b6dfef7424a44148364",
+          "line_count": 136
+        },
+        {
+          "path": "scripts/records.py",
+          "git_blob": "a366c4cfe75932e57154d93df5ac3f5501aedc4a",
+          "line_count": 677
+        },
+        {
+          "path": "scripts/release_branches.py",
+          "git_blob": "5b7254241cfa222dfe16ba1744a6685956056f1c",
+          "line_count": 260
+        },
+        {
+          "path": "scripts/release_gate.py",
+          "git_blob": "945d8e61f36d994b9eb7a9eb179fc216059133c5",
+          "line_count": 119
+        },
+        {
+          "path": "scripts/release_issues.py",
+          "git_blob": "31ea0b465082323633edfa2595e64ebf3a9ada09",
+          "line_count": 174
+        },
+        {
+          "path": "scripts/release_record.py",
+          "git_blob": "42d4e3bf9a3176f0ffc0ba2de4df041eca8dcc69",
+          "line_count": 373
+        },
+        {
+          "path": "scripts/sweep_check.py",
+          "git_blob": "701425a1b271ad5d53806e4755c50cc5699b2dc6",
+          "line_count": 206
+        },
+        {
+          "path": "scripts/test_otto_delivery_pipelines.py",
+          "git_blob": "3396d6ab7c85162542c0334b65b8d801145b8375",
+          "line_count": 298
+        },
+        {
+          "path": "scripts/test_project_delivery.py",
+          "git_blob": "141a761835a4f941a5bf43fe06417041a057cd7b",
+          "line_count": 350
+        },
+        {
+          "path": "scripts/test_release_status.py",
+          "git_blob": "a3362468a4d9054af2dac4590ee9ab47741d2a78",
+          "line_count": 191
+        },
+        {
+          "path": "scripts/vision_subject.py",
+          "git_blob": "325e6f5c956708f9f850209bec401a2b13a54ba9",
+          "line_count": 111
+        },
+        {
+          "path": "vision/gaps/AA-001-sustained-creative-work.md",
+          "git_blob": "265a4fcfcf16a61b9fc0c1cde21db825e99ae0ab",
+          "line_count": 23
+        },
+        {
+          "path": "vision/gaps/CA-001-creative-challenge-culture.md",
+          "git_blob": "23f119c650ad00308fa4dbd6c74b2b066886658b",
+          "line_count": 23
+        },
+        {
+          "path": "vision/gaps/CA-002-contributor-ownership.md",
+          "git_blob": "3e9e7a90618c91162a3240464143c556e7b777be",
+          "line_count": 23
+        },
+        {
+          "path": "vision/gaps/CA-003-vision-experiments-progress.md",
+          "git_blob": "ad65d65fc1e28f0b29a5bedfc619d2287d7c1417",
+          "line_count": 25
+        },
+        {
+          "path": "vision/gaps/CA-004-sharing-and-discovery.md",
+          "git_blob": "388f7ca5322ec9864ab7a79310861e2333e049a7",
+          "line_count": 23
+        },
+        {
+          "path": "vision/gaps/CA-005-parallel-contribution.md",
+          "git_blob": "5334ffa9f26c7145c26e7cf8455106c13c598f36",
+          "line_count": 48
+        },
+        {
+          "path": "vision/gaps/CI-001-agent-learning-loop.md",
+          "git_blob": "bccbd695cbb0eeccc88c1f6656008d0a3004d33b",
+          "line_count": 23
+        },
+        {
+          "path": "vision/gaps/CI-002-federated-knowledge.md",
+          "git_blob": "589005d2cc1ee85b14b151b55ce6e0f1b41eeb8e",
+          "line_count": 23
+        },
+        {
+          "path": "vision/gaps/CI-003-public-source-ingestion.md",
+          "git_blob": "2492eca0da5024b666848a94097dea237c8ceb26",
+          "line_count": 23
+        },
+        {
+          "path": "vision/gaps/F-001-platform-reliability.md",
+          "git_blob": "0da07176a0ab957869c2efa644150bafad997bb2",
+          "line_count": 26
+        },
+        {
+          "path": "vision/gaps/F-002-safe-user-control.md",
+          "git_blob": "0c1ee79aee3a3d7cb57541905e18e2affe83f6c7",
+          "line_count": 23
+        },
+        {
+          "path": "vision/gaps/F-003-creative-execution.md",
+          "git_blob": "6f2ea533820c9e0e9b5d630f75d64fd32fae6a69",
+          "line_count": 23
+        },
+        {
+          "path": "vision/gaps/F-004-pack-lifecycle.md",
+          "git_blob": "41e9160f8bfb7d3345899a676031cc4cc9ebcaa5",
+          "line_count": 38
+        },
+        {
+          "path": "vision/gaps/F-005-local-files-cloud-assist.md",
+          "git_blob": "32f4cf04962a254a1c9fd4f152039f1df9a23eb0",
+          "line_count": 23
+        },
+        {
+          "path": "vision/gaps/F-006-fully-hosted-workspace.md",
+          "git_blob": "a3f57ad60dde340f3be3248170d6f0d5100c37af",
+          "line_count": 23
+        },
+        {
+          "path": "vision/gaps/F-007-first-class-sandbox.md",
+          "git_blob": "9d4c3022f5a9f03032788d50c5a32a61db207972",
+          "line_count": 23
+        },
+        {
+          "path": "vision/gaps/F-008-portable-generation.md",
+          "git_blob": "a37c252e33e45f3db74e5231234fdfe5c896cded",
+          "line_count": 89
+        },
+        {
+          "path": "vision/gaps/LS-001-portable-components.md",
+          "git_blob": "7301d02b5d991aeff57c4bece0bb7454f92de274",
+          "line_count": 23
+        },
+        {
+          "path": "vision/gaps/LS-002-agent-workspace-control.md",
+          "git_blob": "dd35f158db0672911f6641e8feb6913eba8586ec",
+          "line_count": 23
+        },
+        {
+          "path": "vision/gaps/LS-003-full-stack-contributions.md",
+          "git_blob": "c4b47ff98b45755cce3cb20175492a1cfab20d03",
+          "line_count": 23
+        },
+        {
+          "path": "vision/gaps/LS-004-cross-modal-foundations.md",
+          "git_blob": "4db0ac10e1fd6aec852c68b8bb7ec8a8ccf51774",
+          "line_count": 23
+        },
+        {
+          "path": "vision/gaps/LS-005-agent-managed-tools.md",
+          "git_blob": "05d01d60a479eb7a8c544946b6c72cae5e0cbbc2",
+          "line_count": 23
+        },
+        {
+          "path": "vision/gaps/LS-006-independent-creative-foundation.md",
+          "git_blob": "034e14fc7cdc37e8d3a75af2d7becb4d2feea835",
+          "line_count": 43
+        },
+        {
+          "path": "vision/gaps/LS-007-open-creative-documents.md",
+          "git_blob": "afe0bbdc0d86adcda8e2935e5c00247c858babeb",
+          "line_count": 40
+        },
+        {
+          "path": "vision/pillars/artistic-ambition.md",
+          "git_blob": "9c6a4f904b101188601223b1a759ae0c9dae7809",
+          "line_count": 33
+        },
+        {
+          "path": "vision/pillars/compounding-intelligence.md",
+          "git_blob": "754c4c9860e71f4c2a29d7efe426ff4ffa23d031",
+          "line_count": 39
+        },
+        {
+          "path": "vision/pillars/liquid-software.md",
+          "git_blob": "c8d335ec2a9807d72e43b9e51c79ba986478f700",
+          "line_count": 88
+        },
+        {
+          "path": "vision/pillars/shared-endeavour.md",
+          "git_blob": "3ae7f75a2926e393b3a7eed4c1620dce8634a57b",
+          "line_count": 39
+        },
+        {
+          "path": "vision/principles/eliminate-needless-technical-wrangling.md",
+          "git_blob": "f5c186ecc23d182886ac6608e89f76add79995f4",
+          "line_count": 53
+        },
+        {
+          "path": "vision/principles/in-the-creators-control.md",
+          "git_blob": "1579ecc19dce13b83c457fcbfa0dfb9ace27f5fe",
+          "line_count": 33
+        },
+        {
+          "path": "vision/principles/local-first-cloud-capable.md",
+          "git_blob": "8a45ecf413033b2313570ca141b613bf7731f073",
+          "line_count": 51
+        },
+        {
+          "path": "vision/principles/open-by-design.md",
+          "git_blob": "0ea26066c22455d44bfe2a93b73c24659e6123c7",
+          "line_count": 39
+        },
+        {
+          "path": "otto.toml",
+          "git_blob": "d418d9b0e2bad74b75881e88ece6de9519a0a06a",
+          "line_count": 210
+        }
+      ],
+      "expected_counts": {
+        "plans": 127,
+        "plans_with_gaps": 105,
+        "enablers": 22,
+        "plan_edges": 165,
+        "gaps": 24,
+        "goal_records": 31,
+        "gap_edges": 52,
+        "frozen_issue_edges": 131,
+        "unique_frozen_issues": 131,
+        "plan107_rows": 10
+      },
+      "source_content_embedded": false
+    }
+  }
+}

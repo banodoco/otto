@@ -1,0 +1,203 @@
+{
+  "schema": 1,
+  "source_sha": "c261c5ab845b490e96a41ac0b8f6780bef8e020a",
+  "method": "static connector source inventory; not prototype execution",
+  "counts": {
+    "plans": 127,
+    "plans_with_gaps": 105,
+    "enablers": 22,
+    "plan_edges": 165,
+    "gaps": 24,
+    "goal_records": 31,
+    "gap_edges": 52,
+    "frozen_issue_edges": 131,
+    "unique_frozen_issues": 131,
+    "plan107_rows": 10
+  },
+  "plan107_rows": [
+    {
+      "id": "HP-1",
+      "line": 15,
+      "cells": [
+        "HP-1 Run a declared pass list",
+        "S",
+        "Plan 66 CC-13b, CC-14; Plan 70 CC-7d; Plan 67 CS-13",
+        "`shared/spec.py` or its successor (`SamplingPass`, `sampling_passes`, kept by Plan 66 CC-1.4), `shared/planner.py`, `shared/stages.py`, `shared/compile.py`: execute `passes[]` in order; each pass's `init` is empty or an earlier pass's latent or decoded output; per-pass socket fills.",
+        "A two-pass request compiles to two sampler runs in order, with the second pass's init bound to the first pass's output; a one-pass request is unchanged; a cyclic or forward `init` reference is refused. Estimate 2–3 days.",
+        "[ ]"
+      ]
+    },
+    {
+      "id": "HP-2",
+      "line": 16,
+      "cells": [
+        "HP-2 Per-pass denoise start",
+        "X",
+        "HP-1",
+        "`shared/generation.py`: H3 builds each pass's SIGMAS from `denoise.start` (or bounded manual knots) on the model's shift, replacing the fixed `denoise=1.0` scheduler call for that pass.",
+        "`denoise.start` 0.55 yields the truncated schedule a reviewed oracle predicts; 1.0 matches today; out-of-range values are refused. Estimate 1–1.5 days.",
+        "[ ]"
+      ]
+    },
+    {
+      "id": "HP-3",
+      "line": 17,
+      "cells": [
+        "HP-3 The media socket at run time",
+        "S",
+        "HP-1",
+        "Plan 66's `media` socket executed at `init` and after decode: IMAGE, AUDIO or LATENT to the same type; declared `time_map: emits or inverts`, and exact or soft.",
+        "A fixture stretch-and-select pair runs between passes; an undeclared retime is refused; a soft transform cannot feed a kept span. Estimate 2–3 days.",
+        "[ ]"
+      ]
+    },
+    {
+      "id": "HP-4",
+      "line": 18,
+      "cells": [
+        "HP-4 Composed, hold-capable time map",
+        "S",
+        "HP-1, Plan 116 CS-14",
+        "`shared/timing.py` and the view: compose arrangement maps and media maps, including many-to-one holds and grid padding, and their inverses; evaluate clock-typed parameters through it; check that an inverse returns the delivered length.",
+        "Hold maps from a MAINodes fixture compose and invert to the world length; a guide or dial keyed at delivered frame N lands at the same real time in both passes; a mismatched inverse is refused. Estimate 2–3 days.",
+        "[ ]"
+      ]
+    },
+    {
+      "id": "HP-5",
+      "line": 19,
+      "cells": [
+        "HP-5 Actions after a pass, budget and consent",
+        "X",
+        "HP-3, HP-4",
+        "Actions with `after: <pass>` read that pass's output and emit data; each pass declares a budget ceiling (maximum frames and model calls); the dry run shows it and consent covers it.",
+        "An action after pass 1 emits a hold map consumed by pass 2; a pass whose stretch exceeds its ceiling is refused before claim; the dry run lists per-pass ceilings. Estimate 1.5–2.5 days.",
+        "[ ]"
+      ]
+    },
+    {
+      "id": "HP-6",
+      "line": 20,
+      "cells": [
+        "HP-6 Per-pass provenance and exact verification",
+        "S",
+        "HP-4",
+        "Receipt rows per pass (seed, settings, inputs, transforms and their pins); composition restores kept content from the source on the world clock after the last inverse.",
+        "A two-pass receipt round-trips through a fresh SDK read; kept frames and samples are byte-exact against the source after a stretch and recover; pass-output pixels never satisfy exactness. Estimate 1.5–2 days.",
+        "[ ]"
+      ]
+    },
+    {
+      "id": "HP-7",
+      "line": 21,
+      "cells": [
+        "HP-7 Bounded repeat for windows and extend",
+        "S",
+        "HP-4, Plan 116 CS-14",
+        "`repeat: {count, carry}` on one pass, with tail carry and per-window seeds; a count is bounded and consented.",
+        "Three windows run with correct carry and delivered length; Dials clip-time curves span the whole clip, not each window; an unbounded or unconsented repeat is refused. Estimate 1.5–2.5 days.",
+        "[ ]"
+      ]
+    },
+    {
+      "id": "HP-8",
+      "line": 22,
+      "cells": [
+        "HP-8 De-rope proof pack",
+        "X",
+        "HP-2, HP-5, HP-6",
+        "Optional `mainodes_derope` pack pinning ComfyUI-MAINodes at a reviewed commit: Jerk Oracle as an action after the base pass; Time Smear as a media transform that emits the time map; Exact Recover inverting exactly and Audio Recover softly; a second pass with `denoise.start`. True Clock and DyRoPE are not exposed. With MAINodes on the worker its copy provides the Dial Rack (`ownership.py`), so re-measure the Dial Rack footprint from the MAINodes copy and record receipts for it. Sidecars, dumps and environment-variable profiles stay off; profiles come from a pinned data point.",
+        "The de-rope job compiles and runs on CPU through the pinned nodes; the test kit's measured footprint matches; kept frames are exact, audio is labelled soft, and the stretch respects its budget. Estimate 2–3 days.",
+        "[ ]"
+      ]
+    },
+    {
+      "id": "HP-9",
+      "line": 23,
+      "cells": [
+        "HP-9 Recipes and skill section",
+        "N",
+        "HP-7, HP-8",
+        "Intent-named recipes for de-rope, edit-then-extend, refine, and a Dials time curve across passes; one short skill section on passes, budgets and soft recovered audio.",
+        "Each recipe fills, dry-runs and compiles; a cold-read agent reaches a de-rope dry run and reports per-pass cost and what is soft. Estimate 1–2 days.",
+        "[ ]"
+      ]
+    },
+    {
+      "id": "R",
+      "line": 24,
+      "cells": [
+        "R Review rounds (at most 1, recommended)",
+        "S",
+        "all other tasks",
+        "Read-only, high-judgment reviewer on the integrated head.",
+        "Rounds per the [run contract](../../agent/shared/run-contract.md): findings become rows `R1.<n>` below this one. Estimate 1 day.",
+        "[ ] rounds used: 0 of 1"
+      ]
+    }
+  ],
+  "hp1": {
+    "source": {
+      "path": "plans/107-h3-passes/tasks.md",
+      "line": 15
+    },
+    "raw": "Plan 66 CC-13b, CC-14; Plan 70 CC-7d; Plan 67 CS-13",
+    "targets": [
+      {
+        "owner": "project:66",
+        "table": "tasks",
+        "key": "CC-13b",
+        "line": 59,
+        "ticked": true
+      },
+      {
+        "owner": "project:66",
+        "table": "tasks",
+        "key": "CC-14",
+        "line": 60,
+        "ticked": true
+      },
+      {
+        "owner": "project:70",
+        "table": "tasks",
+        "key": "CC-7d",
+        "line": 25,
+        "ticked": true
+      },
+      {
+        "owner": "project:67",
+        "table": "tasks",
+        "key": "CS-13",
+        "line": 48,
+        "ticked": false
+      }
+    ],
+    "readiness": "Unclaimed; current source differs from planning (CC-7d now ticked; CS-13 still waiting). Domain policy must decide readiness."
+  },
+  "required_table_ids": [
+    "66",
+    "67",
+    "70",
+    "107",
+    "123"
+  ],
+  "ledger_counts": {
+    "14": {
+      "frozen": true,
+      "rows": 94
+    },
+    "16": {
+      "frozen": true,
+      "rows": 37
+    },
+    "15": {
+      "frozen": false,
+      "rows": 123
+    },
+    "17": {
+      "frozen": false,
+      "rows": 126
+    }
+  },
+  "readiness": "not evaluated; CC-7d is now ticked, CS-13 remains an open carry; resolve references independently of domain closure"
+}

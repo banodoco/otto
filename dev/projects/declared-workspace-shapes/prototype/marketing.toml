@@ -22,7 +22,7 @@ level = 2
 match = "one"
 header = ["Channel", "Planned", "Status", "Approved by", "Link"]
 checks = ["local:exact_approval"]
-columns = { Channel = { ref = "channel", within = "Channels" }, Planned = { type = "date", allow = ["TBD"] }, Status = { one_of = ["draft", "approved", "posted"] } }
+columns = { Channel = { ref = "channel", within = "Channels" }, Planned = { type = "date", date_only = true, allow = ["TBD"] }, Status = { one_of = ["draft", "approved", "posted"] } }
 [[kinds.piece.tables.Posts.layouts]]
 field = "Series"
 values = ["made-with-astrid"]

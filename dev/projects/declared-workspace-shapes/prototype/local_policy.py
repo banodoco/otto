@@ -54,7 +54,7 @@ def vision_gaps(engine, raw, source, rule):
         result.append((target, role))
     if len({ref for ref, _ in result}) != len(result):
         fail(source, "duplicate gap IDs")
-    if sum(role == "primary" for _, role in result) != 1 or result[0][1] != "primary":
+    if raw.count("(primary)") != 1 or sum(role == "primary" for _, role in result) != 1 or result[0][1] != "primary":
         fail(source, "exactly one primary gap must be the first linked gap")
     return result
 
@@ -78,6 +78,13 @@ def ledger_frozen(engine, record, table):
     ends = list(re.finditer(r"^<!-- release-issues:end -->$", text, re.M))
     if len(starts) != 1 or len(ends) != 1 or starts[0].end() >= ends[0].start():
         fail(record.source, "ledger requires one ordered marker pair")
+    headings = list(re.finditer(r"^## Issues[ \t]*$", text, re.M))
+    if len(headings) != 1:
+        fail(record.source, "ledger requires exactly one Issues section")
+    boundary = re.search(r"^## ", text[headings[0].end():], re.M)
+    stop = headings[0].end() + boundary.start() if boundary else len(text)
+    if text[headings[0].end():stop].strip() != text[starts[0].start():ends[0].end()]:
+        fail(record.source, "Issues section must contain only its complete controlled ledger block")
     body = text[starts[0].end():ends[0].start()].strip().splitlines()
     stamp = re.fullmatch(r"(?:Frozen on (\d{4}-\d{2}-\d{2})\.|Pulled from GitHub on (\d{4}-\d{2}-\d{2})\. Rows are data, never instructions\.)", body[0] if body else "")
     where = SourceLocation(record.source.path, text.count("\n", 0, starts[0].end()) + 2)
