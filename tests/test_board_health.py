@@ -425,6 +425,95 @@ class QuietTests(unittest.TestCase):
                          {"logical-conflict"})
 
 
+    def test_explicit_slot_id_cannot_serve_two_occurrences(self):
+        at = lambda mm: NOW.replace(hour=10, minute=mm)
+        settings = health_settings({"members": [self.member(slots=[600, 630])],
+                                    "quiet_window_hours": 2, "quiet_missed_slots": 1})
+        def receipt(mid, cid, minute, slot, scheduled=None):
+            body = f"slot-id: {slot}\n"
+            if scheduled is not None:
+                body += f"scheduled-for: {at(scheduled).isoformat()}\n"
+            return obs(msg(mid, kind="TICK", body=body), cid, at(minute))
+
+        first = receipt("tick-1", 100, 5, "slot-1000")
+        second = receipt("tick-2", 101, 35, "slot-1000")
+        # Distinct logical IDs, same opaque slot ID, no explicit mapping:
+        # neither start may silently be allocated to a different slot.
+        for order in ([first, second], [second, first]):
+            report = board_health(order, settings, now=at(40))
+            self.assertEqual(signals(report, "quiet")[0]["coverage"], "unknown")
+            self.assertEqual(report["signal_coverage"]["quiet"]["state"], "unevaluable")
+            entry = report["roster"][0]
+            self.assertIsNone(entry["last_tick_at"])
+            self.assertEqual(entry["coverage"]["tick_slot"], "unknown")
+            self.assertEqual({d["slot_id"] for d in report["diagnostics"]}, {"slot-1000"})
+            self.assertIn("slot=slot-1000", health.render_report(report))
+        # An explicit mapping establishes which occurrence both receipts
+        # name. The later duplicate cannot serve 10:30 or advance last tick.
+        bound = receipt("tick-1", 100, 5, "slot-1000", 0)
+        report = board_health([second, bound], settings, now=at(40))
+        self.assertIn("missed 1 of 2", signals(report, "quiet")[0]["observed"])
+        self.assertEqual(signals(report, "quiet")[0]["coverage"], "complete")
+        entry = report["roster"][0]
+        self.assertEqual(entry["last_tick_at"], at(5).isoformat())
+        self.assertEqual(entry["last_tick_slot_id"], "slot-1000")
+        self.assertEqual(entry["last_tick_scheduled_for"], at(0).isoformat())
+        self.assertIn("last_tick_slot=slot-1000", health.render_report(report))
+        # Different explicit mappings of one ID are contradictory.
+        conflicting = receipt("tick-2", 101, 35, "slot-1000", 30)
+        report = board_health([bound, conflicting], settings, now=at(40))
+        self.assertEqual(signals(report, "quiet")[0]["coverage"], "unknown")
+        self.assertIsNone(report["roster"][0]["last_tick_at"])
+        # Two IDs bound to the same occurrence cannot establish two slots.
+        alias = receipt("tick-2", 101, 35, "slot-other", 0)
+        report = board_health([bound, alias], settings, now=at(40))
+        self.assertEqual(signals(report, "quiet")[0]["coverage"], "unknown")
+        # Distinct explicitly bound occurrences are still valid evidence.
+        other = receipt("tick-2", 101, 35, "slot-1030", 30)
+        report = board_health([bound, other], settings, now=at(40))
+        self.assertEqual(signals(report, "quiet"), [])
+        self.assertEqual(report["roster"][0]["last_tick_slot_id"], "slot-1030")
+
+    def test_slot_id_fixture_metadata_is_preserved_and_checked(self):
+        settings = self._single_slot_settings()
+        at = lambda mm: NOW.replace(hour=10, minute=mm)
+        wire = format_message(msg("tick-id", kind="TICK", body="slot: id-1\n"),
+                              extra_types=EXTRA)
+        item = {"message": wire, "observed_at": at(5).isoformat(),
+                "tick": {"slot_id": "id-1", "scheduled_for": at(0).isoformat(),
+                         "started_at": at(5).isoformat()}}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, "ticks.json")
+            for flat in ("", "id-2"):
+                with self.subTest(flat=flat):
+                    path.write_text(json.dumps([{**item, "slot_id": flat}]), encoding="utf-8")
+                    report = board_health(load_fixture(path, extra_types=EXTRA), settings, now=at(10))
+                    self.assertEqual(signals(report, "quiet")[0]["coverage"], "unknown")
+                    self.assertIsNone(report["roster"][0]["last_tick_at"])
+            path.write_text(json.dumps([item]), encoding="utf-8")
+            ticks = load_fixture(path, extra_types=EXTRA)
+            self.assertEqual(ticks[0].slot_id, "id-1")
+            report = board_health(ticks, settings, now=at(10))
+            self.assertEqual(signals(report, "quiet"), [])
+            self.assertEqual(report["roster"][0]["last_tick_slot_id"], "id-1")
+            # Different fixture metadata on identical native bytes must
+            # remain a logical conflict, even though the envelope matches.
+            replay = {**item, "tick": {**item["tick"], "slot_id": "id-2"}}
+            path.write_text(json.dumps([item, replay]), encoding="utf-8")
+            report = board_health(load_fixture(path, extra_types=EXTRA), settings, now=at(10))
+            self.assertEqual(signals(report, "quiet")[0]["coverage"], "unknown")
+            self.assertEqual({d["classification"] for d in report["diagnostics"]},
+                             {"logical-conflict"})
+
+    def test_inline_comment_tick_fields_are_not_evidence(self):
+        settings = self._single_slot_settings()
+        tick = obs(msg("commented", body="Explanation <!-- hidden\n"
+                       "tick-started: 2026-12-10T10:05:00Z\n-->\n"),
+                   1, NOW.replace(hour=10, minute=5))
+        report = board_health([tick], settings, now=NOW.replace(hour=10, minute=10))
+        self.assertIsNone(report["roster"][0]["last_tick_at"])
+        self.assertIn("missed 1 of 1", signals(report, "quiet")[0]["observed"])
+
 class AskTests(unittest.TestCase):
     def ask(self, when, message_id="ask-1"):
         return obs(msg(message_id, kind="REQUEST", body="decision please\n"),
@@ -552,7 +641,10 @@ class AskTests(unittest.TestCase):
         examples = ("```\nsupersedes: ask-1\n```\n",
                     "~~~text\nsupersedes: ask-1\n~~~\n",
                     "> supersedes: ask-1\n", "> Example:\nsupersedes: ask-1\n",
-                    "    supersedes: ask-1\n", "<!--\nsupersedes: ask-1\n-->\n")
+                    "    supersedes: ask-1\n", "<!--\nsupersedes: ask-1\n-->\n",
+                    "Example <!-- hidden\nsupersedes: ask-1\n-->\n",
+                    "Example <!-- first --> prose <!-- second\nsupersedes: ask-1\n-->\n",
+                    "Example <!--\n```\nsupersedes: ask-1\n-->\n")
         for example in examples:
             with self.subTest(example=example):
                 replacement = obs(msg("ask-2", kind="REQUEST",
@@ -565,6 +657,12 @@ class AskTests(unittest.TestCase):
                                  "\nsupersedes: ask-1\n"), 2, NOW - timedelta(hours=47))
                 report = board_health([ask, actual], health_settings(), now=NOW)
                 self.assertNotIn("ask-1", [f["subject"] for f in signals(report, "unanswered-ask")])
+        # A comment must not truncate an asserted value to the target ID.
+        different = obs(msg("ask-2", kind="REQUEST",
+                            body="supersedes: ask-1 <!-- note --> different\n"),
+                        2, NOW - timedelta(hours=47))
+        report = board_health([ask, different], health_settings(), now=NOW)
+        self.assertIn("ask-1", [f["subject"] for f in signals(report, "unanswered-ask")])
 
 
 class LoadTests(unittest.TestCase):
@@ -922,6 +1020,86 @@ class MergeTests(unittest.TestCase):
         self.assertEqual({d["classification"] for d in report["diagnostics"]},
                          {"logical-conflict"})
 
+
+    def test_inline_comments_cannot_assert_review_or_close_fields(self):
+        settings = health_settings({"reviewer_roles": ["manager"]})
+        close = "task: HB-9\nhead: abc123\nevidence: proof-1\n"
+        review = "task: HB-9\nhead: abc123\nverdict: ACCEPT\nreceipt: rcpt-1\n"
+        merge = self.merge(close)
+        commented_review = self.review(2, NOW - timedelta(hours=1),
+                                       body="Example <!--\n" + review + "-->\n")
+        report = board_health([merge, commented_review], settings, now=NOW)
+        self.assertEqual(len(signals(report, "merge-without-review")), 1)
+        hidden_close = self.merge("Example <!--\n" + close + "-->\n")
+        report = board_health([hidden_close], settings, now=NOW)
+        self.assertEqual(len(signals(report, "closed-line")), 1)
+        valid = self.review(2, NOW - timedelta(hours=1), body=review)
+        # Hidden fields do not count as duplicates. Comment markers within
+        # an actual code fence must not hide a later asserted field.
+        for hidden in ("Example <!--\nhead: other\n-->\n",
+                       "```\nexample <!--\nhead: other\n```\n"):
+            with self.subTest(hidden=hidden):
+                actual = self.merge(hidden + close)
+                report = board_health([actual, valid], settings, now=NOW)
+                self.assertEqual(signals(report, "closed-line"), [])
+                self.assertEqual(signals(report, "merge-without-review"), [])
+        # Empty asserted identity remains an invalid occurrence even when
+        # its value was commented out, including a duplicate empty field.
+        malformed = self.merge(close + "head: <!-- hidden value -->\n")
+        report = board_health([malformed, valid], settings, now=NOW)
+        self.assertEqual(len(signals(report, "closed-line")), 1)
+        self.assertEqual(len(signals(report, "merge-without-review")), 1)
+
+    def test_exact_native_payload_digest_survives_fixture_and_reader_boundary(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from otto.boards import ClassifiedComment, _payload_digest, parse_message
+
+        settings = health_settings({"reviewer_roles": ["manager"]})
+        merge = self.merge("task: HB-9\nhead: abc123\nevidence: proof-1\n")
+        review = self.review(2, NOW - timedelta(hours=1))
+        merged_wire = format_message(merge.message, extra_types=EXTRA)
+        wire = format_message(review.message, extra_types=EXTRA)
+        header, body = wire.split("\n\n", 1)
+        variants = (wire.replace("run: run-1", "run:  run-1", 1),
+                    "\n".join(reversed(header.splitlines())) + "\n\n" + body)
+        for altered in variants:
+            with self.subTest(altered=altered):
+                self.assertEqual(parse_message(wire, extra_types=EXTRA),
+                                 parse_message(altered, extra_types=EXTRA))
+                self.assertNotEqual(_payload_digest(wire), _payload_digest(altered))
+                # Identical native bytes replay; different bytes conflict.
+                for second, classification in ((wire, "logical-replay"),
+                                               (altered, "logical-conflict")):
+                    payloads = [merged_wire, wire, second]
+                    with tempfile.TemporaryDirectory() as tmp:
+                        path = Path(tmp, "board.json")
+                        path.write_text(json.dumps([
+                            {"message": value, "comment_id": i + 1,
+                             "observed_at": NOW.isoformat()}
+                            for i, value in enumerate(payloads)]), encoding="utf-8")
+                        fixture = load_fixture(path, extra_types=EXTRA)
+                    self.assertEqual([o.payload_digest for o in fixture],
+                                     [_payload_digest(value) for value in payloads])
+                    native = tuple(ClassifiedComment(i + 1, 1, "sender", None,
+                        "filtered_wrong_recipient", "same run", _payload_digest(value),
+                        value, parse_message(value, extra_types=EXTRA))
+                        for i, value in enumerate(payloads))
+                    # Exercise the actual health adapter at the HB-2a seam;
+                    # a separate transport test exercises the real reader.
+                    with patch.object(health, "read_board", return_value=SimpleNamespace(
+                            messages=native, cache_stats={})):
+                        live, _ = collect_from_board(None, repository="example/repo",
+                                                     root_issue=1, run="run-1")
+                    self.assertEqual([o.payload_digest for o in live], [m.digest for m in native])
+                    for observations in (fixture, live):
+                        report = board_health(observations, settings, now=NOW)
+                        self.assertEqual({d["classification"] for d in report["diagnostics"]},
+                                         {classification})
+                        self.assertEqual(len(signals(report, "merge-without-review")),
+                                         int(classification == "logical-conflict"))
+                        self.assertEqual(report["signal_coverage"]["load"]["timed_observations"]
+                                         + report["signal_coverage"]["load"]["untimed_observations"], 3)
 
 class MovedDependencyTests(unittest.TestCase):
     def settings(self, pin="aaa111"):
@@ -1855,6 +2033,32 @@ class FakeTransport:
 
 
 class LiveReaderTests(unittest.TestCase):
+    def test_native_header_bytes_conflict_through_real_reader(self):
+        from otto.boards import _payload_digest
+        close = format_message(msg("m", kind="MERGED",
+            body="task: HB-9\nhead: abc123\nevidence: proof-1\n"), extra_types=EXTRA)
+        review = format_message(msg("r", frm="manager", frm_session="mgr-1",
+            to="worker", to_session="work-1", kind="REVIEW",
+            body="task: HB-9\nhead: abc123\nverdict: ACCEPT\nreceipt: rcpt-1\n"), extra_types=EXTRA)
+        header, body = review.split("\n\n", 1)
+        altered = "\n".join(reversed(header.splitlines())) + "\n\n" + body
+        with tempfile.TemporaryDirectory() as tmp:
+            reader = ConditionalBoardReader(FakeTransport([
+                {"id": i + 11, "body": value, "user": {"login": "sender"},
+                 "html_url": f"https://example.test/c/{i + 11}"}
+                for i, value in enumerate((close, review, altered))]),
+                scope="scope-digest", cache_dir=Path(tmp))
+            observations, _ = collect_from_board(reader, repository="example/repo",
+                root_issue=1, run="run-1", extra_types=EXTRA)
+        self.assertEqual(observations[1].message, observations[2].message)
+        self.assertEqual([o.payload_digest for o in observations],
+                         [_payload_digest(value) for value in (close, review, altered)])
+        report = board_health(observations, health_settings({"reviewer_roles": ["manager"]}),
+                              now=NOW, expected_run="run-1")
+        self.assertEqual(len(signals(report, "merge-without-review")), 1)
+        self.assertEqual({d["classification"] for d in report["diagnostics"]},
+                         {"logical-conflict"})
+
     def test_collect_shares_one_reader_and_unchanged_board_hits_cache(self):
         with tempfile.TemporaryDirectory() as tmp:
             cache = Path(tmp, "cache")

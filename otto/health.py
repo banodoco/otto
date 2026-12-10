@@ -33,7 +33,10 @@ not. A member whose scheduler coverage is declared unknown or unsupported
 is reported with unknown coverage, never as conclusively quiet. Supported
 capability still needs an explicit applicable slot lateness bound. Native
 comments count toward load; each admitted logical (run, message ID) contributes
-at most one event to obligation, review and tick semantics.
+at most one event to obligation, review and tick semantics, keyed by the
+reader's exact native payload digest. Opaque slot IDs are bound only by
+explicit scheduled-for evidence within the same run and actor binding;
+unresolved or conflicting slot identities cannot serve a slot.
 
 Exit semantics: the command exits 1 when any finding is reported, including
 unknown coverage for an applicable configured signal or unevaluable load.
@@ -45,7 +48,7 @@ is not authority to act.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
@@ -56,7 +59,7 @@ from .boards import (ACTIONABLE, BoardMessage, DEFAULT_BOARD_TYPES,
                      FILTERED_MALFORMED, FILTERED_UNBOUND_SESSION,
                      FILTERED_UNKNOWN_TYPE, FILTERED_UNTRUSTED_AUTHOR,
                      FILTERED_WRONG_RECIPIENT, FILTERED_WRONG_RUN,
-                     INFORMATIONAL, parse_message, read_board)
+                     INFORMATIONAL, _payload_digest, parse_message, read_board)
 
 
 class HealthError(ValueError):
@@ -364,6 +367,8 @@ class ObservedMessage:
     tick_started_at: datetime | None = None
     scheduled_for: datetime | None = None
     tick_metadata_invalid: bool = False
+    payload_digest: str | None = None
+    slot_id: str | None = None
 
     @property
     def evidence(self):
@@ -435,28 +440,62 @@ def _body_lines(body):
     Empty values are preserved as occurrences: an empty ``head:`` or
     ``tick-started:`` line is malformed evidence, never an absent field
     that callers may silently fall back around."""
-    from .records import _live_lines
-
     fields = {}
-    # Use the canonical Markdown fence masker. Only top-level asserted
-    # fields count: blockquotes, indented code and fenced examples are
-    # not assertions. Preserve empty and repeated asserted occurrences.
+    # Match the canonical record reader's fence rules, but process fences
+    # and HTML comments together: a fence inside a comment (or a comment
+    # marker inside a fence) is not an independent Markdown boundary.
+    fence, width = None, 0
     quoted = commented = False
-    for line in _live_lines(body or ""):
-        stripped = line.lstrip(" ")
-        if commented or stripped.startswith("<!--"):
-            commented = "-->" not in stripped
+    for line in (body or "").splitlines():
+        if fence is not None:
+            if re.fullmatch(r" {0,3}" + re.escape(fence) + "{" + str(width)
+                            + r",}[ \t]*", line):
+                fence, width = None, 0
             continue
-        if not stripped.strip():
-            quoted = False
+        if not commented:
+            opening = re.match(r"^ {0,3}(`{3,}|~{3,})", line)
+            if opening:
+                marker = opening[1]
+                fence, width = marker[0], len(marker)
+                quoted = False
+                continue
+            stripped = line.lstrip(" ")
+            if not stripped.strip():
+                quoted = False
+                continue
+            if stripped.startswith(">"):
+                quoted = True
+            # Lazy blockquote continuations and indented code do not
+            # establish fields, nor open a comment outside their block.
+            if quoted or len(line) - len(stripped) >= 4 or stripped.startswith("\t"):
+                continue
+        # A comment can open anywhere in ordinary prose, span lines, and
+        # close/reopen on the same line. Never promote text after a comment
+        # to a new field: only the visible prefix can contain a field.
+        inside_at_start = commented
+        first_open = line.find("<!--") if not commented else -1
+        cursor, visible_parts = 0, []
+        while cursor < len(line):
+            marker = "-->" if commented else "<!--"
+            at = line.find(marker, cursor)
+            if at < 0:
+                if not commented:
+                    visible_parts.append(line[cursor:])
+                break
+            if not commented:
+                visible_parts.extend((line[cursor:at], " "))
+            commented = not commented
+            cursor = at + len(marker)
+        if inside_at_start or (first_open >= 0 and not line[:first_open].strip()):
             continue
-        if stripped.startswith(">"):
-            quoted = True
-        # Markdown allows lazy blockquote continuations without a > marker.
-        # Require a blank separator before resuming asserted body fields.
-        if quoted or len(line) - len(stripped) >= 4 or stripped.startswith("\t"):
+        # Keep visible suffixes too, so a comment cannot truncate a value
+        # to a different exact identity. Never synthesize a field key across
+        # a comment boundary; an asserted key before it still counts.
+        prefix = line if first_open < 0 else line[:first_open]
+        if ":" not in prefix:
             continue
-        key, sep, value = stripped.partition(":")
+        visible = "".join(visible_parts)
+        key, sep, value = visible.lstrip(" ").partition(":")
         if sep and re.fullmatch(r"[a-z][a-z0-9-]*", key.strip()):
             fields.setdefault(key.strip(), []).append(value.strip())
     return fields
@@ -504,8 +543,16 @@ def _order_key(observation):
     return (observation.segment_issue, observation.comment_id)
 
 
+@dataclass(frozen=True)
+class _TickEvidence:
+    started_at: datetime | None = None
+    scheduled_for: datetime | None = None
+    state: str = "invalid"
+    slot_id: str | None = None
+
+
 def _tick_evidence(observation, settings, now=None):
-    """(started_at, scheduled_for, state) for explicit scheduled-tick
+    """Preserved start, scheduled time, state and ID for explicit scheduled-tick
     evidence, else None. ``state`` is ``valid`` (both timestamps that are
     present parsed cleanly and unambiguously), ``untimed`` (a tick whose
     start cannot be timed) or ``invalid`` (malformed, ambiguous,
@@ -523,21 +570,39 @@ def _tick_evidence(observation, settings, now=None):
                     and message.message_type not in _NON_TICK_TYPES)
     has_metadata = (observation.tick_started_at is not None
                     or observation.scheduled_for is not None
+                    or observation.slot_id is not None
                     or observation.tick_metadata_invalid)
     has_body_tick = "scheduled-for" in fields or "tick-started" in fields
     if not (is_tick_type or has_metadata or has_body_tick):
         return None
+    slot_id = observation.slot_id
+    body_ids = [value for name in ("slot", "slot-id")
+                for value in fields.get(name, [])]
+    if slot_id is None and len(set(body_ids)) == 1:
+        slot_id = body_ids[0] or None
+    # Invalid named evidence remains uncertain even if other receipts cover
+    # all due slots; it cannot establish a definite assignment.
+    if slot_id is not None and (not isinstance(slot_id, str)
+                                or not re.fullmatch(r"\S+", slot_id)):
+        slot_id = None
+    invalid = _TickEvidence(state=("unresolved-slot" if body_ids or
+                                    observation.slot_id is not None else "invalid"),
+                            slot_id=slot_id)
     if observation.tick_metadata_invalid:
-        return (None, None, "invalid")
+        return invalid
     # Ambiguous slot identity (repeated or empty tick identity lines)
     # is invalid evidence, never a first-value guess.
     for name in ("scheduled-for", "tick-started", "slot", "slot-id"):
         values = fields.get(name, [])
         if len(values) > 1 or "" in values:
-            return (None, None, "invalid")
+            return invalid
     if "slot" in fields and "slot-id" in fields \
             and _field_value(fields, "slot") != _field_value(fields, "slot-id"):
-        return (None, None, "invalid")
+        return invalid
+    if observation.slot_id is not None and slot_id is None:
+        return invalid
+    if any(value != slot_id for value in body_ids):
+        return invalid
     # Body timestamps are parsed whenever the line is present (an empty
     # value is malformed, above) and must not contradict explicit
     # fixture metadata: metadata never silently wins over the body.
@@ -545,22 +610,22 @@ def _tick_evidence(observation, settings, now=None):
         scheduled = _parse_time(observation.scheduled_for)
         started = _parse_time(observation.tick_started_at)
     except HealthError:
-        return (None, None, "invalid")
+        return invalid
     if "scheduled-for" in fields:
         try:
             body_scheduled = _parse_time(_field_value(fields, "scheduled-for"))
         except HealthError:
-            return (None, None, "invalid")
+            return invalid
         if scheduled is not None and body_scheduled != scheduled:
-            return (None, None, "invalid")
+            return invalid
         scheduled = body_scheduled
     if "tick-started" in fields:
         try:
             body_started = _parse_time(_field_value(fields, "tick-started"))
         except HealthError:
-            return (None, None, "invalid")
+            return invalid
         if started is not None and body_started != started:
-            return (None, None, "invalid")
+            return invalid
         started = body_started
     elif started is None and is_tick_type and message.message_type == "TICK":
         # The dedicated TICK receipt may use its observed time. Renaming
@@ -568,15 +633,15 @@ def _tick_evidence(observation, settings, now=None):
         # traffic into execution evidence: extensions need an explicit start.
         started = observation.observed_at
     if started is None:
-        return (None, scheduled, "untimed")
+        return _TickEvidence(None, scheduled, "untimed", slot_id)
     # A reported execution cannot start after it was observed, even if a
     # later evaluation has caught up with that claimed future timestamp.
     if ((now is not None and started > now)
             or (observation.observed_at is not None
                 and started > observation.observed_at)
             or (scheduled is not None and started < scheduled)):
-        return (None, None, "invalid")
-    return (started, scheduled, "valid")
+        return invalid
+    return _TickEvidence(started, scheduled, "valid", slot_id)
 
 
 def _actor_of(observation):
@@ -584,6 +649,66 @@ def _actor_of(observation):
     if message is None:
         return (None, None)
     return (message.from_role, message.from_session)
+
+
+def _reconciled_ticks(observations, settings, now, conflicts=()):
+    """Resolve opaque slot IDs before either quiet or roster consumes ticks.
+
+    IDs are scoped to exact run/actor/session. An explicit scheduled-for
+    pairs an ID with an occurrence; arrival time alone cannot bind an ID.
+    A later receipt for that ID may only serve the same occurrence. Retain
+    the earliest valid start for each resolved ID, never a later duplicate
+    as a different execution. Inconsistent or missing mappings are unknown.
+    """
+    ticks, named, poisoned = [], {}, set()
+
+    def key(item, tick):
+        return (item.message.run, *_actor_of(item), tick.slot_id)
+
+    for group in conflicts:
+        for item in group:
+            tick = _tick_evidence(item, settings, now)
+            if tick is not None and tick.slot_id:
+                poisoned.add(key(item, tick))
+    for item in _ordered(observations):
+        tick = _tick_evidence(item, settings, now)
+        if tick is None:
+            continue
+        if tick.slot_id:
+            named.setdefault(key(item, tick), []).append((item, tick))
+        else:
+            ticks.append((item, tick))
+
+    # A binding/occurrence must not have two inconsistent explicit IDs.
+    ids_by_occurrence = {}
+    for identity, receipts in named.items():
+        for _, tick in receipts:
+            if tick.scheduled_for is not None:
+                ids_by_occurrence.setdefault((*identity[:-1], tick.scheduled_for), set()).add(identity)
+    for identities in ids_by_occurrence.values():
+        if len(identities) > 1:
+            poisoned.update(identities)
+
+    for identity, receipts in named.items():
+        scheduled = {tick.scheduled_for for _, tick in receipts
+                     if tick.scheduled_for is not None}
+        bound = next(iter(scheduled)) if len(scheduled) == 1 else None
+        if (bound is None or identity in poisoned
+                or any(tick.state in ("invalid", "unresolved-slot") or
+                       (tick.started_at is not None and tick.started_at < bound)
+                       for _, tick in receipts)):
+            ticks.extend((item, replace(tick, state="unresolved-slot"))
+                         for item, tick in receipts)
+            continue
+        valid = [(item, replace(tick, scheduled_for=bound))
+                 for item, tick in receipts if tick.state == "valid"]
+        if valid:
+            ticks.append(min(valid, key=lambda pair: (pair[1].started_at,
+                                                       _order_key(pair[0]))))
+        else:
+            ticks.extend((item, replace(tick, scheduled_for=bound))
+                         for item, tick in receipts)
+    return sorted(ticks, key=lambda pair: _order_key(pair[0]))
 
 
 def _lateness_bound(member, settings):
@@ -618,7 +743,9 @@ def _actor_matches(message, role, session):
 
 
 def _quiet_findings(members, observations, settings, now, scope=None,
-                    conflicts=()):
+                    conflicts=(), tick_receipts=None):
+    if tick_receipts is None:
+        tick_receipts = _reconciled_ticks(observations, settings, now, conflicts)
     findings = []
     threshold = settings.get("quiet_missed_slots")
     for member in members:
@@ -661,24 +788,26 @@ def _quiet_findings(members, observations, settings, now, scope=None,
         # logical tick is uncertain evidence, not an additional execution.
         ticks = []
         untimed_tick = False
+        unresolved_slot = False
         conflicting_ticks = [o for group in conflicts for o in group
                              if _actor_matches(o.message, member["role"], member["session"])
                              and _tick_evidence(o, settings, now) is not None]
         invalid_tick = bool(conflicting_ticks)
+        unresolved_slot = any(tick.slot_id or tick.state == "unresolved-slot"
+                              for tick in (_tick_evidence(o, settings, now)
+                                           for o in conflicting_ticks))
         evidence = (*evidence, *(o.evidence for o in conflicting_ticks))
-        for item in own:
-            tick = _tick_evidence(item, settings, now)
-            if tick is None:
+        for item, tick in tick_receipts:
+            if not _actor_matches(item.message, member["role"], member["session"]):
                 continue
-            started, scheduled_for, state = tick
-            if state == "invalid":
-                # Malformed/ambiguous tick identity cannot be timed or
-                # bound to a slot; it blocks a conclusive quiet verdict.
+            if tick.state == "unresolved-slot":
+                unresolved_slot = True
+            elif tick.state == "invalid":
                 invalid_tick = True
-            elif state == "untimed" or started is None:
+            elif tick.state == "untimed" or tick.started_at is None:
                 untimed_tick = True
             else:
-                ticks.append((started, scheduled_for))
+                ticks.append((tick.started_at, tick.scheduled_for))
         occurrences = _slot_occurrences(member, settings, now)
         due = [(s, d) for s, d in occurrences if d <= now]
         missed = []
@@ -700,15 +829,15 @@ def _quiet_findings(members, observations, settings, now, scope=None,
                 missed.append((scheduled, deadline))
         untimed_own = [o for o in own if o.observed_at is None
                        and o.tick_started_at is None]
-        if missed and (invalid_tick or untimed_tick
-                       or (untimed_own and not ticks)):
+        if unresolved_slot or (missed and (invalid_tick or untimed_tick
+                                          or (untimed_own and not ticks))):
             # Untimed or malformed live evidence may contain the missing
             # ticks; never claim slots were conclusively missed from
             # timing or identity we lack.
             findings.append(Finding(
                 "quiet", subject, member_scope,
-                "slot tick evidence is untimed, malformed, contradictory "
-                "or future-dated and cannot be timed conclusively",
+                "slot tick evidence is untimed, malformed, contradictory, "
+                "future-dated or has unresolved slot identity and cannot be timed conclusively",
                 threshold_text,
                 settings.source("quiet_missed_slots"), "warning",
                 evidence, "unknown", member["role"],
@@ -1482,16 +1611,19 @@ def _blank_entry(role, session):
             "scheduler_coverage": "unknown", "slot_lateness_minutes": None,
             "runs": [], "segments": [], "boards": [],
             "last_post_at": None, "last_comment_id": None,
-            "last_tick_at": None, "next_expected_tick": None,
+            "last_tick_at": None, "last_tick_slot_id": None,
+            "last_tick_scheduled_for": None, "next_expected_tick": None,
             "last_target_activity_at": None, "last_controller_heartbeat_at": None,
             "waiting_on": [], "evidence": [],
             "coverage": {"host": "unknown", "target_activity": "unknown",
                          "controller_heartbeat": "unknown",
-                         "scheduler": "unknown", "scheduler_latency": "unknown"}}
+                         "scheduler": "unknown", "scheduler_latency": "unknown",
+                         "tick_slot": "unknown"}}
 
 
 def build_roster(members, observations, settings, now, *,
-                 expected_run=None, logical_board=None, activity_observations=None):
+                 expected_run=None, logical_board=None, activity_observations=None,
+                 tick_receipts=None):
     """Who runs where: declared members joined to exact board activity.
 
     The complete roster (declared members plus every observed actor) is
@@ -1523,7 +1655,8 @@ def build_roster(members, observations, settings, now, *,
             "controller_heartbeat": "unknown",
             "scheduler": member.get("scheduler_coverage", "unknown"),
             "scheduler_latency": ("declared" if _lateness_bound(member, settings)
-                                  is not None else "unknown")}
+                                  is not None else "unknown"),
+            "tick_slot": "unknown"}
         entries[key] = entry
     # Pass 1: complete actor/activity roster. last_tick_at comes only from
     # explicit scheduled-tick evidence; ordinary posts are last_post only.
@@ -1550,16 +1683,27 @@ def build_roster(members, observations, settings, now, *,
                 or item.observed_at >= _parse_time(entry["last_post_at"])):
             entry["last_post_at"] = item.observed_at.isoformat()
         entry["evidence"].append(item.evidence)
-    # Tick state comes from reconciled logical receipts, not replay times.
-    for item in _ordered(observations):
-        if item.message is None:
-            continue
-        entry = entries[_actor_of(item)]
-        tick = _tick_evidence(item, settings, now)
-        if tick is not None and tick[2] == "valid" and tick[0] is not None and (
+    # Use the same slot reconciliation as quiet: a replay or an unresolved
+    # ID cannot set last_tick_at or manufacture a new slot in the roster.
+    if tick_receipts is None:
+        tick_receipts = _reconciled_ticks(observations, settings, now)
+    uncertain_actors = set()
+    for item, tick in tick_receipts:
+        actor = _actor_of(item)
+        entry = entries[actor]
+        if tick.state == "unresolved-slot":
+            uncertain_actors.add(actor)
+        if tick.state == "valid" and tick.started_at is not None and (
                 entry["last_tick_at"] is None
-                or tick[0] >= _parse_time(entry["last_tick_at"])):
-            entry["last_tick_at"] = tick[0].isoformat()
+                or tick.started_at >= _parse_time(entry["last_tick_at"])):
+            entry["last_tick_at"] = tick.started_at.isoformat()
+            entry["last_tick_slot_id"] = tick.slot_id
+            entry["last_tick_scheduled_for"] = (tick.scheduled_for.isoformat()
+                                                if tick.scheduled_for else None)
+            entry["coverage"]["tick_slot"] = ("resolved" if tick.scheduled_for
+                                                else "unknown")
+    for actor in uncertain_actors:
+        entries[actor]["coverage"]["tick_slot"] = "unknown"
     # Pass 2: resolve waiting obligations against the complete roster.
     for item in _ordered(observations):
         message = item.message
@@ -1627,8 +1771,11 @@ def _signal_coverage(findings, observations, settings, dependencies):
 def _reconcile_logical(observations, diagnostics):
     """Keep first admitted receipt per run/ID; quarantine conflicting groups.
 
-    Native arrival times are not logical payload. Explicit tick metadata is
-    part of the evidence and must agree, rather than fabricate another tick.
+    Native arrival times are not logical payload. Live and file fixtures
+    carry the reader's exact payload digest, never parsed-envelope equality.
+    Directly constructed in-memory fixture objects have no native bytes;
+    equality is meaningful only between those synthetic observations.
+    Explicit tick metadata must agree in either case.
     """
     groups = {}
     for item in _ordered(observations):
@@ -1638,9 +1785,20 @@ def _reconcile_logical(observations, diagnostics):
     for group in groups.values():
         first = group[0]
         def payload(item):
-            return (item.message, item.tick_started_at, item.scheduled_for,
-                    item.tick_metadata_invalid)
-        conflict = any(payload(item) != payload(first) for item in group[1:])
+            if item.payload_digest is not None:
+                identity = ("native", item.payload_digest)
+            elif item.classification == FIXTURE_CLASSIFICATION:
+                identity = ("synthetic", item.message)
+            else:
+                # Missing provenance cannot prove replay equality.
+                identity = ("unverified", item.segment_issue, item.comment_id)
+            return (identity, item.tick_started_at, item.scheduled_for,
+                    item.slot_id, item.tick_metadata_invalid)
+        missing_digest = any(item.payload_digest is None
+                             and item.classification != FIXTURE_CLASSIFICATION
+                             for item in group)
+        conflict = (len(group) > 1 and missing_digest) or any(
+            payload(item) != payload(first) for item in group[1:])
         if conflict:
             conflicts.append(group)
         else:
@@ -1652,6 +1810,7 @@ def _reconcile_logical(observations, diagnostics):
                 "classification": "logical-conflict" if conflict else "logical-replay",
                 "observation_classification": item.classification,
                 "observation_reason": item.reason,
+                "payload_digest": item.payload_digest,
                 "reason": ("conflicting payloads under one logical message ID" if conflict
                            else f"replay of {first.evidence}"),
                 "evidence": item.evidence, "message_id": item.message.message_id,
@@ -1710,6 +1869,7 @@ def board_health(observations, settings, *, now=None, expected_run=None,
             "comment_id": item.comment_id, "segment_issue": item.segment_issue,
             "classification": item.classification or "inadmissible",
             "reason": reason, "evidence": item.evidence,
+            "payload_digest": item.payload_digest,
             "message_id": item.message.message_id if item.message else None,
             "run": item.message.run if item.message else None})
     observations, activity, conflicts = _reconcile_logical(eligible, diagnostics)
@@ -1717,8 +1877,19 @@ def board_health(observations, settings, *, now=None, expected_run=None,
     scope = settings_run_scope(eligible, expected_run=expected_run,
                                logical_board=logical_board)
     findings = []
+    tick_receipts = _reconciled_ticks(observations, settings, now, conflicts)
+    for item, tick in tick_receipts:
+        if tick.state == "unresolved-slot":
+            diagnostics.append({
+                "comment_id": item.comment_id, "segment_issue": item.segment_issue,
+                "classification": "unresolved-slot", "reason":
+                    "explicit slot identity has no unique consistent scheduled occurrence",
+                "slot_id": tick.slot_id, "evidence": item.evidence,
+                "payload_digest": item.payload_digest,
+                "message_id": item.message.message_id, "run": item.message.run})
     findings.extend(_quiet_findings(members, observations, settings, now,
-                                    scope=scope, conflicts=conflicts))
+                                    scope=scope, conflicts=conflicts,
+                                    tick_receipts=tick_receipts))
     findings.extend(_ask_findings(observations, settings, now))
     findings.extend(_load_findings(eligible, settings, now))
     findings.extend(_logical_conflict_findings(conflicts, settings))
@@ -1742,7 +1913,8 @@ def board_health(observations, settings, *, now=None, expected_run=None,
             "roster": build_roster(members, observations, settings, now,
                                    expected_run=expected_run,
                                    logical_board=logical_board,
-                                   activity_observations=activity),
+                                   activity_observations=activity,
+                                   tick_receipts=tick_receipts),
             "findings": [finding.to_dict() for finding in findings]}
 
 
@@ -1764,7 +1936,7 @@ def collect_from_board(reader, *, repository, root_issue, run, logical_board=Non
         message=m.message, comment_id=m.comment_id,
         segment_issue=m.segment_issue, author=m.author,
         observed_at=None, url=m.url, body=m.body,
-        classification=m.classification, reason=m.reason)
+        classification=m.classification, reason=m.reason, payload_digest=m.digest)
         for m in result.messages]
     return observations, result.cache_stats
 
@@ -1787,7 +1959,7 @@ def load_fixture(path, *, extra_types=None):
         if tick_invalid:
             tick = {}
 
-        def tick_field(nested, flat):
+        def tick_field(nested, flat, parse=_parse_time):
             # Preserve explicit malformed or contradictory observations;
             # never use truthiness to discard an empty conflicting value.
             values = []
@@ -1796,7 +1968,7 @@ def load_fixture(path, *, extra_types=None):
                 if key not in source:
                     continue
                 try:
-                    parsed = _parse_time(source[key])
+                    parsed = parse(source[key])
                     if parsed is None:
                         invalid = True
                     else:
@@ -1808,6 +1980,13 @@ def load_fixture(path, *, extra_types=None):
 
         started, invalid_start = tick_field("started_at", "tick_started_at")
         scheduled, invalid_slot = tick_field("scheduled_for", "scheduled_for")
+
+        def parse_slot_id(value):
+            if not isinstance(value, str) or not re.fullmatch(r"\S+", value):
+                raise HealthError("fixture slot_id must be a nonempty token")
+            return value
+
+        slot_id, invalid_id = tick_field("slot_id", "slot_id", parse_slot_id)
         observations.append(ObservedMessage(
             message=message,
             comment_id=int(item.get("comment_id", index + 1)),
@@ -1816,7 +1995,9 @@ def load_fixture(path, *, extra_types=None):
             observed_at=_parse_time(item.get("observed_at")),
             url=item.get("url"), body=message.body,
             tick_started_at=started, scheduled_for=scheduled,
-            tick_metadata_invalid=tick_invalid or invalid_start or invalid_slot))
+            slot_id=slot_id, payload_digest=_payload_digest(item["message"]),
+            tick_metadata_invalid=(tick_invalid or invalid_start or invalid_slot
+                                   or invalid_id)))
     return observations
 
 
@@ -1843,6 +2024,8 @@ def render_report(report):
             f"target_activity={entry.get('last_target_activity_at') or 'unknown'} "
             f"controller_heartbeat={entry.get('last_controller_heartbeat_at') or 'unknown'} "
             f"last_tick={entry.get('last_tick_at') or 'unknown'} "
+            f"last_tick_slot={entry.get('last_tick_slot_id') or 'unknown'} "
+            f"last_tick_scheduled_for={entry.get('last_tick_scheduled_for') or 'unknown'} "
             f"next_tick={entry['next_expected_tick'] or 'unknown'} "
             f"waiting_on={','.join(entry['waiting_on']) or '-'}")
     lines.append("findings:")
@@ -1856,7 +2039,8 @@ def render_report(report):
     if report.get("diagnostics"):
         lines.append("observation diagnostics:")
         for item in report["diagnostics"]:
-            lines.append(f"- [{item['classification']}] {item['evidence']}: "
+            slot = f" slot={item['slot_id']}" if item.get("slot_id") else ""
+            lines.append(f"- [{item['classification']}] {item['evidence']}{slot}: "
                          f"{item['reason']}")
     return "\n".join(lines) + "\n"
 
