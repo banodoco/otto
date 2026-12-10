@@ -84,6 +84,14 @@ def _parser() -> argparse.ArgumentParser:
     from .impact import add_arguments
     add_arguments(impact)
 
+    run = commands.add_parser("run", help="read-only run preparation and start checks")
+    run_commands = run.add_subparsers(dest="run_command", required=True)
+    from .runs import add_arguments as add_run_arguments
+    prepare = run_commands.add_parser("prepare", help="explain a candidate run and its blockers")
+    add_run_arguments(prepare, require_record=False)
+    check_start = run_commands.add_parser("check-start", help="refuse a run whose record mismatches the pinned source")
+    add_run_arguments(check_start, require_record=True)
+
     transition = commands.add_parser("transition", help="validate and apply a named transition")
     transition.add_argument("--dry-run", action="store_true", help="show edits and posts without applying")
     transition.add_argument("name", help="registered transition name")
@@ -955,6 +963,10 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "impact":
             from .impact import run
             return run(args.root, args, registry_factory=_workspace_registry)
+        if args.command == "run":
+            from .runs import run_command
+            workspace = load_workspace(args.root, validate_registrations=False)
+            return run_command(workspace, args)
         workspace = load_workspace(args.root, validate_registrations=False)
         return _dispatch(args, workspace)
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as exc:
