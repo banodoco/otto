@@ -9,8 +9,13 @@ unknown; it never simulates success. Delivery results use the section
 
 from __future__ import annotations
 
+import copy
+import fcntl
 import json
+import os
+import tempfile
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field, asdict
 from enum import Enum
 from pathlib import Path
@@ -73,7 +78,10 @@ class Binding:
     native_url: str = ""         # recorded conversation/target URL
     generation: int = 1
     owned: bool = False          # adapter created and may close the target
-    custody: str = "adopted"     # adopted | created | retired
+    # custody: "" (undecided: start creates) | created | adopted | retired.
+    # Adoption of a pre-existing tab must be explicit (custody="adopted" with
+    # exact native id/URL evidence); a fresh binding never adopts by URL alone.
+    custody: str = ""
     watermark: dict = field(default_factory=dict)
     created_at: float = field(default_factory=time.time)
 
@@ -190,63 +198,202 @@ class HostAdapter:
             next_mover="the host that produced the artifacts, by exact provider identity")
 
 
+def _empty_store():
+    return {"bindings": {}, "restart": {}, "journal": {}, "heartbeats": {}}
+
+
 class BindingStore:
     """Durable per-binding state outside any supervised process.
 
     Restart budget, consumed attempts, heartbeat and the delivery journal
     live here so a supervisor restart cannot silently reset the cap.
+
+    Every operation re-reads the file under an exclusive advisory lock,
+    mutates that fresh snapshot, and publishes atomically (tempfile +
+    fsync + os.replace + directory fsync). A process holding a stale
+    in-memory snapshot therefore cannot erase another writer's receipt:
+    its write is applied to the current on-disk state, never over it.
     """
 
     def __init__(self, state_dir: Path):
         self.state_dir = Path(state_dir)
         self.state_dir.mkdir(parents=True, exist_ok=True)
         self.path = self.state_dir / "hosts.json"
-        self.data = self._load()
+        self._lock_path = self.state_dir / "hosts.json.lock"
+        self.data = self._load_fresh()
 
-    def _load(self):
+    # -- durable primitives -------------------------------------------
+    def _load_fresh(self):
         if self.path.is_file():
-            return json.loads(self.path.read_text())
-        return {"bindings": {}, "restart": {}, "journal": {}, "heartbeats": {}}
+            data = json.loads(self.path.read_text())
+            for key, default in _empty_store().items():
+                data.setdefault(key, default)
+            return data
+        return _empty_store()
+
+    def _save_locked(self, data):
+        fd, tmp = tempfile.mkstemp(dir=self.state_dir, prefix="hosts.json.",
+                                   suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w") as fh:
+                fh.write(json.dumps(data, sort_keys=True, indent=1))
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp, self.path)
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+        dir_fd = os.open(self.state_dir, os.O_RDONLY)
+        try:
+            os.fsync(dir_fd)
+        finally:
+            os.close(dir_fd)
+
+    @contextmanager
+    def _locked(self):
+        with open(self._lock_path, "a+") as lock_fh:
+            fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
+            try:
+                self.data = self._load_fresh()
+                yield self.data
+            finally:
+                fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
+
+    def transact(self, mutator, *, save=True):
+        """Apply ``mutator(data)`` to the fresh on-disk state under lock.
+
+        Returns a deep copy of the mutator's result so callers can never
+        hold (and later write back) a stale snapshot.
+        """
+        with self._locked() as data:
+            result = mutator(data)
+            if save:
+                self._save_locked(data)
+            return copy.deepcopy(result)
 
     def save(self):
-        self.path.write_text(json.dumps(self.data, sort_keys=True, indent=1))
+        # Legacy compatibility for callers that mutated self.data directly.
+        # Internal callers use transact(). Merge the caller's snapshot over
+        # the fresh on-disk state per top-level key (per binding/entry key),
+        # so keys added by another writer after the snapshot survive.
+        caller = copy.deepcopy(self.data)
+        with self._locked() as data:
+            for section, values in caller.items():
+                if isinstance(values, dict) and isinstance(data.get(section), dict):
+                    data[section].update(values)
+                else:
+                    data[section] = values
+            self._save_locked(data)
 
+    # -- bindings ------------------------------------------------------
     def put_binding(self, binding: Binding):
-        self.data["bindings"][binding.binding_id] = binding.to_dict()
-        self.save()
+        payload = binding.to_dict()
+        self.transact(lambda d: d["bindings"].__setitem__(
+            binding.binding_id, payload))
 
     def get_binding(self, binding_id: str) -> Binding | None:
-        raw = self.data["bindings"].get(binding_id)
-        return Binding.from_dict(raw) if raw else None
+        def read(d):
+            raw = d["bindings"].get(binding_id)
+            return Binding.from_dict(copy.deepcopy(raw)) if raw else None
+        return self.transact(read, save=False)
+
+    def all_bindings(self):
+        def read(d):
+            return [Binding.from_dict(copy.deepcopy(raw))
+                    for raw in d["bindings"].values()]
+        return self.transact(read, save=False)
 
     def record_heartbeat(self, binding_id, at, target_activity_at=None):
-        entry = self.data["heartbeats"].setdefault(binding_id, {})
-        entry["controller"] = at
-        if target_activity_at:
-            entry["target_activity"] = target_activity_at
-        self.save()
+        def mutate(d):
+            entry = d["heartbeats"].setdefault(binding_id, {})
+            entry["controller"] = at
+            if target_activity_at:
+                entry["target_activity"] = target_activity_at
+        self.transact(mutate)
 
     def heartbeat(self, binding_id):
-        return dict(self.data["heartbeats"].get(binding_id, {}))
+        return self.transact(
+            lambda d: dict(d["heartbeats"].get(binding_id, {})), save=False)
 
-    # delivery journal: pending is durable before the host side effect
-    def journal_pending(self, binding_id, message_id, digest, marker):
-        key = f"{binding_id}|{message_id}|{digest}"
-        self.data["journal"].setdefault(key, {
-            "binding_id": binding_id, "message_id": message_id,
-            "digest": digest, "marker": marker, "state": "pending",
-            "at": time.time(), "observations": []})
-        self.save()
-        return key
+    # -- delivery journal ----------------------------------------------
+    # Identity is binding generation + logical message_id + exact digest
+    # (HB-1 section 5.1). The same logical ID under a changed digest is a
+    # conflict recorded against the one existing entry, never a second
+    # delivery.
+    @staticmethod
+    def journal_key(binding_id, generation, message_id, digest):
+        return f"{binding_id}|{generation}|{message_id}|{digest}"
+
+    def journal_find(self, binding_id, generation, message_id):
+        """The one entry for this logical message (any digest), or None."""
+        def read(d):
+            for entry in d["journal"].values():
+                if (entry.get("binding_id") == binding_id
+                        and entry.get("generation", 1) == generation
+                        and entry.get("message_id") == message_id):
+                    return copy.deepcopy(entry)
+            return None
+        return self.transact(read, save=False)
+
+    def journal_get(self, binding_id, message_id, digest, generation=1):
+        def read(d):
+            entry = d["journal"].get(
+                self.journal_key(binding_id, generation, message_id, digest))
+            if entry is not None:
+                return copy.deepcopy(entry)
+            # Legacy keys predate generation-aware identity.
+            for candidate in d["journal"].values():
+                if (candidate.get("binding_id") == binding_id
+                        and candidate.get("message_id") == message_id
+                        and candidate.get("digest") == digest):
+                    return copy.deepcopy(candidate)
+            return None
+        return self.transact(read, save=False)
+
+    def journal_pending(self, binding_id, message_id, digest, marker,
+                        generation=1):
+        key = self.journal_key(binding_id, generation, message_id, digest)
+
+        def mutate(d):
+            d["journal"].setdefault(key, {
+                "binding_id": binding_id, "generation": generation,
+                "message_id": message_id, "digest": digest, "marker": marker,
+                "state": "pending", "at": time.time(), "observations": [],
+                "conflicts": []})
+            return key
+        return self.transact(mutate)
 
     def journal_result(self, key, result: DeliveryResult):
-        entry = self.data["journal"].setdefault(key, {})
-        entry.update(state=result.status.value, receipt=result.receipt,
-                     reason=result.reason, at=time.time())
-        self.save()
+        def mutate(d):
+            entry = d["journal"].setdefault(key, {"observations": [],
+                                                  "conflicts": []})
+            entry.update(state=result.status.value, receipt=result.receipt,
+                         reason=result.reason, at=time.time())
+        self.transact(mutate)
 
-    def journal_get(self, binding_id, message_id, digest):
-        return self.data["journal"].get(f"{binding_id}|{message_id}|{digest}")
+    def journal_conflict(self, binding_id, generation, message_id,
+                         digest, marker):
+        """Record a changed-payload observation against the existing entry."""
+        def mutate(d):
+            for entry in d["journal"].values():
+                if (entry.get("binding_id") == binding_id
+                        and entry.get("generation", 1) == generation
+                        and entry.get("message_id") == message_id):
+                    entry.setdefault("conflicts", []).append({
+                        "digest": digest, "marker": marker, "at": time.time(),
+                        "reason": "same logical message_id, changed payload digest"})
+                    entry.setdefault("observations", []).append(
+                        {"digest": digest, "at": time.time(), "conflict": True})
+                    return copy.deepcopy(entry)
+            return None
+        return self.transact(mutate)
+
+    def journal_forget(self, key):
+        """Drop an entry affirmatively known never to have been submitted."""
+        self.transact(lambda d: d["journal"].pop(key, None))
 
 
 class RestartBudget:
@@ -264,34 +411,60 @@ class RestartBudget:
         self.store = store
         self.cap = cap
 
-    def _entry(self, binding_id):
-        return self.store.data["restart"].setdefault(
+    def _entry_in(self, data, binding_id):
+        # The first cap recorded for a binding is authoritative. A later
+        # budget object (even with a larger --cap) never replaces it, so
+        # cap replacement cannot reset or raise an exhausted budget.
+        return data["restart"].setdefault(
             binding_id, {"cap": self.cap, "consumed": 0, "events": []})
+
+    def _read_entry(self, binding_id):
+        def read(d):
+            entry = d["restart"].get(binding_id)
+            if entry is None:
+                return {"cap": self.cap, "consumed": 0, "events": []}
+            return copy.deepcopy(entry)
+        return self.store.transact(read, save=False)
+
+    def stored_cap(self, binding_id: str) -> int:
+        return int(self._read_entry(binding_id)["cap"])
+
+    def can_restart(self, binding_id: str) -> bool:
+        """Automatic-recovery gate: True while consumed attempts remain."""
+        entry = self._read_entry(binding_id)
+        return entry["consumed"] < entry["cap"]
 
     def record(self, binding_id: str, kind: str) -> Observation:
         """kind: crash | waiting-resume | deliberate-resume"""
-        entry = self._entry(binding_id)
-        entry["cap"] = self.cap
         at = time.time()
-        if kind == "crash":
-            entry["consumed"] += 1
-        entry["events"].append({"kind": kind, "at": at, "consumed": entry["consumed"]})
-        self.store.save()
-        exhausted = kind == "crash" and entry["consumed"] > self.cap
-        if exhausted:
+
+        def mutate(d):
+            entry = self._entry_in(d, binding_id)
+            cap = entry["cap"]  # stored cap wins; never overwritten
+            if kind == "crash":
+                entry["consumed"] += 1
+            entry["events"].append({"kind": kind, "at": at,
+                                    "consumed": entry["consumed"]})
+            return {"cap": cap, "consumed": entry["consumed"]}
+
+        result = self.store.transact(mutate)
+        cap, consumed = result["cap"], result["consumed"]
+        if kind == "crash" and consumed > cap:
             return Observation(
                 LivenessStatus.BLOCKED, binding_id=binding_id,
-                reason=(f"restart cap exhausted: {entry['consumed'] - 1} automatic restarts "
-                        f"used of cap {self.cap}"),
+                reason=(f"restart cap exhausted: {consumed - 1} automatic restarts "
+                        f"used of cap {cap}"),
                 next_mover="the named manual receiver for this binding", at=at)
         status = (LivenessStatus.WAITING if kind == "waiting-resume"
-                  else LivenessStatus.STARTING if entry["consumed"] else LivenessStatus.PREPARED)
+                  else LivenessStatus.STARTING if consumed else LivenessStatus.PREPARED)
         return Observation(status, binding_id=binding_id, at=at,
-                           reason=f"{kind} recorded; consumed {entry['consumed']} of cap {self.cap}")
+                           reason=f"{kind} recorded; consumed {consumed} of cap {cap}")
 
     def consumed(self, binding_id: str) -> int:
-        return int(self._entry(binding_id)["consumed"])
+        return int(self._read_entry(binding_id)["consumed"])
 
     def exhausted(self, binding_id: str) -> bool:
-        e = self._entry(binding_id)
-        return e["consumed"] > e["cap"]
+        # Gate semantics: no automatic restart remains once every allowed
+        # attempt has been consumed.
+        entry = self._read_entry(binding_id)
+        return entry["consumed"] >= entry["cap"]

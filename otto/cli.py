@@ -202,6 +202,12 @@ def _parser() -> argparse.ArgumentParser:
     host_start.add_argument("--run", default="")
     host_start.add_argument("--actor", default="")
     host_start.add_argument("--session", default="")
+    host_start.add_argument("--adopt", action="store_true",
+                            help="explicitly adopt the unique exact-URL tab "
+                                 "instead of creating a new tab under this binding")
+    host_start.add_argument("--generation", type=int,
+                            help="binding generation (defaults to the recorded "
+                                 "generation, or 1 for a new binding)")
     host_start.add_argument("--json", action="store_true")
 
     host_deliver = host_commands.add_parser(
@@ -1265,8 +1271,8 @@ def _board_command(args) -> int:
 def _host_command(args) -> int:
     """`otto host ...` (HB-3). Exit 0 accepted, 1 refused/unsupported, 3 unknown/blocked."""
     from hashlib import sha256
-    from .hosts import Binding, BindingStore, RestartBudget, get_adapter
-    from .hosts.base import DeliveryStatus, LivenessStatus
+    from .hosts import Binding, BindingStore, get_adapter
+    from .hosts.base import DeliveryResult, DeliveryStatus, LivenessStatus
 
     if not args.state_dir and args.host_command != "capabilities":
         raise ValueError("--state-dir is required (durable bindings, journal and restart budget)")
@@ -1307,8 +1313,38 @@ def _host_command(args) -> int:
         return emit({"adapter": args.adapter,
                      "capabilities": {k: v.to_dict() for k, v in caps.items()}}, 0)
     if cmd == "start":
-        b = Binding(args.binding_id, args.adapter, run=args.run, actor=args.actor,
-                    session=args.session, native_url=args.url)
+        recorded = store.get_binding(args.binding_id) if store else None
+        if recorded is not None:
+            # An existing binding ID keeps its recorded custody. A different
+            # URL (or generation) is unauthorized rebinding, never a silent
+            # overwrite by constructing a fresh binding.
+            if recorded.native_url and args.url != recorded.native_url:
+                result = DeliveryResult(
+                    DeliveryStatus.REFUSED, args.binding_id,
+                    reason=(f"binding {args.binding_id} is already recorded at "
+                            f"{recorded.native_url!r}; refusing to rebind it to "
+                            f"{args.url!r}"),
+                    next_mover="the binding owner: retire this binding explicitly, "
+                               "then start a new binding")
+                return emit({**result.to_dict(), "native_id": recorded.native_id,
+                             "url": recorded.native_url, "owned": recorded.owned}, 1)
+            b = recorded
+            if args.generation is not None and args.generation != recorded.generation:
+                result = DeliveryResult(
+                    DeliveryStatus.REFUSED, args.binding_id,
+                    reason=(f"requested generation {args.generation} does not match "
+                            f"the recorded generation {recorded.generation}"),
+                    next_mover="the binding owner: use the recorded generation")
+                return emit({**result.to_dict(), "native_id": b.native_id,
+                             "url": b.native_url, "owned": b.owned}, 1)
+            if args.adopt and not b.native_id:
+                b.custody = "adopted"
+        else:
+            b = Binding(args.binding_id, args.adapter, run=args.run,
+                        actor=args.actor, session=args.session,
+                        native_url=args.url,
+                        generation=args.generation or 1,
+                        custody="adopted" if args.adopt else "")
         result = adapter.start(b)
         return emit({**result.to_dict(), "native_id": b.native_id,
                      "url": b.native_url, "owned": b.owned}, delivery_code(result.status))
@@ -1327,7 +1363,7 @@ def _host_command(args) -> int:
         return emit(obs.to_dict(), code)
     if cmd == "heartbeat":
         obs = adapter.heartbeat(binding(), store)
-        code = 3 if obs.status == LivenessStatus.BLOCKED else 0
+        code = 3 if obs.status in (LivenessStatus.BLOCKED, LivenessStatus.UNKNOWN) else 0
         return emit(obs.to_dict(), code)
     if cmd == "stop":
         result = adapter.stop(binding())
@@ -1337,9 +1373,21 @@ def _host_command(args) -> int:
         code = 0 if result.status == "retrieved" else 1
         return emit(result.to_dict(), code)
     if cmd == "restart":
-        obs = RestartBudget(store, cap=args.cap).record(args.binding_id, args.kind)
-        code = 3 if obs.status == LivenessStatus.BLOCKED else 0
-        return emit(obs.to_dict(), code)
+        # The persisted budget gates the actual recovery path: crash
+        # (automatic) recovery is refused before any host operation once
+        # exhausted; deliberate/waiting resumes are not gated or counted.
+        obs, result = adapter.recover(binding(), kind=args.kind, cap=args.cap)
+        payload = obs.to_dict()
+        if result is not None:
+            payload["recovery"] = result.to_dict()
+        if obs.status == LivenessStatus.BLOCKED or \
+                (result is not None and result.status == DeliveryStatus.UNKNOWN):
+            code = 3
+        elif result is not None and result.status == DeliveryStatus.REFUSED:
+            code = 1
+        else:
+            code = 0
+        return emit(payload, code)
     raise ValueError(f"unknown host command: {cmd}")
 
 
