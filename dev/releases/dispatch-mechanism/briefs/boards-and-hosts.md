@@ -4,13 +4,13 @@
 
 **Release:** [dispatch-mechanism](../../dispatch-mechanism.md)
 
-**Status:** prepared
+**Status:** active
 
-**State:** set up on 8 December 2026; ready to launch. The orchestrator starts on the owner's launch message below, which the Lead gives the owner.
+**State:** active — launched on 10 December 2026 by the owner's launch message, sent to the orchestrator in an OMP session on the owner's computer after claude.ai was restricted (Lead boards #174 and #176, 10 December 2026). The owner also creates the initial Claude cloud workers and the dispatcher session, and the orchestrator gives it their start messages.
 
 **Go:** given for this brief (owner, 8 December 2026, approving the [release order](../../README.md#release-order)). It covers this brief, its projects' recorded owner decisions and their review rounds, and delegates merging accepted slices and project PRs to main to the Lead. The lane starts when the release does: now (owner, 8 December 2026; release page, State).
 
-**Orchestrator:** `boards-hosts-orchestrator`, a Claude cloud session with banodoco/otto attached for push, which the Lead creates as an idle placeholder.
+**Orchestrator:** `boards-hosts-orchestrator`, signing the same, an OMP session on the owner's computer with banodoco/otto push through the owner's `gh` login: session `omp-local-boards-hosts-orchestrator-20261210`; it has no public session URL.
 
 **Dispatcher:** one for both projects, signing `boards-hosts-manager`: an OMP session on the owner's computer, with the OMP Browser Relay connected to Chrome signed in to the owner's ChatGPT account and Muse Code signed in, which the owner opens from the orchestrator's `LAUNCH`. Wherever the bootstrap or a bound page says "the manager", read the dispatcher.
 

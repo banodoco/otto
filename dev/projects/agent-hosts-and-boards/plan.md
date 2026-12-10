@@ -10,9 +10,9 @@
 
 All of this works without astrid-dev's scripts.
 
-**Status:** prepared
+**Status:** active
 
-**Owner:** `boards-hosts-manager`, the boards-and-hosts lane's manager, under `boards-hosts-orchestrator`
+**Owner:** `boards-hosts-manager`, the boards-and-hosts lane's dispatcher, under `boards-hosts-orchestrator`
 
 **Estimate:** not given. Size it at HB-1. Independent of declared workspace shapes; HB-2b consumes declared transitions' DT-3b safe-send helper.
 

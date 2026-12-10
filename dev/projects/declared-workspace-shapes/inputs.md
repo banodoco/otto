@@ -31,7 +31,7 @@ No claim about live sends, consent or concurrency.
 
 **Review rounds:** RS1 and R, one round each (owner, 5 December 2026, in the planning session: "I agree with your recommendations on those open issues").
 
-**Run start:** Prepared — the [boards-and-hosts lane brief](../../releases/dispatch-mechanism/briefs/boards-and-hosts.md) of the [dispatch mechanism release](../../releases/dispatch-mechanism.md), set up on 8 December 2026. It moved there from the organisations release's mechanism lane, which ran from 5 December until the owner paused it the same day; no card had started. Accountable: `boards-hosts-manager` (board [#130](https://github.com/banodoco/otto/issues/130)).
+**Run start:** running since 10 December 2026, under the [boards-and-hosts lane brief](../../releases/dispatch-mechanism/briefs/boards-and-hosts.md) of the [dispatch mechanism release](../../releases/dispatch-mechanism.md), on the owner's launch message. Accountable: `boards-hosts-manager` (board [#130](https://github.com/banodoco/otto/issues/130); run-start link [lane brief](../../releases/dispatch-mechanism/briefs/boards-and-hosts.md)); advisor: `boards-hosts-orchestrator`, session `omp-local-boards-hosts-orchestrator-20261210`.
 
 ## Owner decisions
 
