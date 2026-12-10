@@ -57,9 +57,62 @@ class QuietTests(unittest.TestCase):
                 "schedule_applicable_from": "2026-12-08T00:00:00Z"}
         return {**base, **overrides}
 
+    def test_run_scope_is_resolved_before_tick_and_roster_reduction(self):
+        at = lambda mm: NOW.replace(hour=10, minute=mm)
+        settings = health_settings({"members": [self.member(slots=[600, 630])],
+                                    "quiet_window_hours": 2, "quiet_missed_slots": 1})
+
+        def receipt(run, cid, minute):
+            return obs(msg("tick", kind="TICK", run=run, body=(
+                f"scheduled_for: {at(minute).isoformat()}\n"
+                f"tick_started_at: {at(minute + 5).isoformat()}\n")),
+                cid, at(minute + 5))
+
+        first, second = receipt("run-A", 1, 0), receipt("run-B", 2, 30)
+        for order in ([first, second], [second, first]):
+            with self.assertRaisesRegex(HealthError, "multiple eligible runs.*run-A.*run-B.*--run"):
+                board_health(order, settings, now=at(40))
+        for selected, foreign in ((first, second), (second, first)):
+            with self.subTest(run=selected.message.run):
+                report = board_health([first, second], settings, now=at(40),
+                                      expected_run=selected.message.run)
+                self.assertEqual(report["signal_coverage"]["quiet"]["state"], "measured-unhealthy")
+                self.assertIn("missed 1 of 2", signals(report, "quiet")[0]["observed"])
+                self.assertEqual(report["scope"], "run " + selected.message.run)
+                entry = report["roster"][0]
+                self.assertEqual(entry["runs"], [selected.message.run])
+                self.assertEqual(entry["last_tick_at"], selected.observed_at.isoformat())
+                self.assertEqual([d["run"] for d in report["diagnostics"]], [foreign.message.run])
+                # A uniquely eligible run is inferred and is equivalent to
+                # explicitly selecting it, including the declared roster scope.
+                inferred = board_health([selected], settings, now=at(40))
+                explicit = board_health([selected], settings, now=at(40),
+                                        expected_run=selected.message.run)
+                self.assertEqual(inferred, explicit)
+        # Inadmissible and future observations cannot establish another run.
+        from dataclasses import replace
+        rejected = replace(second, classification=health.FILTERED_WRONG_RUN)
+        future = replace(second, observed_at=at(41))
+        for foreign in (rejected, future):
+            inferred = board_health([first, foreign], settings, now=at(40))
+            self.assertEqual(inferred["scope"], "run run-A")
+            self.assertEqual(inferred["roster"][0]["last_tick_at"], at(5).isoformat())
+            self.assertEqual(inferred["roster"][0]["runs"], ["run-A"])
+            self.assertIn("missed 1 of 2", signals(inferred, "quiet")[0]["observed"])
+            self.assertEqual(len(inferred["diagnostics"]), 1)
+        # An empty or entirely inadmissible fixture cannot establish run
+        # identity. A silent *explicitly scoped* board remains measurable.
+        for observations in ([], [rejected], [future]):
+            with self.assertRaisesRegex(HealthError, "no eligible observations.*--run"):
+                board_health(observations, settings, now=at(40))
+        silent = board_health([], settings, now=at(40), expected_run="run-A")
+        self.assertIn("missed 2 of 2", signals(silent, "quiet")[0]["observed"])
+        self.assertEqual(silent["roster"][0]["runs"], ["run-A"])
+        self.assertIsNone(silent["roster"][0]["last_tick_at"])
+
     def test_missed_slots_raise_quiet(self):
         settings = health_settings({"members": [self.member()]})
-        report = board_health([], settings, now=NOW)
+        report = board_health([], settings, now=NOW, expected_run="run-1")
         quiet = signals(report, "quiet")
         self.assertEqual(len(quiet), 1)
         self.assertEqual(quiet[0]["subject"], "worker/work-1")
@@ -104,10 +157,10 @@ class QuietTests(unittest.TestCase):
                                     "slot_lateness_minutes": 10})
         at = lambda hh, mm: NOW.replace(hour=hh, minute=mm)
         # 10:09: deadline 10:10 has not passed, so no slot is due yet.
-        self.assertEqual(signals(board_health([], settings, now=at(10, 9)),
+        self.assertEqual(signals(board_health([], settings, now=at(10, 9), expected_run="run-1"),
                                  "quiet"), [])
         # 10:10 exactly: the slot is due and missed without tick evidence.
-        quiet = signals(board_health([], settings, now=at(10, 10)), "quiet")
+        quiet = signals(board_health([], settings, now=at(10, 10), expected_run="run-1"), "quiet")
         self.assertEqual(len(quiet), 1)
         self.assertIn("missed 1 of 1", quiet[0]["observed"])
         # A tick starting exactly at the 10:10 deadline serves the slot.
@@ -131,7 +184,7 @@ class QuietTests(unittest.TestCase):
             with self.subTest(coverage=coverage):
                 settings = health_settings({"members": [
                     self.member(scheduler_coverage=coverage)]})
-                quiet = signals(board_health([], settings, now=NOW), "quiet")
+                quiet = signals(board_health([], settings, now=NOW, expected_run="run-1"), "quiet")
                 self.assertEqual(len(quiet), 1)
                 self.assertEqual(quiet[0]["coverage"], "unknown")
                 self.assertIn(coverage, quiet[0]["observed"])
@@ -139,12 +192,12 @@ class QuietTests(unittest.TestCase):
     def test_threshold_comes_from_settings(self):
         settings = health_settings({"members": [self.member()],
                                     "quiet_missed_slots": 999})
-        report = board_health([], settings, now=NOW)
+        report = board_health([], settings, now=NOW, expected_run="run-1")
         self.assertEqual(signals(report, "quiet"), [])
 
     def test_declared_member_without_slots_is_not_quiet(self):
         settings = health_settings({"members": [self.member(slots=[])]})
-        self.assertEqual(signals(board_health([], settings, now=NOW), "quiet"), [])
+        self.assertEqual(signals(board_health([], settings, now=NOW, expected_run="run-1"), "quiet"), [])
 
     def test_undeclared_scheduler_coverage_is_unknown_not_measured_quiet(self):
         # Declared slots alone cannot produce a measured quiet verdict:
@@ -155,7 +208,7 @@ class QuietTests(unittest.TestCase):
         settings = health_settings({"members": [member]})
         self.assertEqual(settings.get("members")[0]["scheduler_coverage"],
                          "unknown")
-        report = board_health([], settings, now=NOW)
+        report = board_health([], settings, now=NOW, expected_run="run-1")
         quiet = signals(report, "quiet")
         self.assertEqual(len(quiet), 1)
         self.assertEqual(quiet[0]["coverage"], "unknown")
@@ -374,7 +427,7 @@ class QuietTests(unittest.TestCase):
         at = lambda mm: NOW.replace(hour=10, minute=mm)
         raw = {"members": [member], "quiet_window_hours": 2,
                "quiet_missed_slots": 1}
-        report = board_health([], health_settings(raw), now=at(10))
+        report = board_health([], health_settings(raw), now=at(10), expected_run="run-1")
         self.assertEqual(report["signal_coverage"]["quiet"]["state"], "unevaluable")
         self.assertIn("latency bound is unknown", signals(report, "quiet")[0]["observed"])
         entry = report["roster"][0]
@@ -384,16 +437,16 @@ class QuietTests(unittest.TestCase):
         self.assertIsNone(entry["slot_lateness_minutes"])
         # An explicitly configured applicable global bound is sufficient.
         known = health_settings({**raw, "slot_lateness_minutes": 7})
-        self.assertEqual(signals(board_health([], known, now=at(6)), "quiet"), [])
-        report = board_health([], known, now=at(7))
+        self.assertEqual(signals(board_health([], known, now=at(6), expected_run="run-1"), "quiet"), [])
+        report = board_health([], known, now=at(7), expected_run="run-1")
         self.assertIn("missed 1 of 1", signals(report, "quiet")[0]["observed"])
         self.assertEqual(report["roster"][0]["slot_lateness_minutes"], 7)
         self.assertEqual(report["roster"][0]["coverage"]["scheduler_latency"], "declared")
         # The binding-specific bound takes precedence over that global bound.
         local = health_settings({**raw, "slot_lateness_minutes": 7,
                                  "members": [self.member(slots=[600])]})
-        self.assertEqual(signals(board_health([], local, now=at(7)), "quiet"), [])
-        self.assertIn("missed 1 of 1", signals(board_health([], local, now=at(10)),
+        self.assertEqual(signals(board_health([], local, now=at(7), expected_run="run-1"), "quiet"), [])
+        self.assertIn("missed 1 of 1", signals(board_health([], local, now=at(10), expected_run="run-1"),
                                                "quiet")[0]["observed"])
 
     def test_quoted_tick_fields_do_not_turn_status_into_execution(self):
@@ -805,12 +858,12 @@ class QuietTests(unittest.TestCase):
         boundary = health_settings({"members": [{**member, "schedule_applicable_from": at(30).isoformat()}],
                                     "quiet_missed_slots": 1})
         self.assertEqual(signals(board_health([current], boundary, now=at(50)), "quiet"), [])
-        self.assertIn("missed 1 of 1", signals(board_health([], boundary, now=at(50)), "quiet")[0]["observed"])
+        self.assertIn("missed 1 of 1", signals(board_health([], boundary, now=at(50), expected_run="run-1"), "quiet")[0]["observed"])
         # A scope after the 10:30 slot cannot give that slot a new deadline.
         after = health_settings({"members": [{**member, "schedule_applicable_from": at(31).isoformat()}],
                                  "quiet_missed_slots": 1})
         self.assertEqual(health._slot_occurrences(after.get("members")[0], after, at(50)), [])
-        self.assertEqual(signals(board_health([], after, now=at(50)), "quiet"), [])
+        self.assertEqual(signals(board_health([], after, now=at(50), expected_run="run-1"), "quiet"), [])
 
     def test_historical_slot_mapping_disambiguates_partially_identified_current_receipts(self):
         at = lambda mm: NOW.replace(hour=10, minute=mm)
@@ -903,7 +956,7 @@ class QuietTests(unittest.TestCase):
             self.assertEqual(loaded.get("members")[0]["schedule_applicable_from"],
                              "2026-12-10T09:55:00+00:00")
             self.assertEqual(loaded.source("members"), "--settings file")
-            report = board_health([], loaded, now=NOW)
+            report = board_health([], loaded, now=NOW, expected_run="run-1")
             json.dumps(report)  # normalized scope remains JSON serializable
             self.assertEqual(report["roster"][0]["schedule_applicable_from"],
                              "2026-12-10T09:55:00+00:00")
@@ -1560,7 +1613,7 @@ class MovedDependencyTests(unittest.TestCase):
     def test_moved_pin_names_consumer_and_next_mover(self):
         # No board post is needed: current canonical state alone moves it.
         findings = signals(board_health(
-            [], self.settings(), now=NOW,
+            [], self.settings(), now=NOW, expected_run="run-1",
             canonical_dependencies=self.canonical()), "moved-dependency")
         self.assertEqual(len(findings), 1)
         self.assertEqual(findings[0]["subject"], "DT-3b")
@@ -1570,11 +1623,11 @@ class MovedDependencyTests(unittest.TestCase):
 
     def test_current_pin_and_updated_setting_clear_it(self):
         self.assertEqual(signals(board_health(
-            [], self.settings("bbb222"), now=NOW,
+            [], self.settings("bbb222"), now=NOW, expected_run="run-1",
             canonical_dependencies=self.canonical()), "moved-dependency"), [])
         # Corrected canonical state (pin back to the expected value) clears.
         self.assertEqual(signals(board_health(
-            [], self.settings(), now=NOW,
+            [], self.settings(), now=NOW, expected_run="run-1",
             canonical_dependencies=self.canonical("aaa111")),
             "moved-dependency"), [])
 
@@ -1623,7 +1676,7 @@ class MovedDependencyTests(unittest.TestCase):
         self.assertTrue(any("HB-9" in c
                             for c in by_name["dependency:DT-3b"].consumers))
         findings = signals(board_health(
-            [], self.settings(), now=NOW, canonical_dependencies=deps),
+            [], self.settings(), now=NOW, expected_run="run-1", canonical_dependencies=deps),
             "moved-dependency")
         self.assertEqual(len(findings), 1)
         self.assertIn("HB-9", findings[0]["scope"])
@@ -1632,7 +1685,7 @@ class MovedDependencyTests(unittest.TestCase):
             batch("aaa111"),
             task_texts={"projects/boards-lane/tasks.md": tasks})
         self.assertEqual(signals(board_health(
-            [], self.settings(), now=NOW,
+            [], self.settings(), now=NOW, expected_run="run-1",
             canonical_dependencies=corrected), "moved-dependency"), [])
 
     def test_release_movement_via_canonical_release_lane_project_topology(self):
@@ -1667,7 +1720,7 @@ class MovedDependencyTests(unittest.TestCase):
             "expected_dependency_pins": {"dep-proj": "aaa111"},
             "expected_dependency_releases": {"dep-proj": "release:release-1"}})
         findings = signals(board_health(
-            [], settings, now=NOW, canonical_dependencies=deps),
+            [], settings, now=NOW, expected_run="run-1", canonical_dependencies=deps),
             "moved-dependency")
         # The pin still matches; only the release movement is reported.
         self.assertEqual(len(findings), 1)
@@ -1685,7 +1738,7 @@ class MovedDependencyTests(unittest.TestCase):
             "expected_dependency_releases": {"DT-3b": "release:r1"},
             "expected_dependency_states": {"DT-3b": "blocked"}})
         findings = signals(board_health(
-            [], settings, now=NOW, canonical_dependencies=[dep]),
+            [], settings, now=NOW, expected_run="run-1", canonical_dependencies=[dep]),
             "moved-dependency")
         self.assertEqual(len(findings), 1)
         self.assertIn("release", findings[0]["observed"])
@@ -1695,7 +1748,7 @@ class MovedDependencyTests(unittest.TestCase):
             "expected_dependency_releases": {"DT-3b": "release:r2"},
             "expected_dependency_states": {"DT-3b": "open"}})
         findings = signals(board_health(
-            [], settings, now=NOW, canonical_dependencies=[dep]),
+            [], settings, now=NOW, expected_run="run-1", canonical_dependencies=[dep]),
             "moved-dependency")
         self.assertEqual(len(findings), 1)
         self.assertIn("state", findings[0]["observed"])
@@ -1737,14 +1790,14 @@ class MovedDependencyTests(unittest.TestCase):
         settings = health_settings(
             {"expected_dependency_states": {"DT-1": "open"}})
         findings = signals(board_health(
-            [], settings, now=NOW, canonical_dependencies=deps),
+            [], settings, now=NOW, expected_run="run-1", canonical_dependencies=deps),
             "moved-dependency")
         self.assertEqual(len(findings), 1)
         self.assertIn("BLOCKED", findings[0]["observed"])
         settings = health_settings(
             {"expected_dependency_states": {"DT-1": "BLOCKED"}})
         self.assertEqual(signals(board_health(
-            [], settings, now=NOW, canonical_dependencies=deps),
+            [], settings, now=NOW, expected_run="run-1", canonical_dependencies=deps),
             "moved-dependency"), [])
 
     def _task_pack_fixture(self, records_order):
@@ -1803,7 +1856,7 @@ class MovedDependencyTests(unittest.TestCase):
                     "expected_dependency_states": {"DT-1": "open"},
                     "expected_dependency_pins": {"DT-1": "pin-stale"}})
                 findings = signals(board_health(
-                    [], settings, now=NOW, canonical_dependencies=deps),
+                    [], settings, now=NOW, expected_run="run-1", canonical_dependencies=deps),
                     "moved-dependency")
                 observed = " ".join(f["observed"] for f in findings)
                 self.assertIn("BLOCKED", observed)
@@ -1850,7 +1903,7 @@ class MovedDependencyTests(unittest.TestCase):
                     settings = health_settings(
                         {"expected_dependency_states": {"DT-9": want}})
                     findings = signals(board_health(
-                        [], settings, now=NOW, canonical_dependencies=deps),
+                        [], settings, now=NOW, expected_run="run-1", canonical_dependencies=deps),
                         "moved-dependency")
                     self.assertEqual(len(findings), 1)
                     self.assertEqual(findings[0]["coverage"], "unknown")
@@ -1906,7 +1959,7 @@ class MovedDependencyTests(unittest.TestCase):
                     "expected_dependency_releases":
                         {"dep-proj": "release:release-1"}})
                 findings = signals(board_health(
-                    [], settings, now=NOW, canonical_dependencies=deps),
+                    [], settings, now=NOW, expected_run="run-1", canonical_dependencies=deps),
                     "moved-dependency")
                 self.assertEqual(len(findings), 1)
                 self.assertEqual(findings[0]["coverage"], "unknown")
@@ -1977,7 +2030,7 @@ class MovedDependencyTests(unittest.TestCase):
                 "expected_dependency_pins": {"DT-1": "a",
                                              "dependency:DT-1": "a",
                                              "project:DT-1": "b"}}),
-                now=NOW, canonical_dependencies=deps)
+                now=NOW, expected_run="run-1", canonical_dependencies=deps)
             findings = signals(report, "moved-dependency")
             self.assertEqual(len(findings), 1)
             self.assertEqual(findings[0]["coverage"], "unknown")
@@ -2020,7 +2073,7 @@ class MovedDependencyTests(unittest.TestCase):
                 "expected_dependency_states": {"DT-1": "open"},
                 "expected_dependency_releases": {"DT-1": "release:r1"},
                 "expected_dependency_pins": {"DT-1": "pin-owner"}}),
-                now=NOW, canonical_dependencies=deps)
+                now=NOW, expected_run="run-1", canonical_dependencies=deps)
             self.assertEqual(len(signals(report, "moved-dependency")), 2)
             self.assertTrue(all(f["coverage"] == "unknown"
                                 for f in signals(report, "moved-dependency")))
@@ -2064,7 +2117,7 @@ class MovedDependencyTests(unittest.TestCase):
             self.assertIn("projects/stale-copy/tasks.md", " ".join(dep.evidence))
             report = board_health([], health_settings({
                 "expected_dependency_states": {"dependency:DT-1": "open"}}),
-                now=NOW, canonical_dependencies=deps)
+                now=NOW, expected_run="run-1", canonical_dependencies=deps)
             self.assertEqual(len(signals(report, "moved-dependency")), 1)
             self.assertEqual(signals(report, "moved-dependency")[0]["coverage"], "unknown")
 
@@ -2106,7 +2159,7 @@ class MovedDependencyTests(unittest.TestCase):
             report = board_health([], health_settings({
                 "expected_dependency_states": {"dependency:DT-1": "open"},
                 "expected_dependency_releases": {"dependency:DT-1": "release:r1"}}),
-                now=NOW, canonical_dependencies=deps)
+                now=NOW, expected_run="run-1", canonical_dependencies=deps)
             findings = signals(report, "moved-dependency")
             self.assertEqual(len(findings), 2)
             self.assertTrue(all(f["coverage"] == "complete" for f in findings))
@@ -2136,7 +2189,7 @@ class MovedDependencyTests(unittest.TestCase):
             self.assertEqual(by_name["task:DT-1"].state, "open")
             report = board_health([], health_settings({"expected_dependency_states":
                 {"dependency:DT-1": "open", "task:DT-1": "open"}}),
-                now=NOW, canonical_dependencies=deps)
+                now=NOW, expected_run="run-1", canonical_dependencies=deps)
             findings = signals(report, "moved-dependency")
             self.assertEqual(len(findings), 1)
             self.assertEqual(findings[0]["subject"], "dependency:DT-1")
@@ -2177,7 +2230,7 @@ class MovedDependencyTests(unittest.TestCase):
                 with patch("otto.config.load_workspace", return_value=SimpleNamespace(root=root)), \
                         patch("otto.records.load_records", return_value=batch):
                     def report():
-                        return board_health([], settings, now=NOW,
+                        return board_health([], settings, now=NOW, expected_run="run-1",
                                             canonical_dependencies=health.canonical_dependencies(root))
                     original_read = Path.read_text
                     def fail_read(path, *args, **kwargs):
@@ -2284,7 +2337,7 @@ class RosterTests(unittest.TestCase):
                     "custody": "retired", "slots": [600],
                     "scheduler_coverage": "supported"}]
         report = board_health([], health_settings({"members": members}),
-                              now=NOW)
+                              now=NOW, expected_run="run-1")
         self.assertEqual(signals(report, "quiet"), [])
         entry = report["roster"][0]
         self.assertEqual(entry["custody"], "retired")
@@ -2492,6 +2545,69 @@ class FixtureAndCliTests(unittest.TestCase):
                              "--now", "2026-12-10T12:00:00Z", "--json"])
             self.assertEqual(code, 0)
             self.assertEqual(json.loads(out.getvalue())["findings"], [])
+
+    def test_cli_mixed_run_ticks_require_explicit_scope(self):
+        from contextlib import redirect_stderr
+        at = lambda mm: NOW.replace(hour=10, minute=mm)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            settings_path = root / "health.json"
+            settings_path.write_text(json.dumps({
+                "members": [{"role": "worker", "session": "work-1", "slots": [600, 630],
+                             "scheduler_coverage": "supported", "slot_lateness_minutes": 10,
+                             "schedule_applicable_from": at(0).isoformat()}],
+                "quiet_window_hours": 2, "quiet_missed_slots": 1}), encoding="utf-8")
+            # STATUS with an explicit validated tick start is an admitted
+            # receipt, unlike ordinary STATUS. No type extension is needed.
+            items = [{"message": self.envelope(msg("tick", run=run, body=(
+                f"scheduled_for: {at(minute).isoformat()}\n"
+                f"tick_started_at: {at(minute + 5).isoformat()}\n"))),
+                "observed_at": at(minute + 5).isoformat(), "comment_id": cid}
+                for cid, (run, minute) in enumerate((("run-A", 0), ("run-B", 30)), 1)]
+            fixture = self.write_fixture(root, items)
+            args = ["--root", str(root), "board", "health", "--fixture", str(fixture),
+                    "--settings", str(settings_path), "--now", at(40).isoformat()]
+
+            def invoke(*options):
+                out, err = io.StringIO(), io.StringIO()
+                with redirect_stdout(out), redirect_stderr(err):
+                    code = main(args + list(options))
+                return code, out.getvalue(), err.getvalue()
+
+            # The actual offline CLI must refuse both output modes without
+            # reporting any cross-run health or roster state.
+            for options in ((), ("--json",)):
+                code, out, err = invoke(*options)
+                self.assertEqual(code, 1)
+                self.assertEqual(out, "")
+                self.assertRegex(err, "multiple eligible runs.*run-A.*run-B.*--run")
+            for run, minute, item in (("run-A", 5, items[0]), ("run-B", 35, items[1])):
+                self.write_fixture(root, items)
+                code, out, err = invoke("--run", run, "--json")
+                self.assertEqual(code, 1)
+                self.assertEqual(err, "")
+                report = json.loads(out)
+                self.assertEqual(report["scope"], f"run {run}")
+                self.assertEqual(report["signal_coverage"]["quiet"]["state"], "measured-unhealthy")
+                self.assertIn("missed 1 of 2", signals(report, "quiet")[0]["observed"])
+                self.assertEqual(report["roster"][0]["runs"], [run])
+                self.assertEqual(report["roster"][0]["last_tick_at"], at(minute).isoformat())
+                self.assertEqual(len(report["diagnostics"]), 1)
+                # The single-run file works unchanged without --run.
+                self.write_fixture(root, [item])
+                code, out, err = invoke("--json")
+                self.assertEqual(code, 1)
+                self.assertEqual(err, "")
+                self.assertEqual(json.loads(out)["scope"], f"run {run}")
+                self.assertEqual(json.loads(out)["roster"][0]["last_tick_at"], at(minute).isoformat())
+            self.write_fixture(root, [])
+            code, out, err = invoke("--json")
+            self.assertEqual(code, 1)
+            self.assertEqual(out, "")
+            self.assertRegex(err, "no eligible observations.*--run")
+            code, out, err = invoke("--run", "run-A", "--json")
+            self.assertEqual(code, 1)
+            self.assertIn("missed 2 of 2", signals(json.loads(out), "quiet")[0]["observed"])
 
     def test_cli_settings_file_changes_threshold(self):
         with tempfile.TemporaryDirectory() as tmp:

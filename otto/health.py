@@ -53,7 +53,10 @@ Without applicability evidence quiet coverage is unknown, even for
 a supported generation-one binding. The roster retains the applicability start.
 The verified board continuation position, not the native issue number, orders
 all logical events. Offline fixture arrays declare segment order by first
-appearance, or explicitly via segment_position.
+appearance, or explicitly via segment_position. Health evaluates one run at
+a time: an explicit --run selects it, otherwise exactly one eligible run must
+be inferable at the evaluation time. Mixed-run or unscoped silent fixtures
+require --run before any health report can be produced.
 
 Exit semantics: the command exits 1 when any finding is reported, including
 unknown coverage for an applicable configured signal or unevaluable load.
@@ -2182,7 +2185,10 @@ def board_health(observations, settings, *, now=None, expected_run=None,
     time) never contribute to signals or the roster; they are listed under
     ``diagnostics`` with their classification/reason. ``canonical_dependencies``
     is None when no canonical source was supplied, else the sequence from
-    ``dependencies_from_canonical``/``canonical_dependencies``."""
+    ``dependencies_from_canonical``/``canonical_dependencies``. Without an
+    explicit run, only a unique run among admitted, as-of observations may
+    establish the scope. Refuse mixed or absent run identity before reducing
+    any scheduled execution, obligations, load or roster state."""
     now = _parse_time(now) if now is not None else datetime.now(timezone.utc)
     diagnostics = []
     eligible = []
@@ -2206,6 +2212,16 @@ def board_health(observations, settings, *, now=None, expected_run=None,
             "payload_digest": item.payload_digest,
             "message_id": item.message.message_id if item.message else None,
             "run": item.message.run if item.message else None})
+    # Resolve scope after eligibility and as-of filtering, but before any
+    # logical-message, tick or roster reduction. A member declaration is
+    # scoped to one run; matching role/session across runs is not identity.
+    if expected_run is None:
+        runs = {item.message.run for item in eligible if item.message is not None}
+        if len(runs) != 1:
+            detail = ("multiple eligible runs (" + ", ".join(sorted(runs)) + ")"
+                      if runs else "no eligible observations establish a run")
+            raise HealthError(f"board health: {detail}; specify --run to evaluate one run")
+        expected_run = next(iter(runs))
     observations, activity, conflicts = _reconcile_logical(eligible, diagnostics)
     members = settings.get("members")
     scope = settings_run_scope(eligible, expected_run=expected_run,
@@ -2422,7 +2438,8 @@ def render_report(report):
 def add_arguments(parser):
     parser.add_argument("--repo", help="owner/name (live board mode)")
     parser.add_argument("--issue", type=int, help="root board issue number")
-    parser.add_argument("--run", help="expected run in the board envelope")
+    parser.add_argument("--run", help="expected run in the board envelope; required for live "
+                        "reads or fixtures without exactly one eligible run")
     parser.add_argument("--board", help="logical board id, when the chain declares one")
     parser.add_argument("--cache-dir", type=Path,
                         help="conditional-request cache directory (live mode)")

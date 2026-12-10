@@ -220,7 +220,7 @@ class SignalTests(unittest.TestCase):
             "review_assignments", "close_required_fields",
             "members", "expected_dependency_pins", "expected_dependency_releases",
             "expected_dependency_states", "dependency_consumers"})
-        report = board_health([], health_settings(), now=NOW)
+        report = board_health([], health_settings(), now=NOW, expected_run="run-1")
         for name in DEFAULT_SETTINGS:
             self.assertEqual(report["settings"][name]["source"],
                              "default (otto/health.py)")
