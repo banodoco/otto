@@ -54,8 +54,9 @@ a supported generation-one binding. The roster retains the applicability start.
 The verified board continuation position, not the native issue number, orders
 all logical events. Offline fixture arrays declare segment order by first
 appearance, or explicitly via segment_position. Health evaluates one run at
-a time: an explicit --run selects it, otherwise exactly one eligible run must
-be inferable at the evaluation time. Mixed-run or unscoped silent fixtures
+a time: a valid explicit --run selects it, otherwise exactly one eligible run
+must be inferable at the evaluation time. Explicit run identities use the
+shared board envelope contract. Mixed-run or unscoped silent fixtures
 require --run before any health report can be produced.
 
 Exit semantics: the command exits 1 when any finding is reported, including
@@ -74,16 +75,25 @@ import json
 from pathlib import Path
 import re
 
-from .boards import (ACTIONABLE, BoardMessage, DEFAULT_BOARD_TYPES,
+from .boards import (ACTIONABLE, BoardFormatError, BoardMessage, DEFAULT_BOARD_TYPES,
                      FILTERED_BROADCAST,
                      FILTERED_MALFORMED, FILTERED_UNBOUND_SESSION,
                      FILTERED_UNKNOWN_TYPE, FILTERED_UNTRUSTED_AUTHOR,
                      FILTERED_WRONG_RECIPIENT, FILTERED_WRONG_RUN,
-                     INFORMATIONAL, _payload_digest, parse_message, read_board)
+                     INFORMATIONAL, _payload_digest, _validate_header_value,
+                     parse_message, read_board)
 
 
 class HealthError(ValueError):
     """A health setting, fixture or observation is malformed."""
+
+
+def _validate_run_scope(run):
+    """Apply the shared board envelope identity contract without normalization."""
+    try:
+        _validate_header_value("run", run)
+    except BoardFormatError as exc:
+        raise HealthError(f"board health --run: {exc}") from exc
 
 
 # In-module defaults. Precedence: --settings JSON > these defaults. The
@@ -2189,6 +2199,10 @@ def board_health(observations, settings, *, now=None, expected_run=None,
     explicit run, only a unique run among admitted, as-of observations may
     establish the scope. Refuse mixed or absent run identity before reducing
     any scheduled execution, obligations, load or roster state."""
+    # An explicitly supplied invalid identity is not an omitted scope or a
+    # valid silent board. Reject it before consuming/filtering observations.
+    if expected_run is not None:
+        _validate_run_scope(expected_run)
     now = _parse_time(now) if now is not None else datetime.now(timezone.utc)
     diagnostics = []
     eligible = []
@@ -2222,6 +2236,7 @@ def board_health(observations, settings, *, now=None, expected_run=None,
                       if runs else "no eligible observations establish a run")
             raise HealthError(f"board health: {detail}; specify --run to evaluate one run")
         expected_run = next(iter(runs))
+        _validate_run_scope(expected_run)
     observations, activity, conflicts = _reconcile_logical(eligible, diagnostics)
     members = settings.get("members")
     scope = settings_run_scope(eligible, expected_run=expected_run,
@@ -2454,10 +2469,12 @@ def add_arguments(parser):
 
 
 def run_health_command(args):
+    expected_run = getattr(args, "run", None)
+    if expected_run is not None:
+        _validate_run_scope(expected_run)
     settings = load_settings(args.root, settings_file=args.settings)
     extra_types = board_type_extensions(args.root)
     cache_stats = None
-    expected_run = getattr(args, "run", None)
     if getattr(args, "fixture", None) is not None:
         observations = load_fixture(args.fixture, extra_types=extra_types)
     else:

@@ -110,6 +110,22 @@ class QuietTests(unittest.TestCase):
         self.assertEqual(silent["roster"][0]["runs"], ["run-A"])
         self.assertIsNone(silent["roster"][0]["last_tick_at"])
 
+    def test_invalid_run_scope_is_refused_before_observations_are_read(self):
+        def unreadable():
+            self.fail("invalid explicit run must be rejected before filtering")
+            yield  # iterable, but must never be consumed
+
+        settings = health_settings()
+        for invalid in ("", "   ", "\t", " run-A", "run-A ", "run\nA", "run\tA",
+                        "run\x07A", False, 7):
+            with self.subTest(run=invalid), self.assertRaisesRegex(
+                    HealthError, "invalid board header field 'run'"):
+                board_health(unreadable(), settings, now=NOW, expected_run=invalid)
+        # Inference uses the same identity contract, even for synthetic
+        # observations that did not pass through the board envelope parser.
+        with self.assertRaisesRegex(HealthError, "invalid board header field 'run'"):
+            board_health([obs(msg("synthetic", run=""), 1, NOW)], settings, now=NOW)
+
     def test_missed_slots_raise_quiet(self):
         settings = health_settings({"members": [self.member()]})
         report = board_health([], settings, now=NOW, expected_run="run-1")
@@ -2608,6 +2624,54 @@ class FixtureAndCliTests(unittest.TestCase):
             code, out, err = invoke("--run", "run-A", "--json")
             self.assertEqual(code, 1)
             self.assertIn("missed 2 of 2", signals(json.loads(out), "quiet")[0]["observed"])
+
+    def test_cli_invalid_explicit_run_cannot_create_a_healthy_silent_board(self):
+        from contextlib import redirect_stderr
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            items = [{"message": self.envelope(msg(f"post-{i}", run=run)),
+                      "observed_at": NOW.isoformat(), "comment_id": i}
+                     for i, run in enumerate(("run-A", "run-B"), 1)]
+            fixture = self.write_fixture(root, items)
+            args = ["--root", str(root), "board", "health", "--fixture", str(fixture),
+                    "--now", NOW.isoformat()]
+
+            def invoke(run, mode):
+                out, err = io.StringIO(), io.StringIO()
+                with redirect_stdout(out), redirect_stderr(err):
+                    code = main(args + ["--run", run, *mode])
+                return code, out.getvalue(), err.getvalue()
+
+            # An empty shell expansion is not an omitted --run, and an
+            # invalid identity cannot turn excluded traffic into silence.
+            for observations in (items, []):
+                self.write_fixture(root, observations)
+                for mode in ([], ["--json"]):
+                    for invalid in ("", "   ", "\t", " run-A", "run-A ",
+                                    "run\nA", "run\tA", "run\x07A"):
+                        with self.subTest(mode=mode, run=invalid, posts=len(observations)):
+                            code, out, err = invoke(invalid, mode)
+                            self.assertEqual(code, 1)
+                            self.assertEqual(out, "")
+                            self.assertIn("invalid board header field 'run'", err)
+                    # A valid, explicitly scoped silent board still passes.
+                    # Interior spaces are permitted by the shared contract.
+                    for valid in ("run-C", "silent run"):
+                        with self.subTest(mode=mode, run=valid, posts=len(observations)):
+                            code, out, err = invoke(valid, mode)
+                            self.assertEqual(code, 0)
+                            self.assertEqual(err, "")
+                            if mode:
+                                report = json.loads(out)
+                                self.assertEqual(report["scope"], f"run {valid}")
+                                self.assertEqual(report["findings"], [])
+                                self.assertEqual(report["roster"], [])
+                                self.assertEqual(report["signal_coverage"]["load"]["state"],
+                                                 "measured-healthy")
+                                self.assertEqual(len(report["diagnostics"]), len(observations))
+                            else:
+                                self.assertIn(f"run {valid}", out)
+                                self.assertIn("load=measured-healthy", out)
 
     def test_cli_settings_file_changes_threshold(self):
         with tempfile.TemporaryDirectory() as tmp:
