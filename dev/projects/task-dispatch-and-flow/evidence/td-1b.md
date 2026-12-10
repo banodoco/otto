@@ -58,7 +58,7 @@ Scratch generation scripts are authoring aids, not repository deliverables or pr
 
 ## Reproduce the static audit
 
-Save the block below as a scratch Python file. Fetch `scripts/test_dev_transitions.py` through the connector at A into a separate scratch file, preserving bytes. Invoke `python3 <audit-file> <candidate-checkout-root> <pinned-source-file>`. This reads only the seven candidate documents and the pinned test source. In the author's scratch layout it also compares retained fields against exact base copies; the final connector diff independently proves unchanged task rows. Syntax parsing of the sample manifest is not a runtime schema test.
+Save the block below as a scratch Python file. Fetch `scripts/test_dev_transitions.py` through the connector at A into a separate scratch file, preserving bytes. Invoke `python3 <audit-file> <candidate-checkout-root> <pinned-source-file>` with a complete candidate checkout root (for example at `242e1c89681bf5d5c2d83af1fef377efa9631200`). The audit reads only the seven named candidate documents below, explicitly by path, and the pinned test source; other files in a complete checkout — including the unchanged `tasks.md` and `evidence/td-1a.md` — are ignored here and must not be deleted to satisfy the audit. Separately prove changed-path exclusivity with the exact base-to-head diff, `git diff --name-only 66c24796f87bf6aac7ce0e798e975ac4ed599faf 242e1c89681bf5d5c2d83af1fef377efa9631200`, whose output must be exactly these seven paths and no others: `dev/projects/task-dispatch-and-flow/cards.md`, `dev/projects/task-dispatch-and-flow/contract.md`, `dev/projects/task-dispatch-and-flow/evidence/td-1b-fixtures.json`, `dev/projects/task-dispatch-and-flow/evidence/td-1b-tests.md`, `dev/projects/task-dispatch-and-flow/evidence/td-1b.md`, `dev/projects/task-dispatch-and-flow/inputs.md` and `dev/projects/task-dispatch-and-flow/plan.md`. In the author's scratch layout the audit also compares retained fields against exact base copies if they are present; the diff above, not their absence from the audit's reads, proves unchanged task rows. Syntax parsing of the sample manifest is not a runtime schema test.
 
 ```python
 """Document/source audit only. Never imports or runs Otto/astrid-dev code."""
@@ -76,12 +76,14 @@ work = Path(__file__).resolve().parents[1]
 root = Path(sys.argv[1]) if len(sys.argv) > 1 else work / 'draft'
 source = Path(sys.argv[2]) if len(sys.argv) > 2 else work / 'td1b-source-test_dev_transitions.py'
 project = root / 'dev/projects/task-dispatch-and-flow'
-expected_paths = {
+expected_paths = (
     'plan.md', 'inputs.md', 'contract.md', 'cards.md',
-    'evidence/td-1b.md', 'evidence/td-1b-fixtures.json', 'evidence/td-1b-tests.md'}
-paths = {str(p.relative_to(project)) for p in project.rglob('*') if p.is_file()}
-assert paths == expected_paths, (paths - expected_paths, expected_paths - paths)
-texts = {name: (project / name).read_text() for name in paths if name.endswith('.md')}
+    'evidence/td-1b.md', 'evidence/td-1b-fixtures.json', 'evidence/td-1b-tests.md')
+# Read the seven named documents explicitly. Other files in a complete
+# candidate checkout (including unchanged tasks.md and evidence/td-1a.md)
+# are ignored here; changed-path exclusivity is proved separately by the
+# exact base-to-head diff in the reproduction instruction above.
+texts = {name: (project / name).read_text() for name in expected_paths if name.endswith('.md')}
 fixtures = json.loads((project / 'evidence/td-1b-fixtures.json').read_text())
 cases = fixtures['cases']
 assert fixtures['case_count'] == len(cases) == len({c['id'] for c in cases}) == 60
