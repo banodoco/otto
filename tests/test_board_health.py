@@ -200,6 +200,66 @@ class QuietTests(unittest.TestCase):
         self.assertEqual(len(quiet), 1)
         self.assertEqual(quiet[0]["coverage"], "unknown")
 
+    def _single_slot_settings(self):
+        return health_settings({
+            "members": [self.member(slots=[600])],
+            "quiet_window_hours": 2, "quiet_missed_slots": 1,
+            "slot_lateness_minutes": 10})
+
+    def test_empty_tick_fields_cannot_serve_or_measure_quiet(self):
+        # An empty tick-started:/scheduled-for: occurrence is malformed
+        # evidence preserved by the parser, never an absent field that
+        # falls back to observed_at.
+        settings = self._single_slot_settings()
+        at = lambda hh, mm: NOW.replace(hour=hh, minute=mm)
+        for body in ("tick-started:\n",
+                     "scheduled-for:\ntick-started: 2026-12-10T10:05:00Z\n"):
+            with self.subTest(body=body):
+                tick = obs(msg("t-empty", kind="TICK", to="manager",
+                               to_session="mgr-1", body=body), 1, at(10, 5))
+                quiet = signals(board_health([tick], settings,
+                                             now=at(10, 10)), "quiet")
+                self.assertEqual(len(quiet), 1)
+                self.assertEqual(quiet[0]["coverage"], "unknown")
+                self.assertNotIn("missed 1 of 1", quiet[0]["observed"])
+
+    def test_contradictory_tick_metadata_cannot_serve_quiet(self):
+        # Fixture metadata that would serve the slot cannot silently win
+        # over a contradictory body tick-started timestamp.
+        settings = self._single_slot_settings()
+        at = lambda hh, mm: NOW.replace(hour=hh, minute=mm)
+        tick = obs(msg("t-contra", kind="TICK", to="manager",
+                       to_session="mgr-1",
+                       body="tick-started: 2026-12-10T09:55:00Z\n"),
+                   1, at(10, 5), tick_started_at=at(10, 5))
+        quiet = signals(board_health([tick], settings, now=at(10, 10)),
+                        "quiet")
+        self.assertEqual(len(quiet), 1)
+        self.assertEqual(quiet[0]["coverage"], "unknown")
+
+    def test_future_tick_start_cannot_clear_missed_slot(self):
+        # Observed 10:05 claiming a 10:20 start, evaluated 10:10: the
+        # future tick must not serve/clear the already missed 10:00
+        # slot, whether claimed in the body or in fixture metadata.
+        settings = self._single_slot_settings()
+        at = lambda hh, mm: NOW.replace(hour=hh, minute=mm)
+        cases = [
+            obs(msg("t-future", kind="TICK", to="manager",
+                    to_session="mgr-1",
+                    body="tick-started: 2026-12-10T10:20:00Z\n"),
+                1, at(10, 5)),
+            obs(msg("t-future-meta", kind="TICK", to="manager",
+                    to_session="mgr-1"), 1, at(10, 5),
+                tick_started_at=at(10, 20)),
+        ]
+        for tick in cases:
+            with self.subTest(tick=tick.message.message_id):
+                quiet = signals(board_health([tick], settings,
+                                             now=at(10, 10)), "quiet")
+                self.assertEqual(len(quiet), 1)
+                self.assertEqual(quiet[0]["coverage"], "unknown")
+                self.assertNotIn("missed 1 of 1", quiet[0]["observed"])
+
     def test_scheduled_for_binds_tick_to_its_own_slot(self):
         member = self.member(slots=[600])
         settings = health_settings({"members": [member],
@@ -539,6 +599,50 @@ class MergeTests(unittest.TestCase):
                 self.assertEqual(
                     len(signals(report, "merge-without-review")), 1)
 
+    def test_ambiguous_merge_round_cannot_be_cleared_by_r1_review(self):
+        # A merge claiming both round r1 and round r2 is ambiguous
+        # merge context: the assigned r1 acceptance cannot clear it by
+        # skipping the round comparison.
+        settings = self._assigned_settings()
+        merge = self.merge(
+            "task: HB-9\nhead: abc123\nevidence: proof-1\n"
+            "workflow: standard\nround: r1\nround: r2\n")
+        review = self.review(
+            2, NOW - timedelta(hours=1),
+            body="task: HB-9\nhead: abc123\nverdict: ACCEPT\n"
+                 "receipt: rcpt-1\nworkflow: standard\nround: r1\n")
+        report = board_health([merge, review], settings, now=NOW)
+        self.assertEqual(len(signals(report, "merge-without-review")), 1)
+        # An empty round: occurrence is likewise not a matchable round.
+        merge = self.merge(
+            "task: HB-9\nhead: abc123\nevidence: proof-1\n"
+            "workflow: standard\nround:\n")
+        report = board_health([merge, review], settings, now=NOW)
+        self.assertEqual(len(signals(report, "merge-without-review")), 1)
+
+    def test_repeated_empty_head_close_is_invalid(self):
+        # head: abc123 followed by an empty head: -- the empty second
+        # occurrence is preserved and fails validity and exactly-once,
+        # even when settings omit head from the required-fields list.
+        settings = health_settings(
+            {"close_required_fields": ["task", "evidence"]})
+        merge = self.merge(
+            "task: HB-9\nhead: abc123\nhead:\nevidence: proof-1\n")
+        closed = signals(board_health([merge], settings, now=NOW),
+                         "closed-line")
+        self.assertEqual(len(closed), 1)
+        self.assertIn("head", closed[0]["observed"])
+        self.assertIn("ambiguous", closed[0]["observed"])
+        self.assertIn("empty", closed[0]["observed"])
+        # A sole empty head: is present-but-invalid, not a pass.
+        merge = self.merge("task: HB-9\nhead:\nevidence: proof-1\n")
+        report = board_health([merge], settings, now=NOW)
+        closed = signals(report, "closed-line")
+        self.assertEqual(len(closed), 1)
+        self.assertIn("head", closed[0]["observed"])
+        self.assertIn("empty", closed[0]["observed"])
+        self.assertEqual(len(signals(report, "merge-without-review")), 1)
+
     def test_workflow_not_requiring_acceptance_needs_no_review(self):
         settings = self._assigned_settings()
         merge = self._workflow_merge(workflow="docs-only")
@@ -747,6 +851,216 @@ class MovedDependencyTests(unittest.TestCase):
         self.assertEqual(signals(board_health(
             [], settings, now=NOW, canonical_dependencies=deps),
             "moved-dependency"), [])
+
+    def _task_pack_fixture(self, records_order):
+        from otto.ids import RecordRef, SourceLocation
+        from otto.records import Record
+
+        owner_ref = RecordRef("project", "owner-proj")
+        consumer_ref = RecordRef("project", "consumer-proj")
+        dep_ref = RecordRef("dependency", "DT-1")
+        by_ref = {
+            "owner": Record(owner_ref,
+                            SourceLocation("projects/owner-proj/plan.md", 1),
+                            status="active"),
+            "consumer": Record(consumer_ref,
+                               SourceLocation(
+                                   "projects/consumer-proj/plan.md", 1),
+                               status="active"),
+            "dep": Record(dep_ref, SourceLocation("deps/dt-1.md", 1),
+                          status="active", fields={"Pin": "pin-owner"}),
+        }
+        header = ("# Tasks\n\n"
+                  "| Task / outcome | Route | Depends on | Scope | "
+                  "Focused proof | Progress |\n"
+                  "|---|---|---|---|---|---|\n")
+        texts = {
+            "projects/owner-proj/tasks.md": header + (
+                "| DT-1 land | N | — | scope | proof | "
+                "[BLOCKED] waiting |\n"),
+            "projects/consumer-proj/tasks.md": header + (
+                "| HB-9 build | N | DT-1 | scope | proof | [ ] |\n"
+                "| DT-1 local copy | N | — | scope | proof | [ ] |\n"),
+        }
+        records = tuple(by_ref[name] for name in records_order)
+        return records, texts
+
+    def test_task_ownership_independent_of_record_order_both_ways(self):
+        # Reversing record order must not let the consumer's stale
+        # DT-1 row (state open) win over the owner's BLOCKED row:
+        # ownership comes from consumer context, not iteration order.
+        from otto.records import RecordBatch
+
+        for order in (("owner", "consumer", "dep"),
+                      ("consumer", "dep", "owner"),
+                      ("dep", "consumer", "owner")):
+            with self.subTest(order=order):
+                records, texts = self._task_pack_fixture(order)
+                deps = health.dependencies_from_canonical(
+                    RecordBatch(records, ()), task_texts=texts)
+                dep = next(d for d in deps if d.matches("DT-1"))
+                self.assertEqual(dep.state, "BLOCKED")
+                self.assertEqual(dep.pin, "pin-owner")
+                settings = health_settings({
+                    "expected_dependency_states": {"DT-1": "open"},
+                    "expected_dependency_pins": {"DT-1": "pin-stale"}})
+                findings = signals(board_health(
+                    [], settings, now=NOW, canonical_dependencies=deps),
+                    "moved-dependency")
+                observed = " ".join(f["observed"] for f in findings)
+                self.assertIn("BLOCKED", observed)
+                self.assertIn("pin-owner", observed)
+
+    def test_ambiguous_duplicate_task_ownership_is_unknown_both_orders(self):
+        # Two non-consuming packs define DT-9 with different states and
+        # a third pack consumes it: ownership is ambiguous, so state
+        # stays explicitly unknown (no candidate clears an expectation)
+        # in either record order.
+        from otto.ids import RecordRef, SourceLocation
+        from otto.records import Record, RecordBatch
+
+        def proj(name):
+            return Record(RecordRef("project", name),
+                          SourceLocation(f"projects/{name}/plan.md", 1),
+                          status="active")
+
+        alpha, beta, gamma = proj("alpha-proj"), proj("beta-proj"), \
+            proj("gamma-proj")
+        header = ("# Tasks\n\n"
+                  "| Task / outcome | Route | Depends on | Scope | "
+                  "Focused proof | Progress |\n"
+                  "|---|---|---|---|---|---|\n")
+        texts = {
+            "projects/alpha-proj/tasks.md": header + (
+                "| DT-9 land | N | — | scope | proof | [BLOCKED] waiting |\n"),
+            "projects/beta-proj/tasks.md": header + (
+                "| DT-9 land | N | — | scope | proof | [ ] |\n"),
+            "projects/gamma-proj/tasks.md": header + (
+                "| HB-9 build | N | DT-9 | scope | proof | [ ] |\n"),
+        }
+        for records in ((alpha, beta, gamma), (gamma, beta, alpha)):
+            with self.subTest(first=records[0].ref.id):
+                deps = health.dependencies_from_canonical(
+                    RecordBatch(records, ()), task_texts=texts)
+                dep = next(d for d in deps if d.matches("DT-9"))
+                self.assertIsNone(dep.state)
+                joined = " ".join(dep.evidence)
+                self.assertIn("ambiguous task ownership for DT-9", joined)
+                self.assertIn("alpha-proj/tasks.md", joined)
+                self.assertIn("beta-proj/tasks.md", joined)
+                for want in ("BLOCKED", "open"):
+                    settings = health_settings(
+                        {"expected_dependency_states": {"DT-9": want}})
+                    findings = signals(board_health(
+                        [], settings, now=NOW, canonical_dependencies=deps),
+                        "moved-dependency")
+                    self.assertEqual(len(findings), 1)
+                    self.assertEqual(findings[0]["coverage"], "unknown")
+
+    def _topology_batch(self, rows):
+        from otto.ids import RecordRef, SourceLocation
+        from otto.records import Record, RecordBatch
+
+        def rec(kind, name, path, **kw):
+            return Record(RecordRef(kind, name),
+                          SourceLocation(path, 1), status="active", **kw)
+
+        records = (
+            rec("release", "release-1", "releases/release-1.md"),
+            rec("release", "release-2", "releases/release-2.md"),
+            rec("lane", "lane-1", "releases/release-1/briefs/lane-1.md"),
+            rec("lane", "lane-2", "releases/release-2/briefs/lane-2.md"),
+            rec("project", "dep-proj", "projects/dep-proj/plan.md",
+                fields={"Pin": "aaa111"}),
+        )
+        return RecordBatch(records, tuple(rows))
+
+    def test_multiple_releases_for_lane_ambiguous_both_orders(self):
+        # A continuing lane referenced by two releases: every release
+        # is preserved, none is selected, in either row order.
+        from otto.ids import RecordRef
+        from otto.records import RelationshipRow
+
+        r1 = RecordRef("release", "release-1")
+        r2 = RecordRef("release", "release-2")
+        lane = RecordRef("lane", "lane-1")
+        proj = RecordRef("project", "dep-proj")
+        has = [
+            RelationshipRow(r1, "has-lane", lane, "delivery",
+                            "releases/release-1.md", 3),
+            RelationshipRow(r2, "has-lane", lane, "delivery",
+                            "releases/release-2.md", 3),
+        ]
+        inc = RelationshipRow(lane, "includes-project", proj, "included",
+                              "releases/release-1/briefs/lane-1.md", 3)
+        for rows in (has + [inc], list(reversed(has)) + [inc]):
+            with self.subTest(order=[r.source.id for r in rows[:2]]):
+                deps = health.dependencies_from_canonical(
+                    self._topology_batch(rows))
+                dep = next(d for d in deps if d.matches("dep-proj"))
+                self.assertIsNone(dep.release)
+                self.assertEqual(dep.releases,
+                                 ("release:release-1", "release:release-2"))
+                self.assertEqual(dep.lanes, ("lane:lane-1",))
+                self.assertTrue(any("ambiguous releases" in e
+                                    for e in dep.evidence))
+                settings = health_settings({
+                    "expected_dependency_releases":
+                        {"dep-proj": "release:release-1"}})
+                findings = signals(board_health(
+                    [], settings, now=NOW, canonical_dependencies=deps),
+                    "moved-dependency")
+                self.assertEqual(len(findings), 1)
+                self.assertEqual(findings[0]["coverage"], "unknown")
+                self.assertIn("ambiguous", findings[0]["observed"])
+                self.assertIn("release:release-1", findings[0]["observed"])
+                self.assertIn("release:release-2", findings[0]["observed"])
+
+    def test_multiple_lanes_for_project_ambiguous_both_orders(self):
+        # A project included by two lanes pointing at different
+        # releases is ambiguous in either row order; two lanes pointing
+        # at the same single release stay unambiguous.
+        from otto.ids import RecordRef
+        from otto.records import RelationshipRow
+
+        def build(lane_release):
+            # lane_release: {"lane-1": "release-1"|"release-2", ...}
+            rows = []
+            refs = {}
+            for lane_name, rel_name in sorted(lane_release.items()):
+                lane = RecordRef("lane", lane_name)
+                rel = RecordRef("release", rel_name)
+                refs[lane_name] = lane
+                rows.append(RelationshipRow(
+                    rel, "has-lane", lane, "delivery",
+                    f"releases/{rel_name}.md", 3))
+                rows.append(RelationshipRow(
+                    lane, "includes-project",
+                    RecordRef("project", "dep-proj"), "included",
+                    f"releases/{rel_name}/briefs/{lane_name}.md", 3))
+            return rows
+
+        proj = "dep-proj"
+        for rows in (build({"lane-1": "release-1", "lane-2": "release-2"}),
+                     list(reversed(
+                         build({"lane-1": "release-1",
+                                "lane-2": "release-2"})))):
+            with self.subTest(rows=len(rows)):
+                deps = health.dependencies_from_canonical(
+                    self._topology_batch(rows))
+                dep = next(d for d in deps if d.matches(proj))
+                self.assertIsNone(dep.release)
+                self.assertEqual(dep.lanes, ("lane:lane-1", "lane:lane-2"))
+                self.assertEqual(dep.releases,
+                                 ("release:release-1", "release:release-2"))
+        same = build({"lane-1": "release-1", "lane-2": "release-1"})
+        for rows in (same, list(reversed(same))):
+            deps = health.dependencies_from_canonical(
+                self._topology_batch(rows))
+            dep = next(d for d in deps if d.matches(proj))
+            self.assertEqual(dep.release, "release:release-1")
+            self.assertEqual(dep.releases, ("release:release-1",))
+            self.assertEqual(dep.lanes, ("lane:lane-1", "lane:lane-2"))
 
 
 class RosterTests(unittest.TestCase):
