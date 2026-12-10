@@ -213,7 +213,7 @@ class SignalTests(unittest.TestCase):
             "unanswered_ask_after_hours", "ask_types", "answer_types",
             "supersession_types", "tick_types", "load_window_hours",
             "load_max_total", "load_max_per_actor", "merge_types",
-            "review_types", "reviewer_roles", "review_workflows",
+            "review_types", "reviewer_roles", "review_workflows", "task_workflows",
             "review_assignments", "close_required_fields",
             "members", "expected_dependency_pins", "expected_dependency_releases",
             "expected_dependency_states", "dependency_consumers"})

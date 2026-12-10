@@ -9,6 +9,9 @@ Settings come from this module's defaults, overridden by an explicit
 ``--settings`` JSON file (the only supported override path). The workspace
 declaration schema has no health table, and no settings are read from the
 declaration. Each finding names the source its threshold came from.
+A review exemption needs both a non-review entry in ``review_workflows``
+and an independent task-to-workflow binding in ``task_workflows``; an
+assigned review cannot be waived by changing the merge body.
 
 Live board reads go through HB-2a's ``ConditionalBoardReader`` via
 ``read_board`` (one shared observation, conditional requests, so an unchanged
@@ -23,12 +26,11 @@ load observations are unevaluable, never healthy. ``--fixture`` observations
 (JSON with ``observed_at``) carry real timestamps and exercise the same
 signal logic exactly.
 
-Only explicit scheduled-tick evidence (a tick message type, or an exact
-``scheduled-for``/``tick-started`` body line, or fixture tick metadata)
-serves a declared slot; ordinary STATUS/board activity, controller
-heartbeat and target activity do not. A member whose scheduler coverage is
-declared unknown or unsupported is reported with unknown coverage, never as
-conclusively quiet.
+Only explicit scheduled-tick evidence (a dedicated TICK receipt or an
+explicit tick start in the body or fixture metadata) serves a declared slot;
+ordinary STATUS/board activity, controller heartbeat and target activity do
+not. A member whose scheduler coverage is declared unknown or unsupported
+is reported with unknown coverage, never as conclusively quiet.
 
 Exit semantics: the command exits 1 when any finding is reported, including
 unknown coverage for an applicable configured signal or unevaluable load.
@@ -46,7 +48,8 @@ import json
 from pathlib import Path
 import re
 
-from .boards import (ACTIONABLE, BoardMessage, FILTERED_BROADCAST,
+from .boards import (ACTIONABLE, BoardMessage, DEFAULT_BOARD_TYPES,
+                     FILTERED_BROADCAST,
                      FILTERED_MALFORMED, FILTERED_UNBOUND_SESSION,
                      FILTERED_UNKNOWN_TYPE, FILTERED_UNTRUSTED_AUTHOR,
                      FILTERED_WRONG_RECIPIENT, FILTERED_WRONG_RUN,
@@ -75,6 +78,7 @@ DEFAULT_SETTINGS = {
     "review_types": ["REVIEW", "DECISION"],
     "reviewer_roles": [],
     "review_workflows": {},
+    "task_workflows": {},  # independently declared task -> workflow
     "review_assignments": [],
     "close_required_fields": ["task", "head", "evidence"],
     "members": [],
@@ -106,6 +110,7 @@ RETIRED_CUSTODY = frozenset({"retired", "released", "inactive", "ended",
                              "superseded"})
 
 SCHEDULER_COVERAGES = ("supported", "unknown", "unsupported")
+_NON_TICK_TYPES = frozenset(DEFAULT_BOARD_TYPES) | {"ACK"}
 
 
 def _parse_time(value):
@@ -235,6 +240,10 @@ def health_settings(mapping=None, *, source_label="health settings"):
                 raise HealthError(
                     f"health setting {name} must not include STATUS: "
                     "progress is not resolution")
+            if name == "tick_types" and _NON_TICK_TYPES.intersection(value):
+                raise HealthError(
+                    "health setting tick_types must not include ordinary board "
+                    "types: " + ", ".join(sorted(_NON_TICK_TYPES.intersection(value))))
         elif name == "review_workflows":
             if (not isinstance(value, dict)
                     or any(not isinstance(k, str) or not k.strip()
@@ -244,6 +253,14 @@ def health_settings(mapping=None, *, source_label="health settings"):
                     "health setting review_workflows must map workflow names "
                     "to 'required' or 'not-required'")
             value = {k.strip(): v for k, v in value.items()}
+        elif name == "task_workflows":
+            if (not isinstance(value, dict)
+                    or any(not isinstance(k, str) or not k.strip()
+                           or not isinstance(v, str) or not v.strip()
+                           for k, v in value.items())):
+                raise HealthError(
+                    "health setting task_workflows must map task IDs to workflow names")
+            value = {k.strip(): v.strip() for k, v in value.items()}
         elif name == "review_assignments":
             if not isinstance(value, list):
                 raise HealthError(
@@ -272,6 +289,10 @@ def health_settings(mapping=None, *, source_label="health settings"):
             value = {k.strip(): v.strip() for k, v in value.items()}
         values[name] = value
         sources[name] = source_label
+    undeclared = set(values["task_workflows"].values()) - set(values["review_workflows"])
+    if undeclared:
+        raise HealthError("task_workflows names undeclared review_workflows: "
+                          + ", ".join(sorted(undeclared)))
     return HealthSettings(values=values, sources=sources)
 
 
@@ -476,7 +497,8 @@ def _tick_evidence(observation, settings, now=None):
     if message is None:
         return None
     fields = _body_lines(message.body)
-    is_tick_type = message.message_type in settings.get("tick_types")
+    is_tick_type = (message.message_type in settings.get("tick_types")
+                    and message.message_type not in _NON_TICK_TYPES)
     has_metadata = (observation.tick_started_at is not None
                     or observation.scheduled_for is not None
                     or observation.tick_metadata_invalid)
@@ -518,9 +540,10 @@ def _tick_evidence(observation, settings, now=None):
         if started is not None and body_started != started:
             return (None, None, "invalid")
         started = body_started
-    elif started is None and is_tick_type:
-        # The observation time is a fixture witness only for an explicit
-        # tick-type message. A scheduled-for line alone proves no start.
+    elif started is None and is_tick_type and message.message_type == "TICK":
+        # The dedicated TICK receipt may use its observed time. Renaming
+        # an arbitrary extension type in settings cannot turn ordinary
+        # traffic into execution evidence: extensions need an explicit start.
         started = observation.observed_at
     if started is None:
         return (None, scheduled, "untimed")
@@ -822,16 +845,23 @@ def _load_findings(observations, settings, now):
 
 
 def _acceptance_required(merge_fields, settings):
-    """Whether this merge's declared workflow requires independent
-    acceptance. A workflow declared ``not-required`` in
-    ``review_workflows`` needs no accepting review; a declared
-    ``required`` workflow (and, conservatively, any merge with no
-    workflow declaration at all) does."""
+    """Only an independently declared task/workflow binding can waive review.
+
+    Any reviewer assignment for that task prevents self-exemption, including
+    when the close omits or changes its assigned candidate/round/workflow.
+    A contradictory declaration is conservative: review remains required.
+    """
+    task = _field_value(merge_fields, "task")
+    head = _field_value(merge_fields, "head")
     workflow = _field_value(merge_fields, "workflow")
-    declared = settings.get("review_workflows") or {}
-    if workflow is not None and workflow in declared:
-        return declared[workflow] == "required"
-    return True
+    if not task or not head or not workflow:
+        return True
+    if "round" in merge_fields and _field_value(merge_fields, "round") is None:
+        return True
+    if any(a["task"] == task for a in settings.get("review_assignments")):
+        return True
+    return not (settings.get("task_workflows").get(task) == workflow
+                and settings.get("review_workflows").get(workflow) == "not-required")
 
 
 def _assignment_matches(assignment, message, task, head, workflow, review_round):
@@ -882,6 +912,9 @@ def _accepting_review(observations, merge, settings):
             or "" in merge_fields.get("workflow", []):
         return None
     workflow = _field_value(merge_fields, "workflow")
+    declared_workflow = settings.get("task_workflows").get(task)
+    if declared_workflow is not None and declared_workflow != workflow:
+        return None
     merge_round = _field_value(merge_fields, "round")
     reviewers = set(settings.get("reviewer_roles"))
     assignments = settings.get("review_assignments") or []
@@ -1006,7 +1039,7 @@ def _merge_findings(observations, settings):
                 settings.source("review_types"), "warning",
                 (merge.evidence,), "complete", message.from_role,
                 "obtain an accepting review naming the same task and head, "
-                "or record why acceptance is not required"))
+                "or establish a non-review workflow in the declared task settings"))
     return findings
 
 
@@ -1185,6 +1218,8 @@ def dependencies_from_canonical(batch, task_texts=None):
             releases = unique((*releases, field_release))
         pin = _record_field(record, _PIN_FIELDS)
         evidence = [f"{record.source.path}:{record.source.line}"]
+        evidence.extend(f"{edge.source_path}:{edge.source_line}"
+                        for edge in incoming.get(ref, ()))
         location = record.field_locations.get("Pin") or record.field_locations.get("pin")
         if location is not None:
             evidence.append(f"{location.path}:{location.line}")
@@ -1226,26 +1261,23 @@ def dependencies_from_canonical(batch, task_texts=None):
                 ids.append(dep_id)
         return tuple(ids)
 
-    definitions, consuming_packs, task_consumers, pack_by_ref = {}, {}, {}, {}
+    # One physical canonical task table may be associated with several
+    # records (for example a dependency record beside its project plan).
+    # Read each table once, retaining every associated canonical identity.
+    definitions, task_consumers, pack_records, pack_texts = {}, {}, {}, {}
     for record in records:
         key, body = task_text_for(record)
         if body is None:
             continue
-        # Pack identity includes its canonical record, not just its path.
-        pack = (key, str(record.ref))
-        pack_by_ref[str(record.ref)] = pack
+        pack_records.setdefault(key, []).append(record)
+        pack_texts[key] = body
+    for key, body in sorted(pack_texts.items()):
         for row in read_task_rows(body):
             if not row.task_id:
                 continue
-            definitions.setdefault(row.task_id, {}).setdefault(pack, []).append(
-                (record, row))
+            definitions.setdefault(row.task_id, {}).setdefault(key, []).append(row)
             for dep_id in depends_on_ids(row):
-                consuming_packs.setdefault(dep_id, set()).add(pack)
-                task_consumers.setdefault(dep_id, []).append((key, record, row))
-    for edge in edges:
-        source_pack = pack_by_ref.get(str(edge.source))
-        if source_pack is not None and edge.target.kind in ("task", "dependency"):
-            consuming_packs.setdefault(edge.target.id, set()).add(source_pack)
+                task_consumers.setdefault(dep_id, []).append((key, row))
 
     def task_dependency(task_id):
         # An explicit task/dependency record may carry the task pin.
@@ -1265,60 +1297,67 @@ def dependencies_from_canonical(batch, task_texts=None):
         by_pack = definitions.get(task_id, {})
         if not by_pack:
             return None, False
-        direct = [pack for pack in by_pack if pack[1] == dep.name]
-        if direct:
-            candidates = direct
-        elif len(by_pack) == 1:
-            candidates = list(by_pack)
-        else:
-            # A consumer's stale copy cannot displace the sole other
-            # defining pack. If that distinction is not unique, report
-            # ambiguity rather than infer an owner from row order.
-            candidates = [pack for pack in by_pack
-                          if pack not in consuming_packs.get(task_id, set())]
+        direct = [key for key in by_pack
+                  if any(str(record.ref) == dep.name for record in pack_records[key])]
+        # Only the dependency record's own canonical table or a unique
+        # defining table resolves ownership. Consuming a task says nothing
+        # about ownership: an owner may have ordinary intra-pack dependencies.
+        candidates = direct or list(by_pack)
         if len(candidates) != 1:
             return None, True
-        pack = candidates[0]
-        rows = by_pack[pack]
-        if len(rows) != 1 or not rows[0][1].well_formed:
+        key = candidates[0]
+        rows = by_pack[key]
+        if len(rows) != 1 or not rows[0].well_formed:
             return None, True
-        record, row = rows[0]
-        return (pack[0], record, row), False
+        return (key, rows[0]), False
 
-    for task_id, uses in sorted(task_consumers.items()):
+    # Table references resolve by the existing unqualified-ID rules. An
+    # edge, by contrast, already names an exact typed dependency and must
+    # join that record even when no task row repeats the relationship.
+    projections = {}
+    for task_id, uses in task_consumers.items():
         dep = task_dependency(task_id)
+        projections[dep.name] = (task_id, dep, uses)
+    for edge in edges:
+        name = str(edge.target)
+        if edge.target.kind in ("task", "dependency") and name in record_deps:
+            projections.setdefault(name, (edge.target.id, record_deps[name], ()))
+
+    for _, (task_id, dep, uses) in sorted(projections.items()):
         owner, ambiguous = resolve_owner(task_id, dep)
         consumers = unique((*dep.consumers, *(
-            f"{record.ref} task {row.task_id}" for _, record, row in uses)))
-        evidence = list(dep.evidence) + [f"{key}:{row.line}" for key, _, row in uses]
+            f"{record.ref} task {row.task_id}" for key, row in uses
+            for record in pack_records[key])))
+        evidence = list(dep.evidence) + [f"{key}:{row.line}" for key, row in uses]
         state, release, releases, lanes = dep.state, dep.release, dep.releases, dep.lanes
         if owner is not None:
-            key, record, row = owner
+            key, row = owner
             progress = row.progress or ""
             match = re.search(r"\[(?!x\]| \])([A-Za-z][A-Za-z-]*)\]", progress)
             state = (match.group(1) if match else
                      "done" if progress.startswith("[x]") else
                      "open" if progress.startswith("[ ]") else None)
             evidence.append(f"{key}:{row.line}")
-            owner_facts = record_deps[str(record.ref)]
-            releases = unique((*releases, *owner_facts.releases))
-            lanes = unique((*lanes, *owner_facts.lanes))
+            for record in pack_records[key]:
+                owner_facts = record_deps[str(record.ref)]
+                releases = unique((*releases, *owner_facts.releases))
+                lanes = unique((*lanes, *owner_facts.lanes))
             release = one(releases)
             if len(releases) > 1:
                 evidence.append(
                     f"ambiguous releases for {task_id}: {', '.join(releases)}")
         elif ambiguous:
             locations = unique(
-                f"{pack[0]}:{row.line}"
-                for pack, rows in definitions[task_id].items()
-                for _, row in rows)
+                f"{key}:{row.line}"
+                for key, rows in definitions[task_id].items()
+                for row in rows)
             evidence.append(f"ambiguous task ownership for {task_id}: "
                             + ", ".join(locations))
             # Never keep a stale scalar from the dependency record when
             # the task's current owner is ambiguous. Pin stays independent.
             state = release = None
-            for rows in definitions[task_id].values():
-                for record, _ in rows:
+            for key in definitions[task_id]:
+                for record in pack_records[key]:
                     possible = record_deps[str(record.ref)]
                     releases = unique((*releases, *possible.releases))
                     lanes = unique((*lanes, *possible.lanes))
@@ -1442,18 +1481,17 @@ def build_roster(members, observations, settings, now, *,
             continue
         key = (message.to_role, message.to_session)
         target = entries.get(key)
-        if target is None:
-            # Role-only addressing: fall back to the declared/observed
-            # entry for that role with no session, else create the
-            # addressed actor explicitly rather than losing the obligation.
-            target = entries.get((message.to_role, None))
+        # Never substitute a generic role entry for a named session.
+        # Role-only addressing already has its own exact (role, None) key.
         if target is None:
             target = _blank_entry(message.to_role, message.to_session)
-            if expected_run is not None:
-                target["runs"].append(expected_run)
             if logical_board:
                 target["boards"].append(logical_board)
             entries[key] = target
+        if message.run not in target["runs"]:
+            target["runs"].append(message.run)
+        if item.segment_issue not in target["segments"]:
+            target["segments"].append(item.segment_issue)
         if message.message_id not in target["waiting_on"]:
             target["waiting_on"].append(message.message_id)
     for entry in entries.values():

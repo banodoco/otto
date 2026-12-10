@@ -288,6 +288,37 @@ class QuietTests(unittest.TestCase):
         self.assertIn("missed 1 of 1", quiet[0]["observed"])
 
 
+    def test_tick_type_setting_cannot_promote_ordinary_activity(self):
+        at = lambda hh, mm: NOW.replace(hour=hh, minute=mm)
+        status = obs(msg("progress", kind="STATUS", body="still working\n"),
+                     1, at(10, 5))
+        settings = self._single_slot_settings()
+        for kind in ("STATUS", "ACK", "REQUEST", "DONE", "DECISION", "BLOCKED"):
+            with self.subTest(kind=kind):
+                with self.assertRaisesRegex(HealthError, "tick_types.*ordinary board"):
+                    health_settings({"tick_types": [kind]})
+        # Even a direct settings instance bypassing normalisation cannot
+        # make a progress post serve the slot or appear as last_tick_at.
+        unsafe = health.HealthSettings(
+            {**settings.values, "tick_types": ["STATUS"]}, settings.sources)
+        report = board_health([status], unsafe, now=at(10, 10))
+        self.assertIsNone(report["roster"][0]["last_tick_at"])
+        self.assertEqual(signals(report, "quiet")[0]["coverage"], "complete")
+        self.assertIn("missed 1 of 1", signals(report, "quiet")[0]["observed"])
+        # A configurable extension can carry explicit evidence, but its
+        # name alone cannot turn an ordinary timestamp into a tick receipt.
+        extension = health_settings({**settings.values, "tick_types": ["CHECK-IN"]})
+        bare = obs(msg("check", kind="CHECK-IN", body="progress\n"), 1, at(10, 5))
+        report = board_health([bare], extension, now=at(10, 10))
+        self.assertIsNone(report["roster"][0]["last_tick_at"])
+        self.assertEqual(len(signals(report, "quiet")), 1)
+        explicit = obs(msg("check", kind="CHECK-IN",
+                           body="tick-started: 2026-12-10T10:05:00Z\n"),
+                       1, at(10, 5))
+        report = board_health([explicit], extension, now=at(10, 10))
+        self.assertEqual(signals(report, "quiet"), [])
+        self.assertEqual(report["roster"][0]["last_tick_at"], at(10, 5).isoformat())
+
     def test_future_and_conflicting_tick_evidence_never_enters_roster(self):
         settings = self._single_slot_settings()
         at = lambda hh, mm: NOW.replace(hour=hh, minute=mm)
@@ -691,15 +722,41 @@ class MergeTests(unittest.TestCase):
         self.assertEqual(len(signals(report, "merge-without-review")), 1)
 
     def test_workflow_not_requiring_acceptance_needs_no_review(self):
-        settings = self._assigned_settings()
-        merge = self._workflow_merge(workflow="docs-only")
+        # The exemption comes from an independent task/workflow declaration,
+        # not the close itself. An unrelated assignment does not block it.
+        settings = self._assigned_settings(
+            task_workflows={"HB-10": "docs-only"})
+        merge = self.merge("task: HB-10\nhead: abc123\nevidence: proof-1\n"
+                           "workflow: docs-only\n")
         report = board_health([merge], settings, now=NOW)
         self.assertEqual(signals(report, "merge-without-review"), [])
         self.assertEqual(signals(report, "closed-line"), [])
-        # The same merge under a required workflow still needs acceptance.
-        required = self._workflow_merge(workflow="standard")
+        # The same task cannot change its workflow by posting a different close.
+        required = self.merge("task: HB-10\nhead: abc123\nevidence: proof-1\n"
+                              "workflow: standard\n")
         report = board_health([required], settings, now=NOW)
         self.assertEqual(len(signals(report, "merge-without-review")), 1)
+
+    def test_merge_cannot_exempt_itself_from_assigned_or_undeclared_review(self):
+        claimed = self._workflow_merge(workflow="docs-only")
+        for settings in (self._assigned_settings(),
+                         self._assigned_settings(task_workflows={"HB-9": "docs-only"}),
+                         self._assigned_settings(review_assignments=[]),
+                         self._assigned_settings(review_assignments=[],
+                                                 task_workflows={"HB-9": "standard"})):
+            with self.subTest(settings=settings.values):
+                report = board_health([claimed], settings, now=NOW)
+                self.assertEqual(len(signals(report, "merge-without-review")), 1)
+                self.assertEqual(signals(report, "closed-line"), [])
+        # Wrong head/round in the self-described exemption cannot evade an
+        # assignment that names an exact candidate and round.
+        settings = self._assigned_settings(review_assignments=[{
+            "task": "HB-9", "head": "other-head", "reviewer_role": "manager",
+            "round": "r2", "workflow": "standard"}])
+        self.assertEqual(len(signals(board_health([claimed], settings, now=NOW),
+                                     "merge-without-review")), 1)
+        with self.assertRaisesRegex(HealthError, "undeclared review_workflows"):
+            health_settings({"task_workflows": {"HB-9": "docs-only"}})
 
 
     def test_missing_round_and_empty_review_context_are_not_wildcards(self):
@@ -903,8 +960,12 @@ class MovedDependencyTests(unittest.TestCase):
         consumer_tasks = header + (
             "| HB-9 build | N | DT-1 | scope | proof | [ ] |\n"
             "| DT-1 local copy | N | — | scope | proof | [ ] |\n")
+        # A typed dependency record beside the owning task table is
+        # canonical ownership evidence; a consumer's use is not.
+        dependency = Record(RecordRef("dependency", "DT-1"),
+                            SourceLocation("projects/owner-proj/dt-1.md", 1))
         deps = health.dependencies_from_canonical(
-            RecordBatch((owner, consumer), ()),
+            RecordBatch((owner, consumer, dependency), ()),
             task_texts={"projects/owner-proj/tasks.md": owner_tasks,
                         "projects/consumer-proj/tasks.md": consumer_tasks})
         dep = next(d for d in deps if d.matches("DT-1"))
@@ -939,7 +1000,8 @@ class MovedDependencyTests(unittest.TestCase):
                                SourceLocation(
                                    "projects/consumer-proj/plan.md", 1),
                                status="active"),
-            "dep": Record(dep_ref, SourceLocation("deps/dt-1.md", 1),
+            "dep": Record(dep_ref,
+                          SourceLocation("projects/owner-proj/dt-1.md", 1),
                           status="active", fields={"Pin": "pin-owner"}),
         }
         header = ("# Tasks\n\n"
@@ -949,7 +1011,8 @@ class MovedDependencyTests(unittest.TestCase):
         texts = {
             "projects/owner-proj/tasks.md": header + (
                 "| DT-1 land | N | — | scope | proof | "
-                "[BLOCKED] waiting |\n"),
+                "[BLOCKED] waiting |\n"
+                "| DT-2 build | N | DT-1 | scope | proof | [ ] |\n"),
             "projects/consumer-proj/tasks.md": header + (
                 "| HB-9 build | N | DT-1 | scope | proof | [ ] |\n"
                 "| DT-1 local copy | N | — | scope | proof | [ ] |\n"),
@@ -960,7 +1023,8 @@ class MovedDependencyTests(unittest.TestCase):
     def test_task_ownership_independent_of_record_order_both_ways(self):
         # Reversing record order must not let the consumer's stale
         # DT-1 row (state open) win over the owner's BLOCKED row:
-        # ownership comes from consumer context, not iteration order.
+        # ownership comes from the typed record's canonical table, not
+        # consumer context or iteration order (owner itself consumes DT-1).
         from otto.records import RecordBatch
 
         for order in (("owner", "consumer", "dep"),
@@ -1164,7 +1228,10 @@ class MovedDependencyTests(unittest.TestCase):
 
         records, texts = self._task_pack_fixture(("owner", "consumer", "dep"))
         owner, consumer, dependency = records
-        stale = Record(dependency.ref, dependency.source, status="open",
+        # This stale record is not located in a defining pack, so it
+        # supplies no canonical ownership evidence for the duplicate rows.
+        stale = Record(dependency.ref, SourceLocation("deps/dt-1.md", 1),
+                       status="open",
                        fields={"Pin": "pin-owner", "release": "release:r1"})
         alternate = Record(RecordRef("project", "alternate"),
                            SourceLocation("projects/alternate/plan.md", 1),
@@ -1195,8 +1262,12 @@ class MovedDependencyTests(unittest.TestCase):
             self.assertEqual(len(signals(report, "moved-dependency")), 2)
             self.assertTrue(all(f["coverage"] == "unknown"
                                 for f in signals(report, "moved-dependency")))
-        # With one owner the state is known, but two releases still cannot
-        # select the stale explicit release from the dependency record.
+        # With one defining table the state is known, but two releases
+        # still cannot select the stale explicit release from the record.
+        # Remove the consumer's duplicate definition, not its dependency.
+        texts["projects/consumer-proj/tasks.md"] = "\n".join(
+            line for line in texts["projects/consumer-proj/tasks.md"].splitlines()
+            if "DT-1 local copy" not in line)
         deps = health.dependencies_from_canonical(
             RecordBatch((owner, consumer, stale), tuple(relations)),
             task_texts=texts)
@@ -1204,6 +1275,80 @@ class MovedDependencyTests(unittest.TestCase):
         self.assertEqual(dep.state, "BLOCKED")
         self.assertIsNone(dep.release)
         self.assertEqual(dep.releases, ("release:r1", "release:r2"))
+
+    def test_consuming_owner_does_not_make_nonconsuming_stale_copy_authoritative(self):
+        from otto.ids import RecordRef, SourceLocation
+        from otto.records import Record, RecordBatch
+
+        (owner, consumer, dependency), texts = self._task_pack_fixture(
+            ("owner", "consumer", "dep"))
+        stale_copy = Record(RecordRef("project", "stale-copy"),
+                            SourceLocation("projects/stale-copy/plan.md", 1))
+        detached = Record(dependency.ref, SourceLocation("deps/dt-1.md", 1),
+                          status="open", fields={"Pin": "pin-owner"})
+        consumer_text = texts["projects/consumer-proj/tasks.md"]
+        texts["projects/stale-copy/tasks.md"] = "\n".join(
+            line for line in consumer_text.splitlines() if "HB-9 build" not in line)
+        texts["projects/consumer-proj/tasks.md"] = "\n".join(
+            line for line in consumer_text.splitlines() if "DT-1 local copy" not in line)
+        records = (owner, stale_copy, consumer, detached)
+        for order in (records, tuple(reversed(records))):
+            deps = health.dependencies_from_canonical(RecordBatch(order, ()),
+                                                       task_texts=texts)
+            dep = next(d for d in deps if d.name == "dependency:DT-1")
+            self.assertIsNone(dep.state)
+            self.assertIsNone(dep.release)
+            self.assertIn("projects/owner-proj/tasks.md", " ".join(dep.evidence))
+            self.assertIn("projects/stale-copy/tasks.md", " ".join(dep.evidence))
+            report = board_health([], health_settings({
+                "expected_dependency_states": {"dependency:DT-1": "open"}}),
+                now=NOW, canonical_dependencies=deps)
+            self.assertEqual(len(signals(report, "moved-dependency")), 1)
+            self.assertEqual(signals(report, "moved-dependency")[0]["coverage"], "unknown")
+
+    def test_relationship_only_dependency_joins_current_typed_task_facts(self):
+        from otto.ids import RecordRef, SourceLocation
+        from otto.records import Record, RecordBatch, RelationshipRow
+
+        (owner, consumer, dependency), texts = self._task_pack_fixture(
+            ("owner", "consumer", "dep"))
+        # No task row consumes DT-1, and the relationship source has no
+        # task table. Neither condition may exclude the typed edge target.
+        texts = {"projects/owner-proj/tasks.md": "\n".join(
+            line for line in texts["projects/owner-proj/tasks.md"].splitlines()
+            if "DT-2 build" not in line)}
+        detached = Record(dependency.ref, SourceLocation("deps/dt-1.md", 1),
+                          status="open", fields={"Pin": "pin-owner"})
+        colliding = Record(RecordRef("project", "DT-1"),
+                           SourceLocation("projects/unrelated/plan.md", 1), status="open")
+        lane = RecordRef("lane", "owner-lane")
+        release = RecordRef("release", "r2")
+        edges = (
+            RelationshipRow(consumer.ref, "depends-on", detached.ref, "consumer",
+                            "projects/consumer-proj/plan.md", 7),
+            RelationshipRow(release, "has-lane", lane, "delivery", "release.md", 3),
+            RelationshipRow(lane, "includes-project", owner.ref, "included", "lane.md", 4),
+        )
+        records = (owner, consumer, detached, colliding)
+        for order, rows in ((records, edges), (tuple(reversed(records)), tuple(reversed(edges)))):
+            deps = health.dependencies_from_canonical(RecordBatch(order, rows), task_texts=texts)
+            by_name = {d.name: d for d in deps}
+            dep = by_name["dependency:DT-1"]
+            self.assertEqual(dep.state, "BLOCKED")
+            self.assertEqual(dep.release, "release:r2")
+            self.assertEqual(dep.pin, "pin-owner")
+            self.assertIn("project:consumer-proj", dep.consumers)
+            self.assertIn("projects/consumer-proj/plan.md:7", dep.evidence)
+            self.assertIn("projects/owner-proj/tasks.md:5", dep.evidence)
+            self.assertEqual(by_name["project:DT-1"].state, "open")
+            report = board_health([], health_settings({
+                "expected_dependency_states": {"dependency:DT-1": "open"},
+                "expected_dependency_releases": {"dependency:DT-1": "release:r1"}}),
+                now=NOW, canonical_dependencies=deps)
+            findings = signals(report, "moved-dependency")
+            self.assertEqual(len(findings), 2)
+            self.assertTrue(all(f["coverage"] == "complete" for f in findings))
+
 
 class RosterTests(unittest.TestCase):
     def test_declared_silent_member_stays_visible_and_waits(self):
@@ -1262,6 +1407,24 @@ class RosterTests(unittest.TestCase):
         roster = {e["subject"]: e for e in report["roster"]}
         self.assertIn("ask-late", roster["late/late-1"]["waiting_on"])
         self.assertFalse(roster["late/late-1"]["declared"])
+
+    def test_named_silent_recipient_is_not_replaced_by_role_only_binding(self):
+        settings = health_settings({"members": [{"role": "lead"}]})
+        exact = obs(msg("ask-exact", to="lead", to_session="lead-9", kind="REQUEST"),
+                    1, NOW - timedelta(hours=2))
+        generic = obs(msg("ask-role", frm_session=None, to="lead",
+                          to_session=None, kind="REQUEST"),
+                      2, NOW - timedelta(hours=1))
+        report = board_health([exact, generic], settings, now=NOW,
+                              expected_run="run-1", logical_board="board-1")
+        roster = {entry["subject"]: entry for entry in report["roster"]}
+        self.assertEqual(roster["lead"]["waiting_on"], ["ask-role"])
+        entry = roster["lead/lead-9"]
+        self.assertEqual(entry["waiting_on"], ["ask-exact"])
+        self.assertEqual(entry["runs"], ["run-1"])
+        self.assertEqual(entry["boards"], ["board-1"])
+        self.assertFalse(entry["declared"])
+        self.assertIsNone(entry["last_post_at"])
 
     def test_retired_binding_gets_no_quiet_and_custody_is_preserved(self):
         members = [{"role": "worker", "session": "work-1", "host": "omp-relay",
