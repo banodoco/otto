@@ -9,12 +9,13 @@ import unittest
 from otto.boards import (BoardMessage, ConditionalBoardReader, FetchResult,
                          format_message)
 from otto.cli import main
-from otto.health import (DEFAULT_SETTINGS, HealthError, ObservedMessage,
-                         board_health, collect_from_board, health_settings,
-                         load_fixture, load_settings)
+from otto.health import (DEFAULT_SETTINGS, CanonicalDependency, HealthError,
+                         ObservedMessage, board_health, collect_from_board,
+                         health_settings, load_fixture, load_settings)
 
 NOW = "2026-12-10T12:00:00+00:00"
-EXTRA_TYPES = {"MERGED": "Accepted task integrated.", "REVIEW": "Review round."}
+EXTRA_TYPES = {"MERGED": "Accepted task integrated.", "REVIEW": "Review round.",
+               "TICK": "Scheduled tick started."}
 
 
 def msg(mid, *, frm="worker", frm_session="w-1", to="manager", to_session="m-1",
@@ -50,30 +51,41 @@ def fixture_observations():
         items.append(obs(message, cid, at))
 
     # Worker serves its daily 10:00 slot on Dec 9 and Dec 10 (late tick 10:05).
-    add(msg("w-dec9", body="tick\n"), "2026-12-09 10:05")
-    add(msg("w-dec10", body="tick\n"), "2026-12-10 10:05")
+    # Only explicit TICK evidence serves a slot; ordinary STATUS would not.
+    add(msg("w-dec9", mtype="TICK", body="tick\n"), "2026-12-09 10:05")
+    add(msg("w-dec10", mtype="TICK", body="tick\n"), "2026-12-10 10:05")
     add(msg("lead-dec9", frm="lead", frm_session="lead-1", to="manager",
-            body="tick\n"), "2026-12-09 10:06")
+            mtype="TICK", body="tick\n"), "2026-12-09 10:06")
     add(msg("lead-dec10", frm="lead", frm_session="lead-1", to="manager",
-            body="tick\n"), "2026-12-10 10:06")
+            mtype="TICK", body="tick\n"), "2026-12-10 10:06")
     # Unanswered ask to the lead (36h old); a bystander's reply does not answer it.
     add(msg("ask-lead", frm="manager", frm_session="m-1", to="lead",
             to_session="lead-1", mtype="REQUEST", body="decide please\n"),
         "2026-12-09 00:00")
     add(msg("not-an-answer", frm="worker", to="lead", to_session="lead-1",
             mtype="STATUS", reply_to="ask-lead"), "2026-12-09 01:00")
-    # Answered ask: the addressed worker replies with reply_to.
+    # Negative witness: the addressed Lead's STATUS/progress reply_to does
+    # NOT answer the ask, and the asker's incidental STATUS supersession
+    # text does not supersede it either.
+    add(msg("lead-progress", frm="lead", frm_session="lead-1", to="manager",
+            mtype="STATUS", reply_to="ask-lead",
+            body="still investigating\n"), "2026-12-09 05:00")
+    add(msg("asker-status-supersede", frm="manager", frm_session="m-1",
+            to="lead", to_session="lead-1", mtype="STATUS",
+            body="supersedes: ask-lead\nnever mind\n"), "2026-12-09 06:00")
+    # Answered ask: the addressed worker answers with a DONE reply_to.
     add(msg("ask-worker", frm="manager", frm_session="m-1", to="worker",
             to_session="w-1", mtype="REQUEST"), "2026-12-09 02:00")
-    add(msg("ans-worker", to="manager", mtype="STATUS", reply_to="ask-worker"),
+    add(msg("ans-worker", to="manager", mtype="DONE", reply_to="ask-worker"),
         "2026-12-09 03:00")
-    # Superseded ask: the original asker supersedes it by exact body line.
+    # Superseded ask: the original asker supersedes it by exact body line
+    # in a declared supersession type.
     add(msg("ask-old", frm="manager", frm_session="m-1", to="worker",
             to_session="w-1", mtype="REQUEST"), "2026-12-08 00:00")
     add(msg("ask-new", frm="manager", frm_session="m-1", to="worker",
             to_session="w-1", mtype="REQUEST", body="supersedes: ask-old\nnew wording\n"),
         "2026-12-08 01:00")
-    add(msg("ans-new", to="manager", mtype="STATUS", reply_to="ask-new"),
+    add(msg("ans-new", to="manager", mtype="DONE", reply_to="ask-new"),
         "2026-12-08 02:00")
     # Merge without an accepting review and missing the evidence close field.
     add(msg("merge-bad", mtype="MERGED", to="manager",
@@ -82,14 +94,13 @@ def fixture_observations():
     add(msg("prose-review", frm="manager", frm_session="m-1", mtype="REVIEW",
             to="worker", body="looks like we ACCEPT this overall\n"),
         "2026-12-10 09:30")
-    # Merge with every close field and an exact accepting review.
+    # Valid PRE-MERGE independent acceptance, then the merge it accepts.
+    add(msg("review-good", frm="manager", frm_session="m-1", mtype="REVIEW",
+            to="worker", body="task: HB-4\nhead: abc123\nverdict: ACCEPT\n"),
+        "2026-12-10 10:00")
     add(msg("merge-good", mtype="MERGED", to="manager",
             body="task: HB-4\nhead: abc123\nevidence: tests pass\n"),
         "2026-12-10 10:30")
-    add(msg("review-good", frm="manager", frm_session="m-1", mtype="REVIEW",
-            to="worker", reply_to="merge-good",
-            body="task: HB-4\nhead: abc123\nverdict: ACCEPT\n"),
-        "2026-12-10 11:00")
     # Moved dependency pin.
     add(msg("dep-note", body="dependency-pin: DT-3b=xyz999\n"), "2026-12-10 08:00")
     return items
@@ -117,7 +128,13 @@ def signals(report, name):
 
 class SignalTests(unittest.TestCase):
     def test_every_signal_raised_on_fixture_board(self):
-        report = board_health(fixture_observations(), settings(), now=NOW)
+        # Moved dependency comes from canonical state, not the board's
+        # dependency-pin text (the dep-note post alone would prove nothing).
+        canonical = [CanonicalDependency(
+            name="DT-3b", pin="xyz999", consumers=("boards lane",),
+            evidence=("canonical DT-3b record",))]
+        report = board_health(fixture_observations(), settings(), now=NOW,
+                              canonical_dependencies=canonical)
         self.assertEqual({name: report["signals"][name] for name in
                           ("quiet", "unanswered-ask", "merge-without-review",
                            "closed-line", "moved-dependency")},
@@ -137,6 +154,7 @@ class SignalTests(unittest.TestCase):
         moved = signals(report, "moved-dependency")[0]
         self.assertEqual(moved["subject"], "DT-3b")
         self.assertIn("xyz999", moved["observed"])
+        self.assertIn("boards lane", moved["scope"])
         self.assertIn("boards lane", moved["next_action"])
 
     def test_answered_and_superseded_asks_are_not_finding(self):
@@ -158,12 +176,16 @@ class SignalTests(unittest.TestCase):
                               now=NOW)
         load = signals(report, "load")
         self.assertTrue(load)
-        self.assertEqual(load[0]["threshold"], "load_max_per_actor=2")
+        self.assertIn("load_max_per_actor=2", load[0]["threshold"])
         self.assertEqual(load[0]["config_source"], "test settings")
+        self.assertEqual(report["signal_coverage"]["load"]["state"],
+                         "measured-unhealthy")
         relaxed = board_health(fixture_observations(),
                                settings(load_max_per_actor=1000,
                                         load_max_total=1000), now=NOW)
         self.assertEqual(signals(relaxed, "load"), [])
+        self.assertEqual(relaxed["signal_coverage"]["load"]["state"],
+                         "measured-healthy")
 
     def test_thresholds_come_from_settings(self):
         # Raising quiet_missed_slots above the two missed slots clears quiet.
@@ -185,7 +207,8 @@ class SignalTests(unittest.TestCase):
     def test_defaults_name_every_setting_not_in_dev_declaration(self):
         self.assertEqual(set(DEFAULT_SETTINGS), {
             "quiet_missed_slots", "quiet_window_hours", "slot_lateness_minutes",
-            "unanswered_ask_after_hours", "ask_types", "load_window_hours",
+            "unanswered_ask_after_hours", "ask_types", "answer_types",
+            "supersession_types", "tick_types", "load_window_hours",
             "load_max_total", "load_max_per_actor", "merge_types",
             "review_types", "reviewer_roles", "close_required_fields",
             "members", "expected_dependency_pins", "dependency_consumers"})
@@ -205,13 +228,33 @@ class SignalTests(unittest.TestCase):
         self.assertEqual(lead["host"], "omp")
         self.assertEqual(lead["binding_generation"], 3)
         self.assertEqual(lead["waiting_on"], ["ask-lead"])
+        # last_tick_at comes only from explicit TICK evidence, never from
+        # the member's latest ordinary post.
+        self.assertEqual(lead["last_tick_at"], "2026-12-10T10:06:00+00:00")
+        self.assertEqual(lead["coverage"]["target_activity"], "unknown")
         worker = by_subject["worker/w-1"]
         self.assertEqual(worker["last_post_at"], "2026-12-10T10:30:00+00:00")
+        self.assertEqual(worker["last_tick_at"], "2026-12-10T10:05:00+00:00")
         self.assertFalse(any(e["declared"] is False and e["role"] == "worker"
                              for e in report["roster"]))
 
+    def test_parsed_unknown_wake_type_remains_eligible_evidence(self):
+        # HB-2a's unknown-type fallback for a parsed message means only
+        # "no declared wake semantics", after its run matched; such a
+        # MERGED post is still health evidence (unlike wrong-run posts).
+        message = msg("merge-x", mtype="MERGED", body="task: HB-1\nhead: abc\n")
+        item = ObservedMessage(
+            message=message, comment_id=1, segment_issue=132,
+            observed_at=_t("2026-12-10T11:00:00+00:00"), body=message.body,
+            classification="filtered_unknown_type",
+            reason="type 'MERGED' has no declared wake semantics")
+        report = board_health([item], health_settings(), now=NOW)
+        subjects = {f["subject"] for f in signals(report, "merge-without-review")}
+        self.assertIn("merge-x", subjects)
+        self.assertEqual(report["diagnostics"], [])
+
     def test_live_untimed_ticks_report_unknown_coverage_not_quiet(self):
-        live = obs(msg("w-live"), 1, None)
+        live = obs(msg("w-live", mtype="TICK"), 1, None)
         declared = settings(members=[{"role": "worker", "session": "w-1",
                                       "slots": [600]}])
         report = board_health([live], declared, now=NOW)
@@ -231,16 +274,23 @@ class SignalTests(unittest.TestCase):
 
 
 class SettingsSourceTests(unittest.TestCase):
-    def test_declaration_then_settings_file_precedence(self):
+    def test_settings_file_over_defaults_and_declaration_is_not_health(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
+            # A boards.health table is NOT a supported workspace location:
+            # ordinary workspace validation rejects it, and health settings
+            # loading ignores the declaration entirely.
             (root / "otto.toml").write_text(
                 "version = 1\n\n[boards.health]\nquiet_missed_slots = 7\n",
                 encoding="utf-8")
             from_settings = load_settings(root)
-            self.assertEqual(from_settings.get("quiet_missed_slots"), 7)
+            self.assertEqual(from_settings.get("quiet_missed_slots"),
+                             DEFAULT_SETTINGS["quiet_missed_slots"])
             self.assertEqual(from_settings.source("quiet_missed_slots"),
-                             "boards.health")
+                             "default (otto/health.py)")
+            from otto.config import load_workspace
+            with self.assertRaises(Exception):
+                load_workspace(root, validate_registrations=False)
             override = root / "override.json"
             override.write_text(json.dumps({"quiet_missed_slots": 9}),
                                 encoding="utf-8")
@@ -301,6 +351,52 @@ class LiveBoardTests(unittest.TestCase):
             self.assertEqual(fresh_stats["cache_misses"], 0)
             self.assertGreater(fresh_stats["cache_hits"], 0)
 
+    def test_wrong_run_messages_are_diagnostics_only_never_evidence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp) / "cache"
+
+            def comment(cid, message):
+                return {"id": cid, "body": format_message(message),
+                        "user": {"login": "poster"},
+                        "html_url": f"https://example.test/c/{cid}"}
+
+            comments = [
+                comment(5, msg("ask-1", frm="manager", frm_session="m-1",
+                               to="lead", to_session="lead-1",
+                               mtype="REQUEST")),
+                # Wrong-run DECISION replying to ask-1: must not discharge it.
+                comment(6, msg("wrong-answer", frm="lead", frm_session="lead-1",
+                               to="manager", to_session="m-1", mtype="DECISION",
+                               reply_to="ask-1", run="run-2")),
+                # Same-run message to another participant stays eligible.
+                comment(7, msg("peer-note", frm="stranger", frm_session="s-9",
+                               to="lead", to_session="lead-1")),
+                comment(8, msg("ghost-note", frm="ghost2", frm_session="g-2",
+                               to="lead", to_session="lead-1", run="run-2")),
+            ]
+            reader = ConditionalBoardReader(Transport(comments), scope="s",
+                                            cache_dir=cache)
+            observations, _ = collect_from_board(
+                reader, repository="example/repo", root_issue=132, run="run-1")
+            by_id = {o.message.message_id: o for o in observations if o.message}
+            self.assertEqual(by_id["wrong-answer"].classification,
+                             "filtered_wrong_run")
+            self.assertIn("run-2", by_id["wrong-answer"].reason)
+            report = board_health(observations, health_settings(), now=NOW,
+                                  expected_run="run-1")
+            ask_subjects = {f["subject"] for f in signals(report, "unanswered-ask")}
+            self.assertIn("ask-1", ask_subjects)
+            roster_subjects = {e["subject"] for e in report["roster"]}
+            self.assertNotIn("ghost2/g-2", roster_subjects)
+            self.assertIn("stranger/s-9", roster_subjects)
+            diagnostic_ids = {d["message_id"] for d in report["diagnostics"]}
+            self.assertEqual(diagnostic_ids, {"wrong-answer", "ghost-note"})
+            # Untimed live load is unevaluable, never healthy.
+            self.assertEqual(report["signal_coverage"]["load"]["state"],
+                             "unevaluable")
+            self.assertEqual(signals(report, "load")[0]["coverage"],
+                             "unevaluable")
+
 
 class FixtureAndCliTests(unittest.TestCase):
     def write_fixture(self, root, observations):
@@ -317,7 +413,7 @@ class FixtureAndCliTests(unittest.TestCase):
             root = Path(tmp)
             path = self.write_fixture(root, fixture_observations())
             loaded = load_fixture(path, extra_types=EXTRA_TYPES)
-            self.assertEqual(len(loaded), 16)
+            self.assertEqual(len(loaded), 18)
             report = board_health(loaded, settings(), now=NOW)
             self.assertEqual(report["signals"]["unanswered-ask"], 1)
             bad = root / "bad.json"
@@ -331,7 +427,7 @@ class FixtureAndCliTests(unittest.TestCase):
             root = Path(tmp)
             (root / "otto.toml").write_text(
                 'version = 1\n\n[boards.types]\nMERGED = "merged"\n'
-                'REVIEW = "review"\n', encoding="utf-8")
+                'REVIEW = "review"\nTICK = "scheduled tick"\n', encoding="utf-8")
             fixture = self.write_fixture(root, fixture_observations())
             settings_file = root / "health.json"
             settings_file.write_text(json.dumps({

@@ -5,24 +5,37 @@ health signals -- quiet sessions, unanswered asks, load, merges without an
 accepting review, closed lines, and moved dependencies. Thresholds are
 workspace settings.
 
-Settings live under ``[boards.health]`` in the workspace declaration
-(``otto.toml``). They are read with the raw declaration reader
-(``otto.config.read_declaration``), the same seam ``otto/runs.py`` uses for
-``[delivery]``, because the closed declaration validator does not yet admit
-a ``boards.health`` table; adding that admission is a ``config.py`` change
-outside this card. Every setting therefore also has an in-module default
-below, used when the declaration carries no health table (as ``dev/otto.toml``
-does not today). A ``--settings`` JSON file, when given, overrides the
-declaration, which overrides the defaults; each finding names the source its
-threshold came from.
+Settings come from this module's defaults, overridden by an explicit
+``--settings`` JSON file (the only supported override path). The workspace
+declaration schema has no health table, and no settings are read from the
+declaration. Each finding names the source its threshold came from.
 
 Live board reads go through HB-2a's ``ConditionalBoardReader`` via
 ``read_board`` (one shared observation, conditional requests, so an unchanged
-board costs no extra quota). HB-2a's observations carry no comment timestamp,
-so live time-based signals report ``coverage: unknown`` for age rather than
-inventing times; ``--fixture`` observations (JSON with ``observed_at``) carry
-real timestamps and exercise the same signal logic exactly. Health is
-read-only: a finding is not authority to act.
+board costs no extra quota). HB-2a's ``classification``/``reason`` verdicts
+are preserved on every observation. Messages HB-2a classifies as inadmissible
+for this run (wrong run, untrusted author, malformed, unknown type) are kept
+only as diagnostics and never contribute to the roster or any signal;
+same-run messages addressed to other participants remain eligible evidence.
+HB-2a's observations carry no comment timestamp, so live time-based signals
+report unknown/unevaluable coverage rather than inventing times; untimed
+load observations are unevaluable, never healthy. ``--fixture`` observations
+(JSON with ``observed_at``) carry real timestamps and exercise the same
+signal logic exactly.
+
+Only explicit scheduled-tick evidence (a tick message type, or an exact
+``scheduled-for``/``tick-started`` body line, or fixture tick metadata)
+serves a declared slot; ordinary STATUS/board activity, controller
+heartbeat and target activity do not. A member whose scheduler coverage is
+declared unknown or unsupported is reported with unknown coverage, never as
+conclusively quiet.
+
+Exit semantics: the command exits 1 when any finding is reported, which
+includes an unevaluable-load finding, and 0 only when every evaluated signal
+is measured healthy. Per-signal state (``signal_coverage`` in JSON, and the
+coverage-by-signal line in text output) distinguishes ``measured-healthy``,
+``measured-unhealthy`` and ``unevaluable``. Health is read-only: a finding
+is not authority to act.
 """
 from __future__ import annotations
 
@@ -32,21 +45,28 @@ import json
 from pathlib import Path
 import re
 
-from .boards import BoardMessage, parse_message, read_board
+from .boards import (ACTIONABLE, BoardMessage, FILTERED_BROADCAST,
+                     FILTERED_MALFORMED, FILTERED_UNBOUND_SESSION,
+                     FILTERED_UNKNOWN_TYPE, FILTERED_UNTRUSTED_AUTHOR,
+                     FILTERED_WRONG_RECIPIENT, FILTERED_WRONG_RUN,
+                     INFORMATIONAL, parse_message, read_board)
 
 
 class HealthError(ValueError):
     """A health setting, fixture or observation is malformed."""
 
 
-# In-module defaults for every setting not declared in dev/otto.toml.
-# Precedence: --settings JSON > [boards.health] in otto.toml > these defaults.
+# In-module defaults. Precedence: --settings JSON > these defaults. The
+# workspace declaration carries no health settings (see module docstring).
 DEFAULT_SETTINGS = {
     "quiet_missed_slots": 2,
     "quiet_window_hours": 48,
     "slot_lateness_minutes": 10,
     "unanswered_ask_after_hours": 24,
     "ask_types": ["REQUEST"],
+    "answer_types": ["DECISION", "DONE"],
+    "supersession_types": ["REQUEST", "DECISION", "DONE"],
+    "tick_types": ["TICK"],
     "load_window_hours": 24,
     "load_max_total": 50,
     "load_max_per_actor": 20,
@@ -62,8 +82,25 @@ DEFAULT_SETTINGS = {
 _INT_SETTINGS = ("quiet_missed_slots", "quiet_window_hours",
                  "slot_lateness_minutes", "unanswered_ask_after_hours",
                  "load_window_hours", "load_max_total", "load_max_per_actor")
-_LIST_SETTINGS = ("ask_types", "merge_types", "review_types",
+_LIST_SETTINGS = ("ask_types", "answer_types", "supersession_types",
+                  "tick_types", "merge_types", "review_types",
                   "reviewer_roles", "close_required_fields")
+
+# HB-2a classifications that make a parsed message eligible health evidence
+# for the whole board. Wrong-recipient, broadcast and unbound-session are
+# recipient-relative wake verdicts: the same-run message is legitimate
+# evidence for other participants. Wrong-run, untrusted-author, malformed
+# and unknown-type verdicts are run/authority boundaries and are not.
+_ELIGIBLE_CLASSIFICATIONS = frozenset({
+    ACTIONABLE, INFORMATIONAL, FILTERED_WRONG_RECIPIENT,
+    FILTERED_BROADCAST, FILTERED_UNBOUND_SESSION})
+FIXTURE_CLASSIFICATION = "fixture"
+
+# Declared custody values that mean the binding no longer holds an actor.
+RETIRED_CUSTODY = frozenset({"retired", "released", "inactive", "ended",
+                             "superseded"})
+
+SCHEDULER_COVERAGES = ("supported", "unknown", "unsupported")
 
 
 def _parse_time(value):
@@ -79,14 +116,17 @@ def _parse_time(value):
             raise HealthError(f"health timestamp must be ISO 8601: {value!r}") from None
     else:
         raise HealthError(f"health timestamp must be ISO 8601: {value!r}")
-    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+    if not parsed.tzinfo:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
 
 
 def _validate_member(raw, where):
     if not isinstance(raw, dict):
         raise HealthError(f"{where}: member must be a table")
     unknown = sorted(set(raw) - {"role", "session", "host", "binding_generation",
-                                  "custody", "slots", "slot_lateness_minutes"})
+                                  "custody", "slots", "slot_lateness_minutes",
+                                  "scheduler_coverage"})
     if unknown:
         raise HealthError(f"{where}: unknown member field(s): {', '.join(unknown)}")
     role, session = raw.get("role"), raw.get("session")
@@ -110,10 +150,15 @@ def _validate_member(raw, where):
     lateness = raw.get("slot_lateness_minutes")
     if lateness is not None and (type(lateness) is not int or lateness < 0):
         raise HealthError(f"{where}: member slot_lateness_minutes must be a nonnegative integer")
+    coverage = raw.get("scheduler_coverage", "supported")
+    if coverage not in SCHEDULER_COVERAGES:
+        raise HealthError(f"{where}: member scheduler_coverage must be one of "
+                          f"{', '.join(SCHEDULER_COVERAGES)}")
     return {"role": role.strip(), "session": session.strip() if session else None,
             "host": host.strip() if host else None,
             "binding_generation": generation, "custody": custody.strip(),
-            "slots": sorted(set(slots)), "slot_lateness_minutes": lateness}
+            "slots": sorted(set(slots)), "slot_lateness_minutes": lateness,
+            "scheduler_coverage": coverage}
 
 
 @dataclass(frozen=True)
@@ -128,7 +173,7 @@ class HealthSettings:
         return self.sources.get(name, "default (otto/health.py)")
 
 
-def health_settings(mapping=None, *, source_label="boards.health"):
+def health_settings(mapping=None, *, source_label="health settings"):
     """Normalise a settings mapping over the in-module defaults, strictly."""
     raw = dict(mapping or {})
     unknown = sorted(set(raw) - set(DEFAULT_SETTINGS))
@@ -173,21 +218,16 @@ def health_settings(mapping=None, *, source_label="boards.health"):
 
 
 def load_settings(root=None, *, settings_file=None):
-    """Effective settings: --settings JSON > [boards.health] > defaults."""
-    merged, label = {}, "boards.health"
-    if root is not None:
-        declaration_path = Path(root) / "otto.toml"
-        if declaration_path.is_file():
-            from .config import read_declaration
-            declaration, _ = read_declaration(declaration_path)
-            boards_table = declaration.get("boards", {})
-            if not isinstance(boards_table, dict):
-                raise HealthError("boards declaration must be a table")
-            health_table = boards_table.get("health", {})
-            if not isinstance(health_table, dict):
-                raise HealthError("boards.health declaration must be a table")
-            merged = dict(health_table)
-    settings = health_settings(merged, source_label=label)
+    """Effective settings: --settings JSON > in-module defaults.
+
+    ``root`` is accepted for call-site symmetry but no health setting is
+    read from the workspace declaration: the declaration schema admits no
+    health table, so health defaults live here and the explicit
+    ``--settings`` file is the only override path. (Workspace declared
+    board *types* under ``[boards.types]`` remain supported and are read
+    by ``board_type_extensions``.)
+    """
+    settings = health_settings()
     if settings_file is not None:
         data = json.loads(Path(settings_file).read_text(encoding="utf-8"))
         if not isinstance(data, dict):
@@ -223,7 +263,13 @@ def board_type_extensions(root):
 @dataclass(frozen=True)
 class ObservedMessage:
     """One board comment as health sees it. ``observed_at`` is None for live
-    HB-2a reads (which carry no timestamp); fixture observations supply it."""
+    HB-2a reads (which carry no timestamp); fixture observations supply it.
+
+    ``classification``/``reason`` preserve HB-2a's verdict (``fixture`` for
+    curated fixture observations). Only eligible classifications contribute
+    to health conclusions; inadmissible observations are diagnostics only.
+    ``tick_started_at``/``scheduled_for`` are explicit scheduled-tick
+    metadata when a fixture or body line supplies them."""
     message: BoardMessage | None
     comment_id: int
     segment_issue: int
@@ -231,10 +277,48 @@ class ObservedMessage:
     observed_at: datetime | None = None
     url: str | None = None
     body: str = ""
+    classification: str = FIXTURE_CLASSIFICATION
+    reason: str = ""
+    tick_started_at: datetime | None = None
+    scheduled_for: datetime | None = None
 
     @property
     def evidence(self):
         return self.url or f"issue {self.segment_issue} comment {self.comment_id}"
+
+    @property
+    def eligible(self):
+        if self.classification == FIXTURE_CLASSIFICATION \
+                or self.classification in _ELIGIBLE_CLASSIFICATIONS:
+            return True
+        # A parsed message whose type simply has no declared wake
+        # semantics reached the classifier's fallback only after its run
+        # matched; it is evidence, unlike an unparseable unknown type
+        # (which carries no message at all).
+        return (self.classification == FILTERED_UNKNOWN_TYPE
+                and self.message is not None)
+
+
+@dataclass(frozen=True)
+class CanonicalDependency:
+    """Current canonical state of one dependency, derived by
+    ``dependencies_from_canonical`` from record/relationship/task readers.
+    ``pin``/``release``/``state`` are the current canonical values; at
+    least one is expected for the dependency to be evaluable."""
+    name: str
+    pin: str | None = None
+    release: str | None = None
+    state: str | None = None
+    consumers: tuple = ()
+    evidence: tuple = ()
+    aliases: tuple = ()
+
+    @property
+    def canonical_value(self):
+        return self.pin or self.release or self.state
+
+    def matches(self, key):
+        return key == self.name or key in self.aliases
 
 
 @dataclass(frozen=True)
@@ -270,8 +354,76 @@ def _body_lines(body):
     return fields
 
 
+def _field_value(fields, name):
+    """The single exact value for ``name``, or None when absent/ambiguous.
+
+    Repeated lines for a field are ambiguous identity evidence, never a
+    first-value-wins lookup."""
+    values = fields.get(name, [])
+    return values[0] if len(values) == 1 else None
+
+
+def _shared_form_contract(message_type):
+    """Required body fields for a message type from the shared form
+    contract, when one is available through a bounded read-only interface.
+
+    Looks only for a small declared registry on ``otto.boards``
+    (``BOARD_BODY_FORMS`` mapping or a ``body_form_fields`` callable). No
+    such registry exists on this base, so this returns None and callers
+    fall back to the workspace-declared ``close_required_fields`` setting;
+    health never becomes a second form registry of its own."""
+    from . import boards as _boards
+    registry = getattr(_boards, "BOARD_BODY_FORMS", None)
+    if isinstance(registry, dict) and message_type in registry:
+        fields = registry[message_type]
+        if isinstance(fields, (list, tuple)) and all(
+                isinstance(f, str) for f in fields):
+            return tuple(fields)
+        return None
+    provider = getattr(_boards, "body_form_fields", None)
+    if callable(provider):
+        fields = provider(message_type)
+        if fields is not None:
+            return tuple(fields)
+    return None
+
+
 def _ordered(observations):
     return sorted(observations, key=lambda o: (o.segment_issue, o.comment_id))
+
+
+def _order_key(observation):
+    return (observation.segment_issue, observation.comment_id)
+
+
+def _tick_evidence(observation, settings):
+    """(started_at, scheduled_for) when this observation is explicit
+    scheduled-tick evidence, else None. Ordinary board activity (STATUS
+    progress, heartbeat or target-activity prose) is not tick evidence."""
+    message = observation.message
+    if message is None:
+        return None
+    fields = _body_lines(message.body)
+    scheduled = observation.scheduled_for
+    if scheduled is None and _field_value(fields, "scheduled-for"):
+        try:
+            scheduled = _parse_time(_field_value(fields, "scheduled-for"))
+        except HealthError:
+            scheduled = None
+    started = observation.tick_started_at
+    if started is None and _field_value(fields, "tick-started"):
+        try:
+            started = _parse_time(_field_value(fields, "tick-started"))
+        except HealthError:
+            started = None
+    if started is None:
+        started = observation.observed_at
+    if (observation.tick_started_at is not None
+            or observation.scheduled_for is not None
+            or "scheduled-for" in fields or "tick-started" in fields
+            or message.message_type in settings.get("tick_types")):
+        return (started, scheduled)
+    return None
 
 
 def _actor_of(observation):
@@ -299,57 +451,92 @@ def _slot_occurrences(member, settings, now):
     return sorted(occurrences)
 
 
+def _actor_matches(message, role, session):
+    if message is None or message.from_role != role:
+        return False
+    return session is None or message.from_session == session
+
+
 def _quiet_findings(members, observations, settings, now):
     findings = []
     threshold = settings.get("quiet_missed_slots")
+    threshold_text = (
+        f"quiet_missed_slots={threshold}; "
+        f"quiet_window_hours={settings.get('quiet_window_hours')}; "
+        f"slot_lateness_minutes={settings.get('slot_lateness_minutes')}")
     for member in members:
         if not member["slots"]:
             continue
-        tick_starts = [o.observed_at for o in observations
-                       if _actor_of(o) == (member["role"], member["session"])
-                       and o.observed_at is not None] \
-            if member["session"] else \
-            [o.observed_at for o in observations
-             if o.message is not None and o.message.from_role == member["role"]
-             and o.observed_at is not None]
+        if member["custody"].lower() in RETIRED_CUSTODY:
+            # A retired binding receives no active quiet finding.
+            continue
         subject = member["role"] + (f"/{member['session']}" if member["session"] else "")
+        own = [o for o in observations
+               if _actor_matches(o.message, member["role"], member["session"])]
+        evidence = tuple(o.evidence for o in own) or (f"declared member {subject}",)
+        if member.get("scheduler_coverage", "supported") != "supported":
+            findings.append(Finding(
+                "quiet", subject, settings_run_scope(observations),
+                f"scheduler coverage is {member.get('scheduler_coverage')}; "
+                "declared slots cannot be judged conclusively quiet",
+                threshold_text,
+                settings.source("quiet_missed_slots"), "warning",
+                evidence, "unknown", member["role"],
+                "declare evidenced scheduler coverage for this member, "
+                "or supply scheduled-tick receipts from its host"))
+            continue
+        # Only explicit scheduled-tick evidence serves a slot. Ordinary
+        # posts from the member are activity, not ticks.
+        ticks = []
+        untimed_tick = False
+        for item in own:
+            tick = _tick_evidence(item, settings)
+            if tick is None:
+                continue
+            started, scheduled_for = tick
+            if started is None:
+                untimed_tick = True
+            else:
+                ticks.append((started, scheduled_for))
         occurrences = _slot_occurrences(member, settings, now)
         due = [(s, d) for s, d in occurrences if d <= now]
-        # A tick serves its slot when it starts at or after the slot time and
-        # before the next slot; a late tick still serves the slot it owns.
         missed = []
         for scheduled, deadline in due:
             later = [s for s, _d in occurrences if s > scheduled]
             following = later[0] if later else None
-            served = any(tick >= scheduled and (following is None or tick < following)
-                         for tick in tick_starts)
+            served = False
+            for started, scheduled_for in ticks:
+                if scheduled_for is not None:
+                    # Explicitly bound tick evidence serves only its slot.
+                    if scheduled_for == scheduled and started >= scheduled:
+                        served = True
+                        break
+                elif started >= scheduled and (following is None or started < following):
+                    # A late tick still serves the slot it owns.
+                    served = True
+                    break
             if not served:
                 missed.append((scheduled, deadline))
-        unknown_time = any(o.message is not None
-                           and o.message.from_role == member["role"]
-                           and o.observed_at is None for o in observations)
-        if unknown_time and not tick_starts:
-            # Untimed live posts may be the missing ticks; never claim the
-            # slots were conclusively missed from timing we do not have.
+        untimed_own = [o for o in own if o.observed_at is None
+                       and o.tick_started_at is None]
+        if len(missed) >= threshold and (untimed_tick or (untimed_own and not ticks)):
+            # Untimed live evidence may contain the missing ticks; never
+            # claim slots were conclusively missed from timing we lack.
             findings.append(Finding(
                 "quiet", subject, settings_run_scope(observations),
                 "slot ticks cannot be timed from live board reads (no timestamps)",
-                f"quiet_missed_slots={threshold}",
+                threshold_text,
                 settings.source("quiet_missed_slots"), "warning",
-                tuple(o.evidence for o in observations
-                      if o.message is not None and o.message.from_role == member["role"]),
-                "unknown", member["role"],
+                evidence, "unknown", member["role"],
                 "supply timestamped tick evidence to judge quiet between live reads"))
         elif len(missed) >= threshold:
             findings.append(Finding(
                 "quiet", subject, settings_run_scope(observations),
                 f"missed {len(missed)} of {len(due)} due slot(s) in window; "
                 f"last missed {missed[-1][0].isoformat()}",
-                f"quiet_missed_slots={threshold}",
+                threshold_text,
                 settings.source("quiet_missed_slots"), "warning",
-                tuple(o.evidence for o in observations
-                      if o.message is not None and o.message.from_role == member["role"]),
-                "complete", member["role"],
+                evidence, "complete", member["role"],
                 "check the session host/schedule, then confirm its next tick"))
     return findings
 
@@ -375,29 +562,43 @@ def settings_run_scope(observations):
     return ",".join(sorted(runs)) or "unknown run"
 
 
-def _superseded_by(observations, ask):
+def _superseded_by(observations, ask, settings):
+    # Only an explicit supersession/withdrawal by the original asker, in a
+    # declared supersession type, with exact actor, request and run scope
+    # resolves an ask. Incidental supersession text in a STATUS (or any
+    # other message type) does not.
     for other in _ordered(observations):
-        if other.message is None or other.comment_id <= ask.comment_id:
+        if other.message is None or _order_key(other) <= _order_key(ask):
             continue
-        if (other.message.from_role, other.message.from_session) != \
-                (ask.message.from_role, ask.message.from_session):
+        if other.message.message_type not in settings.get("supersession_types"):
             continue
-        if ask.message.message_id in _body_lines(other.message.body).get("supersedes", []):
+        if other.message.run != ask.message.run:
+            continue
+        if not _actor_matches(other.message, ask.message.from_role,
+                              ask.message.from_session):
+            continue
+        if _field_value(_body_lines(other.message.body), "supersedes") \
+                == ask.message.message_id:
             return other
     return None
 
 
-def _answered_by(observations, ask):
-    answerer = (ask.message.to_role, ask.message.to_session)
+def _answered_by(observations, ask, settings):
+    # Only a declared answer type from the exact addressed actor, replying
+    # to the exact ask in the same run, answers it. STATUS/progress with a
+    # matching reply_to is not an answer.
     for other in _ordered(observations):
-        if other.message is None or other.comment_id <= ask.comment_id:
+        if other.message is None or _order_key(other) <= _order_key(ask):
             continue
-        if other.message.reply_to != ask.message.message_id:
+        message = other.message
+        if message.message_type not in settings.get("answer_types"):
             continue
-        if answerer[1] is not None and \
-                (other.message.from_role, other.message.from_session) != answerer:
+        if message.reply_to != ask.message.message_id:
             continue
-        if other.message.from_role != ask.message.to_role:
+        if message.run != ask.message.run:
+            continue
+        if not _actor_matches(message, ask.message.to_role,
+                              ask.message.to_session):
             continue
         return other
     return None
@@ -412,9 +613,9 @@ def _ask_findings(observations, settings, now):
         message = ask.message
         if message is None or message.message_type not in ask_types:
             continue
-        if _superseded_by(observations, ask) is not None:
+        if _superseded_by(observations, ask, settings) is not None:
             continue
-        if _answered_by(observations, ask) is not None:
+        if _answered_by(observations, ask, settings) is not None:
             continue
         if ask.observed_at is None:
             coverage = "unknown"
@@ -444,12 +645,15 @@ def _load_findings(observations, settings, now):
     total_max = settings.get("load_max_total")
     per_actor_max = settings.get("load_max_per_actor")
     coverage = "partial" if untimed else "complete"
+    threshold_both = (f"load_max_total={total_max}; "
+                      f"load_max_per_actor={per_actor_max}; "
+                      f"load_window_hours={settings.get('load_window_hours')}")
     if len(timed) > total_max:
         findings.append(Finding(
             "load", "board", settings_run_scope(observations),
-            f"{len(timed)} message(s) in last {settings.get('load_window_hours')}h "
+            f"{len(timed)} timed message(s) in last {settings.get('load_window_hours')}h "
             f"({len(untimed)} untimed excluded)",
-            f"load_max_total={total_max}", settings.source("load_max_total"),
+            threshold_both, settings.source("load_max_total"),
             "warning", tuple(o.evidence for o in timed[:5]), coverage,
             "manager", "shed or batch load, or raise load_max_total in settings"))
     by_actor = {}
@@ -460,40 +664,62 @@ def _load_findings(observations, settings, now):
         if count > per_actor_max:
             findings.append(Finding(
                 "load", actor, settings_run_scope(observations),
-                f"{count} message(s) in last {settings.get('load_window_hours')}h",
-                f"load_max_per_actor={per_actor_max}",
+                f"{count} timed message(s) in last {settings.get('load_window_hours')}h",
+                threshold_both,
                 settings.source("load_max_per_actor"), "warning",
                 tuple(o.evidence for o in timed
                       if o.message is not None and o.message.from_role == actor)[:5],
                 coverage, actor,
                 "reduce posting rate, or raise load_max_per_actor in settings"))
+    if untimed and not findings:
+        # Untimed observations cannot be placed in the window, so load is
+        # unevaluable -- never measured healthy. One finding records that;
+        # it drives the nonzero exit exactly like a measured excess.
+        findings.append(Finding(
+            "load", "board", settings_run_scope(observations),
+            f"{len(untimed)} untimed message(s) cannot be placed in the "
+            f"last {settings.get('load_window_hours')}h load window; "
+            "load is unevaluable",
+            threshold_both, settings.source("load_max_total"),
+            "warning", tuple(o.evidence for o in untimed[:5]), "unevaluable",
+            "manager",
+            "supply timestamped observations to evaluate load; "
+            "untimed posts are never counted as acceptable load"))
     return findings
 
 
 def _accepting_review(observations, merge, settings):
     """A review discharges a merge only with exact task/head/verdict lines
-    from an authorised reviewer role. Prose containing ACCEPT is not enough."""
+    from a configured reviewer role, independent of the merger. Prose
+    containing ACCEPT is not enough. A valid review may precede the merge
+    (the normal independent-acceptance order) or follow it; chronology
+    alone never disqualifies it. Missing or ambiguous task/head identity
+    on either side cannot verify, and an empty ``reviewer_roles`` setting
+    authorises nobody -- it is not an allow-any wildcard."""
     merge_fields = _body_lines(merge.message.body)
-    task = merge_fields.get("task", [None])[0]
-    head = merge_fields.get("head", [None])[0]
+    task = _field_value(merge_fields, "task")
+    head = _field_value(merge_fields, "head")
+    if task is None or head is None:
+        return None
     reviewers = set(settings.get("reviewer_roles"))
+    if not reviewers:
+        return None
     for other in _ordered(observations):
         message = other.message
         if message is None or message.message_type not in settings.get("review_types"):
             continue
-        if (other.segment_issue, other.comment_id) <= \
-                (merge.segment_issue, merge.comment_id):
+        if message.run != merge.message.run:
             continue
-        fields = _body_lines(message.body)
-        if fields.get("verdict", [None])[0] != "ACCEPT":
-            continue
-        if task is not None and fields.get("task", [None])[0] != task:
-            continue
-        if head is not None and fields.get("head", [None])[0] != head:
-            continue
-        if reviewers and message.from_role not in reviewers:
+        if message.from_role not in reviewers:
             continue
         if message.from_role == merge.message.from_role:
+            continue
+        fields = _body_lines(message.body)
+        if _field_value(fields, "verdict") != "ACCEPT":
+            continue
+        if _field_value(fields, "task") != task:
+            continue
+        if _field_value(fields, "head") != head:
             continue
         return other
     return None
@@ -502,30 +728,54 @@ def _accepting_review(observations, merge, settings):
 def _merge_findings(observations, settings):
     findings = []
     merge_types = set(settings.get("merge_types"))
-    required = settings.get("close_required_fields")
     for merge in _ordered(observations):
         message = merge.message
         if message is None or message.message_type not in merge_types:
             continue
         fields = _body_lines(message.body)
+        # Shared form contract when available; otherwise the declared
+        # close_required_fields setting. Either way validation is strict:
+        # every required field exactly once, and repeated identity fields
+        # (task/head) are ambiguous even when not otherwise required.
+        required = _shared_form_contract(message.message_type)
+        required_source = "shared form contract"
+        if required is None:
+            required = tuple(settings.get("close_required_fields"))
+            required_source = settings.source("close_required_fields")
         missing = [name for name in required if name not in fields]
-        if missing:
+        ambiguous = [name for name in dict.fromkeys(required)
+                     if len(fields.get(name, [])) > 1]
+        for identity in ("task", "head"):
+            if len(fields.get(identity, [])) > 1 and identity not in ambiguous:
+                ambiguous.append(identity)
+        task_label = _field_value(fields, "task") or "unknown"
+        if missing or ambiguous:
+            detail = []
+            if missing:
+                detail.append(
+                    f"missing required field(s): {', '.join(missing)}")
+            if ambiguous:
+                detail.append(
+                    "ambiguous repeated field(s): " + ", ".join(ambiguous))
             findings.append(Finding(
                 "closed-line", message.message_id,
-                f"task {fields.get('task', ['unknown'])[0]}",
-                f"close post is missing required field(s): {', '.join(missing)}",
+                f"task {task_label}",
+                "close post is invalid: " + "; ".join(detail)
+                + " (historical invalid closes retain this diagnostic)",
                 f"close_required_fields={','.join(required)}",
-                settings.source("close_required_fields"), "warning",
+                required_source,
+                "warning",
                 (merge.evidence,), "complete", message.from_role,
-                "post a corrected close naming every required field; "
-                "health never rewrites the record"))
+                "post a corrected close naming every required field exactly "
+                "once; health never rewrites the record"))
         if _accepting_review(observations, merge, settings) is None:
             findings.append(Finding(
                 "merge-without-review", message.message_id,
-                f"task {fields.get('task', ['unknown'])[0]}",
+                f"task {task_label}",
                 "no accepting review with exact task/head/verdict lines "
-                "from an authorised reviewer",
-                "review_types=" + ",".join(settings.get("review_types")),
+                "from an authorised reviewer independent of the merger",
+                "review_types=" + ",".join(settings.get("review_types"))
+                + "; reviewer_roles=" + ",".join(settings.get("reviewer_roles")),
                 settings.source("review_types"), "warning",
                 (merge.evidence,), "complete", message.from_role,
                 "obtain an accepting review naming the same task and head, "
@@ -533,53 +783,283 @@ def _merge_findings(observations, settings):
     return findings
 
 
-def _moved_dependency_findings(observations, settings):
+def _moved_dependency_findings(dependencies, settings):
+    """Moved dependencies from CURRENT canonical state only.
+
+    ``dependencies`` is None when no canonical source was supplied (the
+    signal is then unevaluable, reported in coverage; configured
+    expectations still produce unknown-coverage findings rather than a
+    silent pass), or a sequence of ``CanonicalDependency`` derived from
+    record/relationship/task readers. Arbitrary historical board text
+    (``dependency-pin:`` lines) is never authoritative and is ignored.
+    """
     findings = []
     expected = settings.get("expected_dependency_pins")
-    consumers = settings.get("dependency_consumers")
+    consumers_setting = settings.get("dependency_consumers")
     if not expected:
         return findings
-    for item in _ordered(observations):
-        if item.message is None:
-            continue
-        for pin in _body_lines(item.message.body).get("dependency-pin", []):
-            name, sep, observed_pin = pin.partition("=")
-            name, observed_pin = name.strip(), observed_pin.strip()
-            if not sep or name not in expected:
-                continue
-            if observed_pin == expected[name]:
-                continue
-            consumer = consumers.get(name, "unknown consumer")
+    for name in sorted(expected):
+        expected_value = expected[name]
+        threshold = (f"expected_dependency_pins[{name}]={expected_value} "
+                     "(canonical pin/release/state)")
+        if dependencies is None:
             findings.append(Finding(
                 "moved-dependency", name,
-                f"consumer {consumer}",
-                f"board pins {name}={observed_pin}; settings expect {expected[name]}",
-                f"expected_dependency_pins[{name}]={expected[name]}",
+                f"consumer {consumers_setting.get(name, 'unknown consumer')}",
+                "no canonical record/relationship/task source supplied; "
+                "dependency movement is unevaluable",
+                threshold,
                 settings.source("expected_dependency_pins"), "warning",
-                (item.evidence,), "complete", consumer,
-                f"{consumer} re-checks against {name}={observed_pin} "
+                (f"expected dependency {name}",), "unknown",
+                consumers_setting.get(name, "manager"),
+                "supply canonical records to evaluate moved dependencies"))
+            continue
+        dependency = next((d for d in dependencies if d.matches(name)), None)
+        configured_consumers = consumers_setting.get(name)
+        if dependency is None:
+            findings.append(Finding(
+                "moved-dependency", name,
+                f"consumer {configured_consumers or 'unknown consumer'}",
+                f"dependency {name} is absent from canonical records",
+                threshold,
+                settings.source("expected_dependency_pins"), "warning",
+                (f"expected dependency {name}",), "unknown",
+                configured_consumers or "manager",
+                "restore the canonical dependency record or update the "
+                "expected pin in settings"))
+            continue
+        consumers = list(dependency.consumers)
+        if configured_consumers and configured_consumers not in consumers:
+            consumers.append(configured_consumers)
+        if not consumers:
+            consumers = ["unknown consumer"]
+        value = dependency.canonical_value
+        if value is None:
+            findings.append(Finding(
+                "moved-dependency", name,
+                "consumers: " + ", ".join(consumers),
+                f"canonical dependency {name} carries no pin, release or state",
+                threshold,
+                settings.source("expected_dependency_pins"), "warning",
+                dependency.evidence or (f"canonical dependency {name}",),
+                "unknown", consumers[0],
+                f"{consumers[0]} re-checks {name} before building on it"))
+        elif value != expected_value:
+            findings.append(Finding(
+                "moved-dependency", name,
+                "consumers: " + ", ".join(consumers),
+                f"canonical {name} is {value}; settings expect {expected_value}",
+                threshold,
+                settings.source("expected_dependency_pins"), "warning",
+                dependency.evidence or (f"canonical dependency {name}",),
+                "complete", consumers[0],
+                f"{consumers[0]} re-checks against {name}={value} "
                 "before building on it"))
     return findings
+
+
+_PIN_FIELDS = ("pin", "pinned", "pinned-head", "head", "base")
+
+
+def _record_field(record, names):
+    lowered = {str(k).lower(): v for k, v in dict(record.fields).items()}
+    for name in names:
+        value = lowered.get(name)
+        if value:
+            return value
+    return None
+
+
+def dependencies_from_canonical(batch, task_texts=None):
+    """Derive current dependencies from canonical readers' output.
+
+    ``batch`` is a ``records.RecordBatch`` (``load_records`` output, or an
+    equivalent fixture batch): records carry pin/release/state fields and
+    ``relationships`` rows link consumers to dependencies and lanes to
+    releases. ``task_texts`` maps a record source path, a record ref, or a
+    pack ``.../tasks.md`` path to task-table text read with the canonical
+    ``templates.read_task_rows`` reader. Returns ``CanonicalDependency``
+    values keyed by record id / task id, with affected consumers from
+    relationship rows and task ``Depends on`` cells.
+    """
+    from .templates import read_task_rows
+
+    records = list(getattr(batch, "records", ()) or ())
+    edges = list(getattr(batch, "relationships", ()) or ())
+    task_texts = dict(task_texts or {})
+
+    lane_of_project, release_of_lane = {}, {}
+    incoming = {}
+    for edge in edges:
+        incoming.setdefault(edge.target, []).append(edge)
+        if edge.kind == "includes-project":
+            lane_of_project[edge.target] = edge.source
+        elif edge.kind == "has-lane":
+            release_of_lane[edge.source] = edge.target
+
+    def release_for(project_ref):
+        lane = lane_of_project.get(project_ref)
+        release = release_of_lane.get(lane) if lane is not None else None
+        return str(release) if release is not None else None
+
+    deps = {}
+
+    def ensure(name, aliases=()):
+        dep = deps.get(name)
+        if dep is None:
+            dep = CanonicalDependency(name=name, aliases=tuple(aliases))
+            deps[name] = dep
+        return dep
+
+    def update(dep, **changes):
+        merged = {**dep.__dict__, **{k: v for k, v in changes.items()
+                                     if v is not None}}
+        deps[dep.name] = CanonicalDependency(**merged)
+
+    for record in records:
+        ref = record.ref
+        pin = _record_field(record, _PIN_FIELDS)
+        release = _record_field(record, ("release",)) or release_for(ref)
+        state = record.status or _record_field(record, ("state",))
+        if pin is None and release is None and state is None:
+            continue
+        dep = ensure(ref.id, aliases=(str(ref), f"{ref.kind}:{ref.id}"))
+        consumers = tuple(str(e.source) for e in incoming.get(ref, ()))
+        evidence = [f"{record.source.path}:{record.source.line}"]
+        location = record.field_locations.get("Pin") \
+            or record.field_locations.get("pin")
+        if location is not None:
+            evidence.append(f"{location.path}:{location.line}")
+        update(dep, pin=pin, release=release, state=state,
+               consumers=tuple(dict.fromkeys(
+                   (*dep.consumers, *consumers))),
+               evidence=tuple(dict.fromkeys((*dep.evidence, *evidence))))
+
+    def task_text_for(record):
+        for key in (record.source.path, str(record.ref)):
+            if key in task_texts:
+                return key, task_texts[key]
+        parent = record.source.path.rsplit("/", 1)[0] \
+            if "/" in record.source.path else ""
+        for key, text in task_texts.items():
+            if parent and key.rsplit("/", 1)[0] == parent:
+                return key, text
+        return None, None
+
+    task_project = {}
+    parsed_packs = []
+    for record in records:
+        key, text = task_text_for(record)
+        if text is None:
+            continue
+        rows = read_task_rows(text)
+        parsed_packs.append((key, record, rows))
+        for row in rows:
+            if row.task_id:
+                task_project.setdefault(row.task_id, record.ref)
+
+    for key, record, rows in parsed_packs:
+        by_id = {row.task_id: row for row in rows if row.task_id}
+        for row in rows:
+            if not row.task_id or row.depends_on in ("", "-", "—"):
+                continue
+            for raw in row.depends_on.split(","):
+                token = raw.strip().strip("*`")
+                dependency_id = token.split()[0] if token.split() else ""
+                if not dependency_id or dependency_id == row.task_id:
+                    continue
+                dep = ensure(dependency_id)
+                consumer = f"{record.ref} task {row.task_id}"
+                dep_row = by_id.get(dependency_id)
+                state = None
+                evidence = [f"{key}:{row.line}"]
+                if dep_row is not None:
+                    match = re.search(r"\[(?!x\]| \])([A-Za-z][A-Za-z-]*)\]",
+                                      dep_row.progress or "")
+                    state = match.group(1) if match else (
+                        "done" if dep_row.progress.startswith("[x]")
+                        else "open")
+                    evidence.append(f"{key}:{dep_row.line}")
+                project_ref = task_project.get(dependency_id, record.ref)
+                update(dep, state=state or dep.state,
+                       release=release_for(project_ref) or dep.release,
+                       consumers=tuple(dict.fromkeys(
+                           (*dep.consumers, consumer))),
+                       evidence=tuple(dict.fromkeys(
+                           (*dep.evidence, *evidence))))
+    return [deps[name] for name in sorted(deps)]
+
+
+def canonical_dependencies(root):
+    """Current canonical dependencies for a workspace root, or None when
+    the root is not a loadable workspace (no canonical source supplied)."""
+    if root is None:
+        return None
+    try:
+        from .config import load_workspace
+        from .records import load_records
+        workspace = load_workspace(root, validate_registrations=False)
+        batch = load_records(workspace)
+    except Exception:
+        return None
+    task_texts = {}
+    for record in batch.records:
+        directory = Path(record.source.path).parent
+        candidate = Path(workspace.root) / directory / "tasks.md"
+        if candidate.is_file():
+            try:
+                task_texts[candidate.relative_to(
+                    Path(workspace.root)).as_posix()] = \
+                    candidate.read_text(encoding="utf-8")
+            except (OSError, UnicodeError):
+                continue
+    return dependencies_from_canonical(batch, task_texts=task_texts)
+
+
+def _blank_entry(role, session):
+    subject = role + (f"/{session}" if session else "")
+    return {"role": role, "session": session, "subject": subject,
+            "host": "unknown", "binding_generation": None,
+            "custody": "unknown", "declared": False, "slots": [],
+            "scheduler_coverage": "unknown",
+            "runs": [], "segments": [],
+            "last_post_at": None, "last_comment_id": None,
+            "last_tick_at": None, "next_expected_tick": None,
+            "waiting_on": [], "evidence": [],
+            "coverage": {"host": "unknown", "target_activity": "unknown",
+                         "controller_heartbeat": "unknown",
+                         "scheduler": "unknown"}}
 
 
 def build_roster(members, observations, settings, now):
     """Who runs where: declared members joined to exact board activity.
 
-    Actors seen on the board but not declared are listed with host
-    ``unknown``; nothing is inferred from a session-shaped string. A declared
-    member with no activity stays visible."""
+    The complete roster (declared members plus every observed actor) is
+    built BEFORE waiting obligations are resolved, so an actor first seen
+    later in board history still carries obligations addressed to it.
+    Declared custody, bindings, host and scheduler coverage are preserved;
+    unobserved host/target activity is explicit ``unknown`` coverage, never
+    inferred. A declared member with no activity stays visible."""
     entries = {}
+    declared = {}
     for member in members:
         key = (member["role"], member["session"])
-        subject = member["role"] + (f"/{member['session']}" if member["session"] else "")
-        entries[key] = {"role": member["role"], "session": member["session"],
-                        "subject": subject,
-                        "host": member["host"] or "unknown",
-                        "binding_generation": member["binding_generation"],
-                        "declared": True, "slots": list(member["slots"]),
-                        "last_post_at": None, "last_comment_id": None,
-                        "last_tick_at": None, "next_expected_tick": None,
-                        "waiting_on": [], "evidence": []}
+        declared[key] = member
+        entry = _blank_entry(member["role"], member["session"])
+        entry.update({
+            "host": member["host"] or "unknown",
+            "binding_generation": member["binding_generation"],
+            "custody": member["custody"],
+            "declared": True, "slots": list(member["slots"]),
+            "scheduler_coverage": member.get("scheduler_coverage", "supported")})
+        entry["coverage"] = {
+            "host": "declared" if member["host"] else "unknown",
+            "target_activity": "unknown",
+            "controller_heartbeat": "unknown",
+            "scheduler": member.get("scheduler_coverage", "supported")}
+        entries[key] = entry
+    # Pass 1: complete actor/activity roster. last_tick_at comes only from
+    # explicit scheduled-tick evidence; ordinary posts are last_post only.
     for item in _ordered(observations):
         message = item.message
         if message is None:
@@ -587,58 +1067,137 @@ def build_roster(members, observations, settings, now):
         key = (message.from_role, message.from_session)
         entry = entries.get(key)
         if entry is None:
-            entry = {"role": message.from_role, "session": message.from_session,
-                     "subject": message.from_role +
-                     (f"/{message.from_session}" if message.from_session else ""),
-                     "host": "unknown", "binding_generation": None,
-                     "declared": False, "slots": [],
-                     "last_post_at": None, "last_comment_id": None,
-                     "last_tick_at": None, "next_expected_tick": None,
-                     "waiting_on": [], "evidence": []}
+            entry = _blank_entry(message.from_role, message.from_session)
             entries[key] = entry
         entry["last_comment_id"] = item.comment_id
+        if message.run not in entry["runs"]:
+            entry["runs"].append(message.run)
+        if item.segment_issue not in entry["segments"]:
+            entry["segments"].append(item.segment_issue)
         if item.observed_at is not None and (entry["last_post_at"] is None
                 or item.observed_at >= _parse_time(entry["last_post_at"])):
             entry["last_post_at"] = item.observed_at.isoformat()
-            entry["last_tick_at"] = item.observed_at.isoformat()
+        tick = _tick_evidence(item, settings)
+        if tick is not None and tick[0] is not None and (
+                entry["last_tick_at"] is None
+                or tick[0] >= _parse_time(entry["last_tick_at"])):
+            entry["last_tick_at"] = tick[0].isoformat()
         entry["evidence"].append(item.evidence)
-        if message.message_type in settings.get("ask_types"):
-            target = entries.get((message.to_role, message.to_session))
-            if target is not None and _answered_by(observations, item) is None \
-                    and _superseded_by(observations, item) is None:
-                target["waiting_on"].append(message.message_id)
+    # Pass 2: resolve waiting obligations against the complete roster.
+    for item in _ordered(observations):
+        message = item.message
+        if message is None or message.message_type not in settings.get("ask_types"):
+            continue
+        if _answered_by(observations, item, settings) is not None \
+                or _superseded_by(observations, item, settings) is not None:
+            continue
+        key = (message.to_role, message.to_session)
+        target = entries.get(key)
+        if target is None:
+            # Role-only addressing: fall back to the declared/observed
+            # entry for that role with no session, else create the
+            # addressed actor explicitly rather than losing the obligation.
+            target = entries.get((message.to_role, None))
+        if target is None:
+            target = _blank_entry(message.to_role, message.to_session)
+            entries[key] = target
+        if message.message_id not in target["waiting_on"]:
+            target["waiting_on"].append(message.message_id)
     for entry in entries.values():
-        member = next((m for m in members
-                       if (m["role"], m["session"]) == (entry["role"], entry["session"])),
-                      None)
-        if member is not None and member["slots"]:
+        entry["runs"] = sorted(entry["runs"])
+        entry["segments"] = sorted(entry["segments"])
+        member = declared.get((entry["role"], entry["session"]))
+        if member is not None and member["slots"] \
+                and member["custody"].lower() not in RETIRED_CUSTODY:
             upcoming = _next_slot(member, settings, now)
             entry["next_expected_tick"] = upcoming.isoformat() if upcoming else None
     return [entries[key] for key in sorted(entries, key=lambda k: (k[0], k[1] or ""))]
 
 
-def board_health(observations, settings, *, now=None):
-    """Roster plus findings for one normalised board observation."""
+SIGNAL_NAMES = ("quiet", "unanswered-ask", "load", "merge-without-review",
+                "closed-line", "moved-dependency")
+
+
+def _signal_coverage(findings, observations, settings, dependencies):
+    """Per-signal measured/unevaluable state for both output formats."""
+    timed = sum(1 for o in observations if o.observed_at is not None)
+    untimed = len(observations) - timed
+    coverage = {}
+    for name in SIGNAL_NAMES:
+        own = [f for f in findings if f.signal == name]
+        if own and any(f.coverage in ("unknown", "unevaluable") for f in own):
+            state, cov = "unevaluable", (
+                "unevaluable" if any(f.coverage == "unevaluable" for f in own)
+                else "unknown")
+        elif own:
+            state = "measured-unhealthy"
+            cov = "partial" if untimed else "complete"
+        elif name == "moved-dependency" and dependencies is None:
+            state, cov = "unevaluable", "unknown"
+        else:
+            state = "measured-healthy"
+            cov = "partial" if untimed else "complete"
+        coverage[name] = {"state": state, "coverage": cov,
+                          "findings": len(own),
+                          "timed_observations": timed,
+                          "untimed_observations": untimed}
+    return coverage
+
+
+def board_health(observations, settings, *, now=None, expected_run=None,
+                 canonical_dependencies=None):
+    """Roster plus findings for one normalised board observation.
+
+    Inadmissible observations (HB-2a classification boundaries, a run other
+    than ``expected_run`` when given, or timestamps after the evaluation
+    time) never contribute to signals or the roster; they are listed under
+    ``diagnostics`` with their classification/reason. ``canonical_dependencies``
+    is None when no canonical source was supplied, else the sequence from
+    ``dependencies_from_canonical``/``canonical_dependencies``."""
     now = _parse_time(now) if now is not None else datetime.now(timezone.utc)
-    observations = list(observations)
+    diagnostics = []
+    eligible = []
+    for item in list(observations):
+        reason = item.reason
+        if not item.eligible:
+            reason = reason or item.classification
+        elif expected_run is not None and item.message is not None \
+                and item.message.run != expected_run:
+            reason = f"run {item.message.run!r} does not match {expected_run!r}"
+        elif item.observed_at is not None and item.observed_at > now:
+            reason = "observed after the evaluation time"
+        else:
+            eligible.append(item)
+            continue
+        diagnostics.append({
+            "comment_id": item.comment_id, "segment_issue": item.segment_issue,
+            "classification": item.classification or "inadmissible",
+            "reason": reason, "evidence": item.evidence,
+            "message_id": item.message.message_id if item.message else None,
+            "run": item.message.run if item.message else None})
+    observations = eligible
     members = settings.get("members")
     findings = []
     findings.extend(_quiet_findings(members, observations, settings, now))
     findings.extend(_ask_findings(observations, settings, now))
     findings.extend(_load_findings(observations, settings, now))
     findings.extend(_merge_findings(observations, settings))
-    findings.extend(_moved_dependency_findings(observations, settings))
+    findings.extend(_moved_dependency_findings(canonical_dependencies, settings))
     findings.sort(key=lambda f: (f.signal, f.subject))
-    signals = ("quiet", "unanswered-ask", "load", "merge-without-review",
-               "closed-line", "moved-dependency")
+    signal_coverage = _signal_coverage(
+        findings, observations, settings, canonical_dependencies)
     return {"schema": 1, "observed_at": now.isoformat(),
             "settings": {name: {"value": settings.get(name), "source": settings.source(name)}
                          for name in sorted(settings.values)},
             "scope": settings_run_scope(observations),
             "coverage": "complete" if all(o.observed_at is not None for o in observations)
                         else "partial",
-            "signals": {name: sum(1 for f in findings if f.signal == name)
-                        for name in signals},
+            "signal_coverage": signal_coverage,
+            "unevaluable_signals": [name for name in SIGNAL_NAMES
+                                    if signal_coverage[name]["state"] == "unevaluable"],
+            "diagnostics": diagnostics,
+            "signals": {name: signal_coverage[name]["findings"]
+                        for name in SIGNAL_NAMES},
             "roster": build_roster(members, observations, settings, now),
             "findings": [finding.to_dict() for finding in findings]}
 
@@ -654,10 +1213,15 @@ def collect_from_board(reader, *, repository, root_issue, run, logical_board=Non
                         recipient_role="all",
                         extra_types=extra_types,
                         trusted_authors=trusted_authors)
-    observations = [ObservedMessage(message=m.message, comment_id=m.comment_id,
-                                    segment_issue=m.segment_issue, author=m.author,
-                                    observed_at=None, url=m.url, body=m.body)
-                    for m in result.messages]
+    # Preserve HB-2a's classification/reason verbatim. board_health keeps
+    # inadmissible observations as diagnostics only; recipient-relative
+    # verdicts for same-run messages to other participants stay eligible.
+    observations = [ObservedMessage(
+        message=m.message, comment_id=m.comment_id,
+        segment_issue=m.segment_issue, author=m.author,
+        observed_at=None, url=m.url, body=m.body,
+        classification=m.classification, reason=m.reason)
+        for m in result.messages]
     return observations, result.cache_stats
 
 
@@ -674,27 +1238,40 @@ def load_fixture(path, *, extra_types=None):
             message = parse_message(item["message"], extra_types=extra_types)
         except Exception as exc:
             raise HealthError(f"fixture observation {index} does not parse: {exc}") from exc
+        tick = item.get("tick") if isinstance(item.get("tick"), dict) else {}
         observations.append(ObservedMessage(
             message=message,
             comment_id=int(item.get("comment_id", index + 1)),
             segment_issue=int(item.get("segment_issue", 1)),
             author=item.get("author"),
             observed_at=_parse_time(item.get("observed_at")),
-            url=item.get("url"), body=message.body))
+            url=item.get("url"), body=message.body,
+            tick_started_at=_parse_time(
+                tick.get("started_at") or item.get("tick_started_at")),
+            scheduled_for=_parse_time(
+                tick.get("scheduled_for") or item.get("scheduled_for"))))
     return observations
 
 
 def render_report(report):
     lines = [f"board health ({report['scope']}): {len(report['findings'])} finding(s); "
              f"coverage: {report['coverage']}; observed at {report['observed_at']}"]
+    signal_coverage = report.get("signal_coverage") or {}
+    if signal_coverage:
+        lines.append("signal coverage: " + "; ".join(
+            f"{name}={signal_coverage[name]['state']}"
+            f" ({signal_coverage[name]['coverage']})"
+            for name in SIGNAL_NAMES if name in signal_coverage))
     lines.append("roster (who runs where):")
     if not report["roster"]:
         lines.append("- none declared or observed")
     for entry in report["roster"]:
         lines.append(
             f"- {entry['subject']} host={entry['host']} "
+            f"custody={entry.get('custody', 'unknown')} "
             f"binding={entry['binding_generation'] or 'unknown'} "
             f"last_post={entry['last_post_at'] or entry['last_comment_id'] or 'never'} "
+            f"last_tick={entry.get('last_tick_at') or 'unknown'} "
             f"next_tick={entry['next_expected_tick'] or 'unknown'} "
             f"waiting_on={','.join(entry['waiting_on']) or '-'}")
     lines.append("findings:")
@@ -720,7 +1297,7 @@ def add_arguments(parser):
     parser.add_argument("--fixture", type=Path,
                         help="JSON fixture board with observed_at times (offline mode)")
     parser.add_argument("--settings", type=Path,
-                        help="JSON health settings overriding otto.toml and defaults")
+                        help="JSON health settings overriding the in-module defaults")
     parser.add_argument("--now", help="ISO 8601 evaluation time (default: now, UTC)")
     parser.add_argument("--json", action="store_true")
 
@@ -729,6 +1306,7 @@ def run_health_command(args):
     settings = load_settings(args.root, settings_file=args.settings)
     extra_types = board_type_extensions(args.root)
     cache_stats = None
+    expected_run = getattr(args, "run", None)
     if getattr(args, "fixture", None) is not None:
         observations = load_fixture(args.fixture, extra_types=extra_types)
     else:
@@ -741,7 +1319,12 @@ def run_health_command(args):
             reader, repository=args.repo, root_issue=args.issue, run=args.run,
             logical_board=args.board, extra_types=extra_types,
             trusted_authors=args.trusted_author)
-    report = board_health(observations, settings, now=args.now)
+    # Moved dependencies come from current canonical records when the root
+    # is a loadable workspace; otherwise the signal stays unevaluable.
+    dependencies = canonical_dependencies(args.root)
+    report = board_health(observations, settings, now=args.now,
+                          expected_run=expected_run,
+                          canonical_dependencies=dependencies)
     if cache_stats is not None:
         report["cache"] = cache_stats
     if args.json:
@@ -751,4 +1334,7 @@ def run_health_command(args):
         if cache_stats is not None:
             print(f"cache: requests={cache_stats['requests']} "
                   f"hits={cache_stats['cache_hits']} misses={cache_stats['cache_misses']}")
-    return 1 if report["findings"] else 0
+    # Nonzero when any finding exists -- including unevaluable load, which
+    # is reported as a finding -- and never healthy on unevaluable load.
+    load_state = report["signal_coverage"]["load"]["state"]
+    return 1 if report["findings"] or load_state == "unevaluable" else 0
