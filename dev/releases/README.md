@@ -4,7 +4,7 @@ A release groups accepted project outcomes, their lanes, qualification and adopt
 
 | Release | Lanes | Projects | State |
 | --- | --- | --- | --- |
-| [Workspace delivery](workspace-delivery.md) | [workspace-delivery](workspace-delivery/briefs/workspace-delivery.md), board [#56](https://github.com/banodoco/otto/issues/56) | Foundation, release/lane delivery, contribution automation and change-aware validation | Closing, first in the release order; M2 released as Otto v0.4.0 |
+| [Workspace delivery](workspace-delivery.md) | [workspace-delivery](workspace-delivery/briefs/workspace-delivery.md), board [#56](https://github.com/banodoco/otto/issues/56) | Foundation, release/lane delivery, contribution automation and change-aware validation | Closed; M2 released as Otto v0.4.0 |
 | [Dispatch mechanism](dispatch-mechanism.md) | [transitions-and-dispatch](dispatch-mechanism/briefs/transitions-and-dispatch.md), board [#175](https://github.com/banodoco/otto/issues/175); [boards-and-hosts](dispatch-mechanism/briefs/boards-and-hosts.md), board [#176](https://github.com/banodoco/otto/issues/176) | Declared transitions, task dispatch and flow; agent hosts and boards, declared workspace shapes | Prepared, second; starts now on the owner's launches |
 | [Organisations from Otto](organisations.md) | [templates](organisations/briefs/templates.md) | Software development template and organisation templates | Paused, fourth; starts after the dispatch mechanism's D1 package |
 
@@ -12,7 +12,7 @@ A release groups accepted project outcomes, their lanes, qualification and adopt
 
 The owner set this order on 8 December 2026, replacing the order of 6 December. Each release starts only on the owner's go, and moving work between releases needs the owner.
 
-1. **[Workspace delivery](workspace-delivery.md): closing.** M2 is released as Otto v0.4.0 and RD-7's record has landed. The Otto Lead closes the superseded record PR [#160](https://github.com/banodoco/otto/pull/160), then runs the release's qualification and closure.
+1. **[Workspace delivery](workspace-delivery.md): closed.** M2 is released as Otto v0.4.0, RD-7's record has landed, and final organizational qualification passed. CI-5S and CI-5T remain in the validation backlog; SW-7 and SW-8 remain in the software development template.
 2. **[Dispatch mechanism](dispatch-mechanism.md): prepared.** It was the organisations release's mechanism lane, made its own release with two lanes. It starts now on the owner's launches, with both lanes together. Its read-only first cards run in Claude cloud workers; the owner's 9 December 2026 ruling permits up to six concurrent ChatGPT sessions.
 3. **[astrid-dev adoption](../projects/astrid-dev-adoption/plan.md): runs inside astrid-dev's releases, from Release 18.** It is no longer an Otto release:
    - the foundation and contribution-automation steps (AD-2a, AD-RC, AD-2b, AD-3 and AD-G) land as astrid-dev changes in its Release 18;
