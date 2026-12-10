@@ -30,7 +30,10 @@ Only explicit scheduled-tick evidence (a dedicated TICK receipt or an
 explicit tick start in the body or fixture metadata) serves a declared slot;
 ordinary STATUS/board activity, controller heartbeat and target activity do
 not. A member whose scheduler coverage is declared unknown or unsupported
-is reported with unknown coverage, never as conclusively quiet.
+is reported with unknown coverage, never as conclusively quiet. Supported
+capability still needs an explicit applicable slot lateness bound. Native
+comments count toward load; each admitted logical (run, message ID) contributes
+at most one event to obligation, review and tick semantics.
 
 Exit semantics: the command exits 1 when any finding is reported, including
 unknown coverage for an applicable configured signal or unevaluable load.
@@ -65,7 +68,7 @@ class HealthError(ValueError):
 DEFAULT_SETTINGS = {
     "quiet_missed_slots": 2,
     "quiet_window_hours": 48,
-    "slot_lateness_minutes": 10,
+    "slot_lateness_minutes": None,  # no unevidenced scheduler latency bound
     "unanswered_ask_after_hours": 24,
     "ask_types": ["REQUEST"],
     "answer_types": ["DECISION", "DONE"],
@@ -432,9 +435,28 @@ def _body_lines(body):
     Empty values are preserved as occurrences: an empty ``head:`` or
     ``tick-started:`` line is malformed evidence, never an absent field
     that callers may silently fall back around."""
+    from .records import _live_lines
+
     fields = {}
-    for line in (body or "").splitlines():
-        key, sep, value = line.partition(":")
+    # Use the canonical Markdown fence masker. Only top-level asserted
+    # fields count: blockquotes, indented code and fenced examples are
+    # not assertions. Preserve empty and repeated asserted occurrences.
+    quoted = commented = False
+    for line in _live_lines(body or ""):
+        stripped = line.lstrip(" ")
+        if commented or stripped.startswith("<!--"):
+            commented = "-->" not in stripped
+            continue
+        if not stripped.strip():
+            quoted = False
+            continue
+        if stripped.startswith(">"):
+            quoted = True
+        # Markdown allows lazy blockquote continuations without a > marker.
+        # Require a blank separator before resuming asserted body fields.
+        if quoted or len(line) - len(stripped) >= 4 or stripped.startswith("\t"):
+            continue
+        key, sep, value = stripped.partition(":")
         if sep and re.fullmatch(r"[a-z][a-z0-9-]*", key.strip()):
             fields.setdefault(key.strip(), []).append(value.strip())
     return fields
@@ -564,11 +586,18 @@ def _actor_of(observation):
     return (message.from_role, message.from_session)
 
 
+def _lateness_bound(member, settings):
+    """An explicit member bound overrides an explicitly configured global one."""
+    if member["slot_lateness_minutes"] is not None:
+        return member["slot_lateness_minutes"]
+    return settings.get("slot_lateness_minutes")
+
+
 def _slot_occurrences(member, settings, now):
     """(scheduled_for, latest_expected_start) pairs in the quiet window."""
-    lateness = member["slot_lateness_minutes"]
+    lateness = _lateness_bound(member, settings)
     if lateness is None:
-        lateness = settings.get("slot_lateness_minutes")
+        return []
     window_start = now - timedelta(hours=settings.get("quiet_window_hours"))
     occurrences = []
     day = window_start.date() - timedelta(days=1)
@@ -588,13 +617,10 @@ def _actor_matches(message, role, session):
     return session is None or message.from_session == session
 
 
-def _quiet_findings(members, observations, settings, now, scope=None):
+def _quiet_findings(members, observations, settings, now, scope=None,
+                    conflicts=()):
     findings = []
     threshold = settings.get("quiet_missed_slots")
-    threshold_text = (
-        f"quiet_missed_slots={threshold}; "
-        f"quiet_window_hours={settings.get('quiet_window_hours')}; "
-        f"slot_lateness_minutes={settings.get('slot_lateness_minutes')}")
     for member in members:
         if not member["slots"]:
             continue
@@ -606,6 +632,11 @@ def _quiet_findings(members, observations, settings, now, scope=None):
                if _actor_matches(o.message, member["role"], member["session"])]
         evidence = tuple(o.evidence for o in own) or (f"declared member {subject}",)
         member_scope = scope or settings_run_scope(observations)
+        lateness = _lateness_bound(member, settings)
+        threshold_text = (
+            f"quiet_missed_slots={threshold}; "
+            f"quiet_window_hours={settings.get('quiet_window_hours')}; "
+            f"slot_lateness_minutes={lateness if lateness is not None else 'unknown'}")
         if member.get("scheduler_coverage", "unknown") != "supported":
             findings.append(Finding(
                 "quiet", subject, member_scope,
@@ -617,11 +648,24 @@ def _quiet_findings(members, observations, settings, now, scope=None):
                 "declare evidenced scheduler coverage for this member, "
                 "or supply scheduled-tick receipts from its host"))
             continue
+        if lateness is None:
+            findings.append(Finding(
+                "quiet", subject, member_scope,
+                "scheduler latency bound is unknown; due slots cannot be measured",
+                threshold_text, settings.source("slot_lateness_minutes"),
+                "warning", evidence, "unknown", member["role"],
+                "configure an evidenced applicable slot lateness bound"))
+            continue
         # Only explicit scheduled-tick evidence serves a slot. Ordinary
-        # posts from the member are activity, not ticks.
+        # posts from the member are activity, not ticks. A conflicting
+        # logical tick is uncertain evidence, not an additional execution.
         ticks = []
         untimed_tick = False
-        invalid_tick = False
+        conflicting_ticks = [o for group in conflicts for o in group
+                             if _actor_matches(o.message, member["role"], member["session"])
+                             and _tick_evidence(o, settings, now) is not None]
+        invalid_tick = bool(conflicting_ticks)
+        evidence = (*evidence, *(o.evidence for o in conflicting_ticks))
         for item in own:
             tick = _tick_evidence(item, settings, now)
             if tick is None:
@@ -682,10 +726,10 @@ def _quiet_findings(members, observations, settings, now, scope=None):
 
 
 def _next_slot(member, settings, now):
-    """Next scheduled slot at or after now (deadline uses lateness)."""
-    lateness = member["slot_lateness_minutes"]
-    if lateness is None:
-        lateness = settings.get("slot_lateness_minutes")
+    """Next scheduled slot deadline only with known capability and bound."""
+    lateness = _lateness_bound(member, settings)
+    if member.get("scheduler_coverage") != "supported" or lateness is None:
+        return None
     day = now.date()
     for _ in range(370):
         for minute in member["slots"]:
@@ -1267,11 +1311,16 @@ def dependencies_from_canonical(batch, task_texts=None):
     definitions, task_consumers, pack_records, pack_texts = {}, {}, {}, {}
     for record in records:
         key, body = task_text_for(record)
-        if body is None:
+        if key is None:
             continue
         pack_records.setdefault(key, []).append(record)
         pack_texts[key] = body
+    # A present key with None means a canonical task source could not be
+    # read, not that it has no task definitions.
+    unreadable = {key for key, body in pack_texts.items() if body is None}
     for key, body in sorted(pack_texts.items()):
+        if key in unreadable:
+            continue
         for row in read_task_rows(body):
             if not row.task_id:
                 continue
@@ -1295,17 +1344,32 @@ def dependencies_from_canonical(batch, task_texts=None):
 
     def resolve_owner(task_id, dep):
         by_pack = definitions.get(task_id, {})
-        if not by_pack:
-            return None, False
-        direct = [key for key in by_pack
-                  if any(str(record.ref) == dep.name for record in pack_records[key])]
-        # Only the dependency record's own canonical table or a unique
-        # defining table resolves ownership. Consuming a task says nothing
-        # about ownership: an owner may have ordinary intra-pack dependencies.
-        candidates = direct or list(by_pack)
+        direct = {key for key, records in pack_records.items()
+                  if any(str(record.ref) == dep.name for record in records)}
+        # Different typed task/dependency records are different identities.
+        # A bare task ID cannot borrow another typed record's definition.
+        competing = {name for name, fact in record_deps.items()
+                     if name != dep.name and task_id in fact.aliases
+                     and name.split(":", 1)[0] in ("task", "dependency")}
+        foreign = {key for key, records in pack_records.items()
+                   if any(str(record.ref) in competing for record in records)}
+        direct_definitions = set(by_pack) & direct
+        direct_unreadable = direct & unreadable
+        if direct_unreadable or direct_definitions & foreign:
+            return None, True
+        if direct_definitions:
+            candidates = direct_definitions
+        else:
+            # Without direct ownership evidence, a competing typed identity
+            # or any potentially defining unreadable table prevents inference.
+            if unreadable or (competing and by_pack):
+                return None, True
+            candidates = set(by_pack) - foreign
+        if not candidates:
+            return None, bool(by_pack)
         if len(candidates) != 1:
             return None, True
-        key = candidates[0]
+        key = next(iter(candidates))
         rows = by_pack[key]
         if len(rows) != 1 or not rows[0].well_formed:
             return None, True
@@ -1322,6 +1386,13 @@ def dependencies_from_canonical(batch, task_texts=None):
         name = str(edge.target)
         if edge.target.kind in ("task", "dependency") and name in record_deps:
             projections.setdefault(name, (edge.target.id, record_deps[name], ()))
+
+    # Exact typed task/dependency records may also be selected by settings
+    # even if no readable consumer table or relationship names them yet.
+    for record in records:
+        name = str(record.ref)
+        if record.ref.kind in ("task", "dependency"):
+            projections.setdefault(name, (record.ref.id, record_deps[name], ()))
 
     for _, (task_id, dep, uses) in sorted(projections.items()):
         owner, ambiguous = resolve_owner(task_id, dep)
@@ -1349,14 +1420,16 @@ def dependencies_from_canonical(batch, task_texts=None):
         elif ambiguous:
             locations = unique(
                 f"{key}:{row.line}"
-                for key, rows in definitions[task_id].items()
+                for key, rows in definitions.get(task_id, {}).items()
                 for row in rows)
             evidence.append(f"ambiguous task ownership for {task_id}: "
                             + ", ".join(locations))
+            evidence.extend(f"unreadable canonical task source: {key}"
+                            for key in sorted(unreadable))
             # Never keep a stale scalar from the dependency record when
             # the task's current owner is ambiguous. Pin stays independent.
             state = release = None
-            for key in definitions[task_id]:
+            for key in definitions.get(task_id, {}):
                 for record in pack_records[key]:
                     possible = record_deps[str(record.ref)]
                     releases = unique((*releases, *possible.releases))
@@ -1384,13 +1457,20 @@ def canonical_dependencies(root):
     for record in batch.records:
         directory = Path(record.source.path).parent
         candidate = Path(workspace.root) / directory / "tasks.md"
-        if candidate.is_file():
-            try:
-                task_texts[candidate.relative_to(
-                    Path(workspace.root)).as_posix()] = \
-                    candidate.read_text(encoding="utf-8")
-            except (OSError, UnicodeError):
-                continue
+        key = candidate.relative_to(Path(workspace.root)).as_posix()
+        if key in task_texts:
+            continue
+        try:
+            candidate.stat()
+        except FileNotFoundError:
+            continue  # no canonical sibling task table
+        except OSError:
+            task_texts[key] = None
+            continue
+        try:
+            task_texts[key] = candidate.read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            task_texts[key] = None
     return dependencies_from_canonical(batch, task_texts=task_texts)
 
 
@@ -1399,7 +1479,7 @@ def _blank_entry(role, session):
     return {"role": role, "session": session, "subject": subject,
             "host": "unknown", "binding_generation": None,
             "custody": "unknown", "declared": False, "slots": [],
-            "scheduler_coverage": "unknown",
+            "scheduler_coverage": "unknown", "slot_lateness_minutes": None,
             "runs": [], "segments": [], "boards": [],
             "last_post_at": None, "last_comment_id": None,
             "last_tick_at": None, "next_expected_tick": None,
@@ -1407,11 +1487,11 @@ def _blank_entry(role, session):
             "waiting_on": [], "evidence": [],
             "coverage": {"host": "unknown", "target_activity": "unknown",
                          "controller_heartbeat": "unknown",
-                         "scheduler": "unknown"}}
+                         "scheduler": "unknown", "scheduler_latency": "unknown"}}
 
 
 def build_roster(members, observations, settings, now, *,
-                 expected_run=None, logical_board=None):
+                 expected_run=None, logical_board=None, activity_observations=None):
     """Who runs where: declared members joined to exact board activity.
 
     The complete roster (declared members plus every observed actor) is
@@ -1435,16 +1515,20 @@ def build_roster(members, observations, settings, now, *,
             # scope, preserved even for a member that never posts.
             "runs": [expected_run] if expected_run is not None else [],
             "boards": [logical_board] if logical_board else [],
-            "scheduler_coverage": member.get("scheduler_coverage", "unknown")})
+            "scheduler_coverage": member.get("scheduler_coverage", "unknown"),
+            "slot_lateness_minutes": _lateness_bound(member, settings)})
         entry["coverage"] = {
             "host": "declared" if member["host"] else "unknown",
             "target_activity": "unknown",
             "controller_heartbeat": "unknown",
-            "scheduler": member.get("scheduler_coverage", "unknown")}
+            "scheduler": member.get("scheduler_coverage", "unknown"),
+            "scheduler_latency": ("declared" if _lateness_bound(member, settings)
+                                  is not None else "unknown")}
         entries[key] = entry
     # Pass 1: complete actor/activity roster. last_tick_at comes only from
     # explicit scheduled-tick evidence; ordinary posts are last_post only.
-    for item in _ordered(observations):
+    activity = observations if activity_observations is None else activity_observations
+    for item in _ordered(activity):
         message = item.message
         if message is None:
             continue
@@ -1465,12 +1549,17 @@ def build_roster(members, observations, settings, now, *,
         if item.observed_at is not None and (entry["last_post_at"] is None
                 or item.observed_at >= _parse_time(entry["last_post_at"])):
             entry["last_post_at"] = item.observed_at.isoformat()
+        entry["evidence"].append(item.evidence)
+    # Tick state comes from reconciled logical receipts, not replay times.
+    for item in _ordered(observations):
+        if item.message is None:
+            continue
+        entry = entries[_actor_of(item)]
         tick = _tick_evidence(item, settings, now)
         if tick is not None and tick[2] == "valid" and tick[0] is not None and (
                 entry["last_tick_at"] is None
                 or tick[0] >= _parse_time(entry["last_tick_at"])):
             entry["last_tick_at"] = tick[0].isoformat()
-        entry["evidence"].append(item.evidence)
     # Pass 2: resolve waiting obligations against the complete roster.
     for item in _ordered(observations):
         message = item.message
@@ -1535,6 +1624,63 @@ def _signal_coverage(findings, observations, settings, dependencies):
     return coverage
 
 
+def _reconcile_logical(observations, diagnostics):
+    """Keep first admitted receipt per run/ID; quarantine conflicting groups.
+
+    Native arrival times are not logical payload. Explicit tick metadata is
+    part of the evidence and must agree, rather than fabricate another tick.
+    """
+    groups = {}
+    for item in _ordered(observations):
+        if item.message is not None:
+            groups.setdefault((item.message.run, item.message.message_id), []).append(item)
+    logical, activity, conflicts = [], [], []
+    for group in groups.values():
+        first = group[0]
+        def payload(item):
+            return (item.message, item.tick_started_at, item.scheduled_for,
+                    item.tick_metadata_invalid)
+        conflict = any(payload(item) != payload(first) for item in group[1:])
+        if conflict:
+            conflicts.append(group)
+        else:
+            logical.append(first)
+            activity.extend(group)
+        for item in group if conflict else group[1:]:
+            diagnostics.append({
+                "comment_id": item.comment_id, "segment_issue": item.segment_issue,
+                "classification": "logical-conflict" if conflict else "logical-replay",
+                "observation_classification": item.classification,
+                "observation_reason": item.reason,
+                "reason": ("conflicting payloads under one logical message ID" if conflict
+                           else f"replay of {first.evidence}"),
+                "evidence": item.evidence, "message_id": item.message.message_id,
+                "run": item.message.run})
+    return logical, activity, conflicts
+
+
+def _logical_conflict_findings(conflicts, settings):
+    """A quarantined ask or close cannot silently turn into healthy coverage."""
+    findings = []
+    for group in conflicts:
+        first = group[0].message
+        kinds = {item.message.message_type for item in group}
+        affected = []
+        if kinds.intersection(settings.get("ask_types")):
+            affected.append(("unanswered-ask", "ask_types"))
+        if kinds.intersection(settings.get("merge_types")):
+            affected.extend((("closed-line", "merge_types"),
+                             ("merge-without-review", "merge_types")))
+        for signal, setting in affected:
+            findings.append(Finding(
+                signal, first.message_id, f"run {first.run}",
+                "conflicting logical message payloads; obligation or close is unknown",
+                setting, settings.source(setting), "warning",
+                tuple(item.evidence for item in group), "unknown", "manager",
+                "reconcile the conflicting logical message with its author"))
+    return findings
+
+
 def board_health(observations, settings, *, now=None, expected_run=None,
                  logical_board=None, canonical_dependencies=None):
     """Roster plus findings for one normalised board observation.
@@ -1566,26 +1712,27 @@ def board_health(observations, settings, *, now=None, expected_run=None,
             "reason": reason, "evidence": item.evidence,
             "message_id": item.message.message_id if item.message else None,
             "run": item.message.run if item.message else None})
-    observations = eligible
+    observations, activity, conflicts = _reconcile_logical(eligible, diagnostics)
     members = settings.get("members")
-    scope = settings_run_scope(observations, expected_run=expected_run,
+    scope = settings_run_scope(eligible, expected_run=expected_run,
                                logical_board=logical_board)
     findings = []
     findings.extend(_quiet_findings(members, observations, settings, now,
-                                    scope=scope))
+                                    scope=scope, conflicts=conflicts))
     findings.extend(_ask_findings(observations, settings, now))
-    findings.extend(_load_findings(observations, settings, now))
+    findings.extend(_load_findings(eligible, settings, now))
+    findings.extend(_logical_conflict_findings(conflicts, settings))
     findings.extend(_merge_findings(observations, settings))
     findings.extend(_moved_dependency_findings(canonical_dependencies, settings))
     findings.sort(key=lambda f: (f.signal, f.subject))
     signal_coverage = _signal_coverage(
-        findings, observations, settings, canonical_dependencies)
+        findings, eligible, settings, canonical_dependencies)
     return {"schema": 1, "observed_at": now.isoformat(),
             "settings": {name: {"value": settings.get(name), "source": settings.source(name)}
                          for name in sorted(settings.values)},
             "scope": scope,
-            "coverage": "complete" if all(o.observed_at is not None for o in observations)
-                        else "partial",
+            "coverage": "complete" if not conflicts and all(
+                o.observed_at is not None for o in eligible) else "partial",
             "signal_coverage": signal_coverage,
             "unevaluable_signals": [name for name in SIGNAL_NAMES
                                     if signal_coverage[name]["state"] == "unevaluable"],
@@ -1594,7 +1741,8 @@ def board_health(observations, settings, *, now=None, expected_run=None,
                         for name in SIGNAL_NAMES},
             "roster": build_roster(members, observations, settings, now,
                                    expected_run=expected_run,
-                                   logical_board=logical_board),
+                                   logical_board=logical_board,
+                                   activity_observations=activity),
             "findings": [finding.to_dict() for finding in findings]}
 
 
@@ -1705,6 +1853,11 @@ def render_report(report):
             f"- [{finding['signal']}] {finding['subject']}: {finding['observed']} "
             f"(threshold {finding['threshold']} from {finding['config_source']}; "
             f"coverage {finding['coverage']}); next: {finding['next_action']}")
+    if report.get("diagnostics"):
+        lines.append("observation diagnostics:")
+        for item in report["diagnostics"]:
+            lines.append(f"- [{item['classification']}] {item['evidence']}: "
+                         f"{item['reason']}")
     return "\n".join(lines) + "\n"
 
 

@@ -51,7 +51,7 @@ class QuietTests(unittest.TestCase):
         # due slots actually occur inside a 10:00-12:00 test window.
         base = {"role": "worker", "session": "work-1", "host": "omp-relay",
                 "slots": list(range(0, 1440, 30)),
-                "scheduler_coverage": "supported"}
+                "scheduler_coverage": "supported", "slot_lateness_minutes": 10}
         return {**base, **overrides}
 
     def test_missed_slots_raise_quiet(self):
@@ -366,6 +366,65 @@ class QuietTests(unittest.TestCase):
             self.assertEqual(report["roster"][0]["last_tick_at"],
                              "2026-12-10T10:05:00+00:00")
 
+    def test_supported_scheduler_without_latency_is_unevaluable(self):
+        member = self.member(slots=[600], slot_lateness_minutes=None)
+        at = lambda mm: NOW.replace(hour=10, minute=mm)
+        raw = {"members": [member], "quiet_window_hours": 2,
+               "quiet_missed_slots": 1}
+        report = board_health([], health_settings(raw), now=at(10))
+        self.assertEqual(report["signal_coverage"]["quiet"]["state"], "unevaluable")
+        self.assertIn("latency bound is unknown", signals(report, "quiet")[0]["observed"])
+        entry = report["roster"][0]
+        self.assertEqual(entry["coverage"]["scheduler"], "supported")
+        self.assertEqual(entry["coverage"]["scheduler_latency"], "unknown")
+        self.assertIsNone(entry["next_expected_tick"])
+        self.assertIsNone(entry["slot_lateness_minutes"])
+        # An explicitly configured applicable global bound is sufficient.
+        known = health_settings({**raw, "slot_lateness_minutes": 7})
+        self.assertEqual(signals(board_health([], known, now=at(6)), "quiet"), [])
+        report = board_health([], known, now=at(7))
+        self.assertIn("missed 1 of 1", signals(report, "quiet")[0]["observed"])
+        self.assertEqual(report["roster"][0]["slot_lateness_minutes"], 7)
+        self.assertEqual(report["roster"][0]["coverage"]["scheduler_latency"], "declared")
+        # The binding-specific bound takes precedence over that global bound.
+        local = health_settings({**raw, "slot_lateness_minutes": 7,
+                                 "members": [self.member(slots=[600])]})
+        self.assertEqual(signals(board_health([], local, now=at(7)), "quiet"), [])
+        self.assertIn("missed 1 of 1", signals(board_health([], local, now=at(10)),
+                                               "quiet")[0]["observed"])
+
+    def test_quoted_tick_fields_do_not_turn_status_into_execution(self):
+        settings = self._single_slot_settings()
+        status = obs(msg("example", body="Example:\n```\n"
+                         "tick-started: 2026-12-10T10:05:00Z\n```\n"),
+                     1, NOW.replace(hour=10, minute=5))
+        report = board_health([status], settings, now=NOW.replace(hour=10, minute=10))
+        self.assertIsNone(report["roster"][0]["last_tick_at"])
+        self.assertIn("missed 1 of 1", signals(report, "quiet")[0]["observed"])
+
+    def test_replayed_tick_receipt_serves_only_original_slot(self):
+        at = lambda mm: NOW.replace(hour=10, minute=mm)
+        settings = health_settings({"members": [self.member(slots=[600, 630])],
+                                    "quiet_window_hours": 2, "quiet_missed_slots": 1})
+        receipt = msg("same-tick", kind="TICK", body="started\n")
+        first = obs(receipt, 100, at(5))
+        replay = obs(receipt, 102, at(35))
+        report = board_health([replay, first], settings, now=at(40))
+        self.assertIn("missed 1 of 2", signals(report, "quiet")[0]["observed"])
+        self.assertEqual(report["roster"][0]["last_tick_at"], at(5).isoformat())
+        self.assertEqual(report["roster"][0]["last_post_at"], at(35).isoformat())
+        self.assertEqual(report["diagnostics"][0]["classification"], "logical-replay")
+        self.assertIn("logical-replay", health.render_report(report))
+        self.assertEqual(report["signal_coverage"]["load"]["timed_observations"], 2)
+        # Contradictory explicit fixture evidence under one ID is not a tick.
+        different = obs(receipt, 102, at(35), tick_started_at=at(35), scheduled_for=at(30))
+        report = board_health([first, different], settings, now=at(40))
+        self.assertEqual(signals(report, "quiet")[0]["coverage"], "unknown")
+        self.assertIsNone(report["roster"][0]["last_tick_at"])
+        self.assertEqual({d["classification"] for d in report["diagnostics"]},
+                         {"logical-conflict"})
+
+
 class AskTests(unittest.TestCase):
     def ask(self, when, message_id="ask-1"):
         return obs(msg(message_id, kind="REQUEST", body="decision please\n"),
@@ -460,6 +519,52 @@ class AskTests(unittest.TestCase):
                           "unanswered-ask")[0]
         self.assertIn("unanswered_ask_after_hours=5", finding["threshold"])
         self.assertEqual(finding["config_source"], "health settings")
+
+
+    def test_replayed_ask_cannot_reopen_after_answer_and_load_counts_native(self):
+        ask = self.ask(NOW - timedelta(hours=48))
+        answer = obs(msg("answer", frm="lead", frm_session="lead-1", to="worker",
+                         to_session="work-1", kind="DECISION", reply_to="ask-1"),
+                     101, NOW - timedelta(hours=30))
+        replay = obs(ask.message, 102, NOW - timedelta(hours=25))
+        settings = health_settings({"load_window_hours": 72, "load_max_total": 2})
+        report = board_health([replay, answer, ask], settings, now=NOW)
+        self.assertEqual(signals(report, "unanswered-ask"), [])
+        lead = next(e for e in report["roster"] if e["subject"] == "lead/lead-1")
+        self.assertEqual(lead["waiting_on"], [])
+        self.assertEqual(len(signals(report, "load")), 1)
+        self.assertIn("3 timed message", signals(report, "load")[0]["observed"])
+        self.assertEqual(report["diagnostics"][0]["comment_id"], 102)
+        self.assertEqual(report["diagnostics"][0]["classification"], "logical-replay")
+        # Conflicting payloads under the answer ID cannot establish resolution.
+        conflict = obs(msg("answer", frm="lead", frm_session="lead-1", to="other",
+                           to_session="other-1", kind="DECISION", reply_to="ask-1"),
+                       103, NOW - timedelta(hours=24))
+        report = board_health([ask, answer, replay, conflict], settings, now=NOW)
+        self.assertEqual([f["subject"] for f in signals(report, "unanswered-ask")], ["ask-1"])
+        lead = next(e for e in report["roster"] if e["subject"] == "lead/lead-1")
+        self.assertEqual(lead["waiting_on"], ["ask-1"])
+        self.assertEqual(sum(d["classification"] == "logical-conflict"
+                             for d in report["diagnostics"]), 2)
+
+    def test_quoted_supersession_is_not_asserted(self):
+        ask = self.ask(NOW - timedelta(hours=48))
+        examples = ("```\nsupersedes: ask-1\n```\n",
+                    "~~~text\nsupersedes: ask-1\n~~~\n",
+                    "> supersedes: ask-1\n", "> Example:\nsupersedes: ask-1\n",
+                    "    supersedes: ask-1\n", "<!--\nsupersedes: ask-1\n-->\n")
+        for example in examples:
+            with self.subTest(example=example):
+                replacement = obs(msg("ask-2", kind="REQUEST",
+                                      body="Example of format:\n\n" + example),
+                                  2, NOW - timedelta(hours=47))
+                report = board_health([ask, replacement], health_settings(), now=NOW)
+                self.assertIn("ask-1", [f["subject"] for f in signals(report, "unanswered-ask")])
+                # Real asserted supersession alongside a quoted example still works.
+                actual = obs(msg("ask-2", kind="REQUEST", body=example +
+                                 "\nsupersedes: ask-1\n"), 2, NOW - timedelta(hours=47))
+                report = board_health([ask, actual], health_settings(), now=NOW)
+                self.assertNotIn("ask-1", [f["subject"] for f in signals(report, "unanswered-ask")])
 
 
 class LoadTests(unittest.TestCase):
@@ -783,6 +888,40 @@ class MergeTests(unittest.TestCase):
         report = board_health([merge, review], roles, now=NOW)
         self.assertEqual(len(signals(report, "closed-line")), 1)
         self.assertEqual(len(signals(report, "merge-without-review")), 1)
+
+    def test_quoted_fields_cannot_verify_review_or_close(self):
+        settings = health_settings({"reviewer_roles": ["manager"]})
+        close_body = "task: HB-9\nhead: abc123\nevidence: proof-1\n"
+        merge = self.merge(close_body)
+        review_body = "task: HB-9\nhead: abc123\nverdict: ACCEPT\nreceipt: rcpt-1\n"
+        review = self.review(2, NOW - timedelta(hours=1),
+                             body="Example only:\n```text\n" + review_body + "```\n")
+        report = board_health([merge, review], settings, now=NOW)
+        self.assertEqual(len(signals(report, "merge-without-review")), 1)
+        self.assertEqual(signals(report, "closed-line"), [])
+        quoted = self.merge("~~~\n" + close_body + "~~~\n")
+        report = board_health([quoted], settings, now=NOW)
+        self.assertEqual(len(signals(report, "closed-line")), 1)
+        self.assertEqual(len(signals(report, "merge-without-review")), 1)
+        # Quoted duplicate does not contaminate an otherwise valid asserted form.
+        actual = self.merge(close_body + "```\nhead: other\n```\n")
+        valid = self.review(2, NOW - timedelta(hours=1), body=review_body)
+        self.assertEqual(signals(board_health([actual, valid], settings, now=NOW),
+                                 "closed-line"), [])
+        # One-to-three leading spaces do not turn repeated fields into code.
+        malformed = self.merge(close_body + " head:\n")
+        report = board_health([malformed, valid], settings, now=NOW)
+        self.assertEqual(len(signals(report, "closed-line")), 1)
+        self.assertEqual(len(signals(report, "merge-without-review")), 1)
+        # A conflicting logical review cannot verify an otherwise valid close.
+        contrary = obs(msg(valid.message.message_id, frm="manager", frm_session="mgr-1",
+                           to="worker", kind="REVIEW", body=review_body.replace("ACCEPT", "CHANGES")),
+                       3, NOW - timedelta(minutes=30))
+        report = board_health([actual, valid, contrary], settings, now=NOW)
+        self.assertEqual(len(signals(report, "merge-without-review")), 1)
+        self.assertEqual({d["classification"] for d in report["diagnostics"]},
+                         {"logical-conflict"})
+
 
 class MovedDependencyTests(unittest.TestCase):
     def settings(self, pin="aaa111"):
@@ -1348,6 +1487,97 @@ class MovedDependencyTests(unittest.TestCase):
             findings = signals(report, "moved-dependency")
             self.assertEqual(len(findings), 2)
             self.assertTrue(all(f["coverage"] == "complete" for f in findings))
+
+
+    def test_typed_relationship_does_not_borrow_other_typed_task_table(self):
+        from otto.ids import RecordRef, SourceLocation
+        from otto.records import Record, RecordBatch, RelationshipRow
+
+        dependency = Record(RecordRef("dependency", "DT-1"),
+                            SourceLocation("deps/dt-1.md", 1), status="BLOCKED")
+        other = Record(RecordRef("task", "DT-1"),
+                       SourceLocation("tasks/other/dt-1.md", 1), status="open")
+        consumer = Record(RecordRef("project", "consumer"),
+                          SourceLocation("projects/consumer/plan.md", 1))
+        records = (dependency, other, consumer)
+        edges = tuple(RelationshipRow(consumer.ref, "depends-on", target.ref,
+                                     "consumer", "consumer.md", n)
+                      for n, target in enumerate((dependency, other), 1))
+        header = ("| Task / outcome | Route | Depends on | Scope | Focused proof | Progress |\n"
+                  "|---|---|---|---|---|---|\n")
+        texts = {"tasks/other/tasks.md": header + "| DT-1 work | N | — | s | p | [ ] |\n"}
+        for order in (records, tuple(reversed(records))):
+            deps = health.dependencies_from_canonical(RecordBatch(order, edges), task_texts=texts)
+            by_name = {d.name: d for d in deps}
+            self.assertIsNone(by_name["dependency:DT-1"].state)
+            self.assertEqual(by_name["task:DT-1"].state, "open")
+            report = board_health([], health_settings({"expected_dependency_states":
+                {"dependency:DT-1": "open", "task:DT-1": "open"}}),
+                now=NOW, canonical_dependencies=deps)
+            findings = signals(report, "moved-dependency")
+            self.assertEqual(len(findings), 1)
+            self.assertEqual(findings[0]["subject"], "dependency:DT-1")
+            self.assertEqual(findings[0]["coverage"], "unknown")
+        # Direct, disjoint typed ownership permits both exact states.
+        texts["deps/tasks.md"] = header + "| DT-1 work | N | — | s | p | [BLOCKED] |\n"
+        by_name = {d.name: d for d in health.dependencies_from_canonical(
+            RecordBatch(records, edges), task_texts=texts)}
+        self.assertEqual(by_name["dependency:DT-1"].state, "BLOCKED")
+        self.assertEqual(by_name["task:DT-1"].state, "open")
+
+    def test_unreadable_canonical_task_source_never_defaults_to_stale_state(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from otto.ids import RecordRef, SourceLocation
+        from otto.records import Record, RecordBatch, RelationshipRow
+
+        owner = Record(RecordRef("project", "owner"),
+                       SourceLocation("projects/owner/plan.md", 1))
+        consumer = Record(RecordRef("project", "consumer"),
+                          SourceLocation("projects/consumer/plan.md", 1))
+        for source in ("projects/owner/dt-1.md", "deps/dt-1.md"):
+            dependency = Record(RecordRef("dependency", "DT-1"),
+                                SourceLocation(source, 1), status="open", fields={"Pin": "p1"})
+            edge = RelationshipRow(consumer.ref, "depends-on", dependency.ref,
+                                   "consumer", "consumer.md", 7)
+            batch = RecordBatch((owner, dependency, consumer), (edge,))
+            settings = health_settings({"expected_dependency_states": {"dependency:DT-1": "open"},
+                                        "expected_dependency_pins": {"dependency:DT-1": "p1"}})
+            with self.subTest(source=source), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                table = root / "projects/owner/tasks.md"
+                table.parent.mkdir(parents=True)
+                body = ("| Task / outcome | Route | Depends on | Scope | Focused proof | Progress |\n"
+                        "|---|---|---|---|---|---|\n"
+                        "| DT-1 work | N | — | s | p | [BLOCKED] |\n")
+                table.write_text(body, encoding="utf-8")
+                with patch("otto.config.load_workspace", return_value=SimpleNamespace(root=root)), \
+                        patch("otto.records.load_records", return_value=batch):
+                    def report():
+                        return board_health([], settings, now=NOW,
+                                            canonical_dependencies=health.canonical_dependencies(root))
+                    original_read = Path.read_text
+                    def fail_read(path, *args, **kwargs):
+                        if path == table:
+                            raise PermissionError("fixture unavailable")
+                        return original_read(path, *args, **kwargs)
+                    with patch.object(Path, "read_text", fail_read):
+                        failed = report()
+                    table.write_bytes(b"\xff\xfe")
+                    for result in (failed, report()):
+                        findings = signals(result, "moved-dependency")
+                        self.assertEqual(len(findings), 1)
+                        self.assertEqual(findings[0]["coverage"], "unknown")
+                        self.assertIn("unreadable canonical task source: projects/owner/tasks.md",
+                                      findings[0]["evidence"])
+                    table.write_text(body, encoding="utf-8")
+                    current = signals(report(), "moved-dependency")
+                    self.assertEqual(len(current), 1)
+                    self.assertEqual(current[0]["coverage"], "complete")
+                    self.assertIn("BLOCKED", current[0]["observed"])
+                    # A genuinely absent table differs from an unreadable one.
+                    table.unlink()
+                    self.assertEqual(signals(report(), "moved-dependency"), [])
 
 
 class RosterTests(unittest.TestCase):
