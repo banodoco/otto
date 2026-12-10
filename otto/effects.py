@@ -20,6 +20,8 @@ import stat
 import subprocess
 import tempfile
 
+from .markdown import markdown_heading_anchors
+from .records import _live_lines
 from .templates import TASK_ID, _cells, _tables, read_task_rows
 from .transitions import Effect
 
@@ -171,7 +173,29 @@ def _cell_value(value):
         raise ValueError("table cell must be trimmed, single-line text without pipes")
 
 
-def _row_effect(root, path, header, key, key_column, task_id, columns, change, verb):
+def _section_span(text, section):
+    """(start, stop) 0-based live-line indices of one level-2 section, or None.
+
+    Fenced code is masked by _live_lines, as in Otto's existing section rule;
+    the span runs to the next heading of level 2 or higher.
+    """
+    if section is None:
+        return None
+    live = _live_lines(text)
+    starts = [i for i, line in enumerate(live)
+              for level, title, _ in markdown_heading_anchors(line)
+              if level == 2 and title == section]
+    if len(starts) != 1:
+        return None
+    start = starts[0]
+    stop = next((i for i in range(start + 1, len(live))
+                 if any(level <= 2 for level, _, _ in markdown_heading_anchors(live[i]))),
+                len(live))
+    return start, stop
+
+
+def _row_effect(root, path, header, key, key_column, task_id, columns, change, verb,
+                *, section=None, compound_key=None, expected=None):
     if (not isinstance(header, tuple) or len(header) < 2
             or not all(isinstance(value, str) and value for value in header)):
         raise ValueError("table header must be a tuple of at least two named columns")
@@ -179,36 +203,101 @@ def _row_effect(root, path, header, key, key_column, task_id, columns, change, v
         _cell_value(value)
     if len(set(header)) != len(header):
         raise ValueError("table header has duplicate columns")
-    _cell_value(key)
-    if not key:
-        raise ValueError("table row key must not be empty")
-    key_column = header[0] if key_column is None else key_column
-    if key_column not in header:
-        raise ValueError("unknown table key column")
-    if task_id and (key_column != header[0] or not TASK_ID.fullmatch(key)):
-        raise ValueError("task ID selection requires a valid ID in the first column")
-    if not columns or any(column not in header or column == key_column for column in columns):
+    legacy_form = key is not None
+    compound_form = compound_key is not None
+    if legacy_form == compound_form:
+        raise ValueError("row selection needs exactly one of a single key or a compound key")
+    key_columns = ()
+    compound_pairs = ()
+    key_index = None
+    if compound_form:
+        if task_id or key_column is not None:
+            raise ValueError("compound key selection cannot use task_id or key_column")
+        if (not isinstance(compound_key, (tuple, list)) or not compound_key):
+            raise ValueError("compound key must be a nonempty sequence of (column, value) pairs")
+        seen_columns = []
+        for pair in compound_key:
+            if (not isinstance(pair, (tuple, list)) or len(pair) != 2
+                    or not isinstance(pair[0], str) or pair[0] not in header):
+                raise ValueError("compound key columns must be members of the header")
+            _cell_value(pair[1])
+            if not pair[1]:
+                raise ValueError("compound key values must not be empty")
+            seen_columns.append(pair[0])
+            compound_pairs += ((pair[0], pair[1]),)
+        if len(set(seen_columns)) != len(seen_columns):
+            raise ValueError("compound key columns must be distinct")
+        key_columns = tuple(seen_columns)
+    else:
+        _cell_value(key)
+        if not key:
+            raise ValueError("table row key must not be empty")
+        key_column = header[0] if key_column is None else key_column
+        if key_column not in header:
+            raise ValueError("unknown table key column")
+        if task_id and (key_column != header[0] or not TASK_ID.fullmatch(key)):
+            raise ValueError("task ID selection requires a valid ID in the first column")
+        key_columns = (key_column,)
+        key_index = header.index(key_column)
+    if section is not None and (not isinstance(section, str) or not section
+                                or section != section.strip() or "\n" in section or "\r" in section):
+        raise ValueError("section must be a nonempty literal level-2 heading title")
+    expected_cells = None
+    if expected is not None:
+        if not isinstance(expected, Mapping):
+            raise ValueError("expected row values must be a mapping of column to cell text")
+        expected_cells = {}
+        for column, value in expected.items():
+            if column not in header:
+                raise ValueError("expected row values must name header columns")
+            _cell_value(value)
+            expected_cells[column] = value
+    if not columns or any(column not in header or column in key_columns for column in columns):
         raise ValueError("table updates must name non-key columns in the header")
-    key_index = header.index(key_column)
+    compound_indexes = tuple(header.index(column) for column, _ in compound_pairs)
+    key_label = compound_pairs if compound_form else key
 
     def transform(old):
         if old is None:
             raise ValueError("table file does not exist")
         text = old.decode("utf-8")
         lines = text.splitlines(keepends=True)
+        span = _section_span(text, section) if section is not None else None
+        if section is not None and span is None:
+            raise ValueError(f"expected exactly one level-2 section {section!r}")
+        def in_span(line_number):
+            return span is None or span[0] < line_number <= span[1]
         if task_id:
             matches = [(row.line, row.well_formed) for row in read_task_rows(text, header)
-                       if row.task_id == key]
+                       if row.task_id == key and in_span(row.line)]
+        elif compound_form:
+            matches = [(line, len(cells) == len(header))
+                       for found, _, rows in _tables(text) if found == header
+                       for line, cells in rows if in_span(line)
+                       and all(index < len(cells) for index in compound_indexes)
+                       and all(cells[index] == value
+                               for index, (_, value) in zip(compound_indexes, compound_pairs))]
         else:
             matches = [(line, len(cells) == len(header))
                        for found, _, rows in _tables(text) if found == header
-                       for line, cells in rows if key_index < len(cells) and cells[key_index] == key]
+                       for line, cells in rows if in_span(line)
+                       and key_index < len(cells) and cells[key_index] == key]
         if len(matches) != 1 or not matches[0][1]:
-            raise ValueError(f"expected exactly one well-formed table row for {key!r}")
+            raise ValueError(f"expected exactly one well-formed table row for {key_label!r}")
         line_number = matches[0][0]
         line = lines[line_number - 1]
         cells = _cells(line)
-        changes = change(dict(zip(header, cells)))
+        live_cells = dict(zip(header, cells[:len(header)]))
+        changes = change(dict(live_cells))
+        for column, value in changes.items():
+            _cell_value(value)
+        if all(live_cells[column] == value for column, value in changes.items()):
+            return old
+        if expected_cells is not None:
+            for column, value in expected_cells.items():
+                if live_cells[column] != value:
+                    raise ValueError(
+                        f"table row changed since preflight in column {column!r}; inspect before retry")
         # Retain row delimiters, indentation, each cell's surrounding spaces,
         # its line ending, and every byte outside the selected cells.
         body = line.rstrip("\r\n")
@@ -233,14 +322,20 @@ def _row_effect(root, path, header, key, key_column, task_id, columns, change, v
     return _file_effect(root, path, f"{verb} {key} in", transform)
 
 
-def update_table_row(root, path, header: tuple[str, ...], key: str,
+def update_table_row(root, path, header: tuple[str, ...], key: str | None,
                      updates: Mapping[str, str], *, key_column: str | None = None,
-                     task_id: bool = False) -> Effect:
+                     task_id: bool = False, section: str | None = None,
+                     compound_key=None, expected: Mapping[str, str] | None = None) -> Effect:
     """Set named cells of one live, exact-header table row.
 
     The default key is an exact first-cell match. Select another key column,
     or use task_id=True to reuse Otto's leading task ID reader (including
-    bold/code IDs). This supports Otto's existing simple pipe-table syntax.
+    bold/code IDs). With compound_key, pass an ordered sequence of
+    (column, value) pairs and omit key; a row matches only when every pair
+    matches. section scopes the search to one level-2 section. expected is
+    a preflight snapshot of named cells; when given, an intervening edit to
+    any of them refuses at apply with zero writes, while unrelated edits are
+    preserved. Supplying both key forms, or neither, is a ValueError.
     Ambiguous, absent and malformed target rows refuse rather than append.
     """
     if not isinstance(updates, Mapping):
@@ -249,7 +344,8 @@ def update_table_row(root, path, header: tuple[str, ...], key: str,
     for value in updates.values():
         _cell_value(value)
     return _row_effect(root, path, header, key, key_column, task_id, tuple(updates),
-                       lambda cells: updates, "update row")
+                       lambda cells: updates, "update row",
+                       section=section, compound_key=compound_key, expected=expected)
 
 
 def tick_table_row(root, path, header: tuple[str, ...], key: str, *,
