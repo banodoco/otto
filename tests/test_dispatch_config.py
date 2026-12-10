@@ -7,7 +7,8 @@ import tomllib
 
 from otto.config import load_workspace, DeclarationSourceMap
 from otto.declarations import discover, load_rule_registry, Invocation, StateRead
-from otto.dispatch_config import parse_manifest, parse_decision_kinds, parse_known_red
+from otto.dispatch_config import (parse_manifest, parse_decision_kinds, parse_known_red,
+                                  parse_health_thresholds, parse_signals, parse_views)
 from otto.ids import LocatedError
 from test_dispatch_events import manifest_raw, SRC, World, CASES
 
@@ -185,3 +186,91 @@ class ConfigFixtures(unittest.TestCase):
         self.assertEqual(world.counts, {n: 1 for n in ("cards", "actors", "boards", "authority", "proofs")})
         self.assertEqual(len(world.transport.calls), 2)
         self.assertEqual(len(result.values["snapshot"].events), 1)
+
+
+class ViewConfigCases(unittest.TestCase):
+    """TD-4 parse_views / parse_signals / health-threshold references."""
+
+    def views_raw(self):
+        return [{"id": "pulse", "source": SRC, "scope": "lane:alpha",
+                 "window_seconds": 10800, "metrics": ["starts", "proofs"],
+                 "signals": ["proof-waiting"], "owed_by": "orchestrator"}]
+
+    def signals_raw(self):
+        return [{"id": "proof-waiting", "source": SRC, "predicate": "dispatch.proof-waiting",
+                 "subject_key": "dispatch.task-subject", "owner": "orchestrator",
+                 "clear": "dispatch.proof-disposed", "action": "task-accept",
+                 "due": {"seconds": 3600}},
+                {"id": "silent-chats", "source": SRC, "predicate": "dispatch.silent-chats",
+                 "subject_key": "dispatch.task-subject", "owner": "orchestrator",
+                 "clear": "dispatch.holder-active", "action": "task-release",
+                 "due": {"elapsed_opportunities": 2, "role": "orchestrator"},
+                 "threshold_ref": "health.quiet"}]
+
+    def test_parse_views_and_signals_typed(self):
+        source = DeclarationSourceMap(SRC, {})
+        views = parse_views(self.views_raw(), source)
+        self.assertEqual(views["pulse"].scope, "lane:alpha")
+        self.assertEqual(views["pulse"].window_seconds, 10800)
+        self.assertEqual(views["pulse"].owed_by, "orchestrator")
+        signals = parse_signals(self.signals_raw(), source)
+        self.assertEqual(signals["silent-chats"].threshold_ref, "health.quiet")
+        self.assertEqual(dict(signals["proof-waiting"].due), {"seconds": 3600})
+
+    def test_parse_views_and_signals_refusals(self):
+        source = DeclarationSourceMap(SRC, {})
+        bad_views = [
+            [{**self.views_raw()[0], "window_seconds": 0}],
+            [{**self.views_raw()[0], "window_seconds": "10800"}],
+            [{**self.views_raw()[0], "scope": "alpha"}],
+            [{**self.views_raw()[0], "foreign": True}],
+            [{k: v for k, v in self.views_raw()[0].items() if k != "metrics"}],
+            [*self.views_raw(), dict(self.views_raw()[0])],
+        ]
+        for raw in bad_views:
+            with self.assertRaises(LocatedError, msg=str(raw)):
+                parse_views(raw, source)
+        bad_signals = [
+            [{**self.signals_raw()[0], "due": {"seconds": 0}}],
+            [{**self.signals_raw()[0], "due": {"seconds": 5, "elapsed_opportunities": 2}}],
+            [{**self.signals_raw()[0], "predicate": "import/path.py"}],
+            [{**self.signals_raw()[0], "threshold_ref": "Not A Rule"}],
+            [{**self.signals_raw()[0], "foreign": True}],
+        ]
+        for raw in bad_signals:
+            with self.assertRaises(LocatedError, msg=str(raw)):
+                parse_signals(raw, source)
+
+    def test_manifest_wires_views_signals_and_health(self):
+        source = DeclarationSourceMap(SRC, {})
+        raw = manifest_raw()
+        raw["views"] = self.views_raw()
+        raw["signals"] = self.signals_raw()
+        raw["health"] = {"source": SRC, "thresholds": "health.defaults"}
+        manifest = parse_manifest(raw, source)
+        self.assertEqual(manifest.other["views"]["pulse"].signals, ("proof-waiting",))
+        self.assertEqual(manifest.other["health"]["thresholds"], "health.defaults")
+        self.assertEqual(parse_health_thresholds(raw["health"], source)["thresholds"],
+                         "health.defaults")
+        # A view naming an undeclared signal refuses at the view.
+        raw["views"][0]["signals"] = ["missing-signal"]
+        with self.assertRaises(LocatedError) as err:
+            parse_manifest(raw, source)
+        self.assertIn("undeclared signal", str(err.exception))
+        # An obligation must agree with the typed signal it routes.
+        raw["views"] = self.views_raw()
+        raw["obligations"] = [{"id": "proof-waiting-duty", "source": SRC,
+                               "signal": "proof-waiting", "owner": "orchestrator",
+                               "clear": "dispatch.proof-disposed", "action": "task-accept",
+                               "due": {"seconds": 3600}, "escalation": ["lead"]}]
+        manifest = parse_manifest(raw, source)
+        self.assertEqual(manifest.other["obligations"]["proof-waiting-duty"]["signal"],
+                         "proof-waiting")
+        raw["obligations"][0]["owner"] = "lead"
+        with self.assertRaises(LocatedError):
+            parse_manifest(raw, source)
+        # Health thresholds must be a registered rule reference, not a path.
+        raw["obligations"] = []
+        raw["health"] = {"source": SRC, "thresholds": "health/defaults.py"}
+        with self.assertRaises(LocatedError):
+            parse_manifest(raw, source)

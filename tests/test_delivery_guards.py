@@ -543,3 +543,50 @@ def transitions(workspace):
             workspace_registry(workspace)
         with self.assertRaisesRegex(ValueError, "check/transition name clash: delivery-invariants"):
             transitions(workspace)
+
+
+class DispatchTaskReadinessHookTests(unittest.TestCase):
+    """TD-4: _task_ready delegates only for dispatch-opted workspaces."""
+
+    def _workspace(self, opted):
+        from types import SimpleNamespace
+        return SimpleNamespace(
+            config=SimpleNamespace(dispatch=object() if opted else None), root=Path("."))
+
+    def _project(self):
+        from types import SimpleNamespace
+        return SimpleNamespace(ref="project:alpha", source=SimpleNamespace(path=Path("tasks.md")))
+
+    def _row(self, task="A-1", progress="[ ]", scope="build it", proof="unit tests", deps="-"):
+        from types import SimpleNamespace
+        return SimpleNamespace(task_id=task, well_formed=True, progress=progress,
+                               scope=scope, proof=proof, depends_on=deps)
+
+    def test_not_opted_provider_returns_none_and_legacy_path_runs(self):
+        workspace, project = self._workspace(False), self._project()
+        self.assertIsNone(delivery_guards._dispatch_task_readiness(workspace, project, "A-1"))
+        with patch.object(delivery_guards, "check_pack_shape", return_value=[]), \
+                patch.object(delivery_guards, "_tasks", return_value=[self._row()]):
+            self.assertEqual(delivery_guards._task_ready(workspace, project, "A-1"), [])
+
+    def test_opted_ready_delegates_without_row_parsing(self):
+        workspace, project = self._workspace(True), self._project()
+        with patch.object(delivery_guards, "check_pack_shape", return_value=["pack"]), \
+                patch.object(delivery_guards, "_dispatch_task_readiness", return_value=[]), \
+                patch.object(delivery_guards, "_tasks", side_effect=AssertionError("row parser")):
+            self.assertEqual(delivery_guards._task_ready(workspace, project, "A-1"), ["pack"])
+
+    def test_opted_check_includes_snapshot_fix(self):
+        workspace, project = self._workspace(True), self._project()
+        fix = ["project:alpha: task A-1 is CHECK",
+               "project:alpha: task A-1 condition-unconfirmed: confirm-condition"]
+        with patch.object(delivery_guards, "check_pack_shape", return_value=[]), \
+                patch.object(delivery_guards, "_dispatch_task_readiness", return_value=fix):
+            self.assertEqual(delivery_guards._task_ready(workspace, project, "A-1"), fix)
+
+    def test_opted_snapshot_unavailable_fails_closed(self):
+        workspace, project = self._workspace(True), self._project()
+        with patch("otto.declarations.load_rule_registry", side_effect=ValueError("no factory")):
+            errors = delivery_guards._dispatch_task_readiness(workspace, project, "A-1")
+        self.assertEqual(len(errors), 1)
+        self.assertIn("dispatch snapshot unavailable", errors[0])

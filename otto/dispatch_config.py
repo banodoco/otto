@@ -41,6 +41,37 @@ class Move:
 
 
 @dataclass(frozen=True)
+class ViewDeclaration:
+    id: str
+    source: str
+    scope: str
+    window_seconds: int
+    metrics: tuple[str, ...]
+    signals: tuple[str, ...]
+    owed_by: str | None = None
+
+    def __post_init__(self):
+        object.__setattr__(self, "metrics", tuple(self.metrics))
+        object.__setattr__(self, "signals", tuple(self.signals))
+
+
+@dataclass(frozen=True)
+class SignalDeclaration:
+    id: str
+    source: str
+    predicate: str
+    subject_key: str
+    owner: str
+    clear: str
+    action: str
+    due: Mapping
+    threshold_ref: str | None = None
+
+    def __post_init__(self):
+        object.__setattr__(self, "due", frozen(self.due))
+
+
+@dataclass(frozen=True)
 class KnownRedDeclaration:
     source: str
     record_binding: str
@@ -187,6 +218,59 @@ def parse_known_red(raw, source):
     return KnownRedDeclaration(row["source"], row["record_binding"], row["steward"], row["matcher"])
 
 
+def parse_health_thresholds(raw, source):
+    """The HB-4 threshold source reference consumed by health-based signals."""
+    p = Parser(source)
+    row = p.table(raw, ("health",), {"source", "thresholds"})
+    p.text(row["source"], ("health", "source"))
+    p.rule(row["thresholds"], ("health", "thresholds"))
+    return frozen(row)
+
+
+def parse_views(raw, source):
+    """Closed view declarations: a scope, a window, metrics and flag ids."""
+    p = Parser(source)
+    result = {}
+    for ident, (key, item) in p.named(raw, "views",
+            {"scope", "window_seconds", "metrics", "signals"}, {"owed_by"}).items():
+        try:
+            scope = canonical_scope(item["scope"])
+        except ValueError as exc:
+            p.fail((*key, "scope"), str(exc))
+        if type(item["window_seconds"]) is not int or item["window_seconds"] <= 0:
+            p.fail((*key, "window_seconds"), "expected positive integer")
+        metrics = p.strings(item["metrics"], (*key, "metrics"), nonempty=False, pattern=_ID)
+        signals = p.strings(item["signals"], (*key, "signals"), nonempty=False, pattern=_ID)
+        owed_by = None
+        if "owed_by" in item:
+            owed_by = p.text(item["owed_by"], (*key, "owed_by"), _ID)
+        result[ident] = ViewDeclaration(ident, item["source"], scope,
+                                        item["window_seconds"], metrics, signals, owed_by)
+    return frozen(result)
+
+
+def parse_signals(raw, source):
+    """Closed signal declarations; an optional threshold_ref names HB-4's
+    registered health-threshold source for health-based predicates."""
+    p = Parser(source)
+    result = {}
+    for ident, (key, item) in p.named(raw, "signals",
+            {"predicate", "subject_key", "owner", "clear", "action", "due"},
+            {"threshold_ref"}).items():
+        for field in ("predicate", "subject_key", "clear"):
+            p.rule(item[field], (*key, field))
+        for field in ("owner", "action"):
+            p.text(item[field], (*key, field), _ID)
+        threshold_ref = None
+        if "threshold_ref" in item:
+            threshold_ref = p.rule(item["threshold_ref"], (*key, "threshold_ref"))
+        p.due(item["due"], (*key, "due"))
+        result[ident] = SignalDeclaration(ident, item["source"], item["predicate"],
+            item["subject_key"], item["owner"], item["clear"], item["action"],
+            frozen(item["due"]), threshold_ref)
+    return frozen(result)
+
+
 def parse_manifest(raw, source):
     p = Parser(source)
     required = {"version", "bindings", "scope", "forms", "statuses", "moves",
@@ -307,36 +391,33 @@ def parse_manifest(raw, source):
             p.fail(("known_red", "matcher"),
                    "known-red matcher must bind the declared known-red resolver")
     other = {}
-    for name, fields in (("cadence", {"slot_table"}), ("health", {"thresholds"})):
-        if name in raw:
-            row = p.table(raw[name], (name,), {"source", *fields})
-            for k, v in row.items():
-                p.text(v, (name, k))
-            other[name] = row
-    specs = {
-        "views": ({"scope", "window_seconds", "metrics", "signals"}, {"owed_by"}),
-        "signals": ({"predicate", "subject_key", "owner", "clear", "action", "due"}, ()),
-        "obligations": ({"signal", "owner", "clear", "action", "due", "escalation"}, ()),
-    }
-    for name, (req, opt) in specs.items():
-        rows = p.named(raw.get(name, []), name, req, opt)
-        other[name] = {}
-        for ident, (key, row) in rows.items():
-            for field in set(row) - {"window_seconds", "metrics", "signals", "due", "escalation"}:
-                p.text(row[field], (*key, field))
-            if name == "views":
-                if type(row["window_seconds"]) is not int or row["window_seconds"] <= 0:
-                    p.fail((*key, "window_seconds"), "expected positive integer")
-                for k in ("metrics", "signals"):
-                    p.strings(row[k], (*key, k), nonempty=False)
-            else:
-                p.due(row["due"], (*key, "due"))
-                if name == "obligations":
-                    p.strings(row["escalation"], (*key, "escalation"), nonempty=False)
-                    signal = other["signals"].get(row["signal"])
-                    if signal is None or any(row[k] != signal[k] for k in ("owner", "action", "clear", "due")):
-                        p.fail(key, "obligation must agree with its declared signal")
-            other[name][ident] = row
+    if "cadence" in raw:
+        row = p.table(raw["cadence"], ("cadence",), {"source", "slot_table"})
+        for k, v in row.items():
+            p.text(v, ("cadence", k))
+        other["cadence"] = row
+    if "health" in raw:
+        other["health"] = parse_health_thresholds(raw["health"], source)
+    other["views"] = parse_views(raw.get("views", []), source)
+    other["signals"] = parse_signals(raw.get("signals", []), source)
+    for ident, view in other["views"].items():
+        for signal_id in view.signals:
+            if signal_id not in other["signals"]:
+                p.fail(("views", ident, "signals"),
+                       f"view {ident!r} names undeclared signal {signal_id!r}")
+    other["obligations"] = {}
+    for ident, (key, row) in p.named(raw.get("obligations", []), "obligations",
+            {"signal", "owner", "clear", "action", "due", "escalation"}).items():
+        for field in ("owner", "action", "clear", "signal"):
+            p.text(row[field], (*key, field))
+        p.due(row["due"], (*key, "due"))
+        p.strings(row["escalation"], (*key, "escalation"), nonempty=False)
+        signal = other["signals"].get(row["signal"])
+        if signal is None or any(row[k] != getattr(signal, k) for k in ("owner", "action", "clear")) \
+                or dict(row["due"]) != dict(signal.due):
+            p.fail(key, "obligation must agree with its declared signal")
+        other["obligations"][ident] = row
+    other["obligations"] = frozen(other["obligations"])
     owners = set()
     for ident, row in other["obligations"].items():
         if row["signal"] in owners:

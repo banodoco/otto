@@ -1104,6 +1104,53 @@ CHECK. Read-only capacity observations are optional; absent or partial observati
 remain unknown rather than being treated as free capacity. Admission effects and
 later view/queue consumers are separate from this reader.
 
+### Views
+
+`otto/dispatch_views.py` owns the flow, pulse and readiness projections. Each
+consumes the one immutable `dispatch.snapshot` plus an injected window and
+clock; none re-reads boards, cards or stores and none parses another
+command's printed lines. The window is half-open `[start, end)` (default
+three hours): status is as of `end`, full earlier history establishes
+current state and durations, and boundary events belong to the next window.
+Counts deduplicate replays: starts and releases once per attempt, proofs
+once per unique valid proof event, accepts once per confirmed terminal
+acceptance, blocks per stop event and answers per state-moving answer.
+Claim-to-first-proof and last-proof-to-accept samples come only from the
+accepted attempt, with null medians when there are no samples.
+
+Pulse renders workspace/release/lane/project levels (unassigned projects
+included at workspace level), held tasks with state, next mover, charge and
+proof age, per-project in-window timelines, capacity from the snapshot's
+single allocation projection, and typed `Signal` flags. Every flag carries
+exactly one owner and one clearing action: OVER CAP (orchestrator, lead for
+a shared pool), IDLE SLOTS (dispatcher), NO CLOSE (lead), PROOF WAITING
+(orchestrator; strictly older than the configured threshold, exactly at the
+threshold is not overdue), SILENT CHATS (orchestrator, from HB-4 health via
+the `HealthPort` in `otto/dispatch_ports.py`, never an HB-4 calculation
+copied into dispatch), EMPTY QUEUE (orchestrator, listing CHECK cards),
+PLAN NOT ACTIVE for a queued project, unresolved CHECK, open scope
+asks/tool faults, expired or invalid known-red entries, and stale
+projection, incomplete-board, capacity-unknown and allocation-unknown
+coverage. Incomplete boards or unevaluable health are explicit findings
+(`board-incomplete`, `schedule-coverage-unknown`): counts read unknown,
+healthy-emptiness flags are suppressed, and the view never renders healthy
+on unknown coverage.
+
+Readiness is the card check over the snapshot's one readiness value: an
+unconfirmed prose condition reads `CHECK` with its fix (confirm or repair),
+a valid TD-7 condition stamp reads `READY` only through TD-7's own reader,
+a done card with a stale projection stays `DONE` plus `projection-stale`,
+and no row reads ready-but-check. `otto task ready|flow|pulse` registers
+these views; for a dispatch-opted workspace `delivery_guards._task_ready`
+delegates to `_dispatch_task_readiness`, which consumes the same snapshot
+readiness while preserving the existing source pack preflight, and an
+unrelated workspace keeps its existing policy unchanged. Manifest `views`
+and `signals` declarations are parsed by `parse_views`/`parse_signals` in
+`otto/dispatch_config.py`; a signal may name HB-4's registered health
+thresholds via `threshold_ref`, validated against the manifest `health`
+reference. TD-6b routes the emitted signals into role queues; admission
+equality with TD-2b/TD-3 holders is proven at R, not here.
+
 ### Known-red register
 
 `otto/dispatch_known_red.py` owns the canonical known-red entry schema, the
