@@ -190,6 +190,53 @@ class GrandfatheringTests(unittest.TestCase):
                     [f"{document}:3: authored finding"])
 
 
+    def test_owner_inputs_follow_each_declarations_bound_provenance(self):
+        from dataclasses import replace
+        from types import SimpleNamespace
+        from otto.ids import RecordRef, SourceLocation
+        primary, classification, state = self.paths[:3]
+        owner = SimpleNamespace(
+            ref=RecordRef("project", "a"), source=SourceLocation(primary, 1),
+            status="open", fields={"Group": "active", "Other": "stable", "Status": "open"},
+            field_locations={"Group": SourceLocation(classification, 2),
+                             "Other": SourceLocation(primary, 2),
+                             "Status": SourceLocation(state, 2)})
+        workspace = SimpleNamespace(root=self.root,
+                                    sources={"project": (primary, classification, state)})
+        table = checks.DeclaredTable(name="tasks", header=("A",), owner_kind="project",
+                                     owner_when=(("Group", "active"),))
+        inputs = checks._grandfather_owner_inputs
+        self.assertEqual(inputs(workspace, owner, table), {classification})
+        self.assertEqual(inputs(workspace, owner, replace(table, owner_when=(("Other", "stable"),))),
+                         {primary})
+        self.assertEqual(inputs(workspace, owner, replace(table, owner_emit_states=("open",))),
+                         {classification, state})
+        self.assertEqual(inputs(workspace, owner, replace(table, gate="local:gate")),
+                         {primary, classification, state})
+
+    def test_owner_inputs_refuse_exemption_if_provenance_cannot_be_established(self):
+        from dataclasses import replace
+        from types import SimpleNamespace
+        from otto.ids import RecordRef, SourceLocation
+        primary, classification = self.paths[:2]
+        owner = SimpleNamespace(ref=RecordRef("project", "a"),
+                                source=SourceLocation(primary, 1), status="open",
+                                fields={"Group": "active"}, field_locations={})
+        workspace = SimpleNamespace(root=self.root, sources={"project": (primary,)})
+        table = checks.DeclaredTable(name="tasks", header=("A",), owner_kind="project",
+                                     owner_when=(("Group", "active"),))
+        inputs = checks._grandfather_owner_inputs
+        self.assertIsNone(inputs(workspace, owner, table))
+        owner.field_locations["Group"] = SourceLocation(classification, 2)
+        self.assertIsNone(inputs(workspace, owner, table))
+        owner.field_locations["Group"] = SourceLocation(primary, 0)
+        self.assertIsNone(inputs(workspace, owner, table))
+        owner.field_locations["Group"] = SourceLocation(primary, 2)
+        self.assertEqual(inputs(workspace, owner, table), {primary})
+        self.assertIsNone(inputs(workspace, owner, replace(table, owner_emit_states=("open",))))
+        self.assertIsNone(inputs(workspace, owner, replace(table, gate="local:gate")))
+
+
 class GrandfatheringDeclaredIntegrationTests(unittest.TestCase):
     """Use the real DS-4a evaluator, DS-3 selector and lazy workspace registry."""
 
@@ -465,3 +512,103 @@ class GrandfatheringDeclaredIntegrationTests(unittest.TestCase):
                 self.write(owner, "# Plan\nchanged\n")
                 self.assertEqual(self.findings(tables, boundary), full)
                 self.write(owner, "# Plan\n")
+
+    def adapter_field_fixture(self, *, group="inactive", admit_classification=True):
+        from dataclasses import replace
+        config = (self.root / "otto.toml").read_text(encoding="utf-8")
+        changes = (
+            ('[ids.project]\npolicy = "slug"\nsource = "stem"',
+             '[ids.project]\npolicy = "slug"\nsource = "adapter"'),
+            ('name = "project"\nroot = "projects"\nfiles = ["*.md"]\nreader = "headers"',
+             'name = "project"\nroot = "projects"\nfiles = ["*.md"]\nreader = "adapter"'),
+            ('module = "local_policy.py"', 'module = "local_policy.py"\nrecords = "projects"'),
+        )
+        for before, after in changes:
+            self.assertEqual(config.count(before), 1)
+            config = config.replace(before, after)
+        self.write("otto.toml", config)
+        self.write("local_policy.py", '''from otto.ids import RecordRef, SourceLocation
+from otto.records import Record, RecordBatch
+
+
+def projects(workspace):
+    a, b = "projects/a.md", "projects/b.md"
+    classification = "projects/classification.md"
+
+    def value(path):
+        return (workspace.root / path).read_text(encoding="utf-8").splitlines()[1].split(":** ", 1)[1]
+
+    return RecordBatch(records=(
+        Record(RecordRef("project", "a"), SourceLocation(a, 1), title="A",
+               fields={"Group": value(classification), "Other": value(a)},
+               field_locations={"Group": SourceLocation(classification, 2),
+                                "Other": SourceLocation(a, 2)}),
+        Record(RecordRef("project", "b"), SourceLocation(b, 1), title="B",
+               fields={"Group": value(b)}, field_locations={"Group": SourceLocation(b, 2)}),
+    ))
+''')
+        a, b = "projects/a.md", "projects/b.md"
+        classification, doc = "projects/classification.md", "tables/shared.md"
+        self.write(a, "# A\n**Other:** stable\n")
+        self.write(b, "# B\n**Group:** b\n")
+        classification_text = f"# Classification\n**Group:** {group}\n"
+        self.write(classification, classification_text)
+        self.write(doc, "# Tables\n\n## Alpha\n\n| Item | Status |\n| --- | --- |\n"
+                        "| a | invalid |\n\n## Beta\n\n| Item | Status |\n| --- | --- |\n"
+                        "| b | invalid |\n\n## Gamma\n\n| Item | Status |\n| --- | --- |\n"
+                        "| other | invalid |\n")
+        paths = (a, b, doc, classification) if admit_classification else (a, b, doc)
+        modes = self.adopt(paths)
+        tables = (self.table("alpha", "../" + doc, group="active", heading="Alpha"),
+                  self.table("beta", "../" + doc, group="b", heading="Beta"),
+                  replace(self.table("gamma", "../" + doc, heading="Gamma"),
+                          owner_when=(("Other", "stable"),)))
+        return a, b, classification, doc, classification_text, modes, tables
+
+    def test_adapter_field_edit_activates_only_dependent_occurrence_in_fresh_registry(self):
+        from otto.config import load_workspace
+        from otto.ids import RecordRef, SourceLocation
+        from otto.records import load_records
+        a, b, classification, doc, original, modes, tables = self.adapter_field_fixture()
+        alpha, beta, gamma = (self.row_error(doc, line) for line in (7, 13, 19))
+        context = checks.Context(self.root)
+        for mode, boundary in modes:
+            with self.subTest(mode=mode):
+                self.assertEqual(self.findings(tables), [beta, gamma])
+                stale = self.registry(tables, boundary)
+                self.assertEqual(self.entry(stale, "relationship-validity").run(context), [])
+                self.assertEqual(self.entry(stale).run(context), [])
+                self.write(classification, original.replace("inactive", "active"))
+                # Only the separate authored applicability field changed.
+                self.assertTrue(boundary.requires_check(classification))
+                for path in (a, b, doc):
+                    self.assertFalse(boundary.requires_check(path), path)
+                workspace = load_workspace(self.root)
+                batch = load_records(workspace)
+                owner = next(r for r in batch.records if r.ref == RecordRef("project", "a"))
+                self.assertEqual(owner.source, SourceLocation(a, 1))
+                self.assertEqual(owner.fields["Group"], "active")
+                self.assertEqual(owner.field_locations["Group"], SourceLocation(classification, 2))
+                self.assertEqual(self.findings(tables), [alpha, beta, gamma])
+                # The actual registry uses the actual fresh batch in both entry orders.
+                for graph_first in (False, True):
+                    with self.subTest(graph_first=graph_first):
+                        fresh = self.registry(tables, boundary)
+                        if graph_first:
+                            self.assertEqual(self.entry(fresh, "relationship-validity").run(context), [])
+                        self.assertEqual(self.entry(fresh).run(context), [alpha])
+                self.assertEqual(checks.check_grandfathered_tables(workspace, tables, boundary), [alpha])
+                # A cached pre-edit record batch still cannot be reused.
+                with self.assertRaisesRegex(ValueError, r"projects/classification\.md:1: inconsistent grandfathering record snapshot"):
+                    self.entry(stale).run(context)
+                self.write(classification, original)
+
+    def test_adapter_field_source_must_itself_be_admitted(self):
+        _, _, classification, doc, _, modes, tables = self.adapter_field_fixture(
+            group="active", admit_classification=False)
+        alpha, beta, gamma = (self.row_error(doc, line) for line in (7, 13, 19))
+        self.assertEqual(self.findings(tables), [alpha, beta, gamma])
+        for mode, boundary in modes:
+            with self.subTest(mode=mode):
+                self.assertTrue(boundary.requires_check(classification))
+                self.assertEqual(self.findings(tables, boundary), [alpha])

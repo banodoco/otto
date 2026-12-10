@@ -964,12 +964,51 @@ def _grandfather_check_gated_table(workspace, batch, table, owners, exemptions):
     return errors
 
 
+def _grandfather_owner_inputs(workspace, owner, table):
+    """Return the located owner-field inputs of this occurrence, or refuse a waiver.
+
+    Use the bound record's provenance, not its primary document as a proxy.
+    An ordinary declaration reads only its named applicability fields; a
+    local gate can inspect the whole owner. An asserted state used by a state
+    or local gate must have explicit matching field provenance, not a guessed
+    location. All field sources must belong to the record's discovered kind,
+    so the same record snapshot verification also covers these inputs.
+    """
+    from .ids import SourceLocation
+    names = {name for name, _ in table.owner_when}
+    if table.gate is not None:
+        names.update(owner.fields)
+        names.update(owner.field_locations)
+    if ((table.owner_emit_states is not None or table.gate is not None)
+            and owner.status is not None):
+        status_names = {name for name in ("status", "Status")
+                        if owner.fields.get(name) == owner.status}
+        if not status_names:
+            return None
+        names.update(status_names)
+    inputs = set()
+    for name in names:
+        location = owner.field_locations.get(name)
+        if (not isinstance(location, SourceLocation)
+                or type(location.line) is not int or location.line < 1):
+            return None
+        try:
+            path = _grandfather_path(location.path)
+        except ValueError:
+            return None
+        if path not in workspace.sources.get(owner.ref.kind, ()):
+            return None
+        inputs.add(path)
+    return inputs
+
+
 def _check_grandfathered_batch(workspace, batch, tables, boundary, verify_records):
     """Select owner/declaration occurrences before DS-4a renders diagnostics.
 
-    An occurrence is exempt only if its owner and resolved document are both
-    admitted at their exact bytes. Independent occurrences may share a document
-    or even a diagnostic line without sharing adoption status. The unchanged
+    An occurrence is exempt only if its owner, resolved document and located
+    owner-field inputs are all admitted at their exact bytes. Independent
+    occurrences may share a document or even a diagnostic line without sharing
+    adoption status. The unchanged
     DS-4a evaluator validates selected occurrences against every record/target.
     Declaration-level hook resolution and structured outside-source gate refusals
     remain mandatory even if all applicable owners are exempt. Graph emission
@@ -997,7 +1036,12 @@ def _check_grandfathered_batch(workspace, batch, tables, boundary, verify_record
                 # DS-4a must report the original resolution/read refusal.
                 selected.add(owner.ref)
                 continue
-            inputs = {path, document}
+            field_inputs = _grandfather_owner_inputs(workspace, owner, table)
+            if field_inputs is None:
+                # Incomplete owner provenance cannot establish an exemption.
+                selected.add(owner.ref)
+                continue
+            inputs = {path, document} | field_inputs
             if not inputs.issubset(boundary.inventory):
                 selected.add(owner.ref)
                 continue
