@@ -195,6 +195,7 @@ def _parser() -> argparse.ArgumentParser:
     transitions_show.add_argument("name", help="declared transition name")
 
     _task_views_parser(commands)
+    _task_queue_parser(commands)
 
     for group, description, children in (
         ("views", "manage views", ("generate",)),
@@ -230,6 +231,33 @@ def _task_views_parser(parser):
         sub.add_argument("--at", help="window end as an ISO UTC instant (default snapshot time)")
         sub.add_argument("--json", action="store_true", help="print structured JSON")
     return task
+
+
+def _task_queue_parser(parser):
+    """Register `otto task queue` beside TD-4's read commands (TD-6b).
+
+    Accepts the top-level parser or its command subparsers action (the
+    form `_parser` passes, matching `_task_views_parser`'s call site).
+    """
+    if isinstance(parser, argparse._SubParsersAction):
+        task = parser.choices["task"]
+    else:
+        subparsers = next(action for action in parser._actions
+                          if isinstance(action, argparse._SubParsersAction))
+        task = subparsers.choices["task"]
+    task_subparsers = next(action for action in task._actions
+                           if isinstance(action, argparse._SubParsersAction))
+    queue = task_subparsers.add_parser(
+        "queue", help="role queues: one owning role per open obligation, escalations labelled")
+    queue.add_argument("scope", nargs="?",
+                       help="canonical scope (workspace:, release:, lane: or project:)")
+    queue.add_argument("--owed-by", dest="owed_by",
+                       help="narrow to this owning role (its escalations included)")
+    queue.add_argument("--window-seconds", type=int, default=3 * 3600,
+                       help="pulse window length behind the flags (default 10800)")
+    queue.add_argument("--at", help="observation instant as ISO UTC (default snapshot time)")
+    queue.add_argument("--json", action="store_true", help="print structured JSON")
+    return queue
 
 
 # Setup owns only local file effects. It deliberately does not resolve a
@@ -1031,6 +1059,62 @@ def _task_views_dispatch(args, workspace, *, snapshot_provider=None, health_prov
     return 0
 
 
+def _task_queue_dispatch(args, workspace, *, snapshot_provider=None, health_provider=None,
+                         obligations_provider=None) -> int:
+    """`otto task queue`: one snapshot read, then TD-6b role queues."""
+    from .dispatch_queues import build_queue, entry_to_dict, queue_to_dict, render_queue
+    from .dispatch_types import canonical_scope, utc
+    from .dispatch_views import Window
+
+    if snapshot_provider is None and getattr(workspace.config, "dispatch", None) is None:
+        print("task queue requires a dispatch-opted workspace ([dispatch] in otto.toml)",
+              file=sys.stderr)
+        return 1
+    from .declarations import Invocation
+    inv_value = Invocation("task-queue", workspace.root, {}, workspace=workspace)
+    try:
+        obligations = obligations_provider(workspace) if obligations_provider else None
+        if snapshot_provider is not None:
+            snapshot, health = snapshot_provider(workspace), None
+        else:
+            from .declarations import load_rule_registry
+            from .dispatch_config import load_manifest
+            manifest_path = workspace.root / workspace.config.dispatch.manifest
+            manifest = load_manifest(manifest_path)
+            obligations = manifest.other.get("obligations") or {}
+            registry = load_rule_registry(workspace)
+            reader = registry.readers.get("dispatch.snapshot")
+            if reader is None:
+                raise ValueError("dispatch.snapshot reader is not registered")
+            snapshot = reader.func(inv_value).values["snapshot"]
+            health_reader = registry.readers.get("dispatch.health")
+            health = health_reader.func(inv_value) if health_reader is not None else None
+        if health_provider is not None:
+            health = health_provider(workspace)
+        scope = canonical_scope(args.scope or snapshot.scope.workspace)
+        end = utc(args.at) if args.at else snapshot.identity.observed_at
+        window = Window.ending_at(end, args.window_seconds)
+        view = build_queue(snapshot, obligations, now=end, health=health,
+                           window=window, invocation=inv_value)
+    except (ValueError, TypeError, KeyError, AttributeError, OSError) as exc:
+        print(f"task queue unavailable: {exc}", file=sys.stderr)
+        return 1
+    owed_by = getattr(args, "owed_by", None)
+    if owed_by:
+        entries = view.for_role(owed_by, scope)
+    else:
+        entries = view.for_scope(scope)
+    if args.json:
+        payload = queue_to_dict(view)
+        payload["entries"] = [entry_to_dict(e) for e in entries]
+        payload["scope"] = scope
+        payload["owed_by"] = owed_by
+        print(json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True))
+    else:
+        print(render_queue(entries), end="")
+    return 0
+
+
 def _dispatch(args, workspace) -> int:
     if args.command == "transition":
         receipt = transitions.invoke(workspace, args.name, args.arguments, dry_run=args.dry_run)
@@ -1331,6 +1415,8 @@ def main(argv: list[str] | None = None) -> int:
             return run_usage_command(args)
         if args.command == "task":
             workspace = load_workspace(args.root, validate_registrations=False)
+            if args.task_command == "queue":
+                return _task_queue_dispatch(args, workspace)
             return _task_views_dispatch(args, workspace)
         workspace = load_workspace(args.root, validate_registrations=False)
         return _dispatch(args, workspace)
