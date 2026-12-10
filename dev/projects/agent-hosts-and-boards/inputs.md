@@ -22,6 +22,8 @@
 
 **Review rounds:** RS1 and R, one round each (owner, 5 December 2026, in the planning session: "I agree with your recommendations on those open issues").
 
+**RS1 round 1 (10 December 2026):** [ACCEPT](https://github.com/banodoco/otto/issues/132#issuecomment-7573971220), with no blocking findings; [report](evidence/rs1-round-1.md). Finding 1 is kept as nonblocking **RS1.1**: make logical-message delivery deduplication explicit across distinct native comments. Identical logical ID and payload reuse one delivery receipt and emit no second host signal; changed payload under the same logical ID is a conflict. This clarification depends on HB-1 and does not block HB-2a or HB-6.
+
 **Run start:** Prepared — the [boards-and-hosts lane brief](../../releases/dispatch-mechanism/briefs/boards-and-hosts.md) of the [dispatch mechanism release](../../releases/dispatch-mechanism.md), set up on 8 December 2026. It moved there from the organisations release's mechanism lane, which ran from 5 December until the owner paused it the same day; no card had started. Accountable: `boards-hosts-manager` (board [#132](https://github.com/banodoco/otto/issues/132)).
 
 ## Owner decisions
