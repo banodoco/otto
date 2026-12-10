@@ -332,7 +332,7 @@ These 60 exact target tests are required in addition to the applicable source-de
 | D02 | TD-3 | `tests/test_dispatch_decisions.py::ContractFixtures::test_D02` | Each repository needs its own exact forward proof |
 | D03 | TD-3 | `tests/test_dispatch_decisions.py::ContractFixtures::test_D03` | Earlier-holder proof needs explicit verified transfer |
 | D04 | TD-3 | `tests/test_dispatch_decisions.py::ContractFixtures::test_D04` | Permission never travels with a relay or new session |
-| D05 | TD-3 | `tests/test_dispatch_decisions.py::ContractFixtures::test_D05` | Manual condition stamp binds exact clause and source |
+| D05 | TD-7 | `tests/test_dispatch_state.py::ContractFixtures::test_D05` | Complete unheld preclaim stamp binds task/gate/clause/card/source/checker/authority/validity/evidence and becomes READY; each independent negative stays CHECK, no reservation |
 | D06 | TD-3 | `tests/test_dispatch_decisions.py::ContractFixtures::test_D06` | Carried claims keep exact evidence and receiving owner |
 | K01 | TD-6a | `tests/test_dispatch_known_red.py::ContractFixtures::test_K01` | Known-red validity changes at exact expiry |
 | K02 | TD-6a | `tests/test_dispatch_known_red.py::ContractFixtures::test_K02` | Unowned entry belongs to register steward and never passes |
@@ -349,7 +349,7 @@ These 60 exact target tests are required in addition to the applicable source-de
 | C07 | TD-3 | `tests/test_dispatch_commands.py::ContractFixtures::test_C07` | Dry-run and preflight failure perform no writes |
 | V01 | TD-4 | `tests/test_dispatch_views.py::ContractFixtures::test_V01` | Hand-counted release timeline and accepted durations |
 | V02 | TD-4 | `tests/test_dispatch_views.py::ContractFixtures::test_V02` | Every flag carries the declared owner and clearing action |
-| V03 | TD-4 | `tests/test_dispatch_views.py::ContractFixtures::test_V03` | Readiness is one value, never ready-but-check |
+| V03 | TD-4 | `tests/test_dispatch_views.py::ContractFixtures::test_V03` | Readiness is one value, never ready-but-check; `valid-D05` references TD-7's real preclaim input and snapshot result, not a validity stub or TD-3 |
 | V04 | TD-4 | `tests/test_dispatch_views.py::ContractFixtures::test_V04` | Window edges and continuation replays do not double count |
 | V05 | TD-4 | `tests/test_dispatch_views.py::ContractFixtures::test_V05` | Unknown health or board coverage cannot render healthy emptiness |
 | Q01 | TD-6b | `tests/test_dispatch_queues.py::ContractFixtures::test_Q01` | Every flag has exactly one base owner |
@@ -359,20 +359,21 @@ These 60 exact target tests are required in addition to the applicable source-de
 | Q05 | TD-6b | `tests/test_dispatch_queues.py::ContractFixtures::test_Q05` | Two-slot orchestrator hold is its own next-action obligation |
 | Q06 | TD-6b | `tests/test_dispatch_queues.py::ContractFixtures::test_Q06` | Release and moved state discharge their actual predicates |
 | Q07 | TD-6b | `tests/test_dispatch_queues.py::ContractFixtures::test_Q07` | Unknown owner uses steward; missing signal route is an error |
-| J01 | TD-6b authors; R executes after all joined prerequisites | `tests/test_dispatch_join.py::ContractFixtures::test_J01` | Real reader projections agree per card and allocation component |
+| J01 | TD-6b authors; R executes after all joined prerequisites | `tests/test_dispatch_join.py::ContractFixtures::test_J01` | Real reader projections agree per card and allocation component; derive the unheld stamped task from D05 before allocation |
 | J02 | TD-6b authors; R executes after all joined prerequisites | `tests/test_dispatch_join.py::ContractFixtures::test_J02` | Real accept consumes register; real queue consumes expiry |
 | J03 | TD-6b authors; R executes after all joined prerequisites | `tests/test_dispatch_join.py::ContractFixtures::test_J03` | Every pulse signal enters one role queue, escalation is a view |
 | J04 | TD-6b authors; R executes after all joined prerequisites | `tests/test_dispatch_join.py::ContractFixtures::test_J04` | Actual CLI and transition paths share one invocation reader |
 
 ## Configuration boundary tests
 
-These ten exact tests live in `tests/test_dispatch_config.py::DispatchConfigTests`. Each named owner may add only its cases and its validator functions; the rest of the file stays unchanged.
+These eleven exact tests live in `tests/test_dispatch_config.py::DispatchConfigTests`. Each named owner may add only its cases and its validator functions; the rest of the file stays unchanged.
 
 | Owner | Proposed exact method | Required outcome |
 | --- | --- | --- |
 | TD-7 | `test_manifest_opt_in_and_unknown_keys` | Absent opt-in changes nothing; wrong types/versions and unknown keys have source/line diagnostics. |
 | TD-7 | `test_manifest_not_discovered_as_transition_command` | Nested dispatch manifest is not a direct DT command file; existing command schema remains unchanged. |
 | TD-7 | `test_duplicate_moves_and_unresolved_form_registrations` | Conflicting moving rules and missing body-form bindings refuse, rather than choosing an order. |
+| TD-7 | `test_condition_decision_registration_and_closed_subject` | Condition kind resolves through the TD-7 readiness registration with an exact gate/checker binding; missing/unresolved/wrong-kind registration or extra reservation/proof subject refuses. No TD-3 import. |
 | TD-2a | `test_routes_and_cadence_reference_one_host_slot_table` | No local duplicated cadence; unknown host capabilities and slot identity stay explicit. |
 | TD-2b | `test_shared_pool_requires_one_coordinator` | Independent local stores cannot claim shared serialization; limits and revision binding are validated. |
 | TD-6a | `test_known_red_requires_steward_and_exact_bindings` | Missing steward, wildcard subject and floating head are invalid. |
