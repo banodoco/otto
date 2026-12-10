@@ -4,13 +4,13 @@
 
 **Release:** [dispatch-mechanism](../../dispatch-mechanism.md)
 
-**Status:** prepared
+**Status:** active
 
-**State:** set up on 8 December 2026. The orchestrator starts on the owner's launch message below, which the Lead gives the owner.
+**State:** owner launch accepted; the owner will create the orchestrator from the message below when the Lead reports the launch records ready. No records PR, dispatcher, worker or task GO has started.
 
 **Go:** given for this brief (owner, 8 December 2026, approving the [release order](../../README.md#release-order)). It covers this brief, its projects' recorded owner decisions and their review rounds, and delegates merging accepted slices and project PRs to main to the Lead. The lane starts when the release does: now (owner, 8 December 2026; release page, State).
 
-**Orchestrator:** `transitions-dispatch-orchestrator`, a Claude cloud session with banodoco/otto attached for push, which the Lead creates as an idle placeholder.
+**Orchestrator:** `transitions-dispatch-orchestrator`, a Claude cloud session with banodoco/otto attached for push, to be created by the owner on the Lead's ready signal; session URL pending.
 
 **Dispatcher:** one for both projects, signing `transitions-dispatch-manager`: an OMP session on the owner's computer, with the OMP Browser Relay connected to Chrome signed in to the owner's ChatGPT account and Muse Code signed in, which the owner opens from the orchestrator's `LAUNCH`. Wherever the bootstrap or a bound page says "the manager", read the dispatcher.
 

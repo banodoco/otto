@@ -2,15 +2,15 @@
 
 **Release:** dispatch-mechanism
 
-**Status:** prepared
+**Status:** active
 
-**State:** set up on 8 December 2026 by the owner's approval of the [release order](README.md#release-order). Nothing has started. **It starts now, without waiting for an astrid-dev Release 17 lane to complete** (owner, 8 December 2026, replacing that day's earlier condition). The owner starts a new Otto Lead with the [Launch](#launch) message; the Lead closes workspace delivery, then sets up both lanes, which start together on the owner's launch messages.
+**State:** started by the owner's launch on 10 December 2026. [Workspace delivery](workspace-delivery.md) is closed. The owner will create both Claude cloud orchestrators together when the Lead reports the launch records ready; no orchestrator, dispatcher, worker or task GO is running yet.
 
 **Owner:** POM
 
-**Release lead:** the **Otto Lead**, signing `otto-lead`: a new Claude cloud session with banodoco/otto attached for push, started by the owner from [Launch](#launch), which records its session URL here in its first records PR. It also closes [workspace delivery](workspace-delivery.md), first. Earlier Otto Lead sessions ([session_011EzfW1Lc24EARJQsmbgNfo](https://claude.ai/code/session_011EzfW1Lc24EARJQsmbgNfo), stopped 6 December 2026, and [session_011EzfW4eY7PeQqSsUYDUeEM](https://claude.ai/code/session_011EzfW4eY7PeQqSsUYDUeEM)) are history and do not act for this release.
+**Release lead:** the **Otto Lead**, signing `otto-lead`: the owner directly assigned the existing local OMP session from [Launch](#launch) on 10 December 2026. This host exposes no public session URL; its durable launch receipt is [board #174, comment 7571076837](https://github.com/banodoco/otto/issues/174#issuecomment-7571076837). It closed [workspace delivery](workspace-delivery.md), first. Earlier Otto Lead sessions ([session_011EzfW1Lc24EARJQsmbgNfo](https://claude.ai/code/session_011EzfW1Lc24EARJQsmbgNfo), stopped 6 December 2026, and [session_011EzfW4eY7PeQqSsUYDUeEM](https://claude.ai/code/session_011EzfW4eY7PeQqSsUYDUeEM)) are history and do not act for this release.
 
-**Board:** [#174](https://github.com/banodoco/otto/issues/174), prepared for the owner-launched Lead.
+**Board:** [#174](https://github.com/banodoco/otto/issues/174), active for the owner-launched Lead.
 
 **Package version:** chosen at publication; see Package milestones.
 
@@ -39,9 +39,9 @@ Membership is authored in each lane brief's Relationships table.
 
 | Lane | Projects, in order | Brief | Board | Orchestrator |
 | --- | --- | --- | --- | --- |
-| transitions-and-dispatch | declared transitions → task dispatch and flow | [briefs/transitions-and-dispatch.md](dispatch-mechanism/briefs/transitions-and-dispatch.md) | opened at launch | `transitions-dispatch-orchestrator`, a Claude cloud session the Lead creates as an idle placeholder |
-| boards-and-hosts | agent hosts and boards; declared workspace shapes alongside | [briefs/boards-and-hosts.md](dispatch-mechanism/briefs/boards-and-hosts.md) | opened at launch | `boards-hosts-orchestrator`, a Claude cloud session the Lead creates as an idle placeholder |
-| Lead | — | this page | opened at launch | `otto-lead` |
+| transitions-and-dispatch | declared transitions → task dispatch and flow | [briefs/transitions-and-dispatch.md](dispatch-mechanism/briefs/transitions-and-dispatch.md) | [#175](https://github.com/banodoco/otto/issues/175) | `transitions-dispatch-orchestrator`, owner-created Claude cloud session pending the Lead's ready signal |
+| boards-and-hosts | agent hosts and boards; declared workspace shapes alongside | [briefs/boards-and-hosts.md](dispatch-mechanism/briefs/boards-and-hosts.md) | [#176](https://github.com/banodoco/otto/issues/176) | `boards-hosts-orchestrator`, owner-created Claude cloud session pending the Lead's ready signal |
+| Lead | — | this page | [#174](https://github.com/banodoco/otto/issues/174) | `otto-lead` |
 
 **Why these two lanes:** task dispatch and flow builds on declared transitions' state reader (DT-2), so they share a lane. Agent hosts and boards and declared shapes each change a different part of Otto (boards and effects, loaders) and meet the first lane only at named joins.
 
@@ -146,6 +146,8 @@ You are otto-lead, the Otto Lead in banodoco/otto. Read dev/releases/README.md o
 4. Set your hourly check-in at :52 as a scheduled task.
 Routing, capacity and holds are in this page's Schedule and capacity and Rulings sections: N cards to Muse Ember, X and S cards and reviews to ChatGPT, up to six ChatGPT sessions at a time (owner, 9 December 2026), and no GO for cards that change astrid-dev until I rule who lands them.
 ~~~
+
+**Launch execution correction (owner, 10 December 2026):** the owner assigned the existing local OMP session as `otto-lead` rather than creating a new Claude Lead. The owner, not the Lead, creates both orchestrators, and only when the Lead reports that closure and the launch records are ready. The Lead supplies the two lane Launch messages and records the returned session URLs; the earlier Lead-side browser restriction is not an owner launch blocker.
 
 ## Relationships
 
