@@ -44,9 +44,11 @@ Handle = { required = true }
 "Aspect ratio" = { required = true }
 "Max length" = { required = true }
 "Who may post" = { required = true }
+[kinds.campaign]
+checks = ["local:campaign_dates"]
 [kinds.campaign.fields]
 Status = { required = true }
-Dates = { required = true, type = "date-range", allow = ["TBD"], normalize = "local:campaign_dates" }
+Dates = { required = true }
 Owner = { required = true }
 [kinds.campaign.lifecycle]
 field = "Status"

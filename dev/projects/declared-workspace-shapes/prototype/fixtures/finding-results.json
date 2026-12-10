@@ -17,14 +17,17 @@
       ],
       "expected_result": "Indent 0–3, duplicate/empty/missing field, spelling/arity and located role-bearing edges; raw strings stay readable.",
       "author_runtime_result": "NOT_RUN",
-      "reason": "Connector-only author brief prohibits executing the prototype/consumer. Manager must record exact head, argv, exit and log for every step."
+      "reason": "Connector-only author brief prohibits executing the prototype/consumer. Manager must record exact head, argv, exit and log for every step.",
+      "repaired_head_result": "NOT_RUN; manager must rerun the exact repaired head",
+      "prior_manager_report": "https://github.com/banodoco/otto/issues/130#issuecomment-7574346624"
     },
     {
       "finding": 2,
       "title": "Existing kinds in both configuration forms",
       "prototype_tests": [
         "test_core_cases.CoreFixtures.test_f2_both_forms_enrich_adapter_identity",
-        "test_core_cases.CoreFixtures.test_f2_canonical_gap_path_and_enabler_rules"
+        "test_core_cases.CoreFixtures.test_f2_canonical_gap_path_and_enabler_rules",
+        "test_core_cases.CoreFixtures.test_f2_gap_grammar_keeps_explanatory_links_outside_declared_edges"
       ],
       "retained_tests": [
         "test_project_delivery.DeliveryCompositionTests.test_wrong_gap_filename_with_right_id_is_rejected",
@@ -36,7 +39,9 @@
       ],
       "expected_result": "Normalize by kind; bind adapter SourceLocation without second identity; refuse canonical-path mismatch and unsupported enabler.",
       "author_runtime_result": "NOT_RUN",
-      "reason": "Connector-only author brief prohibits executing the prototype/consumer. Manager must record exact head, argv, exit and log for every step."
+      "reason": "Connector-only author brief prohibits executing the prototype/consumer. Manager must record exact head, argv, exit and log for every step.",
+      "repaired_head_result": "NOT_RUN; manager must rerun the exact repaired head",
+      "prior_manager_report": "https://github.com/banodoco/otto/issues/130#issuecomment-7574346624"
     },
     {
       "finding": 3,
@@ -53,7 +58,11 @@
         "test_marketing_cases.MarketingCases.test_f3_tbd_is_not_an_approver",
         "test_marketing_cases.MarketingCases.test_f3_posted_markdown_public_url_is_accepted",
         "test_marketing_cases.MarketingCases.test_f3_posted_missing_public_link_is_refused",
-        "test_marketing_cases.MarketingCases.test_f3_impossible_date_is_an_explicit_tightening"
+        "test_marketing_cases.MarketingCases.test_f3_impossible_date_is_an_explicit_tightening",
+        "test_marketing_cases.MarketingCases.test_f3_campaign_event_relative_prose_preserves_raw_value_and_projection",
+        "test_marketing_cases.MarketingCases.test_f3_campaign_annotated_concrete_range_is_valid_and_preserved",
+        "test_marketing_cases.MarketingCases.test_f3_campaign_impossible_concrete_range_is_refused_at_field",
+        "test_marketing_cases.MarketingCases.test_f3_campaign_empty_required_dates_is_refused_at_field"
       ],
       "retained_tests": [],
       "manager_steps": [
@@ -63,7 +72,9 @@
       ],
       "expected_result": "Ordinary current Creative Journey; Made with Astrid package discriminator; state/approver/link/channel cases. Impossible 2026-02-31 accepted by old provider and refused by candidate; time remains refused in Marketing.",
       "author_runtime_result": "NOT_RUN",
-      "reason": "Connector-only author brief prohibits executing the prototype/consumer. Manager must record exact head, argv, exit and log for every step."
+      "reason": "Connector-only author brief prohibits executing the prototype/consumer. Manager must record exact head, argv, exit and log for every step.",
+      "repaired_head_result": "NOT_RUN; manager must rerun the exact repaired head",
+      "prior_manager_report": "https://github.com/banodoco/otto/issues/130#issuecomment-7574346624"
     },
     {
       "finding": 4,
@@ -71,7 +82,8 @@
       "prototype_tests": [
         "test_core_cases.CoreFixtures.test_f4_document_match_all_and_ambiguity_locations",
         "test_core_cases.CoreFixtures.test_f4_read_and_write_share_heading_scope",
-        "test_core_cases.CoreFixtures.test_f4_duplicate_keys_blank_keys_orphan_and_width"
+        "test_core_cases.CoreFixtures.test_f4_duplicate_keys_blank_keys_orphan_and_width",
+        "test_core_cases.CoreFixtures.test_f4_orphan_context_distinguishes_selected_and_omitted_tables"
       ],
       "retained_tests": [],
       "manager_steps": [
@@ -80,7 +92,9 @@
       ],
       "expected_result": "Sibling document; pre-H2 Plan107 and repeated Plan123 tables; both ambiguity locations; explicit/leading keys; orphan and malformed rows; Archive isolation.",
       "author_runtime_result": "NOT_RUN",
-      "reason": "Connector-only author brief prohibits executing the prototype/consumer. Manager must record exact head, argv, exit and log for every step."
+      "reason": "Connector-only author brief prohibits executing the prototype/consumer. Manager must record exact head, argv, exit and log for every step.",
+      "repaired_head_result": "NOT_RUN; manager must rerun the exact repaired head",
+      "prior_manager_report": "https://github.com/banodoco/otto/issues/130#issuecomment-7574346624"
     },
     {
       "finding": 5,
@@ -96,7 +110,9 @@
       ],
       "expected_result": "HP1 four qualified addresses; no ready claim; local/carried collision; renamed/unknown/duplicate keys; declared milestone prerequisite; IDs containing colons retain RecordRef identity.",
       "author_runtime_result": "NOT_RUN",
-      "reason": "Connector-only author brief prohibits executing the prototype/consumer. Manager must record exact head, argv, exit and log for every step."
+      "reason": "Connector-only author brief prohibits executing the prototype/consumer. Manager must record exact head, argv, exit and log for every step.",
+      "repaired_head_result": "NOT_RUN; manager must rerun the exact repaired head",
+      "prior_manager_report": "https://github.com/banodoco/otto/issues/130#issuecomment-7574346624"
     },
     {
       "finding": 6,
@@ -115,7 +131,9 @@
       ],
       "expected_result": "One issue in two frozen releases yields one identity and two memberships. Pulled ledger emits zero even when State=Final. Stamp/date/header/repository/ordering validation stays named local.",
       "author_runtime_result": "NOT_RUN",
-      "reason": "Connector-only author brief prohibits executing the prototype/consumer. Manager must record exact head, argv, exit and log for every step."
+      "reason": "Connector-only author brief prohibits executing the prototype/consumer. Manager must record exact head, argv, exit and log for every step.",
+      "repaired_head_result": "NOT_RUN; manager must rerun the exact repaired head",
+      "prior_manager_report": "https://github.com/banodoco/otto/issues/130#issuecomment-7574346624"
     },
     {
       "finding": 7,
@@ -134,7 +152,9 @@
       ],
       "expected_result": "Exact-byte adoption predicate for base/inventory; unchanged legacy exempt, changed live orphan and terminal defect checked; historical target readable; changed Final snapshot refused by retained domain guard. Git diff-to-inventory integration remains DS-4b.",
       "author_runtime_result": "NOT_RUN",
-      "reason": "Connector-only author brief prohibits executing the prototype/consumer. Manager must record exact head, argv, exit and log for every step."
+      "reason": "Connector-only author brief prohibits executing the prototype/consumer. Manager must record exact head, argv, exit and log for every step.",
+      "repaired_head_result": "NOT_RUN; manager must rerun the exact repaired head",
+      "prior_manager_report": "https://github.com/banodoco/otto/issues/130#issuecomment-7574346624"
     },
     {
       "finding": 8,
@@ -174,7 +194,9 @@
       ],
       "expected_result": "Exact synthetic grouped channel, pieces+pack campaign, both calendar layouts, tied dates, TBD, empty cases, escaped titles, markers and relative links. Retained catalog/Draft/Final/carry front doors assert their original fixture bytes.",
       "author_runtime_result": "NOT_RUN",
-      "reason": "Connector-only author brief prohibits executing the prototype/consumer. Manager must record exact head, argv, exit and log for every step."
+      "reason": "Connector-only author brief prohibits executing the prototype/consumer. Manager must record exact head, argv, exit and log for every step.",
+      "repaired_head_result": "NOT_RUN; manager must rerun the exact repaired head",
+      "prior_manager_report": "https://github.com/banodoco/otto/issues/130#issuecomment-7574346624"
     },
     {
       "finding": 9,
@@ -183,7 +205,13 @@
         "test_core_cases.CoreFixtures.test_f9_existing_graph_rejects_duplicate_producers",
         "test_marketing_cases.MarketingCases.test_f9_same_channel_and_date_do_not_merge_keyed_posts",
         "test_marketing_cases.MarketingCases.test_f9_duplicate_authored_post_id_is_refused",
-        "test_marketing_cases.MarketingCases.test_f9_edit_with_same_id_does_not_inherit_exact_version_approval"
+        "test_marketing_cases.MarketingCases.test_f9_edit_with_same_id_does_not_inherit_exact_version_approval",
+        "test_harness_cases.HarnessCases.test_baseline_accepts_contained_adapter_through_root_alias",
+        "test_harness_cases.HarnessCases.test_candidate_accepts_contained_adapter_through_root_alias",
+        "test_harness_cases.HarnessCases.test_adapter_symlink_outside_canonical_workspace_is_refused",
+        "test_harness_cases.HarnessCases.test_missing_declared_adapter_is_refused",
+        "test_harness_cases.HarnessCases.test_candidate_with_enabled_legacy_adapter_is_refused",
+        "test_harness_cases.HarnessCases.test_provider_registration_must_match_disposable_role"
       ],
       "retained_tests": [],
       "manager_steps": [
@@ -196,7 +224,9 @@
       ],
       "expected_result": "Old configured Marketing producer physically disabled only in candidate; compare full record identity/fields, sorted located-edge multiset, exact view bytes/regions, paired case+primary-location diagnostics, stale outputs, second generation and rollback. Keyed IDs do not authorize a send.",
       "author_runtime_result": "NOT_RUN",
-      "reason": "Connector-only author brief prohibits executing the prototype/consumer. Manager must record exact head, argv, exit and log for every step."
+      "reason": "Connector-only author brief prohibits executing the prototype/consumer. Manager must record exact head, argv, exit and log for every step.",
+      "repaired_head_result": "NOT_RUN; manager must rerun the exact repaired head",
+      "prior_manager_report": "https://github.com/banodoco/otto/issues/130#issuecomment-7574346624"
     }
   ],
   "additional_unit_tests": [
@@ -217,5 +247,10 @@
       "exit": 0
     },
     "syntax_and_manifests": "See static_check.py output; does not execute fixture methods"
+  },
+  "prior_manager_proof": {
+    "head": "5f6c059d8526debbc08591cd1af6207d0be89c9f",
+    "original_40_synthetic_tests": "PASS reported by manager; not a pass of the repaired head",
+    "history": "manager-proof-return.json"
   }
 }

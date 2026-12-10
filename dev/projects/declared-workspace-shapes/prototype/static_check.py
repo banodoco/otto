@@ -12,7 +12,7 @@ GROUPS = {
     "engine": {"shapes.py", "projections.py"},
     "bridge": {"provider.py"},
     "named_local_policy": {"local_policy.py"},
-    "fixtures": {"test_core_cases.py", "test_marketing_cases.py", "diagnostic_cases.py"},
+    "fixtures": {"test_core_cases.py", "test_marketing_cases.py", "test_harness_cases.py", "diagnostic_cases.py"},
     "proof_tools": {"manager.py", "run_manager.py", "retained_checks.py",
                     "heading_locator_probe.py", "static_check.py"},
     "declarations": {"astrid.toml", "marketing.toml"},
@@ -35,6 +35,12 @@ def main():
         if path.suffix == ".py":
             parsed = ast.parse(text, filename=str(path))
             compile(parsed, str(path), "exec")
+            if path.name == "run_manager.py":
+                for node in parsed.body:
+                    if (isinstance(node, ast.Assign)
+                            and any(isinstance(target, ast.Name) and target.id in
+                                    {"ENVIRONMENT_PROBE", "PACKAGE_PROBE"} for target in node.targets)):
+                        compile(ast.literal_eval(node.value), str(path) + ":inline-probe", "exec")
             for node in ast.walk(parsed):
                 if isinstance(node, ast.ClassDef):
                     tests.extend(f"{path.name}:{node.name}.{method.name}"

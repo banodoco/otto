@@ -259,7 +259,7 @@ def select_table(text, owner, name, spec, path):
     lines = live_lines(text)
     start, stop = _scope(lines, spec, path)
     wanted = list(spec["header"])
-    matched, omitted, rows, consumed = [], [], [], set()
+    matched, omitted, rows, consumed, header_membership = [], [], [], set(), {}
     i = start
     while i + 1 < stop:
         header, rule = _cells(lines[i]), _cells(lines[i + 1])
@@ -267,6 +267,7 @@ def select_table(text, owner, name, spec, path):
             i += 1
             continue
         hline = i + 1
+        header_membership[i] = header == wanted
         (matched if header == wanted else omitted).append(hline)
         consumed.update((i, i + 1))
         i += 2
@@ -296,9 +297,18 @@ def select_table(text, owner, name, spec, path):
         fail(SourceLocation(path, omitted[0] if omitted else start + 1), f"no {name} table with exact header {wanted}")
     if spec.get("match", "one") == "one" and len(matched) != 1:
         fail(SourceLocation(path, matched[-1]), f"ambiguous {name} tables at {matched}")
-    orphans = tuple(i + 1 for i in range(start, stop)
-                    if _cells(lines[i]) is not None and i not in consumed)
-    return Selection(tuple(rows), tuple(matched), tuple(omitted), orphans)
+    orphans, selected_context = [], None
+    for index in range(start, stop):
+        if index in header_membership:
+            selected_context = header_membership[index]
+        elif markdown_heading_anchors(lines[index]):
+            selected_context = None
+        elif (_cells(lines[index]) is not None and index not in consumed
+              and selected_context is not False):
+            # A prose break in an omitted table cannot create an orphan in
+            # this logical table. Unattributed rows still require a refusal.
+            orphans.append(index + 1)
+    return Selection(tuple(rows), tuple(matched), tuple(omitted), tuple(orphans))
 
 
 def validate_selection(selection, spec):

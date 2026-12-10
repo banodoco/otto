@@ -72,6 +72,7 @@ def cases(first, second):
 
 def configured_module(root, marker):
     """Read only the declared adapter path; no legacy-import fallback."""
+    root = Path(root).resolve()
     config = tomllib.loads((root / "otto.toml").read_text(encoding="utf-8"))
     adapter = config["adapters"]
     relative = adapter["module"]
@@ -123,6 +124,7 @@ def normalized(diagnostic, root):
 def evaluate(root, marker):
     from otto.config import load_workspace
 
+    root = Path(root).resolve()
     messages, locations, checks_run = [], [], []
 
     def retain(diagnostic):

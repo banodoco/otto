@@ -1,9 +1,10 @@
 """Named witness policy. Not generic shape, consent, or readiness semantics."""
 import re
+import posixpath
 from pathlib import PurePosixPath
 
 from otto.ids import LocatedError, RecordRef, SourceLocation
-from shapes import EMPTY, HTTP, LINK, RowAddress, date_value, fail, issue_ref
+from shapes import EMPTY, HTTP, LINK, RowAddress, date_range, date_value, fail, issue_ref
 
 
 def exact_approval(engine, record, row):
@@ -35,13 +36,32 @@ def folder_exclusivity(engine, record):
             if packs else [])
 
 
-def campaign_dates(raw, source):
-    """The witnessed annotation is Marketing syntax, not a new date grammar."""
-    return re.sub(r" \([^()\n]+\)$", "", raw)
+def campaign_dates(engine, record):
+    """Keep authored event-relative intent; validate only concrete ISO ranges.
+
+    The baseline accepts any nonempty campaign Dates value. A prose window
+    has no invented endpoints. Required-field validation owns empty values.
+    """
+    raw = record.fields.get("Dates", "")
+    value = re.sub(r" \([^()\n]+\)$", "", raw)
+    if not re.match(r"\d{4}-\d{2}-\d{2}", value):
+        return []
+    try:
+        date_range(value, engine.location(record, "Dates"))
+        return []
+    except LocatedError as exc:
+        return [str(exc)]
 
 
 def vision_gaps(engine, raw, source, rule):
-    matches = list(LINK.finditer(raw))
+    # Dev allows explanatory links in the same header. Select the declared
+    # gap-document path family before canonical resolution, never by successful
+    # lookup: an unknown or wrong-filename gap must still be refused.
+    gap_roots = {str(PurePosixPath(record.source.path).parent)
+                 for record in engine.records if record.ref.kind == "gap"}
+    matches = [match for match in LINK.finditer(raw)
+               if str(PurePosixPath(posixpath.normpath(posixpath.join(
+                   str(PurePosixPath(source.path).parent), match[2].split("#", 1)[0]))).parent) in gap_roots]
     if not matches:
         fail(source, "Vision gaps needs a canonical gap document link")
     result = []

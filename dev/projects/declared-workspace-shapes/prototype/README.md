@@ -8,7 +8,9 @@ Otto schema or a consumer migration.
 ## Inputs and installation boundary
 
 The manager needs Python 3.11 or later, Git, venv/pip and a locally available
-setuptools/wheel build backend. The runner installs without an index, dependency
+setuptools/wheel build backend. The observed working venue is Python 3.11.18
+with setuptools 84.2.1 and wheel 0.48.0. Select its interpreter explicitly;
+Python 3.14.3 without that backend failed and remains failed evidence. The runner installs without an index, dependency
 download or build isolation. An unavailable prerequisite is a recorded failure,
 not permission to fetch or silently substitute a package.
 
@@ -19,6 +21,7 @@ Supply three existing local clones containing these exact objects:
 | Otto | Task SHA from READY-PROOF, descendant of `737ceadf7a0b139d3eed51942d23de548d83f7f8` |
 | Otto | v0.3.0 `2c444949cf8a691431345c2199ca7df08ca8b65c` |
 | Otto | v0.3.1 `c9769e72a1339ca8dcfd9b360374b27e7bab82f9` |
+| Otto | v0.4.0 `6587318bf07f201d215f6ca859b29c3777e3d076`, the actual task dev workspace pin |
 | Marketing | `ff9a8107951c5619404c9fd6dac80c02191f2b08`, pin v0.3.0 |
 | astrid-dev | `c261c5ab845b490e96a41ac0b8f6780bef8e020a`, pin v0.3.1 |
 
@@ -36,31 +39,37 @@ source paths. Do not resolve a later branch tip and silently substitute it.
 These are the complete manager entry commands:
 
 ```bash
+DS1_PYTHON="$(command -v python3.11)"
 DS1_OTTO=/absolute/path/to/otto
 DS1_MARKETING=/absolute/path/to/astrid-marketing
 DS1_ASTRID=/absolute/path/to/astrid-dev
 : "${DS1_HEAD:?Set DS1_HEAD to the full READY-PROOF SHA}"
 DS1_BOOTSTRAP=$(mktemp -d)
 DS1_RUN="$DS1_BOOTSTRAP/proof"
-python3 --version
+"$DS1_PYTHON" --version
 git -C "$DS1_OTTO" show "$DS1_HEAD:dev/projects/declared-workspace-shapes/prototype/run_manager.py" > "$DS1_BOOTSTRAP/run_manager.py"
-python3 "$DS1_BOOTSTRAP/run_manager.py" \
+"$DS1_PYTHON" "$DS1_BOOTSTRAP/run_manager.py" \
   --otto-source "$DS1_OTTO" --marketing-source "$DS1_MARKETING" \
   --astrid-source "$DS1_ASTRID" --run-dir "$DS1_RUN" \
-  --head "$DS1_HEAD" --list-commands > "$DS1_BOOTSTRAP/commands.json"
-python3 "$DS1_BOOTSTRAP/run_manager.py" \
+  --head "$DS1_HEAD" --python "$DS1_PYTHON" --list-commands > "$DS1_BOOTSTRAP/commands.json"
+"$DS1_PYTHON" "$DS1_BOOTSTRAP/run_manager.py" \
   --otto-source "$DS1_OTTO" --marketing-source "$DS1_MARKETING" \
   --astrid-source "$DS1_ASTRID" --run-dir "$DS1_RUN" \
-  --head "$DS1_HEAD"
+  --head "$DS1_HEAD" --python "$DS1_PYTHON"
 ```
 
 Stop the bootstrap if `git show` fails. `--list-commands` has no side effects
 and emits every ordered inner command, working directory and prerequisite.
-The run creates new disposable clones and three isolated package environments;
+The run creates new disposable clones and four isolated package environments;
 the source checkouts are read-only. No remote clone/fetch/push, issue request,
 astrid-dev CLI or product runner is invoked. Prepare uses local Git
 `rev-parse`, `clone --no-hardlinks --no-checkout` and detached checkout of
 the selected SHA for each baseline/candidate/rollback role.
+
+The runner applies and records `ASTRID_DEV_REPOSITORY=banodoco/astrid-dev`
+in every command environment; local-clone origins cannot supply GitHub identity.
+No manual outer export is needed. The interpreter, backend versions and installed
+package paths are recorded by explicit preflight/provenance commands.
 
 The runner writes `report.json` and one log per command under `DS1_RUN`.
 A dependency failure produces `NOT_RUN` with its reason; an attempted
@@ -72,26 +81,31 @@ skipped unittest or unavailable checkout into a pass.
 ## Complete inner-command inventory
 
 The exact absolute argv are emitted by `--list-commands`. This table names
-all 49 steps and their purposes. `P` means the prototype directory in the
+all 69 steps and their purposes. `P` means the prototype directory in the
 exact-head disposable Otto checkout; each Python/CLI comes from the indicated
-candidate, v0.3.0 or v0.3.1 environment.
+candidate, v0.3.0, v0.3.1 or v0.4.0 environment.
 
 | Step IDs | Command and proof boundary |
 | --- | --- |
+| environment-preflight | Explicit interpreter `-c ENVIRONMENT_PROBE`: Python version, local setuptools.build_meta availability and setuptools/wheel/pip versions |
 | verify-task-object | `git cat-file -e SHA^{commit}` |
 | verify-base-ancestry | `git merge-base --is-ancestor BASE SHA` |
-| clone-candidate; clone-pin030; clone-pin031 | Local `git clone --quiet --no-hardlinks --no-checkout`, three new directories |
-| checkout-candidate; checkout-pin030; checkout-pin031 | `git checkout --quiet --detach SHA`, exact object for each |
-| venv-candidate; venv-pin030; venv-pin031 | `python -m venv --system-site-packages`, three new environments |
-| install-candidate; install-pin030; install-pin031 | `python -m pip install --no-index --disable-pip-version-check --no-deps --no-build-isolation CHECKOUT` |
+| clone-candidate; clone-pin030; clone-pin031; clone-pin040 | Local `git clone --quiet --no-hardlinks --no-checkout`, four new directories |
+| checkout-candidate; checkout-pin030; checkout-pin031; checkout-pin040 | `git checkout --quiet --detach SHA`, exact object for each |
+| venv-candidate; venv-pin030; venv-pin031; venv-pin040 | `python -m venv --system-site-packages`, four new environments |
+| backend-candidate; backend-pin030; backend-pin031; backend-pin040 | Each new environment `python -c ENVIRONMENT_PROBE`, before its offline install |
+| install-candidate; install-pin030; install-pin031; install-pin040 | `python -m pip install --no-index --disable-pip-version-check --no-deps --no-build-isolation CHECKOUT` |
+| package-candidate; package-pin030; package-pin031; package-pin040 | Each installed environment `python -c PACKAGE_PROBE SHA`: records version/import path/checkout identity; refuses an import outside the selected venv |
+| clone-otto-dev-pinned; checkout-otto-dev-pinned | Local clone and exact task-head checkout for the declared-pin Otto workspace check, separate from the source-package workspace |
 | prepare-marketing; prepare-astrid | `python P/manager.py prepare --consumer NAME --source CLONE --sha SHA --target NEW` |
-| prototype-fixtures | `python -m unittest discover -v -s P -p test_*_cases.py`: 40 synthetic tests |
+| prototype-fixtures | `python -m unittest discover -v -s P -p test_*_cases.py`: 52 synthetic tests |
 | static-payload | `python P/static_check.py`: syntax, complete script-map coverage, measured line counts |
 | existing-heading-locator | `python P/heading_locator_probe.py OTTO ASTRID_BASELINE`: unchanged source helpers, seven headings |
-| otto-dev-check-source | Candidate `otto check` in exact-head Otto `dev/` |
-| otto-dev-check-pin031 | v0.3.1 `otto check` in the same exact-head Otto `dev/` |
+| otto-dev-skills-source; otto-dev-check-source | Candidate `otto --root OTTO_CANDIDATE/dev skills build`, then `otto --root OTTO_CANDIDATE/dev check` |
+| otto-dev-skills-pin040; otto-dev-check-pin040 | v0.4.0 `otto --root OTTO_DEV_PINNED/dev skills build`, then `check` on the same task head in its separate copy |
 | marketing-old-tests | v0.3.0 `python -m unittest discover -v -s tests -p test_made_with_astrid_posts.py`: six existing tests |
-| marketing-baseline-check-initial; marketing-candidate-check-initial; marketing-rollback-check-initial | `otto check` before generation on each prepared copy |
+| marketing-baseline-skills; marketing-candidate-skills; marketing-rollback-skills | Each copy/package `otto --root COPY skills build`, required before checks |
+| marketing-baseline-check-initial; marketing-candidate-check-initial; marketing-rollback-check-initial | `otto check` after required skills build and before view generation on each prepared copy |
 | marketing-baseline-generate; marketing-candidate-generate; marketing-rollback-generate | `otto views generate` on each prepared copy |
 | marketing-baseline-check-generated; marketing-candidate-check-generated; marketing-rollback-check-generated | `otto check` after generation on each prepared copy |
 | marketing-baseline-snapshot; marketing-candidate-snapshot; marketing-rollback-snapshot | `python P/manager.py snapshot --root COPY --output REPORT` |
@@ -106,7 +120,7 @@ candidate, v0.3.0 or v0.3.1 environment.
 | astrid-baseline-check | v0.3.1 `otto check` in prepared astrid baseline |
 | astrid-baseline-snapshot | v0.3.1 `python P/manager.py snapshot --records-only --root ASTRID_BASELINE --output REPORT` |
 | astrid-independent-slice | Candidate `python P/manager.py astrid-slice --root ASTRID_CANDIDATE --baseline REPORT --output REPORT` |
-| astrid-source-check | Candidate `otto check` in prepared astrid candidate, using existing consumer registrations |
+| astrid-pinned-source-check | v0.3.1 `otto check` in prepared astrid candidate, preserving the unadopted consumer's actual package/registrations |
 | retained-domain-fixtures; retained-domain-fixtures-candidate | Respective package `python P/retained_checks.py --root ASTRID_COPY`: the same 16 unchanged domain tests in both environments |
 
 ## Interpretation of results
@@ -129,9 +143,12 @@ It compares 127 plan headers' binding availability, 165 project-gap edges,
 107 and 123. HP-1 must resolve its four row addresses. This is not readiness:
 the current CC-7d is ticked and CS-13 remains an open carry.
 
-`astrid-source-check` still uses the existing Dev adapter; its result proves
-default package compatibility, not that this prototype replaced the adapter.
-The independent slice is the declaration proof. Retained tests preserve
+`astrid-pinned-source-check` uses the existing Dev adapter and its declared
+v0.3.1 package. It proves stock consumer validity on that pin. The independent
+slice uses the task package and is the separate declaration proof. The manager
+observed duplicate leader and inactive delivery-guard failures when the whole
+unadopted Dev workspace was checked under later defaults; that incompatibility
+remains explicitly recorded, not relabelled as a pass. Retained tests preserve
 catalog ordering/regions, Draft refresh, Final immutability, carry rendering,
 stale detection and gap/ledger checks. They do not prove every current live
 Dev catalog/status/carry byte after an adoption; DS-10 must repeat that complete
@@ -165,3 +182,32 @@ No section kind is needed for the witnessed aspiration headings: existing
 section/anchor helpers plus SourceLocation and IdResolver suffice. The wider
 structured schema, installed wheel/root/nested proof, milestone evaluation and
 consumer migrations remain the later cards named in the mergeable contract.
+
+## Manager proof return and repair history
+
+[Manager return](https://github.com/banodoco/otto/issues/130#issuecomment-7574346624)
+proved the original head `5f6c059d8526debbc08591cd1af6207d0be89c9f`. Its three
+venues, passing evidence and real failures remain in
+`fixtures/manager-proof-return.json`; raw logs remain in the manager's named
+local directories. The author has not read those local logs or rerun runtime
+proof here. Original 40-fixture and snapshot successes do not imply that the
+repaired 52-fixture suite or formerly blocked steps passed.
+
+The invalid v0.3.1/current-Otto-dev pairing is replaced by the package actually
+declared in that workspace: v0.4.0. Source and declared-pin jobs each build
+skills in a separate task-head copy. Stock Dev checks stay on its actual v0.3.1
+pin; candidate shape computation and both retained-fixture environments remain
+separate. No guidance replacements, fictitious lanes or guard suppression are
+introduced to simulate a whole-consumer upgrade.
+
+Candidate repairs select only the gap-document link family before canonical
+resolution, attribute orphan rows to their selected/omitted table context, and
+keep event-relative campaign prose without inventing dates. Concrete campaign
+ranges remain validated. Diagnostic containment canonicalizes temporary roots
+and retains escape, missing-provider and enabled-legacy refusals. The original
+13 paired cases remain unchanged; six harness boundary tests, four campaign
+tests and two gap/table regressions extend the synthetic suite to 52.
+
+After the accepted contract-only landing, the manager must build skills and run
+`otto check` on the merged project head with its declared pin and source
+package, retaining exact identities and any failures. This author does not merge.

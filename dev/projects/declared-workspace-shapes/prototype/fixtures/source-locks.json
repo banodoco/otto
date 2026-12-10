@@ -5,7 +5,8 @@
   "otto_main_observed": "5cf9fdd115b9f716c8a00609d71c6873e25b14b4",
   "pins": {
     "v0.3.0": "2c444949cf8a691431345c2199ca7df08ca8b65c",
-    "v0.3.1": "c9769e72a1339ca8dcfd9b360374b27e7bab82f9"
+    "v0.3.1": "c9769e72a1339ca8dcfd9b360374b27e7bab82f9",
+    "v0.4.0": "6587318bf07f201d215f6ca859b29c3777e3d076"
   },
   "planning": {
     "marketing": "d81275ff9def01aa452aaada0af783d49b2ea294",
@@ -1237,5 +1238,11 @@
       },
       "source_content_embedded": false
     }
+  },
+  "otto_dev_declared_pin": {
+    "tag": "v0.4.0",
+    "commit": "6587318bf07f201d215f6ca859b29c3777e3d076",
+    "source": "dev/otto.toml at 5f6c059d8526debbc08591cd1af6207d0be89c9f",
+    "annotated_tag": "c4194b63fc962e43cba93c9383cd53c28b260e59"
   }
 }

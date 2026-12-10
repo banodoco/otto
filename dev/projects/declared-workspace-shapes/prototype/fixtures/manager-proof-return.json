@@ -1,0 +1,127 @@
+{
+  "schema": 1,
+  "manager_message": "https://github.com/banodoco/otto/issues/130#issuecomment-7574346624",
+  "proved_head": "5f6c059d8526debbc08591cd1af6207d0be89c9f",
+  "source": "Manager board report. Raw logs remain at manager-local paths; this author did not read those local files.",
+  "runs": [
+    {
+      "directory": "/tmp/bhm-ds1-proof.E2bsUw/proof",
+      "python": "3.14.3",
+      "result": "FAIL",
+      "detail": "All three offline installs failed: setuptools.build_meta unavailable. No dependency fetch or substitution."
+    },
+    {
+      "directory": "/tmp/bhm-ds1-proof-py311.ooIs0B/proof",
+      "python": "3.11.18",
+      "setuptools": "84.2.1",
+      "wheel": "0.48.0",
+      "result": "FAIL",
+      "detail": "Installs succeeded and runtime execution proceeded; required steps failed."
+    },
+    {
+      "directory": "/tmp/bhm-ds1-proof-py311.ooIs0B/proof-env",
+      "python": "3.11.18",
+      "environment": {
+        "ASTRID_DEV_REPOSITORY": "banodoco/astrid-dev"
+      },
+      "result": "FAIL",
+      "detail": "Dev baseline check/snapshot and both 16-test retained suites now passed; remaining failures persisted."
+    }
+  ],
+  "failures": [
+    {
+      "steps": [
+        "otto-dev-check-source"
+      ],
+      "result": "FAIL",
+      "diagnostic": "ERROR skill-packages-current: generated skill packages are missing",
+      "repair": "Build skills with the matching package before each check. Manager independently ran exact-head source skills build and check, both exit 0."
+    },
+    {
+      "steps": [
+        "otto-dev-check-pin031"
+      ],
+      "result": "FAIL",
+      "diagnostic": "otto.toml:95: unknown key 'delivery'",
+      "repair": "Current task dev/otto.toml actually pins v0.4.0. Use a separate exact-task workspace and v0.4.0 environment; retain the invalid v0.3.1 pairing as failed historical evidence."
+    },
+    {
+      "steps": [
+        "marketing-baseline-check-generated",
+        "marketing-candidate-check-generated",
+        "marketing-rollback-check-generated"
+      ],
+      "result": "FAIL",
+      "diagnostic": "Missing generated skill packages",
+      "repair": "Build skills separately for each copy with its respective package."
+    },
+    {
+      "steps": [
+        "marketing-candidate-check-generated"
+      ],
+      "result": "FAIL",
+      "diagnostic": "campaigns/creators-share-samples.md:5: date range needs exactly 'start to end'",
+      "repair": "Named campaign policy preserves event-relative nonempty prose without invented endpoints and validates concrete ISO ranges."
+    },
+    {
+      "steps": [
+        "marketing-baseline-diagnostics",
+        "marketing-candidate-diagnostics"
+      ],
+      "result": "FAIL",
+      "diagnostic": "configured adapter must be a file in the disposable workspace",
+      "repair": "Canonicalize temporary workspace roots before containment comparison. Keep the 13 paired cases; add symlink-root/refusal fixtures."
+    },
+    {
+      "steps": [
+        "marketing-diagnostic-parity"
+      ],
+      "result": "NOT_RUN",
+      "diagnostic": "Prerequisite diagnostic producers failed",
+      "repair": "Run all 13 paired cases in both processes, then unchanged parity assertions."
+    },
+    {
+      "steps": [
+        "astrid-independent-slice"
+      ],
+      "result": "FAIL",
+      "diagnostic": "Plans18/37/52/57/58 explanatory links treated as gap declarations; Plan66 unselected Unit-table continuations116-130 treated as selected Tasks orphans",
+      "repair": "Scope named gap grammar before canonical resolution; track selected/omitted orphan ownership. Preserve exact located edge/row equality."
+    },
+    {
+      "steps": [
+        "astrid-source-check"
+      ],
+      "result": "FAIL",
+      "diagnostic": "duplicate leader (otto:roles/leader versus workspace:astrid-dev:roles/leader); delivery-guards-active inactive because lane is not declared",
+      "repair": "Full stock validity uses the selected consumer declared v0.3.1 pin. Independent shape computation and retained candidate fixtures still use task package. Full unadopted consumer compatibility with later defaults remains disproved, not silently passed."
+    }
+  ],
+  "passing_evidence_reported": [
+    "40 synthetic fixtures",
+    "static payload",
+    "heading locator",
+    "six original Marketing tests",
+    "producer-disabled",
+    "full Marketing snapshot parity",
+    "second-generation no-op",
+    "rollback",
+    "Dev baseline check/snapshot with repository identity",
+    "16 retained Dev tests in each package environment with repository identity"
+  ],
+  "independent_manager_commands": [
+    {
+      "package": "exact task source",
+      "head": "5f6c059d8526debbc08591cd1af6207d0be89c9f",
+      "command": "otto --root dev skills build",
+      "exit": 0
+    },
+    {
+      "package": "exact task source",
+      "head": "5f6c059d8526debbc08591cd1af6207d0be89c9f",
+      "command": "otto --root dev check",
+      "exit": 0
+    }
+  ],
+  "repaired_head_runtime_result": "NOT_RUN by author; no previous failed or passing run is relabelled as a new result"
+}

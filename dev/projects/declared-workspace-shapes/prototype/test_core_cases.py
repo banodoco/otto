@@ -92,6 +92,35 @@ class CoreFixtures(unittest.TestCase):
         path.write_text("# X\n**Vision role:** Foundational enabler\n")
         self.assertEqual(Engine(self.root, [project, gap], spec, FUNCTIONS).errors(), [])
 
+    def test_f2_gap_grammar_keeps_explanatory_links_outside_declared_edges(self):
+        project = self.record("project", "107", "plans/107-x/plan.md", "# X\n")
+        gaps = [self.record("gap", f"F-00{i}", f"vision/gaps/F-00{i}-right.md", "# Gap\n")
+                for i in range(1, 5)]
+        spec = {"record_kinds": [{"name": "project", "checks": ["local:project_vision"],
+                 "fields": {"Vision gaps": {"ref": "gap", "grammar": "local:vision_gaps",
+                                             "relation": "addresses"}, "Vision role": {}}}]}
+        prefix = "[First](../../vision/gaps/F-001-right.md) (primary)"
+        annotations = ("[inputs](inputs.md#planning-evidence)",
+                       "[other plan](../63-example/plan.md)",
+                       "[procedure](../../agent/shared/workstreams/gap.md)",
+                       "[procedure](https://github.com/example/work/blob/abc/gap.md)")
+        target = self.root / project.source.path
+        for annotation in annotations:
+            with self.subTest(annotation=annotation):
+                target.write_text("# X\n**Vision gaps:** " + prefix + ". See " + annotation + ".\n")
+                engine = Engine(self.root, [project, *gaps], spec, FUNCTIONS)
+                self.assertEqual(engine.errors(), [])
+                self.assertEqual([(edge.target, edge.role, edge.source_line) for edge in engine.edges()],
+                                 [(gaps[0].ref, "primary", 2)])
+        more = "".join(f" · [Next](../../vision/gaps/F-00{i}-right.md) (supporting)" for i in range(2, 5))
+        target.write_text("# X\n**Vision gaps:** " + prefix + more + ". See " + annotations[0] + ".\n")
+        engine = Engine(self.root, [project, *gaps], spec, FUNCTIONS)
+        self.assertEqual([edge.target for edge in engine.edges()], [gap.ref for gap in gaps])
+        self.assertEqual([edge.role for edge in engine.edges()], ["primary", "supporting", "supporting", "supporting"])
+        target.write_text(target.read_text().replace("F-002-right.md", "F-999-unknown.md"))
+        with self.assertRaisesRegex(LocatedError, "canonical gap"):
+            Engine(self.root, [project, *gaps], spec, FUNCTIONS).edges()
+
     def test_dates_zones_range_and_unset(self):
         where = SourceLocation("dates.md", 3)
         self.assertIsNone(date_value("TBD", where, allow=["TBD"]))
@@ -144,6 +173,28 @@ class CoreFixtures(unittest.TestCase):
         selection = select_table(text, owner, "Posts", spec, "posts.md")
         self.assertTrue(any("malformed row width" in e for e in validate_selection(selection, spec)))
         self.assertTrue(any("orphan table row" in e for e in validate_selection(selection, spec)))
+
+    def test_f4_orphan_context_distinguishes_selected_and_omitted_tables(self):
+        selected = md_table(HEADER, [["CC-1 Work", "N", "—", "x", "p", "[ ]"]])
+        units = md_table(["Unit", "Cards", "Days", "Depends on", "Route"],
+                         [["66-U1 Work", "CC-1", "2", "baseline", "N"]])
+        text = "# Work\n" + selected + "\n## Execution units\n" + units
+        text += "\nManager note.\n| 66-U2 More | CC-2 | 2 | 66-U1 | N |\n"
+        spec = {"header": HEADER, "scope": "document", "match": "all",
+                "key": {"column": "Task / outcome", "leading": True}}
+        owner = RecordRef("project", "66")
+        result = select_table(text, owner, "Tasks", spec, "tasks.md")
+        self.assertEqual([row.key for row in result.rows], ["CC-1"])
+        self.assertEqual(result.headers, (2,))
+        self.assertEqual(result.omitted, (7,))
+        self.assertEqual(result.orphans, ())
+        self.assertEqual(validate_selection(result, spec), [])
+        interrupted = "# Work\n" + selected + "\nNote.\n| CC-2 More | N | CC-1 | x | p | [ ] |\n"
+        result = select_table(interrupted, owner, "Tasks", spec, "tasks.md")
+        self.assertTrue(any("orphan table row" in e for e in validate_selection(result, spec)))
+        unattributed = "| CC-0 Lost | N | — | x | p | [ ] |\n" + selected
+        result = select_table(unattributed, owner, "Tasks", spec, "tasks.md")
+        self.assertEqual(result.orphans, (1,))
 
     def task_engine(self, local_collision=False):
         records = []

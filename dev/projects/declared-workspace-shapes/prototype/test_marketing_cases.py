@@ -323,6 +323,41 @@ class MarketingCases(unittest.TestCase):
         self.assertFalse(exact_version(current_digest, approved_digest))
         self.assertFalse(exact_version(current_digest, ""))
 
+    def test_f3_campaign_event_relative_prose_preserves_raw_value_and_projection(self):
+        phrase = "Four weeks, starting when the first explainer is posted"
+        authored = CAMPAIGN_TEXT.replace("2026-12-07 to 2026-12-27", phrase)
+        self.write("campaigns/launch.md", authored)
+        self.piece([], campaign="launch")
+        engine = self.engine()
+        self.assertEqual(engine.errors(), [])
+        campaign = engine.by_ref[self.campaign.ref]
+        self.assertEqual(campaign.fields["Dates"], phrase)
+        self.assertEqual(engine.location(campaign, "Dates"), SourceLocation("campaigns/launch.md", 4))
+        expected = authored.replace("STALE\n", (
+            "| Work | Kind | Status |\n| --- | --- | --- |\n"
+            "| [Sample](../projects/sample/README.md) | piece | active |\n"))
+        self.assertEqual(render(engine, self.projection("campaign-{id}"), campaign,
+                                "campaigns/launch.md"), expected)
+        self.assertEqual((self.root / "campaigns/launch.md").read_text(encoding="utf-8"), authored)
+
+    def test_f3_campaign_annotated_concrete_range_is_valid_and_preserved(self):
+        value = "2026-12-07 to 2026-12-27 (provisional three-week publishing window)"
+        self.write("campaigns/launch.md", CAMPAIGN_TEXT.replace("2026-12-07 to 2026-12-27", value))
+        engine = self.engine()
+        self.assertEqual(engine.errors(), [])
+        self.assertEqual(engine.by_ref[self.campaign.ref].fields["Dates"], value)
+
+    def test_f3_campaign_impossible_concrete_range_is_refused_at_field(self):
+        self.write("campaigns/launch.md", CAMPAIGN_TEXT.replace(
+            "2026-12-07 to 2026-12-27", "2026-02-31 to 2026-03-07"))
+        self.assertEqual(self.engine().errors(), [
+            "campaigns/launch.md:4: impossible date '2026-02-31'"])
+
+    def test_f3_campaign_empty_required_dates_is_refused_at_field(self):
+        self.write("campaigns/launch.md", CAMPAIGN_TEXT.replace("2026-12-07 to 2026-12-27", ""))
+        self.assertEqual(self.engine().errors(), [
+            "campaigns/launch.md:4: required value is missing or empty"])
+
 
 if __name__ == "__main__":
     unittest.main()
