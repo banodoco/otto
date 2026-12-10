@@ -90,6 +90,16 @@ def _parser() -> argparse.ArgumentParser:
     transition.add_argument("arguments", nargs=argparse.REMAINDER,
                             help="transition arguments; use <name> --help for details")
 
+    transitions_parser = commands.add_parser(
+        "transitions", help="inspect declared transitions without running callbacks")
+    transitions_subcommands = transitions_parser.add_subparsers(
+        dest="transitions_command", required=True)
+    transitions_list = transitions_subcommands.add_parser(
+        "list", help="list declared transitions")
+    transitions_show = transitions_subcommands.add_parser(
+        "show", help="show one declared transition source")
+    transitions_show.add_argument("name", help="declared transition name")
+
     for group, description, children in (
         ("views", "manage views", ("generate",)),
         ("skills", "manage skills", ("build", "check", "install")),
@@ -813,7 +823,50 @@ def _workspace_registry(workspace, *, listing=False, include_prerequisite_errors
         entries += (checks.Check("agent-tests", "always",
                                  "Check agent-test cases and run sheets",
                                  lambda context: agent_tests.validate(context.root)),)
+    if (workspace.config.transitions is not None
+            and workspace.config.transitions.directory is not None
+            and not any(entry.id == "declared-transitions" for entry in entries)):
+        from .declarations import check_diagnostics
+        entries += (checks.Check(
+            "declared-transitions", "always", "Declared transitions are well-formed",
+            lambda context, _workspace=workspace: check_diagnostics(_workspace)),)
     return entries
+
+
+def _transitions_inspect(args) -> int:
+    """Module-free declared-transition inspection (list/show)."""
+    from .declarations import discover_declarations, load_declaration_workspace
+    workspace = load_declaration_workspace(args.root)
+    registration = workspace.config.transitions
+    if registration is None or registration.directory is None:
+        if args.transitions_command == "list":
+            return 0
+        print(f"unknown declared transition {args.name!r}", file=sys.stderr)
+        return 1
+    declarations, errors = discover_declarations(
+        workspace.root, registration.directory, config_source=workspace.source_map)
+    if args.transitions_command == "list":
+        if errors:
+            for error in errors:
+                print(str(error), file=sys.stderr)
+            return 1
+        for declaration in declarations:
+            print(f"{declaration.name} — {declaration.description} ({declaration.path})")
+        return 0
+    # show
+    for declaration in declarations:
+        if declaration.name == args.name:
+            text = (workspace.root / declaration.path).read_text(encoding="utf-8")
+            print(text, end="" if text.endswith("\n") else "\n")
+            return 0
+    relevant = [e for e in errors
+                if e.source.path.endswith(f"/{args.name}.toml")
+                or e.source.path == f"{registration.directory}/{args.name}.toml"]
+    for error in relevant or errors:
+        print(str(error), file=sys.stderr)
+    if not relevant:
+        print(f"unknown declared transition {args.name!r}", file=sys.stderr)
+    return 1
 
 
 def _dispatch(args, workspace) -> int:
@@ -955,6 +1008,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "impact":
             from .impact import run
             return run(args.root, args, registry_factory=_workspace_registry)
+        if args.command == "transitions":
+            return _transitions_inspect(args)
         workspace = load_workspace(args.root, validate_registrations=False)
         return _dispatch(args, workspace)
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as exc:
