@@ -352,13 +352,44 @@ class BindingStore:
 
     # -- bindings ------------------------------------------------------
     @staticmethod
+    def _recorded_transfer_confirmed(existing, pg) -> bool:
+        """Governing-owner transfer confirmation RECORDED in the store.
+
+        A caller-supplied watermark claiming ``confirmed`` is not proof:
+        only a confirmation previously recorded on the existing binding
+        (via :meth:`record_custody_transfer`) naming the governing owner,
+        with old-writer retirement evidence, authorizes advancement.
+        """
+        conf = ((existing.get("watermark") or {}).get(
+            "custody_transfer_confirmation") or {})
+        if conf.get("state") != "confirmed":
+            return False
+        if conf.get("from_generation") != existing.get("generation", 1) \
+                or conf.get("to_generation") != pg:
+            return False
+        owner = conf.get("governing_owner")
+        if not owner or conf.get("confirmed_by") != owner:
+            return False
+        retired = conf.get("old_writer_retirement") or {}
+        if retired.get("state") != "retired" \
+                or retired.get("generation") != existing.get("generation", 1) \
+                or not retired.get("writer") \
+                or not retired.get("evidence"):
+            return False
+        at = retired.get("at")
+        if isinstance(at, bool) or not isinstance(at, (int, float)) or at <= 0:
+            return False
+        return True
+
+    @staticmethod
     def _binding_replacement_ok(existing, payload) -> bool:
         """Custody guard for replacing a recorded binding.
 
         Advancing the generation of an ACTIVE binding requires confirmed
-        retirement (the recorded binding is retired) or a confirmed
-        custody transfer recorded in the payload watermark naming the
-        generation being replaced. A same-generation update may refresh
+        retirement (the recorded binding is retired) or a transfer that
+        the governing owner already recorded in the store together with
+        old-writer retirement evidence. A caller-supplied watermark
+        alone never suffices. A same-generation update may refresh
         recorded custody fields, but never revives a retired binding and
         never substitutes a conflicting native id.
         """
@@ -367,11 +398,9 @@ class BindingStore:
         if pg < eg:
             return False
         if pg > eg:
-            transfer = (payload.get("watermark") or {}).get(
-                "custody_transfer") or {}
-            confirmed = (transfer.get("state") == "confirmed"
-                         and transfer.get("from_generation") == eg)
-            if existing.get("custody") != "retired" and not confirmed:
+            if existing.get("custody") != "retired" \
+                    and not BindingStore._recorded_transfer_confirmed(
+                        existing, pg):
                 return False
         elif existing.get("custody") == "retired" \
                 and payload.get("custody") != "retired":
@@ -399,6 +428,53 @@ class BindingStore:
                     existing, payload):
                 return False
             d["bindings"][binding.binding_id] = payload
+            return True
+
+        return self.transact(mutate)
+
+    def record_custody_transfer(self, binding_id, from_generation,
+                                to_generation, governing_owner, confirmed_by,
+                                old_writer, old_writer_evidence,
+                                old_writer_evidence_at=None) -> bool:
+        """Record governing-owner confirmation of a generation transfer.
+
+        This is the ONLY way transfer evidence enters the store: the
+        governing owner confirms the transfer and evidences that the
+        old-generation writer has retired. A later generation-advancing
+        ``put_binding`` is accepted only against this recorded evidence;
+        a caller watermark carried in that payload proves nothing.
+        Returns False (recording nothing) for incomplete evidence or a
+        missing binding.
+        """
+        if not governing_owner or not confirmed_by \
+                or confirmed_by != governing_owner or not old_writer \
+                or not old_writer_evidence or to_generation <= from_generation:
+            return False
+        at = time.time() if old_writer_evidence_at is None \
+            else old_writer_evidence_at
+        if isinstance(at, bool) or not isinstance(at, (int, float)) or at <= 0:
+            return False
+
+        def mutate(d):
+            existing = d["bindings"].get(binding_id)
+            if existing is None \
+                    or existing.get("generation", 1) != from_generation:
+                return False
+            watermark = dict(existing.get("watermark") or {})
+            watermark["custody_transfer_confirmation"] = {
+                "state": "confirmed",
+                "from_generation": from_generation,
+                "to_generation": to_generation,
+                "governing_owner": governing_owner,
+                "confirmed_by": confirmed_by,
+                "at": time.time(),
+                "old_writer_retirement": {
+                    "state": "retired",
+                    "generation": from_generation,
+                    "writer": old_writer,
+                    "evidence": old_writer_evidence,
+                    "at": float(at)}}
+            existing["watermark"] = watermark
             return True
 
         return self.transact(mutate)
@@ -451,13 +527,38 @@ class BindingStore:
 
         return self.transact(mutate)
 
+    @staticmethod
+    def _supersede_activity(entry):
+        """Retain cleared/superseded evidence so it cannot resurrect.
+
+        An incomplete history read that later omits the newer turn must
+        not make the earlier turn's DONE the apparent current outcome
+        again: superseded fingerprints are remembered durably and the
+        adapter refuses to reclassify them as current.
+        """
+        fingerprint = entry.get("activity_fingerprint")
+        if fingerprint:
+            superseded = entry.setdefault("superseded_activity", [])
+            superseded.append({
+                "fingerprint": fingerprint,
+                "turn_id": entry.get("activity_turn"),
+                "target_activity": entry.get("target_activity")})
+            del superseded[:-50]
+
     def activity_state(self, binding_id):
         """Durable activity evidence: fingerprint, turn identity, time."""
         def read(d):
             entry = d["heartbeats"].get(binding_id, {})
+            superseded = entry.get("superseded_activity") or []
             return {"fingerprint": entry.get("activity_fingerprint"),
                     "turn_id": entry.get("activity_turn"),
-                    "target_activity": entry.get("target_activity")}
+                    "target_activity": entry.get("target_activity"),
+                    "superseded_fingerprints": [
+                        s.get("fingerprint") for s in superseded
+                        if isinstance(s, dict)],
+                    "superseded_turns": [
+                        s.get("turn_id") for s in superseded
+                        if isinstance(s, dict)]}
         return self.transact(read, save=False)
 
     def record_activity_evidence(self, binding_id, fingerprint, turn_id, at):
@@ -465,17 +566,19 @@ class BindingStore:
 
         ``at`` is the native evidence time carried by the target entry
         itself (or None when the target reports no time); it is never
-        the observation time. Re-recording the same fingerprint keeps
-        the originally recorded activity time. Returns the recorded
-        activity time (possibly None).
+        the observation time. Evidence for an unchanged fingerprint is
+        IMMUTABLE: re-recording it changes neither the turn identity
+        nor the time, even if a later read carries a different native
+        time. Returns the recorded activity time (possibly None).
         """
         def mutate(d):
             entry = d["heartbeats"].setdefault(binding_id, {})
-            if entry.get("activity_fingerprint") == fingerprint:
-                entry["activity_turn"] = turn_id
-                if at is not None:
-                    entry["target_activity"] = at
+            if "activity_fingerprint" in entry \
+                    and entry.get("activity_fingerprint") == fingerprint:
                 return entry.get("target_activity")
+            if entry.get("activity_fingerprint") \
+                    and entry.get("activity_turn") != turn_id:
+                self._supersede_activity(entry)
             entry["activity_fingerprint"] = fingerprint
             entry["activity_turn"] = turn_id
             if at is not None:
@@ -491,13 +594,16 @@ class BindingStore:
         An incomplete history read that temporarily drops the evidence
         entry keeps the recorded fingerprint/activity: when the same
         turn's evidence reappears it cannot acquire a fresh timestamp.
-        Returns the surviving activity time (possibly None).
+        Cleared evidence is retained as superseded so a later partial
+        read showing only the old turn cannot resurrect it. Returns the
+        surviving activity time (possibly None).
         """
         def mutate(d):
             entry = d["heartbeats"].setdefault(binding_id, {})
             recorded = entry.get("activity_turn")
             if recorded is not None and turn_id is not None \
                     and recorded != turn_id:
+                self._supersede_activity(entry)
                 entry.pop("target_activity", None)
                 entry.pop("activity_fingerprint", None)
                 entry.pop("activity_turn", None)
@@ -546,7 +652,8 @@ class BindingStore:
                 "observations": [], "conflicts": []}
 
     def journal_claim(self, binding_id, generation, message_id, digest,
-                      marker, payload=""):
+                      marker, payload="", pre_count=None, pre_ids=None,
+                      boundary_at=None):
         """Atomically admit one logical delivery, in one transaction.
 
         Returns ``{"outcome", "key", "entry"}`` where outcome is
@@ -556,6 +663,12 @@ class BindingStore:
         logical id, changed digest; recorded, never sent). Callers
         hold the lifecycle lock across claim+submit+settle, so two
         concurrent senders of one logical identity cannot both acquire.
+
+        When ``pre_count`` is supplied, the pre-submission boundary
+        (positional count, stable native ids, boundary time) is written
+        in the SAME transaction as the claim itself: a crash after the
+        claim therefore always leaves a durable boundary, and
+        reconciliation can never default a missing boundary to zero.
         """
         def mutate(d):
             for key, entry in d["journal"].items():
@@ -597,12 +710,20 @@ class BindingStore:
                                             message_id, digest, marker,
                                             payload)
                     fresh["conflicts"] = entry.get("conflicts", [])
+                    if pre_count is not None:
+                        fresh["pre_count"] = pre_count
+                        fresh["pre_ids"] = sorted(pre_ids or [])
+                        fresh["boundary_at"] = boundary_at
                     d["journal"][key] = fresh
                     return {"outcome": "acquired", "key": key,
                             "entry": copy.deepcopy(fresh)}
             key = self.journal_key(binding_id, generation, message_id, digest)
             entry = self._new_entry(binding_id, generation, message_id,
                                     digest, marker, payload)
+            if pre_count is not None:
+                entry["pre_count"] = pre_count
+                entry["pre_ids"] = sorted(pre_ids or [])
+                entry["boundary_at"] = boundary_at
             d["journal"][key] = entry
             return {"outcome": "acquired", "key": key,
                     "entry": copy.deepcopy(entry)}
@@ -659,19 +780,22 @@ class BindingStore:
         """Drop an entry affirmatively known never to have been submitted."""
         self.transact(lambda d: d["journal"].pop(key, None))
 
-    def journal_attach_boundary(self, key, boundary, pre_ids):
+    def journal_attach_boundary(self, key, boundary, pre_ids, boundary_at=None):
         """Record the pre-submission history boundary for an entry.
 
         Persisted BEFORE send_text is invoked, so a crash after submit
         reconciles only against history appended after this boundary:
         matching entries already present before the send are historical,
-        never proof of this attempt.
+        never proof of this attempt. Retained for compatibility; the
+        adapter's submission path records the boundary atomically with
+        the claim via ``journal_claim(..., pre_count=...)``.
         """
         def mutate(d):
             entry = d["journal"].get(key)
             if entry is not None:
                 entry["pre_count"] = boundary
                 entry["pre_ids"] = sorted(pre_ids or [])
+                entry["boundary_at"] = boundary_at
             return copy.deepcopy(entry) if entry is not None else None
         return self.transact(mutate)
 

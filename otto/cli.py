@@ -1337,6 +1337,31 @@ def _host_command(args) -> int:
                     next_mover="the binding owner: use the recorded generation")
                 return emit({**result.to_dict(), "native_id": b.native_id,
                              "url": b.native_url, "owned": b.owned}, 1)
+            # Conflicting recorded run/actor/session refuse outright:
+            # CLI start must never silently substitute the recorded
+            # identity for caller-supplied values (HB-1 section 5.2(7)).
+            # Empty recorded fields may be established by the caller.
+            identity_conflict = None
+            for field_name, supplied in (("run", args.run),
+                                         ("actor", args.actor),
+                                         ("session", args.session)):
+                recorded_value = getattr(recorded, field_name)
+                if supplied and recorded_value and supplied != recorded_value:
+                    identity_conflict = (
+                        f"requested {field_name} {supplied!r} conflicts with "
+                        f"the recorded {field_name} {recorded_value!r}")
+                    break
+                if supplied and not recorded_value:
+                    setattr(b, field_name, supplied)
+            if identity_conflict is not None:
+                result = DeliveryResult(
+                    DeliveryStatus.REFUSED, args.binding_id,
+                    reason=(identity_conflict +
+                            "; refusing silent identity substitution"),
+                    next_mover="the binding owner: use the recorded "
+                               "run/actor/session")
+                return emit({**result.to_dict(), "native_id": b.native_id,
+                             "url": b.native_url, "owned": b.owned}, 1)
             if args.adopt and not b.native_id:
                 b.custody = "adopted"
         else:
