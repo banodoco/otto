@@ -694,6 +694,188 @@ def emit_declared_tables(workspace, batch, tables):
                        batch.categories, batch.dates, external_refs)
 
 
+# --- Grandfathering (DS-4b) ------------------------------------------------
+
+
+def _grandfather_path(path):
+    """Require a canonical, workspace-relative authored path, not an alias."""
+    from pathlib import PurePosixPath
+    if isinstance(path, Path):
+        path = path.as_posix()
+    if (not isinstance(path, str) or not path or "\\" in path
+            or any(ord(char) < 32 or ord(char) == 127 for char in path)):
+        raise ValueError(f"invalid grandfathering path {path!r}")
+    parsed = PurePosixPath(path)
+    if (parsed.is_absolute() or path == "." or ".." in parsed.parts
+            or parsed.as_posix() != path):
+        raise ValueError(f"invalid grandfathering path {path!r}")
+    return path
+
+
+@dataclass(frozen=True)
+class GrandfatherBoundary:
+    """An explicit adoption boundary: eligible path -> exact byte SHA-256.
+
+    The inventory is scoped to authored sources admitted by the caller, not
+    every file in the repository. New/unlisted, renamed, missing, nonregular
+    or byte-changed sources need checking regardless of lifecycle state.
+    Base mode snapshots the same inventory from a pinned Git commit; neither
+    mode reads the index or follows renames. No records or targets are removed.
+    """
+
+    root: Path
+    inventory: object
+
+    def __post_init__(self):
+        from collections.abc import Mapping
+        from types import MappingProxyType
+        root = Path(self.root).resolve(strict=True)
+        if not root.is_dir():
+            raise ValueError(f"grandfathering root is not a directory: {root}")
+        if not isinstance(self.inventory, Mapping):
+            raise ValueError("grandfathering inventory must map paths to SHA-256 digests")
+        admitted = {}
+        for path, digest in self.inventory.items():
+            path = _grandfather_path(path)
+            if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+                raise ValueError(f"invalid grandfathering SHA-256 for {path!r}")
+            if path in admitted:
+                raise ValueError(f"duplicate grandfathering path {path!r}")
+            admitted[path] = digest
+        object.__setattr__(self, "root", root)
+        object.__setattr__(self, "inventory", MappingProxyType(admitted))
+
+    @classmethod
+    def from_base(cls, root, base, paths):
+        """Snapshot eligible paths from the immutable commit, not the checkout.
+
+        Paths are relative to the workspace root, which may be inside the
+        repository. Missing paths, trees, symlinks and gitlinks are not admitted.
+        An unreadable/invalid base is an error, never an empty inventory.
+        """
+        import hashlib
+        import os
+        import subprocess
+        root = Path(root).resolve(strict=True)
+        if not isinstance(base, str) or not base:
+            raise ValueError("grandfathering requires a Git base commit")
+        if isinstance(paths, (str, bytes)):
+            raise ValueError("grandfathering paths must be an iterable of paths")
+        eligible = sorted({_grandfather_path(path) for path in paths})
+
+        def git(*args):
+            try:
+                return subprocess.run(
+                    ["git", "--literal-pathspecs", "-C", str(root), *args],
+                    check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout
+            except subprocess.CalledProcessError as exc:
+                detail = exc.stderr.decode("utf-8", errors="replace").strip()
+                raise ValueError(f"cannot read grandfathering base {base!r}: {detail}") from exc
+
+        commit = git("rev-parse", "--verify", "--end-of-options",
+                     base + "^{commit}").decode("ascii").strip()
+        admitted = {}
+        for path in eligible:
+            entries = git("ls-tree", "-z", commit, "--", path)
+            for entry in entries.split(b"\0"):
+                if not entry:
+                    continue
+                info, name = entry.split(b"\t", 1)
+                mode, kind, oid = info.split()
+                if (os.fsdecode(name) == path and kind == b"blob"
+                        and mode in (b"100644", b"100755")):
+                    content = git("cat-file", "blob", oid.decode("ascii"))
+                    admitted[path] = hashlib.sha256(content).hexdigest()
+        return cls(root, admitted)
+
+    def requires_check(self, path):
+        """Only the same regular file at the same path with the same bytes passes."""
+        import hashlib
+        import stat
+        path = _grandfather_path(path)
+        digest = self.inventory.get(path)
+        if digest is None:
+            return True
+        target = self.root
+        parts = path.split("/")
+        try:
+            for index, part in enumerate(parts):
+                target = target / part
+                mode = target.lstat().st_mode
+                if index == len(parts) - 1:
+                    if not stat.S_ISREG(mode):
+                        return True
+                elif not stat.S_ISDIR(mode):
+                    return True
+            return hashlib.sha256(target.read_bytes()).hexdigest() != digest
+        except OSError:
+            # Missing or unreadable content cannot prove the exact-byte predicate.
+            return True
+
+    def filter_findings(self, findings):
+        """Keep every finding except an unchanged admitted primary source.
+
+        Consume the existing check's authored path:line: message convention.
+        Preserve unlocated/non-source diagnostics and the complete original
+        messages and ordering. Never use a mentioned target as the source.
+        """
+        decisions = {}
+        retained = []
+        for finding in findings:
+            match = re.match(r"^([^\r\n]+?):([1-9]\d*): ", finding)
+            path = match[1] if match else None
+            if path not in self.inventory:
+                retained.append(finding)
+                continue
+            # A filename can itself contain a location-like separator. Do
+            # not waive a finding when another primary source is plausible.
+            ambiguous = False
+            for marker in re.finditer(r":[1-9]\d*: ", finding):
+                if marker.start() <= len(path):
+                    continue
+                try:
+                    candidate = _grandfather_path(finding[:marker.start()])
+                    if (self.root / candidate).exists() or (self.root / candidate).is_symlink():
+                        ambiguous = True
+                        break
+                except (OSError, ValueError):
+                    continue
+            if ambiguous:
+                retained.append(finding)
+                continue
+            if path not in decisions:
+                decisions[path] = self.requires_check(path)
+            if decisions[path]:
+                retained.append(finding)
+        return retained
+
+
+def grandfather_declared_registry(registry, boundary):
+    """Opt in at the check boundary, without changing DS-4a or old guards.
+
+    Use on the registry returned by workspace_registry(..., declared_tables=...).
+    Run the full declared check first so historical records remain available to
+    resolve live references and DS-4a's validated emission remains authoritative.
+    Only the declared-tables check's located findings are grandfathered. Existing
+    PR triggers, Final guards, relationship checks and generated views stay intact.
+    """
+    if not isinstance(boundary, GrandfatherBoundary):
+        raise ValueError("expected a GrandfatherBoundary")
+    registry = tuple(registry)
+    if sum(entry.id == "declared-tables" for entry in registry) != 1:
+        raise ValueError("grandfathering requires exactly one declared-tables check")
+
+    def wrap(entry):
+        def run(context):
+            if Path(context.root).resolve(strict=True) != boundary.root:
+                raise ValueError("grandfathering boundary belongs to another workspace")
+            return boundary.filter_findings(entry.run(context))
+        return replace(entry, run=run)
+
+    return tuple(wrap(entry) if entry.id == "declared-tables" else entry
+                 for entry in registry)
+
+
 def _load_checks(workspace, generic_ids):
     registration = workspace.config.checks
     if registration is None:
