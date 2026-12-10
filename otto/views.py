@@ -480,18 +480,395 @@ def _render_now(workspace, root: Path) -> str:
     return text[:body_start] + generated + text[body_end:]
 
 
+# --- Declared projections and opt-in Now (DS-5) --------------------------------
+# Projections match subjects and targets by canonical typed RecordRef (kind
+# plus canonical ID), never by a bare ID string. Row backlinks stand alone at
+# the row's own located source and group by owning record. Chronological
+# order uses one normalized axis (RS1.4): zoned values by absolute instant,
+# date-only values anchored at 00:00 UTC for mixed comparison only, and valid
+# unset values after every set value. Raw authored values stay displayed.
+# DS-2 owns the date/lifecycle declarations and DS-3 the located rows; this
+# section only reads them. The default Now above is unchanged.
+
+def chronological_key(raw, *, unset=None, allow_empty_unset=False, location=None):
+    """Return the one normalized ordering key for one authored date value.
+
+    Zoned values compare by absolute instant; date-only values anchor to
+    00:00 UTC on the ordering axis only. A valid unset value (the declared
+    unset word, or an empty value where empty is permitted) sorts after
+    every set value. A blank or otherwise invalid required date is a located
+    refusal at ``location`` when one is given, never an unset entry. Lexical
+    string order and the host timezone are never used.
+    """
+    import datetime as _dt
+
+    from .ids import LocatedError
+    from .lifecycle import parse_declared_date
+
+    unset_key = (1, _dt.datetime.max.replace(tzinfo=_dt.timezone.utc))
+    text = raw.strip() if isinstance(raw, str) else raw
+    if isinstance(text, str) and unset is not None and text == unset:
+        return unset_key
+    if isinstance(text, str) and text == "" and allow_empty_unset:
+        return unset_key
+    try:
+        declared = parse_declared_date(text, roles=("happens",), unset=unset)
+    except (ValueError, TypeError) as exc:
+        if location is not None:
+            raise LocatedError(location, str(exc)) from exc
+        raise ValueError(str(exc)) from exc
+    if declared.unset:
+        return unset_key
+    start = declared.start
+    if isinstance(start, _dt.datetime):
+        instant = start.astimezone(_dt.timezone.utc)
+    else:  # a calendar date: start-of-date anchor, ordering only
+        instant = _dt.datetime(start.year, start.month, start.day,
+                               tzinfo=_dt.timezone.utc)
+    return (0, instant)
+
+
+def _declared_date_key(declared):
+    """Chronological key for an already validated DS-2 ``DeclaredDate``."""
+    import datetime as _dt
+
+    if declared is None or declared.unset:
+        return (1, _dt.datetime.max.replace(tzinfo=_dt.timezone.utc))
+    start = declared.start
+    if isinstance(start, _dt.datetime):
+        return (0, start.astimezone(_dt.timezone.utc))
+    return (0, _dt.datetime(start.year, start.month, start.day,
+                            tzinfo=_dt.timezone.utc))
+
+
+def list_records(batch, kind, *, order=(), date_field=None, unset=None,
+                 allow_empty_unset=False):
+    """Records of one kind in declared order, ties stable, none dropped.
+
+    ``order`` is the declared order source: a sequence of typed RecordRefs
+    (or records). Listed entries follow it exactly and are never re-sorted
+    by ID or raw date string; unlisted entries keep their underlying located
+    sequence after the listed ones. With ``date_field``, entries instead
+    order by the single normalized chronological key of that field (the
+    bound batch's validated date when present, else the raw authored value
+    parsed here), with tied entries retaining the underlying sequence.
+    """
+    rank = {}
+    for index, item in enumerate(order):
+        ref = item.ref if hasattr(item, "ref") else item
+        rank.setdefault(ref, index)
+    if date_field is not None and rank:
+        raise ValueError("declare either an order source or a date field, not both")
+    entries = [record for record in batch.records if record.ref.kind == kind]
+    if date_field is not None:
+        def date_key(record):
+            declared = batch.dates.get(record.ref, {}).get(date_field)
+            if declared is not None:
+                return _declared_date_key(declared)
+            raw = record.fields.get(date_field, "")
+            if raw == "" and date_field in record.empty_occurrences:
+                return chronological_key(raw, unset=unset, allow_empty_unset=True)
+            location = record.field_locations.get(date_field, record.source)
+            return chronological_key(raw, unset=unset,
+                                     allow_empty_unset=allow_empty_unset,
+                                     location=location)
+        entries.sort(key=date_key)  # stable: ties keep the located sequence
+    elif rank:
+        listed = len(rank)
+        entries.sort(key=lambda record: rank.get(record.ref, listed))
+    return tuple(entries)
+
+
+@dataclass(frozen=True)
+class RowReference:
+    """One declared typed row reference: a column naming ``target_kind``."""
+
+    column: str
+    target_kind: str
+    relation: str | None = None
+    role: str | None = None
+
+
+@dataclass(frozen=True)
+class BacklinkEntry:
+    """One record-edge or row backlink at its own canonical source location."""
+
+    owner: object  # the referring RecordRef (the row's owner for row entries)
+    source: object  # SourceLocation: full path and exact line of the referrer
+    relation: str | None = None
+    role: str | None = None
+    record: object = None  # referring Record for owner-level edges
+    row: object = None  # referring LocatedRow for row-only entries
+
+
+_EMPTY_CELL = frozenset({"", "—", "–", "-", "none"})
+_LINK_CELL = re.compile(r"^\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)$")
+
+
+def _row_target(raw, declaration):
+    """Resolve one row cell to a typed RecordRef, or None when it names none.
+
+    A typed ``kind:id`` cell resolves to exactly that kind plus ID. A bare
+    ID resolves only within the declared target kind; it can never match a
+    different kind sharing the same ID. Blank/empty spellings name nothing.
+    """
+    from .ids import RecordRef
+
+    text = raw.strip() if isinstance(raw, str) else ""
+    if text.casefold() in _EMPTY_CELL:
+        return None
+    link = _LINK_CELL.match(text)
+    if link:
+        text = link.group(1).split("#", 1)[0]
+    if ":" in text:
+        prefix, _, _identity = text.partition(":")
+        if re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", prefix):
+            try:
+                return RecordRef.parse(text)
+            except ValueError:
+                return None
+    if not text or any(char.isspace() for char in text):
+        return None
+    return RecordRef(declaration.target_kind, text)
+
+
+def grouped_backlinks(batch, target, *, rows=(), row_references=()):
+    """Backlinks to one typed target, grouped by owning record.
+
+    Owner-level edges and row references stand independently: a row-only
+    reference yields its own entry at the row's full canonical path and line
+    through DS-3's located row, even with no owner-level edge. Multiple rows
+    under one owner stay separate entries and are never collapsed. Groups
+    appear in first-seen owner order; entries keep their input sequence.
+    Matching is by canonical typed RecordRef, so another kind sharing the
+    target's ID never cross-matches.
+    """
+    from .ids import SourceLocation
+
+    by_ref = {record.ref: record for record in batch.records}
+    groups: dict = {}
+
+    def add(entry):
+        groups.setdefault(entry.owner, []).append(entry)
+
+    for edge in batch.relationships:
+        if edge.target == target:
+            add(BacklinkEntry(edge.source,
+                              SourceLocation(edge.source_path, edge.source_line),
+                              edge.kind, edge.role,
+                              record=by_ref.get(edge.source)))
+    for row in rows:
+        for declaration in row_references:
+            if declaration.column not in row.cells:
+                continue
+            if _row_target(row.cells[declaration.column], declaration) == target:
+                add(BacklinkEntry(row.owner, row.source, declaration.relation,
+                                  declaration.role, row=row))
+    return {owner: tuple(entries) for owner, entries in groups.items()}
+
+
+@dataclass(frozen=True)
+class CalendarEntry:
+    """One calendar/list entry on the shared chronological axis."""
+
+    raw: str
+    key: tuple
+    record: object = None
+    row: object = None
+
+
+def calendar_entries(items, *, date_of, unset=None, allow_empty_unset=False,
+                     location_of=None):
+    """Order records or located rows by the one chronological key.
+
+    ``date_of(item)`` returns the raw authored value. Every entry is kept,
+    tied entries retain their input (located) sequence, valid unset values
+    sort after every set value, and an invalid required date is a located
+    refusal at the record field or row line.
+    """
+    from .records import Record
+    from .tables import LocatedRow
+
+    entries = []
+    for item in items:
+        raw = date_of(item)
+        if isinstance(item, LocatedRow):
+            location, record, row = item.source, None, item
+        elif isinstance(item, Record):
+            location, record, row = item.source, item, None
+        else:
+            location, record, row = None, item, None
+        if location_of is not None:
+            location = location_of(item)
+        key = chronological_key(raw, unset=unset,
+                                allow_empty_unset=allow_empty_unset,
+                                location=location)
+        entries.append(CalendarEntry(raw, key, record=record, row=row))
+    entries.sort(key=lambda entry: entry.key)  # stable: ties retained in order
+    return tuple(entries)
+
+
+def _projection_link(record):
+    label = _now_label(record.title or record.ref.id)
+    return f"[{label}]({quote(record.source.path, safe='/')})"
+
+
+def list_view(workspace, name, target, kind, *, columns=(), order=(),
+              date_field=None, unset=None, allow_empty_unset=False, region=None):
+    """A ``View`` rendering ``list_records`` with raw authored column values."""
+    from .records import load_records
+
+    def render(root):
+        batch = load_records(workspace)
+        lines = []
+        for record in list_records(batch, kind, order=order, date_field=date_field,
+                                   unset=unset, allow_empty_unset=allow_empty_unset):
+            extra = "".join(f"; {column}: {record.fields[column]}"
+                            for column in columns if column in record.fields)
+            lines.append(f"- {_projection_link(record)}{extra}")
+        return "\n".join(lines) + ("\n" if lines else "")
+    return View(name, ("otto.toml",), target, render, region=region)
+
+
+def backlinks_view(workspace, name, target, subject, *, rows=(),
+                   row_references=(), region=None):
+    """A ``View`` rendering grouped backlinks to one typed subject."""
+    from .records import load_records
+
+    def render(root):
+        batch = load_records(workspace)
+        groups = grouped_backlinks(batch, subject, rows=rows,
+                                   row_references=row_references)
+        by_ref = {record.ref: record for record in batch.records}
+        lines = []
+        for owner, entries in groups.items():
+            owner_record = by_ref.get(owner)
+            heading = _projection_link(owner_record) if owner_record else str(owner)
+            lines.append(f"### {heading}")
+            for entry in entries:
+                where = f"{entry.source.path}:{entry.source.line}"
+                if entry.row is not None:
+                    lines.append(f"- row {entry.row.key or ''} at {where}".replace("  ", " "))
+                else:
+                    detail = f" via {entry.relation}" if entry.relation else ""
+                    lines.append(f"- {where}{detail}")
+        return "\n".join(lines) + ("\n" if lines else "")
+    return View(name, ("otto.toml",), target, render, region=region)
+
+
+def calendar_view(workspace, name, target, *, kind=None, date_field=None, rows=(),
+                  date_column=None, unset=None, allow_empty_unset=False, region=None):
+    """A ``View`` rendering calendar entries in normalized chronological order."""
+    from .records import load_records
+
+    def render(root):
+        batch = load_records(workspace)
+        if kind is not None:
+            items = [record for record in batch.records if record.ref.kind == kind]
+            entries = calendar_entries(
+                items, date_of=lambda record: record.fields.get(date_field, ""),
+                unset=unset, allow_empty_unset=allow_empty_unset,
+                location_of=lambda record: record.field_locations.get(
+                    date_field, record.source))
+            lines = [f"- {entry.raw} — {_projection_link(entry.record)}"
+                     for entry in entries]
+        else:
+            entries = calendar_entries(
+                rows, date_of=lambda row: row.cells.get(date_column, ""),
+                unset=unset, allow_empty_unset=allow_empty_unset)
+            lines = [f"- {entry.raw} — {entry.row.owner} "
+                     f"{entry.row.source.path}:{entry.row.source.line}"
+                     for entry in entries]
+        return "\n".join(lines) + ("\n" if lines else "")
+    return View(name, ("otto.toml",), target, render, region=region)
+
+
+def _lifecycle_kinds(workspace):
+    """Kinds declaring lifecycle categories, in declared kind order."""
+    return [kind for kind in workspace.record_kinds
+            if any(binding.type == "lifecycle" and binding.categories
+                   for binding in kind.fields)]
+
+
+def render_now_lifecycle(workspace, root: Path, batch=None) -> str:
+    """Render the opt-in lifecycle Now over every declared lifecycle kind.
+
+    Records whose declared lifecycle category is ``active`` are listed,
+    whatever their kind. The default Now rendering is separate and unchanged.
+    """
+    from .records import _read_source, load_records
+
+    if root.resolve() != workspace.root:
+        raise ValueError("now view must render in its declared workspace")
+    text = (root / "README.md").read_text(encoding="utf-8")
+    regions = _block_regions(text, "README.md")
+    if ("block", "now-lifecycle") not in regions:
+        raise ValueError("README.md: restore the now-lifecycle block marker pair")
+    _, body_start, body_end, _ = regions[("block", "now-lifecycle")]
+    if batch is None:
+        batch = load_records(workspace)
+    kind_order = {kind.name: index for index, kind in enumerate(workspace.record_kinds)}
+    lifecycle_fields = {kind.name: [binding.name for binding in kind.fields
+                                    if binding.type == "lifecycle" and binding.categories]
+                        for kind in _lifecycle_kinds(workspace)}
+    records = sorted(batch.records,
+                     key=lambda record: (kind_order.get(record.ref.kind, 0),
+                                         record.source.path))
+    active, decisions = [], []
+    for record in records:
+        fields = lifecycle_fields.get(record.ref.kind)
+        if not fields:
+            continue
+        if not any(batch.category(record.ref, field) == "active" for field in fields):
+            continue
+        label = _now_label(record.title or record.source.path)
+        active.append(f"- [{label}]({quote(record.source.path, safe='/')})")
+    for record in records:
+        if record.ref.kind != "project":
+            continue
+        label = _now_label(record.title or record.source.path)
+        inputs = (Path(record.source.path).parent / "inputs.md").as_posix()
+        try:
+            open_items = _open_decisions(_read_source(workspace, inputs))
+        except ValueError as exc:
+            raise ValueError(f"{inputs}: {exc}") from exc
+        for decision in open_items:
+            link = f"[{label}]({quote(inputs, safe='/')}#owner-decisions)"
+            decisions.append(f"- {link}: {_now_label(decision)}")
+    generated = (
+        "\n### Active\n\n"
+        + ("\n".join(active) if active else "None.")
+        + "\n\n### Open decisions\n\n"
+        + ("\n".join(decisions) if decisions else "None.")
+        + "\n"
+    )
+    return text[:body_start] + generated + text[body_end:]
+
+
 def _builtin_views(workspace) -> tuple[View, ...]:
-    """A README now marker opts in; existing workspaces need no config change."""
+    """A README now marker opts in; existing workspaces need no config change.
+
+    The default ``now`` block keeps its exact historical rendering. A
+    workspace opts in to the lifecycle Now (DS-5) by carrying a separate
+    ``now-lifecycle`` block marker pair instead of, or beside, it; either
+    block alone leaves the other's bytes unchanged.
+    """
     readme = workspace.root / "README.md"
     if readme.is_symlink() or not readme.is_file():
         return ()
     live = _blank_fences(readme.read_text(encoding="utf-8"))
-    if not any(hit.group(1, 2) == ("block", "now")
-               for hit in BLOCK_MARKER.finditer(live)):
-        return ()
-    return (View("now", ("otto.toml", "project plan.md and inputs.md files"),
-                 "README.md", lambda root: _render_now(workspace, root),
-                 region="block:now"),)
+    blocks = {hit.group(1, 2) for hit in BLOCK_MARKER.finditer(live)}
+    views = []
+    if ("block", "now") in blocks:
+        views.append(View("now", ("otto.toml", "project plan.md and inputs.md files"),
+                          "README.md", lambda root: _render_now(workspace, root),
+                          region="block:now"))
+    if ("block", "now-lifecycle") in blocks:
+        views.append(View("now-lifecycle", ("otto.toml",),
+                          "README.md",
+                          lambda root: render_now_lifecycle(workspace, root),
+                          region="block:now-lifecycle"))
+    return tuple(views)
 
 
 def load_views(workspace) -> tuple[tuple[View, ...], list[str]]:
