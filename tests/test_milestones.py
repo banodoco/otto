@@ -185,6 +185,75 @@ class RefusalTests(MilestoneFixture):
                 ("project", "beta", "projects/beta/plan.md"),
             ], declarations=(table(), table(owner_kind="campaign")))
 
+    def test_ambiguous_owner_id_refused_when_owners_hold_different_keys(self):
+        # Only project:shared carries "design"; campaign:shared holds a
+        # different key. The bare owner ID is still ambiguous and must
+        # not silently bind to the sole key match.
+        files = {
+            "projects/one/plan.md": document(row("design", state="complete")),
+            "campaigns/two/plan.md": document(row("launch", state="complete")),
+            "projects/beta/plan.md": document(
+                row("build", state="active", prerequisites="shared:design")),
+        }
+        with self.assertRaisesRegex(
+                LocatedError,
+                r"ambiguous milestone prerequisite 'shared:design'"):
+            self.read(files, [
+                ("project", "shared", "projects/one/plan.md"),
+                ("campaign", "shared", "campaigns/two/plan.md"),
+                ("project", "beta", "projects/beta/plan.md"),
+            ], declarations=(table(), table(owner_kind="campaign")))
+
+    def test_ambiguous_owner_id_refused_when_other_owner_table_is_empty(self):
+        # campaign:shared is a read owner whose declared table holds no
+        # rows at all; it still makes the bare owner ID ambiguous.
+        files = {
+            "projects/one/plan.md": document(row("design", state="complete")),
+            "campaigns/two/plan.md": document(),
+            "projects/beta/plan.md": document(
+                row("build", state="active", prerequisites="shared:design")),
+        }
+        with self.assertRaisesRegex(
+                LocatedError,
+                r"ambiguous milestone prerequisite 'shared:design'"):
+            self.read(files, [
+                ("project", "shared", "projects/one/plan.md"),
+                ("campaign", "shared", "campaigns/two/plan.md"),
+                ("project", "beta", "projects/beta/plan.md"),
+            ], declarations=(table(), table(owner_kind="campaign")))
+
+    def test_typed_owner_reference_succeeds_despite_shared_owner_id(self):
+        # Control for both ambiguity shapes above: the fully typed
+        # reference names exactly one owner and binds to it.
+        scenarios = {
+            "different-keys": document(row("launch", state="complete")),
+            "empty-table": document(),
+        }
+        for label, other_document in scenarios.items():
+            with self.subTest(scenario=label):
+                files = {
+                    "projects/one/plan.md": document(
+                        row("design", state="complete")),
+                    "campaigns/two/plan.md": other_document,
+                    "projects/beta/plan.md": document(
+                        row("build", state="active",
+                            prerequisites="project:shared:design")),
+                }
+                milestones = self.read(files, [
+                    ("project", "shared", "projects/one/plan.md"),
+                    ("campaign", "shared", "campaigns/two/plan.md"),
+                    ("project", "beta", "projects/beta/plan.md"),
+                ], declarations=(table(), table(owner_kind="campaign")))
+                build = next(m for m in milestones
+                             if m.identity.key == "build")
+                self.assertEqual(build.prerequisites[0].owner,
+                                 RecordRef("project", "shared"))
+                self.assertEqual(build.prerequisites[0].key, "design")
+                assessed = {a.milestone.identity.key: a.status
+                            for a in assess_milestones(
+                                milestones, as_of="2026-12-01")}
+                self.assertEqual(assessed["build"], "ready")
+
     def test_unknown_declaration_column_is_refused(self):
         with self.assertRaisesRegex(ValueError, "unknown milestone table due_column"):
             table(due_column="Deadline")

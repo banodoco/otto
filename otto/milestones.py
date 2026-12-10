@@ -174,7 +174,7 @@ def _prerequisite_tokens(raw):
     return tuple(token.strip() for token in _PREREQUISITE_SPLIT.split(raw) if token.strip())
 
 
-def _resolve_prerequisite(token, milestone, written):
+def _resolve_prerequisite(token, milestone, written, owner_refs=()):
     """Resolve one authored prerequisite reference to exactly one milestone."""
     location = milestone.row.source
     parts = token.split(":")
@@ -189,8 +189,18 @@ def _resolve_prerequisite(token, milestone, written):
             f"no milestone with key {parts[0]!r} in table "
             f"{milestone.identity.table!r} of {milestone.identity.owner}")
     if len(parts) == 2:
-        owners = {identity.owner for identity in written
-                  if identity.owner.id == parts[0]}
+        # Owner uniqueness is established independently of the milestone
+        # key: every read owner (including one whose declared table held
+        # no rows) sharing the bare ID makes the reference ambiguous,
+        # even when only one such owner carries the named key.
+        known_owners = set(owner_refs) | {identity.owner for identity in written}
+        owners = {owner for owner in known_owners if owner.id == parts[0]}
+        if len(owners) > 1:
+            names = ", ".join(str(owner) for owner in sorted(owners, key=str))
+            raise LocatedError(
+                location,
+                f"ambiguous milestone prerequisite {token!r} for "
+                f"{milestone.identity}: owners {names}")
         key = parts[1]
     else:
         try:
@@ -256,10 +266,12 @@ def read_milestones(workspace, batch, tables) -> tuple[Milestone, ...]:
             raise ValueError("milestone tables must be MilestoneTable values")
     written: list[Milestone] = []
     seen: dict[MilestoneIdentity, Milestone] = {}
+    owner_refs: set[RecordRef] = set()
     for table in tables:
         for owner in batch.records:
             if owner.ref.kind != table.owner_kind:
                 continue
+            owner_refs.add(owner.ref)
             try:
                 document = resolve_document(owner.source.path, table.document)
                 text = read_text(workspace.root, Path(document))
@@ -327,7 +339,7 @@ def read_milestones(workspace, batch, tables) -> tuple[Milestone, ...]:
     resolved = []
     for milestone in written:
         prerequisites = tuple(
-            _resolve_prerequisite(token, milestone, seen)
+            _resolve_prerequisite(token, milestone, seen, owner_refs)
             for token in milestone.prerequisite_refs)
         resolved.append(replace(milestone, prerequisites=prerequisites))
     _check_cycles(resolved)
