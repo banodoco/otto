@@ -149,23 +149,44 @@ def _native_minutes(dialect, expression):
     return _minutes([int(n) for n in minutes.split(",")])
 
 
-def diagnose_schedule(plan, observed):
-    """Compare an actual scheduler readback/receipt with the expected plan.
+def installation_observation_error(plan, observed):
+    """Validate existence evidence, independently of schedule conformity.
 
-    Readback is normalized by an evidenced scheduler or trusted controller;
-    it must include native id, observed semantic settings, version and
-    evidence source. A digest alone, expected spec alone, or a stale receipt
-    cannot prove that the current native schedule matches.
+    At the trusted-controller boundary an independently verified native task
+    with an exact binding, evidence source and observation time must remain
+    accountable even if its cadence drifts or its semantics are unreadable.
+    An unrelated task or an unverified observation cannot establish custody.
     """
     if not isinstance(observed, dict):
         return {"status": "unknown", "reason": "no native scheduler readback"}
-    expected = {**plan.identity(), **plan.semantic(), "schedule_version": plan.schedule_version}
     if not all(isinstance(observed.get(k), str) and observed[k].strip()
                for k in ("native_id", "evidence")):
         return {"status": "unknown", "reason": "native scheduler id or readback evidence is missing"}
     if readback_time(observed) is None:
         return {"status": "unknown", "native_id": observed["native_id"],
                 "reason": "native scheduler readback time is missing or invalid"}
+    conflicts = [k for k, v in plan.identity().items()
+                 if observed.get(k) != v or (k == "generation" and type(observed[k]) is not int)]
+    if conflicts:
+        return {"status": "unknown", "native_id": observed["native_id"],
+                "reason": "native scheduler readback does not establish the exact binding",
+                "mismatches": conflicts}
+    return None
+
+
+def diagnose_schedule(plan, observed):
+    """Compare an actual scheduler readback/receipt with the expected plan.
+
+    Readback is normalized by an evidenced scheduler or trusted controller;
+    it must include native id, observed semantic settings, version and
+    evidence source. A digest alone, expected spec alone, or a stale receipt
+    cannot prove that the current native schedule matches. An exact native
+    installation can be known to exist without proving conformity.
+    """
+    error = installation_observation_error(plan, observed)
+    if error is not None:
+        return error
+    expected = {**plan.semantic(), "schedule_version": plan.schedule_version}
     missing = [k for k in (*expected, "dialect", "native_expression") if k not in observed]
     if missing:
         return {"status": "unknown", "native_id": observed["native_id"],
@@ -176,7 +197,7 @@ def diagnose_schedule(plan, observed):
     except ValueError:
         pass
     mismatches = [k for k, v in expected.items()
-                  if actual[k] != v or (k == "generation" and type(actual[k]) is not int)]
+                  if actual[k] != v]
     if actual["dialect"] not in ("cron5", "cron6", "rrule"):
         return {"status": "unknown", "native_id": observed["native_id"],
                 "reason": "unqualified native scheduler dialect"}

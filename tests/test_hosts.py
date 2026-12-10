@@ -3353,7 +3353,7 @@ class DeclaredScheduleTest(unittest.TestCase):
             self.assertEqual(before["native_status"], "unsupported")
             self.assertEqual(before["installation"]["status"], "unknown")
             observed = self.readback(plan)
-            self.assertFalse(store.record_schedule_installation(plan, {**observed, "native_expression": "1 * * * *"}))
+            self.assertFalse(store.record_schedule_installation(plan, {**observed, "session": "other"}))
             self.assertTrue(store.record_schedule_installation(plan, observed))
             fresh_store = BindingStore(Path(tmp))
             self.assertEqual(fresh_store.schedule_installation(b.binding_id, 1), observed)
@@ -3364,6 +3364,109 @@ class DeclaredScheduleTest(unittest.TestCase):
             self.assertEqual(backend.create_calls, 1)
             self.assertEqual(backend.sent, [])
             self.assertFalse(fresh.capabilities(b)["schedule"].supported)
+
+    def test_first_drifted_installation_requires_release_or_rebind_before_handover(self):
+        from otto.hosts.schedule import plan_schedule
+        for disposition in ("release", "rebind", "release_after_tab_close"):
+            with self.subTest(disposition=disposition), tempfile.TemporaryDirectory() as tmp:
+                adapter, backend, store = make(tmp)
+                b, table = self.fixture()
+                self.assertEqual(adapter.start(b).status, DeliveryStatus.ACCEPTED)
+                plan = plan_schedule(b, table)
+                # The actual task fires at :17, not the declared :17/:47.
+                drift = self.readback(plan, due_minutes=[17], native_expression="17 * * * *")
+                self.assertEqual(adapter.schedule(b, table, installed=drift)["installation"]["status"], "drift")
+                self.assertIsNone(store.schedule_installation(b.binding_id, 1))  # diagnosis is read-only
+                if disposition == "release_after_tab_close":
+                    self.assertEqual(adapter.stop(b).status, DeliveryStatus.UNKNOWN)
+                self.assertTrue(store.record_schedule_installation(plan, drift))
+                fresh = BindingStore(Path(tmp))
+                self.assertEqual(fresh.schedule_installation(b.binding_id, 1), drift)
+                fresh_adapter = OmpRelayAdapter(backend=backend, store=fresh)
+                if disposition != "release_after_tab_close":
+                    self.assertEqual(fresh_adapter.schedule(b, table)["installation"]["status"], "drift")
+                transfer = dict(old_writer_evidence="fixture: writer retired",
+                                changes_evidence="fixture: changes accounted for",
+                                confirmation_evidence="fixture: owner confirmation", new_writer="next")
+                self.assertFalse(confirm_retirement(fresh, b))
+                self.assertFalse(fresh.record_custody_transfer(b.binding_id, 1, 2, "owner", "owner",
+                                                               b.session, **transfer))
+                successor = Binding.from_dict(b.to_dict()) if disposition == "rebind" else Binding(
+                    b.binding_id, b.adapter_id, run=b.run, actor=b.actor,
+                    governing_owner=b.governing_owner, native_url="https://chatgpt.com/")
+                successor.generation, successor.session = 2, "next"
+                self.assertFalse(fresh.put_binding(successor))
+                self.assertEqual(fresh_adapter.start(successor).status, DeliveryStatus.REFUSED)
+                # Only a receipt against the actual drifted installation can settle it.
+                if disposition == "rebind":
+                    next_table = {"slots": [{**table["slots"][0], "generation": 2, "session": "next"}]}
+                    next_plan = plan_schedule(successor, next_table)
+                    rebound = self.readback(next_plan, observed_at=drift["observed_at"] + 1)
+                    self.assertTrue(fresh.record_schedule_rebind(b.binding_id, 1, "owner", "owner", b.session,
+                        previous=drift, successor_plan=next_plan, observed=rebound,
+                        evidence="fixture: actual task rebound"))
+                    self.assertTrue(fresh.record_custody_transfer(b.binding_id, 1, 2, "owner", "owner",
+                                                                  b.session, **transfer))
+                    self.assertTrue(fresh.put_binding(successor))
+                    self.assertEqual(fresh.schedule_installation(b.binding_id, 2), rebound)
+                else:
+                    release = dict(previous=drift, observed_at=drift["observed_at"] + 1,
+                                   evidence="fixture: drifted task confirmed disabled", disabled=True)
+                    self.assertFalse(fresh.record_schedule_release(b.binding_id, 1, "owner", "owner", b.session,
+                        **{**release, "previous": {**drift, "native_expression": "17,47 * * * *"}}))
+                    self.assertTrue(fresh.record_schedule_release(b.binding_id, 1, "owner", "owner", b.session,
+                                                                  **release))
+                    self.assertTrue(confirm_retirement(fresh, b))
+                    self.assertTrue(fresh.put_binding(successor))
+                    self.assertEqual(fresh_adapter.start(successor).status, DeliveryStatus.ACCEPTED)
+                self.assertEqual(fresh.schedule_installation(b.binding_id, 1), drift)
+                self.assertEqual(fresh.schedule_frontier(b.binding_id, 1)[1]["previous"], drift)
+                self.assertEqual(backend.sent, [])
+
+    def test_unqualified_semantics_do_not_erase_exact_installation_existence(self):
+        from otto.hosts.schedule import plan_schedule
+        with tempfile.TemporaryDirectory() as tmp:
+            adapter, backend, store = make(tmp)
+            b, table = self.fixture()
+            self.assertEqual(adapter.start(b).status, DeliveryStatus.ACCEPTED)
+            plan = plan_schedule(b, table)
+            observed = self.readback(plan)
+            # Neither a wrong binding nor missing identity/evidence/time may
+            # be admitted merely because its semantic settings appear plausible.
+            for overrides in ({"role": "wrong"}, {"run": "wrong"}, {"binding_id": "wrong"},
+                              {"generation": True}, {"session": "wrong"}, {"native_id": ""},
+                              {"evidence": ""}, {"observed_at": float("inf")},
+                              {"observed_at": b.created_at - 1}):
+                with self.subTest(overrides=overrides):
+                    self.assertFalse(store.record_schedule_installation(plan, {**observed, **overrides}))
+            self.assertIsNone(store.schedule_installation(b.binding_id, 1))
+            self.assertTrue(store.record_schedule_installation(plan, observed))
+            # The scheduler can verify ownership and existence even when it
+            # cannot supply interpretable recurrence/settings.
+            unknown = {**plan.identity(), "native_id": observed["native_id"],
+                       "evidence": "fixture: exact task verified; settings unavailable",
+                       "observed_at": observed["observed_at"] + 1}
+            self.assertTrue(store.record_schedule_installation(plan, unknown))
+            fresh = BindingStore(Path(tmp))
+            self.assertEqual(fresh.schedule_installation(b.binding_id, 1), unknown)
+            fresh_adapter = OmpRelayAdapter(backend=backend, store=fresh)
+            self.assertEqual(fresh_adapter.schedule(b, table)["installation"]["status"], "unknown")
+            diagnosis = fresh_adapter.schedule(b, table, installed=observed)["installation"]
+            self.assertEqual(diagnosis["status"], "unknown")
+            self.assertEqual(diagnosis["historical_status"], "match")
+            self.assertEqual(diagnosis["frontier_at"], unknown["observed_at"])
+            self.assertFalse(confirm_retirement(fresh, b))
+            self.assertFalse(fresh.record_schedule_installation(plan, observed))
+            # An independently verified newer but unqualified dialect is
+            # also an installation observation, not an absent task.
+            unsupported = self.readback(plan, dialect="unknown", observed_at=unknown["observed_at"] + 1)
+            self.assertTrue(fresh.record_schedule_installation(plan, unsupported))
+            self.assertEqual(fresh.schedule_installation(b.binding_id, 1), unsupported)
+            self.assertFalse(confirm_retirement(fresh, b))
+            self.assertTrue(fresh.record_schedule_release(b.binding_id, 1, "owner", "owner", b.session,
+                previous=unsupported, observed_at=unsupported["observed_at"] + 1,
+                evidence="fixture: task disabled", disabled=True))
+            self.assertTrue(confirm_retirement(fresh, b))
 
     def test_schedule_release_required_before_writer_retirement_and_replacement(self):
         from otto.hosts.schedule import plan_schedule
@@ -3572,6 +3675,58 @@ class DeclaredScheduleTest(unittest.TestCase):
                     self.assertEqual(main(common), 0, out.getvalue())
                 self.assertEqual(json.loads(out.getvalue())["installation"]["status"], "match")
             self.assertEqual(store.schedule_installation(b.binding_id, 1), readback_b)
+            self.assertEqual(backend.sent, [])
+
+    def test_cli_drifted_readback_advances_frontier_past_earlier_matching_receipts(self):
+        import io
+        from contextlib import redirect_stdout
+        from otto.cli import main
+        from otto.hosts.schedule import plan_schedule
+        with tempfile.TemporaryDirectory() as tmp:
+            adapter, backend, store = make(tmp)
+            b, table = self.fixture()
+            self.assertEqual(adapter.start(b).status, DeliveryStatus.ACCEPTED)
+            plan = plan_schedule(b, table)
+            t1 = self.readback(plan)
+            t2 = self.readback(plan, observed_at=t1["observed_at"] + 1)
+            t3 = self.readback(plan, observed_at=t2["observed_at"] + 1,
+                               due_minutes=[17], native_expression="17 * * * *")
+            self.assertTrue(store.record_schedule_installation(plan, t1))
+            self.assertTrue(store.record_schedule_installation(plan, t2))
+            self.assertTrue(store.record_schedule_installation(plan, t3))
+            self.assertFalse(store.record_schedule_installation(plan, t2))
+            self.assertFalse(store.record_schedule_installation(plan, {**t2, "observed_at": t3["observed_at"]}))
+            fresh_store = BindingStore(Path(tmp))
+            fresh = OmpRelayAdapter(backend=backend, store=fresh_store)
+            self.assertEqual(fresh_store.schedule_installation(b.binding_id, 1), t3)
+            self.assertEqual(fresh.schedule(b, table)["installation"]["status"], "drift")
+            slot_file, readback_file = Path(tmp) / "slots.json", Path(tmp) / "readback.json"
+            slot_file.write_text(json.dumps(table))
+            common = ["host", "schedule", "--binding-id", b.binding_id, "--session", b.session,
+                      "--state-dir", tmp, "--slot-table", str(slot_file), "--readback", str(readback_file), "--json"]
+            with patch("otto.hosts.get_adapter", return_value=fresh):
+                for stale in (t1, t2, {**t2, "observed_at": t3["observed_at"]}):
+                    self.assertEqual(fresh.schedule(b, table, installed=stale)["installation"]["status"], "unknown")
+                    readback_file.write_text(json.dumps(stale))
+                    out = io.StringIO()
+                    with redirect_stdout(out):
+                        self.assertEqual(main(common), 3, out.getvalue())
+                    diagnosis = json.loads(out.getvalue())["installation"]
+                    self.assertEqual(diagnosis["status"], "unknown")
+                    self.assertEqual(diagnosis["historical_status"], "match")
+                    self.assertEqual(diagnosis["recorded_status"], "drift")
+                    self.assertEqual(diagnosis["frontier_at"], t3["observed_at"])
+                # A newer conformant observation can diagnose a match, but
+                # diagnosis alone cannot modify the durable frontier.
+                t4 = self.readback(plan, observed_at=t3["observed_at"] + 1)
+                readback_file.write_text(json.dumps(t4))
+                out = io.StringIO()
+                with redirect_stdout(out):
+                    self.assertEqual(main(common), 0, out.getvalue())
+                self.assertEqual(json.loads(out.getvalue())["installation"]["status"], "match")
+            self.assertEqual(fresh_store.schedule_installation(b.binding_id, 1), t3)
+            self.assertTrue(fresh_store.record_schedule_installation(plan, t4))
+            self.assertEqual(fresh_store.schedule_installation(b.binding_id, 1), t4)
             self.assertEqual(backend.sent, [])
 
     def test_cli_schedule_generates_plan_without_native_install(self):

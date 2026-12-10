@@ -792,16 +792,20 @@ class BindingStore:
         Native adapters must obtain that readback from their scheduler. The
         trusted local controller may import an independently verified receipt.
         Never record expected bytes as a native observation without provenance.
+        Existence and conformity are distinct: a verified exact-binding native
+        task is accountable even if drifted or semantically unqualified. Keep
+        its newest observation so handover and readback use the same frontier.
+        Closing the browser tab does not invalidate independent scheduler
+        evidence: the assigned writer has not yet been retired.
         A handover disposition is final for its generation; the next writer
         must activate its own binding before installing another task.
         """
-        from .schedule import diagnose_schedule
-        if diagnose_schedule(plan, observed)["status"] != "match":
+        from .schedule import installation_observation_error
+        if installation_observation_error(plan, observed) is not None:
             return False
         def mutate(d):
             binding = d["bindings"].get(plan.binding_id)
             if (not binding or not self._verified(binding) or self._unresolved(binding)
-                    or (binding.get("watermark") or {}).get("tab_closed")
                     or binding.get("relay_authority") != d.get("relay_authority")
                     or binding.get("generation") != plan.generation
                     or binding.get("session") != plan.session
