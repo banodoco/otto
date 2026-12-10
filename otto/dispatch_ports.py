@@ -84,6 +84,66 @@ class CapacityObservationPort(Protocol):
                          board_frontiers: Mapping) -> CapacityObservation: ...
 
 
+@dataclass(frozen=True)
+class HealthObservation:
+    """HB-4 health input for dispatch views, normalized from one report.
+
+    ``coverage`` is ``complete`` only when HB-4 measured every applicable
+    signal; ``partial``, ``unavailable`` and any unevaluable quiet signal
+    stay explicit unknowns and never read as a healthy empty board.
+    ``findings`` are HB-4 finding dicts (signal/subject/coverage/…).
+    """
+    coverage: str
+    findings: tuple = ()
+    unevaluable_signals: tuple = ()
+    roster: tuple = ()
+    errors: tuple = ()
+
+    def __post_init__(self):
+        if self.coverage not in {"complete", "partial", "unavailable", "unknown"}:
+            raise ValueError("unknown health coverage")
+        for name in ("findings", "unevaluable_signals", "roster", "errors"):
+            object.__setattr__(self, name, frozen(getattr(self, name)))
+
+    @property
+    def quiet_unknown(self):
+        return self.coverage != "complete" or "quiet" in self.unevaluable_signals
+
+
+class HealthPort(Protocol):
+    def observe_health(self, invocation) -> HealthObservation: ...
+
+
+def health_observation_from_report(report):
+    """Normalize one landed HB-4 ``board_health`` report dict; no HB-4
+    calculation is copied or recomputed here."""
+    if not isinstance(report, Mapping):
+        return HealthObservation("unavailable", errors=("HB-4 health report is not a mapping",))
+    coverage = report.get("coverage")
+    if coverage not in {"complete", "partial"}:
+        coverage = "partial" if coverage else "unknown"
+    return HealthObservation(coverage,
+        tuple(report.get("findings", ())), tuple(report.get("unevaluable_signals", ())),
+        tuple(report.get("roster", ())), tuple(report.get("errors", ())))
+
+
+class HB4HealthPort:
+    """Adapt a workspace-supplied producer of landed HB-4 health reports.
+
+    The producer owns board observation (HB-2a/HB-4); this adapter only
+    normalizes its report. A producer failure is an unavailable
+    observation, never a healthy result.
+    """
+    def __init__(self, report_for):
+        self._report_for = report_for
+
+    def observe_health(self, invocation):
+        try:
+            return health_observation_from_report(self._report_for(invocation))
+        except Exception as exc:  # HB-4 refusal stays explicit unknown coverage.
+            return HealthObservation("unavailable", errors=(str(exc),))
+
+
 def bind_capacity_store(*args, **kwargs):
     """Reserved registration hook for TD-2b; no store implementation in TD-7."""
     raise NotImplementedError("capacity store binding is not installed")

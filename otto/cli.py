@@ -194,6 +194,8 @@ def _parser() -> argparse.ArgumentParser:
         "show", help="show one declared transition source")
     transitions_show.add_argument("name", help="declared transition name")
 
+    _task_views_parser(commands)
+
     for group, description, children in (
         ("views", "manage views", ("generate",)),
         ("skills", "manage skills", ("build", "check", "install")),
@@ -211,6 +213,23 @@ def _parser() -> argparse.ArgumentParser:
                 command.add_argument("record")
 
     return parser
+
+
+def _task_views_parser(parser):
+    """Register `otto task ready|flow|pulse` (TD-4 dispatch views)."""
+    task = parser.add_parser("task", help="dispatch task views over the one snapshot")
+    subcommands = task.add_subparsers(dest="task_command", required=True)
+    for name, help_text in (("ready", "card-check readiness rows with a fix per failing row"),
+                            ("flow", "held by state, capacity and accepted durations"),
+                            ("pulse", "window counts, held states, timelines and flags")):
+        sub = subcommands.add_parser(name, help=help_text)
+        sub.add_argument("scope", nargs="?",
+                         help="canonical scope (workspace:, release:, lane: or project:)")
+        sub.add_argument("--window-seconds", type=int, default=3 * 3600,
+                         help="pulse/flow window length (default 10800)")
+        sub.add_argument("--at", help="window end as an ISO UTC instant (default snapshot time)")
+        sub.add_argument("--json", action="store_true", help="print structured JSON")
+    return task
 
 
 # Setup owns only local file effects. It deliberately does not resolve a
@@ -963,6 +982,55 @@ def _transitions_inspect(args) -> int:
     return 1
 
 
+def _task_views_dispatch(args, workspace, *, snapshot_provider=None, health_provider=None) -> int:
+    """`otto task ready|flow|pulse`: one snapshot read, then a TD-4 view."""
+    from .dispatch_types import canonical_scope, utc
+    from .dispatch_views import (Window, flow_view, pulse_view, readiness_view,
+                                  render_flow, render_pulse, render_readiness, view_to_dict)
+
+    if snapshot_provider is None and getattr(workspace.config, "dispatch", None) is None:
+        print("task views require a dispatch-opted workspace ([dispatch] in otto.toml)",
+              file=sys.stderr)
+        return 1
+    from .declarations import Invocation
+    inv_value = Invocation(f"task-{args.task_command}", workspace.root, {}, workspace=workspace)
+    try:
+        if snapshot_provider is not None:
+            snapshot, health = snapshot_provider(workspace), None
+        else:
+            from .declarations import load_rule_registry
+            registry = load_rule_registry(workspace)
+            reader = registry.readers.get("dispatch.snapshot")
+            if reader is None:
+                raise ValueError("dispatch.snapshot reader is not registered")
+            snapshot = reader.func(inv_value).values["snapshot"]
+            health_reader = registry.readers.get("dispatch.health")
+            health = health_reader.func(inv_value) if health_reader is not None else None
+        if health_provider is not None:
+            health = health_provider(workspace)
+        scope = canonical_scope(args.scope or snapshot.scope.workspace)
+        end = utc(args.at) if args.at else snapshot.identity.observed_at
+        window = Window.ending_at(end, args.window_seconds)
+    except (ValueError, TypeError, KeyError, AttributeError, OSError) as exc:
+        print(f"task view unavailable: {exc}", file=sys.stderr)
+        return 1
+    health_value = health
+    if args.task_command == "ready":
+        result = readiness_view(snapshot, scope)
+        text = render_readiness(result)
+    elif args.task_command == "flow":
+        result = flow_view(snapshot, scope, window, health=health_value, invocation=inv_value)
+        text = render_flow(result)
+    else:
+        result = pulse_view(snapshot, window, health=health_value, invocation=inv_value)
+        text = render_pulse(result)
+    if args.json:
+        print(json.dumps(view_to_dict(result), ensure_ascii=False, indent=2, sort_keys=True))
+    else:
+        print(text, end="")
+    return 0
+
+
 def _dispatch(args, workspace) -> int:
     if args.command == "transition":
         receipt = transitions.invoke(workspace, args.name, args.arguments, dry_run=args.dry_run)
@@ -1261,6 +1329,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "usage":
             from .usage import run_usage_command
             return run_usage_command(args)
+        if args.command == "task":
+            workspace = load_workspace(args.root, validate_registrations=False)
+            return _task_views_dispatch(args, workspace)
         workspace = load_workspace(args.root, validate_registrations=False)
         return _dispatch(args, workspace)
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as exc:
