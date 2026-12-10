@@ -89,15 +89,86 @@ Every command file uses `version = 1`, a nonempty token `name`, and a one-line `
 | `arguments` | Ordered array. Each entry has `name`, `type` (`string`, `integer`, `boolean`), either positive `position` or nonempty `flags`, optional `required`, `repeat`, `choices`, `default`, `help`. Unique names/flags/positions; positionals are contiguous. Boolean options are flags with false default; repeat produces an ordered array (empty default). No abbreviations. Names such as `as_role` may bind flag `--as`. `--dry-run` remains reserved to the runner. |
 | `state` | Optional closed table `{reader = "registered-name"}`. One invocation-local reader, described below. A reader sees the immutable invocation arguments and records; no declaration supplies Python. |
 | `bindings` | Ordered array with unique `name`, `kind = "record"` or `"row"`, and the fields in §4.1. |
-| `authority` | Optional closed table `{actor = ValueRef, allowed = ValueRef, roles = [literal roles], source = SourceRef}`. Compiles to `actor-allowed`; no default actors/roles. The examples require it. |
+| `authority` | Closed table `{actor = ValueRef, allowed = ValueRef, roles = [literal roles], source = SourceRef}`. Compiles to `actor-allowed`; no default actors/roles. **Required for every effectful declaration** and exempt only when effect-free; see “Authority requirement and readback traces” below. |
 | `guards` | Ordered array with unique `id`; exactly one of `builtin`, `rule`, `check`; fixed `inputs` map; optional `context` only for `check`; `source` identifying the declaration/rule. A local rule may additionally declare `satisfied_by = [registered decision-reader names]`. |
-| `effects` | Ordered array with unique `id`; exactly one of `builtin` or `rule`; fixed `inputs` map; optional `purpose = "fix"`; optional `record` result binding; optional `requires = [prior effect IDs]`. References to results may name only earlier effects. |
+| `effects` | Ordered array with unique `id`; exactly one of `builtin` or `rule`; fixed `inputs` map; optional `purpose = "fix"`; optional `record` result binding; optional `requires = [prior effect IDs]`. References to results may name only earlier effects. A non-empty array makes the declaration effectful and triggers the authority requirement below. |
 
 `ValueRef` is a table with **exactly one** of `literal`, `arg`, `binding`, `state`, `result`. `literal` contains ordinary TOML data without expansion. `arg`/`binding` are exact declared names. `state` is a fixed dotted field path in the reader's declared output; `result` is `effect-id.field` in an earlier effect's declared result. Dot selection only selects immutable fields: no indexing, wildcard, arithmetic, concatenation, substitution, comparisons, fallbacks or method calls. Nested `inputs`/row-update maps are literal field-name-to-ValueRef maps. Lists contain only literals or ValueRefs of the declared parameter type; they do not imply iteration or filtering. A missing optional argument remains absent, not the string `"None"`. A consumer rule decides what absence means.
 
 `SourceRef` is a located workspace path/anchor or an immutable external permalink. Structural errors cite the TOML line; runtime findings also cite the actual record/rule location. Source metadata describes provenance and never grants authority.
 
 Argument types, repeat/default semantics and destination keys are validated before any callback. Usage errors keep exit 2. A valid invocation returns the existing receipt and exits 0 only for successful applied/no-op/dry-run results; refusal or execution failure exits 1. The Dev wrapper keeps its existing command spelling and status conversion (`scripts/astrid_dev.py:30–51`).
+
+#### Authority requirement and readback traces (RS1.1)
+
+A declaration is **effectful** when its `effects` array is non-empty. Any entry counts: a `builtin`, a `rule` effect factory, and a `purpose = "fix"` effect alike, because each can write or post. Effectfulness is decided by the declaration alone, never by a runtime result: a rule factory that would return an empty tuple for this invocation is still an effect of the declaration. A `reconcile`-only path that records confirmed results is likewise effectful, since recording writes.
+
+Every effectful declaration **must** declare the closed `[authority]` table. There are no default actors or roles, and no substitute: an arbitrary predicate or built-in guard, however named, does not satisfy this requirement, and no local-guard equivalent is retained. Only the `[authority]` block, compiled to `actor-allowed` (§2), counts. The active actor passes only when **both** hold: the resolved canonical `(role, session)` actor is a member of the resolved `allowed` set, and the actor's role appears in the declared `roles` list.
+
+Missing and unresolved authority refuse with zero effects, in two located forms:
+
+- **No `[authority]` block on an effectful declaration** is a structural refusal (`missing-authority`). `otto check` fails it at the declaration file and the line of the command's first `[[effects]]` entry (naming the command), and selecting the command refuses at structural validation, before the state read, bindings beyond structure, guards, effect factories or any preflight. The finding cites the declaration path; no reader or factory runs; zero writes or posts occur; exit is 1.
+- **A present block that cannot be resolved** — the `actor` or `allowed` ValueRef resolves to no value, or the state reader reports the actor unknown — is a Gate, `authority-unresolved`, located at the block's `source` and the declaration. It aggregates with the other independent gates in one pass (§§5–6). An actor that resolves but is outside the recorded permission (not in `allowed`, or its role not in `roles`) is likewise a Gate, `authority-denied`, at the same locations. On any of these refusals no effect applies, including a fix (§5).
+
+An **effect-free inspection declaration is exempt**: with `effects = []` and no effect factory it may omit `[authority]`, no authority gate is synthesised, and it runs read-only subject to its guards. If an effect-free declaration does declare `[authority]`, the block is evaluated normally; declared authority is never silently ignored. The module-free `otto transitions list/show` inspection (§3.1) needs no authority in either case and runs no callbacks.
+
+**Legacy invocation is unchanged.** This requirement applies only to TOML declarations discovered under `[transitions].directory`. A legacy Python `Transition` supplied through `[transitions].register` keeps its existing semantics exactly — including an empty `guards` tuple — and gains no authority prerequisite. The four §8 specimens all have non-empty `effects` and declare `[authority]`, so they remain valid under this rule without change.
+
+The minimal readbacks below pin the outcomes. They share this skeleton; `test.actor-state` is a DT-2 fixture reader returning the stated `actor` and `allowed_actors`, and no trace writes or posts except the valid case's single declared field write. DT-2 executes these exact fixtures (§9).
+
+```toml
+version = 1
+name = "note-set"
+description = "Set the note field on the bound record"
+arguments = [
+  { name = "record", type = "string", position = 1, required = true },
+  { name = "session", type = "string", flags = ["--session"], required = true },
+]
+[state]
+reader = "test.actor-state"
+[[bindings]]
+name = "target"
+kind = "record"
+record_kind = "note"
+id = { arg = "record" }
+```
+
+**Trace A — missing authority (built-in effect).** Append the effect below and no `[authority]` table:
+
+```toml
+[[effects]]
+id = "set-note"
+builtin = "set-field"
+inputs = { target = { binding = "target" }, field = { literal = "Note" }, value = { literal = "ready" } }
+```
+
+Outcome: structural refusal `missing-authority`, located at `transitions/note-set.toml` (first `[[effects]]` line); `otto check` fails; invocation exits 1 with the reader and every factory uncalled, and **zero writes or posts**.
+
+**Trace A2 — missing authority (factory may return empty).** Replace the effect with the rule effect below — its factory returns `()` for this invocation — and still declare no `[authority]`:
+
+```toml
+[[effects]]
+id = "maybe-write"
+rule = "test.maybe-write"
+```
+
+Outcome: identical structural refusal before the factory is called; the runtime empty result is irrelevant, and **zero writes or posts** occur.
+
+**Trace B — actor outside the recorded permission.** Declare authority and the Trace A effect:
+
+```toml
+[authority]
+actor = { state = "actor" }
+allowed = { state = "allowed_actors" }
+roles = ["manager"]
+source = "test/authority.md#note-set"
+```
+
+With fixture state `actor = (manager, sess-2)`, `allowed_actors = [(manager, sess-1)]`: Gate `authority-denied` located at `test/authority.md#note-set` and the declaration, exit 1, **zero writes or posts**. A role outside `roles` (e.g. `(deployer, sess-1)` against the same block) is the same Gate. With fixture state reporting no actor, the Gate is `authority-unresolved` instead, with the same zero-effect outcome.
+
+**Trace C — valid recorded actor.** The same declaration with `actor = (manager, sess-1)`: the actor is in `allowed_actors` and its role is in `roles`, so the authority step passes; the `set-note` effect preflights and applies once, the receipt exits 0, and a retry is the existing idempotent no-op.
+
+**Trace D — effect-free inspection, exempt.** The skeleton with a top-level `effects = []` declared before `[state]`, no `[[effects]]` entry and no `[authority]` table: no `missing-authority` finding is raised, the command runs read-only subject to its guards, exits 0, and writes or posts nothing because it declares no effects.
 
 ### 3.3 One named-rule registration contract
 
@@ -178,7 +249,7 @@ The inventory classifies every current claim/close/accept refusal site and disti
 
 ## 6. Execution and compatibility
 
-The order is fixed: structural validation; registration/type/collision validation; arguments and local records; one state read; bindings and authority; all independent guards; all effect factories and read-only preflights; dry-run return or ordered application; safe result recording and final receipt. No early guard failure suppresses unrelated known refusals. No effect application occurs before all initial guards and all effect preflights have passed.
+The order is fixed: structural validation; registration/type/collision validation; arguments and local records; one state read; bindings and authority; all independent guards; all effect factories and read-only preflights; dry-run return or ordered application; safe result recording and final receipt. No early guard failure suppresses unrelated known refusals. No effect application occurs before all initial guards and all effect preflights have passed. Structural validation includes the §3.2 authority requirement: an effectful declaration with no `[authority]` block is refused there, located, before the state read, with zero effects. A present block whose actor is unresolved or outside the recorded permission contributes its Gate (`authority-unresolved` or `authority-denied`) to the same one-pass aggregation at the authority step; as for every refusal, no effect — including a fix — then applies. An effect-free declaration has no authority step unless it declares a block.
 
 Every effect declares its target and can be safely inspected before its predecessor has produced a value. A deferred result does not make target selection deferred: target identity and field permissions must already be known. `requires` can name only earlier effects and requires their confirmed result/complete operation, not merely an `apply()` call. Actual application still rechecks its own live preconditions. On failure, stop later effects, preserve earlier confirmed changes/posts, and report uncertain outcomes without claiming rollback.
 
@@ -643,7 +714,7 @@ The manifest does not authorize implementation of the other command families. It
 
 ## 9. Required evidence and migration proof
 
-DT-2 proves structural discovery has zero callback/provider/write/secret activity; checks registry shape, unknown names, duplicates and signatures before writes; exercises legacy-only, declarations-only, mixed, absent folder, malformed and out-of-root inputs; preserves legacy `list`/`show`; binds PR-check context including missing-context refusal; aggregates two independent gates and one decision; shows a fix in dry-run and application; and counts one reader across guards/effects. A faithful plan-claim or review-verdict confirmed-result fixture must resume in a fresh process.
+DT-2 proves structural discovery has zero callback/provider/write/secret activity; checks registry shape, unknown names, duplicates and signatures before writes; exercises legacy-only, declarations-only, mixed, absent folder, malformed and out-of-root inputs; preserves legacy `list`/`show`; executes the §3.2 RS1.1 readbacks exactly — Trace A and A2 refuse structurally with reader/factory spies uncalled and zero writes or posts, Trace B refuses `authority-denied` (and `authority-unresolved` for a missing actor) with zero writes or posts, Trace C applies once for a valid recorded actor, Trace D runs effect-free with no authority block, and a legacy `Transition` with empty guards invokes unchanged; binds PR-check context including missing-context refusal; aggregates two independent gates and one decision; shows a fix in dry-run and application; and counts one reader across guards/effects. A faithful plan-claim or review-verdict confirmed-result fixture must resume in a fresh process.
 
 DT-3a proves each admitted built-in's passing/failing target shape with zero writes on refusal. DT-3b proves lost acknowledgement, restart before record, same-key content/target conflict, two independent callers, unknown outcome, direct confirmed lookup and redaction on both error and redirect. Tests need no credentials.
 
@@ -662,7 +733,7 @@ DT-M1/M2/M3 own inventory, shadow comparison, approved normalization and actual 
 | Existing location | Required amendment |
 | --- | --- |
 | §1, line 16, blanket non-goals “execution, transitions” | Replace that blanket exclusion with the bounded opt-in exception below. Retain scheduler, general state machine, granting approval/publication authority, expression language and sandbox non-goals. Keep the promise that declaration inspection never calls providers or writes. |
-| §2, lines 18–28, discovery/schema | Add opt-in shallow transition discovery, stem/name identity, contained paths, closed version-1 schema and source-line diagnostics. Do not opt old workspaces in by presence of a directory. |
+| §2, lines 18–28, discovery/schema | Add opt-in shallow transition discovery, stem/name identity, contained paths, closed version-1 schema and source-line diagnostics. Do not opt old workspaces in by presence of a directory. Include §3.2's authority rule: a declaration with any effect (including a factory that may return no effects) must declare `[authority]`; missing authority is a located structural refusal with zero effects, unresolved or unauthorised actors are located Gates, effect-free declarations are exempt, and legacy Python invocation is unchanged. No guard substitutes for the block. |
 | §3, lines 32–50, top-level keys | Add `[transitions]` with `register?`, `directory?`, `rules?`, the adapter requirements and coexistence rules of §3 here. Retain existing fields and legacy configs. |
 | §4, lines 231–262, trusted adapter/check/view boundary | Add the single trusted named-rule registry, immutable invocation Context, one-reader contract, exact callback signatures and typed results. Explicitly separate module-free structural inspection from registry validation/import. Keep `Guard.from_check` context and existing checks/views interfaces. |
 | §5, lines 264 onward, pipeline declarations | Keep pipeline queries read-only; a transition is a separate explicitly invoked command, not a pipeline status engine or executor. |
@@ -673,7 +744,7 @@ DT-M1/M2/M3 own inventory, shadow comparison, approved normalization and actual 
 
 The new public scope paragraph must say, in substance:
 
-> An opted-in workspace may declare an explicitly invoked guarded command as fixed argument bindings, registered guards and ordered effects. The command can change its bound records or perform a separately authorized outbound effect only after its guards and effect preflight pass. Discovery and structural validation execute no adapter callbacks, contact no provider and write no record. Runtime trusted adapters remain repository code, not sandboxed extensions. Otto records and checks authority evidence; it does not grant authority, schedule work, infer a state machine or evaluate expressions.
+> An opted-in workspace may declare an explicitly invoked guarded command as fixed argument bindings, registered guards and ordered effects. A declaration with any effect, including a rule factory that may return no effects at runtime, must declare its recorded authority; missing authority is a located refusal with zero effects, and an unresolved or unauthorised actor refuses the same way. An effect-free declaration may omit authority. The command can change its bound records or perform a separately authorized outbound effect only after its authority check, guards and effect preflight pass. Legacy Python-registered commands keep their existing invocation behaviour. Discovery and structural validation execute no adapter callbacks, contact no provider and write no record. Runtime trusted adapters remain repository code, not sandboxed extensions. Otto records and checks authority evidence; it does not grant authority, schedule work, infer a state machine or evaluate expressions.
 
 The public send paragraph must retain the actual limit: the runner returns a receipt and has no cross-effect rollback or generic durable ledger; each send needs exact-content/target operation identity, a proven writer/idempotency mechanism, confirmed lookup or explicit reconciliation, and no automatic resend after unknown outcome. A printed URL or an eventually consistent marker list is not sufficient recovery state. Consent is checked again for the exact outgoing item immediately before a new send.
 
@@ -686,6 +757,8 @@ The public compatibility matrix must include:
 | Unrelated legacy `otto transition NAME` with another malformed declaration | Preserve the unique legacy route; no fallback for a conflicting stem/name | Its existing guards/effects, under existing semantics |
 | Selected declared `otto transition NAME --dry-run` | Validate chosen schema, bindings, names, one state and all guards/effect preflights | Read-only callbacks; no application, credential retrieval or send |
 | Selected declared live invocation | Same preflight and typed receipt, then ordered effects | Only authorized effect applications; fresh per-effect identity/consent/window checks |
+| Selected declared effectful command with no `[authority]` | Located structural error at the declaration; `otto check` fails | None: no state read, guard, factory, preflight, write or post |
+| Selected declared effect-free command with no `[authority]` | Valid; no authority gate synthesised | Read-only callbacks only; the command declares no effects to apply |
 
 No public documentation may call current dispatch behavior strict parity, describe R1.10 as green, turn declined Plan 117 concurrency findings into this project's work, or claim a live X/Discord capability that the named proof has not established.
 
