@@ -797,7 +797,9 @@ class BindingStore:
         task is accountable even if drifted or semantically unqualified. Keep
         its newest observation so handover and readback use the same frontier.
         Closing the browser tab does not invalidate independent scheduler
-        evidence: the assigned writer has not yet been retired.
+        evidence. Neither does confirmed writer retirement while this is still
+        the recorded generation: the first discovery of an installed task
+        must block replacement until the task is positively accounted for.
         A handover receipt is evidence of a past disposition, not a guarantee
         against later native changes. Until successor activation, a newer
         verified observation of the same task assigned to the old generation
@@ -812,8 +814,9 @@ class BindingStore:
             disposition = d["schedule_dispositions"].get(key)
             # The old binding may already have a writer retirement/transfer
             # receipt, but remains the authoritative assignment until put_binding
-            # activates the successor. Independent contradictory evidence must
-            # still be admitted in that interval, not mistaken for a new install.
+            # activates the successor. Independent first-discovery or
+            # contradictory evidence must still be admitted in that interval,
+            # not mistaken for a new install or restoration of writer authority.
             if (not binding or self._unresolved(binding)
                     or not binding.get("relay_authority")
                     or binding.get("relay_authority") != d.get("relay_authority")
@@ -821,7 +824,7 @@ class BindingStore:
                     or binding.get("session") != plan.session
                     or binding.get("actor") != plan.role or binding.get("run") != plan.run):
                 return False
-            if not (self._verified(binding) or (disposition and binding.get("custody") == "retired"
+            if not (self._verified(binding) or (binding.get("custody") == "retired"
                     and (key in d["writer_retirements"] or key in d["custody_transfers"]))):
                 return False
             old = d["schedule_installations"].get(key)
