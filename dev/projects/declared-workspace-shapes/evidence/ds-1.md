@@ -2,9 +2,9 @@
 
 **Author:** boards-and-hosts-DS-1-1  
 **Date:** 10 December 2026  
-**State:** authored and pushed; runtime proof outstanding with boards-hosts-manager  
+**State:** repaired after manager proof return; revised-head runtime proof outstanding with boards-hosts-manager  
 **Task base:** `737ceadf7a0b139d3eed51942d23de548d83f7f8`  
-**Prototype commit:** `6c86a9767f858866ae89724bc95461af64e1bfd2`
+**Prototype commit:** `045dca95e489d6d49bca5936bdc94392df9f9f9b`
 
 This receipt fixes the DS-1 boundaries and supplies an executable experiment, declarations, fixtures and the manager's commands. It does **not** claim runtime parity. The dispatch gives this author connector-only read/push access and prohibits executing the prototype; the dispatcher proves the exact task head in its own checkout and records both runs and unavailable commands.
 
@@ -24,6 +24,7 @@ The connector read all three repositories and proved Otto write access by pushin
 | Otto main observed during inventory | `5cf9fdd115b9f716c8a00609d71c6873e25b14b4`; not the branch base |
 | Otto v0.3.0 | `2c444949cf8a691431345c2199ca7df08ca8b65c`, tag rechecked |
 | Otto v0.3.1 | `c9769e72a1339ca8dcfd9b360374b27e7bab82f9`, tag rechecked |
+| Otto dev declared pin | v0.4.0 / `6587318bf07f201d215f6ca859b29c3777e3d076`; task `dev/otto.toml` and annotated tag rechecked during repair |
 | Marketing planning witness | `d81275ff9def01aa452aaada0af783d49b2ea294`; v0.3.0 |
 | Marketing selected current witness | `ff9a8107951c5619404c9fd6dac80c02191f2b08`; still v0.3.0 |
 | astrid-dev planning witness | `fc5ff479869f35ffc2228fb8ac03fb4766a8aaa7`; v0.3.0 |
@@ -32,7 +33,7 @@ The connector read all three repositories and proved Otto write access by pushin
 
 Planning pins are regression witnesses, never migration bases. The selected current commits are frozen inputs for this disposable experiment. DS-10/11 must rebaseline on their actual owner-authorized adoption heads; Release 18's existence alone authorizes no switch.
 
-The [source locks](https://github.com/banodoco/otto/blob/6c86a9767f858866ae89724bc95461af64e1bfd2/dev/projects/declared-workspace-shapes/prototype/fixtures/source-locks.json) contain paths, Git blob identities, measured lines and counts. Raw private Marketing snapshots are not embedded in Otto. The manager supplies local clones; the proof runner makes new detached baseline/candidate/rollback copies.
+The [source locks](https://github.com/banodoco/otto/blob/045dca95e489d6d49bca5936bdc94392df9f9f9b/dev/projects/declared-workspace-shapes/prototype/fixtures/source-locks.json) contain paths, Git blob identities, measured lines and counts. Raw private Marketing snapshots are not embedded in Otto. The manager supplies local clones; the proof runner makes new detached baseline/candidate/rollback copies.
 
 | Static source inventory | Selected current witness |
 | --- | --- |
@@ -45,7 +46,7 @@ The [source locks](https://github.com/banodoco/otto/blob/6c86a9767f858866ae89724
 | Dev issue slice | 131 frozen issue identities and memberships: release 14 contributes 94, release 16 contributes 37 |
 | Pulled ledgers | Release 15 has 123 rows and release 17 has 126; neither contributes frozen memberships |
 
-These are static counts, not executed adapter/prototype comparisons. The [slice expectations](https://github.com/banodoco/otto/blob/6c86a9767f858866ae89724bc95461af64e1bfd2/dev/projects/declared-workspace-shapes/prototype/fixtures/slice-expectations.json) retain row locations and HP-1's dependency text.
+These are static counts, not executed adapter/prototype comparisons. The [slice expectations](https://github.com/banodoco/otto/blob/045dca95e489d6d49bca5936bdc94392df9f9f9b/dev/projects/declared-workspace-shapes/prototype/fixtures/slice-expectations.json) retain row locations and HP-1's dependency text.
 
 Two planning changes matter. Marketing's package-layout discriminator moved from `creative-journey` to `made-with-astrid`; current Creative Journey uses the ordinary header. Its existing test file is now `tests/test_made_with_astrid_posts.py`, with six tests. HP-1 still names the same four rows, but CC-7d is now ticked; the planning sense check's first readiness refusal at CC-7d is stale.
 
@@ -68,7 +69,7 @@ Read **occurrences before a field map**. An occurrence contains its declared nam
 
 The experiment refuses unknown declaration options/types, unsupported table match values, mixed forms, duplicate kind declarations and unregistered local names. This is a bounded vocabulary, not an expression language. Production DS-2 must complete closed-schema/type validation and define required occurrence versus permitted empty value precisely, including misspelt required headers. Unbound headers remain available to existing domain readers.
 
-The five Marketing bindings are piece→series (`in-series/member`), piece→channel (`on-channel/planned`), piece→campaign and project→campaign (`in-campaign/included`), and series→channel (`defaults-to/default`). Dev's `Vision gaps` emits `addresses` with authored primary/supporting roles. Relative Markdown targets must resolve to the canonical file of the expected kind, not merely contain a plausible ID. Enabler vocabulary, exactly-one gap/enabler choice and first-primary ordering remain named local rules.
+The five Marketing bindings are piece→series (`in-series/member`), piece→channel (`on-channel/planned`), piece→campaign and project→campaign (`in-campaign/included`), and series→channel (`defaults-to/default`). Dev's `Vision gaps` emits `addresses` with authored primary/supporting roles. Relative Markdown targets must resolve to the canonical file of the expected kind, not merely contain a plausible ID. The named Dev grammar selects only the declared gap-document path family before canonical resolution; explanatory plan/input/procedure links on that same header are outside the emitted graph. Unknown or wrong-filename links within the gap family still fail. Enabler vocabulary, exactly-one gap/enabler choice and first-primary ordering remain named local rules.
 
 Bindings feed the existing relationship schema and index, preserving role, duplicate, cardinality and pipeline checks. A relation outside a pipeline remains possible without weakening that pipeline's declared constraints.
 
@@ -76,7 +77,7 @@ Bindings feed the existing relationship schema and index, preserving role, dupli
 
 A lifecycle field maps workspace words into waiting, active, blocked, done or cancelled. Unknown opted-in words fail. The experiment maps piece, campaign and project states; raw authored status remains readable. Common projections may opt into categories. Existing Now behavior stays unchanged unless the workspace opts in; the complete Marketing comparison includes Now.
 
-Dates accept real ISO calendar dates, or a time with an explicit UTC offset or IANA zone. A configured unset word is permitted. No host timezone is inferred. Ambiguous/nonexistent zone-local times require an explicit offset. Ranges require like endpoint types and increasing order. Raw strings are retained. Marketing's annotated campaign range uses named `campaign_dates` normalization rather than adding annotation syntax to the common date type. Marketing Planned stays date-only: `date_only = true` avoids broadening its old rule.
+Dates accept real ISO calendar dates, or a time with an explicit UTC offset or IANA zone. A configured unset word is permitted. No host timezone is inferred. Ambiguous/nonexistent zone-local times require an explicit offset. Ranges require like endpoint types and increasing order. Raw strings are retained. Marketing's named `campaign_dates` check validates concrete ISO ranges, including the witnessed trailing annotation. It also retains nonempty event-relative prose as authored intent without inventing endpoints. The generic date type does not parse natural language. Marketing Planned stays date-only: `date_only = true` avoids broadening its old rule.
 
 DS-2's production completion also exposes date roles due/starts/ends/happens to workspace management, with a range providing starts and ends. This metadata surface and opt-in Now integration are later-card work, not runtime claims of this sidecar experiment.
 
@@ -84,7 +85,7 @@ DS-2's production completion also exposes date roles due/starts/ends/happens to 
 
 A logical table declares owner-relative document (`.` or a sibling such as `tasks.md`), whole-document or exact heading scope, exact ordered header, and `match = one | all`. One refuses ambiguity with both header locations; all combines matching physical tables in document order. Return matched header locations, omitted table locations, each row's source and width-validity, and orphan table rows. Do not conceal omitted work in a key-uniqueness count.
 
-Keys are optional. Read-only counts preserve unkeyed rows. Addressable rows use an explicit column or Otto's existing leading-token grammar. Uniqueness is within the selected logical table by default; broader uniqueness needs a consumer opt-in and preview. Blank, duplicate and malformed keyed rows fail with locations. An intervening note cannot silently orphan a row. Future holder metadata names one declared column; it does not infer a session or custody from prose. DS-3 owns that public integration.
+Keys are optional. Read-only counts preserve unkeyed rows. Addressable rows use an explicit column or Otto's existing leading-token grammar. Uniqueness is within the selected logical table by default; broader uniqueness needs a consumer opt-in and preview. Blank, duplicate and malformed keyed rows fail with locations. An intervening note cannot silently orphan a selected row. Track the latest selected/omitted physical-table context: an unrelated omitted Unit table's continuation is not an orphan in Tasks. Reset context at headings; unattributed rows remain refusals. Future holder metadata names one declared column; it does not infer a session or custody from prose. DS-3 owns that public integration.
 
 Reads and proposed updates call the **same selector**. A Posts update cannot reach Archive. Updating a key requires an explicit migration map. The prototype returns proposed text only; actual writes, locking and conditional-write authority remain DT. Production DS-3 reuses this locator in effects/templates and retains existing write guarantees.
 
@@ -125,7 +126,7 @@ The runtime engine imports public Otto records, IDs/provenance, graph types, Mar
 | `exact_approval` | Marketing structural rules for draft/approved/posted, approver placeholders and posted links |
 | `exact_version` test seam | Stable post IDs grant no approval of edited copy/media/account/destination; real evidence and pre-send guards remain Marketing/DT |
 | `folder_exclusivity` | Marketing's piece-versus-pack folder convention |
-| `campaign_dates` | Marketing's human annotation after a typed date range |
+| `campaign_dates` | Marketing's event-relative prose stays unresolved; concrete ISO ranges receive validation after removing the witnessed annotation |
 | `vision_gaps`, `project_vision` | Dev's first-primary and supported enabler policy atop canonical located references |
 | `ledger_frozen`, `ledger_check` | Dev's controlled stamped ledger grammar and freeze evidence |
 | `dev_dependencies` | Bounded legacy prose compatibility; no claim of readiness/closure |
@@ -134,7 +135,7 @@ New common types need two witnessed workspaces; otherwise use a named local func
 
 ## AD-1 residue: every script has a disposition
 
-The complete [352-path script map](https://github.com/banodoco/otto/blob/6c86a9767f858866ae89724bc95461af64e1bfd2/dev/projects/declared-workspace-shapes/prototype/fixtures/ad1-script-map.json) records each path, its AD-1 rule/reason, declared/named-local/domain boundary, and membership in AD-1's 41 individually named retained paths. It includes 329 Python/shell paths plus 18 historical Node scripts and five extensionless historical wrappers. The named subset is 15 production scripts, six agent/host scripts and 20 tests. Test, qualification, environment and historical proof paths keep their original assertions and evidence; no shape declaration authorizes deleting or executing them.
+The complete [352-path script map](https://github.com/banodoco/otto/blob/045dca95e489d6d49bca5936bdc94392df9f9f9b/dev/projects/declared-workspace-shapes/prototype/fixtures/ad1-script-map.json) records each path, its AD-1 rule/reason, declared/named-local/domain boundary, and membership in AD-1's 41 individually named retained paths. It includes 329 Python/shell paths plus 18 historical Node scripts and five extensionless historical wrappers. The named subset is 15 production scripts, six agent/host scripts and 20 tests. Test, qualification, environment and historical proof paths keep their original assertions and evidence; no shape declaration authorizes deleting or executing them.
 
 | Current production script | Boundary fixed by DS-1 |
 | --- | --- |
@@ -160,7 +161,7 @@ AD-1 classified `records.py`, `views.py`, `release_status.py` and `release_carry
 
 ## Finding fixtures and results
 
-The [fixture result inventory](https://github.com/banodoco/otto/blob/6c86a9767f858866ae89724bc95461af64e1bfd2/dev/projects/declared-workspace-shapes/prototype/fixtures/finding-results.json) names each test method, retained selector, expected result and manager step. All runtime rows below are **NOT RUN by this author**, as required by the connector limit. A manager result must identify its exact task/package/consumer heads; syntax success never substitutes for it.
+The [fixture result inventory](https://github.com/banodoco/otto/blob/045dca95e489d6d49bca5936bdc94392df9f9f9b/dev/projects/declared-workspace-shapes/prototype/fixtures/finding-results.json) names each test method, retained selector, expected result and manager step. All runtime rows below are **NOT RUN by this author**, as required by the connector limit. A manager result must identify its exact task/package/consumer heads; syntax success never substitutes for it.
 
 | Finding | Fixture and expected result | Author runtime result |
 | --- | --- | --- |
@@ -174,52 +175,53 @@ The [fixture result inventory](https://github.com/banodoco/otto/blob/6c86a9767f8
 | 8, projections | Exact synthetic calendar/channel/campaign bytes, empty/tied/escaped/marker cases; all 17 Marketing views; retained catalog/Draft/Final/carry fixtures | NOT RUN |
 | 9, separate producers | Disabled old candidate provider, paired outcome/primary-line comparison, duplicate provider refusal, stale detection, no-op generation and old-pin rollback | NOT RUN |
 
-Explicit changes from old acceptance stay separate: impossible dates are refused; over-indented declared fields, ambiguous/malformed table structure, orphan rows and unknown lifecycle words are refused by an opted-in declaration. Duplicate declared required fields are diagnosed before map reduction rather than silently collapsed. Campaign ranges receive real range validation. The current witness must still match; any additional old-accept/new-refuse case discovered by the manager must be listed and reviewed, not relabelled as parity. The 13 paired cases allow only the planted impossible date to differ. These tightenings require owner approval at adoption; DS-1 changes no consumer.
+Explicit changes from old acceptance stay separate: impossible dates are refused; over-indented declared fields, ambiguous/malformed table structure, orphan rows and unknown lifecycle words are refused by an opted-in declaration. Duplicate declared required fields are diagnosed before map reduction rather than silently collapsed. Concrete campaign ranges receive real range validation; event-relative prose remains accepted without fabricated dates. The current witness must still match; any additional old-accept/new-refuse case discovered by the manager must be listed and reviewed, not relabelled as parity. The 13 paired cases allow only the planted impossible date to differ. These tightenings require owner approval at adoption; DS-1 changes no consumer.
 
 ### Existing heading locator trial — executed
 
 Before proposing a section kind, unchanged base `otto/markdown.py` and `otto/ids.py` were loaded in isolation. Their `section`, `markdown_heading_anchors`, SourceLocation and IdResolver resolved seven aspiration headings in artistic-ambition and open-by-design. A duplicate H3 section was refused; duplicate anchors were `a`/`a-1`; an unknown anchor returned no target. Exit **0**.
 
-This ran no consumer code. It supports **no new section-record kind for these witnesses**: existing adapter identities and heading locations suffice. The manager repeats [the same probe](https://github.com/banodoco/otto/blob/6c86a9767f858866ae89724bc95461af64e1bfd2/dev/projects/declared-workspace-shapes/prototype/heading_locator_probe.py) on the exact task checkout and disposable Dev source.
+This ran no consumer code. It supports **no new section-record kind for these witnesses**: existing adapter identities and heading locations suffice. The manager repeats [the same probe](https://github.com/banodoco/otto/blob/045dca95e489d6d49bca5936bdc94392df9f9f9b/dev/projects/declared-workspace-shapes/prototype/heading_locator_probe.py) on the exact task checkout and disposable Dev source.
 
 ## Measured size and actual author checks
 
-Physical lines include blank/comment lines; nonblank counts and SHA-256 values are emitted per file by the [static checker](https://github.com/banodoco/otto/blob/6c86a9767f858866ae89724bc95461af64e1bfd2/dev/projects/declared-workspace-shapes/prototype/static_check.py). No generated byte count or unexecuted test is called a runtime result.
+Physical lines include blank/comment lines; nonblank counts and SHA-256 values are emitted per file by the [static checker](https://github.com/banodoco/otto/blob/045dca95e489d6d49bca5936bdc94392df9f9f9b/dev/projects/declared-workspace-shapes/prototype/static_check.py). No generated byte count or unexecuted test is called a runtime result.
 
 | Measured component | Lines |
 | --- | ---: |
 | Existing Marketing `scripts/workspace.py` at selected witness | 369 physical / 304 nonblank |
 | Existing 15 current AD-1 production scripts | 3,793 physical |
-| Prototype common engine: shapes + projections | 727 |
+| Prototype common engine: shapes + projections | 737 |
 | Prototype registration bridge | 35 |
-| Named local policy module, both witnesses | 168 |
-| Declarations: Marketing + Dev | 147 + 46 = 193 |
-| Synthetic test/paired-diagnostic code | 839 |
-| Proof runner, snapshot/comparison, retained tests, heading probe, static tool | 591 |
-| Branch-only source/script/expectation/result inventories | 6,461 |
-| Branch-only runbook | 167 |
+| Named local policy module, both witnesses | 188 |
+| Declarations: Marketing + Dev | 149 + 46 = 195 |
+| Synthetic test/paired-diagnostic code | 1,015 |
+| Proof runner, snapshot/comparison, retained tests, heading probe, static tool | 654 |
+| Branch-only source/script/expectation/result inventories | 6,630 |
+| Branch-only runbook | 213 |
 | Production code deleted or migrated | 0 |
 
-This is a prototype measurement, not a claim that adding 762 common/bridge lines already saved 369 production lines. Future adoption deletes common Marketing parsing/rendering only after installed parity. In the disposable candidate the 369-line old provider is disabled. Marketing's three runtime local policy function bodies total 23 lines in this combined witness module; the three-line exact-version seam is separate and grants no actual consent.
+This is a prototype measurement, not a claim that adding 772 common/bridge lines already saved 369 production lines. Future adoption deletes common Marketing parsing/rendering only after installed parity. In the disposable candidate the 369-line old provider is disabled. Marketing's three runtime local policy function bodies total 35 lines in this combined witness module; the three-line exact-version seam is separate and grants no actual consent.
 
 | Command/check actually run here | Result |
 | --- | --- |
 | Connector reads of all repositories/docs/tags, branch/tree/parent verification and additive pushes | Succeeded; connector operations have no shell exit |
-| `python .../prototype/static_check.py > ds1-static-check.json` | Exit 0: 12 Python files AST-parsed/compiled without importing them, 2 TOML and 4 JSON files parsed; 40 test methods, all 352 map paths/41 named paths |
+| `python .../prototype/static_check.py > ds1-repair-static.json` | Exit 0: 13 Python files and both inline probes AST-parsed/compiled without importing/executing them, 2 TOML and 5 JSON files parsed; 52 test methods, all 352 map paths/41 named paths |
 | Cached source Git-blob SHA-1 validation against connector metadata | Exit 0: Marketing 34/34, Dev 197/197, Otto 25/25 |
 | Existing heading-helper probe described above | Exit 0: seven headings and negative cases |
-| Mechanical retained-selector/source checks | Exit 0 for the original eight selectors; eight additional catalog/carry selectors confirmed by exact-source reading |
+| Static preservation comparison against the returned head | Exit 0: all 40 original test-method bodies, both paired-case construction functions, and snapshot/diagnostic/independent-slice comparison assertions are unchanged |
+| Mechanical retained-selector/source checks | All 16 exact-source class/method names confirmed; the repaired runner has 69 statically enumerated unique steps with backward-resolving dependencies |
 | Prototype/unit suites, consumer checks, generation/parity/revert, installed candidate and `otto check` | NOT RUN in this author host |
 
 ## Manager commands and proof ownership
 
-The complete [runbook](https://github.com/banodoco/otto/blob/6c86a9767f858866ae89724bc95461af64e1bfd2/dev/projects/declared-workspace-shapes/prototype/README.md) lists bootstrap commands and all 49 inner steps. Extract `prototype/run_manager.py` from the **full READY-PROOF task SHA**, then run it with local Otto, Marketing and Dev clone paths and a new run directory. Its `--list-commands` emits exact argv, working directories and dependencies; execution emits `report.json`, individual logs, exits and explicit NOT_RUN reasons. No network operation, consumer main write or astrid-dev CLI is in the runner.
+The complete [runbook](https://github.com/banodoco/otto/blob/045dca95e489d6d49bca5936bdc94392df9f9f9b/dev/projects/declared-workspace-shapes/prototype/README.md) lists bootstrap commands and all 69 inner steps. Extract `prototype/run_manager.py` from the **full READY-PROOF task SHA**, then run it with local Otto, Marketing and Dev clone paths and a new run directory. Its `--list-commands` emits exact argv, working directories and dependencies; execution emits `report.json`, individual logs, exits and explicit NOT_RUN reasons. No network operation, consumer main write or astrid-dev CLI is in the runner.
 
-Proof uses three locally installed packages: old Marketing v0.3.0, old Dev v0.3.1 and the exact task candidate. Marketing's candidate old adapter path is physically disabled and only the declaration bridge is registered. Snapshots compare full identities/fields/locations, sorted located-edge multisets, every view name/region and actual `read_bytes()` hashes. Diagnostic providers execute separately; full wording is retained while outcome and primary authored location must match except the named tightening.
+Proof uses four locally installed packages: Marketing v0.3.0, Dev v0.3.1, Otto dev's declared v0.4.0 and the exact task candidate. The runner records its absolute interpreter, backend availability/versions, installed package paths and each checkout identity. It sets and records `ASTRID_DEV_REPOSITORY=banodoco/astrid-dev`; no undocumented outer export is needed. It builds skills before both separate Otto workspace checks and before checks in each Marketing copy. Marketing's candidate old adapter path is physically disabled and only the declaration bridge is registered. Snapshots compare full identities/fields/locations, sorted located-edge multisets, every view name/region and actual `read_bytes()` hashes. Diagnostic providers execute separately; full wording is retained while outcome and primary authored location must match except the named tightening.
 
-Dev's baseline supplies canonical identities and sources only. The independent candidate slice reads actual selected headers/tables/ledgers and derives its own edges and external issues. Its separate `otto check` step still uses existing Dev registrations and proves default compatibility only. The result labels retain that distinction.
+Dev's baseline supplies canonical identities and sources only. The independent candidate slice reads actual selected headers/tables/ledgers and derives its own edges and external issues. Its separate `astrid-pinned-source-check` uses existing Dev registrations with their actual v0.3.1 pin. It proves stock consumer validity on that pin only. The independent slice and retained candidate fixtures still use the task package. Full unadopted Dev compatibility with the later package defaults remains disproved by the recorded duplicate-leader/delivery-guard failures; DS-1 does not perform that migration.
 
-The manager must run `otto check` on this exact task head and again on the contract-only merged project head under the lane's proof rule. The latter cannot run yet because this author cannot merge. Preserve baseline failures and unavailable prerequisites as failures/claims left; do not mark all green because later generation repaired an initially stale disposable view. There is **no Otto Proof: trailer run**.
+The manager must build skills and run `otto check` on this exact task head and again on the contract-only merged project head under the lane's proof rule, using the declared v0.4.0 pin and source package in separate workspace copies. The latter cannot run yet because this author cannot merge. Preserve baseline failures and unavailable prerequisites as failures/claims left; do not mark all green because later generation repaired an initially stale disposable view. There is **no Otto Proof: trailer run**.
 
 ### Cutover and revert for later adoption
 
@@ -250,6 +252,24 @@ Keep the existing task graph/routes. Estimates below are authoring effort in eng
 
 That is about 10–15 engineering days for core capability, Marketing and starter, plus 4–6 for the two Dev adoption cards, before review/owner waits. The task dependency edges stay unchanged. Shared config/effects/contract surfaces must be reserved with the other lane. DS-9 remains owner-only; DS-10/11 get no GO until the owner names who lands them.
 
+## Manager proof return and bounded repairs
+
+The [manager's return](https://github.com/banodoco/otto/issues/130#issuecomment-7574346624) is evidence on original head `5f6c059d8526debbc08591cd1af6207d0be89c9f`. Its three venues, passing steps and real failures are preserved in [manager-proof-return.json](https://github.com/banodoco/otto/blob/045dca95e489d6d49bca5936bdc94392df9f9f9b/dev/projects/declared-workspace-shapes/prototype/fixtures/manager-proof-return.json). Raw logs remain at the manager's named local paths; this author read the board report, not those local files. No old failure is relabelled as a pass and no old pass proves the revised head.
+
+| Returned item | Repair and proof boundary |
+| --- | --- |
+| Python 3.14.3 lacked setuptools.build_meta | The runbook selects the observed Python 3.11.18 venue explicitly (setuptools 84.2.1/wheel 0.48.0). Absolute `--python` drives all venvs. Backend availability and versions are checked before every offline install; unavailable dependencies fail with no fetch/substitution. |
+| Otto source check lacked skills | Matching source-package `skills build` is a prerequisite. The manager already independently observed source build and check exit 0 at the old exact head. |
+| v0.3.1 rejected current Otto dev `[delivery]` | That was the wrong package: the task's own declaration pins v0.4.0. A new named v0.4.0 gate builds/checks a separate copy of the exact task workspace; the earlier v0.3.1 failure remains historical evidence. |
+| All three Marketing copies lacked skills | Each copy builds skills using its own baseline/candidate/rollback package before check. |
+| Event-relative campaign Dates rejected | Named local policy accepts nonempty prose without producing dates; validates concrete ranges. Four added fixtures cover prose/raw output, annotated range, impossible range and empty required value. |
+| Both diagnostic providers failed containment preflight | Canonicalize the temporary root at the containment and evaluation boundaries. Baseline/candidate registration forms were correct. Keep all 13 paired cases; add six root-alias, escape, missing-provider and enabled-legacy/registration refusal fixtures. |
+| Five Dev headers treated explanatory links as gaps | Scope named gap-link grammar to its declared path family before canonical lookup. Retain unknown/wrong-file refusal and exact located-edge equality. A fixture covers the observed explanation-link forms, four genuine gaps and an unknown gap-shaped target. |
+| Plan 66 Unit continuations misattributed to Tasks | Track selected/omitted table context through prose. Report omitted headers; retain selected/unattributed orphan refusal and exact key/cell/line equality. Add a focused context fixture; do not disable orphan checks. |
+| Full Dev check hit later guidance/delivery adoption rules | Keep stock checks on declared v0.3.1 and task-package independent shape computation separate. Do not invent lanes, guidance replacements or guard suppression. Repository identity is an explicit recorded environment overlay for every command. |
+
+At the old head, the manager reported PASS for all original 40 synthetic tests, static payload, heading locator, six original Marketing tests, producer-disabled, full Marketing snapshot parity, no-op/rollback, and (with explicit repository identity) the Dev baseline check/snapshot and both 16-test retained suites. Those observations are retained. The corrected synthetic inventory is **52** tests: the original 40 plus six harness, four campaign and two gap/table regressions. Runtime results on the repaired head are outstanding; all 13 paired cases and the independent slice remain required gates.
+
 ## Claims left with the manager
 
-Run the exact-head command inventory and record each outcome. Unresolved claims: execution of 40 synthetic tests, 13 paired diagnostic cases, six original Marketing tests and 16 retained Dev tests in both package environments; Marketing check/full-view/record/edge/diagnostic parity with its old script disabled; no-op/stale/revert behavior; 127-plan bindings, selected rows/HP-1 resolution and 131 frozen memberships; exact-head and contract-only merged-head `otto check`. No readiness, consent, live issue existence, host delivery, package publication or consumer adoption is claimed.
+Run the exact-head command inventory and record each outcome. Unresolved claims: execution of 52 synthetic tests, 13 paired diagnostic cases, six original Marketing tests and 16 retained Dev tests in both package environments; Marketing check/full-view/record/edge/diagnostic parity with its old script disabled; no-op/stale/revert behavior; 127-plan bindings, selected rows/HP-1 resolution and 131 frozen memberships; exact-head and contract-only merged-head `otto check`. No readiness, consent, live issue existence, host delivery, package publication or consumer adoption is claimed.
