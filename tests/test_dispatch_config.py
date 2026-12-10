@@ -1,0 +1,150 @@
+"""Located dispatch opt-in/config errors and actual DT registration."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+import tomllib
+
+from otto.config import load_workspace, DeclarationSourceMap
+from otto.declarations import discover, load_rule_registry, Invocation, StateRead
+from otto.dispatch_config import parse_manifest, parse_decision_kinds
+from otto.ids import LocatedError
+from test_dispatch_events import manifest_raw, SRC, World, CASES
+
+
+MANIFEST = (Path(__file__).parent / "fixtures/task_dispatch/td-7/manifest.toml").read_text()
+BASE = """version = 1
+[workspace]
+name = "fixture"
+skill_namespace = "fixture-"
+
+[adapters]
+module = "reader.py"
+
+[transitions]
+directory = "transitions"
+rules = "rules"
+
+[boards.types]
+RESERVE = "Reserve an attempt.\\n@body-fields: payload"
+"""
+OPT_IN = '\n[dispatch]\nmanifest = "transitions/dispatch/manifest.toml"\n'
+ADAPTER = """from otto.declarations import RuleRegistry
+from otto.dispatch_ports import bind_dispatch_rules
+
+def rules(workspace):
+    readers = {f"fixture.{name}": lambda invocation: None
+               for name in ("cards", "actors", "authority", "boards", "proofs", "owner")}
+    return bind_dispatch_rules(workspace, RuleRegistry(readers=readers))
+"""
+
+
+class ConfigFixtures(unittest.TestCase):
+    def setUp(self):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        self.manifest = self.root / "transitions/dispatch/manifest.toml"
+        self.manifest.parent.mkdir(parents=True)
+        self.manifest.write_text(MANIFEST)
+        (self.root / "reader.py").write_text(ADAPTER)
+
+    def workspace(self, text=BASE + OPT_IN):
+        (self.root / "otto.toml").write_text(text)
+        return load_workspace(self.root)
+
+    def test_manifest_opt_in_and_unknown_keys(self):
+        self.assertIsNone(self.workspace(BASE).config.dispatch)
+        workspace = self.workspace()
+        self.assertEqual(workspace.config.dispatch.manifest, "transitions/dispatch/manifest.toml")
+        with self.assertRaises(LocatedError) as err:
+            self.workspace(BASE + OPT_IN + "foreign = true\n")
+        self.assertIn("otto.toml:", str(err.exception))
+        self.assertIn("foreign", str(err.exception))
+        for bad in (MANIFEST.replace("version = 1", "version = 2", 1),
+                    MANIFEST.replace("version = 1", 'version = "1"', 1),
+                    MANIFEST.replace("version = 1", "version = 1\nforeign = true", 1),
+                    MANIFEST.replace('terminal = false', 'terminal = "false"', 1)):
+            self.manifest.write_text(bad)
+            with self.assertRaises(LocatedError) as err:
+                self.workspace()
+            self.assertIn("transitions/dispatch/manifest.toml:", str(err.exception))
+
+    def test_manifest_not_discovered_as_transition_command(self):
+        workspace = self.workspace()
+        declarations, errors = discover(workspace)
+        self.assertEqual(declarations, ())
+        self.assertEqual(errors, ())
+        (self.root / "transitions/manifest.toml").write_text(MANIFEST)
+        with self.assertRaises(LocatedError):
+            self.workspace(BASE + OPT_IN.replace("transitions/dispatch/manifest.toml", "transitions/manifest.toml"))
+        with self.assertRaises(LocatedError):
+            self.workspace(BASE + OPT_IN.replace("transitions/dispatch/manifest.toml", "../manifest.toml"))
+
+    def test_duplicate_moves_and_unresolved_form_registrations(self):
+        raw = manifest_raw()
+        raw["moves"].append({**raw["moves"][0], "id": "different-id"})
+        with self.assertRaises(LocatedError) as err:
+            parse_manifest(raw, DeclarationSourceMap(SRC, {}))
+        self.assertIn("conflicting duplicate move", str(err.exception))
+        self.manifest.write_text(MANIFEST.replace("dispatch.reserved-form", "unknown.form"))
+        with self.assertRaises(LocatedError) as err:
+            self.workspace()
+        self.assertIn("unregistered dispatch schema", str(err.exception))
+        self.manifest.write_text(MANIFEST.replace('board_type = "RESERVE"', 'board_type = "UNREGISTERED"'))
+        with self.assertRaises(LocatedError) as err:
+            self.workspace()
+        self.assertIn("not registered", str(err.exception))
+        self.manifest.write_text(MANIFEST.replace("dispatch.move-authorized", "unknown.guard"))
+        with self.assertRaises(LocatedError) as err:
+            load_rule_registry(self.workspace())
+        self.assertIn("unresolved registration", str(err.exception))
+
+    def test_D05_closed_registration_and_gate_binding(self):
+        raw = manifest_raw()
+        source = DeclarationSourceMap(SRC, {})
+        valid = parse_decision_kinds(raw["decision_kinds"], source)
+        self.assertEqual(valid["condition-confirmed"].allowed_gate_ids, ("readiness/manual-1",))
+        for key, value in (("resolver", "fixture.other"), ("allowed_gate_ids", []),
+                           ("attempt", "invented"), ("authority", "import/path.py")):
+            candidate = {**raw["decision_kinds"][0], key: value}
+            with self.assertRaises(LocatedError):
+                parse_decision_kinds([candidate], source)
+        raw["readiness"]["condition_decision"] = "holder-chain"
+        with self.assertRaises(LocatedError):
+            parse_manifest(raw, source)
+        self.manifest.write_text(MANIFEST.replace("dispatch.condition-authority", "unregistered.authority"))
+        with self.assertRaises(LocatedError):
+            load_rule_registry(self.workspace())
+
+    def test_registered_DT_reader_does_not_observe_during_registration(self):
+        with patch("otto.boards.default_board_reader") as hb:
+            registry = load_rule_registry(self.workspace())
+            hb.assert_not_called()
+        self.assertIn("dispatch.snapshot", registry.readers)
+        self.assertIn("dispatch.task-ready", registry.predicates)
+        self.assertIn("dispatch.actor-matches", registry.predicates)
+        self.assertIn("dispatch.capacity-known", registry.predicates)
+        self.assertIn("dispatch.condition-confirmed", registry.decisions)
+        self.assertNotIn("dispatch.snapshot", load_rule_registry(self.workspace(BASE)).readers)
+
+    def test_registered_reader_returns_one_snapshot(self):
+        from otto.dispatch_ports import bind_dispatch_rules
+        from otto.declarations import RuleRegistry
+        world = World(CASES["E02"]["input"]["events"][:1])
+        workspace = self.workspace()
+        ports = world.make_ports()
+        raw = RuleRegistry(readers={f"fixture.{name}": func for name, func in (
+            ("cards", ports.read_cards), ("actors", ports.read_actors),
+            ("authority", ports.read_authority), ("boards", ports.read_boards),
+            ("proofs", ports.read_proofs), ("owner", lambda invocation: None))})
+        from otto import boards
+        def hb_factory():
+            return boards.ConditionalBoardReader(world.transport, scope="fixture")
+        registry = bind_dispatch_rules(workspace, raw, hb_reader=hb_factory)
+        result = registry.readers["dispatch.snapshot"].func(Invocation("fixture", self.root, {}, workspace=workspace))
+        self.assertIsInstance(result, StateRead)
+        self.assertIs(result.values["snapshot"], result.values["dispatch"])
+        self.assertEqual(world.counts, {n: 1 for n in ("cards", "actors", "boards", "authority", "proofs")})
+        self.assertEqual(len(world.transport.calls), 2)
+        self.assertEqual(len(result.values["snapshot"].events), 1)

@@ -25,9 +25,196 @@
     "hashes_are_synthetic": true,
     "external_ports_are_fake": true,
     "known_red_steward": "actor:alpha/orchestrator/session-orch-a/g1",
-    "body_inputs": "normalized typed events after fake HB observation, not an alternate wire format"
+    "body_inputs": "normalized typed events after fake HB observation, except E13 native comment/form ingress; not an alternate wire format",
+    "fake_port_expansion": {
+      "rule": "deterministic expansion before reading; a missing required production field is never invented by the reader or the fake port",
+      "supplied_by_fake_port": {
+        "observed_source": "logical_board, native_id, created_at and provider_identity_verified are copied verbatim into the snapshot event identity and ordering; they are observation facts, not payload fields",
+        "content_digest": "data.content_digest on delivery-observed (and the content digest the snapshot derives for every event) is the digest of the native content; the fake port supplies the synthetic value named in the fixture, production HB derives it, and a caller never sets it (contract section 4.1)",
+        "event_identity": "(workspace, run, logical_board, event_id) from the envelope plus observed_source"
+      },
+      "never_supplied_by_reader": [
+        "subject",
+        "attempt",
+        "task",
+        "causes",
+        "data.holder",
+        "data.base",
+        "data.route",
+        "data.operation_id",
+        "data.gate",
+        "data.needed_action",
+        "data.evidence_refs",
+        "data.stop_cause",
+        "data.decider",
+        "data.instruction_id",
+        "data.content_digest",
+        "data.ticket",
+        "data.repositories[].branch",
+        "data.branches[].branch",
+        "data.reason",
+        "data.decision_id"
+      ],
+      "separately_verified_facts": {
+        "actor_aliases_and_binding_generation": "E08 (scoped trusted bindings); not supplied by expansion",
+        "holder_chain_for_proof": "the proof envelope actor, subject and attempt must match the reserved holder and attempt (E01 proof-p2); an earlier holder additionally needs the holder-chain decision in D03",
+        "provider_time_and_native_identity": "observed_source from the fake HB port, verified_format E10/E11 for replay, edit and coverage faults"
+      },
+      "scope": "Only E01-E04 and E06 (input.events), E07.positive_counterpart, and fixture_context.positive_form_templates are typed-form roundtrip examples. H, A, D, K, C, V, Q and J inputs are behaviour oracles for their owner card and must not be fed to the event form validator as events."
+    },
+    "positive_form_templates": {
+      "progress": {
+        "version": 1,
+        "event_id": "progress-a1",
+        "kind": "progress",
+        "run": "fixture-run",
+        "task": "task:alpha/A-1",
+        "attempt": "reserve-a1",
+        "actor": "actor:alpha/worker-1/session-worker-1/g1",
+        "subject": "actor:alpha/worker-1/session-worker-1/g1",
+        "causes": [
+          "start-a1"
+        ],
+        "data": {
+          "binding": "worker-1/g1",
+          "evidence_refs": [
+            "fixture-chat-1"
+          ]
+        },
+        "observed_source": {
+          "logical_board": "board:alpha",
+          "native_id": "progress-a1",
+          "created_at": "2026-12-10T09:05:00Z",
+          "provider_identity_verified": true
+        }
+      },
+      "answered": {
+        "version": 1,
+        "event_id": "answer-b1",
+        "kind": "answered",
+        "run": "fixture-run",
+        "task": "task:alpha/A-1",
+        "attempt": "reserve-a1",
+        "actor": "actor:alpha/orchestrator/session-orch-a/g1",
+        "subject": "actor:alpha/worker-1/session-worker-1/g1",
+        "causes": [
+          "block-b1"
+        ],
+        "data": {
+          "stop_cause": "block-b1",
+          "decider": "actor:alpha/orchestrator/session-orch-a/g1",
+          "decision_id": "answer-b1",
+          "permitted_scope": "resume-requested"
+        },
+        "observed_source": {
+          "logical_board": "board:alpha",
+          "native_id": "answer-b1",
+          "created_at": "2026-12-10T09:20:00Z",
+          "provider_identity_verified": true
+        }
+      },
+      "nudge": {
+        "version": 1,
+        "event_id": "nudge-a1",
+        "kind": "nudge",
+        "run": "fixture-run",
+        "task": "task:alpha/A-1",
+        "attempt": "reserve-a1",
+        "actor": "actor:alpha/orchestrator/session-orch-a/g1",
+        "subject": "actor:alpha/worker-1/session-worker-1/g1",
+        "causes": [],
+        "data": {},
+        "observed_source": {
+          "logical_board": "board:alpha",
+          "native_id": "nudge-a1",
+          "created_at": "2026-12-10T09:15:00Z",
+          "provider_identity_verified": true
+        }
+      },
+      "decision-recorded": {
+        "version": 1,
+        "event_id": "decision-d01-1",
+        "kind": "decision-recorded",
+        "run": "fixture-run",
+        "task": "task:alpha/A-1",
+        "attempt": "reserve-a1",
+        "actor": "actor:alpha/orchestrator/session-orch-a/g1",
+        "subject": "actor:alpha/worker-1/session-worker-1/g1",
+        "causes": [
+          "proof-p2"
+        ],
+        "data": {
+          "decision_id": "decision-d01-1",
+          "gate": "proof-result/otto",
+          "repository": "fixture/one",
+          "candidate_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "evidence_refs": [
+            "fixture-run-c7"
+          ]
+        },
+        "observed_source": {
+          "logical_board": "board:alpha",
+          "native_id": "decision-d01-1",
+          "created_at": "2026-12-10T09:25:00Z",
+          "provider_identity_verified": true
+        }
+      },
+      "decision-revoked": {
+        "version": 1,
+        "event_id": "decision-d01-1-revoked",
+        "kind": "decision-revoked",
+        "run": "fixture-run",
+        "task": "task:alpha/A-1",
+        "attempt": "reserve-a1",
+        "actor": "actor:alpha/orchestrator/session-orch-a/g1",
+        "subject": "actor:alpha/worker-1/session-worker-1/g1",
+        "causes": [
+          "decision-d01-1"
+        ],
+        "data": {
+          "decision_id": "decision-d01-1",
+          "reason": "superseded ruling",
+          "evidence_refs": [
+            "fixture-ruling-superseded"
+          ]
+        },
+        "observed_source": {
+          "logical_board": "board:alpha",
+          "native_id": "decision-d01-1-revoked",
+          "created_at": "2026-12-10T09:26:00Z",
+          "provider_identity_verified": true
+        }
+      },
+      "terminal-record-confirmed": {
+        "version": 1,
+        "event_id": "terminal-a1",
+        "kind": "terminal-record-confirmed",
+        "run": "fixture-run",
+        "task": "task:alpha/A-1",
+        "attempt": "reserve-a1",
+        "actor": "actor:alpha/dispatcher/session-dispatch-a/g1",
+        "subject": "actor:alpha/worker-1/session-worker-1/g1",
+        "causes": [
+          "proof-p2"
+        ],
+        "data": {
+          "repository": "fixture/one",
+          "branch": "task/alpha/A-1",
+          "accepted_heads": [
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          ],
+          "verified_closure_receipt": "close-1"
+        },
+        "observed_source": {
+          "logical_board": "board:alpha",
+          "native_id": "terminal-a1",
+          "created_at": "2026-12-10T09:40:00Z",
+          "provider_identity_verified": true
+        }
+      }
+    }
   },
-  "case_count": 60,
+  "case_count": 65,
   "cases": [
     {
       "id": "E01",
@@ -99,7 +286,11 @@
             "causes": [],
             "data": {
               "gate": "proof-question",
-              "decider": "actor:alpha/orchestrator/session-orch-a/g1"
+              "decider": "actor:alpha/orchestrator/session-orch-a/g1",
+              "needed_action": "answer-proof-question",
+              "evidence_refs": [
+                "fixture-evidence-b1"
+              ]
             },
             "observed_source": {
               "logical_board": "board:alpha",
@@ -120,7 +311,12 @@
             "causes": [
               "block-b1"
             ],
-            "data": {},
+            "data": {
+              "stop_cause": "block-b1",
+              "decider": "actor:alpha/orchestrator/session-orch-a/g1",
+              "instruction_id": "resume-r1",
+              "permitted_scope": "resume-requested"
+            },
             "observed_source": {
               "logical_board": "board:alpha",
               "native_id": "resume-r1",
@@ -198,7 +394,8 @@
             "data": {
               "binding": "worker-1/g1",
               "result": "accepted",
-              "receipt": "delivery-r1"
+              "receipt": "delivery-r1",
+              "content_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
             },
             "observed_source": {
               "logical_board": "board:alpha",
@@ -214,7 +411,11 @@
           "with_kind": "blocked",
           "with_data": {
             "gate": "new-question",
-            "decider": "actor:alpha/orchestrator/session-orch-a/g1"
+            "decider": "actor:alpha/orchestrator/session-orch-a/g1",
+            "needed_action": "answer-new-question",
+            "evidence_refs": [
+              "fixture-evidence-b2"
+            ]
           }
         }
       },
@@ -233,7 +434,7 @@
         },
         "delivery_for_resume_r1": "accepted"
       },
-      "note": ""
+      "note": "Every event is fully instantiated for its section 4.2 form; only observed_source is fake-port supplied (fixture_context.fake_port_expansion). Removing data.content_digest, data.stop_cause, a subject, or a branch must refuse at that field path in the TD-7 positive-form proof."
     },
     {
       "id": "E02",
@@ -518,7 +719,8 @@
               "branches": [
                 {
                   "repository": "fixture/one",
-                  "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                  "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "branch": "task/alpha/A-1"
                 }
               ],
               "stop_receipt": "stopped-1"
@@ -543,7 +745,7 @@
         ],
         "tombstone_retained": true
       },
-      "note": ""
+      "note": "Released form carries reason, per-repository branch and head, preserved notes and stop evidence; removing data.reason or data.branches[].branch must refuse at that field path in the TD-7 positive-form proof. Required production fields are not weakened to fit an abbreviated example."
     },
     {
       "id": "E05",
@@ -672,15 +874,34 @@
           ],
           "claims_left": []
         },
-        "operation_id": "bad-post-1"
+        "operation_id": "bad-post-1",
+        "positive_counterpart": {
+          "envelope_type": "RESERVE",
+          "payload_kind": "reserved",
+          "payload": {
+            "holder": "actor:alpha/worker-1/session-worker-1/g1",
+            "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "repository": "fixture/one",
+            "route": "web",
+            "binding": "worker-1/g1",
+            "admission_ticket": "ticket-a1",
+            "operation_id": "claim-a1"
+          }
+        }
       },
       "expected": {
         "status": "refused",
         "code": "event-form-mismatch",
         "required_form": "RESERVE/task+attempt+holder+base+route+operation",
-        "provider_posts": 0
+        "provider_posts": 0,
+        "positive_counterpart": {
+          "status": "valid",
+          "code": "form-valid",
+          "required_form": "RESERVE/task+attempt+holder+base+route+operation",
+          "failed_field": null
+        }
       },
-      "note": ""
+      "note": "The refused payload above is not a success example. positive_counterpart is the complete RESERVE form; TD-7 expands it through the actual form validator and normalized reader, and removing any required field refuses at that field path."
     },
     {
       "id": "E08",
@@ -767,31 +988,521 @@
       "id": "E10",
       "owner": "TD-7",
       "family": "events",
-      "title": "Replay deduplicates but edited identity conflicts",
+      "title": "Original receipt survives replay/edit; a fresh reader cannot promote an unverified edit",
       "input": {
+        "context": {
+          "board": "board:alpha",
+          "task": "task:alpha/A-1",
+          "coverage": "complete",
+          "clock": "2026-12-10T10:01:00Z",
+          "otherwise_valid_reservation_evidence": true,
+          "authorized_releaser": "actor:alpha/dispatcher/session-dispatch-a/g1",
+          "confirmed_stop_receipt": "stopped-1"
+        },
+        "event_payloads": {
+          "original": {
+            "version": 1,
+            "event_id": "reserve-a1",
+            "kind": "reserved",
+            "run": "fixture-run",
+            "task": "task:alpha/A-1",
+            "attempt": "reserve-a1",
+            "actor": "actor:alpha/dispatcher/session-dispatch-a/g1",
+            "subject": "actor:alpha/worker-1/session-worker-1/g1",
+            "causes": [],
+            "data": {
+              "holder": "actor:alpha/worker-1/session-worker-1/g1",
+              "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "repository": "fixture/one",
+              "route": "web",
+              "binding": "worker-1/g1",
+              "admission_ticket": "ticket-a1",
+              "operation_id": "claim-a1"
+            },
+            "observed_source": {
+              "logical_board": "board:alpha",
+              "native_id": "reserve-a1",
+              "created_at": "2026-12-10T09:00:00Z",
+              "provider_identity_verified": true
+            }
+          },
+          "edited": {
+            "version": 1,
+            "event_id": "reserve-a1",
+            "kind": "reserved",
+            "run": "fixture-run",
+            "task": "task:alpha/A-1",
+            "attempt": "reserve-a1",
+            "actor": "actor:alpha/dispatcher/session-dispatch-a/g1",
+            "subject": "actor:alpha/worker-1/session-worker-1/g1",
+            "causes": [],
+            "data": {
+              "holder": "actor:alpha/worker-1/session-worker-1/g1",
+              "base": "cccccccccccccccccccccccccccccccccccccccc",
+              "repository": "fixture/one",
+              "route": "web",
+              "binding": "worker-1/g1",
+              "admission_ticket": "ticket-a1",
+              "operation_id": "claim-a1"
+            },
+            "observed_source": {
+              "logical_board": "board:alpha",
+              "native_id": "reserve-a1",
+              "created_at": "2026-12-10T09:00:00Z",
+              "provider_identity_verified": true
+            }
+          },
+          "correction": {
+            "version": 1,
+            "event_id": "release-a1",
+            "kind": "released",
+            "run": "fixture-run",
+            "task": "task:alpha/A-1",
+            "attempt": "reserve-a1",
+            "actor": "actor:alpha/dispatcher/session-dispatch-a/g1",
+            "subject": "actor:alpha/worker-1/session-worker-1/g1",
+            "causes": [
+              "reserve-a1"
+            ],
+            "data": {
+              "holder": "actor:alpha/worker-1/session-worker-1/g1",
+              "reason": "split card",
+              "notes": [
+                "retain the old head",
+                "see fixture-note-1"
+              ],
+              "branches": [
+                {
+                  "repository": "fixture/one",
+                  "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "branch": "task/alpha/A-1"
+                }
+              ],
+              "stop_receipt": "stopped-1"
+            },
+            "observed_source": {
+              "logical_board": "board:alpha",
+              "native_id": "release-a1",
+              "created_at": "2026-12-10T10:00:00Z",
+              "provider_identity_verified": true
+            }
+          },
+          "wrong_actor": {
+            "version": 1,
+            "event_id": "release-a1",
+            "kind": "released",
+            "run": "fixture-run",
+            "task": "task:alpha/A-1",
+            "attempt": "reserve-a1",
+            "actor": "actor:alpha/worker-1/session-worker-1/g1",
+            "subject": "actor:alpha/worker-1/session-worker-1/g1",
+            "causes": [
+              "reserve-a1"
+            ],
+            "data": {
+              "holder": "actor:alpha/worker-1/session-worker-1/g1",
+              "reason": "split card",
+              "notes": [
+                "retain the old head",
+                "see fixture-note-1"
+              ],
+              "branches": [
+                {
+                  "repository": "fixture/one",
+                  "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "branch": "task/alpha/A-1"
+                }
+              ],
+              "stop_receipt": "stopped-1"
+            },
+            "observed_source": {
+              "logical_board": "board:alpha",
+              "native_id": "release-a1",
+              "created_at": "2026-12-10T10:00:00Z",
+              "provider_identity_verified": true
+            }
+          },
+          "missing_cause": {
+            "version": 1,
+            "event_id": "release-a1",
+            "kind": "released",
+            "run": "fixture-run",
+            "task": "task:alpha/A-1",
+            "attempt": "reserve-a1",
+            "actor": "actor:alpha/dispatcher/session-dispatch-a/g1",
+            "subject": "actor:alpha/worker-1/session-worker-1/g1",
+            "causes": [
+              "missing-original"
+            ],
+            "data": {
+              "holder": "actor:alpha/worker-1/session-worker-1/g1",
+              "reason": "split card",
+              "notes": [
+                "retain the old head",
+                "see fixture-note-1"
+              ],
+              "branches": [
+                {
+                  "repository": "fixture/one",
+                  "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "branch": "task/alpha/A-1"
+                }
+              ],
+              "stop_receipt": "stopped-1"
+            },
+            "observed_source": {
+              "logical_board": "board:alpha",
+              "native_id": "release-a1",
+              "created_at": "2026-12-10T10:00:00Z",
+              "provider_identity_verified": true
+            }
+          }
+        },
         "observations": [
           {
             "event_id": "reserve-a1",
-            "digest": "digest-1"
+            "message_id": "message-reserve-a1",
+            "digest": "digest-1",
+            "native_id": "reserve-a1",
+            "payload_ref": "original",
+            "original_receipt": {
+              "receipt_id": "hb-receipt-1",
+              "message_id": "message-reserve-a1",
+              "body_digest": "digest-1",
+              "verification": "verified"
+            },
+            "reply_to": null
           },
           {
             "event_id": "reserve-a1",
-            "digest": "digest-1"
+            "message_id": "message-reserve-a1",
+            "digest": "digest-1",
+            "native_id": "reserve-a1",
+            "payload_ref": "original",
+            "original_receipt": {
+              "receipt_id": "hb-receipt-1",
+              "message_id": "message-reserve-a1",
+              "body_digest": "digest-1",
+              "verification": "verified"
+            },
+            "reply_to": null
           },
           {
             "event_id": "reserve-a1",
-            "digest": "digest-2"
+            "message_id": "message-reserve-a1",
+            "digest": "digest-2",
+            "native_id": "reserve-a1",
+            "payload_ref": "edited",
+            "original_receipt": {
+              "receipt_id": "hb-receipt-1",
+              "message_id": "message-reserve-a1",
+              "body_digest": "digest-1",
+              "verification": "verified"
+            },
+            "reply_to": null
           }
-        ]
+        ],
+        "variants": {
+          "unchanged_only": {
+            "observations": [
+              {
+                "event_id": "reserve-a1",
+                "message_id": "message-reserve-a1",
+                "digest": "digest-1",
+                "native_id": "reserve-a1",
+                "payload_ref": "original",
+                "original_receipt": {
+                  "receipt_id": "hb-receipt-1",
+                  "message_id": "message-reserve-a1",
+                  "body_digest": "digest-1",
+                  "verification": "verified"
+                },
+                "reply_to": null
+              },
+              {
+                "event_id": "reserve-a1",
+                "message_id": "message-reserve-a1",
+                "digest": "digest-1",
+                "native_id": "reserve-a1",
+                "payload_ref": "original",
+                "original_receipt": {
+                  "receipt_id": "hb-receipt-1",
+                  "message_id": "message-reserve-a1",
+                  "body_digest": "digest-1",
+                  "verification": "verified"
+                },
+                "reply_to": null
+              }
+            ]
+          },
+          "fresh_edited_only": {
+            "prior_reader_state": null,
+            "observations": [
+              {
+                "event_id": "reserve-a1",
+                "message_id": "message-reserve-a1",
+                "digest": "digest-2",
+                "native_id": "reserve-a1",
+                "payload_ref": "edited",
+                "original_receipt": null,
+                "reply_to": null
+              }
+            ]
+          },
+          "fresh_edited_unverifiable_receipt": {
+            "prior_reader_state": null,
+            "observations": [
+              {
+                "event_id": "reserve-a1",
+                "message_id": "message-reserve-a1",
+                "digest": "digest-2",
+                "native_id": "reserve-a1",
+                "payload_ref": "edited",
+                "original_receipt": {
+                  "receipt_id": "hb-receipt-1",
+                  "message_id": "message-reserve-a1",
+                  "body_digest": "digest-1",
+                  "verification": "unverifiable"
+                },
+                "reply_to": null
+              }
+            ]
+          },
+          "fresh_edited_reachable_receipt": {
+            "prior_reader_state": null,
+            "observations": [
+              {
+                "event_id": "reserve-a1",
+                "message_id": "message-reserve-a1",
+                "digest": "digest-2",
+                "native_id": "reserve-a1",
+                "payload_ref": "edited",
+                "original_receipt": {
+                  "receipt_id": "hb-receipt-1",
+                  "message_id": "message-reserve-a1",
+                  "body_digest": "digest-1",
+                  "verification": "verified"
+                },
+                "reply_to": null
+              }
+            ]
+          },
+          "append_only_correction": {
+            "observations": [
+              {
+                "event_id": "reserve-a1",
+                "message_id": "message-reserve-a1",
+                "digest": "digest-1",
+                "native_id": "reserve-a1",
+                "payload_ref": "original",
+                "original_receipt": {
+                  "receipt_id": "hb-receipt-1",
+                  "message_id": "message-reserve-a1",
+                  "body_digest": "digest-1",
+                  "verification": "verified"
+                },
+                "reply_to": null
+              },
+              {
+                "event_id": "release-a1",
+                "message_id": "message-release-a1",
+                "digest": "digest-3",
+                "native_id": "release-a1",
+                "payload_ref": "correction",
+                "original_receipt": {
+                  "receipt_id": "hb-receipt-3",
+                  "message_id": "message-release-a1",
+                  "body_digest": "digest-3",
+                  "verification": "verified"
+                },
+                "reply_to": "message-reserve-a1"
+              }
+            ]
+          },
+          "correction_wrong_actor": {
+            "observations": [
+              {
+                "event_id": "reserve-a1",
+                "message_id": "message-reserve-a1",
+                "digest": "digest-1",
+                "native_id": "reserve-a1",
+                "payload_ref": "original",
+                "original_receipt": {
+                  "receipt_id": "hb-receipt-1",
+                  "message_id": "message-reserve-a1",
+                  "body_digest": "digest-1",
+                  "verification": "verified"
+                },
+                "reply_to": null
+              },
+              {
+                "event_id": "release-a1",
+                "message_id": "message-release-a1",
+                "digest": "digest-4",
+                "native_id": "release-a1",
+                "payload_ref": "wrong_actor",
+                "original_receipt": {
+                  "receipt_id": "hb-receipt-3",
+                  "message_id": "message-release-a1",
+                  "body_digest": "digest-4",
+                  "verification": "verified"
+                },
+                "reply_to": "message-reserve-a1"
+              }
+            ]
+          },
+          "correction_missing_cause": {
+            "observations": [
+              {
+                "event_id": "reserve-a1",
+                "message_id": "message-reserve-a1",
+                "digest": "digest-1",
+                "native_id": "reserve-a1",
+                "payload_ref": "original",
+                "original_receipt": {
+                  "receipt_id": "hb-receipt-1",
+                  "message_id": "message-reserve-a1",
+                  "body_digest": "digest-1",
+                  "verification": "verified"
+                },
+                "reply_to": null
+              },
+              {
+                "event_id": "release-a1",
+                "message_id": "message-release-a1",
+                "digest": "digest-5",
+                "native_id": "release-a1",
+                "payload_ref": "missing_cause",
+                "original_receipt": {
+                  "receipt_id": "hb-receipt-3",
+                  "message_id": "message-release-a1",
+                  "body_digest": "digest-5",
+                  "verification": "verified"
+                },
+                "reply_to": "message-reserve-a1"
+              }
+            ]
+          },
+          "correction_missing_reply_to": {
+            "observations": [
+              {
+                "event_id": "reserve-a1",
+                "message_id": "message-reserve-a1",
+                "digest": "digest-1",
+                "native_id": "reserve-a1",
+                "payload_ref": "original",
+                "original_receipt": {
+                  "receipt_id": "hb-receipt-1",
+                  "message_id": "message-reserve-a1",
+                  "body_digest": "digest-1",
+                  "verification": "verified"
+                },
+                "reply_to": null
+              },
+              {
+                "event_id": "release-a1",
+                "message_id": "message-release-a1",
+                "digest": "digest-6",
+                "native_id": "release-a1",
+                "payload_ref": "correction",
+                "original_receipt": {
+                  "receipt_id": "hb-receipt-3",
+                  "message_id": "message-release-a1",
+                  "body_digest": "digest-6",
+                  "verification": "verified"
+                },
+                "reply_to": null
+              }
+            ]
+          }
+        }
       },
       "expected": {
         "unique_initial_events": 1,
         "replays": 1,
         "finding": "event-identity-conflict",
         "affected_task_readiness": "CHECK",
-        "new_allocations": 0
+        "new_allocations": 0,
+        "original_receipt_retained": "hb-receipt-1",
+        "authoritative_event_digest": "digest-1",
+        "authoritative_base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "edited_event_reductions": 0,
+        "edited_receipt_reuses": 0,
+        "edited_host_signals": 0,
+        "conflict_has_named_resolver": true,
+        "variants": {
+          "unchanged_only": {
+            "unique_initial_events": 1,
+            "replays": 1,
+            "authoritative_event_digest": "digest-1",
+            "finding": null
+          },
+          "fresh_edited_only": {
+            "finding": "event-provenance-unknown",
+            "authoritative_events": 0,
+            "authoritative_replacement": false,
+            "affected_task_readiness": "CHECK",
+            "new_allocations": 0,
+            "edited_receipt_reuses": 0,
+            "edited_host_signals": 0
+          },
+          "fresh_edited_unverifiable_receipt": {
+            "finding": "event-provenance-unknown",
+            "authoritative_events": 0,
+            "authoritative_replacement": false,
+            "affected_task_readiness": "CHECK",
+            "new_allocations": 0,
+            "edited_receipt_reuses": 0,
+            "edited_host_signals": 0
+          },
+          "fresh_edited_reachable_receipt": {
+            "finding": "event-identity-conflict",
+            "original_receipt_retained": "hb-receipt-1",
+            "authoritative_events": 0,
+            "authoritative_replacement": false,
+            "affected_task_readiness": "CHECK",
+            "new_allocations": 0,
+            "edited_receipt_reuses": 0,
+            "edited_host_signals": 0
+          },
+          "append_only_correction": {
+            "accepted_event_ids": [
+              "reserve-a1",
+              "release-a1"
+            ],
+            "retained_original_receipt": "hb-receipt-1",
+            "correction_receipt": "hb-receipt-3",
+            "accepted_releases": 1,
+            "state": "released",
+            "writer_charge": 0
+          },
+          "correction_wrong_actor": {
+            "accepted_event_ids": [
+              "reserve-a1"
+            ],
+            "accepted_releases": 0,
+            "authority_check": "refuse",
+            "original_receipt_retained": "hb-receipt-1"
+          },
+          "correction_missing_cause": {
+            "accepted_event_ids": [
+              "reserve-a1"
+            ],
+            "accepted_releases": 0,
+            "finding": "cause-unresolved",
+            "original_receipt_retained": "hb-receipt-1"
+          },
+          "correction_missing_reply_to": {
+            "accepted_event_ids": [
+              "reserve-a1"
+            ],
+            "accepted_releases": 0,
+            "correction_reference_check": "refuse",
+            "original_receipt_retained": "hb-receipt-1"
+          }
+        }
       },
-      "note": ""
+      "note": "Independent fake HB traces; each variant starts from an empty TD invocation and uses only its listed observations (the base observations are in order). Resolve payload_ref against event_payloads; digest is a synthetic exact body digest supplied by HB, not a hash of this normalized JSON. A reachable verified original receipt is supplied by the binding journal, not inferred from the current body. In the fresh-with-reachable-receipt variant, HB supplies the original digest/receipt but not the original payload, so TD can identify the conflict but cannot reconstruct an event. In the fresh-only variants the otherwise valid changed reservation must not enter the authoritative stream. The correction is a new referenced release of the original attempt, not an edit; wrong authority, missing cause and missing reply_to fail independently. No HB implementation or live host signal is exercised by these contract examples."
     },
     {
       "id": "E11",
@@ -881,6 +1592,1870 @@
       "note": ""
     },
     {
+      "id": "E14",
+      "owner": "TD-7",
+      "family": "events",
+      "title": "Observed progress after a stop is not admission",
+      "input": {
+        "pool": "pool:p1",
+        "pool_cap": 1,
+        "route_cap": 1,
+        "lane_cap": 1,
+        "lane": "alpha",
+        "route": "web",
+        "slot_id": "slot:alpha/fixture-resume",
+        "starts_per_slot": 4,
+        "store_identity": "host-a/store@g1",
+        "coverage": "complete",
+        "as_of": "2026-12-10T09:14:00Z",
+        "common_events": [
+          {
+            "version": 1,
+            "event_id": "reserve-a0",
+            "kind": "reserved",
+            "run": "fixture-run",
+            "task": "task:alpha/A-1",
+            "attempt": "reserve-a0",
+            "actor": "actor:alpha/dispatcher/session-dispatch-a/g1",
+            "subject": "actor:alpha/worker-1/session-worker-1/g1",
+            "causes": [],
+            "data": {
+              "holder": "actor:alpha/worker-1/session-worker-1/g1",
+              "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "repository": "fixture/one",
+              "route": "web",
+              "binding": "worker-1/g1",
+              "admission_ticket": "ticket-a0",
+              "operation_id": "op-a0"
+            },
+            "observed_source": {
+              "logical_board": "board:alpha",
+              "native_id": "reserve-a0",
+              "created_at": "2026-12-10T09:00:00Z",
+              "provider_identity_verified": true
+            }
+          },
+          {
+            "version": 1,
+            "event_id": "release-a0",
+            "kind": "released",
+            "run": "fixture-run",
+            "task": "task:alpha/A-1",
+            "attempt": "reserve-a0",
+            "actor": "actor:alpha/dispatcher/session-dispatch-a/g1",
+            "subject": "actor:alpha/worker-1/session-worker-1/g1",
+            "causes": [
+              "reserve-a0"
+            ],
+            "data": {
+              "reason": "confirmed stopped before replacement",
+              "repositories": [
+                {
+                  "repository": "fixture/one",
+                  "branch": null,
+                  "head": null
+                }
+              ],
+              "notes": [],
+              "custody_evidence": "confirmed-stopped:a0"
+            },
+            "observed_source": {
+              "logical_board": "board:alpha",
+              "native_id": "release-a0",
+              "created_at": "2026-12-10T09:01:00Z",
+              "provider_identity_verified": true
+            }
+          },
+          {
+            "version": 1,
+            "event_id": "reserve-a1",
+            "kind": "reserved",
+            "run": "fixture-run",
+            "task": "task:alpha/A-1",
+            "attempt": "reserve-a1",
+            "actor": "actor:alpha/dispatcher/session-dispatch-a/g1",
+            "subject": "actor:alpha/worker-1/session-worker-1/g1",
+            "causes": [],
+            "data": {
+              "holder": "actor:alpha/worker-1/session-worker-1/g1",
+              "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "repository": "fixture/one",
+              "route": "web",
+              "binding": "worker-1/g1",
+              "admission_ticket": "ticket-a1",
+              "operation_id": "op-a1"
+            },
+            "observed_source": {
+              "logical_board": "board:alpha",
+              "native_id": "reserve-a1",
+              "created_at": "2026-12-10T09:02:00Z",
+              "provider_identity_verified": true
+            }
+          },
+          {
+            "version": 1,
+            "event_id": "start-a1",
+            "kind": "started",
+            "run": "fixture-run",
+            "task": "task:alpha/A-1",
+            "attempt": "reserve-a1",
+            "actor": "actor:alpha/worker-1/session-worker-1/g1",
+            "subject": "actor:alpha/worker-1/session-worker-1/g1",
+            "causes": [
+              "reserve-a1"
+            ],
+            "data": {
+              "binding": "worker-1/g1",
+              "chat": "fixture-worker-1/g1",
+              "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "launch_receipt": "launch-reserve-a1"
+            },
+            "observed_source": {
+              "logical_board": "board:alpha",
+              "native_id": "start-a1",
+              "created_at": "2026-12-10T09:03:00Z",
+              "provider_identity_verified": true
+            }
+          },
+          {
+            "version": 1,
+            "event_id": "block-a1",
+            "kind": "blocked",
+            "run": "fixture-run",
+            "task": "task:alpha/A-1",
+            "attempt": "reserve-a1",
+            "actor": "actor:alpha/worker-1/session-worker-1/g1",
+            "subject": "actor:alpha/worker-1/session-worker-1/g1",
+            "causes": [
+              "start-a1"
+            ],
+            "data": {
+              "gate": "ordinary-work-stop",
+              "decider": "actor:alpha/orchestrator/session-orch-a/g1",
+              "reason": "needs an ordinary work answer",
+              "evidence": [
+                "confirmed-stopped:block-a1"
+              ]
+            },
+            "observed_source": {
+              "logical_board": "board:alpha",
+              "native_id": "block-a1",
+              "created_at": "2026-12-10T09:04:00Z",
+              "provider_identity_verified": true
+            }
+          },
+          {
+            "version": 1,
+            "event_id": "reserve-b1",
+            "kind": "reserved",
+            "run": "fixture-run",
+            "task": "task:alpha/B-1",
+            "attempt": "reserve-b1",
+            "actor": "actor:alpha/dispatcher/session-dispatch-a/g1",
+            "subject": "actor:alpha/worker-2/session-worker-2/g1",
+            "causes": [],
+            "data": {
+              "holder": "actor:alpha/worker-2/session-worker-2/g1",
+              "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "repository": "fixture/one",
+              "route": "web",
+              "binding": "worker-2/g1",
+              "admission_ticket": "ticket-b1",
+              "operation_id": "op-b1"
+            },
+            "observed_source": {
+              "logical_board": "board:alpha",
+              "native_id": "reserve-b1",
+              "created_at": "2026-12-10T09:05:00Z",
+              "provider_identity_verified": true
+            }
+          },
+          {
+            "version": 1,
+            "event_id": "start-b1",
+            "kind": "started",
+            "run": "fixture-run",
+            "task": "task:alpha/B-1",
+            "attempt": "reserve-b1",
+            "actor": "actor:alpha/worker-2/session-worker-2/g1",
+            "subject": "actor:alpha/worker-2/session-worker-2/g1",
+            "causes": [
+              "reserve-b1"
+            ],
+            "data": {
+              "binding": "worker-2/g1",
+              "chat": "fixture-worker-2/g1",
+              "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "launch_receipt": "launch-reserve-b1"
+            },
+            "observed_source": {
+              "logical_board": "board:alpha",
+              "native_id": "start-b1",
+              "created_at": "2026-12-10T09:06:00Z",
+              "provider_identity_verified": true
+            }
+          }
+        ],
+        "capacity_receipts": [
+          {
+            "operation_id": "op-a0",
+            "allocation_id": "alloc-a0",
+            "task": "task:alpha/A-1",
+            "attempt": "reserve-a0",
+            "pool": "pool:p1",
+            "lane": "alpha",
+            "route": "web",
+            "worker_binding": "worker-1/g1",
+            "admission_ticket": "ticket-a0",
+            "expected_event_id": "reserve-a0",
+            "outcome": "confirmed",
+            "verified_event_link": {
+              "operation_id": "op-a0",
+              "allocation_id": "alloc-a0",
+              "event_id": "reserve-a0",
+              "attempt": "reserve-a0"
+            }
+          },
+          {
+            "operation_id": "op-a1",
+            "allocation_id": "alloc-a1",
+            "task": "task:alpha/A-1",
+            "attempt": "reserve-a1",
+            "pool": "pool:p1",
+            "lane": "alpha",
+            "route": "web",
+            "worker_binding": "worker-1/g1",
+            "admission_ticket": "ticket-a1",
+            "expected_event_id": "reserve-a1",
+            "outcome": "confirmed",
+            "verified_event_link": {
+              "operation_id": "op-a1",
+              "allocation_id": "alloc-a1",
+              "event_id": "reserve-a1",
+              "attempt": "reserve-a1"
+            }
+          },
+          {
+            "operation_id": "op-b1",
+            "allocation_id": "alloc-b1",
+            "task": "task:alpha/B-1",
+            "attempt": "reserve-b1",
+            "pool": "pool:p1",
+            "lane": "alpha",
+            "route": "web",
+            "worker_binding": "worker-2/g1",
+            "admission_ticket": "ticket-b1",
+            "expected_event_id": "reserve-b1",
+            "outcome": "confirmed",
+            "verified_event_link": {
+              "operation_id": "op-b1",
+              "allocation_id": "alloc-b1",
+              "event_id": "reserve-b1",
+              "attempt": "reserve-b1"
+            }
+          },
+          {
+            "operation_id": "op-resume-a1",
+            "allocation_id": "alloc-resume-a1",
+            "task": "task:alpha/A-1",
+            "attempt": "reserve-a1",
+            "pool": "pool:p1",
+            "lane": "alpha",
+            "route": "web",
+            "worker_binding": "worker-1/g1",
+            "admission_ticket": "ticket-resume-a1",
+            "expected_event_id": "admit-a1",
+            "outcome": "confirmed",
+            "verified_event_link": {
+              "operation_id": "op-resume-a1",
+              "allocation_id": "alloc-resume-a1",
+              "event_id": "admit-a1",
+              "attempt": "reserve-a1"
+            }
+          }
+        ],
+        "variants": [
+          {
+            "id": "baseline-full",
+            "append_events": [],
+            "receipt_ids": [
+              "op-a0",
+              "op-a1",
+              "op-b1"
+            ],
+            "store_revision": 3,
+            "used_starts": 3
+          },
+          {
+            "id": "no-ticket",
+            "append_events": [
+              {
+                "version": 1,
+                "event_id": "progress-no-ticket",
+                "kind": "progress",
+                "run": "fixture-run",
+                "task": "task:alpha/A-1",
+                "attempt": "reserve-a1",
+                "actor": "actor:alpha/worker-1/session-worker-1/g1",
+                "subject": "actor:alpha/worker-1/session-worker-1/g1",
+                "causes": [
+                  "block-a1"
+                ],
+                "data": {
+                  "resumes": "block-a1",
+                  "evidence": [
+                    "observed-holder-work:progress-no-ticket"
+                  ]
+                },
+                "observed_source": {
+                  "logical_board": "board:alpha",
+                  "native_id": "progress-no-ticket",
+                  "created_at": "2026-12-10T09:07:00Z",
+                  "provider_identity_verified": true
+                }
+              }
+            ],
+            "receipt_ids": [
+              "op-a0",
+              "op-a1",
+              "op-b1"
+            ],
+            "store_revision": 3,
+            "used_starts": 3
+          },
+          {
+            "id": "stale-ticket",
+            "append_events": [
+              {
+                "version": 1,
+                "event_id": "progress-stale",
+                "kind": "progress",
+                "run": "fixture-run",
+                "task": "task:alpha/A-1",
+                "attempt": "reserve-a1",
+                "actor": "actor:alpha/worker-1/session-worker-1/g1",
+                "subject": "actor:alpha/worker-1/session-worker-1/g1",
+                "causes": [
+                  "block-a1"
+                ],
+                "data": {
+                  "resumes": "block-a1",
+                  "evidence": [
+                    "observed-holder-work:progress-stale"
+                  ],
+                  "admission_ticket": "ticket-a1"
+                },
+                "observed_source": {
+                  "logical_board": "board:alpha",
+                  "native_id": "progress-stale",
+                  "created_at": "2026-12-10T09:07:00Z",
+                  "provider_identity_verified": true
+                }
+              }
+            ],
+            "receipt_ids": [
+              "op-a0",
+              "op-a1",
+              "op-b1"
+            ],
+            "store_revision": 3,
+            "used_starts": 3
+          },
+          {
+            "id": "wrong-attempt-ticket",
+            "append_events": [
+              {
+                "version": 1,
+                "event_id": "progress-wrong-attempt",
+                "kind": "progress",
+                "run": "fixture-run",
+                "task": "task:alpha/A-1",
+                "attempt": "reserve-a1",
+                "actor": "actor:alpha/worker-1/session-worker-1/g1",
+                "subject": "actor:alpha/worker-1/session-worker-1/g1",
+                "causes": [
+                  "block-a1"
+                ],
+                "data": {
+                  "resumes": "block-a1",
+                  "evidence": [
+                    "observed-holder-work:progress-wrong-attempt"
+                  ],
+                  "admission_ticket": "ticket-a0"
+                },
+                "observed_source": {
+                  "logical_board": "board:alpha",
+                  "native_id": "progress-wrong-attempt",
+                  "created_at": "2026-12-10T09:07:00Z",
+                  "provider_identity_verified": true
+                }
+              }
+            ],
+            "receipt_ids": [
+              "op-a0",
+              "op-a1",
+              "op-b1"
+            ],
+            "store_revision": 3,
+            "used_starts": 3
+          },
+          {
+            "id": "uncommitted-ticket",
+            "append_events": [
+              {
+                "version": 1,
+                "event_id": "progress-uncommitted",
+                "kind": "progress",
+                "run": "fixture-run",
+                "task": "task:alpha/A-1",
+                "attempt": "reserve-a1",
+                "actor": "actor:alpha/worker-1/session-worker-1/g1",
+                "subject": "actor:alpha/worker-1/session-worker-1/g1",
+                "causes": [
+                  "block-a1"
+                ],
+                "data": {
+                  "resumes": "block-a1",
+                  "evidence": [
+                    "observed-holder-work:progress-uncommitted"
+                  ],
+                  "admission_ticket": "ticket-resume-a1"
+                },
+                "observed_source": {
+                  "logical_board": "board:alpha",
+                  "native_id": "progress-uncommitted",
+                  "created_at": "2026-12-10T09:07:00Z",
+                  "provider_identity_verified": true
+                }
+              }
+            ],
+            "receipt_ids": [
+              "op-a0",
+              "op-a1",
+              "op-b1"
+            ],
+            "store_revision": 3,
+            "used_starts": 3
+          },
+          {
+            "id": "repeated-observation",
+            "append_events": [
+              {
+                "version": 1,
+                "event_id": "progress-no-ticket",
+                "kind": "progress",
+                "run": "fixture-run",
+                "task": "task:alpha/A-1",
+                "attempt": "reserve-a1",
+                "actor": "actor:alpha/worker-1/session-worker-1/g1",
+                "subject": "actor:alpha/worker-1/session-worker-1/g1",
+                "causes": [
+                  "block-a1"
+                ],
+                "data": {
+                  "resumes": "block-a1",
+                  "evidence": [
+                    "observed-holder-work:progress-no-ticket"
+                  ]
+                },
+                "observed_source": {
+                  "logical_board": "board:alpha",
+                  "native_id": "progress-no-ticket",
+                  "created_at": "2026-12-10T09:07:00Z",
+                  "provider_identity_verified": true
+                }
+              },
+              {
+                "version": 1,
+                "event_id": "progress-no-ticket",
+                "kind": "progress",
+                "run": "fixture-run",
+                "task": "task:alpha/A-1",
+                "attempt": "reserve-a1",
+                "actor": "actor:alpha/worker-1/session-worker-1/g1",
+                "subject": "actor:alpha/worker-1/session-worker-1/g1",
+                "causes": [
+                  "block-a1"
+                ],
+                "data": {
+                  "resumes": "block-a1",
+                  "evidence": [
+                    "observed-holder-work:progress-no-ticket"
+                  ]
+                },
+                "observed_source": {
+                  "logical_board": "board:alpha",
+                  "native_id": "progress-no-ticket",
+                  "created_at": "2026-12-10T09:07:00Z",
+                  "provider_identity_verified": true
+                }
+              },
+              {
+                "version": 1,
+                "event_id": "progress-repeat",
+                "kind": "progress",
+                "run": "fixture-run",
+                "task": "task:alpha/A-1",
+                "attempt": "reserve-a1",
+                "actor": "actor:alpha/worker-1/session-worker-1/g1",
+                "subject": "actor:alpha/worker-1/session-worker-1/g1",
+                "causes": [
+                  "block-a1"
+                ],
+                "data": {
+                  "resumes": "block-a1",
+                  "evidence": [
+                    "observed-holder-work:progress-repeat"
+                  ]
+                },
+                "observed_source": {
+                  "logical_board": "board:alpha",
+                  "native_id": "progress-repeat",
+                  "created_at": "2026-12-10T09:08:00Z",
+                  "provider_identity_verified": true
+                }
+              }
+            ],
+            "receipt_ids": [
+              "op-a0",
+              "op-a1",
+              "op-b1"
+            ],
+            "store_revision": 3,
+            "used_starts": 3
+          },
+          {
+            "id": "b-stopped-a-unresolved",
+            "append_events": [
+              {
+                "version": 1,
+                "event_id": "progress-no-ticket",
+                "kind": "progress",
+                "run": "fixture-run",
+                "task": "task:alpha/A-1",
+                "attempt": "reserve-a1",
+                "actor": "actor:alpha/worker-1/session-worker-1/g1",
+                "subject": "actor:alpha/worker-1/session-worker-1/g1",
+                "causes": [
+                  "block-a1"
+                ],
+                "data": {
+                  "resumes": "block-a1",
+                  "evidence": [
+                    "observed-holder-work:progress-no-ticket"
+                  ]
+                },
+                "observed_source": {
+                  "logical_board": "board:alpha",
+                  "native_id": "progress-no-ticket",
+                  "created_at": "2026-12-10T09:07:00Z",
+                  "provider_identity_verified": true
+                }
+              },
+              {
+                "version": 1,
+                "event_id": "block-b1",
+                "kind": "blocked",
+                "run": "fixture-run",
+                "task": "task:alpha/B-1",
+                "attempt": "reserve-b1",
+                "actor": "actor:alpha/worker-2/session-worker-2/g1",
+                "subject": "actor:alpha/worker-2/session-worker-2/g1",
+                "causes": [
+                  "start-b1"
+                ],
+                "data": {
+                  "gate": "ordinary-work-stop",
+                  "decider": "actor:alpha/orchestrator/session-orch-a/g1",
+                  "reason": "needs an ordinary work answer",
+                  "evidence": [
+                    "confirmed-stopped:block-b1"
+                  ]
+                },
+                "observed_source": {
+                  "logical_board": "board:alpha",
+                  "native_id": "block-b1",
+                  "created_at": "2026-12-10T09:10:00Z",
+                  "provider_identity_verified": true
+                }
+              }
+            ],
+            "receipt_ids": [
+              "op-a0",
+              "op-a1",
+              "op-b1"
+            ],
+            "store_revision": 3,
+            "used_starts": 3
+          },
+          {
+            "id": "valid-slot-freed",
+            "append_events": [
+              {
+                "version": 1,
+                "event_id": "block-b1",
+                "kind": "blocked",
+                "run": "fixture-run",
+                "task": "task:alpha/B-1",
+                "attempt": "reserve-b1",
+                "actor": "actor:alpha/worker-2/session-worker-2/g1",
+                "subject": "actor:alpha/worker-2/session-worker-2/g1",
+                "causes": [
+                  "start-b1"
+                ],
+                "data": {
+                  "gate": "ordinary-work-stop",
+                  "decider": "actor:alpha/orchestrator/session-orch-a/g1",
+                  "reason": "needs an ordinary work answer",
+                  "evidence": [
+                    "confirmed-stopped:block-b1"
+                  ]
+                },
+                "observed_source": {
+                  "logical_board": "board:alpha",
+                  "native_id": "block-b1",
+                  "created_at": "2026-12-10T09:10:00Z",
+                  "provider_identity_verified": true
+                }
+              },
+              {
+                "version": 1,
+                "event_id": "resume-a1",
+                "kind": "resume-requested",
+                "run": "fixture-run",
+                "task": "task:alpha/A-1",
+                "attempt": "reserve-a1",
+                "actor": "actor:alpha/orchestrator/session-orch-a/g1",
+                "subject": "actor:alpha/worker-1/session-worker-1/g1",
+                "causes": [
+                  "block-a1"
+                ],
+                "data": {
+                  "instruction": "continue ordinary work",
+                  "permitted_scope": "fixture/one",
+                  "stop": "block-a1"
+                },
+                "observed_source": {
+                  "logical_board": "board:alpha",
+                  "native_id": "resume-a1",
+                  "created_at": "2026-12-10T09:11:00Z",
+                  "provider_identity_verified": true
+                }
+              }
+            ],
+            "receipt_ids": [
+              "op-a0",
+              "op-a1",
+              "op-b1"
+            ],
+            "store_revision": 3,
+            "used_starts": 3
+          },
+          {
+            "id": "valid-admitted",
+            "append_events": [
+              {
+                "version": 1,
+                "event_id": "block-b1",
+                "kind": "blocked",
+                "run": "fixture-run",
+                "task": "task:alpha/B-1",
+                "attempt": "reserve-b1",
+                "actor": "actor:alpha/worker-2/session-worker-2/g1",
+                "subject": "actor:alpha/worker-2/session-worker-2/g1",
+                "causes": [
+                  "start-b1"
+                ],
+                "data": {
+                  "gate": "ordinary-work-stop",
+                  "decider": "actor:alpha/orchestrator/session-orch-a/g1",
+                  "reason": "needs an ordinary work answer",
+                  "evidence": [
+                    "confirmed-stopped:block-b1"
+                  ]
+                },
+                "observed_source": {
+                  "logical_board": "board:alpha",
+                  "native_id": "block-b1",
+                  "created_at": "2026-12-10T09:10:00Z",
+                  "provider_identity_verified": true
+                }
+              },
+              {
+                "version": 1,
+                "event_id": "resume-a1",
+                "kind": "resume-requested",
+                "run": "fixture-run",
+                "task": "task:alpha/A-1",
+                "attempt": "reserve-a1",
+                "actor": "actor:alpha/orchestrator/session-orch-a/g1",
+                "subject": "actor:alpha/worker-1/session-worker-1/g1",
+                "causes": [
+                  "block-a1"
+                ],
+                "data": {
+                  "instruction": "continue ordinary work",
+                  "permitted_scope": "fixture/one",
+                  "stop": "block-a1"
+                },
+                "observed_source": {
+                  "logical_board": "board:alpha",
+                  "native_id": "resume-a1",
+                  "created_at": "2026-12-10T09:11:00Z",
+                  "provider_identity_verified": true
+                }
+              },
+              {
+                "version": 1,
+                "event_id": "admit-a1",
+                "kind": "resume-admitted",
+                "run": "fixture-run",
+                "task": "task:alpha/A-1",
+                "attempt": "reserve-a1",
+                "actor": "actor:alpha/dispatcher/session-dispatch-a/g1",
+                "subject": "actor:alpha/worker-1/session-worker-1/g1",
+                "causes": [
+                  "resume-a1"
+                ],
+                "data": {
+                  "ticket": "ticket-resume-a1"
+                },
+                "observed_source": {
+                  "logical_board": "board:alpha",
+                  "native_id": "admit-a1",
+                  "created_at": "2026-12-10T09:12:00Z",
+                  "provider_identity_verified": true
+                }
+              }
+            ],
+            "receipt_ids": [
+              "op-a0",
+              "op-a1",
+              "op-b1",
+              "op-resume-a1"
+            ],
+            "store_revision": 4,
+            "used_starts": 3
+          },
+          {
+            "id": "valid-progress",
+            "append_events": [
+              {
+                "version": 1,
+                "event_id": "block-b1",
+                "kind": "blocked",
+                "run": "fixture-run",
+                "task": "task:alpha/B-1",
+                "attempt": "reserve-b1",
+                "actor": "actor:alpha/worker-2/session-worker-2/g1",
+                "subject": "actor:alpha/worker-2/session-worker-2/g1",
+                "causes": [
+                  "start-b1"
+                ],
+                "data": {
+                  "gate": "ordinary-work-stop",
+                  "decider": "actor:alpha/orchestrator/session-orch-a/g1",
+                  "reason": "needs an ordinary work answer",
+                  "evidence": [
+                    "confirmed-stopped:block-b1"
+                  ]
+                },
+                "observed_source": {
+                  "logical_board": "board:alpha",
+                  "native_id": "block-b1",
+                  "created_at": "2026-12-10T09:10:00Z",
+                  "provider_identity_verified": true
+                }
+              },
+              {
+                "version": 1,
+                "event_id": "resume-a1",
+                "kind": "resume-requested",
+                "run": "fixture-run",
+                "task": "task:alpha/A-1",
+                "attempt": "reserve-a1",
+                "actor": "actor:alpha/orchestrator/session-orch-a/g1",
+                "subject": "actor:alpha/worker-1/session-worker-1/g1",
+                "causes": [
+                  "block-a1"
+                ],
+                "data": {
+                  "instruction": "continue ordinary work",
+                  "permitted_scope": "fixture/one",
+                  "stop": "block-a1"
+                },
+                "observed_source": {
+                  "logical_board": "board:alpha",
+                  "native_id": "resume-a1",
+                  "created_at": "2026-12-10T09:11:00Z",
+                  "provider_identity_verified": true
+                }
+              },
+              {
+                "version": 1,
+                "event_id": "admit-a1",
+                "kind": "resume-admitted",
+                "run": "fixture-run",
+                "task": "task:alpha/A-1",
+                "attempt": "reserve-a1",
+                "actor": "actor:alpha/dispatcher/session-dispatch-a/g1",
+                "subject": "actor:alpha/worker-1/session-worker-1/g1",
+                "causes": [
+                  "resume-a1"
+                ],
+                "data": {
+                  "ticket": "ticket-resume-a1"
+                },
+                "observed_source": {
+                  "logical_board": "board:alpha",
+                  "native_id": "admit-a1",
+                  "created_at": "2026-12-10T09:12:00Z",
+                  "provider_identity_verified": true
+                }
+              },
+              {
+                "version": 1,
+                "event_id": "progress-valid",
+                "kind": "progress",
+                "run": "fixture-run",
+                "task": "task:alpha/A-1",
+                "attempt": "reserve-a1",
+                "actor": "actor:alpha/worker-1/session-worker-1/g1",
+                "subject": "actor:alpha/worker-1/session-worker-1/g1",
+                "causes": [
+                  "block-a1",
+                  "admit-a1"
+                ],
+                "data": {
+                  "resumes": "block-a1",
+                  "evidence": [
+                    "observed-holder-work:progress-valid"
+                  ],
+                  "admission_ticket": "ticket-resume-a1"
+                },
+                "observed_source": {
+                  "logical_board": "board:alpha",
+                  "native_id": "progress-valid",
+                  "created_at": "2026-12-10T09:13:00Z",
+                  "provider_identity_verified": true
+                }
+              }
+            ],
+            "receipt_ids": [
+              "op-a0",
+              "op-a1",
+              "op-b1",
+              "op-resume-a1"
+            ],
+            "store_revision": 4,
+            "used_starts": 3
+          }
+        ],
+        "rule": "Ordinary work stop requires the exact stop cause and current committed resume admission for the capacity-controlled web route. Only the valid trace has the authorized resume request and committed admission. Earlier confirmed receipts remain historical after exact stop/release; do not treat them as pending charges.",
+        "observation": "Each variant is independent: common_events followed by append_events only, one verified capacity observation at store_revision containing exactly receipt_ids and used_starts. The prior same-task attempt reserve-a0 was released, so its genuine historical ticket is a wrong-attempt control, not a forged ticket. The prior alloc-a1 is exactly linked to the retained attempt/binding; a possible-writer charge on it is not reopening permission."
+      },
+      "expected": {
+        "variants": [
+          {
+            "id": "baseline-full",
+            "a_state": "blocked",
+            "a_holder": "actor:alpha/worker-1/session-worker-1/g1",
+            "a_attempt": "reserve-a1",
+            "a_next_mover": "actor:alpha/orchestrator/session-orch-a/g1",
+            "a_current_stop": "block-a1",
+            "a_permitted_worker_action": false,
+            "a_observed_possible_writer": false,
+            "a_writer_charge": 0,
+            "allocation_unknown_reason": null,
+            "active": 1,
+            "reserved": 0,
+            "unknown": 0,
+            "total_charge": 1,
+            "free": 0,
+            "charge_ids": [
+              "alloc-b1"
+            ],
+            "over_cap": false,
+            "new_allocation_allowed": false,
+            "used_starts": 3
+          },
+          {
+            "id": "no-ticket",
+            "a_state": "blocked",
+            "a_holder": "actor:alpha/worker-1/session-worker-1/g1",
+            "a_attempt": "reserve-a1",
+            "a_next_mover": "actor:alpha/orchestrator/session-orch-a/g1",
+            "a_current_stop": "block-a1",
+            "a_permitted_worker_action": false,
+            "a_observed_possible_writer": true,
+            "a_writer_charge": 1,
+            "allocation_unknown_reason": "missing-ticket",
+            "active": 1,
+            "reserved": 0,
+            "unknown": 1,
+            "total_charge": 2,
+            "free": 0,
+            "charge_ids": [
+              "alloc-a1",
+              "alloc-b1"
+            ],
+            "over_cap": true,
+            "new_allocation_allowed": false,
+            "used_starts": 3
+          },
+          {
+            "id": "stale-ticket",
+            "a_state": "blocked",
+            "a_holder": "actor:alpha/worker-1/session-worker-1/g1",
+            "a_attempt": "reserve-a1",
+            "a_next_mover": "actor:alpha/orchestrator/session-orch-a/g1",
+            "a_current_stop": "block-a1",
+            "a_permitted_worker_action": false,
+            "a_observed_possible_writer": true,
+            "a_writer_charge": 1,
+            "allocation_unknown_reason": "stale-ticket",
+            "active": 1,
+            "reserved": 0,
+            "unknown": 1,
+            "total_charge": 2,
+            "free": 0,
+            "charge_ids": [
+              "alloc-a1",
+              "alloc-b1"
+            ],
+            "over_cap": true,
+            "new_allocation_allowed": false,
+            "used_starts": 3
+          },
+          {
+            "id": "wrong-attempt-ticket",
+            "a_state": "blocked",
+            "a_holder": "actor:alpha/worker-1/session-worker-1/g1",
+            "a_attempt": "reserve-a1",
+            "a_next_mover": "actor:alpha/orchestrator/session-orch-a/g1",
+            "a_current_stop": "block-a1",
+            "a_permitted_worker_action": false,
+            "a_observed_possible_writer": true,
+            "a_writer_charge": 1,
+            "allocation_unknown_reason": "wrong-attempt",
+            "active": 1,
+            "reserved": 0,
+            "unknown": 1,
+            "total_charge": 2,
+            "free": 0,
+            "charge_ids": [
+              "alloc-a1",
+              "alloc-b1"
+            ],
+            "over_cap": true,
+            "new_allocation_allowed": false,
+            "used_starts": 3
+          },
+          {
+            "id": "uncommitted-ticket",
+            "a_state": "blocked",
+            "a_holder": "actor:alpha/worker-1/session-worker-1/g1",
+            "a_attempt": "reserve-a1",
+            "a_next_mover": "actor:alpha/orchestrator/session-orch-a/g1",
+            "a_current_stop": "block-a1",
+            "a_permitted_worker_action": false,
+            "a_observed_possible_writer": true,
+            "a_writer_charge": 1,
+            "allocation_unknown_reason": "unverified-ticket",
+            "active": 1,
+            "reserved": 0,
+            "unknown": 1,
+            "total_charge": 2,
+            "free": 0,
+            "charge_ids": [
+              "alloc-a1",
+              "alloc-b1"
+            ],
+            "over_cap": true,
+            "new_allocation_allowed": false,
+            "used_starts": 3
+          },
+          {
+            "id": "repeated-observation",
+            "a_state": "blocked",
+            "a_holder": "actor:alpha/worker-1/session-worker-1/g1",
+            "a_attempt": "reserve-a1",
+            "a_next_mover": "actor:alpha/orchestrator/session-orch-a/g1",
+            "a_current_stop": "block-a1",
+            "a_permitted_worker_action": false,
+            "a_observed_possible_writer": true,
+            "a_writer_charge": 1,
+            "allocation_unknown_reason": "missing-ticket",
+            "active": 1,
+            "reserved": 0,
+            "unknown": 1,
+            "total_charge": 2,
+            "free": 0,
+            "charge_ids": [
+              "alloc-a1",
+              "alloc-b1"
+            ],
+            "over_cap": true,
+            "new_allocation_allowed": false,
+            "used_starts": 3
+          },
+          {
+            "id": "b-stopped-a-unresolved",
+            "a_state": "blocked",
+            "a_holder": "actor:alpha/worker-1/session-worker-1/g1",
+            "a_attempt": "reserve-a1",
+            "a_next_mover": "actor:alpha/orchestrator/session-orch-a/g1",
+            "a_current_stop": "block-a1",
+            "a_permitted_worker_action": false,
+            "a_observed_possible_writer": true,
+            "a_writer_charge": 1,
+            "allocation_unknown_reason": "missing-ticket",
+            "active": 0,
+            "reserved": 0,
+            "unknown": 1,
+            "total_charge": 1,
+            "free": 0,
+            "charge_ids": [
+              "alloc-a1"
+            ],
+            "over_cap": false,
+            "new_allocation_allowed": false,
+            "used_starts": 3
+          },
+          {
+            "id": "valid-slot-freed",
+            "a_state": "resume-waiting",
+            "a_holder": "actor:alpha/worker-1/session-worker-1/g1",
+            "a_attempt": "reserve-a1",
+            "a_next_mover": "actor:alpha/dispatcher/session-dispatch-a/g1",
+            "a_current_stop": "block-a1",
+            "a_permitted_worker_action": false,
+            "a_observed_possible_writer": false,
+            "a_writer_charge": 0,
+            "allocation_unknown_reason": null,
+            "active": 0,
+            "reserved": 0,
+            "unknown": 0,
+            "total_charge": 0,
+            "free": 1,
+            "charge_ids": [],
+            "over_cap": false,
+            "new_allocation_allowed": true,
+            "used_starts": 3
+          },
+          {
+            "id": "valid-admitted",
+            "a_state": "resume-admitted",
+            "a_holder": "actor:alpha/worker-1/session-worker-1/g1",
+            "a_attempt": "reserve-a1",
+            "a_next_mover": "actor:alpha/worker-1/session-worker-1/g1",
+            "a_current_stop": "block-a1",
+            "a_permitted_worker_action": true,
+            "a_observed_possible_writer": false,
+            "a_writer_charge": 1,
+            "allocation_unknown_reason": null,
+            "active": 0,
+            "reserved": 1,
+            "unknown": 0,
+            "total_charge": 1,
+            "free": 0,
+            "charge_ids": [
+              "alloc-resume-a1"
+            ],
+            "over_cap": false,
+            "new_allocation_allowed": false,
+            "used_starts": 3
+          },
+          {
+            "id": "valid-progress",
+            "a_state": "active",
+            "a_holder": "actor:alpha/worker-1/session-worker-1/g1",
+            "a_attempt": "reserve-a1",
+            "a_next_mover": "actor:alpha/worker-1/session-worker-1/g1",
+            "a_current_stop": null,
+            "a_permitted_worker_action": true,
+            "a_observed_possible_writer": false,
+            "a_writer_charge": 1,
+            "allocation_unknown_reason": null,
+            "active": 1,
+            "reserved": 0,
+            "unknown": 0,
+            "total_charge": 1,
+            "free": 0,
+            "charge_ids": [
+              "alloc-resume-a1"
+            ],
+            "over_cap": false,
+            "new_allocation_allowed": false,
+            "used_starts": 3
+          }
+        ],
+        "invalid_variants": [
+          "no-ticket",
+          "stale-ticket",
+          "wrong-attempt-ticket",
+          "uncommitted-ticket",
+          "repeated-observation",
+          "b-stopped-a-unresolved"
+        ],
+        "invalid_progress_creates_events_or_allocations": 0,
+        "invalid_progress_clears_stop": false,
+        "unknown_finding_code": "allocation-unknown",
+        "unknown_finding_reason": "resume-without-current-admission",
+        "unknown_finding_owner": "admission-coordinator",
+        "repeat_creates_extra_charge": false,
+        "valid_admission_allocation_id": "alloc-resume-a1",
+        "valid_progress_new_allocations": 0,
+        "valid_progress_proves_unrelated_delivery": false
+      },
+      "note": "Normative inputs and independent expected outcomes, not a runtime pass. TD-7 reads fake HB and capacity observations; a rejected moving form/evidence still leaves credible current-holder activity visible as a diagnostic possible writer. Validate the exact stop/attempt/binding and committed ticket; do not inject the expected state into the reader. A committed ticket with B still taking the only slot cannot be manufactured by the valid trace. H06/A09 consume these same input checkpoints."
+    },
+    {
+      "id": "E13",
+      "owner": "TD-7",
+      "family": "events",
+      "title": "Native Lead-board messages become exact scope signals without a task",
+      "input": {
+        "workspace": "fixture/workspace",
+        "run": "fixture-run",
+        "scope_graph": {
+          "workspace": "fixture/workspace",
+          "release": "release:fixture",
+          "descendants": [
+            "lane:alpha",
+            "project:alpha"
+          ]
+        },
+        "logical_board": {
+          "id": "board:lead",
+          "repository": "fixture/workspace",
+          "root_issue": 900,
+          "run": "fixture-run",
+          "allowed_scopes": [
+            "release:fixture",
+            "project:alpha"
+          ]
+        },
+        "trusted_actor_bindings": [
+          {
+            "actor": "actor:release-fixture/lead/session-lead/g1",
+            "role_ref": "role:release-fixture/lead",
+            "mailbox": "lead",
+            "session": "session-lead",
+            "provider_author": "fixture-lead",
+            "authority_ref": "authority:lead",
+            "allowed_scopes": [
+              "release:fixture",
+              "project:alpha"
+            ],
+            "allowed_actions": [
+              "answer-ask",
+              "repair-fault",
+              "post"
+            ]
+          },
+          {
+            "actor": "actor:alpha/orchestrator/session-orch-a/g1",
+            "role_ref": "role:alpha/orchestrator",
+            "mailbox": "orchestrator",
+            "session": "session-orch-a",
+            "provider_author": "fixture-orchestrator",
+            "authority_ref": "authority:orchestrator",
+            "allowed_scopes": [
+              "release:fixture",
+              "project:alpha"
+            ],
+            "allowed_actions": [
+              "open-ask",
+              "open-fault",
+              "withdraw-own-ask",
+              "supersede-own-ask",
+              "post"
+            ]
+          },
+          {
+            "actor": "actor:alpha/dispatcher/session-dispatch-a/g1",
+            "role_ref": "role:alpha/dispatcher",
+            "mailbox": "dispatcher",
+            "session": "session-dispatch-a",
+            "provider_author": "fixture-dispatcher",
+            "authority_ref": "authority:dispatcher",
+            "allowed_scopes": [
+              "release:fixture",
+              "project:alpha"
+            ],
+            "allowed_actions": [
+              "post"
+            ]
+          }
+        ],
+        "owner_bindings": [
+          {
+            "scope": "release:fixture",
+            "signal_kind": "unanswered-ask",
+            "addressed_role": "role:release-fixture/lead",
+            "owner_role": "role:release-fixture/lead",
+            "authority_ref": "authority:lead",
+            "clearing_action": "answer-ask"
+          },
+          {
+            "scope": "release:fixture",
+            "signal_kind": "tool-fault",
+            "addressed_role": "role:release-fixture/lead",
+            "owner_role": "role:release-fixture/lead",
+            "authority_ref": "authority:lead",
+            "clearing_action": "repair-fault"
+          }
+        ],
+        "registered_forms": [
+          {
+            "board_type": "REQUEST",
+            "id": "scope-ask-opened",
+            "event_kind": "scope-ask-opened",
+            "schema": "dispatch.scope-ask-opened-form",
+            "formatter": "dispatch.scope-ask-opened-format",
+            "source": "fixture/dispatch/manifest.toml"
+          },
+          {
+            "board_type": "TOOL-FAULT",
+            "id": "scope-fault-opened",
+            "event_kind": "scope-fault-opened",
+            "schema": "dispatch.scope-fault-opened-form",
+            "formatter": "dispatch.scope-fault-opened-format",
+            "source": "fixture/dispatch/manifest.toml"
+          },
+          {
+            "board_type": "DECISION",
+            "id": "scope-ask-resolved",
+            "event_kind": "scope-ask-resolved",
+            "schema": "dispatch.scope-ask-resolved-form",
+            "formatter": "dispatch.scope-ask-resolved-format",
+            "source": "fixture/dispatch/manifest.toml"
+          },
+          {
+            "board_type": "DONE",
+            "id": "scope-fault-resolved",
+            "event_kind": "scope-fault-resolved",
+            "schema": "dispatch.scope-fault-resolved-form",
+            "formatter": "dispatch.scope-fault-resolved-format",
+            "source": "fixture/dispatch/manifest.toml"
+          }
+        ],
+        "informational_types": [
+          "STATUS",
+          "ACK"
+        ],
+        "evidence_port_records": [
+          {
+            "ref": "evidence:fault-report",
+            "scope": "release:fixture",
+            "subject": {
+              "logical_board": "board:lead",
+              "event_id": "fault-1",
+              "native": {
+                "repository": "fixture/workspace",
+                "issue": 900,
+                "comment": 9102
+              }
+            },
+            "actor": "actor:alpha/orchestrator/session-orch-a/g1",
+            "action": "open-fault",
+            "finding": "reproducible tooling error"
+          },
+          {
+            "ref": "evidence:answer",
+            "scope": "release:fixture",
+            "subject": {
+              "logical_board": "board:lead",
+              "event_id": "ask-1",
+              "native": {
+                "repository": "fixture/workspace",
+                "issue": 900,
+                "comment": 9101
+              }
+            },
+            "actor": "actor:release-fixture/lead/session-lead/g1",
+            "action": "answer-ask",
+            "answer": "Repair the release tooling before the next release action."
+          },
+          {
+            "ref": "evidence:repair",
+            "scope": "release:fixture",
+            "subject": {
+              "logical_board": "board:lead",
+              "event_id": "fault-1",
+              "native": {
+                "repository": "fixture/workspace",
+                "issue": 900,
+                "comment": 9102
+              }
+            },
+            "actor": "actor:release-fixture/lead/session-lead/g1",
+            "action": "repair-fault",
+            "repair_receipt": "fixture-tool-repair-1",
+            "verification": "fixture-tool-check-passed"
+          }
+        ],
+        "native_comments": [
+          {
+            "repository": "fixture/workspace",
+            "issue": 900,
+            "comment": 9101,
+            "created_at": "2026-12-10T09:00:00Z",
+            "provider_author": "fixture-orchestrator",
+            "body": "run: fixture-run\nmessage_id: ask-1\nfrom: orchestrator\nfrom_session: session-orch-a\nto: lead\nto_session: session-lead\ntype: REQUEST\nreply_to: none\n\n{\"version\":1,\"event_id\":\"ask-1\",\"kind\":\"scope-ask-opened\",\"run\":\"fixture-run\",\"actor\":\"actor:alpha/orchestrator/session-orch-a/g1\",\"scope\":\"release:fixture\",\"subject\":{\"logical_board\":\"board:lead\",\"event_id\":\"ask-1\"},\"causes\":[],\"data\":{\"owner_role\":\"role:release-fixture/lead\",\"request_kind\":\"decision\",\"summary\":\"Choose the release tooling disposition.\"}}"
+          },
+          {
+            "repository": "fixture/workspace",
+            "issue": 900,
+            "comment": 9102,
+            "created_at": "2026-12-10T09:01:00Z",
+            "provider_author": "fixture-orchestrator",
+            "body": "run: fixture-run\nmessage_id: fault-1\nfrom: orchestrator\nfrom_session: session-orch-a\nto: lead\nto_session: session-lead\ntype: TOOL-FAULT\nreply_to: none\n\n{\"version\":1,\"event_id\":\"fault-1\",\"kind\":\"scope-fault-opened\",\"run\":\"fixture-run\",\"actor\":\"actor:alpha/orchestrator/session-orch-a/g1\",\"scope\":\"release:fixture\",\"subject\":{\"logical_board\":\"board:lead\",\"event_id\":\"fault-1\"},\"causes\":[],\"data\":{\"owner_role\":\"role:release-fixture/lead\",\"summary\":\"Release tooling reported a reproducible fault.\",\"evidence_refs\":[\"evidence:fault-report\"]}}"
+          },
+          {
+            "repository": "fixture/workspace",
+            "issue": 900,
+            "comment": 9103,
+            "created_at": "2026-12-10T09:02:00Z",
+            "provider_author": "fixture-lead",
+            "body": "run: fixture-run\nmessage_id: status-9103\nfrom: lead\nfrom_session: session-lead\nto: orchestrator\nto_session: session-orch-a\ntype: STATUS\nreply_to: 9101\n\nReading the request."
+          },
+          {
+            "repository": "fixture/workspace",
+            "issue": 900,
+            "comment": 9104,
+            "created_at": "2026-12-10T09:03:00Z",
+            "provider_author": "fixture-lead",
+            "body": "run: fixture-run\nmessage_id: ack-9104\nfrom: lead\nfrom_session: session-lead\nto: orchestrator\nto_session: session-orch-a\ntype: ACK\nreply_to: 9102\n\nSaw the fault."
+          },
+          {
+            "repository": "fixture/workspace",
+            "issue": 900,
+            "comment": 9105,
+            "created_at": "2026-12-10T09:04:00Z",
+            "provider_author": "fixture-lead",
+            "body": "run: fixture-run\nmessage_id: ask-wrong-scope\nfrom: lead\nfrom_session: session-lead\nto: orchestrator\nto_session: session-orch-a\ntype: DECISION\nreply_to: 9101\n\n{\"version\":1,\"event_id\":\"ask-wrong-scope\",\"kind\":\"scope-ask-resolved\",\"run\":\"fixture-run\",\"actor\":\"actor:release-fixture/lead/session-lead/g1\",\"scope\":\"project:alpha\",\"subject\":{\"logical_board\":\"board:lead\",\"event_id\":\"ask-1\"},\"causes\":[{\"logical_board\":\"board:lead\",\"event_id\":\"ask-1\"}],\"data\":{\"disposition\":\"answer\",\"evidence_refs\":[\"evidence:answer\"]}}"
+          },
+          {
+            "repository": "fixture/workspace",
+            "issue": 900,
+            "comment": 9106,
+            "created_at": "2026-12-10T09:05:00Z",
+            "provider_author": "fixture-dispatcher",
+            "body": "run: fixture-run\nmessage_id: ask-wrong-actor\nfrom: dispatcher\nfrom_session: session-dispatch-a\nto: orchestrator\nto_session: session-orch-a\ntype: DECISION\nreply_to: 9101\n\n{\"version\":1,\"event_id\":\"ask-wrong-actor\",\"kind\":\"scope-ask-resolved\",\"run\":\"fixture-run\",\"actor\":\"actor:alpha/dispatcher/session-dispatch-a/g1\",\"scope\":\"release:fixture\",\"subject\":{\"logical_board\":\"board:lead\",\"event_id\":\"ask-1\"},\"causes\":[{\"logical_board\":\"board:lead\",\"event_id\":\"ask-1\"}],\"data\":{\"disposition\":\"answer\",\"evidence_refs\":[\"evidence:answer\"]}}"
+          },
+          {
+            "repository": "fixture/workspace",
+            "issue": 900,
+            "comment": 9107,
+            "created_at": "2026-12-10T09:06:00Z",
+            "provider_author": "fixture-lead",
+            "body": "run: fixture-run\nmessage_id: ask-wrong-subject\nfrom: lead\nfrom_session: session-lead\nto: orchestrator\nto_session: session-orch-a\ntype: DECISION\nreply_to: 9101\n\n{\"version\":1,\"event_id\":\"ask-wrong-subject\",\"kind\":\"scope-ask-resolved\",\"run\":\"fixture-run\",\"actor\":\"actor:release-fixture/lead/session-lead/g1\",\"scope\":\"release:fixture\",\"subject\":{\"logical_board\":\"board:lead\",\"event_id\":\"fault-1\"},\"causes\":[{\"logical_board\":\"board:lead\",\"event_id\":\"ask-1\"}],\"data\":{\"disposition\":\"answer\",\"evidence_refs\":[\"evidence:answer\"]}}"
+          },
+          {
+            "repository": "fixture/workspace",
+            "issue": 900,
+            "comment": 9108,
+            "created_at": "2026-12-10T09:07:00Z",
+            "provider_author": "fixture-lead",
+            "body": "run: fixture-run\nmessage_id: fault-wrong-scope\nfrom: lead\nfrom_session: session-lead\nto: orchestrator\nto_session: session-orch-a\ntype: DONE\nreply_to: 9102\n\n{\"version\":1,\"event_id\":\"fault-wrong-scope\",\"kind\":\"scope-fault-resolved\",\"run\":\"fixture-run\",\"actor\":\"actor:release-fixture/lead/session-lead/g1\",\"scope\":\"project:alpha\",\"subject\":{\"logical_board\":\"board:lead\",\"event_id\":\"fault-1\"},\"causes\":[{\"logical_board\":\"board:lead\",\"event_id\":\"fault-1\"}],\"data\":{\"disposition\":\"repair\",\"evidence_refs\":[\"evidence:repair\"]}}"
+          },
+          {
+            "repository": "fixture/workspace",
+            "issue": 900,
+            "comment": 9109,
+            "created_at": "2026-12-10T09:08:00Z",
+            "provider_author": "fixture-dispatcher",
+            "body": "run: fixture-run\nmessage_id: fault-wrong-actor\nfrom: dispatcher\nfrom_session: session-dispatch-a\nto: orchestrator\nto_session: session-orch-a\ntype: DONE\nreply_to: 9102\n\n{\"version\":1,\"event_id\":\"fault-wrong-actor\",\"kind\":\"scope-fault-resolved\",\"run\":\"fixture-run\",\"actor\":\"actor:alpha/dispatcher/session-dispatch-a/g1\",\"scope\":\"release:fixture\",\"subject\":{\"logical_board\":\"board:lead\",\"event_id\":\"fault-1\"},\"causes\":[{\"logical_board\":\"board:lead\",\"event_id\":\"fault-1\"}],\"data\":{\"disposition\":\"repair\",\"evidence_refs\":[\"evidence:repair\"]}}"
+          },
+          {
+            "repository": "fixture/workspace",
+            "issue": 900,
+            "comment": 9110,
+            "created_at": "2026-12-10T09:09:00Z",
+            "provider_author": "fixture-lead",
+            "body": "run: fixture-run\nmessage_id: fault-wrong-subject\nfrom: lead\nfrom_session: session-lead\nto: orchestrator\nto_session: session-orch-a\ntype: DONE\nreply_to: 9102\n\n{\"version\":1,\"event_id\":\"fault-wrong-subject\",\"kind\":\"scope-fault-resolved\",\"run\":\"fixture-run\",\"actor\":\"actor:release-fixture/lead/session-lead/g1\",\"scope\":\"release:fixture\",\"subject\":{\"logical_board\":\"board:lead\",\"event_id\":\"ask-1\"},\"causes\":[{\"logical_board\":\"board:lead\",\"event_id\":\"fault-1\"}],\"data\":{\"disposition\":\"repair\",\"evidence_refs\":[\"evidence:repair\"]}}"
+          },
+          {
+            "repository": "fixture/workspace",
+            "issue": 900,
+            "comment": 9111,
+            "created_at": "2026-12-10T09:10:00Z",
+            "provider_author": "fixture-lead",
+            "body": "run: fixture-run\nmessage_id: answer-1\nfrom: lead\nfrom_session: session-lead\nto: orchestrator\nto_session: session-orch-a\ntype: DECISION\nreply_to: 9101\n\n{\"version\":1,\"event_id\":\"answer-1\",\"kind\":\"scope-ask-resolved\",\"run\":\"fixture-run\",\"actor\":\"actor:release-fixture/lead/session-lead/g1\",\"scope\":\"release:fixture\",\"subject\":{\"logical_board\":\"board:lead\",\"event_id\":\"ask-1\"},\"causes\":[{\"logical_board\":\"board:lead\",\"event_id\":\"ask-1\"}],\"data\":{\"disposition\":\"answer\",\"evidence_refs\":[\"evidence:answer\"]}}"
+          },
+          {
+            "repository": "fixture/workspace",
+            "issue": 900,
+            "comment": 9112,
+            "created_at": "2026-12-10T09:11:00Z",
+            "provider_author": "fixture-lead",
+            "body": "run: fixture-run\nmessage_id: repair-1\nfrom: lead\nfrom_session: session-lead\nto: orchestrator\nto_session: session-orch-a\ntype: DONE\nreply_to: 9102\n\n{\"version\":1,\"event_id\":\"repair-1\",\"kind\":\"scope-fault-resolved\",\"run\":\"fixture-run\",\"actor\":\"actor:release-fixture/lead/session-lead/g1\",\"scope\":\"release:fixture\",\"subject\":{\"logical_board\":\"board:lead\",\"event_id\":\"fault-1\"},\"causes\":[{\"logical_board\":\"board:lead\",\"event_id\":\"fault-1\"}],\"data\":{\"disposition\":\"repair\",\"evidence_refs\":[\"evidence:repair\"]}}"
+          }
+        ],
+        "as_of": "2026-12-10T09:12:00Z",
+        "read_prefixes": [
+          2,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12
+        ],
+        "fake_port_expansion": "Each prefix is one complete fresh logical-board observation at the fixed as_of, with no task records or allocations. Fake HB supplies the trusted native provenance and original receipts by hashing each exact raw body; the real board/form parser must parse the eight headers and the JSON typed body registered for the four kinds. Fake authority/evidence ports return only the supplied bindings/evidence records. Resolve reply_to numeric comment IDs against this repository and verified segment, not against arbitrary text. STATUS and ACK are informational. No production normalizer or reducer is mocked. Check the same registrations pre-POST with the negative form mutations below.",
+        "negative_form_mutations": [
+          {
+            "base_event": "ask-1",
+            "add": {
+              "task": "task:alpha/A-1",
+              "attempt": "reserve-a1"
+            },
+            "expected": "event-form-refused",
+            "provider_posts": 0
+          },
+          {
+            "base_event": "ask-1",
+            "add": {
+              "task": null,
+              "attempt": null
+            },
+            "expected": "event-form-refused",
+            "provider_posts": 0
+          },
+          {
+            "base_event": "ask-1",
+            "remove": [
+              "scope"
+            ],
+            "expected": "event-form-refused",
+            "provider_posts": 0
+          },
+          {
+            "base_event": "answer-1",
+            "remove": [
+              "causes"
+            ],
+            "expected": "event-form-refused",
+            "provider_posts": 0
+          },
+          {
+            "base_event": "repair-1",
+            "replace": {
+              "data": {
+                "disposition": "repair",
+                "evidence_refs": []
+              }
+            },
+            "expected": "event-form-refused",
+            "provider_posts": 0
+          }
+        ],
+        "replay_variant": {
+          "prefix": 2,
+          "duplicate_native_comment": 9102,
+          "expected_open": [
+            "ask-1",
+            "fault-1"
+          ],
+          "expected_signal_count": 2
+        }
+      },
+      "expected": {
+        "roots": {
+          "ask": {
+            "identity": [
+              "fixture/workspace",
+              "fixture-run",
+              "release:fixture",
+              "unanswered-ask",
+              "board:lead",
+              "ask-1"
+            ],
+            "signal_kind": "unanswered-ask",
+            "scope": "release:fixture",
+            "subject": {
+              "logical_board": "board:lead",
+              "event_id": "ask-1",
+              "native": {
+                "repository": "fixture/workspace",
+                "issue": 900,
+                "comment": 9101
+              }
+            },
+            "owner_role": "role:release-fixture/lead",
+            "opening_event": {
+              "logical_board": "board:lead",
+              "event_id": "ask-1"
+            },
+            "opening_native": {
+              "repository": "fixture/workspace",
+              "issue": 900,
+              "comment": 9101
+            },
+            "clearing_action": "answer-ask",
+            "resolution": null,
+            "coverage": "complete",
+            "opening_actor": "actor:alpha/orchestrator/session-orch-a/g1",
+            "opening_authority": "authority:orchestrator",
+            "owner_authority": "authority:lead",
+            "opening_evidence_refs": []
+          },
+          "fault": {
+            "identity": [
+              "fixture/workspace",
+              "fixture-run",
+              "release:fixture",
+              "tool-fault",
+              "board:lead",
+              "fault-1"
+            ],
+            "signal_kind": "tool-fault",
+            "scope": "release:fixture",
+            "subject": {
+              "logical_board": "board:lead",
+              "event_id": "fault-1",
+              "native": {
+                "repository": "fixture/workspace",
+                "issue": 900,
+                "comment": 9102
+              }
+            },
+            "owner_role": "role:release-fixture/lead",
+            "opening_event": {
+              "logical_board": "board:lead",
+              "event_id": "fault-1"
+            },
+            "opening_native": {
+              "repository": "fixture/workspace",
+              "issue": 900,
+              "comment": 9102
+            },
+            "clearing_action": "repair-fault",
+            "resolution": null,
+            "coverage": "complete",
+            "opening_actor": "actor:alpha/orchestrator/session-orch-a/g1",
+            "opening_authority": "authority:orchestrator",
+            "owner_authority": "authority:lead",
+            "opening_evidence_refs": [
+              "evidence:fault-report"
+            ]
+          }
+        },
+        "resolved_roots": {
+          "ask": {
+            "identity": [
+              "fixture/workspace",
+              "fixture-run",
+              "release:fixture",
+              "unanswered-ask",
+              "board:lead",
+              "ask-1"
+            ],
+            "signal_kind": "unanswered-ask",
+            "scope": "release:fixture",
+            "subject": {
+              "logical_board": "board:lead",
+              "event_id": "ask-1",
+              "native": {
+                "repository": "fixture/workspace",
+                "issue": 900,
+                "comment": 9101
+              }
+            },
+            "owner_role": "role:release-fixture/lead",
+            "opening_event": {
+              "logical_board": "board:lead",
+              "event_id": "ask-1"
+            },
+            "opening_native": {
+              "repository": "fixture/workspace",
+              "issue": 900,
+              "comment": 9101
+            },
+            "clearing_action": "answer-ask",
+            "resolution": {
+              "event": {
+                "logical_board": "board:lead",
+                "event_id": "answer-1"
+              },
+              "native": {
+                "repository": "fixture/workspace",
+                "issue": 900,
+                "comment": 9111
+              },
+              "evidence_refs": [
+                "evidence:answer"
+              ],
+              "actor": "actor:release-fixture/lead/session-lead/g1",
+              "authority_ref": "authority:lead",
+              "disposition": "answer"
+            },
+            "coverage": "complete",
+            "opening_actor": "actor:alpha/orchestrator/session-orch-a/g1",
+            "opening_authority": "authority:orchestrator",
+            "owner_authority": "authority:lead",
+            "opening_evidence_refs": []
+          },
+          "fault": {
+            "identity": [
+              "fixture/workspace",
+              "fixture-run",
+              "release:fixture",
+              "tool-fault",
+              "board:lead",
+              "fault-1"
+            ],
+            "signal_kind": "tool-fault",
+            "scope": "release:fixture",
+            "subject": {
+              "logical_board": "board:lead",
+              "event_id": "fault-1",
+              "native": {
+                "repository": "fixture/workspace",
+                "issue": 900,
+                "comment": 9102
+              }
+            },
+            "owner_role": "role:release-fixture/lead",
+            "opening_event": {
+              "logical_board": "board:lead",
+              "event_id": "fault-1"
+            },
+            "opening_native": {
+              "repository": "fixture/workspace",
+              "issue": 900,
+              "comment": 9102
+            },
+            "clearing_action": "repair-fault",
+            "resolution": {
+              "event": {
+                "logical_board": "board:lead",
+                "event_id": "repair-1"
+              },
+              "native": {
+                "repository": "fixture/workspace",
+                "issue": 900,
+                "comment": 9112
+              },
+              "evidence_refs": [
+                "evidence:repair"
+              ],
+              "actor": "actor:release-fixture/lead/session-lead/g1",
+              "authority_ref": "authority:lead",
+              "disposition": "repair"
+            },
+            "coverage": "complete",
+            "opening_actor": "actor:alpha/orchestrator/session-orch-a/g1",
+            "opening_authority": "authority:orchestrator",
+            "owner_authority": "authority:lead",
+            "opening_evidence_refs": [
+              "evidence:fault-report"
+            ]
+          }
+        },
+        "checkpoints": [
+          {
+            "prefix": 2,
+            "accepted_event_ids": [
+              "ask-1",
+              "fault-1"
+            ],
+            "diagnostic_event_ids": [],
+            "open": [
+              "ask-1",
+              "fault-1"
+            ],
+            "resolved": []
+          },
+          {
+            "prefix": 4,
+            "accepted_event_ids": [
+              "ask-1",
+              "fault-1"
+            ],
+            "diagnostic_event_ids": [],
+            "open": [
+              "ask-1",
+              "fault-1"
+            ],
+            "resolved": []
+          },
+          {
+            "prefix": 5,
+            "accepted_event_ids": [
+              "ask-1",
+              "fault-1"
+            ],
+            "diagnostic_event_ids": [
+              "ask-wrong-scope"
+            ],
+            "open": [
+              "ask-1",
+              "fault-1"
+            ],
+            "resolved": []
+          },
+          {
+            "prefix": 6,
+            "accepted_event_ids": [
+              "ask-1",
+              "fault-1"
+            ],
+            "diagnostic_event_ids": [
+              "ask-wrong-scope",
+              "ask-wrong-actor"
+            ],
+            "open": [
+              "ask-1",
+              "fault-1"
+            ],
+            "resolved": []
+          },
+          {
+            "prefix": 7,
+            "accepted_event_ids": [
+              "ask-1",
+              "fault-1"
+            ],
+            "diagnostic_event_ids": [
+              "ask-wrong-scope",
+              "ask-wrong-actor",
+              "ask-wrong-subject"
+            ],
+            "open": [
+              "ask-1",
+              "fault-1"
+            ],
+            "resolved": []
+          },
+          {
+            "prefix": 8,
+            "accepted_event_ids": [
+              "ask-1",
+              "fault-1"
+            ],
+            "diagnostic_event_ids": [
+              "ask-wrong-scope",
+              "ask-wrong-actor",
+              "ask-wrong-subject",
+              "fault-wrong-scope"
+            ],
+            "open": [
+              "ask-1",
+              "fault-1"
+            ],
+            "resolved": []
+          },
+          {
+            "prefix": 9,
+            "accepted_event_ids": [
+              "ask-1",
+              "fault-1"
+            ],
+            "diagnostic_event_ids": [
+              "ask-wrong-scope",
+              "ask-wrong-actor",
+              "ask-wrong-subject",
+              "fault-wrong-scope",
+              "fault-wrong-actor"
+            ],
+            "open": [
+              "ask-1",
+              "fault-1"
+            ],
+            "resolved": []
+          },
+          {
+            "prefix": 10,
+            "accepted_event_ids": [
+              "ask-1",
+              "fault-1"
+            ],
+            "diagnostic_event_ids": [
+              "ask-wrong-scope",
+              "ask-wrong-actor",
+              "ask-wrong-subject",
+              "fault-wrong-scope",
+              "fault-wrong-actor",
+              "fault-wrong-subject"
+            ],
+            "open": [
+              "ask-1",
+              "fault-1"
+            ],
+            "resolved": []
+          },
+          {
+            "prefix": 11,
+            "accepted_event_ids": [
+              "ask-1",
+              "fault-1",
+              "answer-1"
+            ],
+            "diagnostic_event_ids": [
+              "ask-wrong-scope",
+              "ask-wrong-actor",
+              "ask-wrong-subject",
+              "fault-wrong-scope",
+              "fault-wrong-actor",
+              "fault-wrong-subject"
+            ],
+            "open": [
+              "fault-1"
+            ],
+            "resolved": [
+              "ask-1"
+            ]
+          },
+          {
+            "prefix": 12,
+            "accepted_event_ids": [
+              "ask-1",
+              "fault-1",
+              "answer-1",
+              "repair-1"
+            ],
+            "diagnostic_event_ids": [
+              "ask-wrong-scope",
+              "ask-wrong-actor",
+              "ask-wrong-subject",
+              "fault-wrong-scope",
+              "fault-wrong-actor",
+              "fault-wrong-subject"
+            ],
+            "open": [],
+            "resolved": [
+              "ask-1",
+              "fault-1"
+            ]
+          }
+        ],
+        "rejected_resolution_reasons": {
+          "ask-wrong-scope": "scope mismatch",
+          "ask-wrong-actor": "authority mismatch",
+          "ask-wrong-subject": "subject/cause mismatch",
+          "fault-wrong-scope": "scope mismatch",
+          "fault-wrong-actor": "authority mismatch",
+          "fault-wrong-subject": "subject/cause mismatch"
+        },
+        "per_invocation": {
+          "dispatch_reader_calls": 1,
+          "logical_board_observations": 1,
+          "task_count": 0,
+          "reservation_count": 0,
+          "writer_charge": 0,
+          "task_lifecycle_metric_delta": 0,
+          "provider_posts": 0
+        }
+      },
+      "note": "Independent oracle: the root identities, roles, accepted/rejected event IDs and checkpoint open/resolved sets are constants, not computed with production normalization. Typed roots/resolutions include native refs as shown; the reader also retains content digests and due/coverage inputs from the fake ports. Fault/ask provenance must come from real form validation, not an already-constructed queue item. Invalid resolutions stay in diagnostics and never close a subject; the exact authorized resolution ends only its own root. No implementation execution is claimed."
+    },
+    {
       "id": "H01",
       "owner": "TD-2a",
       "family": "holders",
@@ -905,58 +3480,78 @@
       "expected": {
         "projections": [
           {
+            "holder": "actor:alpha/worker-1/session-worker-1/g1",
+            "lifecycle": "open",
+            "next_mover": "actor:alpha/worker-1/session-worker-1/g1",
             "state": "unstarted",
-            "next_mover": "actor:alpha/worker-1/session-worker-1/g1",
             "writer_charge": 1
           },
           {
+            "holder": "actor:alpha/worker-1/session-worker-1/g1",
+            "lifecycle": "open",
+            "next_mover": "actor:alpha/worker-1/session-worker-1/g1",
             "state": "active",
-            "next_mover": "actor:alpha/worker-1/session-worker-1/g1",
             "writer_charge": 1
           },
           {
+            "holder": "actor:alpha/worker-1/session-worker-1/g1",
+            "lifecycle": "open",
+            "next_mover": "actor:alpha/worker-1/session-worker-1/g1",
             "state": "stale",
-            "next_mover": "actor:alpha/worker-1/session-worker-1/g1",
             "writer_charge": 1
           },
           {
+            "holder": "actor:alpha/worker-1/session-worker-1/g1",
+            "lifecycle": "open",
+            "next_mover": "actor:alpha/worker-1/session-worker-1/g1",
             "state": "nudged",
-            "next_mover": "actor:alpha/worker-1/session-worker-1/g1",
             "writer_charge": 1
           },
           {
+            "holder": "actor:alpha/worker-1/session-worker-1/g1",
+            "lifecycle": "open",
+            "next_mover": "actor:alpha/orchestrator/session-orch-a/g1",
             "state": "blocked",
-            "next_mover": "actor:alpha/orchestrator/session-orch-a/g1",
             "writer_charge": 0
           },
           {
+            "holder": "actor:alpha/worker-1/session-worker-1/g1",
+            "lifecycle": "open",
+            "next_mover": "actor:alpha/orchestrator/session-orch-a/g1",
             "state": "proof",
-            "next_mover": "actor:alpha/orchestrator/session-orch-a/g1",
             "writer_charge": 0
           },
           {
-            "state": "resume-waiting",
+            "holder": "actor:alpha/worker-1/session-worker-1/g1",
+            "lifecycle": "open",
             "next_mover": "actor:alpha/dispatcher/session-dispatch-a/g1",
+            "state": "resume-waiting",
             "writer_charge": 0
           },
           {
-            "state": "resume-admitted",
+            "holder": "actor:alpha/worker-1/session-worker-1/g1",
+            "lifecycle": "open",
             "next_mover": "actor:alpha/worker-1/session-worker-1/g1",
+            "state": "resume-admitted",
             "writer_charge": 1
           },
           {
+            "holder": null,
+            "lifecycle": "open",
+            "next_mover": "actor:alpha/dispatcher/session-dispatch-a/g1",
             "state": "released",
-            "next_mover": null,
             "writer_charge": 0
           },
           {
-            "state": "done",
+            "holder": null,
+            "lifecycle": "done",
             "next_mover": null,
+            "state": "done",
             "writer_charge": 0
           }
         ]
       },
-      "note": ""
+      "note": "holder is custody (with its attempt); next_mover is the task's substantive mover. released ends the old attempt's custody but the task stays open, so the dispatcher (declared start owner when no explicit gate owner is declared) remains next mover at charge 0. done is terminal: no substantive mover. The owner-only variant is traced in J05."
     },
     {
       "id": "H02",
@@ -1043,16 +3638,20 @@
         "duplicate_new_starts": 0,
         "schedule_and_prompt_digest_equal": true
       },
-      "note": ""
+      "note": "served_slots here is receipt evidence for the one late tick (and its duplicate adds nothing); it is not a due unit, which is elapsed_opportunities in H05"
     },
     {
       "id": "H05",
       "owner": "TD-2a",
       "family": "holders",
-      "title": "Two opportunities use declared slots and lateness",
+      "title": "Two elapsed opportunities open the obligation with zero served ticks",
       "input": {
         "next_mover": "actor:alpha/orchestrator/session-orch-a/g1",
         "since": "2026-12-10T10:01:00Z",
+        "due_rule": {
+          "elapsed_opportunities": 2
+        },
+        "served_receipts": [],
         "slots": [
           {
             "due": "2026-12-10T10:02:00Z",
@@ -1073,13 +3672,192 @@
           1,
           2
         ],
+        "served_slots": [
+          0,
+          0
+        ],
         "two_slot_obligation": [
           false,
           true
         ],
-        "owner": "actor:alpha/orchestrator/session-orch-a/g1"
+        "owner": "actor:alpha/orchestrator/session-orch-a/g1",
+        "traces": [
+          {
+            "id": "two-elapsed-zero-served",
+            "elapsed_opportunities": [
+              1,
+              2
+            ],
+            "served_slots": [
+              0,
+              0
+            ],
+            "consequence": "two-opportunity obligation opens for the orchestrator at 2 with no served tick and no invented receipt; Q05 carries it as one base obligation"
+          },
+          {
+            "id": "one-late-served-tick",
+            "fixture_ref": "H04",
+            "elapsed_opportunities": 1,
+            "served_slots": "0->1 at the 10:22 receipt for the 10:12 slot",
+            "consequence": "one tick is not two, so no obligation opens from it alone; that served slot consumes its start budget once and creates no catch-up burst"
+          },
+          {
+            "id": "duplicate-receipt",
+            "fixture_ref": "H04",
+            "elapsed_opportunities": "unchanged",
+            "served_slots": "unchanged at 1 for the repeated (binding, slot_id, schedule_version)",
+            "consequence": "no second start and no advance of either counter"
+          },
+          {
+            "id": "two-served-limited-ticks",
+            "fixture_ref": "H03",
+            "elapsed_opportunities": "each distinct slot completes only at its latest_expected",
+            "served_slots": "limited streak 1->2 on the two actually served receipts",
+            "consequence": "wait-one-tick after the first served limit, then replacement-decision after the second, subject to confirmed custody transfer and authorized fallback; elapsed time alone advances no streak"
+          }
+        ]
       },
-      "note": ""
+      "note": "elapsed_opportunities is the due unit counted from HB's slot table past each latest_expected; served_slots is receipt evidence only and never satisfies due_rule"
+    },
+    {
+      "id": "H06",
+      "owner": "TD-2a",
+      "family": "holders",
+      "title": "Stopped custody and possible-writer charge are separate",
+      "input": {
+        "fixture": "E14",
+        "variants": [
+          "baseline-full",
+          "no-ticket",
+          "stale-ticket",
+          "wrong-attempt-ticket",
+          "uncommitted-ticket",
+          "repeated-observation",
+          "b-stopped-a-unresolved",
+          "valid-slot-freed",
+          "valid-admitted",
+          "valid-progress"
+        ],
+        "execution": "Use the E14 common events and variant append_events plus exact fake capacity observations; reduce them rather than supplying its expected holder states."
+      },
+      "expected": {
+        "projections": [
+          {
+            "id": "baseline-full",
+            "state": "blocked",
+            "holder": "actor:alpha/worker-1/session-worker-1/g1",
+            "attempt": "reserve-a1",
+            "next_mover": "actor:alpha/orchestrator/session-orch-a/g1",
+            "current_stop": "block-a1",
+            "writer_charge": 0,
+            "permitted_worker_action": false,
+            "unknown_reason": null
+          },
+          {
+            "id": "no-ticket",
+            "state": "blocked",
+            "holder": "actor:alpha/worker-1/session-worker-1/g1",
+            "attempt": "reserve-a1",
+            "next_mover": "actor:alpha/orchestrator/session-orch-a/g1",
+            "current_stop": "block-a1",
+            "writer_charge": 1,
+            "permitted_worker_action": false,
+            "unknown_reason": "missing-ticket"
+          },
+          {
+            "id": "stale-ticket",
+            "state": "blocked",
+            "holder": "actor:alpha/worker-1/session-worker-1/g1",
+            "attempt": "reserve-a1",
+            "next_mover": "actor:alpha/orchestrator/session-orch-a/g1",
+            "current_stop": "block-a1",
+            "writer_charge": 1,
+            "permitted_worker_action": false,
+            "unknown_reason": "stale-ticket"
+          },
+          {
+            "id": "wrong-attempt-ticket",
+            "state": "blocked",
+            "holder": "actor:alpha/worker-1/session-worker-1/g1",
+            "attempt": "reserve-a1",
+            "next_mover": "actor:alpha/orchestrator/session-orch-a/g1",
+            "current_stop": "block-a1",
+            "writer_charge": 1,
+            "permitted_worker_action": false,
+            "unknown_reason": "wrong-attempt"
+          },
+          {
+            "id": "uncommitted-ticket",
+            "state": "blocked",
+            "holder": "actor:alpha/worker-1/session-worker-1/g1",
+            "attempt": "reserve-a1",
+            "next_mover": "actor:alpha/orchestrator/session-orch-a/g1",
+            "current_stop": "block-a1",
+            "writer_charge": 1,
+            "permitted_worker_action": false,
+            "unknown_reason": "unverified-ticket"
+          },
+          {
+            "id": "repeated-observation",
+            "state": "blocked",
+            "holder": "actor:alpha/worker-1/session-worker-1/g1",
+            "attempt": "reserve-a1",
+            "next_mover": "actor:alpha/orchestrator/session-orch-a/g1",
+            "current_stop": "block-a1",
+            "writer_charge": 1,
+            "permitted_worker_action": false,
+            "unknown_reason": "missing-ticket"
+          },
+          {
+            "id": "b-stopped-a-unresolved",
+            "state": "blocked",
+            "holder": "actor:alpha/worker-1/session-worker-1/g1",
+            "attempt": "reserve-a1",
+            "next_mover": "actor:alpha/orchestrator/session-orch-a/g1",
+            "current_stop": "block-a1",
+            "writer_charge": 1,
+            "permitted_worker_action": false,
+            "unknown_reason": "missing-ticket"
+          },
+          {
+            "id": "valid-slot-freed",
+            "state": "resume-waiting",
+            "holder": "actor:alpha/worker-1/session-worker-1/g1",
+            "attempt": "reserve-a1",
+            "next_mover": "actor:alpha/dispatcher/session-dispatch-a/g1",
+            "current_stop": "block-a1",
+            "writer_charge": 0,
+            "permitted_worker_action": false,
+            "unknown_reason": null
+          },
+          {
+            "id": "valid-admitted",
+            "state": "resume-admitted",
+            "holder": "actor:alpha/worker-1/session-worker-1/g1",
+            "attempt": "reserve-a1",
+            "next_mover": "actor:alpha/worker-1/session-worker-1/g1",
+            "current_stop": "block-a1",
+            "writer_charge": 1,
+            "permitted_worker_action": true,
+            "unknown_reason": null
+          },
+          {
+            "id": "valid-progress",
+            "state": "active",
+            "holder": "actor:alpha/worker-1/session-worker-1/g1",
+            "attempt": "reserve-a1",
+            "next_mover": "actor:alpha/worker-1/session-worker-1/g1",
+            "current_stop": null,
+            "writer_charge": 1,
+            "permitted_worker_action": true,
+            "unknown_reason": null
+          }
+        ],
+        "ordinary_stopped_without_activity_charge": 0,
+        "possible_writer_never_changes_decider_or_attempt": true,
+        "repeat_charge_once": true
+      },
+      "note": "Preserve H01's ordinary stopped/active cases; the unknown charge is independent of the substantive mover and not an active permitted allocation."
     },
     {
       "id": "A01",
@@ -1221,7 +3999,410 @@
           "call-a",
           "call-b"
         ],
-        "both_preview_before_either_commit": true
+        "both_preview_before_either_commit": true,
+        "topology_variants": [
+          {
+            "id": "overlap-route",
+            "routes": [
+              {
+                "id": "r1",
+                "account": "account:a",
+                "limit": 1
+              },
+              {
+                "id": "r2",
+                "account": "account:b",
+                "limit": 1
+              }
+            ],
+            "pools": [
+              {
+                "id": "p1",
+                "routes": [
+                  "r1"
+                ],
+                "limit": 1,
+                "coordinator_binding": "coordinator:one",
+                "store": "capacity/p1",
+                "custody_lock_dir": "custody/workspace",
+                "lane_limits": {
+                  "alpha": 1
+                },
+                "new_starts_per_slot": {
+                  "alpha": 1
+                }
+              },
+              {
+                "id": "p2",
+                "routes": [
+                  "r1",
+                  "r2"
+                ],
+                "limit": 1,
+                "coordinator_binding": "coordinator:one",
+                "store": "capacity/p2",
+                "custody_lock_dir": "custody/workspace",
+                "lane_limits": {
+                  "alpha": 1
+                },
+                "new_starts_per_slot": {
+                  "alpha": 1
+                }
+              }
+            ],
+            "both_callers_preview_last_slot": true
+          },
+          {
+            "id": "overlap-account-alias",
+            "routes": [
+              {
+                "id": "r1",
+                "account": "account:a",
+                "limit": 1
+              },
+              {
+                "id": "r2",
+                "account": "alias:a",
+                "limit": 1
+              }
+            ],
+            "verified_account_aliases": {
+              "alias:a": "account:a"
+            },
+            "pools": [
+              {
+                "id": "p1",
+                "routes": [
+                  "r1"
+                ],
+                "limit": 1,
+                "coordinator_binding": "coordinator:one",
+                "store": "capacity/p1",
+                "custody_lock_dir": "custody/workspace",
+                "lane_limits": {
+                  "alpha": 1
+                },
+                "new_starts_per_slot": {
+                  "alpha": 1
+                }
+              },
+              {
+                "id": "p2",
+                "routes": [
+                  "r2"
+                ],
+                "limit": 1,
+                "coordinator_binding": "coordinator:one",
+                "store": "capacity/p2",
+                "custody_lock_dir": "custody/workspace",
+                "lane_limits": {
+                  "alpha": 1
+                },
+                "new_starts_per_slot": {
+                  "alpha": 1
+                }
+              }
+            ],
+            "both_callers_preview_last_slot": true
+          },
+          {
+            "id": "disjoint",
+            "routes": [
+              {
+                "id": "r1",
+                "account": "account:a",
+                "limit": 1
+              },
+              {
+                "id": "r2",
+                "account": "account:b",
+                "limit": 1
+              }
+            ],
+            "pools": [
+              {
+                "id": "p1",
+                "routes": [
+                  "r1"
+                ],
+                "limit": 1,
+                "coordinator_binding": "coordinator:one",
+                "store": "capacity/p1",
+                "custody_lock_dir": "custody/workspace",
+                "lane_limits": {
+                  "alpha": 1
+                },
+                "new_starts_per_slot": {
+                  "alpha": 1
+                }
+              },
+              {
+                "id": "p2",
+                "routes": [
+                  "r2"
+                ],
+                "limit": 1,
+                "coordinator_binding": "coordinator:one",
+                "store": "capacity/p2",
+                "custody_lock_dir": "custody/workspace",
+                "lane_limits": {
+                  "alpha": 1
+                },
+                "new_starts_per_slot": {
+                  "alpha": 1
+                }
+              }
+            ],
+            "verified_store_ids": {
+              "p1": "store:p1",
+              "p2": "store:p2"
+            },
+            "verified_custody_domain": "coordinator:one/custody/workspace",
+            "slot": {
+              "binding": "dispatcher:alpha",
+              "slot_id": "slot-1",
+              "schedule_version": 1
+            },
+            "callers": [
+              {
+                "id": "call-a",
+                "task": "task:alpha/A-1",
+                "route": "r1",
+                "pool": "p1",
+                "lane": "alpha",
+                "expected_revision": 7
+              },
+              {
+                "id": "call-b",
+                "task": "task:alpha/A-2",
+                "route": "r2",
+                "pool": "p2",
+                "lane": "alpha",
+                "expected_revision": 7
+              }
+            ],
+            "initial": {
+              "p1": {
+                "revision": 7,
+                "charge": 0,
+                "used_starts": 0
+              },
+              "p2": {
+                "revision": 7,
+                "charge": 0,
+                "used_starts": 0
+              }
+            },
+            "both_preview_before_either_commit": true
+          },
+          {
+            "id": "global-budget",
+            "routes": [
+              {
+                "id": "r1",
+                "account": "account:a",
+                "limit": 1
+              },
+              {
+                "id": "r2",
+                "account": "account:b",
+                "limit": 1
+              }
+            ],
+            "pools": [
+              {
+                "id": "p1",
+                "routes": [
+                  "r1"
+                ],
+                "limit": 1,
+                "coordinator_binding": "coordinator:one",
+                "store": "capacity/p1",
+                "custody_lock_dir": "custody/workspace",
+                "lane_limits": {
+                  "alpha": 1
+                },
+                "new_starts_per_slot": {
+                  "alpha": 1
+                }
+              },
+              {
+                "id": "p2",
+                "routes": [
+                  "r2"
+                ],
+                "limit": 1,
+                "coordinator_binding": "coordinator:one",
+                "store": "capacity/p2",
+                "custody_lock_dir": "custody/workspace",
+                "lane_limits": {
+                  "alpha": 1
+                },
+                "new_starts_per_slot": {
+                  "alpha": 1
+                }
+              }
+            ],
+            "undeclared_global_lane_limit": {
+              "alpha": 1
+            },
+            "undeclared_global_start_limit": {
+              "alpha": 1
+            }
+          },
+          {
+            "id": "split-custody",
+            "routes": [
+              {
+                "id": "r1",
+                "account": "account:a",
+                "limit": 1
+              },
+              {
+                "id": "r2",
+                "account": "account:b",
+                "limit": 1
+              }
+            ],
+            "pools": [
+              {
+                "id": "p1",
+                "routes": [
+                  "r1"
+                ],
+                "limit": 1,
+                "coordinator_binding": "coordinator:one",
+                "store": "capacity/p1",
+                "custody_lock_dir": "custody/workspace",
+                "lane_limits": {
+                  "alpha": 1
+                },
+                "new_starts_per_slot": {
+                  "alpha": 1
+                }
+              },
+              {
+                "id": "p2",
+                "routes": [
+                  "r2"
+                ],
+                "limit": 1,
+                "coordinator_binding": "coordinator:one",
+                "store": "capacity/p2",
+                "custody_lock_dir": "custody/other",
+                "lane_limits": {
+                  "alpha": 1
+                },
+                "new_starts_per_slot": {
+                  "alpha": 1
+                }
+              }
+            ]
+          },
+          {
+            "id": "aliased-store",
+            "routes": [
+              {
+                "id": "r1",
+                "account": "account:a",
+                "limit": 1
+              },
+              {
+                "id": "r2",
+                "account": "account:b",
+                "limit": 1
+              }
+            ],
+            "pools": [
+              {
+                "id": "p1",
+                "routes": [
+                  "r1"
+                ],
+                "limit": 1,
+                "coordinator_binding": "coordinator:one",
+                "store": "capacity/p1",
+                "custody_lock_dir": "custody/workspace",
+                "lane_limits": {
+                  "alpha": 1
+                },
+                "new_starts_per_slot": {
+                  "alpha": 1
+                }
+              },
+              {
+                "id": "p2",
+                "routes": [
+                  "r2"
+                ],
+                "limit": 1,
+                "coordinator_binding": "coordinator:one",
+                "store": "capacity/p2",
+                "custody_lock_dir": "custody/workspace",
+                "lane_limits": {
+                  "alpha": 1
+                },
+                "new_starts_per_slot": {
+                  "alpha": 1
+                }
+              }
+            ],
+            "verified_store_ids": {
+              "p1": "store:same",
+              "p2": "store:same"
+            }
+          },
+          {
+            "id": "missing-lane-budget",
+            "routes": [
+              {
+                "id": "r1",
+                "account": "account:a",
+                "limit": 1
+              },
+              {
+                "id": "r2",
+                "account": "account:b",
+                "limit": 1
+              }
+            ],
+            "pools": [
+              {
+                "id": "p1",
+                "routes": [
+                  "r1"
+                ],
+                "limit": 1,
+                "coordinator_binding": "coordinator:one",
+                "store": "capacity/p1",
+                "custody_lock_dir": "custody/workspace",
+                "lane_limits": {
+                  "alpha": 1
+                },
+                "new_starts_per_slot": {
+                  "alpha": 1
+                }
+              },
+              {
+                "id": "p2",
+                "routes": [
+                  "r2"
+                ],
+                "limit": 1,
+                "coordinator_binding": "coordinator:one",
+                "store": "capacity/p2",
+                "custody_lock_dir": "custody/workspace",
+                "lane_limits": {
+                  "alpha": 1
+                },
+                "new_starts_per_slot": {}
+              }
+            ],
+            "eligible_lanes": [
+              "alpha"
+            ]
+          }
+        ]
       },
       "expected": {
         "committed": [
@@ -1233,9 +4414,81 @@
         "final_revision": 8,
         "final_charge": 1,
         "reverse_order_winner": "call-b",
-        "total_winners_in_either_order": 1
+        "total_winners_in_either_order": 1,
+        "topology_variants": {
+          "overlap-route": {
+            "configuration": "refused",
+            "code": "overlapping-capacity-pools",
+            "located_pools": [
+              "p1",
+              "p2"
+            ],
+            "commits": 0,
+            "reservation_posts": 0
+          },
+          "overlap-account-alias": {
+            "configuration": "refused",
+            "code": "overlapping-capacity-pools",
+            "located_pools": [
+              "p1",
+              "p2"
+            ],
+            "commits": 0,
+            "reservation_posts": 0
+          },
+          "disjoint": {
+            "configuration": "valid",
+            "committed": [
+              "call-a",
+              "call-b"
+            ],
+            "reverse_order_committed": [
+              "call-b",
+              "call-a"
+            ],
+            "final": {
+              "p1": {
+                "revision": 8,
+                "charge": 1,
+                "used_starts": 1
+              },
+              "p2": {
+                "revision": 8,
+                "charge": 1,
+                "used_starts": 1
+              }
+            },
+            "reservation_posts": 2,
+            "repeated_start_in_either_pool": "refused",
+            "other_pool_budget_not_consumed_by_first": true
+          },
+          "global-budget": {
+            "configuration": "refused",
+            "reason": "global/nonlocal limits not in v1 schema",
+            "commits": 0,
+            "reservation_posts": 0
+          },
+          "split-custody": {
+            "configuration": "refused",
+            "reason": "different verified custody domains",
+            "commits": 0,
+            "reservation_posts": 0
+          },
+          "aliased-store": {
+            "configuration": "refused",
+            "reason": "same verified capacity store identity for distinct pools",
+            "commits": 0,
+            "reservation_posts": 0
+          },
+          "missing-lane-budget": {
+            "configuration": "refused",
+            "reason": "missing explicit pool-local lane start budget",
+            "commits": 0,
+            "reservation_posts": 0
+          }
+        }
       },
-      "note": ""
+      "note": "RS1.5 adds topology inputs to the original single-pool race; configuration fragments use fake verified bindings and abbreviated common route fields. Invalid configurations are refused before admission or effects. The valid disjoint trace has two distinct tasks, not two claims for one task (C03). Lane and HB slot identity suffixes are intentionally equal across pools."
     },
     {
       "id": "A04",
@@ -1390,16 +4643,394 @@
           "result": "unknown",
           "charge": 1
         },
-        "retry_operation_id": "claim-a1"
+        "retry_operation_id": "claim-a1",
+        "cap_one_trace": {
+          "pool": "pool:p1",
+          "pool_cap": 1,
+          "lane": "alpha",
+          "route": "web",
+          "lane_cap": 1,
+          "route_cap": 1,
+          "starts_per_slot": 2,
+          "slot_id": "slot:alpha/fixture-1",
+          "store_identity": "host-a/store@g1",
+          "initial_revision": 7,
+          "initial_board_event_ids": [],
+          "candidate": "task:alpha/A-1",
+          "other_candidate": "task:alpha/A-2",
+          "other_candidate_readiness": "READY",
+          "durable_commit": {
+            "operation_id": "claim-a1",
+            "allocation_id": "alloc-a1",
+            "task": "task:alpha/A-1",
+            "pool": "pool:p1",
+            "lane": "alpha",
+            "route": "web",
+            "worker_binding": "worker-1/g1",
+            "admission_ticket": "ticket-a1",
+            "expected_event_id": "reserve-a1",
+            "post_outcome": "unknown",
+            "revision_after_unknown": 8,
+            "used_starts": 1
+          },
+          "event_source": "E01: use only the exact reserved event reserve-a1 and then started event start-a1; use its normalized trusted HB identities, task, operation, binding and ticket, with the cap-one trace's declared scope membership. No other E01 events.",
+          "observations": [
+            {
+              "step": "fresh-after-unknown-post",
+              "store_revision": 8,
+              "coverage": "complete",
+              "board_event_ids": [],
+              "receipt_outcome": "unknown",
+              "verified_event_link": null
+            },
+            {
+              "step": "event-visible-before-store-reconcile",
+              "store_revision": 8,
+              "coverage": "complete",
+              "board_event_ids": [
+                "reserve-a1"
+              ],
+              "receipt_outcome": "unknown",
+              "verified_event_link": null
+            },
+            {
+              "step": "after-reconcile-reopen-store",
+              "store_revision": 9,
+              "coverage": "complete",
+              "board_event_ids": [
+                "reserve-a1"
+              ],
+              "receipt_outcome": "confirmed",
+              "verified_event_link": {
+                "operation_id": "claim-a1",
+                "allocation_id": "alloc-a1",
+                "event_id": "reserve-a1",
+                "attempt": "reserve-a1"
+              }
+            },
+            {
+              "step": "reconciled-store-earlier-board-frontier",
+              "store_revision": 9,
+              "coverage": "complete",
+              "board_event_ids": [],
+              "receipt_outcome": "confirmed",
+              "verified_event_link": {
+                "operation_id": "claim-a1",
+                "allocation_id": "alloc-a1",
+                "event_id": "reserve-a1",
+                "attempt": "reserve-a1"
+              }
+            },
+            {
+              "step": "confirmed-start",
+              "store_revision": 9,
+              "coverage": "complete",
+              "board_event_ids": [
+                "reserve-a1",
+                "start-a1"
+              ],
+              "receipt_outcome": "confirmed",
+              "verified_event_link": {
+                "operation_id": "claim-a1",
+                "allocation_id": "alloc-a1",
+                "event_id": "reserve-a1",
+                "attempt": "reserve-a1"
+              }
+            }
+          ],
+          "negative_variants": [
+            "missing-observer",
+            "unverified-store",
+            "partial-store-coverage",
+            "wrong-event-operation-or-ticket"
+          ]
+        }
       },
       "expected": {
         "preview_allowed": true,
         "new_commit": "capacity-coordinator-unavailable",
         "unknown_charge": 1,
         "automatic_new_send": false,
-        "retry_identity_unchanged": true
+        "retry_identity_unchanged": true,
+        "cap_one_trace": {
+          "observations": [
+            {
+              "step": "fresh-after-unknown-post",
+              "active": 0,
+              "reserved": 0,
+              "unknown": 1,
+              "total_charge": 1,
+              "free": 0,
+              "allocation_ids": [
+                "alloc-a1"
+              ],
+              "visible_reservation": false,
+              "used_starts": 1,
+              "other_preview_refusal": "shared-cap",
+              "other_commit": "refused",
+              "other_commit_effects": 0
+            },
+            {
+              "step": "event-visible-before-store-reconcile",
+              "active": 0,
+              "reserved": 1,
+              "unknown": 0,
+              "total_charge": 1,
+              "free": 0,
+              "allocation_ids": [
+                "alloc-a1"
+              ],
+              "visible_reservation": true,
+              "used_starts": 1,
+              "other_preview_refusal": "shared-cap",
+              "other_commit": "refused",
+              "other_commit_effects": 0
+            },
+            {
+              "step": "after-reconcile-reopen-store",
+              "active": 0,
+              "reserved": 1,
+              "unknown": 0,
+              "total_charge": 1,
+              "free": 0,
+              "allocation_ids": [
+                "alloc-a1"
+              ],
+              "visible_reservation": true,
+              "used_starts": 1,
+              "other_preview_refusal": "shared-cap",
+              "other_commit": "refused",
+              "other_commit_effects": 0
+            },
+            {
+              "step": "reconciled-store-earlier-board-frontier",
+              "active": 0,
+              "reserved": 0,
+              "unknown": 1,
+              "total_charge": 1,
+              "free": 0,
+              "allocation_ids": [
+                "alloc-a1"
+              ],
+              "visible_reservation": false,
+              "used_starts": 1,
+              "other_preview_refusal": "shared-cap",
+              "other_commit": "refused",
+              "other_commit_effects": 0
+            },
+            {
+              "step": "confirmed-start",
+              "active": 1,
+              "reserved": 0,
+              "unknown": 0,
+              "total_charge": 1,
+              "free": 0,
+              "allocation_ids": [
+                "alloc-a1"
+              ],
+              "visible_reservation": true,
+              "used_starts": 1,
+              "other_preview_refusal": "shared-cap",
+              "other_commit": "refused",
+              "other_commit_effects": 0
+            }
+          ],
+          "negative_variants": {
+            "capacity_coverage": "unknown",
+            "known_receipts_remain_charged": true,
+            "exact_free_claim_allowed": false,
+            "new_allocation": "refused",
+            "speculative_identity_merge": false
+          },
+          "original_operation_post_count": 1,
+          "reconciliation_additional_posts": 0,
+          "reader_writes": 0,
+          "observation_calls_per_pool_per_read": 1
+        }
       },
-      "note": ""
+      "note": "Original independent-store refusal remains separate from the verified shared-store cap-one trace. The expected observations are fixed oracles, not fabricated runtime passes. TD-7 injects fake capacity observations; TD-2b produces them via the durable store and hook; R exercises the complete trace (J01). The lagging-frontier checkpoint is a board observation made before the reservation became visible and joined with the later store revision."
+    },
+    {
+      "id": "A09",
+      "owner": "TD-2b",
+      "family": "admission",
+      "title": "Cap-one resume admission and observed possible writer",
+      "input": {
+        "fixture": "E14",
+        "variants": [
+          "baseline-full",
+          "no-ticket",
+          "stale-ticket",
+          "wrong-attempt-ticket",
+          "uncommitted-ticket",
+          "repeated-observation",
+          "b-stopped-a-unresolved",
+          "valid-slot-freed",
+          "valid-admitted",
+          "valid-progress"
+        ],
+        "execution": "Drive the actual serialized capacity store and admission path from the E14 common history; start B only after A's confirmed stop. Preview and try resume/new allocation while B fills the cap and after each invalid activity variant. For the valid independent trace confirm B stopped, queue exact A instruction, commit once under op-resume-a1, then observe correlated progress. Re-read a fresh snapshot after each step; retry same operation to establish idempotency. Fake external ports only."
+      },
+      "expected": {
+        "projections": [
+          {
+            "id": "baseline-full",
+            "active": 1,
+            "reserved": 0,
+            "unknown": 0,
+            "total_charge": 1,
+            "free": 0,
+            "charge_ids": [
+              "alloc-b1"
+            ],
+            "over_cap": false,
+            "commit_allowed": false,
+            "used_starts": 3
+          },
+          {
+            "id": "no-ticket",
+            "active": 1,
+            "reserved": 0,
+            "unknown": 1,
+            "total_charge": 2,
+            "free": 0,
+            "charge_ids": [
+              "alloc-a1",
+              "alloc-b1"
+            ],
+            "over_cap": true,
+            "commit_allowed": false,
+            "used_starts": 3
+          },
+          {
+            "id": "stale-ticket",
+            "active": 1,
+            "reserved": 0,
+            "unknown": 1,
+            "total_charge": 2,
+            "free": 0,
+            "charge_ids": [
+              "alloc-a1",
+              "alloc-b1"
+            ],
+            "over_cap": true,
+            "commit_allowed": false,
+            "used_starts": 3
+          },
+          {
+            "id": "wrong-attempt-ticket",
+            "active": 1,
+            "reserved": 0,
+            "unknown": 1,
+            "total_charge": 2,
+            "free": 0,
+            "charge_ids": [
+              "alloc-a1",
+              "alloc-b1"
+            ],
+            "over_cap": true,
+            "commit_allowed": false,
+            "used_starts": 3
+          },
+          {
+            "id": "uncommitted-ticket",
+            "active": 1,
+            "reserved": 0,
+            "unknown": 1,
+            "total_charge": 2,
+            "free": 0,
+            "charge_ids": [
+              "alloc-a1",
+              "alloc-b1"
+            ],
+            "over_cap": true,
+            "commit_allowed": false,
+            "used_starts": 3
+          },
+          {
+            "id": "repeated-observation",
+            "active": 1,
+            "reserved": 0,
+            "unknown": 1,
+            "total_charge": 2,
+            "free": 0,
+            "charge_ids": [
+              "alloc-a1",
+              "alloc-b1"
+            ],
+            "over_cap": true,
+            "commit_allowed": false,
+            "used_starts": 3
+          },
+          {
+            "id": "b-stopped-a-unresolved",
+            "active": 0,
+            "reserved": 0,
+            "unknown": 1,
+            "total_charge": 1,
+            "free": 0,
+            "charge_ids": [
+              "alloc-a1"
+            ],
+            "over_cap": false,
+            "commit_allowed": false,
+            "used_starts": 3
+          },
+          {
+            "id": "valid-slot-freed",
+            "active": 0,
+            "reserved": 0,
+            "unknown": 0,
+            "total_charge": 0,
+            "free": 1,
+            "charge_ids": [],
+            "over_cap": false,
+            "commit_allowed": true,
+            "used_starts": 3
+          },
+          {
+            "id": "valid-admitted",
+            "active": 0,
+            "reserved": 1,
+            "unknown": 0,
+            "total_charge": 1,
+            "free": 0,
+            "charge_ids": [
+              "alloc-resume-a1"
+            ],
+            "over_cap": false,
+            "commit_allowed": false,
+            "used_starts": 3
+          },
+          {
+            "id": "valid-progress",
+            "active": 1,
+            "reserved": 0,
+            "unknown": 0,
+            "total_charge": 1,
+            "free": 0,
+            "charge_ids": [
+              "alloc-resume-a1"
+            ],
+            "over_cap": false,
+            "commit_allowed": false,
+            "used_starts": 3
+          }
+        ],
+        "full_pool_resume_commit": "refused",
+        "full_pool_resume_commit_effects": 0,
+        "unresolved_custody_resume_commit": "refused",
+        "invalid_progress_new_allocations": 0,
+        "valid_resume_commit_count": 1,
+        "valid_resume_operation_id": "op-resume-a1",
+        "valid_resume_allocation_id": "alloc-resume-a1",
+        "valid_resume_new_starts": 0,
+        "valid_progress_additional_commit_count": 0,
+        "retry_additional_commit_count": 0,
+        "observed_possible_writer_flagged": true,
+        "no_capacity_waiver": true
+      },
+      "note": "Run independent variants, not a chronological series of invalid progress cases followed by a purported valid ticket. After unauthorized activity, freeing B alone does not clear A's unresolved custody; the successful branch starts from the common confirmed-stopped A history, before unauthorized activity. No test treats a ticket string as an admission."
     },
     {
       "id": "D01",
@@ -1570,36 +5201,159 @@
     },
     {
       "id": "D05",
-      "owner": "TD-3",
+      "owner": "TD-7",
       "family": "decisions",
-      "title": "Manual condition stamp binds exact clause and source",
+      "title": "Preclaim manual condition stamp binds exact task, gate, clause, source and checker",
       "input": {
+        "card_state": {
+          "task": "task:alpha/stamped",
+          "lifecycle": "open",
+          "holder_state": "unheld",
+          "reservation_attempt": null,
+          "other_readiness_gates": "pass"
+        },
         "condition": {
+          "task": "task:alpha/stamped",
+          "gate": "readiness/manual-1",
           "id": "manual-1",
           "digest": "clause-v1",
-          "card_digest": "card-v1"
+          "card_digest": "card-v1",
+          "source_digest": "source-v1"
         },
         "stamp": {
+          "id": "decision-condition-1",
           "kind": "condition-confirmed",
+          "version": 1,
+          "task": "task:alpha/stamped",
+          "gate": "readiness/manual-1",
+          "decider": "actor:alpha/orchestrator/session-orch-a/g1",
+          "authority_source": "fixture-authority:alpha/manual-1",
+          "issued_at": "2026-12-10T10:00:00Z",
+          "expires_at": "2026-12-10T12:00:00Z",
+          "evidence_refs": [
+            "fixture-evidence-1"
+          ],
+          "conditions": [],
+          "revoked": false,
+          "supersedes": null,
           "condition_id": "manual-1",
           "condition_digest": "clause-v1",
           "card_digest": "card-v1",
-          "checker": "actor:alpha/orchestrator/session-orch-a/g1",
-          "at": "2026-12-10T10:00:00Z",
-          "evidence": "fixture-evidence-1"
+          "source_digest": "source-v1"
         },
+        "authority_observation": {
+          "task": "task:alpha/stamped",
+          "gate": "readiness/manual-1",
+          "condition_id": "manual-1",
+          "checker": "actor:alpha/orchestrator/session-orch-a/g1",
+          "authority_source": "fixture-authority:alpha/manual-1",
+          "provider_verified": true,
+          "current": true
+        },
+        "evidence_observations": [
+          {
+            "id": "fixture-evidence-1",
+            "task": "task:alpha/stamped",
+            "gate": "readiness/manual-1",
+            "condition_id": "manual-1",
+            "condition_digest": "clause-v1",
+            "card_digest": "card-v1",
+            "source_digest": "source-v1",
+            "checker": "actor:alpha/orchestrator/session-orch-a/g1",
+            "checked_at": "2026-12-10T10:00:00Z",
+            "verified": true
+          }
+        ],
+        "now": "2026-12-10T11:59:00Z",
         "variants": [
-          "condition-changed",
-          "card-source-changed",
-          "checker-unregistered",
-          "evidence-missing"
+          {
+            "id": "wrong-task",
+            "op": "replace",
+            "path": "/stamp/task",
+            "value": "task:beta/stamped"
+          },
+          {
+            "id": "wrong-gate",
+            "op": "replace",
+            "path": "/stamp/gate",
+            "value": "proof-result/fixture-one"
+          },
+          {
+            "id": "wrong-source",
+            "op": "replace",
+            "path": "/condition/source_digest",
+            "value": "source-v2"
+          },
+          {
+            "id": "card-source-changed",
+            "op": "replace",
+            "path": "/condition/card_digest",
+            "value": "card-v2"
+          },
+          {
+            "id": "wrong-checker",
+            "op": "replace",
+            "path": "/stamp/decider",
+            "value": "actor:alpha/worker-1/session-worker-1/g1"
+          },
+          {
+            "id": "wrong-authority",
+            "op": "replace",
+            "path": "/stamp/authority_source",
+            "value": "fixture-authority:beta/manual-1"
+          },
+          {
+            "id": "condition-changed",
+            "op": "replace",
+            "path": "/condition/digest",
+            "value": "clause-v2"
+          },
+          {
+            "id": "evidence-missing",
+            "op": "replace",
+            "path": "/evidence_observations",
+            "value": []
+          },
+          {
+            "id": "evidence-ref-missing",
+            "op": "remove",
+            "path": "/stamp/evidence_refs"
+          },
+          {
+            "id": "expired",
+            "op": "replace",
+            "path": "/now",
+            "value": "2026-12-10T12:00:00Z"
+          },
+          {
+            "id": "invented-reservation",
+            "op": "add",
+            "path": "/stamp/attempt",
+            "value": "invented-attempt"
+          }
         ]
       },
       "expected": {
         "base_readiness": "READY",
-        "all_variants_readiness": "CHECK"
+        "satisfied_by": "decision-condition-1",
+        "base_holder_state": "unheld",
+        "reservation_created": false,
+        "all_variants_readiness": "CHECK",
+        "variants": {
+          "wrong-task": "CHECK",
+          "wrong-gate": "CHECK",
+          "wrong-source": "CHECK",
+          "card-source-changed": "CHECK",
+          "wrong-checker": "CHECK",
+          "wrong-authority": "CHECK",
+          "condition-changed": "CHECK",
+          "evidence-missing": "CHECK",
+          "evidence-ref-missing": "CHECK",
+          "expired": "CHECK",
+          "invented-reservation": "CHECK"
+        }
       },
-      "note": ""
+      "note": "Specification trace, not execution: each JSON Pointer operation independently changes a fresh copy of the input (never the expected output). The unchanged card has no reservation; the trusted authority and evidence observations come from fake external ports, not a stamp's self-attestation. The TD-7 state reader must resolve them and validate the actual closed condition kind; TD-4 V03's valid-D05 and J01's stamped row reuse this input/result. A failed stamp leaves the clause unresolved and no variant creates custody."
     },
     {
       "id": "D06",
@@ -2033,15 +5787,191 @@
           "worker-1",
           "worker-2"
         ],
-        "both_observed_unheld": true
+        "both_observed_unheld": true,
+        "cross_route_variants": {
+          "task": "task:alpha/A-1",
+          "initial_custody": null,
+          "topology": "A03/disjoint",
+          "callers": [
+            {
+              "id": "call-a",
+              "holder": "worker-1",
+              "task": "task:alpha/A-1",
+              "route": "r1",
+              "pool": "p1",
+              "operation_id": "claim-a",
+              "allocation_id": "alloc-a",
+              "expected_revision": 7,
+              "event_id": "reserve-a"
+            },
+            {
+              "id": "call-b",
+              "holder": "worker-2",
+              "task": "task:alpha/A-1",
+              "route": "r2",
+              "pool": "p2",
+              "operation_id": "claim-b",
+              "allocation_id": "alloc-b",
+              "expected_revision": 7,
+              "event_id": "reserve-b"
+            }
+          ],
+          "both_preview_unheld_before_commit": true,
+          "variants": [
+            {
+              "id": "confirmed",
+              "order": [
+                "call-a",
+                "call-b"
+              ],
+              "first_post": "confirmed",
+              "board_after_first": [
+                "reserve-a"
+              ]
+            },
+            {
+              "id": "reverse",
+              "order": [
+                "call-b",
+                "call-a"
+              ],
+              "first_post": "confirmed",
+              "board_after_first": [
+                "reserve-b"
+              ]
+            },
+            {
+              "id": "unknown-post",
+              "order": [
+                "call-a",
+                "call-b"
+              ],
+              "first_post": "unknown",
+              "board_coverage": "complete",
+              "board_after_first": [],
+              "first_capacity_observation": {
+                "pool": "p1",
+                "store_identity": "store:p1",
+                "revision": 8,
+                "coverage": "complete",
+                "receipt": {
+                  "operation_id": "claim-a",
+                  "allocation_id": "alloc-a",
+                  "task": "task:alpha/A-1",
+                  "route": "r1",
+                  "pool": "p1",
+                  "expected_event_id": "reserve-a",
+                  "outcome": "unknown"
+                }
+              },
+              "reconcile": {
+                "verified_event": "reserve-a",
+                "operation_id": "claim-a",
+                "allocation_id": "alloc-a",
+                "task": "task:alpha/A-1",
+                "attempt": "reserve-a",
+                "pool": "p1"
+              }
+            },
+            {
+              "id": "unknown-coverage",
+              "order": [
+                "call-b"
+              ],
+              "board_coverage": "complete",
+              "board_after_first": [],
+              "other_relevant_store": {
+                "pool": "p1",
+                "coverage": "unavailable"
+              }
+            }
+          ]
+        }
       },
       "expected": {
         "holder": "worker-1",
         "reservation_posts": 1,
         "worker_2_refusal": "task-held",
-        "refusal_names_reservation": true
+        "refusal_names_reservation": true,
+        "cross_route_variants": {
+          "confirmed": {
+            "holder": "worker-1",
+            "attempt": "reserve-a",
+            "refused": "call-b",
+            "refusal": "task-held",
+            "reservation_posts": 1,
+            "allocation_receipts": 1,
+            "charges": {
+              "p1": 1,
+              "p2": 0
+            },
+            "starts": {
+              "p1": 1,
+              "p2": 0
+            }
+          },
+          "reverse": {
+            "holder": "worker-2",
+            "attempt": "reserve-b",
+            "refused": "call-a",
+            "refusal": "task-held",
+            "reservation_posts": 1,
+            "allocation_receipts": 1,
+            "charges": {
+              "p1": 0,
+              "p2": 1
+            },
+            "starts": {
+              "p1": 0,
+              "p2": 1
+            }
+          },
+          "unknown-post": {
+            "before_reconciliation": {
+              "authoritative_attempt": null,
+              "custody_intent": "claim-a",
+              "refused": "call-b",
+              "refusal": "pending-or-unknown custody",
+              "reservation_posts": 1,
+              "allocation_receipts": 1,
+              "charges": {
+                "p1": 1,
+                "p2": 0
+              },
+              "unknown_charge": 1,
+              "starts": {
+                "p1": 1,
+                "p2": 0
+              }
+            },
+            "after_reconciliation": {
+              "holder": "worker-1",
+              "attempt": "reserve-a",
+              "reservation_posts": 1,
+              "allocation_receipts": 1,
+              "charges": {
+                "p1": 1,
+                "p2": 0
+              },
+              "unknown_charge": 0,
+              "starts": {
+                "p1": 1,
+                "p2": 0
+              },
+              "second_claim_refusal": "task-held",
+              "retry_new_posts": 0
+            }
+          },
+          "unknown-coverage": {
+            "refused": "call-b",
+            "refusal": "unknown relevant custody coverage",
+            "new_receipts": 0,
+            "new_starts": 0,
+            "new_posts": 0
+          }
+        }
       },
-      "note": ""
+      "note": "RS1.5: two callers choose routes in different valid disjoint pools with independent capacity revisions. Both hold the same canonical TaskRef guard before the selected pool lock. Revalidate exact-task board custody and RS1.3 task-relevant pending receipts across both pools; no event is fabricated for an unknown POST. The loser must not consume capacity or a start. Missing relevant store coverage and failure to acquire the common guard refuse; distinct tasks in A03 still progress independently."
     },
     {
       "id": "C04",
@@ -2579,40 +6509,217 @@
       "id": "Q02",
       "owner": "TD-6b",
       "family": "queues",
-      "title": "Acknowledgement alone clears neither ask nor tool fault",
+      "title": "Typed non-task scope signals survive ACK and invalid resolutions, clear exactly",
       "input": {
-        "items": [
-          {
-            "id": "ask-1",
-            "decider": "lead",
-            "kind": "REQUEST"
-          },
-          {
-            "id": "fault-1",
-            "owner": "lead",
-            "kind": "TOOL-FAULT"
-          }
+        "fixture_reference": "E13",
+        "typed_snapshot_inputs": "Use E13.expected.roots and resolved_roots with each checkpoint's open/resolved sets to construct the TD-7 typed ScopeSignal inputs; retain exact subject, owner, resolution and coverage. No native-message parser in the queue. R repeats with actual E13 reader output.",
+        "checkpoint_prefixes": [
+          2,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12
         ],
-        "events": [
-          {
-            "id": "status-1",
-            "reply_to": "ask-1",
-            "kind": "STATUS"
-          },
-          {
-            "id": "ack-1",
-            "reply_to": "fault-1",
-            "kind": "ACK"
-          },
-          {
-            "id": "answer-1",
-            "reply_to": "ask-1",
-            "kind": "authorized-answer",
-            "actor": "lead"
-          }
-        ]
+        "scope": "release:fixture",
+        "role_filter": "role:release-fixture/lead"
       },
       "expected": {
+        "checkpoints": [
+          {
+            "prefix": 2,
+            "open_root_ids": [
+              "ask-1",
+              "fault-1"
+            ],
+            "base_queue_root_ids": [
+              "ask-1",
+              "fault-1"
+            ],
+            "base_owner_per_root": {
+              "ask-1": "role:release-fixture/lead",
+              "fault-1": "role:release-fixture/lead"
+            },
+            "base_copies_per_root": {
+              "ask-1": 1,
+              "fault-1": 1
+            },
+            "resolved_root_ids": []
+          },
+          {
+            "prefix": 4,
+            "open_root_ids": [
+              "ask-1",
+              "fault-1"
+            ],
+            "base_queue_root_ids": [
+              "ask-1",
+              "fault-1"
+            ],
+            "base_owner_per_root": {
+              "ask-1": "role:release-fixture/lead",
+              "fault-1": "role:release-fixture/lead"
+            },
+            "base_copies_per_root": {
+              "ask-1": 1,
+              "fault-1": 1
+            },
+            "resolved_root_ids": []
+          },
+          {
+            "prefix": 5,
+            "open_root_ids": [
+              "ask-1",
+              "fault-1"
+            ],
+            "base_queue_root_ids": [
+              "ask-1",
+              "fault-1"
+            ],
+            "base_owner_per_root": {
+              "ask-1": "role:release-fixture/lead",
+              "fault-1": "role:release-fixture/lead"
+            },
+            "base_copies_per_root": {
+              "ask-1": 1,
+              "fault-1": 1
+            },
+            "resolved_root_ids": []
+          },
+          {
+            "prefix": 6,
+            "open_root_ids": [
+              "ask-1",
+              "fault-1"
+            ],
+            "base_queue_root_ids": [
+              "ask-1",
+              "fault-1"
+            ],
+            "base_owner_per_root": {
+              "ask-1": "role:release-fixture/lead",
+              "fault-1": "role:release-fixture/lead"
+            },
+            "base_copies_per_root": {
+              "ask-1": 1,
+              "fault-1": 1
+            },
+            "resolved_root_ids": []
+          },
+          {
+            "prefix": 7,
+            "open_root_ids": [
+              "ask-1",
+              "fault-1"
+            ],
+            "base_queue_root_ids": [
+              "ask-1",
+              "fault-1"
+            ],
+            "base_owner_per_root": {
+              "ask-1": "role:release-fixture/lead",
+              "fault-1": "role:release-fixture/lead"
+            },
+            "base_copies_per_root": {
+              "ask-1": 1,
+              "fault-1": 1
+            },
+            "resolved_root_ids": []
+          },
+          {
+            "prefix": 8,
+            "open_root_ids": [
+              "ask-1",
+              "fault-1"
+            ],
+            "base_queue_root_ids": [
+              "ask-1",
+              "fault-1"
+            ],
+            "base_owner_per_root": {
+              "ask-1": "role:release-fixture/lead",
+              "fault-1": "role:release-fixture/lead"
+            },
+            "base_copies_per_root": {
+              "ask-1": 1,
+              "fault-1": 1
+            },
+            "resolved_root_ids": []
+          },
+          {
+            "prefix": 9,
+            "open_root_ids": [
+              "ask-1",
+              "fault-1"
+            ],
+            "base_queue_root_ids": [
+              "ask-1",
+              "fault-1"
+            ],
+            "base_owner_per_root": {
+              "ask-1": "role:release-fixture/lead",
+              "fault-1": "role:release-fixture/lead"
+            },
+            "base_copies_per_root": {
+              "ask-1": 1,
+              "fault-1": 1
+            },
+            "resolved_root_ids": []
+          },
+          {
+            "prefix": 10,
+            "open_root_ids": [
+              "ask-1",
+              "fault-1"
+            ],
+            "base_queue_root_ids": [
+              "ask-1",
+              "fault-1"
+            ],
+            "base_owner_per_root": {
+              "ask-1": "role:release-fixture/lead",
+              "fault-1": "role:release-fixture/lead"
+            },
+            "base_copies_per_root": {
+              "ask-1": 1,
+              "fault-1": 1
+            },
+            "resolved_root_ids": []
+          },
+          {
+            "prefix": 11,
+            "open_root_ids": [
+              "fault-1"
+            ],
+            "base_queue_root_ids": [
+              "fault-1"
+            ],
+            "base_owner_per_root": {
+              "fault-1": "role:release-fixture/lead"
+            },
+            "base_copies_per_root": {
+              "fault-1": 1
+            },
+            "resolved_root_ids": [
+              "ask-1"
+            ]
+          },
+          {
+            "prefix": 12,
+            "open_root_ids": [],
+            "base_queue_root_ids": [],
+            "base_owner_per_root": {},
+            "base_copies_per_root": {},
+            "resolved_root_ids": [
+              "ask-1",
+              "fault-1"
+            ]
+          }
+        ],
         "after_first_two": [
           "ask-1",
           "fault-1"
@@ -2620,10 +6727,12 @@
         "after_authorized_answer": [
           "fault-1"
         ],
-        "fault_base_owner": "lead",
-        "fault_base_copies": 1
+        "after_authorized_repair": [],
+        "fault_base_owner": "role:release-fixture/lead",
+        "fault_base_copies": 1,
+        "queue_board_reads": 0
       },
-      "note": ""
+      "note": "The same root identity is used at every checkpoint, including when a scope or role view is filtered. ACK/STATUS and each independent bad resolution must leave the two base obligations open; closing either changes only its own predicate."
     },
     {
       "id": "Q03",
@@ -2706,14 +6815,20 @@
       "id": "Q05",
       "owner": "TD-6b",
       "family": "queues",
-      "title": "Two-slot orchestrator hold is its own next-action obligation",
+      "title": "Two elapsed opportunities open the orchestrator's own next-action obligation",
       "input": {
         "next_mover": "orchestrator",
-        "elapsed_declared_opportunities": 2,
+        "due_rule": {
+          "elapsed_opportunities": 2
+        },
+        "elapsed_opportunities": 2,
+        "served_slots": 0,
         "card": "task:alpha/A-1",
         "latest_stop": "proof-p2"
       },
       "expected": {
+        "due_basis": "elapsed_opportunities",
+        "served_slots": 0,
         "base_owner": "orchestrator",
         "root_event": "proof-p2",
         "allowed_actions": [
@@ -2722,7 +6837,7 @@
         ],
         "obligations": 1
       },
-      "note": ""
+      "note": "the obligation opens on elapsed schedule evidence from HB's slot table at zero served ticks; served_slots is recorded as evidence only and is not the due basis (trace in H05)"
     },
     {
       "id": "Q06",
@@ -2878,7 +6993,19 @@
           "H02",
           "D05",
           "V03"
-        ]
+        ],
+        "stamped_input": {
+          "task": "task:alpha/stamped",
+          "fixture": "D05",
+          "variant": "unchanged",
+          "holder_state": "unheld",
+          "reservation_attempt": null
+        },
+        "additional_capacity_trace": {
+          "fixture": "A08.input.cap_one_trace",
+          "oracle": "A08.expected.cap_one_trace",
+          "execution": "real TD-2b durable store and registration, fresh read_dispatch per checkpoint with fake HB board observations, then admission preview, flow and pulse on the same immutable snapshot; attempt another allocation through real commit, reconcile original exact operation, reopen store, and test lagging frontier; no mocked dispatch reader, projection or views"
+        }
       },
       "expected": {
         "all_readers_same_readiness_and_state": true,
@@ -2892,9 +7019,38 @@
           "ready"
         ],
         "stamped_wait_reason": "shared-cap",
-        "cap_wait_does_not_change_readiness": "READY"
+        "cap_wait_does_not_change_readiness": "READY",
+        "additional_capacity_trace": {
+          "all_consumers_match_each_A08_component_and_total": true,
+          "flow_writer_charge_by_checkpoint": [
+            1,
+            1,
+            1,
+            1,
+            1
+          ],
+          "pulse_writer_charge_by_checkpoint": [
+            1,
+            1,
+            1,
+            1,
+            1
+          ],
+          "admission_writer_charge_by_checkpoint": [
+            1,
+            1,
+            1,
+            1,
+            1
+          ],
+          "other_allocation_refused_at_every_checkpoint": true,
+          "original_operation_total_post_count": 1,
+          "no_fabricated_reservation_on_empty_board": true,
+          "no_loss_or_double_count_on_reconcile": true,
+          "unknown_coverage_blocks_affected_allocations": true
+        }
       },
-      "note": ""
+      "note": "Derive the stamped row from D05's real condition reader before admission, not from its expected READY value. The semantic_fixture_cards are expected state/readiness/eligibility oracles for the joined components, not injected computed results. V03 references the same D05 input. Run both the original per-card example and the separate A08 cap-one trace, using real package interfaces at R. The prior pool-cap-two assertions are unchanged."
     },
     {
       "id": "J02",
@@ -2956,16 +7112,23 @@
           "Q01",
           "Q02",
           "Q03",
-          "Q07"
+          "Q07",
+          "E13"
         ],
         "all_production_components": true,
-        "fake_external_ports_only": true
+        "fake_external_ports_only": true,
+        "scope_ingress": "Run each E13 raw-native prefix through actual HB registered forms and TD-7 dispatch.snapshot, then real TD-6b queues (and view filters); compare the independent Q02 checkpoint oracles, no typed signal injection."
       },
       "expected": {
         "base_owner_count_per_signal": 1,
         "missing_routes": 0,
         "duplicate_base_owners": 0,
-        "overdue_escalation_reuses_id": true
+        "overdue_escalation_reuses_id": true,
+        "scope_ingress_oracle": "Q02.expected.checkpoints",
+        "scope_reader_calls_per_invocation": 1,
+        "scope_logical_board_observations_per_invocation": 1,
+        "scope_task_count": 0,
+        "scope_writer_charge": 0
       },
       "note": ""
     },
@@ -2988,16 +7151,127 @@
         "cases": [
           "success",
           "refused",
-          "unknown"
-        ]
+          "unknown",
+          "scope-ingress-E13"
+        ],
+        "scope_ingress": "Invoke real task queue at release/lead role for every E13 native prefix via the normal CLI/invocation reader, including wrong-scope/actor/subject and exact answer/repair. Reuse its snapshot for projections within each invocation; do not inject Q02 typed facts."
       },
       "expected": {
         "reader_calls_per_invocation": 1,
         "printed_output_parsers": 0,
         "effects_in_read_or_dry_run": 0,
-        "missing_evidence_passes": 0
+        "missing_evidence_passes": 0,
+        "scope_ingress_oracle": "Q02.expected.checkpoints",
+        "scope_logical_board_observations_per_invocation": 1,
+        "scope_queue_secondary_reads": 0,
+        "scope_provider_posts": 0
       },
       "note": ""
+    },
+    {
+      "id": "J05",
+      "owner": "R",
+      "family": "join",
+      "title": "Release ends custody, not the open task: READY dispatcher mover, owner-only retains owner, done not startable",
+      "input": {
+        "tasks": [
+          {
+            "task": "task:alpha/A-rel",
+            "lifecycle": "open",
+            "execution_location": "worker-eligible",
+            "explicit_gate_owner": null,
+            "other_readiness_gates": "pass",
+            "before_release": {
+              "state": "active",
+              "holder": "actor:alpha/worker-1/session-worker-1/g1",
+              "attempt": "reserve-rel1",
+              "next_mover": "actor:alpha/worker-1/session-worker-1/g1",
+              "writer_charge": 1
+            },
+            "release": {
+              "kind": "released",
+              "attempt": "reserve-rel1",
+              "holder": "actor:alpha/worker-1/session-worker-1/g1",
+              "actor": "actor:alpha/dispatcher/session-dispatch-a/g1",
+              "reason": "holder stopped; card split"
+            }
+          },
+          {
+            "task": "task:alpha/A-owner",
+            "lifecycle": "open",
+            "execution_location": "owner-computer",
+            "explicit_gate_owner": "actor:workspace/owner/session-owner/g1",
+            "other_readiness_gates": "pass",
+            "before_release": {
+              "state": "unheld",
+              "holder": null,
+              "attempt": null,
+              "next_mover": "actor:workspace/owner/session-owner/g1",
+              "writer_charge": 0
+            },
+            "release": null
+          },
+          {
+            "task": "task:alpha/A-done",
+            "lifecycle": "done",
+            "execution_location": "worker-eligible",
+            "explicit_gate_owner": null,
+            "other_readiness_gates": "pass",
+            "before_release": {
+              "state": "done",
+              "holder": null,
+              "attempt": null,
+              "next_mover": null,
+              "writer_charge": 0
+            },
+            "release": null
+          }
+        ]
+      },
+      "expected": {
+        "tasks": {
+          "task:alpha/A-rel": {
+            "state": "released",
+            "lifecycle": "open",
+            "holder": null,
+            "attempt": null,
+            "next_mover": "actor:alpha/dispatcher/session-dispatch-a/g1",
+            "writer_charge": 0,
+            "readiness": "READY",
+            "eligible_for_admission": true,
+            "startable": true,
+            "queue_owner": "actor:alpha/dispatcher/session-dispatch-a/g1"
+          },
+          "task:alpha/A-owner": {
+            "state": "unheld",
+            "lifecycle": "open",
+            "holder": null,
+            "attempt": null,
+            "next_mover": "actor:workspace/owner/session-owner/g1",
+            "writer_charge": 0,
+            "readiness": "CHECK",
+            "eligible_for_admission": false,
+            "startable": false,
+            "queue_owner": "actor:workspace/owner/session-owner/g1"
+          },
+          "task:alpha/A-done": {
+            "state": "done",
+            "lifecycle": "done",
+            "holder": null,
+            "attempt": null,
+            "next_mover": null,
+            "writer_charge": 0,
+            "readiness": "DONE",
+            "eligible_for_admission": false,
+            "startable": false,
+            "queue_owner": null
+          }
+        },
+        "old_custody_retained": false,
+        "holder_readiness_admission_queue_agree": true,
+        "writer_charge_total": 0
+      },
+      "note": "Release ends the named attempt's custody only. H01 (TD-2a holder projection), readiness, admission eligibility and the role queue all read the same next_mover: dispatcher for the open eligible task after active -> released (READY when other gates pass), the owner for the owner-only task, which is unheld with the owner as mover from the start and never worker-admitted, and none for terminal done, which is not startable."
     }
   ]
 }
