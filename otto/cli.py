@@ -91,6 +91,51 @@ def _parser() -> argparse.ArgumentParser:
     add_run_arguments(prepare, require_record=False)
     check_start = run_commands.add_parser("check-start", help="refuse a run whose record mismatches the pinned source")
     add_run_arguments(check_start, require_record=True)
+    board = commands.add_parser("board", help="read and watch a GitHub issue board")
+    board_commands = board.add_subparsers(dest="board_command", required=True)
+
+    def _board_target(parser):
+        parser.add_argument("--repo", required=True, help="owner/name of the board repository")
+        parser.add_argument("--issue", type=int, required=True, help="root board issue number")
+        parser.add_argument("--run", required=True, help="expected run in the board envelope")
+        parser.add_argument("--board", help="logical board id, when the chain declares one")
+        parser.add_argument("--to", required=True, dest="recipient_role",
+                            help="recipient role to classify messages for")
+        parser.add_argument("--to-session", help="exact recipient session, when bound")
+        parser.add_argument("--cache-dir", type=Path,
+                            help="conditional-request cache directory")
+        parser.add_argument("--trusted-author", action="append",
+                            help="allowlisted GitHub login; repeat for each trusted author")
+        parser.add_argument("--actionable-type", action="append",
+                            help="declared type that may wake this recipient; repeat as needed")
+
+    board_read = board_commands.add_parser(
+        "read", help="read board comments classified for a recipient (read-only)")
+    _board_target(board_read)
+    board_read.add_argument("--scan", action="append", default=[], metavar="ISSUE:COMMENT_ID",
+                            help="observation cursor for one segment; repeatable")
+    board_read.add_argument("--watermark", action="append", default=[],
+                            metavar="ISSUE:COMMENT_ID",
+                            help="pre-launch watermark for one segment; repeatable")
+    board_read.add_argument("--json", action="store_true")
+
+    board_watch = board_commands.add_parser(
+        "watch", help="perform one journalled watch poll; schedule subsequent polls at configured slots")
+    _board_target(board_watch)
+    board_watch.add_argument("--state", type=Path, required=True,
+                             help="durable per-recipient delivery state file")
+    board_watch.add_argument("--capture-watermark", action="store_true",
+                             help="on first creation, save the pre-launch watermark in the state")
+    board_watch.add_argument("--json", action="store_true")
+
+    board_mark = board_commands.add_parser(
+        "watermark", help="print the per-segment watermark to save before launch (read-only)")
+    board_mark.add_argument("--repo", required=True)
+    board_mark.add_argument("--issue", type=int, required=True)
+    board_mark.add_argument("--run", required=True)
+    board_mark.add_argument("--board")
+    board_mark.add_argument("--cache-dir", type=Path)
+    board_mark.add_argument("--json", action="store_true")
 
     transition = commands.add_parser("transition", help="validate and apply a named transition")
     transition.add_argument("--dry-run", action="store_true", help="show edits and posts without applying")
@@ -924,6 +969,109 @@ def _guidance(args) -> int:
     return 0
 
 
+def _board_marks(values) -> dict:
+    marks = {}
+    for value in values or ():
+        issue, sep, comment = value.partition(":")
+        if (not sep or not issue.isascii() or not issue.isdigit() or int(issue) < 1
+                or not comment.isascii() or not comment.isdigit()):
+            raise ValueError(f"board mark must be ISSUE:COMMENT_ID, got {value!r}")
+        if int(issue) in marks:
+            raise ValueError(f"duplicate board mark for issue {issue}")
+        marks[int(issue)] = int(comment)
+    return marks
+
+
+def _board_command(args) -> int:
+    """`otto board read|watch|watermark` (HB-2a). Read-only except watch's
+    own durable delivery-state file; no host adapter is configured here yet
+    (HB-3), so watch journals and reports pending instead of signalling."""
+    from . import boards
+
+    reader = boards.default_board_reader(cache_dir=args.cache_dir)
+    if args.board_command == "watermark":
+        marks = boards.capture_watermark(
+            reader, repository=args.repo, root_issue=args.issue, run=args.run,
+            logical_board=args.board)
+        if args.json:
+            print(json.dumps({"watermark": {str(k): v for k, v in marks.items()},
+                              "cache": reader.stats}, sort_keys=True))
+        else:
+            for segment, comment_id in marks.items():
+                print(f"issue {segment}: {comment_id}")
+            print(f"cache: requests={reader.stats['requests']} "
+                  f"hits={reader.stats['cache_hits']} misses={reader.stats['cache_misses']}")
+        return 0
+    extra_types = (load_workspace(args.root, validate_registrations=False)
+                   .config.board_type_extensions if (args.root / "otto.toml").is_file() else {})
+    if args.actionable_type:
+        unknown = set(args.actionable_type) - set(boards.board_types(extra_types))
+        if unknown:
+            raise ValueError(f"unknown actionable board types: {', '.join(sorted(unknown))}")
+    policy = {"extra_types": extra_types, "actionable_types": args.actionable_type,
+              "trusted_authors": args.trusted_author}
+    if args.board_command == "read":
+        result = boards.read_board(
+            reader, repository=args.repo, root_issue=args.issue, run=args.run,
+            logical_board=args.board, recipient_role=args.recipient_role,
+            recipient_session=args.to_session,
+            scan=_board_marks(args.scan), watermark=_board_marks(args.watermark), **policy)
+        if args.json:
+            print(json.dumps({
+                "segments": list(result.segments),
+                "proposed_scan": {str(k): v for k, v in result.proposed_scan.items()},
+                "complete": result.complete, "coverage": result.coverage,
+                "cache": result.cache_stats,
+                "messages": [{
+                    "comment_id": m.comment_id, "segment_issue": m.segment_issue,
+                    "author": m.author, "url": m.url,
+                    "classification": m.classification, "reason": m.reason,
+                    "body": m.body,
+                    "logical_id": m.logical_id,
+                    "type": m.message.message_type if m.message else None,
+                } for m in result.messages]}, sort_keys=True))
+        else:
+            for m in result.messages:
+                kind = m.message.message_type if m.message else "unparsed"
+                print(f"#{m.comment_id} issue {m.segment_issue} {m.classification} "
+                      f"{kind} {m.logical_id or '-'}: {m.reason}")
+                print(m.body, end="\n" if not m.body.endswith("\n") else "")
+            scan = " ".join(f"{k}:{v}" for k, v in sorted(result.proposed_scan.items()))
+            print(f"proposed scan: {scan or '(none)'}")
+            print(f"cache: requests={result.cache_stats['requests']} "
+                  f"hits={result.cache_stats['cache_hits']} "
+                  f"misses={result.cache_stats['cache_misses']}")
+        return 0
+    # watch
+    state = boards.initial_delivery_state(
+        repository=args.repo, root_issue=args.issue, run=args.run,
+        recipient_role=args.recipient_role, recipient_session=args.to_session,
+        logical_board=args.board)
+    result = boards.watch_board_file(
+        reader, args.state, state, capture=args.capture_watermark, **policy)
+    if args.json:
+        print(json.dumps({
+            "outcome": result.outcome.status if result.outcome else None,
+            "batch": [m.comment_id for m in result.batch],
+            "frontier": [result.state.frontier_segment,
+                         result.state.frontier_comment_id],
+            "scan": {str(k): v for k, v in result.state.scan.items()},
+            "pending": [e.key for e in result.pending],
+            "conflicts": [e.key for e in result.conflicts],
+            "next_mover": result.next_mover,
+            "cache": result.read.cache_stats}, sort_keys=True))
+    else:
+        for m in result.read.messages:
+            print(f"#{m.comment_id} issue {m.segment_issue} {m.classification}: {m.reason}")
+        print(f"outcome: {result.outcome.status if result.outcome else '(no batch)'}")
+        print(f"frontier: issue {result.state.frontier_segment} "
+              f"comment {result.state.frontier_comment_id}")
+        print(f"pending: {len(result.pending)}")
+        if result.next_mover:
+            print(f"next mover: {result.next_mover}")
+    return 3 if result.pending else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     """Dispatch an Otto command and return its exit status."""
     parser = _parser()
@@ -967,6 +1115,8 @@ def main(argv: list[str] | None = None) -> int:
             from .runs import run_command
             workspace = load_workspace(args.root, validate_registrations=False)
             return run_command(workspace, args)
+        if args.command == "board":
+            return _board_command(args)
         workspace = load_workspace(args.root, validate_registrations=False)
         return _dispatch(args, workspace)
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as exc:
