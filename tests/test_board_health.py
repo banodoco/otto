@@ -288,6 +288,53 @@ class QuietTests(unittest.TestCase):
         self.assertIn("missed 1 of 1", quiet[0]["observed"])
 
 
+    def test_future_and_conflicting_tick_evidence_never_enters_roster(self):
+        settings = self._single_slot_settings()
+        at = lambda hh, mm: NOW.replace(hour=hh, minute=mm)
+        cases = [
+            ("tick-started: 2026-12-10T10:20:00Z\n", {}),
+            ("slot: s1\nslot-id: s2\n", {}),
+            ("scheduled-for: 2026-12-10T10:00:00Z\n"
+             "tick-started: 2026-12-10T10:05:00Z\n",
+             {"scheduled_for": at(9, 30)}),
+            ("tick-started: 2026-12-10T10:05:00Z\n"
+             "tick-started:\n", {}),
+        ]
+        for body, metadata in cases:
+            for now in (at(10, 10), at(10, 30)):
+                with self.subTest(body=body, now=now):
+                    tick = obs(msg("bad-tick", kind="TICK", body=body),
+                               1, at(10, 5), **metadata)
+                    report = board_health([tick], settings, now=now)
+                    self.assertIsNone(report["roster"][0]["last_tick_at"])
+                    self.assertEqual(report["signal_coverage"]["quiet"]["state"],
+                                     "unevaluable")
+
+    def test_fixture_tick_metadata_cannot_silently_override(self):
+        settings = self._single_slot_settings()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, "ticks.json")
+            tick = {"message": format_message(
+                        msg("t", kind="TICK", body=""), extra_types=EXTRA),
+                    "observed_at": "2026-12-10T10:05:00Z",
+                    "tick": {"started_at": "2026-12-10T10:05:00Z"}}
+            for flat in ("", "nonsense", "2026-12-10T09:55:00Z"):
+                with self.subTest(flat=flat):
+                    path.write_text(json.dumps([{**tick, "tick_started_at": flat}]),
+                                    encoding="utf-8")
+                    report = board_health(load_fixture(path, extra_types=EXTRA),
+                                          settings, now=NOW.replace(hour=10, minute=10))
+                    self.assertEqual(signals(report, "quiet")[0]["coverage"], "unknown")
+                    self.assertIsNone(report["roster"][0]["last_tick_at"])
+            # Identical explicit sources are not a conflict.
+            path.write_text(json.dumps([{**tick, "tick_started_at":
+                                        "2026-12-10T10:05:00Z"}]), encoding="utf-8")
+            report = board_health(load_fixture(path, extra_types=EXTRA), settings,
+                                  now=NOW.replace(hour=10, minute=10))
+            self.assertEqual(signals(report, "quiet"), [])
+            self.assertEqual(report["roster"][0]["last_tick_at"],
+                             "2026-12-10T10:05:00+00:00")
+
 class AskTests(unittest.TestCase):
     def ask(self, when, message_id="ask-1"):
         return obs(msg(message_id, kind="REQUEST", body="decision please\n"),
@@ -654,6 +701,31 @@ class MergeTests(unittest.TestCase):
         report = board_health([required], settings, now=NOW)
         self.assertEqual(len(signals(report, "merge-without-review")), 1)
 
+
+    def test_missing_round_and_empty_review_context_are_not_wildcards(self):
+        settings = self._assigned_settings()
+        review = self.review(
+            2, NOW - timedelta(hours=1),
+            body="task: HB-9\nhead: abc123\nverdict: ACCEPT\n"
+                 "receipt: rcpt-1\nworkflow: standard\nround: r1\n")
+        merge = self.merge("task: HB-9\nhead: abc123\nevidence: proof-1\n"
+                           "workflow: standard\n")
+        self.assertEqual(len(signals(board_health([merge, review], settings,
+                         now=NOW), "merge-without-review")), 1)
+        # Named workflow/round cannot be verified solely by global roles.
+        roles = health_settings({"reviewer_roles": ["manager"],
+                                 "review_workflows": {"standard": "required"}})
+        self.assertEqual(len(signals(board_health(
+            [self._workflow_merge(), review], roles, now=NOW),
+            "merge-without-review")), 1)
+        # An empty candidate must never match another empty candidate.
+        merge = self.merge("task: HB-9\nhead:\nevidence: proof-1\n")
+        review = self.review(
+            2, NOW - timedelta(hours=1),
+            body="task: HB-9\nhead:\nverdict: ACCEPT\nreceipt: rcpt-1\n")
+        report = board_health([merge, review], roles, now=NOW)
+        self.assertEqual(len(signals(report, "closed-line")), 1)
+        self.assertEqual(len(signals(report, "merge-without-review")), 1)
 
 class MovedDependencyTests(unittest.TestCase):
     def settings(self, pin="aaa111"):
@@ -1062,6 +1134,76 @@ class MovedDependencyTests(unittest.TestCase):
             self.assertEqual(dep.releases, ("release:release-1",))
             self.assertEqual(dep.lanes, ("lane:lane-1", "lane:lane-2"))
 
+
+    def test_kind_qualified_records_do_not_collapse_under_bare_alias(self):
+        from otto.ids import RecordRef, SourceLocation
+        from otto.records import Record, RecordBatch
+
+        a = Record(RecordRef("dependency", "DT-1"),
+                   SourceLocation("deps/dt.md", 1), fields={"Pin": "a"})
+        b = Record(RecordRef("project", "DT-1"),
+                   SourceLocation("projects/dt/plan.md", 1), fields={"Pin": "b"})
+        for records in ((a, b), (b, a)):
+            deps = health.dependencies_from_canonical(RecordBatch(records, ()))
+            self.assertEqual({d.name: d.pin for d in deps},
+                             {"dependency:DT-1": "a", "project:DT-1": "b"})
+            report = board_health([], health_settings({
+                "expected_dependency_pins": {"DT-1": "a",
+                                             "dependency:DT-1": "a",
+                                             "project:DT-1": "b"}}),
+                now=NOW, canonical_dependencies=deps)
+            findings = signals(report, "moved-dependency")
+            self.assertEqual(len(findings), 1)
+            self.assertEqual(findings[0]["coverage"], "unknown")
+            self.assertIn("ambiguous canonical dependency identity",
+                          findings[0]["observed"])
+
+    def test_ambiguous_task_owner_cannot_retain_record_state_or_release(self):
+        from otto.ids import RecordRef, SourceLocation
+        from otto.records import Record, RecordBatch, RelationshipRow
+
+        records, texts = self._task_pack_fixture(("owner", "consumer", "dep"))
+        owner, consumer, dependency = records
+        stale = Record(dependency.ref, dependency.source, status="open",
+                       fields={"Pin": "pin-owner", "release": "release:r1"})
+        alternate = Record(RecordRef("project", "alternate"),
+                           SourceLocation("projects/alternate/plan.md", 1),
+                           status="active")
+        texts["projects/alternate/tasks.md"] = texts["projects/owner-proj/tasks.md"]
+        lane = RecordRef("lane", "owner-lane")
+        relations = [
+            RelationshipRow(RecordRef("release", release), "has-lane", lane,
+                            "delivery", f"releases/{release}.md", 1)
+            for release in ("r1", "r2")]
+        relations.append(RelationshipRow(lane, "includes-project", owner.ref,
+                                         "included", "lane.md", 1))
+        for order, edges in (((owner, consumer, stale, alternate), relations),
+                             ((alternate, stale, consumer, owner),
+                              list(reversed(relations)))):
+            deps = health.dependencies_from_canonical(
+                RecordBatch(order, tuple(edges)), task_texts=texts)
+            dep = next(d for d in deps if d.name == "dependency:DT-1")
+            self.assertIsNone(dep.state)
+            self.assertIsNone(dep.release)
+            self.assertEqual(dep.pin, "pin-owner")
+            self.assertEqual(dep.releases, ("release:r1", "release:r2"))
+            report = board_health([], health_settings({
+                "expected_dependency_states": {"DT-1": "open"},
+                "expected_dependency_releases": {"DT-1": "release:r1"},
+                "expected_dependency_pins": {"DT-1": "pin-owner"}}),
+                now=NOW, canonical_dependencies=deps)
+            self.assertEqual(len(signals(report, "moved-dependency")), 2)
+            self.assertTrue(all(f["coverage"] == "unknown"
+                                for f in signals(report, "moved-dependency")))
+        # With one owner the state is known, but two releases still cannot
+        # select the stale explicit release from the dependency record.
+        deps = health.dependencies_from_canonical(
+            RecordBatch((owner, consumer, stale), tuple(relations)),
+            task_texts=texts)
+        dep = next(d for d in deps if d.name == "dependency:DT-1")
+        self.assertEqual(dep.state, "BLOCKED")
+        self.assertIsNone(dep.release)
+        self.assertEqual(dep.releases, ("release:r1", "release:r2"))
 
 class RosterTests(unittest.TestCase):
     def test_declared_silent_member_stays_visible_and_waits(self):

@@ -338,6 +338,7 @@ class ObservedMessage:
     reason: str = ""
     tick_started_at: datetime | None = None
     scheduled_for: datetime | None = None
+    tick_metadata_invalid: bool = False
 
     @property
     def evidence(self):
@@ -423,7 +424,7 @@ def _field_value(fields, name):
     Repeated lines for a field are ambiguous identity evidence, never a
     first-value-wins lookup."""
     values = fields.get(name, [])
-    return values[0] if len(values) == 1 else None
+    return values[0] if len(values) == 1 and values[0] else None
 
 
 def _shared_form_contract(message_type):
@@ -476,16 +477,22 @@ def _tick_evidence(observation, settings, now=None):
     fields = _body_lines(message.body)
     is_tick_type = message.message_type in settings.get("tick_types")
     has_metadata = (observation.tick_started_at is not None
-                    or observation.scheduled_for is not None)
+                    or observation.scheduled_for is not None
+                    or observation.tick_metadata_invalid)
     has_body_tick = "scheduled-for" in fields or "tick-started" in fields
     if not (is_tick_type or has_metadata or has_body_tick):
         return None
+    if observation.tick_metadata_invalid:
+        return (None, None, "invalid")
     # Ambiguous slot identity (repeated or empty tick identity lines)
     # is invalid evidence, never a first-value guess.
     for name in ("scheduled-for", "tick-started", "slot", "slot-id"):
         values = fields.get(name, [])
         if len(values) > 1 or "" in values:
             return (None, None, "invalid")
+    if "slot" in fields and "slot-id" in fields \
+            and _field_value(fields, "slot") != _field_value(fields, "slot-id"):
+        return (None, None, "invalid")
     # Body timestamps are parsed whenever the line is present (an empty
     # value is malformed, above) and must not contradict explicit
     # fixture metadata: metadata never silently wins over the body.
@@ -507,14 +514,18 @@ def _tick_evidence(observation, settings, now=None):
         if started is not None and body_started != started:
             return (None, None, "invalid")
         started = body_started
-    elif started is None:
-        # No explicit start line or metadata: a tick-typed message may
-        # use its observation time; never resurrect a malformed start
-        # line (present but empty/unparsable, handled above) into one.
+    elif started is None and is_tick_type:
+        # The observation time is a fixture witness only for an explicit
+        # tick-type message. A scheduled-for line alone proves no start.
         started = observation.observed_at
     if started is None:
         return (None, scheduled, "untimed")
-    if now is not None and started > now:
+    # A reported execution cannot start after it was observed, even if a
+    # later evaluation has caught up with that claimed future timestamp.
+    if ((now is not None and started > now)
+            or (observation.observed_at is not None
+                and started > observation.observed_at)
+            or (scheduled is not None and started < scheduled)):
         return (None, None, "invalid")
     return (started, scheduled, "valid")
 
@@ -618,8 +629,8 @@ def _quiet_findings(members, observations, settings, now, scope=None):
                 missed.append((scheduled, deadline))
         untimed_own = [o for o in own if o.observed_at is None
                        and o.tick_started_at is None]
-        if len(missed) >= threshold and (invalid_tick or untimed_tick
-                                         or (untimed_own and not ticks)):
+        if missed and (invalid_tick or untimed_tick
+                       or (untimed_own and not ticks)):
             # Untimed or malformed live evidence may contain the missing
             # ticks; never claim slots were conclusively missed from
             # timing or identity we lack.
@@ -855,7 +866,7 @@ def _accepting_review(observations, merge, settings):
     merge_fields = _body_lines(merge.message.body)
     task = _field_value(merge_fields, "task")
     head = _field_value(merge_fields, "head")
-    if task is None or head is None:
+    if not task or not head:
         return None
     # Ambiguous merge round/workflow context (repeated lines) cannot be
     # matched by an accepting review: refuse rather than treating an
@@ -892,21 +903,25 @@ def _accepting_review(observations, merge, settings):
         receipt = _field_value(fields, "receipt")
         if receipt is None or not re.fullmatch(r"\S+", receipt):
             continue
+        # Present-but-empty and repeated context are not absent context.
+        if any(name in fields and _field_value(fields, name) is None
+               for name in ("round", "workflow")):
+            continue
         review_workflow = _field_value(fields, "workflow")
-        if workflow is not None and review_workflow != workflow:
-            continue
         review_round = _field_value(fields, "round")
-        if len(fields.get("round", [])) > 1 \
-                or len(fields.get("workflow", [])) > 1:
-            continue
-        if merge_round is not None and review_round != merge_round:
+        # Context must agree on both sides, including absence. An assigned
+        # round cannot be inferred solely from the review being checked.
+        if review_workflow != workflow or review_round != merge_round:
             continue
         if assignments:
             if not any(_assignment_matches(a, message, task, head,
-                                           workflow, review_round)
+                                           workflow, merge_round)
                        for a in assignments):
                 continue
-        elif message.from_role not in reviewers:
+        elif (message.from_role not in reviewers or workflow is not None
+              or merge_round is not None):
+            # A global role is the legacy unscoped authority only. Named
+            # workflow/round contexts require an actual assignment.
             continue
         return other
     return None
@@ -938,16 +953,15 @@ def _merge_findings(observations, settings):
             (*required, "task", "head")))
         required = effective_required
         missing = [name for name in required if name not in fields]
-        ambiguous = [name for name in dict.fromkeys(required)
+        # Optional context is not required by every close form, but when
+        # supplied it must be just as unambiguous as mandatory identity.
+        checked = tuple(dict.fromkeys((*required, "round", "workflow")))
+        ambiguous = [name for name in checked
                      if len(fields.get(name, [])) > 1]
-        for identity in ("task", "head"):
-            if len(fields.get(identity, [])) > 1 and identity not in ambiguous:
-                ambiguous.append(identity)
         # Presence alone is not validity: a preserved empty occurrence
         # (``head:`` with no value, alone or after a valid line) fails
         # as an invalid field and, when repeated, as ambiguous too.
-        empty = [name for name in dict.fromkeys((*required, "task", "head"))
-                 if "" in fields.get(name, [])]
+        empty = [name for name in checked if "" in fields.get(name, [])]
         task_label = _field_value(fields, "task") or "unknown"
         if missing or ambiguous or empty:
             detail = []
@@ -1034,8 +1048,28 @@ def _moved_dependency_findings(dependencies, settings):
                 consumers_setting.get(name, "manager"),
                 "supply canonical records to evaluate moved dependencies"))
             continue
-        dependency = next((d for d in dependencies if d.matches(name)), None)
+        matches = [d for d in dependencies if d.matches(name)]
+        # A kind-qualified identity is exact. A bare alias may denote
+        # several records or tasks: never choose the first matching row.
+        exact = [d for d in matches if d.name == name]
+        if ":" in name and exact:
+            matches = exact
         configured_consumers = consumers_setting.get(name)
+        if len(matches) > 1:
+            candidates = sorted(d.name for d in matches)
+            consumers = sorted({c for d in matches for c in d.consumers}
+                               | ({configured_consumers} if configured_consumers else set()))
+            role = configured_consumers or (consumers[0] if consumers else "manager")
+            findings.append(Finding(
+                "moved-dependency", name,
+                "consumers: " + ", ".join(consumers or ["unknown consumer"]),
+                "ambiguous canonical dependency identity: " + ", ".join(candidates),
+                threshold, settings.source("expected_dependency_pins"), "warning",
+                tuple(sorted({e for d in matches for e in d.evidence}))
+                or tuple(candidates), "unknown", role,
+                "identify the dependency by its canonical kind-qualified identity"))
+            continue
+        dependency = matches[0] if matches else None
         if dependency is None:
             findings.append(Finding(
                 "moved-dependency", name,
@@ -1058,7 +1092,7 @@ def _moved_dependency_findings(dependencies, settings):
             value = getattr(dependency, fact)
             source = settings.source(f"expected_dependency_{fact}s")
             if value is None:
-                if fact == "release" and getattr(dependency, "releases", ()):
+                if fact == "release" and len(dependency.releases) > 1:
                     observed = (
                         f"canonical release of dependency {name} is "
                         f"ambiguous ({', '.join(dependency.releases)}); "
@@ -1103,247 +1137,187 @@ def _record_field(record, names):
 
 
 def dependencies_from_canonical(batch, task_texts=None):
-    """Derive current dependencies from canonical readers' output.
+    """Project current dependency facts from canonical records and task rows.
 
-    ``batch`` is a ``records.RecordBatch`` (``load_records`` output, or an
-    equivalent fixture batch): records carry pin/release/state fields and
-    ``relationships`` rows link consumers to dependencies and lanes to
-    releases. ``task_texts`` maps a record source path, a record ref, or a
-    pack ``.../tasks.md`` path to task-table text read with the canonical
-    ``templates.read_task_rows`` reader. Returns ``CanonicalDependency``
-    values keyed by record id / task id, with affected consumers from
-    relationship rows and task ``Depends on`` cells.
+    Keep record identities kind-qualified and resolve task ownership before
+    joining state, release and pin. Multiple possible owners or releases
+    remain unknown; neither record order nor a stale record value breaks ties.
     """
     from .templates import read_task_rows
 
-    records = list(getattr(batch, "records", ()) or ())
+    records = sorted(getattr(batch, "records", ()) or (),
+                     key=lambda r: (str(r.ref), r.source.path, r.source.line))
     edges = list(getattr(batch, "relationships", ()) or ())
-    task_texts = dict(task_texts or {})
+    task_texts = {str(key): value for key, value in (task_texts or {}).items()}
 
-    # Multiple relationships are permitted (a continuing lane can be
-    # referenced by several releases; a project can be included by
-    # several lanes), so preserve every lane/release instead of a
-    # scalar last-wins assignment that depends on row order.
-    lanes_of_project, releases_of_lane = {}, {}
-    incoming = {}
+    lanes_of_project, releases_of_lane, incoming = {}, {}, {}
     for edge in edges:
         incoming.setdefault(edge.target, []).append(edge)
-        if edge.kind == "includes-project":
-            # Canonical declaration: includes-project is lane -> project.
-            lanes_of_project.setdefault(edge.target, []).append(edge.source)
-        elif edge.kind == "has-lane":
-            # Canonical declaration: has-lane is release -> lane, so the
-            # release is the edge source and the lane is the target.
-            releases_of_lane.setdefault(edge.target, []).append(edge.source)
+        if edge.kind == "includes-project":  # lane -> project
+            lanes_of_project.setdefault(edge.target, set()).add(edge.source)
+        elif edge.kind == "has-lane":  # release -> lane
+            releases_of_lane.setdefault(edge.target, set()).add(edge.source)
 
-    def topology_for(project_ref):
-        """(release, releases, lanes) for a project ref, deterministically
-        sorted. ``release`` is the single canonical release when exactly
-        one applies, else None (ambiguous) with all of them preserved."""
-        lanes = sorted({str(l) for l in lanes_of_project.get(project_ref, ())})
-        releases = sorted({
-            str(r) for lane in lanes_of_project.get(project_ref, ())
-            for r in releases_of_lane.get(lane, ())})
-        release = releases[0] if len(releases) == 1 else None
-        return release, tuple(releases), tuple(lanes)
+    def topology_for(ref):
+        lanes = lanes_of_project.get(ref, set())
+        if ref in releases_of_lane:
+            lanes = lanes | {ref}
+        releases = {str(r) for lane in lanes
+                    for r in releases_of_lane.get(lane, set())}
+        return tuple(sorted(releases)), tuple(sorted(map(str, lanes)))
 
-    def release_for(project_ref):
-        return topology_for(project_ref)[0]
+    def one(values):
+        return values[0] if len(values) == 1 else None
+
+    def unique(values):
+        return tuple(sorted(set(values)))
 
     deps = {}
-
-    def ensure(name, aliases=()):
-        # Canonical record identity is kind-qualified (kind:id), never
-        # the bare id alone: a bare task id must resolve to the record
-        # entry that declares it as an alias, not collide with it.
-        dep = deps.get(name)
-        if dep is None:
-            dep = next((d for d in deps.values() if d.matches(name)), None)
-        if dep is None:
-            dep = CanonicalDependency(name=name, aliases=tuple(aliases))
-            deps[dep.name] = dep
-        return dep
-
-    def update(dep, **changes):
-        merged = {**dep.__dict__, **{k: v for k, v in changes.items()
-                                     if v is not None}}
-        deps[dep.name] = CanonicalDependency(**merged)
-
     for record in records:
         ref = record.ref
-        pin = _record_field(record, _PIN_FIELDS)
-        topo_release, topo_releases, topo_lanes = topology_for(ref)
+        releases, lanes = topology_for(ref)
         field_release = _record_field(record, ("release",))
-        release = field_release or topo_release
-        releases = tuple(dict.fromkeys(
-            ([field_release] if field_release else []) + list(topo_releases)))
-        if field_release and len(releases) > 1:
-            # A declared release field plus differing topology is
-            # ambiguous too: keep every value, select none.
-            release = None
-        state = record.status or _record_field(record, ("state",))
-        if pin is None and release is None and not releases \
-                and state is None:
-            continue
-        dep = ensure(str(ref), aliases=(ref.id,))
-        consumers = tuple(str(e.source) for e in incoming.get(ref, ()))
+        if field_release:
+            releases = unique((*releases, field_release))
+        pin = _record_field(record, _PIN_FIELDS)
         evidence = [f"{record.source.path}:{record.source.line}"]
-        location = record.field_locations.get("Pin") \
-            or record.field_locations.get("pin")
+        location = record.field_locations.get("Pin") or record.field_locations.get("pin")
         if location is not None:
             evidence.append(f"{location.path}:{location.line}")
-        if len(topo_lanes) > 1:
-            evidence.append(
-                f"canonical lanes for {ref}: {', '.join(topo_lanes)}")
+        if len(lanes) > 1:
+            evidence.append(f"canonical lanes for {ref}: {', '.join(lanes)}")
         if len(releases) > 1:
-            evidence.append(
-                f"ambiguous releases for {ref}: {', '.join(releases)}")
-        update(dep, pin=pin, release=release, state=state,
-               releases=releases or None, lanes=topo_lanes or None,
-               consumers=tuple(dict.fromkeys(
-                   (*dep.consumers, *consumers))),
-               evidence=tuple(dict.fromkeys((*dep.evidence, *evidence))))
+            evidence.append(f"ambiguous releases for {ref}: {', '.join(releases)}")
+        deps[str(ref)] = CanonicalDependency(
+            name=str(ref), pin=pin, release=one(releases),
+            state=record.status or _record_field(record, ("state",)),
+            consumers=unique(str(edge.source) for edge in incoming.get(ref, ())),
+            evidence=unique(evidence), aliases=(ref.id,),
+            releases=releases, lanes=lanes)
 
     def task_text_for(record):
-        for key in (record.source.path, str(record.ref)):
-            if key in task_texts:
-                return key, task_texts[key]
-        parent = record.source.path.rsplit("/", 1)[0] \
-            if "/" in record.source.path else ""
-        for key, text in task_texts.items():
-            if parent and key.rsplit("/", 1)[0] == parent:
-                return key, text
+        # The exact canonical sibling tasks.md takes precedence over
+        # fixture aliases. No arbitrary same-directory text is a task pack.
+        path = (Path(record.source.path).parent / "tasks.md").as_posix()
+        if path in task_texts:
+            return path, task_texts[path]
+        aliases = [(k, task_texts[k]) for k in
+                   (record.source.path, str(record.ref)) if k in task_texts]
+        if aliases and all(value == aliases[0][1] for _, value in aliases):
+            return aliases[0]
         return None, None
-
-    # A dependency task's state and release come from its OWN canonical
-    # pack, never from a consuming pack's local table -- a
-    # consumer-local row with the same id is a stale copy. Ownership is
-    # resolved from consumer context, never first-iteration wins: the
-    # dependency record's own pack wins when it defines the task; a
-    # sole defining pack owns it (including intra-pack dependencies);
-    # among several defining packs, the one that does not itself depend
-    # on the task owns it. Anything else is ambiguous ownership and is
-    # reported as explicit unknown with every candidate location, in
-    # either record order.
-    parsed_packs = []
-    seen_packs = set()
-    for record in records:
-        key, text = task_text_for(record)
-        if text is None or (key, str(record.ref)) in seen_packs:
-            continue
-        seen_packs.add((key, str(record.ref)))
-        parsed_packs.append((key, record, read_task_rows(text)))
 
     def depends_on_ids(row):
         if row.depends_on in ("", "-", "—"):
             return ()
         ids = []
         for raw in row.depends_on.split(","):
-            token = raw.strip().strip("*`")
+            token = raw.strip().strip("*" + chr(96))
             dep_id = token.split()[0] if token.split() else ""
             if dep_id and dep_id != row.task_id:
                 ids.append(dep_id)
         return tuple(ids)
 
-    # task id -> {pack key: [(record, row), ...]} defining candidates,
-    # and task id -> pack keys that consume it (a different task in
-    # that pack depends on it, or a relationship row from that pack's
-    # record targets it).
-    definitions = {}
-    consuming_packs = {}
-    pack_key_by_ref = {}
-    for key, record, rows in parsed_packs:
-        pack_key_by_ref.setdefault(str(record.ref), key)
-        for row in rows:
-            if row.task_id:
-                definitions.setdefault(row.task_id, {}) \
-                    .setdefault(key, []).append((record, row))
-            for dep_id in depends_on_ids(row):
-                consuming_packs.setdefault(dep_id, set()).add(key)
-    for edge in edges:
-        target_id = getattr(edge.target, "id", None) or str(edge.target)
-        source_key = pack_key_by_ref.get(str(edge.source))
-        if source_key is not None:
-            consuming_packs.setdefault(target_id, set()).add(source_key)
-
-    def resolve_owner(task_id):
-        """(owner, ambiguous) where owner is (key, record, row) or None.
-        Ambiguous duplicate ownership yields (None, True): callers must
-        leave state/release unknown rather than pick a pack."""
-        by_pack = definitions.get(task_id) or {}
-        if not by_pack:
-            return None, False
-        # The dependency record's own pack, when it defines the task.
-        for record in records:
-            if record.ref.id == task_id:
-                own_key, own_text = task_text_for(record)
-                if own_text is not None and own_key in by_pack \
-                        and len(by_pack) == 1:
-                    pass  # sole pack below handles it identically
-                elif own_text is not None and own_key in by_pack:
-                    rows_here = by_pack[own_key]
-                    if len({r.progress for _rec, r in rows_here}) == 1:
-                        rec, dep_row = rows_here[0]
-                        return (own_key, rec, dep_row), False
-                    return None, True
-        if len(by_pack) == 1:
-            key, candidates = next(iter(by_pack.items()))
-            if len({r.progress for _rec, r in candidates}) == 1:
-                rec, dep_row = candidates[0]
-                return (key, rec, dep_row), False
-            return None, True
-        consumers = consuming_packs.get(task_id, set())
-        non_consuming = [k for k in by_pack if k not in consumers]
-        if len(non_consuming) == 1:
-            key = non_consuming[0]
-            candidates = by_pack[key]
-            if len({r.progress for _rec, r in candidates}) == 1:
-                rec, dep_row = candidates[0]
-                return (key, rec, dep_row), False
-        return None, True
-
-    for key, record, rows in parsed_packs:
-        for row in rows:
+    definitions, consuming_packs, task_consumers, pack_by_ref = {}, {}, {}, {}
+    for record in records:
+        key, body = task_text_for(record)
+        if body is None:
+            continue
+        # Pack identity includes its canonical record, not just its path.
+        pack = (key, str(record.ref))
+        pack_by_ref[str(record.ref)] = pack
+        for row in read_task_rows(body):
             if not row.task_id:
                 continue
-            for dependency_id in depends_on_ids(row):
-                dep = ensure(dependency_id)
-                consumer = f"{record.ref} task {row.task_id}"
-                owner, ambiguous = resolve_owner(dependency_id)
-                state = None
-                evidence = [f"{key}:{row.line}"]
-                release = None
-                releases = lanes = ()
-                if owner is not None:
-                    owner_key, owner_record, dep_row = owner
-                    match = re.search(r"\[(?!x\]| \])([A-Za-z][A-Za-z-]*)\]",
-                                      dep_row.progress or "")
-                    state = match.group(1) if match else (
-                        "done" if dep_row.progress.startswith("[x]")
-                        else "open")
-                    evidence.append(f"{owner_key}:{dep_row.line}")
-                    release, releases, lanes = topology_for(owner_record.ref)
-                    if releases:
-                        releases = tuple(dict.fromkeys(
-                            (*dep.releases, *releases)))
-                        if len(releases) > 1:
-                            release = None
-                elif ambiguous:
-                    locations = sorted(
-                        f"{pack_key}:{dep_row.line}"
-                        for pack_key, cands in definitions[dependency_id].items()
-                        for _rec, dep_row in cands)
-                    evidence.append(
-                        f"ambiguous task ownership for {dependency_id}: "
-                        + ", ".join(locations))
-                update(dep, state=state or dep.state,
-                       release=release if releases
-                       else (release or dep.release),
-                       releases=releases or None, lanes=lanes or None,
-                       consumers=tuple(dict.fromkeys(
-                           (*dep.consumers, consumer))),
-                       evidence=tuple(dict.fromkeys(
-                           (*dep.evidence, *evidence))))
+            definitions.setdefault(row.task_id, {}).setdefault(pack, []).append(
+                (record, row))
+            for dep_id in depends_on_ids(row):
+                consuming_packs.setdefault(dep_id, set()).add(pack)
+                task_consumers.setdefault(dep_id, []).append((key, record, row))
+    for edge in edges:
+        source_pack = pack_by_ref.get(str(edge.source))
+        if source_pack is not None and edge.target.kind in ("task", "dependency"):
+            consuming_packs.setdefault(edge.target.id, set()).add(source_pack)
+
+    def task_dependency(task_id):
+        # An explicit task/dependency record may carry the task pin.
+        # An unrelated kind with the same bare ID must never inherit its
+        # state. If several typed candidates exist, keep a separate task
+        # projection and report the unqualified identity as ambiguous.
+        candidates = [d for d in deps.values()
+                      if task_id in d.aliases
+                      and d.name.split(":", 1)[0] in ("task", "dependency")]
+        if len(candidates) == 1:
+            return candidates[0]
+        name = f"task-table:{task_id}" if any(
+            d.matches(task_id) for d in deps.values()) else task_id
+        return CanonicalDependency(name=name, aliases=(task_id,))
+
+    def resolve_owner(task_id, dep):
+        by_pack = definitions.get(task_id, {})
+        if not by_pack:
+            return None, False
+        direct = [pack for pack in by_pack if pack[1] == dep.name]
+        if direct:
+            candidates = direct
+        elif len(by_pack) == 1:
+            candidates = list(by_pack)
+        else:
+            # A consumer's stale copy cannot displace the sole other
+            # defining pack. If that distinction is not unique, report
+            # ambiguity rather than infer an owner from row order.
+            candidates = [pack for pack in by_pack
+                          if pack not in consuming_packs.get(task_id, set())]
+        if len(candidates) != 1:
+            return None, True
+        pack = candidates[0]
+        rows = by_pack[pack]
+        if len(rows) != 1 or not rows[0][1].well_formed:
+            return None, True
+        record, row = rows[0]
+        return (pack[0], record, row), False
+
+    for task_id, uses in sorted(task_consumers.items()):
+        dep = task_dependency(task_id)
+        owner, ambiguous = resolve_owner(task_id, dep)
+        consumers = unique((*dep.consumers, *(
+            f"{record.ref} task {row.task_id}" for _, record, row in uses)))
+        evidence = list(dep.evidence) + [f"{key}:{row.line}" for key, _, row in uses]
+        state, release, releases, lanes = dep.state, dep.release, dep.releases, dep.lanes
+        if owner is not None:
+            key, record, row = owner
+            progress = row.progress or ""
+            match = re.search(r"\[(?!x\]| \])([A-Za-z][A-Za-z-]*)\]", progress)
+            state = (match.group(1) if match else
+                     "done" if progress.startswith("[x]") else
+                     "open" if progress.startswith("[ ]") else None)
+            evidence.append(f"{key}:{row.line}")
+            owner_releases, owner_lanes = topology_for(record.ref)
+            releases = unique((*releases, *owner_releases))
+            lanes = unique((*lanes, *owner_lanes))
+            release = one(releases)
+            if len(releases) > 1:
+                evidence.append(
+                    f"ambiguous releases for {task_id}: {', '.join(releases)}")
+        elif ambiguous:
+            locations = unique(
+                f"{pack[0]}:{row.line}"
+                for pack, rows in definitions[task_id].items()
+                for _, row in rows)
+            evidence.append(f"ambiguous task ownership for {task_id}: "
+                            + ", ".join(locations))
+            # Never keep a stale scalar from the dependency record when
+            # the task's current owner is ambiguous. Pin stays independent.
+            state = release = None
+            for rows in definitions[task_id].values():
+                for record, _ in rows:
+                    possible_releases, possible_lanes = topology_for(record.ref)
+                    releases = unique((*releases, *possible_releases))
+                    lanes = unique((*lanes, *possible_lanes))
+        deps[dep.name] = CanonicalDependency(
+            name=dep.name, pin=dep.pin, release=release, state=state,
+            consumers=consumers, evidence=unique(evidence), aliases=dep.aliases,
+            releases=releases, lanes=lanes)
     return [deps[name] for name in sorted(deps)]
 
 
@@ -1382,6 +1356,7 @@ def _blank_entry(role, session):
             "runs": [], "segments": [], "boards": [],
             "last_post_at": None, "last_comment_id": None,
             "last_tick_at": None, "next_expected_tick": None,
+            "last_target_activity_at": None, "last_controller_heartbeat_at": None,
             "waiting_on": [], "evidence": [],
             "coverage": {"host": "unknown", "target_activity": "unknown",
                          "controller_heartbeat": "unknown",
@@ -1443,7 +1418,7 @@ def build_roster(members, observations, settings, now, *,
         if item.observed_at is not None and (entry["last_post_at"] is None
                 or item.observed_at >= _parse_time(entry["last_post_at"])):
             entry["last_post_at"] = item.observed_at.isoformat()
-        tick = _tick_evidence(item, settings)
+        tick = _tick_evidence(item, settings, now)
         if tick is not None and tick[2] == "valid" and tick[0] is not None and (
                 entry["last_tick_at"] is None
                 or tick[0] >= _parse_time(entry["last_tick_at"])):
@@ -1613,7 +1588,32 @@ def load_fixture(path, *, extra_types=None):
             message = parse_message(item["message"], extra_types=extra_types)
         except Exception as exc:
             raise HealthError(f"fixture observation {index} does not parse: {exc}") from exc
-        tick = item.get("tick") if isinstance(item.get("tick"), dict) else {}
+        tick = item.get("tick", {})
+        tick_invalid = not isinstance(tick, dict)
+        if tick_invalid:
+            tick = {}
+
+        def tick_field(nested, flat):
+            # Preserve explicit malformed or contradictory observations;
+            # never use truthiness to discard an empty conflicting value.
+            values = []
+            invalid = False
+            for source, key in ((tick, nested), (item, flat)):
+                if key not in source:
+                    continue
+                try:
+                    parsed = _parse_time(source[key])
+                    if parsed is None:
+                        invalid = True
+                    else:
+                        values.append(parsed)
+                except HealthError:
+                    invalid = True
+            return (values[0] if values else None,
+                    invalid or len(set(values)) > 1)
+
+        started, invalid_start = tick_field("started_at", "tick_started_at")
+        scheduled, invalid_slot = tick_field("scheduled_for", "scheduled_for")
         observations.append(ObservedMessage(
             message=message,
             comment_id=int(item.get("comment_id", index + 1)),
@@ -1621,10 +1621,8 @@ def load_fixture(path, *, extra_types=None):
             author=item.get("author"),
             observed_at=_parse_time(item.get("observed_at")),
             url=item.get("url"), body=message.body,
-            tick_started_at=_parse_time(
-                tick.get("started_at") or item.get("tick_started_at")),
-            scheduled_for=_parse_time(
-                tick.get("scheduled_for") or item.get("scheduled_for"))))
+            tick_started_at=started, scheduled_for=scheduled,
+            tick_metadata_invalid=tick_invalid or invalid_start or invalid_slot))
     return observations
 
 
@@ -1646,6 +1644,10 @@ def render_report(report):
             f"custody={entry.get('custody', 'unknown')} "
             f"binding={entry['binding_generation'] or 'unknown'} "
             f"last_post={entry['last_post_at'] or entry['last_comment_id'] or 'never'} "
+            f"run={','.join(entry['runs']) or 'unknown'} "
+            f"board={','.join(entry['boards']) or 'unknown'} "
+            f"target_activity={entry.get('last_target_activity_at') or 'unknown'} "
+            f"controller_heartbeat={entry.get('last_controller_heartbeat_at') or 'unknown'} "
             f"last_tick={entry.get('last_tick_at') or 'unknown'} "
             f"next_tick={entry['next_expected_tick'] or 'unknown'} "
             f"waiting_on={','.join(entry['waiting_on']) or '-'}")
