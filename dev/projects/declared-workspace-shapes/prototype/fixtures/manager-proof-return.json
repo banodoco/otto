@@ -123,5 +123,65 @@
       "exit": 0
     }
   ],
-  "repaired_head_runtime_result": "NOT_RUN by author; no previous failed or passing run is relabelled as a new result"
+  "repaired_head_runtime_result": "NOT_RUN by author; no previous failed or passing run is relabelled as a new result",
+  "subsequent_manager_runs": [
+    {
+      "source": "Manager recovery repair notice relayed into the sole author chat on 10 December 2026 after READY-PROOF 7574739093. Raw report/logs remain manager-local and were not read by this author.",
+      "prior_ready_proof": "https://github.com/banodoco/otto/issues/130#issuecomment-7574739093",
+      "directory": "/tmp/bhm-ds1-recovery.g3eVFr/proof",
+      "report": "/tmp/bhm-ds1-recovery.g3eVFr/proof/report.json",
+      "outer_exit": 1,
+      "result": "FAIL",
+      "step_counts": {
+        "PASS": 66,
+        "FAIL": 2,
+        "NOT_RUN": 1
+      },
+      "failed_steps": [
+        {
+          "step": "marketing-baseline-diagnostics",
+          "exit": 1,
+          "result": "FAIL",
+          "log": "/tmp/bhm-ds1-recovery.g3eVFr/proof/marketing-baseline-diagnostics.log",
+          "diagnostic": "shutil.Error / Errno 28 No space left on device",
+          "stage": "Disposable-copy setup before unplanted preflight and all 13 paired cases"
+        },
+        {
+          "step": "marketing-candidate-diagnostics",
+          "exit": 1,
+          "result": "FAIL",
+          "log": "/tmp/bhm-ds1-recovery.g3eVFr/proof/marketing-candidate-diagnostics.log",
+          "diagnostic": "shutil.Error / Errno 28 No space left on device",
+          "stage": "Disposable-copy setup before unplanted preflight and all 13 paired cases"
+        }
+      ],
+      "not_run_steps": [
+        {
+          "step": "marketing-diagnostic-parity",
+          "result": "NOT_RUN",
+          "reason": "Both diagnostic producers failed during disposable-copy setup"
+        }
+      ],
+      "cause": "Both shutil.copytree calls dereferenced generated skill-package repo links, recursively copying the consumer history until disk exhaustion.",
+      "passing_evidence_reported": [
+        "All other 66 runner steps PASS at the named head",
+        "52 synthetic fixture methods",
+        "Marketing full snapshot parity",
+        "Marketing second-generation no-op and revert",
+        "All astrid-dev pinned stock checks",
+        "Independent declared astrid-dev slice",
+        "Both retained 16-test package environments",
+        "Source and declared-v0.4.0 Otto checks"
+      ],
+      "repair": "Preserve symlinks at source-to-seed and seed-to-case copies while retaining generated package regular files, unplanted preflight, adapter containment and all 13 unchanged paired cases. Add two bounded loop regressions for both roles.",
+      "proof_boundaries": [
+        "ENOSPC is a harness setup failure, not a diagnostic acceptance or refusal.",
+        "The 66 passing claims are preserved at the reported head; they do not discharge diagnostic parity or establish revised-head results.",
+        "The 69-step runner, full generated-package checks, provider registration and paired-case/parity assertions remain unchanged.",
+        "No consumer source checkout or HB-2a preserved worktree is touched."
+      ],
+      "revised_head_runtime_result": "NOT_RUN by author; manager reruns all 69 steps on revised exact head in a fresh directory",
+      "head": "1e6608c3b41f6fd8e1d2fe421d6af8a487b7d082"
+    }
+  ]
 }

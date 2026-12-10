@@ -211,7 +211,9 @@
         "test_harness_cases.HarnessCases.test_adapter_symlink_outside_canonical_workspace_is_refused",
         "test_harness_cases.HarnessCases.test_missing_declared_adapter_is_refused",
         "test_harness_cases.HarnessCases.test_candidate_with_enabled_legacy_adapter_is_refused",
-        "test_harness_cases.HarnessCases.test_provider_registration_must_match_disposable_role"
+        "test_harness_cases.HarnessCases.test_provider_registration_must_match_disposable_role",
+        "test_harness_cases.HarnessCases.test_baseline_generated_repo_links_preserved_through_all_cases",
+        "test_harness_cases.HarnessCases.test_candidate_generated_repo_links_preserved_through_all_cases"
       ],
       "retained_tests": [],
       "manager_steps": [
@@ -222,7 +224,7 @@
         "marketing-noop",
         "marketing-revert"
       ],
-      "expected_result": "Old configured Marketing producer physically disabled only in candidate; compare full record identity/fields, sorted located-edge multiset, exact view bytes/regions, paired case+primary-location diagnostics, stale outputs, second generation and rollback. Keyed IDs do not authorize a send.",
+      "expected_result": "Old configured Marketing producer physically disabled only in candidate; compare full record identity/fields, sorted located-edge multiset, exact view bytes/regions, paired case+primary-location diagnostics, stale outputs, second generation and rollback. Keyed IDs do not authorize a send. Both copy stages preserve nested generated repo symlinks and package bytes; unplanted preflight and all 13 cases execute in both roles. Synthetic-provider copy regressions expect explicit refusal/report failure, not consumer parity. A traversal guard bounds a reverted-copy failure.",
       "author_runtime_result": "NOT_RUN",
       "reason": "Connector-only author brief prohibits executing the prototype/consumer. Manager must record exact head, argv, exit and log for every step.",
       "repaired_head_result": "NOT_RUN; manager must rerun the exact repaired head",
@@ -252,5 +254,20 @@
     "head": "5f6c059d8526debbc08591cd1af6207d0be89c9f",
     "original_40_synthetic_tests": "PASS reported by manager; not a pass of the repaired head",
     "history": "manager-proof-return.json"
+  },
+  "latest_manager_proof": {
+    "head": "1e6608c3b41f6fd8e1d2fe421d6af8a487b7d082",
+    "source": "Manager recovery return relayed into author chat; raw logs not accessed here",
+    "history": "manager-proof-return.json#subsequent_manager_runs",
+    "outer_exit": 1,
+    "step_counts": {
+      "PASS": 66,
+      "FAIL": 2,
+      "NOT_RUN": 1
+    },
+    "original_52_synthetic_tests": "PASS reported by manager at this head; two new copy regressions are not included",
+    "diagnostic_producers": "FAIL during copy setup before preflight/cases: shutil.Error / Errno 28",
+    "diagnostic_parity": "NOT_RUN because both diagnostic producers failed",
+    "revised_head_result": "NOT_RUN by author; exact revised-head full 69-step manager proof remains required"
   }
 }

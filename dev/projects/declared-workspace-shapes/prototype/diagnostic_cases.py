@@ -193,7 +193,9 @@ def run(root, output):
     with tempfile.TemporaryDirectory(prefix="otto-ds1-diagnostics-") as temporary:
         scratch = Path(temporary)
         seed = scratch / "seed"
-        shutil.copytree(root, seed, ignore=ignore)
+        # Generated skill packages link back to the repo. Copy the links, not
+        # their targets, at both stages; keep the generated package bytes.
+        shutil.copytree(root, seed, symlinks=True, ignore=ignore)
         # A seed error is outside the fixture and is an explicit setup failure.
         preflight = evaluate(seed, marker)
         if not preflight["accepted"]:
@@ -202,7 +204,7 @@ def run(root, output):
         report["selected_channels"] = [first, second]
         for name, authored, baseline_accepts, candidate_accepts in cases(first, second):
             workspace = scratch / name / "workspace"
-            shutil.copytree(seed, workspace, ignore=ignore)
+            shutil.copytree(seed, workspace, symlinks=True, ignore=ignore)
             destination = workspace / SYNTHETIC
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_text(authored, encoding="utf-8")

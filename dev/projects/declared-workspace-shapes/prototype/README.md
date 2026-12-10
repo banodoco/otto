@@ -98,7 +98,7 @@ candidate, v0.3.0, v0.3.1 or v0.4.0 environment.
 | package-candidate; package-pin030; package-pin031; package-pin040 | Each installed environment `python -c PACKAGE_PROBE SHA`: records version/import path/checkout identity; refuses an import outside the selected venv |
 | clone-otto-dev-pinned; checkout-otto-dev-pinned | Local clone and exact task-head checkout for the declared-pin Otto workspace check, separate from the source-package workspace |
 | prepare-marketing; prepare-astrid | `python P/manager.py prepare --consumer NAME --source CLONE --sha SHA --target NEW` |
-| prototype-fixtures | `python -m unittest discover -v -s P -p test_*_cases.py`: 52 synthetic tests |
+| prototype-fixtures | `python -m unittest discover -v -s P -p test_*_cases.py`: 54 synthetic tests |
 | static-payload | `python P/static_check.py`: syntax, complete script-map coverage, measured line counts |
 | existing-heading-locator | `python P/heading_locator_probe.py OTTO ASTRID_BASELINE`: unchanged source helpers, seven headings |
 | otto-dev-skills-source; otto-dev-check-source | Candidate `otto --root OTTO_CANDIDATE/dev skills build`, then `otto --root OTTO_CANDIDATE/dev check` |
@@ -134,6 +134,16 @@ names/regions and exact output-byte SHA-256 values. The second generation and
 rollback must reproduce those bytes. Stale output must fail. Full wording from
 each diagnostic producer is retained; outcome and primary authored line must
 match, except the explicit impossible-date tightening.
+
+Both diagnostic copy stages preserve symlinks: prepared disposable to seed,
+then seed to each case workspace. Generated skill packages and their regular
+files are retained; their `repo` links are copied as links, with target text
+unchanged, never recursively dereferenced. Absolute links are not rebased.
+Only `.git` and `__pycache__` are omitted, as before. The harness writes the
+planted document in each private workspace, never through a generated link.
+Unplanted configured-provider preflight, adapter containment and all 13 paired
+cases remain mandatory. Full generated-package validity is still checked by
+the separate real skills-build and Otto-check steps above.
 
 The Dev slice uses the baseline adapter's canonical identities and source
 locations as the registry. The candidate independently reads the authored
@@ -186,7 +196,7 @@ consumer migrations remain the later cards named in the mergeable contract.
 ## Manager proof return and repair history
 
 [Manager return](https://github.com/banodoco/otto/issues/130#issuecomment-7574346624)
-proved the original head `5f6c059d8526debbc08591cd1af6207d0be89c9f`. Its three
+exercised the original head `5f6c059d8526debbc08591cd1af6207d0be89c9f`. Its three
 venues, passing evidence and real failures remain in
 `fixtures/manager-proof-return.json`; raw logs remain in the manager's named
 local directories. The author has not read those local logs or rerun runtime
@@ -207,6 +217,31 @@ ranges remain validated. Diagnostic containment canonicalizes temporary roots
 and retains escape, missing-provider and enabled-legacy refusals. The original
 13 paired cases remain unchanged; six harness boundary tests, four campaign
 tests and two gap/table regressions extend the synthetic suite to 52.
+
+The next manager recovery run at `1e6608c3b41f6fd8e1d2fe421d6af8a487b7d082`
+completed the 69-step runner with outer exit 1: **66 PASS, 2 FAIL, 1 NOT_RUN**.
+The manager's repair notice was relayed into this author chat; its report and
+logs are preserved at `/tmp/bhm-ds1-recovery.g3eVFr/proof`. The author has not
+read those manager-local files. Both diagnostic producers failed during copy
+setup with `shutil.Error` / `Errno 28`, before the unplanted preflight or any
+paired case, because generated repo symlinks were followed recursively.
+Diagnostic parity consequently did not run. These remain failed/unrun gates.
+
+All other 66 steps passed at that exact prior head, including the 52 synthetic
+tests, Marketing snapshot parity/no-op/revert, Dev pinned checks/independent
+slice/both retained 16-test environments, and source/declared-v0.4.0 Otto checks.
+The new two-role copy regression raises the current suite to 54 tests. It
+exercises the real harness/evaluator with tiny synthetic contained providers,
+asserts preflight plus all 13 authored cases execute, preserves generated
+files and relative/absolute nested links, and guards against traversal before
+a broken copy can exhaust disk. The synthetic providers deliberately refuse
+planted documents; the regression expects a failing diagnostic report, not a
+consumer-parity pass. Real old/candidate parity remains the existing separate
+gate. No runtime test has run in this author venue on the revised head.
+
+Rerun the same full 69-step command inventory on the new READY-PROOF head in a
+fresh run directory. Preserve the prior report/logs; do not reuse reclaimed
+consumer copies or touch a consumer source checkout or HB-2a's preserved worktree.
 
 After the accepted contract-only landing, the manager must build skills and run
 `otto check` on the merged project head with its declared pin and source
