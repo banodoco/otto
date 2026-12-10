@@ -4,7 +4,7 @@
 
 **Goal:** Any Otto workspace declares its guarded commands as configuration over Otto's transition engine: what must be true, what changes, what is sent. Workspace Python is kept only for genuinely local named rules. astrid-dev's workflow commands and an Astrid Marketing campaign launch both run that way on one released Otto.
 
-**Status:** prepared
+**Status:** active
 
 **Owner:** `transitions-dispatch-manager`, the transitions-and-dispatch lane's manager, under `transitions-dispatch-orchestrator`
 

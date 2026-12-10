@@ -4,19 +4,24 @@
 
 **Release:** [dispatch-mechanism](../../dispatch-mechanism.md)
 
-**Status:** prepared
+**Status:** active
 
-**State:** set up on 8 December 2026. The orchestrator starts on the owner's launch message below, which the Lead gives the owner.
+**State:** active — launched on 10 December 2026 by the owner's launch message, sent in this orchestrator session. Both project branches are pushed from Otto main `737cead`. DT-1 and TD-1a, the read-only inventories, have a `GO` each; the dispatcher launches each one's worker (owner's correction, 10 December 2026: the dispatcher launches every task worker, never the orchestrator). No build card, review or astrid-dev card has a `GO`. The dispatcher, `transitions-dispatch-manager`, is an OMP session the owner opens from the message below.
 
 **Go:** given for this brief (owner, 8 December 2026, approving the [release order](../../README.md#release-order)). It covers this brief, its projects' recorded owner decisions and their review rounds, and delegates merging accepted slices and project PRs to main to the Lead. The lane starts when the release does: now (owner, 8 December 2026; release page, State).
 
-**Orchestrator:** `transitions-dispatch-orchestrator`, a Claude cloud session with banodoco/otto attached for push, which the Lead creates as an idle placeholder.
+**Orchestrator:** `transitions-dispatch-orchestrator`: a session with banodoco/otto attached for push. It runs no Chrome and opens no chats. Actual session (10 December 2026): an OMP session on the owner's computer, which exposes no public session URL; it signs `transitions-dispatch-orchestrator` and posts on board [#175](https://github.com/banodoco/otto/issues/175).
 
-**Dispatcher:** one for both projects, signing `transitions-dispatch-manager`: an OMP session on the owner's computer, with the OMP Browser Relay connected to Chrome signed in to the owner's ChatGPT account and Muse Code signed in, which the owner opens from the orchestrator's `LAUNCH`. Wherever the bootstrap or a bound page says "the manager", read the dispatcher.
+**Dispatcher:** one for both projects, signing `transitions-dispatch-manager`: an OMP session on the owner's computer, with the OMP Browser Relay connected to Chrome signed in to the owner's ChatGPT account and Muse Code signed in. The owner pastes its launch message, below, into a new OMP session; it is also posted on lane board #175 as [LAUNCH transitions-dispatch-manager](https://github.com/banodoco/otto/issues/175#issuecomment-7571143575). Wherever the bootstrap or a bound page says "the manager", read the dispatcher.
 
 **Reviewer:** one fresh ChatGPT Pro chat per declared review (RS1 and R in each project), opened by the dispatcher on the orchestrator's `GO`.
 
-**Board:** [#175](https://github.com/banodoco/otto/issues/175). Each project keeps its own board for its cards: [declared transitions #131](https://github.com/banodoco/otto/issues/131) and [task dispatch and flow #177](https://github.com/banodoco/otto/issues/177).
+## Projects and order
+
+| Project | Starts when | Branch |
+| --- | --- | --- |
+| [Declared transitions](../../../projects/declared-transitions/plan.md) | **At launch:** DT-1, the read-only inventory, in a ChatGPT chat (route S) the dispatcher opens. DT-2 after its RS1 and the owner's recorded D1 to D4. | `project/declared-transitions` from main |
+| [Task dispatch and flow](../../../projects/task-dispatch-and-flow/plan.md) | **At launch:** TD-1a, the read-only inventory, in a Muse Ember worker (route N) the dispatcher starts. It sorts astrid-dev's tool fixes into fixtures, declared rules and write-time checks. TD-1b and RS1 fix the contract; TD-7 waits for DT-2 and HB-2a/HB-2b on main. | `project/task-dispatch-and-flow` from main |
 
 This brief is the orchestrator's master document: current state only. The release page owns scope, joins, schedule, capacity, milestones and adoption. Each project pack owns its scope, decisions and cards. Procedure is in the [bootstrap](../../organisations/references/astrid-execution.md).
 
@@ -80,6 +85,14 @@ The Lead creates this lane's session as an idle placeholder and gives the owner 
 
 ~~~text
 You are transitions-dispatch-orchestrator for the transitions-and-dispatch lane of Otto's dispatch mechanism release in banodoco/otto. Read dev/releases/dispatch-mechanism.md on main, then dev/releases/dispatch-mechanism/briefs/transitions-and-dispatch.md and the bootstrap it links, dispatcher option and Lane launch first. The brief is your whole job. First use lane board #175 and task dispatch and flow's project board #177, push both project branches from main, and open and merge your records PR as Lane launch says. Then create one Claude cloud worker each for DT-1 and TD-1a, the read-only inventories, with GO on each project board. Set your check-in at :02 and :32. Then give me the dispatcher's LAUNCH, from the bootstrap's dispatcher launch message, to paste into a new OMP session on my computer. Report every 30 minutes on your lane board to otto-lead, whose board is https://github.com/banodoco/otto/issues/174.
+~~~
+
+### Dispatcher launch message
+
+Filled from the [bootstrap's dispatcher launch message](../../organisations/references/astrid-execution.md#dispatcher-launch-message). The owner starts a new OMP session on the owner's computer and pastes it.
+
+~~~text
+You are transitions-dispatch-manager, the dispatcher for the transitions-and-dispatch lane of Otto's dispatch mechanism release in banodoco/otto; you run both of its projects' cards, declared-transitions and task-dispatch-and-flow. Sign every post transitions-dispatch-manager. Run in OMP on the owner's computer and record your actual model and effort in your first STATUS. Your brief is dev/releases/dispatch-mechanism/briefs/transitions-and-dispatch.md on banodoco/otto main, then dev/releases/organisations/references/astrid-execution.md: its dispatcher option, its ChatGPT option and its table of what to do instead of astrid-dev's commands win over every astrid-dev page. Follow agent/roles/manager/chatgpt-chats.md, agent/roles/deployer/chatgpt.md, agent/roles/deployer/ember.md and agent/shared/workstreams/chatgpt-browser-relay.md in banodoco/astrid-dev at the revisions that page pins, read on GitHub (do not install astrid-dev's skills); drive ChatGPT through the OMP browser relay in your own tabs, using your lane's sentinel, never @Chrome or Computer Use. You launch every task worker and chat yourself; your orchestrator launches none and gives only a GO. Created by transitions-dispatch-orchestrator (an OMP session on the owner's computer, which exposes no public session URL), signing transitions-dispatch-orchestrator. Lane board: https://github.com/banodoco/otto/issues/175; project boards: https://github.com/banodoco/otto/issues/131 and https://github.com/banodoco/otto/issues/177. Check in at :12 and :42 and post your STATUS on the lane board to transitions-dispatch-orchestrator. Route each GO'd card by its Route in tasks.md: N to a Muse Ember worker, X and S and every review to a fresh ChatGPT chat, within the brief's cap. First: set up the base clone and check Muse as the dispatcher option says, clone banodoco/otto for your own proof checkout, preflight the OMP relay and adopt your lane sentinel, create your OMP check-in schedule at :12 and :42, read your boards, and post one STATUS with the launch preflight, your actual model and effort, the relay and sentinel result, `muse --version`, the base clone's head and free disk. Start nothing until your lane orchestrator posts GO <task> on a project board.
 ~~~
 
 ## Relationships
