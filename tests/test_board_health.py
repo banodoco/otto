@@ -1316,6 +1316,35 @@ class SettingsTests(unittest.TestCase):
             self.assertEqual(load_settings(Path(tmp)).get("quiet_missed_slots"),
                              2)
 
+    def test_supported_settings_path_coexists_with_valid_workspace(self):
+        # The health settings file is not a declaration table. Prove a
+        # normal workspace validates with the settings file present and
+        # the actual health CLI consumes the configured threshold.
+        from otto.config import load_workspace
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "otto.toml").write_text(
+                "version = 1\n\n[workspace]\nname = \"fixture\"\n"
+                "skill_namespace = \"fixture-\"\n", encoding="utf-8")
+            settings_path = root / "health.json"
+            settings_path.write_text(json.dumps({"unanswered_ask_after_hours": 1}),
+                                     encoding="utf-8")
+            self.assertEqual(load_workspace(root).name, "fixture")
+            fixture = root / "board.json"
+            fixture.write_text(json.dumps([{
+                "message": format_message(msg("ask", kind="REQUEST")),
+                "observed_at": "2026-12-10T10:00:00Z"}]), encoding="utf-8")
+            out = io.StringIO()
+            with redirect_stdout(out):
+                exit_code = main(["--root", str(root), "board", "health",
+                                  "--fixture", str(fixture), "--settings",
+                                  str(settings_path), "--run", "run-1",
+                                  "--now", NOW.isoformat(), "--json"])
+            self.assertEqual(exit_code, 1)
+            finding = signals(json.loads(out.getvalue()), "unanswered-ask")[0]
+            self.assertEqual(finding["config_source"], "--settings file")
+            self.assertIn("unanswered_ask_after_hours=1", finding["threshold"])
+
     def test_unknown_and_invalid_settings_refuse(self):
         with self.assertRaisesRegex(HealthError, "unknown health setting"):
             health_settings({"quiet_missed_slot": 3})

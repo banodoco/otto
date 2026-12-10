@@ -30,9 +30,10 @@ heartbeat and target activity do not. A member whose scheduler coverage is
 declared unknown or unsupported is reported with unknown coverage, never as
 conclusively quiet.
 
-Exit semantics: the command exits 1 when any finding is reported, which
-includes an unevaluable-load finding, and 0 only when every evaluated signal
-is measured healthy. Per-signal state (``signal_coverage`` in JSON, and the
+Exit semantics: the command exits 1 when any finding is reported, including
+unknown coverage for an applicable configured signal or unevaluable load.
+It exits 0 when there are no findings; without dependency expectations and
+a canonical source, dependency coverage may still be unevaluable. Per-signal state (``signal_coverage`` in JSON, and the
 coverage-by-signal line in text output) distinguishes ``measured-healthy``,
 ``measured-unhealthy`` and ``unevaluable``. Health is read-only: a finding
 is not authority to act.
@@ -496,7 +497,11 @@ def _tick_evidence(observation, settings, now=None):
     # Body timestamps are parsed whenever the line is present (an empty
     # value is malformed, above) and must not contradict explicit
     # fixture metadata: metadata never silently wins over the body.
-    scheduled = observation.scheduled_for
+    try:
+        scheduled = _parse_time(observation.scheduled_for)
+        started = _parse_time(observation.tick_started_at)
+    except HealthError:
+        return (None, None, "invalid")
     if "scheduled-for" in fields:
         try:
             body_scheduled = _parse_time(_field_value(fields, "scheduled-for"))
@@ -505,7 +510,6 @@ def _tick_evidence(observation, settings, now=None):
         if scheduled is not None and body_scheduled != scheduled:
             return (None, None, "invalid")
         scheduled = body_scheduled
-    started = observation.tick_started_at
     if "tick-started" in fields:
         try:
             body_started = _parse_time(_field_value(fields, "tick-started"))
@@ -857,9 +861,9 @@ def _accepting_review(observations, merge, settings):
     valid review receipt (exactly one ``receipt:`` line), independence
     from the merger, and reviewer authority -- the reviewer named by a
     declared ``review_assignments`` entry for this task (with its head,
-    round and workflow bounds), or, when no assignments are declared at
-    all, a configured ``reviewer_roles`` role. When the merge declares a
-    workflow or round, the review must name the same ones. Prose ACCEPT
+    round and workflow bounds), or, for the legacy unscoped context with
+    no assignments, a configured ``reviewer_roles`` role. Workflow and
+    round must agree exactly on both sides, including absence. Prose ACCEPT
     is not enough; a valid review may precede or follow the merge.
     Missing or ambiguous identity on either side cannot verify, and an
     empty ``reviewer_roles`` with no assignment authorises nobody."""
@@ -1195,6 +1199,10 @@ def dependencies_from_canonical(batch, task_texts=None):
             evidence=unique(evidence), aliases=(ref.id,),
             releases=releases, lanes=lanes)
 
+    # Keep the canonical record projections separate from task projections:
+    # an owner record must never inherit a previous task join by iteration.
+    record_deps = dict(deps)
+
     def task_text_for(record):
         # The exact canonical sibling tasks.md takes precedence over
         # fixture aliases. No arbitrary same-directory text is a task pack.
@@ -1292,9 +1300,9 @@ def dependencies_from_canonical(batch, task_texts=None):
                      "done" if progress.startswith("[x]") else
                      "open" if progress.startswith("[ ]") else None)
             evidence.append(f"{key}:{row.line}")
-            owner_releases, owner_lanes = topology_for(record.ref)
-            releases = unique((*releases, *owner_releases))
-            lanes = unique((*lanes, *owner_lanes))
+            owner_facts = record_deps[str(record.ref)]
+            releases = unique((*releases, *owner_facts.releases))
+            lanes = unique((*lanes, *owner_facts.lanes))
             release = one(releases)
             if len(releases) > 1:
                 evidence.append(
@@ -1311,9 +1319,9 @@ def dependencies_from_canonical(batch, task_texts=None):
             state = release = None
             for rows in definitions[task_id].values():
                 for record, _ in rows:
-                    possible_releases, possible_lanes = topology_for(record.ref)
-                    releases = unique((*releases, *possible_releases))
-                    lanes = unique((*lanes, *possible_lanes))
+                    possible = record_deps[str(record.ref)]
+                    releases = unique((*releases, *possible.releases))
+                    lanes = unique((*lanes, *possible.lanes))
         deps[dep.name] = CanonicalDependency(
             name=dep.name, pin=dep.pin, release=release, state=state,
             consumers=consumers, evidence=unique(evidence), aliases=dep.aliases,
