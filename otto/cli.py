@@ -168,6 +168,16 @@ def _parser() -> argparse.ArgumentParser:
                             help="read back only; never start a new send")
     board_post.add_argument("--json", action="store_true", help="print verified provider result")
 
+    board_health = board_commands.add_parser(
+        "health", help="board roster and health signals with workspace settings (HB-4, read-only)")
+    from .health import add_arguments as add_health_arguments
+    add_health_arguments(board_health)
+
+    board_health = board_commands.add_parser(
+        "health", help="board roster and health signals; thresholds are workspace settings (HB-4)")
+    from .health import add_arguments as add_health_arguments
+    add_health_arguments(board_health)
+
     usage = commands.add_parser(
         "usage", help="record private model usage and summarise it publicly (HB-5)")
     from .usage import add_arguments as add_usage_arguments
@@ -1242,7 +1252,12 @@ def main(argv: list[str] | None = None) -> int:
             workspace = load_workspace(args.root, validate_registrations=False)
             return run_command(workspace, args)
         if args.command == "board":
-            return _board_post(args) if args.board_command == "post" else _board_command(args)
+            if args.board_command == "post":
+                return _board_post(args)
+            if args.board_command == "health":
+                from .health import run_health_command
+                return run_health_command(args)
+            return _board_command(args)
         if args.command == "usage":
             from .usage import run_usage_command
             return run_usage_command(args)
