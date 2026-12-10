@@ -281,67 +281,211 @@ class BuiltinTests(unittest.TestCase):
             builtins.record_result(self.root, handle, {"Channel": "x"}, "bad")
 
     # -- board effects with fake transport -----------------------------
-    def _fake_api(self, state):
-        def fake(method, endpoint, payload=None):
-            state["calls"].append((method, endpoint, payload))
-            if method == "GET":
-                return list(state["items"])
-            if state.get("bad_post"):
-                return {"html_url": "https://elsewhere.invalid/x"}
-            number = 42 + len(state["items"])
-            url = ("https://github.com/example/scratch/issues/" + str(number)
-                   if endpoint.endswith("/issues")
-                   else "https://github.com/example/scratch/issues/7#issuecomment-"
-                        + str(number))
-            item = dict(payload or {})
-            item.update(number=number, html_url=url)
-            state["items"].append(item)
-            return item
-        return fake
+    def _board_fixture(self):
+        """Use real send custody and fake only the authenticated HTTPS boundary."""
+        import json
+        import os
+        from urllib.parse import urlsplit
+
+        store = self.root / "shared-send.sqlite"
+        env = patch.dict(os.environ, {"OTTO_BOARD_SEND_STORE": str(store),
+                                      "OTTO_BOARD_POSTER": "fixture-poster",
+                                      "GH_TOKEN": "fake-board-token"})
+        env.start()
+        self.addCleanup(env.stop)
+        state = {"items": [], "calls": []}
+        test = self
+        api = "https://api.github.com/repos/example/scratch"
+        web = "https://github.com/example/scratch/issues/"
+        issues = "/repos/example/scratch/issues"
+        comments = issues + "/7/comments"
+
+        class FakeHTTPS:
+            def __init__(self, host, timeout):
+                test.assertEqual(host, "api.github.com")
+                test.assertEqual(timeout, 60)
+
+            def request(self, method, endpoint, body=None, headers=None):
+                test.assertEqual(headers["Authorization"], "Bearer fake-board-token")
+                url = urlsplit(endpoint)
+                test.assertFalse(url.scheme or url.netloc)
+                payload = json.loads(body) if body is not None else None
+                state["calls"].append((method, endpoint, payload))
+
+                def reply(status, item):
+                    self.response = SimpleNamespace(
+                        status=status, read=lambda: json.dumps(item).encode("utf-8"))
+
+                if method == "GET":
+                    test.assertIsNone(payload)
+                    if endpoint == "/user":
+                        return reply(200, {"login": "fixture-poster"})
+                    if url.path in (issues, comments):
+                        test.assertEqual(url.query, ("state=all&" if url.path == issues else "")
+                                         + "per_page=100&page=1")
+                        return reply(200, list(state["items"]))
+                    test.assertFalse(url.query)
+                    for item in state["items"]:
+                        native_path = (issues + "/" + str(item["number"])
+                                       if "number" in item else
+                                       issues + "/comments/" + str(item["id"]))
+                        if endpoint == native_path:
+                            return reply(200, item)
+                    return reply(404, {})
+
+                test.assertEqual(method, "POST")
+                test.assertIn(endpoint, (issues, comments))
+                issue = endpoint == issues
+                test.assertEqual(set(payload), {"title", "body", "labels"} if issue else {"body"})
+                number = 42 + len(state["items"])
+                item = dict(payload, user={"login": "fixture-poster"})
+                if issue:
+                    item.update(number=number, id=number + 10000, html_url=web + str(number),
+                                repository_url=api,
+                                labels=[{"name": name} for name in payload["labels"]])
+                else:
+                    item.update(id=number, html_url=web + "7#issuecomment-" + str(number),
+                                issue_url=api + "/issues/7")
+                if state.get("bad_post") != "missing":
+                    state["items"].append(item)
+                if state.get("bad_post"):
+                    # Neither an invalid create reply nor an empty list proves no send.
+                    return reply(201, {"html_url": "https://elsewhere.invalid/x"})
+                return reply(201, item)
+
+            def getresponse(self):
+                return self.response
+
+            def close(self):
+                pass
+
+        https = patch.object(effects.http.client, "HTTPSConnection", side_effect=FakeHTTPS)
+        https.start()
+        self.addCleanup(https.stop)
+        return state, store
 
     def test_board_issue_fake_transport_accept_dry_refuse_bad_post(self):
-        state = {"items": [], "calls": []}
-        effect = builtins.board_issue("example/scratch", "Title", "Body",
-                                      "message_id: dt3a-1")
-        with patch.object(effects, "_api", self._fake_api(state)):
-            self.assertTrue(effect.needed())
-            self.assertEqual([c[0] for c in state["calls"]], ["GET"])
-            dry = self.run_effects(effect, dry_run=True)
-            self.assertEqual(dry.planned_posts, (effect.name,))
-            self.assertEqual([c for c in state["calls"] if c[0] == "POST"], [])
-            url = effect.apply()
-            self.assertEqual(url, "https://github.com/example/scratch/issues/42")
-            self.assertFalse(effect.needed())
-            self.assertIsNone(effect.apply())
-            self.assertEqual(len([c for c in state["calls"] if c[0] == "POST"]), 1)
-        state2 = {"items": [], "calls": [], "bad_post": True}
-        with patch.object(effects, "_api", self._fake_api(state2)):
-            with self.assertRaises(ValueError):
-                effect.apply()
-        # Existing marker: needed is false, nothing posts.
-        state3 = {"items": [{"body": "x\nmessage_id: dt3a-1"}], "calls": []}
-        with patch.object(effects, "_api", self._fake_api(state3)):
-            self.assertFalse(effect.needed())
-            self.assertEqual([c for c in state3["calls"] if c[0] == "POST"], [])
+        state, store = self._board_fixture()
+        issues = "/repos/example/scratch/issues"
+        marker = "message_id: dt3a-1"
+        effect = builtins.board_issue("example/scratch", "Title", "Body", marker)
+        self.assertTrue(effect.needed())
+        self.assertEqual(state["calls"], [
+            ("GET", "/user", None),
+            ("GET", issues + "?state=all&per_page=100&page=1", None),
+        ])
+        dry = self.run_effects(effect, dry_run=True)
+        self.assertEqual(dry.planned_posts, (effect.name,))
+        self.assertEqual([c for c in state["calls"] if c[0] == "POST"], [])
+        self.assertFalse(store.exists())
+        url = effect.apply()
+        self.assertEqual(url, "https://github.com/example/scratch/issues/42")
+        self.assertEqual(effect.confirmed_result()["number"], "42")
+        self.assertIn(("GET", issues + "/42", None), state["calls"])
+        self.assertEqual(state["items"][0]["body"], "Body\n\n" + marker)
+        self.assertEqual(state["items"][0]["title"], "Title")
+
+        fresh = builtins.board_issue("example/scratch", "Title", "Body", marker)
+        before = len(state["calls"])
+        self.assertTrue(fresh.needed())  # Authorized readback, not a second create.
+        self.assertIsNone(fresh.apply())
+        self.assertEqual(fresh.confirmed_result(), effect.confirmed_result())
+        self.assertIn(("GET", issues + "/42", None), state["calls"][before:])
+        self.assertEqual(len([c for c in state["calls"] if c[0] == "POST"]), 1)
+
+        # The same immutable operation cannot be reused with changed content.
+        changed = builtins.board_issue("example/scratch", "Title", "Different", marker)
+        before = list(state["calls"])
+        with self.assertRaisesRegex(ValueError, "operation-collision"):
+            changed.needed()
+        with self.assertRaisesRegex(ValueError, "operation-collision"):
+            changed.apply()
+        self.assertEqual(state["calls"], before)
+
+        # A bad create reply for a new operation must reconcile the created
+        # native issue by lookup and direct readback, without another POST.
+        bad_marker = "message_id: dt3a-bad"
+        state["bad_post"] = "created"
+        bad = builtins.board_issue("example/scratch", "Title", "Body", bad_marker)
+        with self.assertRaises(ValueError):
+            bad.apply()
+        self.assertIsNone(bad.confirmed_result())
+        self.assertEqual(len(state["items"]), 2)
+        self.assertEqual(len([c for c in state["calls"] if c[0] == "POST"]), 2)
+        state["bad_post"] = None
+        recovered = builtins.board_issue("example/scratch", "Title", "Body", bad_marker)
+        before = len(state["calls"])
+        self.assertTrue(recovered.needed())
+        self.assertIsNone(recovered.apply())
+        self.assertEqual(recovered.confirmed_result()["number"], "43")
+        self.assertIn(("GET", issues + "/43", None), state["calls"][before:])
+        self.assertEqual(len([c for c in state["calls"] if c[0] == "POST"]), 2)
+
+        # An unbound marker-only item is neither a verified prior write nor
+        # permission to create another issue.
+        unbound_marker = "message_id: dt3a-unbound"
+        state["items"].append({"body": "x\n" + unbound_marker})
+        unbound = builtins.board_issue("example/scratch", "Title", "Body", unbound_marker)
+        with self.assertRaisesRegex(ValueError, "authoritative attempt"):
+            unbound.needed()
+        with self.assertRaises(ValueError):
+            unbound.apply()
+        self.assertIsNone(unbound.confirmed_result())
+        self.assertEqual(len([c for c in state["calls"] if c[0] == "POST"]), 2)
 
     def test_board_comment_fake_transport_accept_and_refuse(self):
-        state = {"items": [], "calls": []}
-        effect = builtins.board_comment("example/scratch", 7, "Body",
-                                        "message_id: dt3a-c")
-        with patch.object(effects, "_api", self._fake_api(state)):
-            self.assertTrue(effect.needed())
-            url = effect.apply()
-            self.assertEqual(
-                url, "https://github.com/example/scratch/issues/7#issuecomment-42")
-            self.assertFalse(effect.needed())
-        bad = builtins.board_comment("example/scratch", 7, "Body",
-                                     "message_id: dt3a-c2")
-        state2 = {"items": [], "calls": [], "bad_post": True}
-        with patch.object(effects, "_api", self._fake_api(state2)):
-            with self.assertRaises(ValueError):
-                bad.apply()
+        state, store = self._board_fixture()
+        issues = "/repos/example/scratch/issues"
+        marker = "message_id: dt3a-c"
+        effect = builtins.board_comment("example/scratch", 7, "Body", marker)
+        self.assertTrue(effect.needed())
+        self.assertFalse(store.exists())
+        url = effect.apply()
+        self.assertEqual(url, "https://github.com/example/scratch/issues/7#issuecomment-42")
+        self.assertEqual(effect.confirmed_result()["provider_id"], "42")
+        self.assertEqual(state["items"][0]["body"], "Body\n\n" + marker)
+        self.assertIn(("GET", issues + "/comments/42", None), state["calls"])
+        fresh = builtins.board_comment("example/scratch", 7, "Body", marker)
+        before = len(state["calls"])
+        self.assertTrue(fresh.needed())
+        self.assertIsNone(fresh.apply())
+        self.assertEqual(fresh.confirmed_result(), effect.confirmed_result())
+        self.assertIn(("GET", issues + "/comments/42", None), state["calls"][before:])
+        self.assertEqual(len([c for c in state["calls"] if c[0] == "POST"]), 1)
+
+        # Direct readback must still match the bound content.
+        state["items"][0]["body"] = "edited\n\n" + marker
+        with self.assertRaises(ValueError):
+            fresh.needed()
+        with self.assertRaises(ValueError):
+            fresh.apply()
+        self.assertIsNone(fresh.confirmed_result())
+        self.assertEqual(len([c for c in state["calls"] if c[0] == "POST"]), 1)
+        state["items"][0]["body"] = "Body\n\n" + marker
+
+        # No matching provider item after an unconfirmed POST is unknown,
+        # not permission to resend, even when the next invocation is healthy.
+        bad_marker = "message_id: dt3a-c2"
+        bad = builtins.board_comment("example/scratch", 7, "Body", bad_marker)
+        state["bad_post"] = "missing"
+        with self.assertRaises(ValueError):
+            bad.apply()
+        self.assertIsNone(bad.confirmed_result())
+        self.assertEqual(len(state["items"]), 1)
+        self.assertEqual(len([c for c in state["calls"] if c[0] == "POST"]), 2)
+        state["bad_post"] = None
+        retry = builtins.board_comment("example/scratch", 7, "Body", bad_marker)
+        with self.assertRaisesRegex(ValueError, "unknown"):
+            retry.needed()
+        with self.assertRaisesRegex(ValueError, "unknown"):
+            retry.apply()
+        self.assertIsNone(retry.confirmed_result())
+        self.assertEqual(len(state["items"]), 1)
+        self.assertEqual(len([c for c in state["calls"] if c[0] == "POST"]), 2)
+        before = list(state["calls"])
         with self.assertRaises(ValueError):
             builtins.board_comment("example/scratch", 0, "Body", "m")
+        self.assertEqual(state["calls"], before)
 
     # -- refresh-views --------------------------------------------------
     def test_refresh_views_accept_dry_and_refuse_unknown(self):
