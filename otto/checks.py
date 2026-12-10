@@ -694,6 +694,420 @@ def emit_declared_tables(workspace, batch, tables):
                        batch.categories, batch.dates, external_refs)
 
 
+# --- Grandfathering (DS-4b) ------------------------------------------------
+
+
+def _grandfather_path(path):
+    """Require a canonical, workspace-relative authored path, not an alias."""
+    from pathlib import PurePosixPath
+    if isinstance(path, Path):
+        path = path.as_posix()
+    if (not isinstance(path, str) or not path or "\\" in path
+            or any(ord(char) < 32 or ord(char) == 127 for char in path)):
+        raise ValueError(f"invalid grandfathering path {path!r}")
+    parsed = PurePosixPath(path)
+    if (parsed.is_absolute() or path == "." or ".." in parsed.parts
+            or parsed.as_posix() != path):
+        raise ValueError(f"invalid grandfathering path {path!r}")
+    return path
+
+
+@dataclass(frozen=True)
+class GrandfatherBoundary:
+    """An explicit adoption boundary: eligible path -> exact byte SHA-256.
+
+    The inventory is scoped to authored sources admitted by the caller, not
+    every file in the repository. New/unlisted, renamed, missing, nonregular
+    or byte-changed sources need checking regardless of lifecycle state.
+    Base mode snapshots the same inventory from a pinned Git commit; neither
+    mode reads the index or follows renames. No records or targets are removed.
+    """
+
+    root: Path
+    inventory: object
+
+    def __post_init__(self):
+        from collections.abc import Mapping
+        from types import MappingProxyType
+        root = Path(self.root).resolve(strict=True)
+        if not root.is_dir():
+            raise ValueError(f"grandfathering root is not a directory: {root}")
+        if not isinstance(self.inventory, Mapping):
+            raise ValueError("grandfathering inventory must map paths to SHA-256 digests")
+        admitted = {}
+        for path, digest in self.inventory.items():
+            path = _grandfather_path(path)
+            if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+                raise ValueError(f"invalid grandfathering SHA-256 for {path!r}")
+            if path in admitted:
+                raise ValueError(f"duplicate grandfathering path {path!r}")
+            admitted[path] = digest
+        object.__setattr__(self, "root", root)
+        object.__setattr__(self, "inventory", MappingProxyType(admitted))
+
+    @classmethod
+    def from_base(cls, root, base, paths):
+        """Snapshot eligible paths from the immutable commit, not the checkout.
+
+        Paths are relative to the workspace root, which may be inside the
+        repository. Missing paths, trees, symlinks and gitlinks are not admitted.
+        An unreadable/invalid base is an error, never an empty inventory.
+        """
+        import hashlib
+        import os
+        import subprocess
+        root = Path(root).resolve(strict=True)
+        if not isinstance(base, str) or not base:
+            raise ValueError("grandfathering requires a Git base commit")
+        if isinstance(paths, (str, bytes)):
+            raise ValueError("grandfathering paths must be an iterable of paths")
+        eligible = sorted({_grandfather_path(path) for path in paths})
+
+        def git(*args):
+            try:
+                return subprocess.run(
+                    ["git", "--no-replace-objects", "--literal-pathspecs", "-C", str(root), *args],
+                    check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout
+            except subprocess.CalledProcessError as exc:
+                detail = exc.stderr.decode("utf-8", errors="replace").strip()
+                raise ValueError(f"cannot read grandfathering base {base!r}: {detail}") from exc
+
+        commit = git("rev-parse", "--verify", "--end-of-options",
+                     base + "^{commit}").decode("ascii").strip()
+        admitted = {}
+        for path in eligible:
+            entries = git("ls-tree", "-z", commit, "--", path)
+            for entry in entries.split(b"\0"):
+                if not entry:
+                    continue
+                info, name = entry.split(b"\t", 1)
+                mode, kind, oid = info.split()
+                if (os.fsdecode(name) == path and kind == b"blob"
+                        and mode in (b"100644", b"100755")):
+                    content = git("cat-file", "blob", oid.decode("ascii"))
+                    admitted[path] = hashlib.sha256(content).hexdigest()
+        return cls(root, admitted)
+
+    def _current_digest(self, path):
+        """Digest a regular authored file; aliases and unreadable files cannot pass."""
+        import hashlib
+        import stat
+        target = self.root
+        parts = path.split("/")
+        try:
+            for index, part in enumerate(parts):
+                target = target / part
+                mode = target.lstat().st_mode
+                if index == len(parts) - 1:
+                    if not stat.S_ISREG(mode):
+                        return None
+                elif not stat.S_ISDIR(mode):
+                    return None
+            return hashlib.sha256(target.read_bytes()).hexdigest()
+        except OSError:
+            return None
+
+    def requires_check(self, path):
+        """Only the same regular file at the same path with the same bytes passes."""
+        path = _grandfather_path(path)
+        return (path not in self.inventory
+                or self._current_digest(path) != self.inventory[path])
+
+
+def _check_grandfather_boundary(workspace, boundary):
+    if not isinstance(boundary, GrandfatherBoundary):
+        raise ValueError("expected a GrandfatherBoundary")
+    if Path(workspace.root).resolve(strict=True) != boundary.root:
+        raise ValueError("grandfathering boundary belongs to another workspace")
+
+
+class _GrandfatherRecordReader:
+    """Bind the registry's one lazy record load to its actual source snapshot.
+
+    Check for changes before/after loading and whenever reusing that batch.
+    Contained aliases may be record inputs but never earn a grandfathering
+    exemption. An unprovable snapshot is an explicit refusal, not a pass.
+    Like the ordinary registry, callers must hold discovery and declarations
+    fixed for the lifetime of the workspace and must not edit during a check.
+    """
+
+    def __init__(self, workspace, reader):
+        self.root = Path(workspace.root).resolve(strict=True)
+        self.paths = tuple(sorted({path for paths in workspace.sources.values()
+                                   for path in paths}))
+        self.reader = reader
+        self.loaded = None
+        self.batch = None
+        self.failure = None
+
+    def _snapshot(self):
+        import hashlib
+        result = {}
+        for path in self.paths:
+            try:
+                resolved = (self.root / path).resolve(strict=True)
+                relative = resolved.relative_to(self.root).as_posix()
+                if not resolved.is_file():
+                    raise ValueError("not a regular record source")
+                result[path] = (relative, hashlib.sha256(resolved.read_bytes()).hexdigest())
+            except (OSError, RuntimeError, ValueError):
+                result[path] = None
+        return result
+
+    def verify_current(self):
+        if self.failure is not None:
+            raise ValueError(self.failure)
+        if self.loaded is None:
+            raise ValueError("grandfathering has no bound record snapshot")
+        current = self._snapshot()
+        for path, fingerprint in self.loaded.items():
+            if fingerprint is None or current[path] != fingerprint:
+                self.failure = (f"{path}:1: inconsistent grandfathering record snapshot; "
+                                "reload the workspace and registry")
+                raise ValueError(self.failure)
+
+    def __call__(self):
+        if self.loaded is not None:
+            self.verify_current()
+            return self.batch
+        before = self._snapshot()
+        batch = self.reader()
+        if batch is not None:
+            self.loaded = before
+            self.batch = batch
+            self.verify_current()
+        return batch
+
+
+@dataclass(frozen=True)
+class _GrandfatherSelectedTable(DeclaredTable):
+    """Restrict applicability only; DS-4a still receives the complete batch."""
+
+    _selected_owners: frozenset = frozenset()
+
+    def applies_to(self, record):
+        return record.ref in self._selected_owners
+
+
+def _grandfather_scope(table, owners):
+    from dataclasses import fields
+    return _GrandfatherSelectedTable(
+        **{field.name: getattr(table, field.name) for field in fields(DeclaredTable)},
+        _selected_owners=frozenset(owners))
+
+
+class _GrandfatherHookWorkspace:
+    """Keep DS-4a's global and out-of-scope hook refusals without parsing strings.
+
+    Resolve the declaration once, as DS-4a does. On an exempt occurrence,
+    capture only structured LocatedErrors whose primary source is outside its
+    authored inputs. The evaluator itself still handles every hook exception.
+    """
+
+    def __init__(self, workspace):
+        self.workspace = workspace
+        self.resolved = False
+        self.failure = None
+        self.hook = None
+        self.exempt_inputs = None
+        self.external = []
+
+    def __getattr__(self, name):
+        return getattr(self.workspace, name)
+
+    def local_hook(self, value, *, declaration):
+        from .ids import LocatedError
+        if not self.resolved:
+            self.resolved = True
+            try:
+                self.hook = self.workspace.local_hook(value, declaration=declaration)
+            except LocatedError as exc:
+                self.failure = exc
+        if self.failure is not None:
+            raise self.failure
+        return self._invoke_hook
+
+    def _invoke_hook(self, owner, row):
+        from .ids import LocatedError
+        try:
+            return self.hook(owner, row)
+        except LocatedError as exc:
+            if self.exempt_inputs is not None and exc.source.path not in self.exempt_inputs:
+                self.external.append(str(exc))
+            raise
+
+
+def _grandfather_check_gated_table(workspace, batch, table, owners, exemptions):
+    """Keep lookup errors once and outside-source hook errors in evaluation order."""
+    probe = _GrandfatherHookWorkspace(workspace)
+    errors = []
+    lookup_reported = False
+    for owner in owners:
+        probe.exempt_inputs = exemptions.get(owner.ref)
+        probe.external.clear()
+        findings = check_declared_tables(
+            probe, batch, (_grandfather_scope(table, (owner.ref,)),))
+        if probe.failure is not None:
+            # DS-4a reports the cached declaration lookup refusal first on
+            # each scoped invocation. Keep that global diagnostic just once.
+            failure = str(probe.failure)
+            if not findings or findings[0] != failure:
+                raise ValueError("inconsistent grandfathering hook diagnostic")
+            if not lookup_reported:
+                errors.append(failure)
+                lookup_reported = True
+            findings = findings[1:]
+        if probe.exempt_inputs is None:
+            errors.extend(findings)
+        else:
+            errors.extend(probe.external)
+    return errors
+
+
+def _grandfather_owner_inputs(workspace, owner, table):
+    """Return the located owner-field inputs of this occurrence, or refuse a waiver.
+
+    Use the bound record's provenance, not its primary document as a proxy.
+    An ordinary declaration reads only its named applicability fields; a
+    local gate can inspect the whole owner. An asserted state used by a state
+    or local gate must have explicit matching field provenance, not a guessed
+    location. All field sources must belong to the record's discovered kind,
+    so the same record snapshot verification also covers these inputs.
+    """
+    from .ids import SourceLocation
+    names = {name for name, _ in table.owner_when}
+    if table.gate is not None:
+        names.update(owner.fields)
+        names.update(owner.field_locations)
+    if ((table.owner_emit_states is not None or table.gate is not None)
+            and owner.status is not None):
+        status_names = {name for name in ("status", "Status")
+                        if owner.fields.get(name) == owner.status}
+        if not status_names:
+            return None
+        names.update(status_names)
+    inputs = set()
+    for name in names:
+        location = owner.field_locations.get(name)
+        if (not isinstance(location, SourceLocation)
+                or type(location.line) is not int or location.line < 1):
+            return None
+        try:
+            path = _grandfather_path(location.path)
+        except ValueError:
+            return None
+        if path not in workspace.sources.get(owner.ref.kind, ()):
+            return None
+        inputs.add(path)
+    return inputs
+
+
+def _check_grandfathered_batch(workspace, batch, tables, boundary, verify_records):
+    """Select owner/declaration occurrences before DS-4a renders diagnostics.
+
+    An occurrence is exempt only if its owner, resolved document and located
+    owner-field inputs are all admitted at their exact bytes. Independent
+    occurrences may share a document or even a diagnostic line without sharing
+    adoption status. The unchanged
+    DS-4a evaluator validates selected occurrences against every record/target.
+    Declaration-level hook resolution and structured outside-source gate refusals
+    remain mandatory even if all applicable owners are exempt. Graph emission
+    is not scoped by this check.
+    """
+    from .tables import resolve_document
+    tables = tuple(tables)
+    if not all(isinstance(table, DeclaredTable) for table in tables):
+        raise ValueError("declared tables must be DeclaredTable values")
+    verify_records()
+    digests = {}
+    exempted = set()
+    errors = []
+    for table in tables:
+        owners = [record for record in batch.records if table.applies_to(record)]
+        if not owners:
+            continue
+        selected = set()
+        exemptions = {}
+        for owner in owners:
+            try:
+                path = _grandfather_path(owner.source.path)
+                document = _grandfather_path(resolve_document(path, table.document))
+            except ValueError:
+                # DS-4a must report the original resolution/read refusal.
+                selected.add(owner.ref)
+                continue
+            field_inputs = _grandfather_owner_inputs(workspace, owner, table)
+            if field_inputs is None:
+                # Incomplete owner provenance cannot establish an exemption.
+                selected.add(owner.ref)
+                continue
+            inputs = {path, document} | field_inputs
+            if not inputs.issubset(boundary.inventory):
+                selected.add(owner.ref)
+                continue
+            for source in inputs:
+                if source not in digests:
+                    digests[source] = boundary._current_digest(source)
+            if any(digests[source] != boundary.inventory[source] for source in inputs):
+                selected.add(owner.ref)
+            else:
+                exempted.update(inputs)
+                exemptions[owner.ref] = frozenset(inputs)
+        if exemptions and table.gate is not None:
+            errors.extend(_grandfather_check_gated_table(
+                workspace, batch, table, owners, exemptions))
+        elif selected:
+            errors.extend(check_declared_tables(
+                workspace, batch, (_grandfather_scope(table, selected),)))
+    verify_records()
+    for path in sorted(exempted):
+        if boundary._current_digest(path) != digests[path]:
+            raise ValueError(f"{path}:1: inconsistent grandfathering authored snapshot; "
+                             "rerun the check")
+    return errors
+
+
+def check_grandfathered_tables(workspace, tables, boundary):
+    """Standalone opt-in check; load and bind its own actual record snapshot."""
+    from .records import load_records
+    _check_grandfather_boundary(workspace, boundary)
+    records = _GrandfatherRecordReader(workspace, lambda: load_records(workspace))
+    return _check_grandfathered_batch(workspace, records(), tables, boundary,
+                                      records.verify_current)
+
+
+def _grandfather_registry(registry, workspace, records, tables, boundary):
+    """Replace only the declared-check runner before ordinary policies apply."""
+    if sum(entry.id == "declared-tables" for entry in registry) != 1:
+        raise ValueError("grandfathering requires exactly one declared-tables check")
+
+    def wrap(entry):
+        def run(context):
+            if Path(context.root).resolve(strict=True) != boundary.root:
+                raise ValueError("grandfathering boundary belongs to another workspace")
+            batch = records()
+            if batch is None:
+                # Preserve the registry's prerequisite error reporting policy.
+                return entry.run(context)
+            return _check_grandfathered_batch(workspace, batch, tables, boundary,
+                                              records.verify_current)
+        return replace(entry, run=run)
+
+    return tuple(wrap(entry) if entry.id == "declared-tables" else entry
+                 for entry in registry)
+
+
+def grandfather_declared_registry(workspace, boundary, *, declared_tables, **options):
+    """Assemble an opted-in real registry; never accept external source groups.
+
+    The registry owns the bound batch and its snapshot. Existing PR triggers,
+    Final guards, relationship checks and generated views keep their runners.
+    """
+    _check_grandfather_boundary(workspace, boundary)
+    return workspace_registry(workspace, declared_tables=declared_tables,
+                              grandfather_boundary=boundary, **options)
+
+
 def _load_checks(workspace, generic_ids):
     registration = workspace.config.checks
     if registration is None:
@@ -770,7 +1184,8 @@ def _apply_policies(workspace, generic):
 
 
 def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=False,
-                       _check_delivery_clashes=True, declared_tables=()):
+                       _check_delivery_clashes=True, declared_tables=(),
+                       grandfather_boundary=None):
     """Assemble the fixed checks and local registrations around one workspace.
 
     Record and graph validation are lazy, shared between dependent checks, and
@@ -782,6 +1197,10 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
     from .records import load_records
     from .relationships import RelationshipIndex, RelationshipSchema
     from .templates import check_pack_shape
+
+    if grandfather_boundary is not None:
+        _check_grandfather_boundary(workspace, grandfather_boundary)
+        declared_tables = tuple(declared_tables)
 
     root = workspace.root
     excluded = workspace.paths["skills_output"]
@@ -804,6 +1223,9 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
                 record_errors.append(str(exc))
                 batch = None
         return batch
+
+    if grandfather_boundary is not None:
+        records = _GrandfatherRecordReader(workspace, records)
 
     def graph():
         nonlocal schema, index
@@ -914,6 +1336,9 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
                   allow_missing_output=bool(skills_policy and skills_policy.allow_missing_output))),
         Check("generated-views", "always", "Check generated views", generated_views),
     ]
+    if grandfather_boundary is not None:
+        generic = _grandfather_registry(generic, workspace, records,
+                                        declared_tables, grandfather_boundary)
     generic = _apply_policies(workspace, tuple(generic))
     local = _load_checks(workspace, (entry.id for entry in generic))
     from . import delivery_guards, transitions
