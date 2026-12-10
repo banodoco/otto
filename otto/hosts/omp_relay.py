@@ -1356,12 +1356,15 @@ class OmpRelayAdapter(HostAdapter):
             from .schedule import schedule_result
             result = schedule_result(eff, slot, installed, recorded=recorded,
                                      disposition=disposition)
-            if self.store is not None and result["installation"]["status"] == "match":
-                conflict = self.store.schedule_readback_conflict(
-                    eff.binding_id, eff.generation, installed)
+            if self.store is not None:
+                installation = result["installation"]
+                installation["coverage"] = self.store.schedule_coverage(eff.binding_id, eff.generation)
+                conflict = (self.store.schedule_readback_conflict(eff.binding_id, eff.generation, installed)
+                            if installation["status"] == "match" else
+                            self.store.schedule_accounting_issue(eff.binding_id, eff.generation))
                 if conflict:
-                    result["installation"].update(status="unknown", historical_status="match",
-                                                  reason=conflict)
+                    installation.setdefault("historical_status", installation["status"])
+                    installation.update(status="unknown", reason=conflict)
             return result
 
     def start(self, binding: Binding) -> DeliveryResult:
