@@ -2,7 +2,7 @@
 
 **Release:** workspace-delivery
 
-**Status:** active
+**Status:** done
 
 **Owner:** POM
 
@@ -15,6 +15,12 @@
 **Owner direction:** On 2 December 2026 the owner accepted the additional release/lane delivery project, asked to set up the lane under a release and determine its sequence, and required a final rerun of import/adoption to transfer the existing projects. This records accepted setup and outcome; actual implementation sessions, design gates and package publication decisions are recorded at their gates.
 
 **Scope change (owner, 6 December 2026):** the [astrid-dev adoption](../projects/astrid-dev-adoption/plan.md) leaves this release. It is planned and queued to run on its own afterwards ([release order](README.md#release-order)). Where this page requires astrid-dev's adoption (cut line, final acceptance, qualification), that requirement moves with the project; this release closes on its four Otto projects.
+
+## Closure
+
+Closed by `otto-lead` on 10 December 2026. The source-tree `delivery-qualification` transition checked `relationship-validity`, `delivery-qualification-policy` and `exact-qualification` with no errors against planning source `05ad106472f222e34d8698ed633fdad5ac292246`, published candidate `6587318bf07f201d215f6ca859b29c3777e3d076` (`v0.4.0`) and the [immutable closure evidence packet](workspace-delivery/evidence/closure.json). The intervening main changes do not touch this release, its lane or its four project ledgers.
+
+CI-5S and CI-5T retain their canonical identities, review counts, branch/head, history and `otto-validation-manager` custody in the explicitly unassigned validation backlog. SW-7 and SW-8 remain with the organisations release. Live handoff, cold-read and wake limitations remain recorded; closure does not authorize a routing switch, new task GO, package publication or consumer migration.
 
 ## Intent
 

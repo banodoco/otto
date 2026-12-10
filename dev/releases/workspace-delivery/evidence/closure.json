@@ -1,0 +1,276 @@
+{
+  "additional_carry": [
+    {
+      "decision": "https://github.com/banodoco/otto/issues/56#issuecomment-7461627455",
+      "handoff": "https://github.com/banodoco/otto/issues/61#issuecomment-7462052419",
+      "project": "project:software-development-template",
+      "receiving_owner": "POM",
+      "receiving_release": "organisations",
+      "remaining_scope": "Retire the temporary Astrid bootstrap only after equivalent inherited guidance and supported handoff proof.",
+      "task": "SW-7"
+    },
+    {
+      "decision": "https://github.com/banodoco/otto/issues/56#issuecomment-7461627455",
+      "handoff": "https://github.com/banodoco/otto/issues/61#issuecomment-7462052419",
+      "project": "project:software-development-template",
+      "receiving_owner": "POM",
+      "receiving_release": "organisations",
+      "remaining_scope": "Retire dev/delivery.py after recording a disposition for each Otto-local rule it retains.",
+      "task": "SW-8"
+    }
+  ],
+  "carry": [
+    {
+      "after": {
+        "branch": "project/change-aware-validation",
+        "head": "b8136fd2402ae456b338df9abe60f65156beef97",
+        "history": "b44d4546682f1b794c2909de4edf1756d11c0fab609af3520b68dfa42868509c",
+        "owner": "otto-validation-manager",
+        "progress": "[ ] not started; no GO",
+        "project": "project:change-aware-validation",
+        "remaining_scope": "Implement and prove the hosted shadow comparator before any future routing switch; no routing switch is authorized by this closure.",
+        "review_limit": 1,
+        "review_used": 1,
+        "scope": "Dev CI workflow and a small `scripts/` comparator with tests",
+        "task": "CI-5S"
+      },
+      "before": {
+        "branch": "project/change-aware-validation",
+        "head": "b8136fd2402ae456b338df9abe60f65156beef97",
+        "history": "b44d4546682f1b794c2909de4edf1756d11c0fab609af3520b68dfa42868509c",
+        "owner": "otto-validation-manager",
+        "progress": "[ ] not started; no GO",
+        "project": "project:change-aware-validation",
+        "remaining_scope": "Implement and prove the hosted shadow comparator before any future routing switch; no routing switch is authorized by this closure.",
+        "review_limit": 1,
+        "review_used": 1,
+        "scope": "Dev CI workflow and a small `scripts/` comparator with tests",
+        "task": "CI-5S"
+      },
+      "decision": "https://github.com/banodoco/otto/issues/58#issuecomment-7455163674",
+      "handoff": "https://github.com/banodoco/otto/issues/58#issuecomment-7463689486",
+      "history_algorithm": "sha256 of canonical JSON mapping every project file path to its blob sha256 at the carried head",
+      "history_files": {
+        "dev/projects/change-aware-validation/costs.md": "914199e72d75927da835804d3b2b27789c5f949558ff0a86ee12c062b5cba6f9",
+        "dev/projects/change-aware-validation/evidence/ci-1-case-inventory.json": "4622f9f1570890746bb0df062668742b169f03b97701373a728b22ab005ff051",
+        "dev/projects/change-aware-validation/evidence/ci-1-fixture.json": "f47d067d01e9ac62b66e2f93f97c17a2fa78acf57e2d4f75fa6278a0fa222f9a",
+        "dev/projects/change-aware-validation/evidence/ci-1-inventory-01.json": "46347b8722fa78bd749b217ae648effe07668918b87f6fcfb98d323154d66050",
+        "dev/projects/change-aware-validation/evidence/ci-1-inventory-02.json": "245362b9548385a775505038bb4bd9e79300a8596a410e074d1e2e54c5fd9231",
+        "dev/projects/change-aware-validation/evidence/ci-1-inventory-03.json": "ca2642c1f5b1d1bf212134a702b8b4fa99efc2aea627a4480df17c631fb82966",
+        "dev/projects/change-aware-validation/evidence/ci-1-inventory-04.json": "8cf0e9d087143c8b9e1df1690aba1c1b1591ea5b617b8a6d38953ffbb93941c5",
+        "dev/projects/change-aware-validation/evidence/ci-1-measurement.md": "5cc8f429e38424d4fd479ce2c2a565dde61641004df2e25186945e3e402d5d45",
+        "dev/projects/change-aware-validation/evidence/ci5-parity.md": "b1d5da081cbb0b21c7dd346bcf6a4df6958d55717ea733e2a467c6821386c372",
+        "dev/projects/change-aware-validation/evidence/rs1-selection-contract-review.md": "cf177f4b69c39951751b94075da98dd2d9131c8990046468f7211894a3b38384",
+        "dev/projects/change-aware-validation/evidence/validation-r-confirmation.md": "59cde823719a0c7d3e2b9b98fe142f8b91eb269a410ac320dbb013a32469ab9e",
+        "dev/projects/change-aware-validation/evidence/validation-r-review.md": "86c799d52ce96353c4633c9a0279547d368e3059650ef303614b3e02b0715ec1",
+        "dev/projects/change-aware-validation/inputs.md": "9f0dadcccc4a2e69d14e69e2047630b3c046a5c8d5b4ac960b7cd964e4a20866",
+        "dev/projects/change-aware-validation/plan.md": "be470145b7e2335b3d2f21de0177559814954a1cec1031de3756f3c93fdf48c6",
+        "dev/projects/change-aware-validation/tasks.md": "13864f41319bba534929669ed47a03b051859e626152cc70c8bdcac39a15a967"
+      },
+      "receiving_owner": "otto-validation-manager",
+      "receiving_release": "backlog"
+    },
+    {
+      "after": {
+        "branch": "project/change-aware-validation",
+        "head": "b8136fd2402ae456b338df9abe60f65156beef97",
+        "history": "b44d4546682f1b794c2909de4edf1756d11c0fab609af3520b68dfa42868509c",
+        "owner": "otto-validation-manager",
+        "progress": "[ ] not started; no GO",
+        "project": "project:change-aware-validation",
+        "remaining_scope": "Implement and prove trusted routing decisions before any future routing switch, including N6\u2013N10; no routing switch is authorized by this closure.",
+        "review_limit": 1,
+        "review_used": 1,
+        "scope": "Dev CI workflow and `scripts/ci_selection.py`",
+        "task": "CI-5T"
+      },
+      "before": {
+        "branch": "project/change-aware-validation",
+        "head": "b8136fd2402ae456b338df9abe60f65156beef97",
+        "history": "b44d4546682f1b794c2909de4edf1756d11c0fab609af3520b68dfa42868509c",
+        "owner": "otto-validation-manager",
+        "progress": "[ ] not started; no GO",
+        "project": "project:change-aware-validation",
+        "remaining_scope": "Implement and prove trusted routing decisions before any future routing switch, including N6\u2013N10; no routing switch is authorized by this closure.",
+        "review_limit": 1,
+        "review_used": 1,
+        "scope": "Dev CI workflow and `scripts/ci_selection.py`",
+        "task": "CI-5T"
+      },
+      "decision": "https://github.com/banodoco/otto/issues/58#issuecomment-7455163674",
+      "handoff": "https://github.com/banodoco/otto/issues/58#issuecomment-7463689486",
+      "history_algorithm": "sha256 of canonical JSON mapping every project file path to its blob sha256 at the carried head",
+      "history_files": {
+        "dev/projects/change-aware-validation/costs.md": "914199e72d75927da835804d3b2b27789c5f949558ff0a86ee12c062b5cba6f9",
+        "dev/projects/change-aware-validation/evidence/ci-1-case-inventory.json": "4622f9f1570890746bb0df062668742b169f03b97701373a728b22ab005ff051",
+        "dev/projects/change-aware-validation/evidence/ci-1-fixture.json": "f47d067d01e9ac62b66e2f93f97c17a2fa78acf57e2d4f75fa6278a0fa222f9a",
+        "dev/projects/change-aware-validation/evidence/ci-1-inventory-01.json": "46347b8722fa78bd749b217ae648effe07668918b87f6fcfb98d323154d66050",
+        "dev/projects/change-aware-validation/evidence/ci-1-inventory-02.json": "245362b9548385a775505038bb4bd9e79300a8596a410e074d1e2e54c5fd9231",
+        "dev/projects/change-aware-validation/evidence/ci-1-inventory-03.json": "ca2642c1f5b1d1bf212134a702b8b4fa99efc2aea627a4480df17c631fb82966",
+        "dev/projects/change-aware-validation/evidence/ci-1-inventory-04.json": "8cf0e9d087143c8b9e1df1690aba1c1b1591ea5b617b8a6d38953ffbb93941c5",
+        "dev/projects/change-aware-validation/evidence/ci-1-measurement.md": "5cc8f429e38424d4fd479ce2c2a565dde61641004df2e25186945e3e402d5d45",
+        "dev/projects/change-aware-validation/evidence/ci5-parity.md": "b1d5da081cbb0b21c7dd346bcf6a4df6958d55717ea733e2a467c6821386c372",
+        "dev/projects/change-aware-validation/evidence/rs1-selection-contract-review.md": "cf177f4b69c39951751b94075da98dd2d9131c8990046468f7211894a3b38384",
+        "dev/projects/change-aware-validation/evidence/validation-r-confirmation.md": "59cde823719a0c7d3e2b9b98fe142f8b91eb269a410ac320dbb013a32469ab9e",
+        "dev/projects/change-aware-validation/evidence/validation-r-review.md": "86c799d52ce96353c4633c9a0279547d368e3059650ef303614b3e02b0715ec1",
+        "dev/projects/change-aware-validation/inputs.md": "9f0dadcccc4a2e69d14e69e2047630b3c046a5c8d5b4ac960b7cd964e4a20866",
+        "dev/projects/change-aware-validation/plan.md": "be470145b7e2335b3d2f21de0177559814954a1cec1031de3756f3c93fdf48c6",
+        "dev/projects/change-aware-validation/tasks.md": "13864f41319bba534929669ed47a03b051859e626152cc70c8bdcac39a15a967"
+      },
+      "receiving_owner": "otto-validation-manager",
+      "receiving_release": "backlog"
+    }
+  ],
+  "claims": [
+    {
+      "artifact_sha256": "b90998f7771cdaf6dfa73d4331180ddccac1d8cdb807d75d2b601b970493a848",
+      "built_from": "6587318bf07f201d215f6ca859b29c3777e3d076",
+      "built_tree": "4de91b7b656f1eb9510600798ababb897749fff6",
+      "claim": "candidate-build",
+      "exit": 0,
+      "identity": {
+        "artifact": "b90998f7771cdaf6dfa73d4331180ddccac1d8cdb807d75d2b601b970493a848",
+        "candidate": "6587318bf07f201d215f6ca859b29c3777e3d076",
+        "gate": "closure",
+        "installed": "c094715a60e1a1b85c181428a336839c131920f4658e3be4139de47601ca3a88",
+        "release": "release:workspace-delivery",
+        "source": "05ad106472f222e34d8698ed633fdad5ac292246",
+        "tree": "4de91b7b656f1eb9510600798ababb897749fff6",
+        "version": "0.4.0"
+      },
+      "observations": 2,
+      "proof": "SOURCE_DATE_EPOCH=1796563598, tar.umask=0022, --no-build-isolation, Python 3.13.18, setuptools 84.2.1; two wheel builds",
+      "proof_kind": "command",
+      "receipt": "https://github.com/banodoco/otto/issues/56#issuecomment-7458181058",
+      "receiver": "otto-delivery-manager",
+      "result": "Two reproducible M2 builds produced the selected wheel and content identity; 876 tests passed with one skip and hosted 3.11/3.13 suites passed.",
+      "verdict": "pass"
+    },
+    {
+      "claim": "installed-package",
+      "exit": 0,
+      "identity": {
+        "artifact": "b90998f7771cdaf6dfa73d4331180ddccac1d8cdb807d75d2b601b970493a848",
+        "candidate": "6587318bf07f201d215f6ca859b29c3777e3d076",
+        "gate": "closure",
+        "installed": "c094715a60e1a1b85c181428a336839c131920f4658e3be4139de47601ca3a88",
+        "release": "release:workspace-delivery",
+        "source": "05ad106472f222e34d8698ed633fdad5ac292246",
+        "tree": "4de91b7b656f1eb9510600798ababb897749fff6",
+        "version": "0.4.0"
+      },
+      "installed_from_sha256": "b90998f7771cdaf6dfa73d4331180ddccac1d8cdb807d75d2b601b970493a848",
+      "installed_record_sha256": "c094715a60e1a1b85c181428a336839c131920f4658e3be4139de47601ca3a88",
+      "installed_version": "0.4.0",
+      "observations": 4,
+      "proof": "Fresh venv install of the selected v0.4.0 wheel, pip check, otto --version, import-origin and direct_url inspection",
+      "proof_kind": "command",
+      "receipt": "https://github.com/banodoco/otto/blob/343f8f13f986c4dac75f1a7a583ba29b1835bd13/dev/projects/release-lane-delivery/evidence/rd7-transfer-receipt.md",
+      "receiver": "otto-delivery-manager",
+      "result": "The selected wheel was installed in a fresh venv; pip check and otto --version passed and the import came from that venv.",
+      "verdict": "pass"
+    },
+    {
+      "claim": "m2-qualification-publication",
+      "exit": 0,
+      "identity": {
+        "artifact": "b90998f7771cdaf6dfa73d4331180ddccac1d8cdb807d75d2b601b970493a848",
+        "candidate": "6587318bf07f201d215f6ca859b29c3777e3d076",
+        "gate": "closure",
+        "installed": "c094715a60e1a1b85c181428a336839c131920f4658e3be4139de47601ca3a88",
+        "release": "release:workspace-delivery",
+        "source": "05ad106472f222e34d8698ed633fdad5ac292246",
+        "tree": "4de91b7b656f1eb9510600798ababb897749fff6",
+        "version": "0.4.0"
+      },
+      "observations": 2,
+      "proof": "Immutable tag-to-commit verification and tag-version workflow 47655527064",
+      "proof_kind": "command",
+      "publication": {
+        "artifact": "b90998f7771cdaf6dfa73d4331180ddccac1d8cdb807d75d2b601b970493a848",
+        "candidate": "6587318bf07f201d215f6ca859b29c3777e3d076",
+        "decision": "https://github.com/banodoco/otto/issues/56#issuecomment-7458223647",
+        "receipt": "https://github.com/banodoco/otto/issues/56#issuecomment-7458309579",
+        "tag": "v0.4.0",
+        "tag_commit": "6587318bf07f201d215f6ca859b29c3777e3d076",
+        "tree": "4de91b7b656f1eb9510600798ababb897749fff6",
+        "version": "0.4.0"
+      },
+      "receipt": "https://github.com/banodoco/otto/issues/56#issuecomment-7458309579",
+      "receiver": "otto-workspace-orchestrator",
+      "result": "The owner-approved v0.4.0 tag points to the selected candidate, its tag-version workflow passed, and Otto dev pinned it with all hosted checks green.",
+      "verdict": "pass"
+    },
+    {
+      "claim": "rd7-preservation-noop-bootstrap",
+      "exit": 0,
+      "identity": {
+        "artifact": "b90998f7771cdaf6dfa73d4331180ddccac1d8cdb807d75d2b601b970493a848",
+        "candidate": "6587318bf07f201d215f6ca859b29c3777e3d076",
+        "gate": "closure",
+        "installed": "c094715a60e1a1b85c181428a336839c131920f4658e3be4139de47601ca3a88",
+        "release": "release:workspace-delivery",
+        "source": "05ad106472f222e34d8698ed633fdad5ac292246",
+        "tree": "4de91b7b656f1eb9510600798ababb897749fff6",
+        "version": "0.4.0"
+      },
+      "observations": 7,
+      "proof": "Post-merge installed v0.4.0 skills/views/check and delivery-ready dry-run; preservation, second-run no-op, refusals, rollback and independent ACCEPT",
+      "proof_kind": "command",
+      "receipt": "https://github.com/banodoco/otto/issues/61#issuecomment-7462052419",
+      "receiver": "otto-delivery-manager",
+      "result": "RD-7 merged after review and nine green checks; Gate C rows 1, 2, 3, 5, 6 and 7 closed and row 4 passed on main. Bootstrap and local-adapter retirement remain explicitly carried to SW-7/SW-8.",
+      "verdict": "pass"
+    },
+    {
+      "claim": "project-completions-and-carry",
+      "identity": {
+        "artifact": "b90998f7771cdaf6dfa73d4331180ddccac1d8cdb807d75d2b601b970493a848",
+        "candidate": "6587318bf07f201d215f6ca859b29c3777e3d076",
+        "gate": "closure",
+        "installed": "c094715a60e1a1b85c181428a336839c131920f4658e3be4139de47601ca3a88",
+        "release": "release:workspace-delivery",
+        "source": "05ad106472f222e34d8698ed633fdad5ac292246",
+        "tree": "4de91b7b656f1eb9510600798ababb897749fff6",
+        "version": "0.4.0"
+      },
+      "observations": 5,
+      "proof": "Review of all four canonical project task ledgers, CI carry acknowledgement #58/7463689486, RD-7 receipt #61/7462052419 and owner disposition #56/7461627455",
+      "proof_kind": "review",
+      "receipt": "https://github.com/banodoco/otto/issues/56#issuecomment-7462055288",
+      "receiver": "otto-workspace-orchestrator",
+      "result": "All included project tasks are closed except CI-5S and CI-5T, whose identity, history, review consumption, branch and custody are preserved in carry. SW-7 and SW-8 receive the bootstrap and adapter retirements in organisations.",
+      "verdict": "pass"
+    },
+    {
+      "claim": "remaining-claims-dispositions",
+      "identity": {
+        "artifact": "b90998f7771cdaf6dfa73d4331180ddccac1d8cdb807d75d2b601b970493a848",
+        "candidate": "6587318bf07f201d215f6ca859b29c3777e3d076",
+        "gate": "closure",
+        "installed": "c094715a60e1a1b85c181428a336839c131920f4658e3be4139de47601ca3a88",
+        "release": "release:workspace-delivery",
+        "source": "05ad106472f222e34d8698ed633fdad5ac292246",
+        "tree": "4de91b7b656f1eb9510600798ababb897749fff6",
+        "version": "0.4.0"
+      },
+      "observations": 4,
+      "proof": "Review of RD-7 remaining claims, validation carry and the owner carry-forward disposition",
+      "proof_kind": "review",
+      "receipt": "https://github.com/banodoco/otto/issues/61#issuecomment-7462052419",
+      "receiver": "otto-workspace-orchestrator",
+      "result": "CI-5S and CI-5T remain in validation backlog; live handoff, cold-read and wake limits remain explicit; bootstrap retirement belongs to SW-7 and dev/delivery.py retirement to SW-8. No unowned claim is silently closed.",
+      "verdict": "pass"
+    }
+  ],
+  "identity": {
+    "artifact": "b90998f7771cdaf6dfa73d4331180ddccac1d8cdb807d75d2b601b970493a848",
+    "candidate": "6587318bf07f201d215f6ca859b29c3777e3d076",
+    "gate": "closure",
+    "installed": "c094715a60e1a1b85c181428a336839c131920f4658e3be4139de47601ca3a88",
+    "release": "release:workspace-delivery",
+    "source": "05ad106472f222e34d8698ed633fdad5ac292246",
+    "tree": "4de91b7b656f1eb9510600798ababb897749fff6",
+    "version": "0.4.0"
+  }
+}
