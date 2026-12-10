@@ -1,0 +1,58 @@
+version = 1
+
+[bindings]
+source = "transitions/dispatch/manifest.toml"
+cards = "fixture.cards"
+actors = "fixture.actors"
+authority = "fixture.authority"
+boards = "fixture.boards"
+proofs = "fixture.proofs"
+
+[scope]
+source = "transitions/dispatch/manifest.toml"
+workspace = "workspace:fixture"
+release_lane_relation = "includes-lane"
+lane_project_relation = "includes-project"
+task_owner_binding = "fixture.owner"
+
+[[forms]]
+id = "reserved"
+source = "transitions/dispatch/manifest.toml"
+board_type = "RESERVE"
+event_kind = "reserved"
+schema = "dispatch.reserved-form"
+formatter = "dispatch.reserved-format"
+
+[[statuses]]
+id = "unheld"
+source = "transitions/dispatch/manifest.toml"
+terminal = false
+next_mover = "dispatch.context-mover"
+charge = "dispatch.context-charge"
+
+[[statuses]]
+id = "unstarted"
+source = "transitions/dispatch/manifest.toml"
+terminal = false
+next_mover = "dispatch.context-mover"
+charge = "dispatch.context-charge"
+
+[[moves]]
+id = "reserve"
+source = "transitions/dispatch/manifest.toml"
+event = "reserved"
+from = ["unheld"]
+to = "unstarted"
+guard = "dispatch.move-authorized"
+
+[readiness]
+source = "transitions/dispatch/manifest.toml"
+rules = []
+condition_decision = "condition-confirmed"
+
+[[decision_kinds]]
+id = "condition-confirmed"
+source = "transitions/dispatch/manifest.toml"
+resolver = "dispatch.condition-confirmed"
+allowed_gate_ids = ["readiness/manual-1"]
+authority = "dispatch.condition-authority"

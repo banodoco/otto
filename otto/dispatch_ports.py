@@ -1,0 +1,348 @@
+"""The only bridge between dispatch, DT-2 and HB.
+
+Adapters supply trusted, invocation-scoped observations through named rules.
+No board cursor, effect application, host launch or capacity-store mutation is
+performed by this module's read path.
+"""
+from collections.abc import Mapping, Callable
+from dataclasses import dataclass, field
+from hashlib import sha256
+from pathlib import Path
+from typing import Protocol
+
+from . import boards
+from .declarations import RuleRegistry, RuleEntry, StateRead, DecisionEvidence, MissingDecision
+from .dispatch_config import load_manifest
+from .dispatch_events import FormError, parse_payload
+from .dispatch_types import (
+    ActorBinding, ActorKey, BoardBinding, BoardCoverage, CapacityObservation,
+    Card, DispatchIdentity, EventEvidence, NativeRef, EventRef, Finding,
+    ScopeGraph, frozen, utc,
+)
+
+
+@dataclass(frozen=True)
+class CardObservation:
+    identity: DispatchIdentity
+    scope: ScopeGraph
+    cards: tuple[Card, ...]
+    decision_stamps: tuple = ()
+    initial_status: str = "unheld"
+
+    def __post_init__(self):
+        object.__setattr__(self, "cards", tuple(self.cards))
+        object.__setattr__(self, "decision_stamps", frozen(self.decision_stamps))
+
+
+@dataclass(frozen=True)
+class AuthorityGrant:
+    actor: ActorKey
+    scope: str
+    kind: str
+    subject: object
+    authority_ref: str
+    task: str | None = None
+    attempt: str | None = None
+    event_ref: EventRef | None = None
+    payload_digest: str | None = None
+
+    def __post_init__(self):
+        object.__setattr__(self, "subject", frozen(self.subject))
+
+
+@dataclass(frozen=True)
+class EvidenceGrant:
+    """Trusted adapter result for an exact purpose and subject."""
+    ref: str
+    purpose: str
+    scope: str
+    subject: object
+    actor: ActorKey | None = None
+    task: str | None = None
+    attempt: str | None = None
+    event_ref: EventRef | None = None
+    payload_digest: str | None = None
+
+    def __post_init__(self):
+        object.__setattr__(self, "subject", frozen(self.subject))
+
+
+class AuthorityPort(Protocol):
+    def authorize(self, invocation, event, scope: str) -> AuthorityGrant | None: ...
+    def condition_authority(self, invocation, condition: Mapping) -> Mapping | None: ...
+    def condition_evidence(self, invocation, evidence_ref: str) -> Mapping | None: ...
+    def condition_predicate(self, invocation, predicate: str, condition: Mapping) -> bool: ...
+
+
+class ProofPort(Protocol):
+    def evidence(self, invocation, ref: str, purpose: str, event, scope: str) -> EvidenceGrant | None: ...
+    def closure(self, invocation, card, event) -> EvidenceGrant | None: ...
+
+
+class CapacityObservationPort(Protocol):
+    def observe_capacity(self, invocation, pool_ref: str,
+                         board_frontiers: Mapping) -> CapacityObservation: ...
+
+
+def bind_capacity_store(*args, **kwargs):
+    """Reserved registration hook for TD-2b; no store implementation in TD-7."""
+    raise NotImplementedError("capacity store binding is not installed")
+
+
+@dataclass(frozen=True)
+class DispatchPorts:
+    manifest: object
+    read_cards: Callable
+    read_actors: Callable
+    read_boards: Callable
+    read_authority: Callable
+    read_proofs: Callable
+    observe_board: Callable
+    prepare_board_post: Callable
+    capacity_observer: CapacityObservationPort | None = None
+    read_retained: Callable = lambda invocation: ()
+    rules: Mapping = field(default_factory=dict)
+    extra_types: Mapping = field(default_factory=dict)
+
+    def __post_init__(self):
+        object.__setattr__(self, "extra_types", frozen(self.extra_types))
+        object.__setattr__(self, "rules", frozen(self.rules))
+
+
+class HBPort:
+    """Adapt HB's existing read/post APIs without adding another transport."""
+    def __init__(self, reader, extra_types, forms):
+        self.reader = reader
+        self.extra_types = frozen(extra_types)
+        self.forms = forms
+        validate_board_forms(forms, extra_types)
+
+    def observe(self, binding):
+        return boards.read_board(
+            self.reader, repository=binding.repository, root_issue=binding.root_issue,
+            run=binding.run, logical_board=binding.logical_board,
+            recipient_role=binding.recipient_role, recipient_session=binding.recipient_session,
+            trusted_authors=binding.trusted_authors, extra_types=self.extra_types,
+            actionable_types=self.forms.board_types, informational_types={"STATUS", "ACK"} - self.forms.board_types,
+        )
+
+    def prepare(self, binding, message, sender):
+        return boards.post_message(binding.repository, binding.root_issue, message,
+                                   run=binding.run, actor=sender.header_role,
+                                   actor_session=sender.header_session,
+                                   extra_types=self.extra_types)
+
+
+def validate_board_forms(forms, extra_types):
+    registered = boards.board_types(extra_types)
+    presence = boards.body_form_registry(extra_types)
+    for name in forms.board_types:
+        if name not in registered:
+            raise FormError("/forms/board_type", f"HB board type {name!r} is not registered")
+        if name in presence and presence[name].required_fields != ("payload",):
+            raise FormError("/forms/board_type", f"{name!r}: HB presence form must require payload")
+
+
+def resolve_actor(bindings, label, scope=None):
+    """Aliases are trusted record bindings, never inferred from text."""
+    matches = {b.key for b in bindings if isinstance(b, ActorBinding)
+               and label in (b.key.ref, *b.aliases)
+               and (scope is None or scope in b.scopes)}
+    return next(iter(matches)) if len(matches) == 1 else None
+
+
+def resolve_sender(bindings, message, provider_author, actor_label, scope):
+    key = resolve_actor(bindings, actor_label, scope)
+    matches = [b for b in bindings if b.key == key and scope in b.scopes
+               and b.provider_author == provider_author
+               and b.header_role == message.from_role and b.header_session == message.from_session]
+    return matches[0] if len(matches) == 1 else None
+
+
+def resolve_addressee(bindings, message, role, scope):
+    matches = [b for b in bindings if b.key.role_ref == role and scope in b.scopes
+               and b.header_role == message.to_role and b.header_session == message.to_session]
+    return matches[0] if len(matches) == 1 else None
+
+
+def read_wire_payload(forms, message, extra_types):
+    # HB's last presence gate runs unchanged. A type without an authored
+    # presence form uses the direct JSON object (the E13 native wire).
+    fields = boards.validate_body_form(message, extra_types=extra_types)
+    if fields is not None:
+        if set(fields) != {"payload"}:
+            raise FormError("/payload", "expected only the canonical payload field")
+        body = fields["payload"]
+    else:
+        body = message.body
+    return forms.validate(message.message_type, parse_payload(body))
+
+
+def prepare_dispatch_post(ports, binding, message_type, payload, sender, *,
+                          to_role, to_session, reply_to=None):
+    """Check all closed fields and envelope identity BEFORE board port call.
+
+    The return is HB's prepared effect; only the owning DT transition may
+    apply it. No provider or board invocation is used to validate malformed
+    typed input.
+    """
+    body = ports.manifest.forms.render(message_type, payload)
+    if payload["run"] != binding.run:
+        raise FormError("/run", "does not match the authorized board run")
+    if payload["actor"] not in (sender.key.ref, *sender.aliases):
+        raise FormError("/actor", "does not match the trusted sender")
+    if sender.provider_author not in binding.trusted_authors:
+        raise FormError("/actor", "sender is not bound to this board")
+    scope = payload.get("scope")
+    if scope is None:
+        scope = "project:" + payload["task"].split("/", 1)[0][5:]
+    if scope not in (binding.scope, *binding.allowed_descendants) or scope not in sender.scopes:
+        raise FormError("/scope" if "scope" in payload else "/task", "outside board or actor authority scope")
+    if message_type in boards.body_form_registry(ports.extra_types):
+        body = "payload: " + body
+    message = boards.BoardMessage(
+        run=binding.run, message_id=payload["event_id"], from_role=sender.header_role,
+        from_session=sender.header_session, to_role=to_role, to_session=to_session,
+        message_type=message_type, reply_to=reply_to, body=body,
+    )
+    # Validate envelope before the port; the real HB port still validates
+    # independently as the final gate.
+    boards.format_message(message, extra_types=ports.extra_types)
+    return ports.prepare_board_post(binding, message, sender)
+
+
+def observe_board(ports, binding):
+    try:
+        result = ports.observe_board(binding)
+        if not isinstance(result, boards.BoardRead):
+            raise ValueError("HB did not return BoardRead")
+        coverage = BoardCoverage(binding.logical_board, result.segments,
+                                 result.proposed_scan, result.complete, result.coverage)
+        return result.messages, coverage, None
+    except (boards.BoardReadError, OSError, ValueError) as exc:
+        return (), BoardCoverage(binding.logical_board, (), {}, False, {"error": str(exc)}), str(exc)
+
+
+def original_evidence(binding, comment):
+    """Check HB provider provenance against the exact observed bytes.
+
+    An edited or unverifiable observation is never reconstructed as a
+    verified original. This also applies when HB classified the comment as
+    addressed to another session (dispatch is a logical-board reader, not
+    the per-recipient wake consumer).
+    """
+    msg, p = comment.message, comment.provenance
+    if msg is None or p is None or p.status != "verified_original":
+        return None
+    if comment.classification in {boards.EDIT_CONFLICT, boards.UNVERIFIED_ORIGINAL, boards.LOGICAL_CONFLICT}:
+        return None
+    actual = sha256(comment.body.encode("utf-8")).hexdigest()
+    if (p.repository != binding.repository or p.segment_issue != comment.segment_issue
+            or p.comment_id != comment.comment_id or p.author != comment.author
+            or p.digest != comment.digest or actual != comment.digest
+            or p.author not in binding.trusted_authors):
+        return None
+    try:
+        created = utc(p.created_at)
+        if utc(p.updated_at) != created:
+            return None
+    except (ValueError, TypeError):
+        return None
+    return EventEvidence(EventRef(binding.logical_board, msg.message_id),
+                         NativeRef(binding.repository, comment.segment_issue, comment.comment_id),
+                         created, p.author, actual, comment.body, p.status, msg.reply_to)
+
+
+def read_retained_evidence(binding, evidence, extra_types):
+    """Only prior verified observation bytes retained by the consumer."""
+    if (not isinstance(evidence, EventEvidence) or evidence.provenance != "verified_original"
+            or evidence.ref.logical_board != binding.logical_board
+            or evidence.native.repository != binding.repository
+            or evidence.provider_author not in binding.trusted_authors
+            or sha256(evidence.body.encode("utf-8")).hexdigest() != evidence.digest):
+        return None
+    try:
+        msg = boards.parse_message(evidence.body, extra_types=extra_types)
+    except boards.BoardFormatError:
+        return None
+    if msg.run != binding.run or msg.message_id != evidence.ref.event_id or msg.reply_to != evidence.reply_to:
+        return None
+    return msg
+
+
+def _func(value):
+    return value.func if isinstance(value, RuleEntry) else value
+
+
+def bind_dispatch_rules(workspace, registry, *, hb_reader=None, read_retained=lambda invocation: ()):
+    """Called by the workspace's existing DT-2 rules factory.
+
+    No DT loader edit. The opt-in registers one invocation reader and
+    predicates/condition decision reader over that snapshot, not another
+    runner. Consumers of the snapshot do not call any input port again.
+    """
+    registration = workspace.config.dispatch
+    if registration is None:
+        return registry
+    if not isinstance(registry, RuleRegistry):
+        raise ValueError("dispatch requires DT-2 RuleRegistry")
+    manifest = load_manifest(workspace.root / registration.manifest,
+                             display_path=registration.manifest)
+    if hb_reader is not None and not callable(hb_reader):
+        raise ValueError("hb_reader must be an invocation-local reader factory")
+    extra_types = workspace.config.board_type_extensions
+    validate_board_forms(manifest.forms, extra_types)
+    readers, predicates = dict(registry.readers), dict(registry.predicates)
+    effects, decisions = dict(registry.effects), dict(registry.decisions)
+    from .dispatch_state import (read_dispatch, task_ready_predicate, actor_predicate,
+                                 capacity_predicate, condition_decision, default_rules)
+    rules = default_rules()
+    for coll in (readers, predicates, decisions):
+        for name, value in coll.items():
+            if name in rules:
+                raise ValueError(f"{manifest.path}: duplicate dispatch rule {name!r}")
+            rules[name] = _func(value)
+
+    def lookup(name, path):
+        func = rules.get(name)
+        if not callable(func):
+            raise ValueError(f"{manifest.path}:{path}: unresolved registration {name!r}")
+        return func
+
+    for name, binding in manifest.bindings.items():
+        if name != "source":
+            lookup(binding, "bindings." + name)
+    for status in manifest.statuses.values():
+        lookup(status.next_mover, status.source)
+        lookup(status.charge, status.source)
+    for move in manifest.moves:
+        lookup(move.guard, move.source)
+    for rule in manifest.readiness["rules"]:
+        lookup(rule, "readiness.rules")
+    for kind in manifest.decision_kinds.values():
+        if kind.id != "condition-confirmed":
+            lookup(kind.resolver, kind.source)
+        lookup(kind.authority, kind.source)
+    def reader(invocation):
+        # HB memoization is invocation-local, never retained by the registry.
+        # A caller injecting HB must supply an invocation-local reader factory.
+        hb = HBPort(hb_reader() if hb_reader is not None else boards.default_board_reader(),
+                    extra_types, manifest.forms)
+        capacity_name = manifest.bindings.get("capacity_observer")
+        observer = lookup(capacity_name, "bindings.capacity_observer")(invocation) if capacity_name else None
+        ports = DispatchPorts(manifest, *(lookup(manifest.bindings[name], name)
+            for name in ("cards", "actors", "boards", "authority", "proofs")),
+            hb.observe, hb.prepare, observer, read_retained, rules, extra_types)
+        snapshot = read_dispatch(invocation, ports)
+        return StateRead(frozen({"snapshot": snapshot, "dispatch": snapshot}))
+    for collection, name, func in (
+        (readers, "dispatch.snapshot", reader),
+        (predicates, "dispatch.task-ready", task_ready_predicate),
+        (predicates, "dispatch.actor-matches", actor_predicate),
+        (predicates, "dispatch.capacity-known", capacity_predicate),
+        (decisions, "dispatch.condition-confirmed", condition_decision),
+    ):
+        if name in readers or name in predicates or name in decisions or name in effects:
+            raise ValueError(f"{manifest.path}: duplicate rule {name}")
+        collection[name] = RuleEntry(func, source=manifest.path)
+    return RuleRegistry(frozen(readers), frozen(predicates), frozen(effects), frozen(decisions))
