@@ -1004,6 +1004,56 @@ with b._build_lock(Path(sys.argv[1]), CONFIG):
         self.assertIn("Published.", skill.read_text())
         self.assertEqual(check_packages(self.root, CONFIG), [])
 
+    def test_first_publication_uses_normal_directory_permissions(self):
+        normal = self.root / "normal"
+        normal.mkdir()
+        build_packages(self.root, CONFIG)
+        output = self.root / ".generated" / "skills"
+        self.assertEqual(output.stat().st_mode & 0o777, normal.stat().st_mode & 0o777)
+
+    def test_first_publication_mode_failure_leaves_no_output(self):
+        output = self.root / ".generated" / "skills"
+        with patch.object(Path, "chmod", side_effect=PermissionError("chmod failed")):
+            with self.assertRaisesRegex(PermissionError, "chmod failed"):
+                build_packages(self.root, CONFIG)
+        self.assertFalse(output.exists())
+
+    def test_unchanged_build_supports_read_only_public_root(self):
+        build_packages(self.root, CONFIG)
+        output = self.root / ".generated" / "skills"
+        original_mode = output.stat().st_mode & 0o777
+        self.addCleanup(output.chmod, original_mode)
+        output.chmod(0o555)
+        self.assertEqual(build_packages(self.root, CONFIG), [])
+        self.assertEqual(check_packages(self.root, CONFIG), [])
+
+    def test_staging_is_owner_only_while_building(self):
+        from otto.skills.builder import _build_output
+        build_packages(self.root, CONFIG)
+        source = self.root / "agent" / "start.md"
+        source.write_text(source.read_text() + "\nChanged.\n")
+        def assert_private(stage, expected, config):
+            self.assertEqual(stage.stat().st_mode & 0o777, 0o700)
+            return _build_output(stage, expected, config)
+        with patch("otto.skills.builder._build_output", side_effect=assert_private):
+            build_packages(self.root, CONFIG)
+        self.assertEqual(check_packages(self.root, CONFIG), [])
+
+    def test_staged_repo_link_resolves_to_workspace_at_exchange(self):
+        from otto.skills.builder import _exchange_paths
+        build_packages(self.root, CONFIG)
+        output = (self.root / ".generated" / "skills").resolve()
+        source = self.root / "agent" / "start.md"
+        source.write_text(source.read_text() + "\nChanged.\n")
+        def assert_staged_resolution(left, right):
+            if left == output:
+                staged_source = right / "astrid-dev-start" / "repo" / "agent" / "start.md"
+                self.assertEqual(staged_source.resolve(), source.resolve())
+            return _exchange_paths(left, right)
+        with patch("otto.skills.builder._exchange_paths", side_effect=assert_staged_resolution):
+            build_packages(self.root, CONFIG)
+        self.assertEqual(check_packages(self.root, CONFIG), [])
+
     def test_installed_symlink_polling_during_repeated_exchanges(self):
         build_packages(self.root, CONFIG)
         package = self.package("astrid-dev-start")
@@ -1112,7 +1162,7 @@ b.build_packages(root, CONFIG)
         parent = self.root / ".generated"
         orphans = list(parent.glob(".astrid-dev-skills-build-*"))
         self.assertEqual(len(orphans), 1)
-        artifact = orphans[0] / "skills" / "astrid-dev-start" / "SKILL.md"
+        artifact = orphans[0] / "astrid-dev-start" / "SKILL.md"
         before = artifact.read_bytes()
         with TemporaryDirectory() as temp:
             foreign = Path(temp) / "foreign"
@@ -1151,7 +1201,7 @@ b.build_packages(root, CONFIG)
         self.assertEqual(result.returncode, 72)
         self.assertIn("Changed.", (package / "SKILL.md").read_text())
         self.assertEqual((package / "repo" / "agent" / "start.md").resolve(), source.resolve())
-        orphans = list((self.root / ".generated").glob(".astrid-dev-skills-build-*/skills/astrid-dev-start"))
+        orphans = list((self.root / ".generated").glob(".astrid-dev-skills-build-*/astrid-dev-start"))
         self.assertEqual(len(orphans), 1)
         orphan = orphans[0]
         self.assertEqual(((orphan / "SKILL.md").read_bytes(),
