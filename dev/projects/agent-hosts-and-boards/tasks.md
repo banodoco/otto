@@ -22,7 +22,7 @@ Draft cards. Before dispatch, pin exact inputs, reserve paths and agree proof an
 | HB-3 **Host adapter contract and the Codex-in-Claude-cloud adapter.** | N | HB-2a, HB-2b | New adapter interface; optional module | Start, wake, heartbeat, restart cap and BLOCKED on a disposable session | [ ] |
 | HB-4 **Board roster and health signals with settings.** | N | HB-2a, HB-2b | Health command | Each signal raised on a fixture board; thresholds from settings | [ ] |
 | HB-5 **Model-usage recorder.** Optional at the release cut line; it does not gate HB-8 or R. | N | HB-2a | Append-only record and summary | Observed and self-reported entries; summary | [ ] |
-| HB-6 **`run prepare` and `run check-start`.** | N | RS1 | Read-only commands | A mismatched record is refused; blockers separated from owner decisions | [ ] |
+| HB-6 **`run prepare` and `run check-start`.** | N | RS1 | Read-only commands | A mismatched record is refused; blockers separated from owner decisions | [x] [MERGED](https://github.com/banodoco/otto/issues/132#issuecomment-7575085201) 423efb2 |
 | HB-7 **Host-specific guidance moved beside adapters.** | N | HB-3 | `guidance/` | No host text left in core guidance | [ ] |
 | HB-8 **Otto dev's lanes run on it.** | N | HB-3, HB-4, HB-6, HB-7 | `dev/` | A live addressed message wakes a session; health reports on Otto dev | [ ] |
 | R **Final review** (at most 1 round), then the owner's release. | S | HB-8 | Read-only, then release | Verdict, package identity, receipt | [ ] rounds used: 0 of 1 |
