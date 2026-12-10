@@ -1232,6 +1232,11 @@ class _Validator:
         for name, description in extensions.items():
             try:
                 resolved[name] = resolve({name: description})[name]
+                if section == "boards":
+                    # Validate the optional field declaration at its authored
+                    # type location, using the same registry as post/read.
+                    from .boards import body_form_registry
+                    body_form_registry({name: description})
             except ValueError as exc:
                 self.fail(key + (name,), str(exc))
         return MappingProxyType(resolved)

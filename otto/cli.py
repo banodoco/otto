@@ -1149,6 +1149,7 @@ def _board_command(args) -> int:
                     "author": m.author, "url": m.url,
                     "classification": m.classification, "reason": m.reason,
                     "body": m.body,
+                    "provenance": m.provenance.to_dict() if m.provenance else None,
                     "logical_id": m.logical_id,
                     "type": m.message.message_type if m.message else None,
                 } for m in result.messages]}, sort_keys=True))
@@ -1157,6 +1158,10 @@ def _board_command(args) -> int:
                 kind = m.message.message_type if m.message else "unparsed"
                 print(f"#{m.comment_id} issue {m.segment_issue} {m.classification} "
                       f"{kind} {m.logical_id or '-'}: {m.reason}")
+                if m.provenance is not None:
+                    print(f"original: {m.provenance.status}; "
+                          f"created_at={m.provenance.created_at}; updated_at={m.provenance.updated_at}; "
+                          f"sha256={m.provenance.digest}")
                 print(m.body, end="\n" if not m.body.endswith("\n") else "")
             scan = " ".join(f"{k}:{v}" for k, v in sorted(result.proposed_scan.items()))
             print(f"proposed scan: {scan or '(none)'}")
