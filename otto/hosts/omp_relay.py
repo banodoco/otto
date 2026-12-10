@@ -40,23 +40,48 @@ class RelayUnavailable(RuntimeError):
     pass
 
 
+# Explicit transport bounds: a single frame and a whole (possibly
+# fragmented) message are both capped, so a hostile or broken relay
+# cannot force unbounded buffering.
+MAX_WS_FRAME_BYTES = 1 << 20        # 1 MiB per frame
+MAX_WS_MESSAGE_BYTES = 4 << 20      # 4 MiB per fragmented message
+
+# Socket/OS failures at adapter boundaries are transport failures, not
+# programming errors: they normalize to structured UNKNOWN outcomes.
+_TRANSPORT_EXC = (RelayUnavailable, OSError, TimeoutError)
+
+
 class _WebSocket:
     """Minimal client websocket sufficient for CDP JSON messages."""
 
     def __init__(self, url: str, timeout: float = 15.0):
         hostport, path = url.split("://", 1)[1].split("/", 1)
         host, _, port = hostport.partition(":")
-        self.sock = socket.create_connection((host, int(port or 80)), timeout=timeout)
+        try:
+            self.sock = socket.create_connection(
+                (host, int(port or 80)), timeout=timeout)
+        except (OSError, TimeoutError, ValueError) as exc:
+            raise RelayUnavailable(
+                f"websocket connection failed: {exc}") from exc
         key = base64.b64encode(os.urandom(16)).decode()
-        self.sock.sendall((
-            f"GET /{path} HTTP/1.1\r\nHost: {hostport}\r\nUpgrade: websocket\r\n"
-            f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\n"
-            "Sec-WebSocket-Version: 13\r\n\r\n").encode())
+        try:
+            self.sock.sendall((
+                f"GET /{path} HTTP/1.1\r\nHost: {hostport}\r\nUpgrade: websocket\r\n"
+                f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\n"
+                "Sec-WebSocket-Version: 13\r\n\r\n").encode())
+        except (OSError, TimeoutError) as exc:
+            raise RelayUnavailable(
+                f"websocket handshake send failed: {exc}") from exc
         buf = b""
         handshake_deadline = time.time() + timeout
         while b"\r\n\r\n" not in buf:
-            if time.time() >= handshake_deadline:
+            remaining = handshake_deadline - time.time()
+            if remaining <= 0:
                 raise RelayUnavailable("websocket handshake timed out")
+            try:
+                self.sock.settimeout(remaining)
+            except (OSError, AttributeError):
+                pass
             try:
                 chunk = self.sock.recv(4096)
             except (socket.timeout, TimeoutError) as exc:
@@ -69,6 +94,9 @@ class _WebSocket:
                 raise RelayUnavailable(
                     "websocket closed (EOF) during handshake")
             buf += chunk
+            if len(buf) > MAX_WS_FRAME_BYTES:
+                raise RelayUnavailable(
+                    "websocket handshake response exceeds frame limit")
         head, self._pending = buf.split(b"\r\n\r\n", 1)
         if b"101" not in head.splitlines()[0]:
             raise RelayUnavailable(f"websocket handshake failed: {head[:120]!r}")
@@ -83,7 +111,11 @@ class _WebSocket:
             hdr = struct.pack("!BBH", 0x80 | opcode, 0x80 | 126, n)
         else:
             hdr = struct.pack("!BBQ", 0x80 | opcode, 0x80 | 127, n)
-        self.sock.sendall(hdr + mask + masked)
+        try:
+            self.sock.sendall(hdr + mask + masked)
+        except (OSError, TimeoutError) as exc:
+            raise RelayUnavailable(
+                f"websocket send failed: {exc}") from exc
 
     def _fill(self, minimum: int, deadline: float):
         """Buffer at least ``minimum`` bytes, bounded by ``deadline``.
@@ -132,6 +164,14 @@ class _WebSocket:
                 self._fill(8, deadline)
                 ln = struct.unpack("!Q", self._pending[:8])[0]
                 self._pending = self._pending[8:]
+            if ln > MAX_WS_FRAME_BYTES:
+                raise RelayUnavailable(
+                    f"websocket frame length {ln} exceeds limit "
+                    f"{MAX_WS_FRAME_BYTES}")
+            if len(payload) + ln > MAX_WS_MESSAGE_BYTES:
+                raise RelayUnavailable(
+                    "websocket fragmented message exceeds cumulative "
+                    f"limit {MAX_WS_MESSAGE_BYTES}")
             self._fill(ln, deadline)
             frame, self._pending = self._pending[:ln], self._pending[ln:]
             if opcode == 9:
@@ -179,24 +219,53 @@ def entry_text(entry) -> str:
     return entry.get("text", "") if isinstance(entry, dict) else str(entry)
 
 
-def submitted_user_index(entries, marker, payload=None):
+def entry_native_id(entry):
+    """Stable native message identity when the target reports one."""
+    if not isinstance(entry, dict):
+        return ""
+    for key in ("id", "message_id", "native_id", "uuid"):
+        value = entry.get(key)
+        if value:
+            return str(value)
+    return ""
+
+
+def _payload_matches(text, payload) -> bool:
+    """Exact submitted-payload equality (surrounding whitespace aside).
+
+    Extended, altered, or marker-only text never matches a known
+    payload: the whole submitted USER entry must equal what was sent.
+    """
+    return payload.strip() == (text or "").strip()
+
+
+def submitted_user_index(entries, marker, payload=None, start=0):
     """Index of the actual submitted USER entry for this delivery.
 
-    The entry must carry the exact binding/generation/message/digest
-    marker and, when the payload is known, the exact submitted payload
-    (marker plus text). Assistant entries, historical markers from an
-    earlier generation, and role-less page text never qualify.
+    Only entries at or after ``start`` (the pre-submission history
+    boundary) are considered, so historical entries from the same
+    generation never prove a current attempt. With a known payload the
+    USER entry text must equal it exactly; assistant entries,
+    historical markers from an earlier generation, and role-less page
+    text never qualify. (``payload=None`` is the legacy backend-helper
+    form; adapter acceptance paths always pass the recorded payload.)
     """
-    for i, entry in enumerate(entries):
+    if not isinstance(entries, list):
+        return None
+    for i in range(max(0, start), len(entries)):
+        entry = entries[i]
         if entry_role(entry) != "user":
             continue
         text = entry_text(entry)
-        if marker in text and (payload is None or payload in text):
+        if payload is not None:
+            if _payload_matches(text, payload):
+                return i
+        elif marker in text:
             return i
     return None
 
 
-def correlated_activation(entries, marker, payload=None) -> bool:
+def correlated_activation(entries, marker, payload=None, start=0) -> bool:
     """True only when the turn answering THIS delivery has begun.
 
     The assistant entry must immediately follow the submitted user
@@ -204,7 +273,7 @@ def correlated_activation(entries, marker, payload=None) -> bool:
     assistant reply after another user message answers that later
     turn, not this delivery.
     """
-    idx = submitted_user_index(entries, marker, payload)
+    idx = submitted_user_index(entries, marker, payload, start=start)
     if idx is None:
         return False
     for entry in entries[idx + 1:]:
@@ -361,7 +430,11 @@ class CdpRelayBackend(RelayBackend):
                 "role: e.getAttribute('data-message-author-role') || '', "
                 "text: e.innerText || ''})))()"))
             if not isinstance(value, list):
-                return []
+                # An evaluation failure is unreadable history, never an
+                # empty history: callers must not mistake it for a
+                # readable-but-empty target.
+                raise RelayUnavailable(
+                    "submitted-history evaluation returned no entry list")
             return [e for e in value if isinstance(e, dict)]
         finally:
             ws.close()
@@ -392,7 +465,11 @@ def marker_for(message_id: str, digest: str, binding_id: str = "",
     return f"[otto-delivery {message_id} {digest}]"
 
 
-TERMINAL_RE = re.compile(r"RUN-STATUS:\s*(DONE|BLOCKED|WAITING|RUNNING)", re.I)
+# A declared status line only: RUN-STATUS anchored at the start of a
+# line in an assistant entry. Incidental prose mentioning RUN-STATUS
+# mid-sentence is not a terminal declaration.
+TERMINAL_RE = re.compile(
+    r"(?m)^[ \t]*RUN-STATUS:\s*(DONE|BLOCKED|WAITING|RUNNING)\b", re.I)
 
 
 class OmpRelayAdapter(HostAdapter):
@@ -445,6 +522,18 @@ class OmpRelayAdapter(HostAdapter):
                 and binding.native_id != persisted.native_id:
             return persisted, ("binding native id conflicts with the recorded "
                                "native id; unauthorized rebinding refused")
+        # Conflicting caller-supplied URL/assignment identities refuse;
+        # they are never silently submitted to the recorded values.
+        # Empty caller fields are filled from the recorded binding.
+        for name, label in (("native_url", "URL"), ("run", "run"),
+                            ("actor", "actor"), ("session", "session")):
+            caller_value = getattr(binding, name)
+            recorded_value = getattr(persisted, name)
+            if caller_value and recorded_value and caller_value != recorded_value:
+                return persisted, (
+                    f"caller {label} {caller_value!r} conflicts with the "
+                    f"recorded {label} {recorded_value!r}; refusing silent "
+                    "substitution (unauthorized rebinding refused)")
         for name in ("native_id", "native_url", "owned", "custody", "run",
                      "actor", "session", "watermark"):
             value = getattr(persisted, name)
@@ -537,7 +626,7 @@ class OmpRelayAdapter(HostAdapter):
                 for name in CapabilityName}
         try:
             version, targets = self._probe()
-        except RelayUnavailable as exc:
+        except _TRANSPORT_EXC as exc:
             for c in caps.values():
                 c.detail = f"relay unavailable: {exc}"
             return caps
@@ -609,7 +698,7 @@ class OmpRelayAdapter(HostAdapter):
                 next_mover="the binding owner: create a new binding generation")
         try:
             _, targets = self._probe()
-        except RelayUnavailable as exc:
+        except _TRANSPORT_EXC as exc:
             return DeliveryResult(DeliveryStatus.UNKNOWN, binding.binding_id,
                                   reason=f"relay unreachable at start: {exc}",
                                   next_mover="repair the relay, then retry start")
@@ -627,6 +716,18 @@ class OmpRelayAdapter(HostAdapter):
                 receipt=f"{verb}:{binding.native_id}",
                 target=binding.native_id,
                 reason="exact recorded native id+URL custody verified on the relay")
+        # An unresolved creation intent guards EVERY path below,
+        # including explicit adoption: uncertain creation custody can
+        # never be bypassed by adopting a tab by URL.
+        intent = (binding.watermark or {}).get("creation_intent") or {}
+        if intent.get("state") == "pending":
+            return DeliveryResult(
+                DeliveryStatus.UNKNOWN, binding.binding_id,
+                reason="unresolved tab-creation intent: a previous creation "
+                       "is unconfirmed and may already have produced a tab; "
+                       "refusing to create or adopt another target",
+                next_mover="the binding owner: verify the relay tab list "
+                           "and record the created tab explicitly")
         if binding.custody == "adopted":
             target, reason = self._custody_check(binding, targets)
             if target is None:
@@ -648,19 +749,7 @@ class OmpRelayAdapter(HostAdapter):
                 receipt=f"adopted:{binding.native_id}",
                 target=binding.native_id,
                 reason="unique exact-URL tab adopted under this binding (not created)")
-        intent = (binding.watermark or {}).get("creation_intent") or {}
-        if intent.get("state") == "pending":
-            # A prior creation may already have produced a tab whose
-            # acknowledgement was lost. Creating another would leave an
-            # unaccounted-for target; unresolved creation never retries
-            # into a second create_target.
-            return DeliveryResult(
-                DeliveryStatus.UNKNOWN, binding.binding_id,
-                reason="unresolved tab-creation intent: a previous creation "
-                       "is unconfirmed and may already have produced a tab; "
-                       "refusing to create a second target",
-                next_mover="the binding owner: verify the relay tab list "
-                           "and record the created tab explicitly")
+        pre_create_ids = {t.get("id") for t in targets if t.get("id")}
         binding.watermark = {**(binding.watermark or {}),
                              "creation_intent": {
                                  "state": "pending",
@@ -669,10 +758,79 @@ class OmpRelayAdapter(HostAdapter):
         self._persist(binding)
         try:
             target_id = self.backend.create_target(binding.native_url)
-        except RelayUnavailable as exc:
+        except _TRANSPORT_EXC as exc:
             return DeliveryResult(DeliveryStatus.UNKNOWN, binding.binding_id,
                                   reason=f"tab creation unconfirmed: {exc}",
                                   next_mover="check the relay tab list before retrying start")
+        # Verify the returned target is the NEWLY created, exclusively
+        # held tab before recording ownership: a pre-existing or
+        # already-owned target returned by create is refused, never
+        # silently claimed.
+        if not target_id:
+            return DeliveryResult(
+                DeliveryStatus.UNKNOWN, binding.binding_id,
+                reason="tab creation returned no target id; creation "
+                       "intent stays unresolved",
+                next_mover="check the relay tab list before retrying start")
+        if target_id in pre_create_ids:
+            binding.watermark = {**(binding.watermark or {}),
+                                 "creation_intent": {
+                                     "state": "refused-preexisting",
+                                     "url": binding.native_url,
+                                     "target_id": target_id,
+                                     "at": time.time()}}
+            self._persist(binding)
+            return DeliveryResult(
+                DeliveryStatus.REFUSED, binding.binding_id,
+                reason=f"create_target returned pre-existing target "
+                       f"{target_id!r} that this binding did not create; "
+                       "refusing to claim ownership of an existing tab",
+                next_mover="the binding owner: adopt the exact tab "
+                           "explicitly, or create under a fresh intent")
+        owner = self._other_owner(binding.binding_id, target_id)
+        if owner is not None:
+            binding.watermark = {**(binding.watermark or {}),
+                                 "creation_intent": {
+                                     "state": "refused-preexisting",
+                                     "url": binding.native_url,
+                                     "target_id": target_id,
+                                     "at": time.time()}}
+            self._persist(binding)
+            return DeliveryResult(
+                DeliveryStatus.REFUSED, binding.binding_id,
+                reason=f"create_target returned target {target_id!r} already "
+                       f"owned by another binding ({owner}); refusing",
+                next_mover="the binding owner: adopt the exact tab "
+                           "explicitly, or create under a fresh intent")
+        try:
+            _, after = self._probe()
+        except _TRANSPORT_EXC as exc:
+            return DeliveryResult(
+                DeliveryStatus.UNKNOWN, binding.binding_id,
+                reason=f"created target unverified (relay unreachable: "
+                       f"{exc}); creation intent stays unresolved",
+                next_mover="verify the relay tab list before retrying start")
+        matches = [t for t in after if t.get("id") == target_id]
+        if len(matches) != 1:
+            return DeliveryResult(
+                DeliveryStatus.UNKNOWN, binding.binding_id,
+                reason="created target is not uniquely present on the relay "
+                       "after creation; ownership is not recorded",
+                next_mover="verify the relay tab list before retrying start")
+        created_url = matches[0].get("url") or ""
+        if binding.native_url and created_url \
+                and created_url != binding.native_url:
+            probe_binding = Binding(
+                binding.binding_id, binding.adapter_id,
+                native_url=binding.native_url, owned=True, custody="created")
+            if not self._landing_establishment(probe_binding, created_url):
+                return DeliveryResult(
+                    DeliveryStatus.UNKNOWN, binding.binding_id,
+                    reason=f"created target URL {created_url!r} does not match "
+                           f"the requested {binding.native_url!r}; ownership "
+                           "is not recorded",
+                    next_mover="verify the relay tab list before retrying start")
+            binding.native_url = created_url
         binding.native_id = target_id
         binding.owned = True
         binding.custody = "created"
@@ -685,7 +843,9 @@ class OmpRelayAdapter(HostAdapter):
         self._persist(binding)
         return DeliveryResult(DeliveryStatus.ACCEPTED, binding.binding_id,
                               receipt=f"created:{target_id}", target=target_id,
-                              reason="background tab created and recorded under this binding")
+                              reason="background tab created, verified newly "
+                                     "present and exclusively held, and "
+                                     "recorded under this binding")
 
     def recover(self, binding: Binding, kind: str = "crash", cap: int = 3):
         """Automatic/deliberate recovery gated by the persisted restart cap.
@@ -762,18 +922,27 @@ class OmpRelayAdapter(HostAdapter):
     def _recover_prove(self, binding: Binding) -> DeliveryResult:
         """Prove an actual restart/resume for ``binding``.
 
-        Presence in the tab list alone proves nothing. A recorded
-        native target must pass exact custody AND answer a submitted-
-        history read (the live session responds); a binding with no
-        recorded target is actually restarted by creating/adopting its
-        tab under the normal start rules. Unresolved creation intent
-        refuses without creating another target.
+        Readable history is NOT recovery: this adapter has no evidenced
+        restart/resume operation for an existing tab, so a recorded
+        target (idle, failed, empty-history or unreadable) can never
+        prove recovery — the result stays UNKNOWN and no replacement
+        is created. The only actual restart this adapter can evidence
+        is starting a binding that has no recorded target yet, under
+        the normal verified start rules. Unresolved creation intent
+        or an unconfirmed stop refuses without creating another target.
         """
         if binding.custody == "retired":
             return DeliveryResult(
                 DeliveryStatus.REFUSED, binding.binding_id,
                 reason="binding is retired; cannot recover a retired binding",
                 next_mover="the binding owner: use an active binding")
+        if ((binding.watermark or {}).get("stop_unconfirmed") or {}).get("state") == "unconfirmed":
+            return DeliveryResult(
+                DeliveryStatus.UNKNOWN, binding.binding_id,
+                reason="unconfirmed stop: custody is unresolved and no "
+                       "replacement target may be created",
+                next_mover="the binding owner: verify the recorded tab "
+                           "explicitly before any recovery")
         intent = (binding.watermark or {}).get("creation_intent") or {}
         if intent.get("state") == "pending" and not binding.native_id:
             return DeliveryResult(
@@ -786,7 +955,7 @@ class OmpRelayAdapter(HostAdapter):
             return self._start_recorded(binding)
         try:
             _, targets = self._probe()
-        except RelayUnavailable as exc:
+        except _TRANSPORT_EXC as exc:
             return DeliveryResult(
                 DeliveryStatus.UNKNOWN, binding.binding_id,
                 reason=f"relay unreachable during recovery: {exc}",
@@ -797,29 +966,18 @@ class OmpRelayAdapter(HostAdapter):
                 DeliveryStatus.REFUSED, binding.binding_id, reason=reason,
                 next_mover="the binding owner: verify the recorded tab "
                            "explicitly; no replacement is created")
-        try:
-            entries = self.backend.history_entries(binding.native_id)
-        except RelayUnavailable as exc:
-            return DeliveryResult(
-                DeliveryStatus.UNKNOWN, binding.binding_id,
-                reason=f"recorded session does not answer history reads: "
-                       f"{exc}; a surviving tab is not a recovered session",
-                next_mover="the binding owner: restart the session in the "
-                           "recorded tab, then retry recovery")
-        if not isinstance(entries, list):
-            return DeliveryResult(
-                DeliveryStatus.UNKNOWN, binding.binding_id,
-                reason="recorded session returned no readable history; "
-                       "recovery is not proven",
-                next_mover="the binding owner: verify the recorded session")
-        self._persist(binding)
+        # Exact custody of a surviving tab is not a restart/resume, and
+        # readable (or unreadable, empty, idle or failed) history does
+        # not evidence one either. This adapter has no evidenced
+        # restart/resume operation for an existing target, so recovery
+        # of a recorded target stays UNKNOWN — never ACCEPTED/STARTING.
         return DeliveryResult(
-            DeliveryStatus.ACCEPTED, binding.binding_id,
-            receipt=f"recovered:{binding.native_id}",
-            target=binding.native_id,
-            reason="exact custody verified and the recorded session "
-                   "answered a submitted-history read (live session, "
-                   "not tab presence alone)")
+            DeliveryStatus.UNKNOWN, binding.binding_id,
+            reason="no evidenced restart/resume operation for the recorded "
+                   "target: tab presence and readable history are not "
+                   "recovery, so recovery is not proven",
+            next_mover="the binding owner: restart/resume the recorded "
+                       "session explicitly, then obtain recovery evidence")
 
     def deliver(self, binding: Binding, message_id: str, digest: str, text: str,
                 mode: str = "wake") -> DeliveryResult:
@@ -851,6 +1009,17 @@ class OmpRelayAdapter(HostAdapter):
         # same binding+generation+message either waits and then sees
         # the settled/pending/conflict outcome, or (cross-process) the
         # flock serializes it the same way.
+        # Submission without a durable store would bypass the claim,
+        # lifecycle lock and receipt journal entirely: refuse before
+        # any host operation instead of sending unjournalled.
+        if self.store is None:
+            return DeliveryResult(
+                DeliveryStatus.REFUSED, binding.binding_id,
+                message_id=message_id, digest=digest,
+                reason="submission refused: no durable binding store "
+                       "configured, so no delivery claim or receipt "
+                       "journal can be recorded; not sent",
+                next_mover="configure a durable --state-dir store, then deliver")
         marker = self._strong_marker(binding, message_id, digest)
         payload = f"{marker}\n{text}" if text else marker
         key = None
@@ -883,10 +1052,12 @@ class OmpRelayAdapter(HostAdapter):
                 # sent. Never send again; reconcile or pause UNKNOWN.
                 return self._reconcile_entry(
                     binding, message_id, digest, marker,
-                    payload=entry.get("payload") or payload)
+                    payload=entry.get("payload") or None,
+                    boundary=entry.get("pre_count", 0),
+                    pre_ids=entry.get("pre_ids") or [])
         try:
             _, targets = self._probe()
-        except RelayUnavailable as exc:
+        except _TRANSPORT_EXC as exc:
             result = DeliveryResult(DeliveryStatus.UNKNOWN, binding.binding_id,
                                     message_id=message_id, digest=digest,
                                     reason=f"relay unreachable before send: {exc}",
@@ -905,9 +1076,45 @@ class OmpRelayAdapter(HostAdapter):
             if key:
                 self.store.journal_result(key, result)
             return result
+        # Pre-submission boundary: snapshot submitted history BEFORE
+        # sending. Acceptance may only use entries appended after this
+        # boundary, so matching history already present (same
+        # generation included) can never prove this attempt while the
+        # current text sits unsubmitted in the composer. The boundary
+        # is journaled before send_text so crash reconciliation uses
+        # the same boundary. A failed pre-read sends nothing: the
+        # claim is forgotten (affirmatively not submitted) and the
+        # caller may retry once history is readable.
+        try:
+            pre_entries = self._submitted_entries(binding)
+        except _TRANSPORT_EXC as exc:
+            result = DeliveryResult(
+                DeliveryStatus.UNKNOWN, binding.binding_id,
+                message_id=message_id, digest=digest,
+                reason=f"pre-submission history read failed; nothing "
+                       f"sent: {exc}",
+                next_mover="restore relay/page access, then retry; the "
+                           "unsubmitted claim was released")
+            if key:
+                self.store.journal_forget(key)
+            return result
+        if not isinstance(pre_entries, list):
+            result = DeliveryResult(
+                DeliveryStatus.UNKNOWN, binding.binding_id,
+                message_id=message_id, digest=digest,
+                reason="pre-submission history is not a submitted-entry "
+                       "list; nothing sent",
+                next_mover="restore relay/page access, then retry")
+            if key:
+                self.store.journal_forget(key)
+            return result
+        boundary = len(pre_entries)
+        pre_ids = [entry_native_id(e) for e in pre_entries if entry_native_id(e)]
+        if key:
+            self.store.journal_attach_boundary(key, boundary, pre_ids)
         try:
             self.backend.send_text(binding.native_id, payload)
-        except RelayUnavailable as exc:
+        except _TRANSPORT_EXC as exc:
             result = DeliveryResult(DeliveryStatus.UNKNOWN, binding.binding_id,
                                     message_id=message_id, digest=digest,
                                     reason=f"send outcome unconfirmed: {exc}",
@@ -916,17 +1123,17 @@ class OmpRelayAdapter(HostAdapter):
                 self.store.journal_result(key, result)
             return result
         return self._verify(binding, message_id, digest, marker, payload,
-                            mode, key)
+                            mode, key, boundary=boundary)
 
     def _submitted_entries(self, binding):
         """Submitted history entries for the exact target, or raise."""
         return self.backend.history_entries(binding.native_id)
 
     def _verify(self, binding, message_id, digest, marker, payload, mode,
-                key) -> DeliveryResult:
+                key, boundary=0) -> DeliveryResult:
         try:
             entries = self._submitted_entries(binding)
-        except RelayUnavailable as exc:
+        except _TRANSPORT_EXC as exc:
             result = DeliveryResult(DeliveryStatus.UNKNOWN, binding.binding_id,
                                     message_id=message_id, digest=digest,
                                     reason=f"sent plausibly but history read failed: {exc}",
@@ -934,11 +1141,13 @@ class OmpRelayAdapter(HostAdapter):
             if key:
                 self.store.journal_result(key, result)
             return result
-        # Acceptance binds the exact delivery: the submitted USER entry
-        # must carry this binding/generation marker and the exact
+        # Acceptance binds the exact delivery: a USER entry appended
+        # after the pre-submission boundary must equal the exact
         # submitted payload. Assistant-role markers, historical
-        # markers, composer text and tampered payloads do not count.
-        if submitted_user_index(entries, marker, payload) is None:
+        # (pre-boundary) markers, composer text and tampered payloads
+        # do not count.
+        if submitted_user_index(entries, marker, payload,
+                                start=boundary) is None:
             result = DeliveryResult(
                 DeliveryStatus.UNKNOWN, binding.binding_id, message_id=message_id,
                 digest=digest,
@@ -953,7 +1162,8 @@ class OmpRelayAdapter(HostAdapter):
         # Correlated activation is computed from the same submitted
         # history, never trusted from a backend flag: the assistant
         # entry answering this delivery, with no intervening user turn.
-        correlated = correlated_activation(entries, marker, payload)
+        correlated = correlated_activation(entries, marker, payload,
+                                           start=boundary)
         if not correlated:
             status = DeliveryStatus.ACCEPTED
             reason = ("marker verified in a submitted history entry; no "
@@ -975,8 +1185,13 @@ class OmpRelayAdapter(HostAdapter):
         return result
 
     def _reconcile_entry(self, binding, message_id, digest, marker,
-                         payload=None) -> DeliveryResult:
-        """Settle a pending/unknown entry from submitted history. Never sends."""
+                         payload=None, boundary=0, pre_ids=None) -> DeliveryResult:
+        """Settle a pending/unknown entry from submitted history. Never sends.
+
+        Requires a recorded original attempt: the journal entry's exact
+        persisted payload. Without it, reconciliation cannot manufacture
+        a settled receipt from whatever history happens to contain.
+        """
         key = self.store.journal_key(binding.binding_id, binding.generation,
                                      message_id, digest) \
             if self.store is not None else None
@@ -985,9 +1200,22 @@ class OmpRelayAdapter(HostAdapter):
                 binding.binding_id, binding.generation, message_id)
             if existing is not None:
                 payload = existing.get("payload") or None
+                boundary = existing.get("pre_count", boundary)
+                pre_ids = existing.get("pre_ids") or pre_ids
+        if not payload:
+            result = DeliveryResult(
+                DeliveryStatus.UNKNOWN, binding.binding_id,
+                message_id=message_id, digest=digest,
+                reason="no recorded original attempt with an exact payload "
+                       "to reconcile against; refusing to manufacture a "
+                       "receipt from observed history",
+                next_mover="a human/manual receiver decides whether a send is safe")
+            if key:
+                self.store.journal_result(key, result)
+            return result
         try:
             _, targets = self._probe()
-        except RelayUnavailable as exc:
+        except _TRANSPORT_EXC as exc:
             result = DeliveryResult(
                 DeliveryStatus.UNKNOWN, binding.binding_id,
                 message_id=message_id, digest=digest,
@@ -1009,7 +1237,7 @@ class OmpRelayAdapter(HostAdapter):
             return result
         try:
             entries = self._submitted_entries(binding)
-        except RelayUnavailable as exc:
+        except _TRANSPORT_EXC as exc:
             result = DeliveryResult(
                 DeliveryStatus.UNKNOWN, binding.binding_id,
                 message_id=message_id, digest=digest,
@@ -1018,7 +1246,8 @@ class OmpRelayAdapter(HostAdapter):
             if key:
                 self.store.journal_result(key, result)
             return result
-        if submitted_user_index(entries, marker, payload) is not None:
+        if submitted_user_index(entries, marker, payload,
+                                start=boundary or 0) is not None:
             result = DeliveryResult(
                 DeliveryStatus.ACCEPTED, binding_id=binding.binding_id,
                 message_id=message_id, digest=digest,
@@ -1077,11 +1306,17 @@ class OmpRelayAdapter(HostAdapter):
             if entry is not None:
                 return self._reconcile_entry(
                     eff, message_id, digest, marker,
-                    payload=entry.get("payload") or None)
-        # No journal entry: reconcile is still read-only under exact custody.
+                    payload=entry.get("payload") or None,
+                    boundary=entry.get("pre_count", 0),
+                    pre_ids=entry.get("pre_ids") or [])
+        # No journal entry: there is no recorded original attempt, so
+        # reconciliation can never manufacture a settled receipt from
+        # observed history — however exact a matching entry looks.
+        # Custody is still verified first (read-only) so a caller
+        # outside custody is refused rather than answered at all.
         try:
             _, targets = self._probe()
-        except RelayUnavailable as exc:
+        except _TRANSPORT_EXC as exc:
             return DeliveryResult(DeliveryStatus.UNKNOWN, eff.binding_id,
                                   message_id=message_id, digest=digest,
                                   reason=f"cannot verify custody to reconcile: {exc}",
@@ -1094,33 +1329,34 @@ class OmpRelayAdapter(HostAdapter):
                 reason=f"exact custody check failed: {custody_reason}; not reading "
                        "any other tab",
                 next_mover="the binding owner: verify the recorded conversation URL")
-        try:
-            entries = self._submitted_entries(eff)
-        except RelayUnavailable as exc:
-            return DeliveryResult(DeliveryStatus.UNKNOWN, eff.binding_id,
-                                  message_id=message_id, digest=digest,
-                                  reason=f"cannot read submitted history to reconcile: {exc}",
-                                  next_mover="restore relay access, then reconcile; never blind-resend")
-        if submitted_user_index(entries, marker) is not None:
-            result = DeliveryResult(
-                DeliveryStatus.ACCEPTED, binding_id=eff.binding_id,
-                message_id=message_id, digest=digest,
-                receipt=self._receipt(eff, message_id, digest),
-                target=eff.native_id,
-                reason="exact submitted user entry found on reconcile; "
-                       "receipt attached without sending")
-            if self.store is not None:
-                settled = self.store.journal_pending(
-                    eff.binding_id, message_id, digest, marker,
-                    generation=eff.generation)
-                self.store.journal_result(settled, result)
-            return result
         return DeliveryResult(
             DeliveryStatus.UNKNOWN, eff.binding_id, message_id=message_id,
             digest=digest,
-            reason="marker absent from submitted history; without a journal "
-                   "entry there is no pending send to prove or disprove",
+            reason="no journal entry records an original attempt for this "
+                   "logical delivery; reconciliation cannot manufacture a "
+                   "settled receipt from observed history",
             next_mover="a human/manual receiver decides whether a send is safe")
+
+    @staticmethod
+    def _entry_identity(entry, index=0) -> str:
+        native = entry_native_id(entry)
+        if native:
+            return f"id:{native}"
+        digest = hashlib.sha256(
+            f"{entry_role(entry)}\n{entry_text(entry)}".encode()
+        ).hexdigest()[:16]
+        return f"h{index}:{digest}"
+
+    @staticmethod
+    def _entry_ts(entry):
+        """Native evidence time carried by the entry itself, or None."""
+        if not isinstance(entry, dict):
+            return None
+        for key in ("at", "timestamp", "ts", "created_at", "time"):
+            value = entry.get(key)
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                return float(value)
+        return None
 
     def observe(self, binding: Binding) -> Observation:
         with self._lifecycle():
@@ -1129,15 +1365,19 @@ class OmpRelayAdapter(HostAdapter):
     def _observe_inner(self, binding: Binding) -> Observation:
         """Liveness under exact custody.
 
-        Evidence is current-turn and role-specific: only RUN-STATUS
-        lines in ASSISTANT entries after the last submitted USER entry
-        count. Historical terminal lines from earlier turns and
-        user-authored status text never become the current outcome,
-        and a new user turn clears the prior terminal state.
-        ``target_activity_at`` is the time that terminal evidence was
-        first observed; re-observing unchanged evidence (or mere tab
-        presence) never refreshes it. Unreadable or role-less history
-        stays UNKNOWN.
+        Evidence is current-turn and role-specific: only anchored
+        RUN-STATUS declared lines in ASSISTANT entries after the last
+        submitted USER entry count. Historical terminal lines from
+        earlier turns, user-authored status text, and incidental
+        mid-sentence mentions never become the current outcome, and a
+        genuinely new user turn clears the prior terminal state.
+        ``target_activity_at`` is the native time carried by the
+        evidencing entry itself (None when the target reports no
+        time) — never observation time — keyed by stable turn/message
+        identity, so delayed first observation, incomplete-then-
+        restored history and supervisor restarts cannot refresh old
+        evidence. Unreadable or role-less history stays UNKNOWN, and
+        an unconfirmed stop reports BLOCKED (unresolved custody).
         """
         eff, err = self._effective(binding)
         obs = Observation(LivenessStatus.UNKNOWN, binding_id=eff.binding_id)
@@ -1153,9 +1393,17 @@ class OmpRelayAdapter(HostAdapter):
             obs.status = LivenessStatus.STOPPED
             obs.reason = "binding is retired"
             return obs
+        if ((eff.watermark or {}).get("stop_unconfirmed") or {}).get("state") == "unconfirmed":
+            obs.status = LivenessStatus.BLOCKED
+            obs.reason = ("unconfirmed stop: custody is unresolved (the "
+                          "close was never confirmed by the relay tab "
+                          "list); not ordinary liveness")
+            obs.next_mover = ("the binding owner: verify the recorded "
+                              "tab before any replacement")
+            return obs
         try:
             _, targets = self._probe()
-        except RelayUnavailable as exc:
+        except _TRANSPORT_EXC as exc:
             obs.reason = f"relay unreachable: {exc}"
             obs.next_mover = "repair the relay/extension, then observe again"
             return obs
@@ -1167,7 +1415,7 @@ class OmpRelayAdapter(HostAdapter):
             return obs
         try:
             entries = self.backend.history_entries(eff.native_id)
-        except RelayUnavailable as exc:
+        except _TRANSPORT_EXC as exc:
             obs.reason = (f"target history unreadable: {exc}; unreadable stays "
                           "UNKNOWN, not empty/RUNNING")
             obs.next_mover = "repair relay/page access, then observe again"
@@ -1186,27 +1434,39 @@ class OmpRelayAdapter(HostAdapter):
         last_user = max((i for i, r in enumerate(roles) if r == "user"),
                         default=-1)
         turn_no = roles[:last_user + 1].count("user") if last_user >= 0 else 0
-        current_assistant = [entry_text(e) for e in entries[last_user + 1:]
-                             if entry_role(e) == "assistant"]
-        matches = []
-        last_line = ""
-        for text in current_assistant:
-            for m in TERMINAL_RE.finditer(text or ""):
-                matches.append(m.group(1).upper())
-                last_line = m.group(0)
+        if last_user >= 0:
+            turn_id = (f"{self._entry_identity(entries[last_user], last_user)}"
+                       f"|turn{turn_no}")
+        else:
+            turn_id = "no-user-turn"
+        matches = []          # (outcome, line, entry_index)
+        for idx in range(last_user + 1, len(entries)):
+            entry = entries[idx]
+            if entry_role(entry) != "assistant":
+                continue
+            for m in TERMINAL_RE.finditer(entry_text(entry) or ""):
+                matches.append((m.group(1).upper(), m.group(0), idx))
         if matches:
-            outcome = matches[-1]
+            outcome, last_line, evidence_idx = matches[-1]
             obs.terminal_outcome = outcome
-            fingerprint = f"turn{turn_no}|{outcome}|{last_line}"
+            fingerprint = (f"{turn_id}|{outcome}|"
+                           f"{self._entry_identity(entries[evidence_idx], evidence_idx)}"
+                           f"|{last_line}")
+            native_at = self._entry_ts(entries[evidence_idx])
             if self.store is not None:
-                obs.target_activity_at = self.store.record_activity(
-                    eff.binding_id, time.time(), fingerprint)
+                obs.target_activity_at = self.store.record_activity_evidence(
+                    eff.binding_id, fingerprint, turn_id, native_at)
             else:
                 cached = self._activity_cache.get(eff.binding_id)
-                if cached is None or cached[0] != fingerprint:
-                    cached = (fingerprint, time.time())
-                    self._activity_cache[eff.binding_id] = cached
-                obs.target_activity_at = cached[1]
+                if cached is not None and cached.get("fingerprint") == fingerprint:
+                    if native_at is not None:
+                        cached["at"] = native_at
+                    obs.target_activity_at = cached.get("at")
+                else:
+                    self._activity_cache[eff.binding_id] = {
+                        "fingerprint": fingerprint, "turn_id": turn_id,
+                        "at": native_at}
+                    obs.target_activity_at = native_at
             obs.status = {"DONE": LivenessStatus.DONE, "BLOCKED": LivenessStatus.BLOCKED,
                           "WAITING": LivenessStatus.WAITING,
                           "RUNNING": LivenessStatus.RUNNING}[outcome]
@@ -1216,12 +1476,18 @@ class OmpRelayAdapter(HostAdapter):
             obs.reason = reason
             return obs
         # No terminal evidence in the current turn: any earlier DONE is
-        # history, not current activity, and must not be refreshed.
+        # history, not current activity. Only a genuinely new turn
+        # clears recorded evidence; an incomplete read of the SAME
+        # turn keeps it, so restored evidence cannot be refreshed.
         if self.store is not None:
-            self.store.record_activity(eff.binding_id, None)
+            obs.target_activity_at = self.store.clear_activity_for_new_turn(
+                eff.binding_id, turn_id)
         else:
-            self._activity_cache.pop(eff.binding_id, None)
-        obs.target_activity_at = None
+            cached = self._activity_cache.get(eff.binding_id)
+            if cached is not None and cached.get("turn_id") not in (None, turn_id):
+                self._activity_cache.pop(eff.binding_id, None)
+                cached = None
+            obs.target_activity_at = cached.get("at") if cached else None
         obs.terminal_outcome = ""
         obs.status = LivenessStatus.UNKNOWN
         obs.reason = ("target present under exact custody and readable, but no "
@@ -1253,7 +1519,7 @@ class OmpRelayAdapter(HostAdapter):
                 next_mover="the session owner stops the session; then retire the binding")
         try:
             _, targets = self._probe()
-        except RelayUnavailable as exc:
+        except _TRANSPORT_EXC as exc:
             return DeliveryResult(DeliveryStatus.UNKNOWN, eff.binding_id,
                                   reason=f"custody unverified before close: {exc}",
                                   next_mover="verify the tab list before reporting stopped")
@@ -1264,23 +1530,41 @@ class OmpRelayAdapter(HostAdapter):
                 reason=f"exact custody check failed ({custody_reason}); refusing "
                        "to close a tab outside recorded custody",
                 next_mover="the binding owner: verify the recorded tab before any close")
+        def mark_unconfirmed(detail):
+            # An unconfirmed close is unresolved custody, persisted so
+            # later observation reports BLOCKED (never ordinary
+            # liveness) and recovery cannot replace the target.
+            eff.watermark = {**(eff.watermark or {}),
+                             "stop_unconfirmed": {
+                                 "state": "unconfirmed",
+                                 "target_id": eff.native_id,
+                                 "detail": detail,
+                                 "at": time.time()}}
+            self._persist(eff)
+
         try:
             confirmed = self.backend.close_target(eff.native_id)
             _, targets = self._probe()
-        except RelayUnavailable as exc:
+        except _TRANSPORT_EXC as exc:
+            mark_unconfirmed(str(exc))
             return DeliveryResult(DeliveryStatus.UNKNOWN, eff.binding_id,
                                   reason=f"close unconfirmed: {exc}",
                                   next_mover="verify the tab list before reporting stopped")
         still_there = any(t.get("id") == eff.native_id for t in targets)
         if confirmed and not still_there:
             eff.custody = "retired"
+            watermark = dict(eff.watermark or {})
+            watermark.pop("stop_unconfirmed", None)
+            eff.watermark = watermark
             self._persist(eff)
             return DeliveryResult(DeliveryStatus.ACCEPTED, eff.binding_id,
                                   receipt=f"stopped:{eff.native_id}",
                                   target=eff.native_id,
                                   reason="relay confirmed close and the tab is absent")
+        mark_unconfirmed("close not confirmed by relay tab list")
         return DeliveryResult(DeliveryStatus.UNKNOWN, eff.binding_id,
-                              reason="close not confirmed by relay tab list",
+                              reason="close not confirmed by relay tab list; "
+                                     "custody recorded as unresolved",
                               next_mover="the binding owner checks the tab before any replacement")
 
     def _persist(self, binding: Binding):

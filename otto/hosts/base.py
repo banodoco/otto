@@ -334,6 +334,16 @@ class BindingStore:
                                     and jentry.get("state") not in self.SETTLED_STATES:
                                 continue
                             data[section][jkey] = jentry
+                    elif section == "bindings":
+                        # The legacy merge obeys the same custody guards
+                        # as put_binding(): a stale snapshot cannot advance
+                        # an active generation or revive a retired binding.
+                        for bid, entry in values.items():
+                            existing = data[section].get(bid)
+                            if existing is not None and not self._binding_replacement_ok(
+                                    existing, entry):
+                                continue
+                            data[section][bid] = entry
                     else:
                         data[section].update(values)
                 else:
@@ -341,26 +351,53 @@ class BindingStore:
             self._save_locked(data)
 
     # -- bindings ------------------------------------------------------
+    @staticmethod
+    def _binding_replacement_ok(existing, payload) -> bool:
+        """Custody guard for replacing a recorded binding.
+
+        Advancing the generation of an ACTIVE binding requires confirmed
+        retirement (the recorded binding is retired) or a confirmed
+        custody transfer recorded in the payload watermark naming the
+        generation being replaced. A same-generation update may refresh
+        recorded custody fields, but never revives a retired binding and
+        never substitutes a conflicting native id.
+        """
+        eg = existing.get("generation", 1)
+        pg = payload.get("generation", 1)
+        if pg < eg:
+            return False
+        if pg > eg:
+            transfer = (payload.get("watermark") or {}).get(
+                "custody_transfer") or {}
+            confirmed = (transfer.get("state") == "confirmed"
+                         and transfer.get("from_generation") == eg)
+            if existing.get("custody") != "retired" and not confirmed:
+                return False
+        elif existing.get("custody") == "retired" \
+                and payload.get("custody") != "retired":
+            return False
+        if existing.get("native_id") and payload.get("native_id") \
+                and existing["native_id"] != payload["native_id"] \
+                and pg == eg:
+            return False
+        return True
+
     def put_binding(self, binding: Binding) -> bool:
-        """Record a binding, rejecting stale replacements.
+        """Record a binding, rejecting stale/unsafe replacements.
 
         A snapshot from an older generation, an active snapshot over a
-        retired binding, or a conflicting native id can never overwrite
-        the recorded binding. Returns True when recorded.
+        retired binding, a generation advance over an active binding
+        without confirmed retirement/transfer, or a conflicting native
+        id can never overwrite the recorded binding. Returns True when
+        recorded.
         """
         payload = binding.to_dict()
 
         def mutate(d):
             existing = d["bindings"].get(binding.binding_id)
-            if existing is not None:
-                if existing.get("generation", 1) > payload.get("generation", 1):
-                    return False
-                if existing.get("custody") == "retired" \
-                        and payload.get("custody") != "retired":
-                    return False
-                if existing.get("native_id") and payload.get("native_id") \
-                        and existing["native_id"] != payload["native_id"]:
-                    return False
+            if existing is not None and not self._binding_replacement_ok(
+                    existing, payload):
+                return False
             d["bindings"][binding.binding_id] = payload
             return True
 
@@ -412,6 +449,60 @@ class BindingStore:
             entry["activity_fingerprint"] = fingerprint
             return at
 
+        return self.transact(mutate)
+
+    def activity_state(self, binding_id):
+        """Durable activity evidence: fingerprint, turn identity, time."""
+        def read(d):
+            entry = d["heartbeats"].get(binding_id, {})
+            return {"fingerprint": entry.get("activity_fingerprint"),
+                    "turn_id": entry.get("activity_turn"),
+                    "target_activity": entry.get("target_activity")}
+        return self.transact(read, save=False)
+
+    def record_activity_evidence(self, binding_id, fingerprint, turn_id, at):
+        """Record terminal evidence keyed by stable turn/message identity.
+
+        ``at`` is the native evidence time carried by the target entry
+        itself (or None when the target reports no time); it is never
+        the observation time. Re-recording the same fingerprint keeps
+        the originally recorded activity time. Returns the recorded
+        activity time (possibly None).
+        """
+        def mutate(d):
+            entry = d["heartbeats"].setdefault(binding_id, {})
+            if entry.get("activity_fingerprint") == fingerprint:
+                entry["activity_turn"] = turn_id
+                if at is not None:
+                    entry["target_activity"] = at
+                return entry.get("target_activity")
+            entry["activity_fingerprint"] = fingerprint
+            entry["activity_turn"] = turn_id
+            if at is not None:
+                entry["target_activity"] = at
+            else:
+                entry.pop("target_activity", None)
+            return entry.get("target_activity")
+        return self.transact(mutate)
+
+    def clear_activity_for_new_turn(self, binding_id, turn_id):
+        """Clear stale terminal activity only for a genuinely new turn.
+
+        An incomplete history read that temporarily drops the evidence
+        entry keeps the recorded fingerprint/activity: when the same
+        turn's evidence reappears it cannot acquire a fresh timestamp.
+        Returns the surviving activity time (possibly None).
+        """
+        def mutate(d):
+            entry = d["heartbeats"].setdefault(binding_id, {})
+            recorded = entry.get("activity_turn")
+            if recorded is not None and turn_id is not None \
+                    and recorded != turn_id:
+                entry.pop("target_activity", None)
+                entry.pop("activity_fingerprint", None)
+                entry.pop("activity_turn", None)
+                return None
+            return entry.get("target_activity")
         return self.transact(mutate)
 
     # -- delivery journal ----------------------------------------------
@@ -471,12 +562,23 @@ class BindingStore:
                 if (entry.get("binding_id") == binding_id
                         and entry.get("generation", 1) == generation
                         and entry.get("message_id") == message_id):
-                    if entry.get("digest") != digest:
+                    # The persisted exact payload, not the caller-supplied
+                    # digest alone, decides identity: changed text under
+                    # an unchanged digest is a conflict, never a reuse of
+                    # the original receipt.
+                    recorded_payload = entry.get("payload") or ""
+                    payload_conflict = (
+                        entry.get("digest") != digest
+                        or (recorded_payload and payload
+                            and recorded_payload != payload)
+                        or (recorded_payload and not payload
+                            and entry.get("state") in self.SETTLED_STATES))
+                    if payload_conflict:
                         entry.setdefault("conflicts", []).append({
                             "digest": digest, "marker": marker,
                             "payload": payload, "at": time.time(),
                             "reason": "same logical message_id, changed "
-                                      "payload digest"})
+                                      "payload (digest or exact text)"})
                         entry.setdefault("observations", []).append(
                             {"digest": digest, "at": time.time(),
                              "conflict": True})
@@ -556,6 +658,22 @@ class BindingStore:
     def journal_forget(self, key):
         """Drop an entry affirmatively known never to have been submitted."""
         self.transact(lambda d: d["journal"].pop(key, None))
+
+    def journal_attach_boundary(self, key, boundary, pre_ids):
+        """Record the pre-submission history boundary for an entry.
+
+        Persisted BEFORE send_text is invoked, so a crash after submit
+        reconciles only against history appended after this boundary:
+        matching entries already present before the send are historical,
+        never proof of this attempt.
+        """
+        def mutate(d):
+            entry = d["journal"].get(key)
+            if entry is not None:
+                entry["pre_count"] = boundary
+                entry["pre_ids"] = sorted(pre_ids or [])
+            return copy.deepcopy(entry) if entry is not None else None
+        return self.transact(mutate)
 
 
 class RestartBudget:
