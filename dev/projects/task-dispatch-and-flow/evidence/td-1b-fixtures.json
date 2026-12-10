@@ -2140,58 +2140,78 @@
       "expected": {
         "projections": [
           {
+            "holder": "actor:alpha/worker-1/session-worker-1/g1",
+            "lifecycle": "open",
+            "next_mover": "actor:alpha/worker-1/session-worker-1/g1",
             "state": "unstarted",
-            "next_mover": "actor:alpha/worker-1/session-worker-1/g1",
             "writer_charge": 1
           },
           {
+            "holder": "actor:alpha/worker-1/session-worker-1/g1",
+            "lifecycle": "open",
+            "next_mover": "actor:alpha/worker-1/session-worker-1/g1",
             "state": "active",
-            "next_mover": "actor:alpha/worker-1/session-worker-1/g1",
             "writer_charge": 1
           },
           {
+            "holder": "actor:alpha/worker-1/session-worker-1/g1",
+            "lifecycle": "open",
+            "next_mover": "actor:alpha/worker-1/session-worker-1/g1",
             "state": "stale",
-            "next_mover": "actor:alpha/worker-1/session-worker-1/g1",
             "writer_charge": 1
           },
           {
+            "holder": "actor:alpha/worker-1/session-worker-1/g1",
+            "lifecycle": "open",
+            "next_mover": "actor:alpha/worker-1/session-worker-1/g1",
             "state": "nudged",
-            "next_mover": "actor:alpha/worker-1/session-worker-1/g1",
             "writer_charge": 1
           },
           {
+            "holder": "actor:alpha/worker-1/session-worker-1/g1",
+            "lifecycle": "open",
+            "next_mover": "actor:alpha/orchestrator/session-orch-a/g1",
             "state": "blocked",
-            "next_mover": "actor:alpha/orchestrator/session-orch-a/g1",
             "writer_charge": 0
           },
           {
+            "holder": "actor:alpha/worker-1/session-worker-1/g1",
+            "lifecycle": "open",
+            "next_mover": "actor:alpha/orchestrator/session-orch-a/g1",
             "state": "proof",
-            "next_mover": "actor:alpha/orchestrator/session-orch-a/g1",
             "writer_charge": 0
           },
           {
-            "state": "resume-waiting",
+            "holder": "actor:alpha/worker-1/session-worker-1/g1",
+            "lifecycle": "open",
             "next_mover": "actor:alpha/dispatcher/session-dispatch-a/g1",
+            "state": "resume-waiting",
             "writer_charge": 0
           },
           {
-            "state": "resume-admitted",
+            "holder": "actor:alpha/worker-1/session-worker-1/g1",
+            "lifecycle": "open",
             "next_mover": "actor:alpha/worker-1/session-worker-1/g1",
+            "state": "resume-admitted",
             "writer_charge": 1
           },
           {
+            "holder": null,
+            "lifecycle": "open",
+            "next_mover": "actor:alpha/dispatcher/session-dispatch-a/g1",
             "state": "released",
-            "next_mover": null,
             "writer_charge": 0
           },
           {
-            "state": "done",
+            "holder": null,
+            "lifecycle": "done",
             "next_mover": null,
+            "state": "done",
             "writer_charge": 0
           }
         ]
       },
-      "note": ""
+      "note": "holder is custody (with its attempt); next_mover is the task's substantive mover. released ends the old attempt's custody but the task stays open, so the dispatcher (declared start owner when no explicit gate owner is declared) remains next mover at charge 0. done is terminal: no substantive mover. The owner-only variant is traced in J05."
     },
     {
       "id": "H02",
@@ -5436,6 +5456,111 @@
         "scope_provider_posts": 0
       },
       "note": ""
+    },
+    {
+      "id": "J05",
+      "owner": "R",
+      "family": "join",
+      "title": "Release ends custody, not the open task: READY dispatcher mover, owner-only retains owner, done not startable",
+      "input": {
+        "tasks": [
+          {
+            "task": "task:alpha/A-rel",
+            "lifecycle": "open",
+            "execution_location": "worker-eligible",
+            "explicit_gate_owner": null,
+            "other_readiness_gates": "pass",
+            "before_release": {
+              "state": "active",
+              "holder": "actor:alpha/worker-1/session-worker-1/g1",
+              "attempt": "reserve-rel1",
+              "next_mover": "actor:alpha/worker-1/session-worker-1/g1",
+              "writer_charge": 1
+            },
+            "release": {
+              "kind": "released",
+              "attempt": "reserve-rel1",
+              "holder": "actor:alpha/worker-1/session-worker-1/g1",
+              "actor": "actor:alpha/dispatcher/session-dispatch-a/g1",
+              "reason": "holder stopped; card split"
+            }
+          },
+          {
+            "task": "task:alpha/A-owner",
+            "lifecycle": "open",
+            "execution_location": "owner-computer",
+            "explicit_gate_owner": "actor:workspace/owner/session-owner/g1",
+            "other_readiness_gates": "pass",
+            "before_release": {
+              "state": "unheld",
+              "holder": null,
+              "attempt": null,
+              "next_mover": "actor:workspace/owner/session-owner/g1",
+              "writer_charge": 0
+            },
+            "release": null
+          },
+          {
+            "task": "task:alpha/A-done",
+            "lifecycle": "done",
+            "execution_location": "worker-eligible",
+            "explicit_gate_owner": null,
+            "other_readiness_gates": "pass",
+            "before_release": {
+              "state": "done",
+              "holder": null,
+              "attempt": null,
+              "next_mover": null,
+              "writer_charge": 0
+            },
+            "release": null
+          }
+        ]
+      },
+      "expected": {
+        "tasks": {
+          "task:alpha/A-rel": {
+            "state": "released",
+            "lifecycle": "open",
+            "holder": null,
+            "attempt": null,
+            "next_mover": "actor:alpha/dispatcher/session-dispatch-a/g1",
+            "writer_charge": 0,
+            "readiness": "READY",
+            "eligible_for_admission": true,
+            "startable": true,
+            "queue_owner": "actor:alpha/dispatcher/session-dispatch-a/g1"
+          },
+          "task:alpha/A-owner": {
+            "state": "unheld",
+            "lifecycle": "open",
+            "holder": null,
+            "attempt": null,
+            "next_mover": "actor:workspace/owner/session-owner/g1",
+            "writer_charge": 0,
+            "readiness": "CHECK",
+            "eligible_for_admission": false,
+            "startable": false,
+            "queue_owner": "actor:workspace/owner/session-owner/g1"
+          },
+          "task:alpha/A-done": {
+            "state": "done",
+            "lifecycle": "done",
+            "holder": null,
+            "attempt": null,
+            "next_mover": null,
+            "writer_charge": 0,
+            "readiness": "DONE",
+            "eligible_for_admission": false,
+            "startable": false,
+            "queue_owner": null
+          }
+        },
+        "old_custody_retained": false,
+        "holder_readiness_admission_queue_agree": true,
+        "writer_charge_total": 0
+      },
+      "note": "Release ends the named attempt's custody only. H01 (TD-2a holder projection), readiness, admission eligibility and the role queue all read the same next_mover: dispatcher for the open eligible task after active -> released (READY when other gates pass), the owner for the owner-only task, which is unheld with the owner as mover from the start and never worker-admitted, and none for terminal done, which is not startable."
     }
   ]
 }

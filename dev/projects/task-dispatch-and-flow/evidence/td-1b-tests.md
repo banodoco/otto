@@ -299,7 +299,7 @@ Each full source ID below is prefixed by its real file. The line links use the f
 
 ## New contract fixture tests
 
-These 61 exact target tests are required in addition to the applicable source-derived cases. The referenced JSON contains concrete inputs and expected outputs with synthetic identities, fixed clocks and fake external ports. Implementations must test against these independent expected constants; generating expected output with the production reducer is not proof. R's four join tests use real domain components and fake external boundaries only.
+These 62 exact target tests are required in addition to the applicable source-derived cases. The referenced JSON contains concrete inputs and expected outputs with synthetic identities, fixed clocks and fake external ports. Implementations must test against these independent expected constants; generating expected output with the production reducer is not proof. R's five join tests use real domain components and fake external boundaries only.
 
 | Fixture | Owner / execution gate | Proposed exact test | Oracle |
 | --- | --- | --- | --- |
@@ -316,7 +316,7 @@ These 61 exact target tests are required in addition to the applicable source-de
 | E11 | TD-7 | `tests/test_dispatch_state.py::ContractFixtures::test_E11` | Incomplete board is unknown, not empty |
 | E12 | TD-7 | `tests/test_dispatch_events.py::ContractFixtures::test_E12` | Causal references and task IDs are exact |
 | E13 | TD-7 | `tests/test_dispatch_events.py::ContractFixtures::test_E13` | Real registered form normalization and one shared reader of fake native Lead-board REQUEST/TOOL-FAULT without task/attempt; typed scope signals, ACK/STATUS, independent wrong scope/actor/subject controls for both roots, exact answer and repair, closed-form refusal before POST, replay and no task/custody/charge |
-| H01 | TD-2a | `tests/test_dispatch_holders.py::ContractFixtures::test_H01` | Every holder state has a mover and one charge projection |
+| H01 | TD-2a | `tests/test_dispatch_holders.py::ContractFixtures::test_H01` | Every holder state has a mover and one charge projection; released ends custody (holder none, charge 0) but the open task keeps the dispatcher mover, while terminal done has no substantive mover |
 | H02 | TD-2a | `tests/test_dispatch_holders.py::ContractFixtures::test_H02` | Owner-only location and chatless role are not worker slots |
 | H03 | TD-2a | `tests/test_dispatch_holders.py::ContractFixtures::test_H03` | Route limitations preserve custody and compatible fallback |
 | H04 | TD-2a | `tests/test_dispatch_holders.py::ContractFixtures::test_H04` | Late and duplicate ticks serve one declared slot |
@@ -365,6 +365,7 @@ These 61 exact target tests are required in addition to the applicable source-de
 | J02 | TD-6b authors; R executes after all joined prerequisites | `tests/test_dispatch_join.py::ContractFixtures::test_J02` | Real accept consumes register; real queue consumes expiry |
 | J03 | TD-6b authors; R executes after all joined prerequisites | `tests/test_dispatch_join.py::ContractFixtures::test_J03` | Every pulse signal enters one role queue, escalation is a view; E13 raw native scope messages through real forms, reader and queues match Q02 at every checkpoint, one base owner per root |
 | J04 | TD-6b authors; R executes after all joined prerequisites | `tests/test_dispatch_join.py::ContractFixtures::test_J04` | Actual CLI and transition paths share one invocation reader; each real scope-queue invocation over E13 uses one reader and one logical board observation, no secondary reads or fabricated typed inputs |
+| J05 | TD-6b authors; R executes after all joined prerequisites | `tests/test_dispatch_join.py::ContractFixtures::test_J05` | Release ends custody, not the open task: active → released has no old custody, charge zero, dispatcher mover, READY and dispatcher-queued start; owner-only task retains its owner mover and is never admitted; done is not startable and has no substantive mover; holder, readiness, admission and queue projections agree |
 
 ## Configuration boundary tests
 
@@ -394,4 +395,4 @@ E13 is the early TD-7 proof through real form registration and the shared reader
 
 ## Verification of the inventory itself
 
-The TD-1b document audit checks the fetched source blob identity, AST method list and line numbers against all 231 rows; 129 exact proposed source targets, all 60 worked fixture IDs and 10 configuration methods; final card ownership; scoped paths; immutable source links; and the hand-counted V01 arithmetic. This is source/document validation only. The proof record lists the actual commands and exits. Runtime and merged-head `otto check` remain with the dispatcher.
+The TD-1b document audit checks the fetched source blob identity, AST method list and line numbers against all 231 rows; 129 exact proposed source targets, all 61 worked fixture IDs and 10 configuration methods; final card ownership; scoped paths; immutable source links; and the hand-counted V01 arithmetic. This is source/document validation only. The proof record lists the actual commands and exits. Runtime and merged-head `otto check` remain with the dispatcher.
