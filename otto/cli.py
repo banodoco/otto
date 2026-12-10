@@ -137,6 +137,11 @@ def _parser() -> argparse.ArgumentParser:
     board_mark.add_argument("--cache-dir", type=Path)
     board_mark.add_argument("--json", action="store_true")
 
+    usage = commands.add_parser(
+        "usage", help="record private model usage and summarise it publicly (HB-5)")
+    from .usage import add_arguments as add_usage_arguments
+    add_usage_arguments(usage)
+
     transition = commands.add_parser("transition", help="validate and apply a named transition")
     transition.add_argument("--dry-run", action="store_true", help="show edits and posts without applying")
     transition.add_argument("name", help="registered transition name")
@@ -1117,6 +1122,9 @@ def main(argv: list[str] | None = None) -> int:
             return run_command(workspace, args)
         if args.command == "board":
             return _board_command(args)
+        if args.command == "usage":
+            from .usage import run_usage_command
+            return run_usage_command(args)
         workspace = load_workspace(args.root, validate_registrations=False)
         return _dispatch(args, workspace)
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as exc:
