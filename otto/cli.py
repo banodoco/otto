@@ -106,7 +106,7 @@ def _parser() -> argparse.ArgumentParser:
     add_run_arguments(prepare, require_record=False)
     check_start = run_commands.add_parser("check-start", help="refuse a run whose record mismatches the pinned source")
     add_run_arguments(check_start, require_record=True)
-    board = commands.add_parser("board", help="read and watch a GitHub issue board")
+    board = commands.add_parser("board", help="read, watch and post to a GitHub issue board")
     board_commands = board.add_subparsers(dest="board_command", required=True)
 
     def _board_target(parser):
@@ -151,6 +151,22 @@ def _parser() -> argparse.ArgumentParser:
     board_mark.add_argument("--board")
     board_mark.add_argument("--cache-dir", type=Path)
     board_mark.add_argument("--json", action="store_true")
+
+    board_post = board_commands.add_parser(
+        "post", help="post or reconcile one checked message by its stable message_id",
+        epilog=("Requires OTTO_BOARD_SEND_STORE (one absolute authoritative SQLite database "
+                "shared by all callers/clones) and OTTO_BOARD_POSTER (permitted GitHub login). "
+                "Never change message_id to retry an unknown outcome."))
+    board_post.add_argument("--repo", required=True, help="authorized owner/name")
+    board_post.add_argument("--issue", type=int, required=True, help="authorized native board issue")
+    board_post.add_argument("--run", required=True, help="authorized run in the envelope")
+    board_post.add_argument("--actor", required=True, help="authorized sender role")
+    board_post.add_argument("--actor-session", required=True, help="authorized sender session")
+    board_post.add_argument("--message-file", required=True, type=Path,
+                            help="complete board envelope and body; '-' reads stdin")
+    board_post.add_argument("--reconcile", action="store_true",
+                            help="read back only; never start a new send")
+    board_post.add_argument("--json", action="store_true", help="print verified provider result")
 
     usage = commands.add_parser(
         "usage", help="record private model usage and summarise it publicly (HB-5)")
@@ -1065,6 +1081,29 @@ def _board_marks(values) -> dict:
     return marks
 
 
+def _board_post(args) -> int:
+    from .boards import parse_message, post_message
+
+    extra_types = (load_workspace(args.root, validate_registrations=False)
+                   .config.board_type_extensions if (args.root / "otto.toml").is_file() else {})
+    raw = (sys.stdin.read() if args.message_file == Path("-")
+           else args.message_file.read_text(encoding="utf-8"))
+    message = parse_message(raw, extra_types=extra_types)
+    effect = post_message(args.repo, args.issue, message, run=args.run,
+                          actor=args.actor, actor_session=args.actor_session,
+                          extra_types=extra_types, reconcile=args.reconcile)
+    effect.needed()
+    created = effect.apply()
+    result = effect.confirmed_result()
+    if not result:
+        raise ValueError("board operation has no verified provider result; reconcile before retry")
+    if args.json:
+        print(json.dumps(dict(result, created=created is not None), sort_keys=True))
+    else:
+        print(("created: " if created is not None else "confirmed: ") + result["url"])
+    return 0
+
+
 def _board_command(args) -> int:
     """`otto board read|watch|watermark` (HB-2a). Read-only except watch's
     own durable delivery-state file; no host adapter is configured here yet
@@ -1203,7 +1242,7 @@ def main(argv: list[str] | None = None) -> int:
             workspace = load_workspace(args.root, validate_registrations=False)
             return run_command(workspace, args)
         if args.command == "board":
-            return _board_command(args)
+            return _board_post(args) if args.board_command == "post" else _board_command(args)
         if args.command == "usage":
             from .usage import run_usage_command
             return run_usage_command(args)
