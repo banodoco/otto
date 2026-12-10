@@ -1,0 +1,3003 @@
+{
+  "schema": "td-1b-worked-fixtures-v1",
+  "status": "normative expected examples; no implementation execution claimed",
+  "synthetic": true,
+  "source_pins": {
+    "otto_base": "66c24796f87bf6aac7ce0e798e975ac4ed599faf",
+    "otto_main_observed": "1929c585245598720f87d140cc37ccb0dfde43a7",
+    "astrid_source": "379d61682c0dcaa710fa494f2bd4dafb3a8e419a",
+    "dt_contract": "d43f9cd16d60a4f0b2a7d6f7b6f959bb258746ca",
+    "hb_contract": "a4bc26c2b2f8c15a92935cb34b16fdb2aa6419a6"
+  },
+  "fixture_context": {
+    "repository": "fixture/workspace",
+    "run": "fixture-run",
+    "timezone": "UTC",
+    "boards": {
+      "board:alpha": "project:alpha"
+    },
+    "actors": {
+      "holder": "actor:alpha/worker-1/session-worker-1/g1",
+      "orchestrator": "actor:alpha/orchestrator/session-orch-a/g1",
+      "dispatcher": "actor:alpha/dispatcher/session-dispatch-a/g1",
+      "owner": "actor:workspace/owner/session-owner/g1"
+    },
+    "hashes_are_synthetic": true,
+    "external_ports_are_fake": true,
+    "known_red_steward": "actor:alpha/orchestrator/session-orch-a/g1",
+    "body_inputs": "normalized typed events after fake HB observation, not an alternate wire format"
+  },
+  "case_count": 60,
+  "cases": [
+    {
+      "id": "E01",
+      "owner": "TD-7",
+      "family": "events",
+      "title": "Late delivery never hides a newer stop",
+      "input": {
+        "events": [
+          {
+            "version": 1,
+            "event_id": "reserve-a1",
+            "kind": "reserved",
+            "run": "fixture-run",
+            "task": "task:alpha/A-1",
+            "attempt": "reserve-a1",
+            "actor": "actor:alpha/dispatcher/session-dispatch-a/g1",
+            "subject": "actor:alpha/worker-1/session-worker-1/g1",
+            "causes": [],
+            "data": {
+              "holder": "actor:alpha/worker-1/session-worker-1/g1",
+              "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "repository": "fixture/one",
+              "route": "web",
+              "binding": "worker-1/g1",
+              "admission_ticket": "ticket-a1",
+              "operation_id": "claim-a1"
+            },
+            "observed_source": {
+              "logical_board": "board:alpha",
+              "native_id": "reserve-a1",
+              "created_at": "2026-12-10T09:00:00Z",
+              "provider_identity_verified": true
+            }
+          },
+          {
+            "version": 1,
+            "event_id": "start-a1",
+            "kind": "started",
+            "run": "fixture-run",
+            "task": "task:alpha/A-1",
+            "attempt": "reserve-a1",
+            "actor": "actor:alpha/worker-1/session-worker-1/g1",
+            "subject": "actor:alpha/worker-1/session-worker-1/g1",
+            "causes": [
+              "reserve-a1"
+            ],
+            "data": {
+              "binding": "worker-1/g1",
+              "chat": "fixture-chat-1",
+              "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "launch_receipt": "fixture-launch-1"
+            },
+            "observed_source": {
+              "logical_board": "board:alpha",
+              "native_id": "start-a1",
+              "created_at": "2026-12-10T09:01:00Z",
+              "provider_identity_verified": true
+            }
+          },
+          {
+            "version": 1,
+            "event_id": "block-b1",
+            "kind": "blocked",
+            "run": "fixture-run",
+            "task": "task:alpha/A-1",
+            "attempt": "reserve-a1",
+            "actor": "actor:alpha/worker-1/session-worker-1/g1",
+            "subject": "actor:alpha/worker-1/session-worker-1/g1",
+            "causes": [],
+            "data": {
+              "gate": "proof-question",
+              "decider": "actor:alpha/orchestrator/session-orch-a/g1"
+            },
+            "observed_source": {
+              "logical_board": "board:alpha",
+              "native_id": "block-b1",
+              "created_at": "2026-12-10T09:10:00Z",
+              "provider_identity_verified": true
+            }
+          },
+          {
+            "version": 1,
+            "event_id": "resume-r1",
+            "kind": "resume-requested",
+            "run": "fixture-run",
+            "task": "task:alpha/A-1",
+            "attempt": "reserve-a1",
+            "actor": "actor:alpha/orchestrator/session-orch-a/g1",
+            "subject": "actor:alpha/worker-1/session-worker-1/g1",
+            "causes": [
+              "block-b1"
+            ],
+            "data": {},
+            "observed_source": {
+              "logical_board": "board:alpha",
+              "native_id": "resume-r1",
+              "created_at": "2026-12-10T09:20:00Z",
+              "provider_identity_verified": true
+            }
+          },
+          {
+            "version": 1,
+            "event_id": "admit-r1",
+            "kind": "resume-admitted",
+            "run": "fixture-run",
+            "task": "task:alpha/A-1",
+            "attempt": "reserve-a1",
+            "actor": "actor:alpha/dispatcher/session-dispatch-a/g1",
+            "subject": "actor:alpha/worker-1/session-worker-1/g1",
+            "causes": [
+              "resume-r1"
+            ],
+            "data": {
+              "ticket": "ticket-r1"
+            },
+            "observed_source": {
+              "logical_board": "board:alpha",
+              "native_id": "admit-r1",
+              "created_at": "2026-12-10T09:21:00Z",
+              "provider_identity_verified": true
+            }
+          },
+          {
+            "version": 1,
+            "event_id": "proof-p2",
+            "kind": "proof",
+            "run": "fixture-run",
+            "task": "task:alpha/A-1",
+            "attempt": "reserve-a1",
+            "actor": "actor:alpha/worker-1/session-worker-1/g1",
+            "subject": "actor:alpha/worker-1/session-worker-1/g1",
+            "causes": [
+              "resume-r1"
+            ],
+            "data": {
+              "repositories": [
+                {
+                  "repository": "fixture/one",
+                  "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                  "branch": "task/alpha/A-1",
+                  "run": "c7",
+                  "attempt": 1,
+                  "conclusion": "success"
+                }
+              ],
+              "claims_left": []
+            },
+            "observed_source": {
+              "logical_board": "board:alpha",
+              "native_id": "proof-p2",
+              "created_at": "2026-12-10T09:22:00Z",
+              "provider_identity_verified": true
+            }
+          },
+          {
+            "version": 1,
+            "event_id": "deliver-r1",
+            "kind": "delivery-observed",
+            "run": "fixture-run",
+            "task": "task:alpha/A-1",
+            "attempt": "reserve-a1",
+            "actor": "actor:alpha/dispatcher/session-dispatch-a/g1",
+            "subject": "actor:alpha/worker-1/session-worker-1/g1",
+            "causes": [
+              "resume-r1"
+            ],
+            "data": {
+              "binding": "worker-1/g1",
+              "result": "accepted",
+              "receipt": "delivery-r1"
+            },
+            "observed_source": {
+              "logical_board": "board:alpha",
+              "native_id": "deliver-r1",
+              "created_at": "2026-12-10T09:23:00Z",
+              "provider_identity_verified": true
+            }
+          }
+        ],
+        "as_of": "2026-12-10T09:24:00Z",
+        "variant": {
+          "replace_event": "proof-p2",
+          "with_kind": "blocked",
+          "with_data": {
+            "gate": "new-question",
+            "decider": "actor:alpha/orchestrator/session-orch-a/g1"
+          }
+        }
+      },
+      "expected": {
+        "base": {
+          "state": "proof",
+          "next_mover": "actor:alpha/orchestrator/session-orch-a/g1",
+          "writer_charge": 0,
+          "current_stop": "proof-p2"
+        },
+        "variant": {
+          "state": "blocked",
+          "next_mover": "actor:alpha/orchestrator/session-orch-a/g1",
+          "writer_charge": 0,
+          "current_stop": "proof-p2"
+        },
+        "delivery_for_resume_r1": "accepted"
+      },
+      "note": ""
+    },
+    {
+      "id": "E02",
+      "owner": "TD-7",
+      "family": "events",
+      "title": "The holder can attest its own start",
+      "input": {
+        "events": [
+          {
+            "version": 1,
+            "event_id": "reserve-a1",
+            "kind": "reserved",
+            "run": "fixture-run",
+            "task": "task:alpha/A-1",
+            "attempt": "reserve-a1",
+            "actor": "actor:alpha/dispatcher/session-dispatch-a/g1",
+            "subject": "actor:alpha/worker-1/session-worker-1/g1",
+            "causes": [],
+            "data": {
+              "holder": "actor:alpha/worker-1/session-worker-1/g1",
+              "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "repository": "fixture/one",
+              "route": "web",
+              "binding": "worker-1/g1",
+              "admission_ticket": "ticket-a1",
+              "operation_id": "claim-a1"
+            },
+            "observed_source": {
+              "logical_board": "board:alpha",
+              "native_id": "reserve-a1",
+              "created_at": "2026-12-10T09:00:00Z",
+              "provider_identity_verified": true
+            }
+          },
+          {
+            "version": 1,
+            "event_id": "start-a1",
+            "kind": "started",
+            "run": "fixture-run",
+            "task": "task:alpha/A-1",
+            "attempt": "reserve-a1",
+            "actor": "actor:alpha/worker-1/session-worker-1/g1",
+            "subject": "actor:alpha/worker-1/session-worker-1/g1",
+            "causes": [
+              "reserve-a1"
+            ],
+            "data": {
+              "binding": "worker-1/g1",
+              "chat": "fixture-chat-1",
+              "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "launch_receipt": "fixture-launch-1"
+            },
+            "observed_source": {
+              "logical_board": "board:alpha",
+              "native_id": "start-a1",
+              "created_at": "2026-12-10T09:01:00Z",
+              "provider_identity_verified": true
+            }
+          }
+        ]
+      },
+      "expected": {
+        "state": "active",
+        "next_mover": "actor:alpha/worker-1/session-worker-1/g1",
+        "writer_charge": 1,
+        "starts": 1,
+        "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "note": ""
+    },
+    {
+      "id": "E03",
+      "owner": "TD-7",
+      "family": "state",
+      "title": "Verified board close precedes generated record tick",
+      "input": {
+        "events": [
+          {
+            "version": 1,
+            "event_id": "reserve-a1",
+            "kind": "reserved",
+            "run": "fixture-run",
+            "task": "task:alpha/A-1",
+            "attempt": "reserve-a1",
+            "actor": "actor:alpha/dispatcher/session-dispatch-a/g1",
+            "subject": "actor:alpha/worker-1/session-worker-1/g1",
+            "causes": [],
+            "data": {
+              "holder": "actor:alpha/worker-1/session-worker-1/g1",
+              "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "repository": "fixture/one",
+              "route": "web",
+              "binding": "worker-1/g1",
+              "admission_ticket": "ticket-a1",
+              "operation_id": "claim-a1"
+            },
+            "observed_source": {
+              "logical_board": "board:alpha",
+              "native_id": "reserve-a1",
+              "created_at": "2026-12-10T09:00:00Z",
+              "provider_identity_verified": true
+            }
+          },
+          {
+            "version": 1,
+            "event_id": "start-a1",
+            "kind": "started",
+            "run": "fixture-run",
+            "task": "task:alpha/A-1",
+            "attempt": "reserve-a1",
+            "actor": "actor:alpha/worker-1/session-worker-1/g1",
+            "subject": "actor:alpha/worker-1/session-worker-1/g1",
+            "causes": [
+              "reserve-a1"
+            ],
+            "data": {
+              "binding": "worker-1/g1",
+              "chat": "fixture-chat-1",
+              "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "launch_receipt": "fixture-launch-1"
+            },
+            "observed_source": {
+              "logical_board": "board:alpha",
+              "native_id": "start-a1",
+              "created_at": "2026-12-10T09:01:00Z",
+              "provider_identity_verified": true
+            }
+          },
+          {
+            "version": 1,
+            "event_id": "proof-p2",
+            "kind": "proof",
+            "run": "fixture-run",
+            "task": "task:alpha/A-1",
+            "attempt": "reserve-a1",
+            "actor": "actor:alpha/worker-1/session-worker-1/g1",
+            "subject": "actor:alpha/worker-1/session-worker-1/g1",
+            "causes": [],
+            "data": {
+              "repositories": [
+                {
+                  "repository": "fixture/one",
+                  "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                  "branch": "task/alpha/A-1",
+                  "run": "c7",
+                  "attempt": 1,
+                  "conclusion": "success"
+                }
+              ],
+              "claims_left": []
+            },
+            "observed_source": {
+              "logical_board": "board:alpha",
+              "native_id": "proof-p2",
+              "created_at": "2026-12-10T09:20:00Z",
+              "provider_identity_verified": true
+            }
+          },
+          {
+            "version": 1,
+            "event_id": "merge-a1",
+            "kind": "merged",
+            "run": "fixture-run",
+            "task": "task:alpha/A-1",
+            "attempt": "reserve-a1",
+            "actor": "actor:alpha/dispatcher/session-dispatch-a/g1",
+            "subject": "actor:alpha/worker-1/session-worker-1/g1",
+            "causes": [
+              "proof-p2"
+            ],
+            "data": {
+              "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "verified_closure_receipt": "close-1"
+            },
+            "observed_source": {
+              "logical_board": "board:alpha",
+              "native_id": "merge-a1",
+              "created_at": "2026-12-10T09:40:00Z",
+              "provider_identity_verified": true
+            }
+          }
+        ],
+        "record_progress": "[ ]",
+        "dependent": {
+          "task": "task:alpha/A-2",
+          "depends": [
+            "task:alpha/A-1"
+          ]
+        }
+      },
+      "expected": {
+        "task": {
+          "state": "done",
+          "next_mover": null,
+          "writer_charge": 0
+        },
+        "dependency_satisfied": true,
+        "dependent_readiness": "READY",
+        "finding": "projection-stale",
+        "claim_refusal": "task-closed"
+      },
+      "note": ""
+    },
+    {
+      "id": "E04",
+      "owner": "TD-7",
+      "family": "state",
+      "title": "Removed row keeps releasable custody and notes",
+      "input": {
+        "events": [
+          {
+            "version": 1,
+            "event_id": "reserve-a1",
+            "kind": "reserved",
+            "run": "fixture-run",
+            "task": "task:alpha/A-1",
+            "attempt": "reserve-a1",
+            "actor": "actor:alpha/dispatcher/session-dispatch-a/g1",
+            "subject": "actor:alpha/worker-1/session-worker-1/g1",
+            "causes": [],
+            "data": {
+              "holder": "actor:alpha/worker-1/session-worker-1/g1",
+              "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "repository": "fixture/one",
+              "route": "web",
+              "binding": "worker-1/g1",
+              "admission_ticket": "ticket-a1",
+              "operation_id": "claim-a1"
+            },
+            "observed_source": {
+              "logical_board": "board:alpha",
+              "native_id": "reserve-a1",
+              "created_at": "2026-12-10T09:00:00Z",
+              "provider_identity_verified": true
+            }
+          },
+          {
+            "version": 1,
+            "event_id": "start-a1",
+            "kind": "started",
+            "run": "fixture-run",
+            "task": "task:alpha/A-1",
+            "attempt": "reserve-a1",
+            "actor": "actor:alpha/worker-1/session-worker-1/g1",
+            "subject": "actor:alpha/worker-1/session-worker-1/g1",
+            "causes": [
+              "reserve-a1"
+            ],
+            "data": {
+              "binding": "worker-1/g1",
+              "chat": "fixture-chat-1",
+              "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "launch_receipt": "fixture-launch-1"
+            },
+            "observed_source": {
+              "logical_board": "board:alpha",
+              "native_id": "start-a1",
+              "created_at": "2026-12-10T09:01:00Z",
+              "provider_identity_verified": true
+            }
+          },
+          {
+            "version": 1,
+            "event_id": "release-a1",
+            "kind": "released",
+            "run": "fixture-run",
+            "task": "task:alpha/A-1",
+            "attempt": "reserve-a1",
+            "actor": "actor:alpha/dispatcher/session-dispatch-a/g1",
+            "subject": "actor:alpha/worker-1/session-worker-1/g1",
+            "causes": [
+              "reserve-a1"
+            ],
+            "data": {
+              "holder": "actor:alpha/worker-1/session-worker-1/g1",
+              "reason": "split card",
+              "notes": [
+                "retain the old head",
+                "see fixture-note-1"
+              ],
+              "branches": [
+                {
+                  "repository": "fixture/one",
+                  "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                }
+              ],
+              "stop_receipt": "stopped-1"
+            },
+            "observed_source": {
+              "logical_board": "board:alpha",
+              "native_id": "release-a1",
+              "created_at": "2026-12-10T10:00:00Z",
+              "provider_identity_verified": true
+            }
+          }
+        ],
+        "row_exists": false
+      },
+      "expected": {
+        "state": "released",
+        "writer_charge": 0,
+        "row_writes": 0,
+        "notes": [
+          "retain the old head",
+          "see fixture-note-1"
+        ],
+        "tombstone_retained": true
+      },
+      "note": ""
+    },
+    {
+      "id": "E05",
+      "owner": "TD-7",
+      "family": "events",
+      "title": "Old or different-holder release cannot free a new attempt",
+      "input": {
+        "current_attempt": "reserve-a2",
+        "current_holder": "actor:alpha/worker-2/session-worker-2/g1",
+        "current_state": "active",
+        "observed_releases": [
+          {
+            "attempt": "reserve-a1",
+            "holder": "actor:alpha/worker-1/session-worker-1/g1"
+          },
+          {
+            "attempt": "reserve-a2",
+            "holder": "actor:alpha/worker-1/session-worker-1/g1"
+          }
+        ]
+      },
+      "expected": {
+        "state": "active",
+        "writer_charge": 1,
+        "accepted_releases": 0,
+        "findings": [
+          "stale-attempt",
+          "holder-mismatch"
+        ]
+      },
+      "note": ""
+    },
+    {
+      "id": "E06",
+      "owner": "TD-7",
+      "family": "state",
+      "title": "Verified terminal main record ends an unanswered reservation",
+      "input": {
+        "events": [
+          {
+            "version": 1,
+            "event_id": "reserve-a1",
+            "kind": "reserved",
+            "run": "fixture-run",
+            "task": "task:alpha/A-1",
+            "attempt": "reserve-a1",
+            "actor": "actor:alpha/dispatcher/session-dispatch-a/g1",
+            "subject": "actor:alpha/worker-1/session-worker-1/g1",
+            "causes": [],
+            "data": {
+              "holder": "actor:alpha/worker-1/session-worker-1/g1",
+              "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "repository": "fixture/one",
+              "route": "web",
+              "binding": "worker-1/g1",
+              "admission_ticket": "ticket-a1",
+              "operation_id": "claim-a1"
+            },
+            "observed_source": {
+              "logical_board": "board:alpha",
+              "native_id": "reserve-a1",
+              "created_at": "2026-12-10T09:00:00Z",
+              "provider_identity_verified": true
+            }
+          },
+          {
+            "version": 1,
+            "event_id": "start-a1",
+            "kind": "started",
+            "run": "fixture-run",
+            "task": "task:alpha/A-1",
+            "attempt": "reserve-a1",
+            "actor": "actor:alpha/worker-1/session-worker-1/g1",
+            "subject": "actor:alpha/worker-1/session-worker-1/g1",
+            "causes": [
+              "reserve-a1"
+            ],
+            "data": {
+              "binding": "worker-1/g1",
+              "chat": "fixture-chat-1",
+              "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "launch_receipt": "fixture-launch-1"
+            },
+            "observed_source": {
+              "logical_board": "board:alpha",
+              "native_id": "start-a1",
+              "created_at": "2026-12-10T09:01:00Z",
+              "provider_identity_verified": true
+            }
+          }
+        ],
+        "record_terminal": {
+          "task": "task:alpha/A-1",
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "source_sha": "cccccccccccccccccccccccccccccccccccccccc",
+          "verified_closure_receipt": "historical-closure-1"
+        }
+      },
+      "expected": {
+        "readiness": "DONE",
+        "writer_charge": 0,
+        "open_reservations": 0,
+        "terminal_evidence": "historical-closure-1"
+      },
+      "note": ""
+    },
+    {
+      "id": "E07",
+      "owner": "TD-7",
+      "family": "events",
+      "title": "Wrong body type refuses before post",
+      "input": {
+        "envelope_type": "RESERVE",
+        "payload_kind": "proof",
+        "payload": {
+          "repositories": [
+            {
+              "repository": "fixture/one",
+              "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "branch": "task/alpha/A-1",
+              "run": "c7",
+              "attempt": 1,
+              "conclusion": "success"
+            }
+          ],
+          "claims_left": []
+        },
+        "operation_id": "bad-post-1"
+      },
+      "expected": {
+        "status": "refused",
+        "code": "event-form-mismatch",
+        "required_form": "RESERVE/task+attempt+holder+base+route+operation",
+        "provider_posts": 0
+      },
+      "note": ""
+    },
+    {
+      "id": "E08",
+      "owner": "TD-7",
+      "family": "state",
+      "title": "Actor aliases resolve by scoped trusted bindings",
+      "input": {
+        "trusted": {
+          "alpha-orchestrator": "actor:alpha/orchestrator/session-orch-a/g1",
+          "session-orch-a": "actor:alpha/orchestrator/session-orch-a/g1"
+        },
+        "comparisons": [
+          [
+            "alpha-orchestrator",
+            "session-orch-a"
+          ],
+          [
+            "alpha-orchestrator",
+            "unregistered-session"
+          ],
+          [
+            "alpha-orchestrator",
+            "beta-orchestrator"
+          ]
+        ],
+        "beta_binding": "actor:beta/orchestrator/session-orch-b/g1"
+      },
+      "expected": {
+        "same_actor": [
+          true,
+          false,
+          false
+        ],
+        "unregistered": "actor-unresolved",
+        "self_holder_proof_author_gate": "pass"
+      },
+      "note": ""
+    },
+    {
+      "id": "E09",
+      "owner": "TD-7",
+      "family": "state",
+      "title": "Scope union counts once and shows unassigned projects",
+      "input": {
+        "release": "release:fixture",
+        "lanes": {
+          "lane:a": [
+            "project:alpha"
+          ],
+          "lane:b": [
+            "project:alpha",
+            "project:beta"
+          ]
+        },
+        "projects": {
+          "project:alpha": [
+            "task:alpha/A-1"
+          ],
+          "project:beta": [
+            "task:beta/B-1"
+          ],
+          "project:orphan": [
+            "task:orphan/O-1"
+          ]
+        },
+        "operational_owners": {
+          "project:alpha": [
+            "lane:a",
+            "lane:b"
+          ]
+        }
+      },
+      "expected": {
+        "release_unique_tasks": 2,
+        "workspace_unique_tasks": 3,
+        "unassigned": [
+          "project:orphan"
+        ],
+        "alpha_admission": "scope-owner-ambiguous"
+      },
+      "note": ""
+    },
+    {
+      "id": "E10",
+      "owner": "TD-7",
+      "family": "events",
+      "title": "Replay deduplicates but edited identity conflicts",
+      "input": {
+        "observations": [
+          {
+            "event_id": "reserve-a1",
+            "digest": "digest-1"
+          },
+          {
+            "event_id": "reserve-a1",
+            "digest": "digest-1"
+          },
+          {
+            "event_id": "reserve-a1",
+            "digest": "digest-2"
+          }
+        ]
+      },
+      "expected": {
+        "unique_initial_events": 1,
+        "replays": 1,
+        "finding": "event-identity-conflict",
+        "affected_task_readiness": "CHECK",
+        "new_allocations": 0
+      },
+      "note": ""
+    },
+    {
+      "id": "E11",
+      "owner": "TD-7",
+      "family": "state",
+      "title": "Incomplete board is unknown, not empty",
+      "input": {
+        "board": "board:alpha",
+        "pages": [
+          {
+            "page": 1,
+            "status": "ok",
+            "events": [
+              {
+                "version": 1,
+                "event_id": "reserve-a1",
+                "kind": "reserved",
+                "run": "fixture-run",
+                "task": "task:alpha/A-1",
+                "attempt": "reserve-a1",
+                "actor": "actor:alpha/dispatcher/session-dispatch-a/g1",
+                "subject": "actor:alpha/worker-1/session-worker-1/g1",
+                "causes": [],
+                "data": {
+                  "holder": "actor:alpha/worker-1/session-worker-1/g1",
+                  "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                  "repository": "fixture/one",
+                  "route": "web",
+                  "binding": "worker-1/g1",
+                  "admission_ticket": "ticket-a1",
+                  "operation_id": "claim-a1"
+                },
+                "observed_source": {
+                  "logical_board": "board:alpha",
+                  "native_id": "reserve-a1",
+                  "created_at": "2026-12-10T09:00:00Z",
+                  "provider_identity_verified": true
+                }
+              }
+            ]
+          },
+          {
+            "page": 2,
+            "status": "unavailable"
+          }
+        ]
+      },
+      "expected": {
+        "coverage": "partial",
+        "finding": "board-incomplete",
+        "empty_queue": false,
+        "pool_new_allocations": 0,
+        "cursor_advanced_by_state_reader": false
+      },
+      "note": ""
+    },
+    {
+      "id": "E12",
+      "owner": "TD-7",
+      "family": "events",
+      "title": "Causal references and task IDs are exact",
+      "input": {
+        "current_task": "task:alpha/A-1",
+        "current_attempt": "reserve-a1",
+        "foreign_merge": {
+          "task": "task:alpha/A-10",
+          "attempt": "reserve-a10"
+        },
+        "resume": {
+          "task": "task:alpha/A-1",
+          "causes": [
+            "missing-stop"
+          ]
+        },
+        "dependency_cycle": [
+          "task:alpha/A-1",
+          "task:alpha/A-2",
+          "task:alpha/A-1"
+        ]
+      },
+      "expected": {
+        "foreign_merge_ends_hold": false,
+        "resume_finding": "cause-unresolved",
+        "dependency_finding": "dependency-cycle",
+        "readiness": "CHECK"
+      },
+      "note": ""
+    },
+    {
+      "id": "H01",
+      "owner": "TD-2a",
+      "family": "holders",
+      "title": "Every holder state has a mover and one charge projection",
+      "input": {
+        "worker": "actor:alpha/worker-1/session-worker-1/g1",
+        "dispatcher": "actor:alpha/dispatcher/session-dispatch-a/g1",
+        "orchestrator": "actor:alpha/orchestrator/session-orch-a/g1",
+        "states": [
+          "unstarted",
+          "active",
+          "stale",
+          "nudged",
+          "blocked",
+          "proof",
+          "resume-waiting",
+          "resume-admitted",
+          "released",
+          "done"
+        ]
+      },
+      "expected": {
+        "projections": [
+          {
+            "state": "unstarted",
+            "next_mover": "actor:alpha/worker-1/session-worker-1/g1",
+            "writer_charge": 1
+          },
+          {
+            "state": "active",
+            "next_mover": "actor:alpha/worker-1/session-worker-1/g1",
+            "writer_charge": 1
+          },
+          {
+            "state": "stale",
+            "next_mover": "actor:alpha/worker-1/session-worker-1/g1",
+            "writer_charge": 1
+          },
+          {
+            "state": "nudged",
+            "next_mover": "actor:alpha/worker-1/session-worker-1/g1",
+            "writer_charge": 1
+          },
+          {
+            "state": "blocked",
+            "next_mover": "actor:alpha/orchestrator/session-orch-a/g1",
+            "writer_charge": 0
+          },
+          {
+            "state": "proof",
+            "next_mover": "actor:alpha/orchestrator/session-orch-a/g1",
+            "writer_charge": 0
+          },
+          {
+            "state": "resume-waiting",
+            "next_mover": "actor:alpha/dispatcher/session-dispatch-a/g1",
+            "writer_charge": 0
+          },
+          {
+            "state": "resume-admitted",
+            "next_mover": "actor:alpha/worker-1/session-worker-1/g1",
+            "writer_charge": 1
+          },
+          {
+            "state": "released",
+            "next_mover": null,
+            "writer_charge": 0
+          },
+          {
+            "state": "done",
+            "next_mover": null,
+            "writer_charge": 0
+          }
+        ]
+      },
+      "note": ""
+    },
+    {
+      "id": "H02",
+      "owner": "TD-2a",
+      "family": "holders",
+      "title": "Owner-only location and chatless role are not worker slots",
+      "input": {
+        "cards": [
+          {
+            "task": "task:alpha/A-1",
+            "execution_location": "owner-computer",
+            "next_mover": "actor:workspace/owner/session-owner/g1"
+          },
+          {
+            "task": "task:alpha/A-2",
+            "holder": "actor:alpha/orchestrator/session-orch-a/g1",
+            "worker_binding": null
+          }
+        ]
+      },
+      "expected": {
+        "worker_eligible": [
+          false,
+          false
+        ],
+        "writer_charges": [
+          0,
+          0
+        ],
+        "owners": [
+          "actor:workspace/owner/session-owner/g1",
+          "actor:alpha/orchestrator/session-orch-a/g1"
+        ]
+      },
+      "note": ""
+    },
+    {
+      "id": "H03",
+      "owner": "TD-2a",
+      "family": "holders",
+      "title": "Route limitations preserve custody and compatible fallback",
+      "input": {
+        "route": "web",
+        "limited_slot_ids": [
+          "slot-1",
+          "slot-2"
+        ],
+        "fallback": {
+          "route": "review-alt",
+          "allowed_work": [
+            "review"
+          ],
+          "custody_transfer": false
+        },
+        "card_work": "review",
+        "old_worker_stop": "unknown"
+      },
+      "expected": {
+        "after_first_slot": "wait-one-tick",
+        "after_second_slot": "replacement-decision",
+        "replacement_started": false,
+        "reason": "custody-unconfirmed",
+        "old_charge_retained": true
+      },
+      "note": ""
+    },
+    {
+      "id": "H04",
+      "owner": "TD-2a",
+      "family": "holders",
+      "title": "Late and duplicate ticks serve one declared slot",
+      "input": {
+        "slot_id": "dispatcher-a/2026-12-10T10:12:00Z",
+        "schedule_version": "slots-v1",
+        "scheduled_for": "2026-12-10T10:12:00Z",
+        "tick_started_at": "2026-12-10T10:22:00Z",
+        "repeat_trigger": "same-binding-same-slot",
+        "launch_prompt_slot_source": "slots-v1"
+      },
+      "expected": {
+        "served_slots": 1,
+        "lateness_minutes": 10,
+        "skipped_due_to_wall_minute": false,
+        "duplicate_new_starts": 0,
+        "schedule_and_prompt_digest_equal": true
+      },
+      "note": ""
+    },
+    {
+      "id": "H05",
+      "owner": "TD-2a",
+      "family": "holders",
+      "title": "Two opportunities use declared slots and lateness",
+      "input": {
+        "next_mover": "actor:alpha/orchestrator/session-orch-a/g1",
+        "since": "2026-12-10T10:01:00Z",
+        "slots": [
+          {
+            "due": "2026-12-10T10:02:00Z",
+            "latest_expected": "2026-12-10T10:12:00Z"
+          },
+          {
+            "due": "2026-12-10T10:32:00Z",
+            "latest_expected": "2026-12-10T10:42:00Z"
+          }
+        ],
+        "observe_at": [
+          "2026-12-10T10:33:00Z",
+          "2026-12-10T10:43:00Z"
+        ]
+      },
+      "expected": {
+        "elapsed_opportunities": [
+          1,
+          2
+        ],
+        "two_slot_obligation": [
+          false,
+          true
+        ],
+        "owner": "actor:alpha/orchestrator/session-orch-a/g1"
+      },
+      "note": ""
+    },
+    {
+      "id": "A01",
+      "owner": "TD-2b",
+      "family": "admission",
+      "title": "Resumes first under shared limit; blocked is free",
+      "input": {
+        "pool_cap": 3,
+        "lane_cap": 3,
+        "starts_per_slot": 1,
+        "used_starts": 0,
+        "allocations": [
+          {
+            "id": "w-alpha",
+            "lane": "alpha",
+            "state": "active",
+            "charge": 1
+          },
+          {
+            "id": "w-beta",
+            "lane": "beta",
+            "state": "active",
+            "charge": 1
+          },
+          {
+            "id": "w-blocked",
+            "lane": "alpha",
+            "state": "blocked",
+            "charge": 0
+          },
+          {
+            "id": "role-only",
+            "lane": "alpha",
+            "state": "chatless",
+            "charge": 0
+          }
+        ],
+        "candidates": [
+          {
+            "id": "R",
+            "kind": "resume",
+            "order": 1
+          },
+          {
+            "id": "S",
+            "kind": "start",
+            "order": 2
+          }
+        ]
+      },
+      "expected": {
+        "admitted": [
+          "R"
+        ],
+        "waiting": {
+          "S": [
+            "shared-cap"
+          ]
+        },
+        "before_charge": 2,
+        "projected_charge": 3,
+        "new_starts_consumed": 0
+      },
+      "note": ""
+    },
+    {
+      "id": "A02",
+      "owner": "TD-2b",
+      "family": "admission",
+      "title": "Persisted per-slot starts survive repeat and restart",
+      "input": {
+        "pool_cap": 3,
+        "allocations": [
+          {
+            "id": "w-alpha",
+            "lane": "alpha",
+            "state": "active",
+            "charge": 1
+          },
+          {
+            "id": "w-beta",
+            "lane": "beta",
+            "state": "active",
+            "charge": 1
+          },
+          {
+            "id": "w-blocked",
+            "lane": "alpha",
+            "state": "blocked",
+            "charge": 0
+          },
+          {
+            "id": "role-only",
+            "lane": "alpha",
+            "state": "chatless",
+            "charge": 0
+          }
+        ],
+        "starts_per_slot": 1,
+        "used_starts": 0,
+        "slot_id": "slot-1",
+        "operations": [
+          "start-S",
+          "retry-start-S",
+          "start-S2-after-restart"
+        ]
+      },
+      "expected": {
+        "new_starts": 1,
+        "used_starts_after_restart": 1,
+        "retry": "no-op",
+        "S2_refusals": [
+          "new-start-limit",
+          "shared-cap"
+        ]
+      },
+      "note": ""
+    },
+    {
+      "id": "A03",
+      "owner": "TD-2b",
+      "family": "admission",
+      "title": "Concurrent final-slot commits have one winner",
+      "input": {
+        "pool_cap": 1,
+        "charge": 0,
+        "revision": 7,
+        "callers": [
+          {
+            "id": "call-a",
+            "expected_revision": 7
+          },
+          {
+            "id": "call-b",
+            "expected_revision": 7
+          }
+        ],
+        "serialized_commit_order": [
+          "call-a",
+          "call-b"
+        ],
+        "both_preview_before_either_commit": true
+      },
+      "expected": {
+        "committed": [
+          "call-a"
+        ],
+        "refused": {
+          "call-b": "stale-admission-plan"
+        },
+        "final_revision": 8,
+        "final_charge": 1,
+        "reverse_order_winner": "call-b",
+        "total_winners_in_either_order": 1
+      },
+      "note": ""
+    },
+    {
+      "id": "A04",
+      "owner": "TD-2b",
+      "family": "admission",
+      "title": "Held route uses exact expiry and does not invent fallback",
+      "input": {
+        "route": "web",
+        "state": "held-until",
+        "until": "2026-12-10T12:00:00Z",
+        "observe_at": [
+          "2026-12-10T11:59:00Z",
+          "2026-12-10T12:00:00Z"
+        ],
+        "otherwise_eligible": [
+          "S"
+        ],
+        "declared_fallback": null
+      },
+      "expected": {
+        "admitted": [
+          [],
+          [
+            "S"
+          ]
+        ],
+        "fallback_started": false
+      },
+      "note": ""
+    },
+    {
+      "id": "A05",
+      "owner": "TD-2b",
+      "family": "admission",
+      "title": "A late tick can allocate once but never catch up in bursts",
+      "input": {
+        "slot": "10:12",
+        "actual_start": "10:22",
+        "new_start_cap": 1,
+        "trigger_sequence": [
+          "10:12-delivered-late",
+          "10:12-duplicate",
+          "missed-09:42-catch-up"
+        ],
+        "ready": [
+          "S",
+          "S2",
+          "S3"
+        ]
+      },
+      "expected": {
+        "started": [
+          "S"
+        ],
+        "starts_by_slot": {
+          "10:12": 1
+        },
+        "catch_up_starts": 0
+      },
+      "note": ""
+    },
+    {
+      "id": "A06",
+      "owner": "TD-2b",
+      "family": "admission",
+      "title": "Location and repositories are typed card facts",
+      "input": {
+        "cards": [
+          {
+            "id": "owner",
+            "location": "owner-computer",
+            "repos": [
+              "fixture/one"
+            ]
+          },
+          {
+            "id": "link-only",
+            "location": "worker",
+            "repos": [
+              "fixture/one"
+            ],
+            "evidence_url": "https://github.com/fixture/two/issues/1"
+          },
+          {
+            "id": "two-repo",
+            "location": "worker",
+            "repos": [
+              "fixture/one",
+              "fixture/two"
+            ]
+          }
+        ],
+        "route_capabilities": {
+          "max_repositories": 1
+        }
+      },
+      "expected": {
+        "eligible": [
+          "link-only"
+        ],
+        "refused": {
+          "owner": "execution-location",
+          "two-repo": "route-capability"
+        },
+        "link_card_repo_count": 1
+      },
+      "note": ""
+    },
+    {
+      "id": "A07",
+      "owner": "TD-2b",
+      "family": "admission",
+      "title": "Unknown pool coverage refuses only affected allocations",
+      "input": {
+        "pools": {
+          "p1": {
+            "coverage": "partial",
+            "candidate": "S1"
+          },
+          "p2": {
+            "coverage": "complete",
+            "cap": 1,
+            "charge": 0,
+            "candidate": "S2"
+          }
+        }
+      },
+      "expected": {
+        "admitted": [
+          "S2"
+        ],
+        "refused": {
+          "S1": "capacity-coverage-unknown"
+        },
+        "p1_shown_as_zero_usage": false
+      },
+      "note": ""
+    },
+    {
+      "id": "A08",
+      "owner": "TD-2b",
+      "family": "admission",
+      "title": "Coordinator and uncertain allocation are explicit",
+      "input": {
+        "unshared_local_stores": [
+          "host-a/store",
+          "host-b/store"
+        ],
+        "verified_shared_coordinator": false,
+        "pending_operation": {
+          "id": "claim-a1",
+          "result": "unknown",
+          "charge": 1
+        },
+        "retry_operation_id": "claim-a1"
+      },
+      "expected": {
+        "preview_allowed": true,
+        "new_commit": "capacity-coordinator-unavailable",
+        "unknown_charge": 1,
+        "automatic_new_send": false,
+        "retry_identity_unchanged": true
+      },
+      "note": ""
+    },
+    {
+      "id": "D01",
+      "owner": "TD-3",
+      "family": "decisions",
+      "title": "No new failures is a scoped by-ID decision",
+      "input": {
+        "decision": {
+          "id": "decision-nnf-1",
+          "kind": "no-new-failures",
+          "task": "task:alpha/A-1",
+          "gate": "proof-result/fixture-one",
+          "repository": "fixture/one",
+          "candidate_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "run": "c7",
+          "run_attempt": 1,
+          "base_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "base_run": "b3",
+          "base_attempt": 1,
+          "decider": "actor:alpha/orchestrator/session-orch-a/g1",
+          "authority_verified": true,
+          "expires_at": "2026-12-10T12:00:00Z"
+        },
+        "candidate": {
+          "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "run": "c7",
+          "attempt": 1,
+          "status": "completed",
+          "failures": [
+            "test_old"
+          ]
+        },
+        "base": {
+          "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "run": "b3",
+          "attempt": 1,
+          "status": "completed",
+          "failures": [
+            "test_old"
+          ]
+        },
+        "now": "2026-12-10T11:59:00Z",
+        "negative_variants": [
+          "add-test_new",
+          "candidate-run-c8",
+          "wrong-card",
+          "candidate-sha-c",
+          "expired",
+          "run-incomplete"
+        ]
+      },
+      "expected": {
+        "gate": "pass-with-decision",
+        "satisfied_by": "decision-nnf-1",
+        "test_result": "red",
+        "all_negative_variants": "refused"
+      },
+      "note": ""
+    },
+    {
+      "id": "D02",
+      "owner": "TD-3",
+      "family": "decisions",
+      "title": "Each repository needs its own exact forward proof",
+      "input": {
+        "repositories": [
+          {
+            "repository": "fixture/one",
+            "task_head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "plan_head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "forward_head": "cccccccccccccccccccccccccccccccccccccccc",
+            "parents": [
+              "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            ],
+            "run": "forward-1",
+            "decision": "forward-decision-1"
+          },
+          {
+            "repository": "fixture/two",
+            "task_head": "dddddddddddddddddddddddddddddddddddddddd",
+            "plan_head": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "forward_head": "ffffffffffffffffffffffffffffffffffffffff",
+            "parents": [
+              "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+              "dddddddddddddddddddddddddddddddddddddddd"
+            ],
+            "run": "forward-2",
+            "decision": "forward-decision-2"
+          }
+        ],
+        "decider": "actor:alpha/orchestrator/session-orch-a/g1",
+        "runs_completed_and_green": true,
+        "variants": [
+          "only-first-decision",
+          "second-parent-wrong",
+          "different-workflow-unruled"
+        ]
+      },
+      "expected": {
+        "selected_heads": {
+          "fixture/one": "cccccccccccccccccccccccccccccccccccccccc",
+          "fixture/two": "ffffffffffffffffffffffffffffffffffffffff"
+        },
+        "all_variant_results": "refused",
+        "created_merge_commits": 0
+      },
+      "note": ""
+    },
+    {
+      "id": "D03",
+      "owner": "TD-3",
+      "family": "decisions",
+      "title": "Earlier-holder proof needs explicit verified transfer",
+      "input": {
+        "proof_holder": "old-worker/g1",
+        "current_holder": "actor:alpha/worker-1/session-worker-1/g1",
+        "chain": [
+          "old-reservation",
+          "old-release-with-stop",
+          "reserve-a1"
+        ],
+        "decision": {
+          "kind": "holder-chain",
+          "decider": "actor:alpha/orchestrator/session-orch-a/g1",
+          "proof": "old-proof-1",
+          "task": "task:alpha/A-1",
+          "candidate": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "proof_head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "variant_missing_transfer": true
+      },
+      "expected": {
+        "base": "author-gate-pass",
+        "variant": "holder-chain-unverified",
+        "other_proof_gates_waived": false
+      },
+      "note": ""
+    },
+    {
+      "id": "D04",
+      "owner": "TD-3",
+      "family": "decisions",
+      "title": "Permission never travels with a relay or new session",
+      "input": {
+        "gate": "owner-permission",
+        "decider": "actor:workspace/owner/session-owner/g1",
+        "proof_retained": "proof-p2",
+        "observations": [
+          {
+            "actor": "actor:alpha/dispatcher/session-dispatch-a/g1",
+            "text": "owner approved"
+          },
+          {
+            "actor": "replacement-worker",
+            "text": "retry through another tool"
+          }
+        ]
+      },
+      "expected": {
+        "gate": "refused",
+        "next_mover": "actor:workspace/owner/session-owner/g1",
+        "effects": 0,
+        "proof_retained": "proof-p2",
+        "obligation_closed": false
+      },
+      "note": ""
+    },
+    {
+      "id": "D05",
+      "owner": "TD-3",
+      "family": "decisions",
+      "title": "Manual condition stamp binds exact clause and source",
+      "input": {
+        "condition": {
+          "id": "manual-1",
+          "digest": "clause-v1",
+          "card_digest": "card-v1"
+        },
+        "stamp": {
+          "kind": "condition-confirmed",
+          "condition_id": "manual-1",
+          "condition_digest": "clause-v1",
+          "card_digest": "card-v1",
+          "checker": "actor:alpha/orchestrator/session-orch-a/g1",
+          "at": "2026-12-10T10:00:00Z",
+          "evidence": "fixture-evidence-1"
+        },
+        "variants": [
+          "condition-changed",
+          "card-source-changed",
+          "checker-unregistered",
+          "evidence-missing"
+        ]
+      },
+      "expected": {
+        "base_readiness": "READY",
+        "all_variants_readiness": "CHECK"
+      },
+      "note": ""
+    },
+    {
+      "id": "D06",
+      "owner": "TD-3",
+      "family": "decisions",
+      "title": "Carried claims keep exact evidence and receiving owner",
+      "input": {
+        "claims": [
+          {
+            "id": "runtime-check",
+            "text_digest": "claim-v1",
+            "owner": "actor:alpha/orchestrator/session-orch-a/g1"
+          }
+        ],
+        "decision": {
+          "kind": "claims-carried",
+          "task": "task:alpha/A-1",
+          "candidate_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "claims_digest": "claim-v1",
+          "receiving_owner": "actor:alpha/orchestrator/session-orch-a/g1",
+          "evidence": "handoff-1"
+        },
+        "variants": [
+          "claim-v2",
+          "wrong-candidate",
+          "owner-missing"
+        ]
+      },
+      "expected": {
+        "base": "claims-gate-pass",
+        "claims_reported_passed": false,
+        "all_variant_results": "refused",
+        "carried_claim_ids": [
+          "runtime-check"
+        ]
+      },
+      "note": ""
+    },
+    {
+      "id": "K01",
+      "owner": "TD-6a",
+      "family": "known-red",
+      "title": "Known-red validity changes at exact expiry",
+      "input": {
+        "entry": {
+          "id": "KR-1",
+          "repository": "fixture/one",
+          "check_id": "windows-install",
+          "test_ids": [
+            "test_install_old"
+          ],
+          "failure_signature": "install-old-signature",
+          "reason": "tracked deterministic old install failure",
+          "evidence": "fixture-issue-1",
+          "repair_owner": "role:build-owner",
+          "steward": "actor:alpha/orchestrator/session-orch-a/g1",
+          "decider": "actor:alpha/orchestrator/session-orch-a/g1",
+          "authority_verified": true,
+          "created_at": "2026-12-10T08:00:00Z",
+          "expires_at": "2026-12-10T12:00:00Z",
+          "revoked": false,
+          "bindings": [
+            {
+              "task": "task:alpha/A-1",
+              "gate": "proof/windows",
+              "candidate_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ]
+        },
+        "observed_failure": {
+          "test_ids": [
+            "test_install_old"
+          ],
+          "signature": "install-old-signature",
+          "candidate_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "run_completed": true
+        },
+        "at": [
+          "2026-12-10T11:59:00Z",
+          "2026-12-10T12:00:00Z"
+        ]
+      },
+      "expected": {
+        "gate_results": [
+          "pass-with-KR-1",
+          "refused-expired"
+        ],
+        "test_result": "red",
+        "expiry_owner": "role:build-owner",
+        "expiry_obligation_count": 1
+      },
+      "note": ""
+    },
+    {
+      "id": "K02",
+      "owner": "TD-6a",
+      "family": "known-red",
+      "title": "Unowned entry belongs to register steward and never passes",
+      "input": {
+        "entry": {
+          "id": "KR-1",
+          "repository": "fixture/one",
+          "check_id": "windows-install",
+          "test_ids": [
+            "test_install_old"
+          ],
+          "failure_signature": "install-old-signature",
+          "reason": "tracked deterministic old install failure",
+          "evidence": "fixture-issue-1",
+          "repair_owner": null,
+          "steward": "actor:alpha/orchestrator/session-orch-a/g1",
+          "decider": "actor:alpha/orchestrator/session-orch-a/g1",
+          "authority_verified": true,
+          "created_at": "2026-12-10T08:00:00Z",
+          "expires_at": "2026-12-10T12:00:00Z",
+          "revoked": false,
+          "bindings": [
+            {
+              "task": "task:alpha/A-1",
+              "gate": "proof/windows",
+              "candidate_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ]
+        },
+        "now": "2026-12-10T11:00:00Z"
+      },
+      "expected": {
+        "gate": "refused-unowned",
+        "obligation_owner": "actor:alpha/orchestrator/session-orch-a/g1",
+        "obligation_count": 1
+      },
+      "note": ""
+    },
+    {
+      "id": "K03",
+      "owner": "TD-6a",
+      "family": "known-red",
+      "title": "A different head, card, gate or repository is not covered",
+      "input": {
+        "entry": {
+          "id": "KR-1",
+          "repository": "fixture/one",
+          "check_id": "windows-install",
+          "test_ids": [
+            "test_install_old"
+          ],
+          "failure_signature": "install-old-signature",
+          "reason": "tracked deterministic old install failure",
+          "evidence": "fixture-issue-1",
+          "repair_owner": "role:build-owner",
+          "steward": "actor:alpha/orchestrator/session-orch-a/g1",
+          "decider": "actor:alpha/orchestrator/session-orch-a/g1",
+          "authority_verified": true,
+          "created_at": "2026-12-10T08:00:00Z",
+          "expires_at": "2026-12-10T12:00:00Z",
+          "revoked": false,
+          "bindings": [
+            {
+              "task": "task:alpha/A-1",
+              "gate": "proof/windows",
+              "candidate_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ]
+        },
+        "variants": [
+          {
+            "candidate_sha": "cccccccccccccccccccccccccccccccccccccccc"
+          },
+          {
+            "task": "task:beta/B-1"
+          },
+          {
+            "gate": "proof/linux"
+          },
+          {
+            "repository": "fixture/two"
+          }
+        ]
+      },
+      "expected": {
+        "variant_results": [
+          "refused",
+          "refused",
+          "refused",
+          "refused"
+        ]
+      },
+      "note": ""
+    },
+    {
+      "id": "K04",
+      "owner": "TD-6a",
+      "family": "known-red",
+      "title": "New failure is not hidden under a known check label",
+      "input": {
+        "entry": {
+          "id": "KR-1",
+          "repository": "fixture/one",
+          "check_id": "windows-install",
+          "test_ids": [
+            "test_install_old"
+          ],
+          "failure_signature": "install-old-signature",
+          "reason": "tracked deterministic old install failure",
+          "evidence": "fixture-issue-1",
+          "repair_owner": "role:build-owner",
+          "steward": "actor:alpha/orchestrator/session-orch-a/g1",
+          "decider": "actor:alpha/orchestrator/session-orch-a/g1",
+          "authority_verified": true,
+          "created_at": "2026-12-10T08:00:00Z",
+          "expires_at": "2026-12-10T12:00:00Z",
+          "revoked": false,
+          "bindings": [
+            {
+              "task": "task:alpha/A-1",
+              "gate": "proof/windows",
+              "candidate_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ]
+        },
+        "failing_ids": [
+          "test_install_old",
+          "test_new"
+        ],
+        "signature": "install-old-signature",
+        "now": "2026-12-10T11:00:00Z"
+      },
+      "expected": {
+        "covered_ids": [
+          "test_install_old"
+        ],
+        "refused_ids": [
+          "test_new"
+        ],
+        "accept": false
+      },
+      "note": ""
+    },
+    {
+      "id": "K05",
+      "owner": "TD-6a",
+      "family": "known-red",
+      "title": "Revocation and conflicting duplicate IDs fail closed",
+      "input": {
+        "entry": {
+          "id": "KR-1",
+          "repository": "fixture/one",
+          "check_id": "windows-install",
+          "test_ids": [
+            "test_install_old"
+          ],
+          "failure_signature": "install-old-signature",
+          "reason": "tracked deterministic old install failure",
+          "evidence": "fixture-issue-1",
+          "repair_owner": "role:build-owner",
+          "steward": "actor:alpha/orchestrator/session-orch-a/g1",
+          "decider": "actor:alpha/orchestrator/session-orch-a/g1",
+          "authority_verified": true,
+          "created_at": "2026-12-10T08:00:00Z",
+          "expires_at": "2026-12-10T12:00:00Z",
+          "revoked": false,
+          "bindings": [
+            {
+              "task": "task:alpha/A-1",
+              "gate": "proof/windows",
+              "candidate_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ]
+        },
+        "variants": [
+          {
+            "revoked": true
+          },
+          {
+            "same_id_different_signature": true
+          },
+          {
+            "authority_verified": false
+          },
+          {
+            "repair_owner": "unknown-role"
+          }
+        ]
+      },
+      "expected": {
+        "results": [
+          "refused-revoked",
+          "register-conflict",
+          "decision-authority",
+          "refused-unowned"
+        ],
+        "automatic_renewals": 0
+      },
+      "note": ""
+    },
+    {
+      "id": "K06",
+      "owner": "TD-6a",
+      "family": "known-red",
+      "title": "Known-red cannot cover missing runs or permission",
+      "input": {
+        "entry": {
+          "id": "KR-1",
+          "repository": "fixture/one",
+          "check_id": "windows-install",
+          "test_ids": [
+            "test_install_old"
+          ],
+          "failure_signature": "install-old-signature",
+          "reason": "tracked deterministic old install failure",
+          "evidence": "fixture-issue-1",
+          "repair_owner": "role:build-owner",
+          "steward": "actor:alpha/orchestrator/session-orch-a/g1",
+          "decider": "actor:alpha/orchestrator/session-orch-a/g1",
+          "authority_verified": true,
+          "created_at": "2026-12-10T08:00:00Z",
+          "expires_at": "2026-12-10T12:00:00Z",
+          "revoked": false,
+          "bindings": [
+            {
+              "task": "task:alpha/A-1",
+              "gate": "proof/windows",
+              "candidate_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ]
+        },
+        "requested_gates": [
+          "missing-run",
+          "owner-permission",
+          "custody",
+          "unknown-send"
+        ]
+      },
+      "expected": {
+        "gate_results": [
+          "refused",
+          "refused",
+          "refused",
+          "refused"
+        ],
+        "effects": 0
+      },
+      "note": ""
+    },
+    {
+      "id": "C01",
+      "owner": "TD-3",
+      "family": "commands",
+      "title": "All independent refusals are returned in one pass",
+      "input": {
+        "command": "task-accept",
+        "actor_authorized": false,
+        "candidate_run": "missing",
+        "claims_left": [
+          "not-owned"
+        ],
+        "plan_ref": "missing",
+        "reader_invocations": 1
+      },
+      "expected": {
+        "codes": [
+          "actor-not-allowed",
+          "proof-run-missing",
+          "claims-unassigned",
+          "plan-ref-missing"
+        ],
+        "dependent_checks": {
+          "run-conclusion": "not-evaluable:proof-run-missing"
+        },
+        "reader_calls": 1,
+        "effect_preparations": 0,
+        "effects_applied": 0
+      },
+      "note": ""
+    },
+    {
+      "id": "C02",
+      "owner": "TD-3",
+      "family": "commands",
+      "title": "Release preserves notes and attempt identity at same head",
+      "input": {
+        "releases": [
+          {
+            "attempt": "attempt-1",
+            "holder": "worker-1",
+            "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "row_exists": false,
+            "notes": [
+              "note 1",
+              "note 2"
+            ]
+          },
+          {
+            "attempt": "attempt-2",
+            "holder": "worker-2",
+            "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "row_exists": true,
+            "notes": [
+              "note 3"
+            ]
+          }
+        ],
+        "stop_or_transfer_confirmed": true,
+        "retry_attempt": "attempt-1"
+      },
+      "expected": {
+        "unique_release_posts": 2,
+        "retry_new_posts": 0,
+        "missing_row_writes": 0,
+        "preserved_notes": [
+          [
+            "note 1",
+            "note 2"
+          ],
+          [
+            "note 3"
+          ]
+        ]
+      },
+      "note": ""
+    },
+    {
+      "id": "C03",
+      "owner": "TD-3",
+      "family": "commands",
+      "title": "Overlapping claims are serialized by exact task attempt",
+      "input": {
+        "task": "task:alpha/A-1",
+        "initial_custody": null,
+        "claim_order": [
+          "worker-1",
+          "worker-2"
+        ],
+        "both_observed_unheld": true
+      },
+      "expected": {
+        "holder": "worker-1",
+        "reservation_posts": 1,
+        "worker_2_refusal": "task-held",
+        "refusal_names_reservation": true
+      },
+      "note": ""
+    },
+    {
+      "id": "C04",
+      "owner": "TD-3",
+      "family": "commands",
+      "title": "Claim obeys board closure and board release before projection",
+      "input": {
+        "variants": [
+          {
+            "board": "verified-merged",
+            "progress": "[ ]"
+          },
+          {
+            "board": "current-attempt-released",
+            "progress": "[ ] holder: worker-1"
+          }
+        ]
+      },
+      "expected": {
+        "claim_results": [
+          "refused-task-closed",
+          "eligible-if-other-gates-pass"
+        ],
+        "record_tick_required_for_either_result": false
+      },
+      "note": ""
+    },
+    {
+      "id": "C05",
+      "owner": "TD-3",
+      "family": "commands",
+      "title": "Partial multi-repository promotion resumes without extra merge",
+      "input": {
+        "repos": [
+          {
+            "repository": "fixture/one",
+            "expected": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "target": "cccccccccccccccccccccccccccccccccccccccc"
+          },
+          {
+            "repository": "fixture/two",
+            "expected": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "target": "ffffffffffffffffffffffffffffffffffffffff"
+          }
+        ],
+        "all_preflights_pass": true,
+        "first_update": "confirmed",
+        "second_update": "definite-failure",
+        "retry_second_current": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      "expected": {
+        "first_run": {
+          "confirmed_refs": [
+            "fixture/one"
+          ],
+          "merged_posts": 0,
+          "status": "failed-partial"
+        },
+        "retry": {
+          "first_ref": "confirmed-no-op",
+          "second_ref": "updated",
+          "merged_posts": 1
+        },
+        "merge_commits_created": 0,
+        "forced_ref_updates": 0
+      },
+      "note": ""
+    },
+    {
+      "id": "C06",
+      "owner": "TD-3",
+      "family": "commands",
+      "title": "Unknown post result is reconciled, never blindly resent",
+      "input": {
+        "operation": "merge-post-a1",
+        "first_send": "reply-lost",
+        "reconciliation_sequence": [
+          "unknown",
+          "confirmed-exact-native-post"
+        ]
+      },
+      "expected": {
+        "automatic_resends": 0,
+        "success_claim_during_unknown": false,
+        "final_post_count": 1,
+        "final_operation": "merge-post-a1"
+      },
+      "note": ""
+    },
+    {
+      "id": "C07",
+      "owner": "TD-3",
+      "family": "commands",
+      "title": "Dry-run and preflight failure perform no writes",
+      "input": {
+        "command": "task-accept",
+        "variant_1": {
+          "dry_run": true,
+          "all_gates_pass": true
+        },
+        "variant_2": {
+          "dry_run": false,
+          "second_repo_preflight": "wrong-current-head"
+        }
+      },
+      "expected": {
+        "variant_1": {
+          "status": "dry-run",
+          "writes": 0,
+          "posts": 0,
+          "reservations": 0
+        },
+        "variant_2": {
+          "status": "refused",
+          "first_repo_updates": 0,
+          "posts": 0
+        },
+        "rollback_claimed": false
+      },
+      "note": ""
+    },
+    {
+      "id": "V01",
+      "owner": "TD-4",
+      "family": "views",
+      "title": "Hand-counted release timeline and accepted durations",
+      "input": {
+        "timeline": [
+          [
+            "A",
+            "reserved",
+            "09:00"
+          ],
+          [
+            "A",
+            "started",
+            "09:05"
+          ],
+          [
+            "A",
+            "proof",
+            "09:20"
+          ],
+          [
+            "A",
+            "merged",
+            "09:40"
+          ],
+          [
+            "B",
+            "reserved",
+            "10:00"
+          ],
+          [
+            "B",
+            "started",
+            "10:05"
+          ],
+          [
+            "B",
+            "blocked",
+            "10:20"
+          ],
+          [
+            "B",
+            "answered",
+            "10:30"
+          ],
+          [
+            "B",
+            "resume-admitted",
+            "10:31"
+          ],
+          [
+            "B",
+            "progress",
+            "10:32"
+          ],
+          [
+            "B",
+            "proof",
+            "10:50"
+          ],
+          [
+            "C",
+            "reserved",
+            "11:00"
+          ],
+          [
+            "C",
+            "started",
+            "11:05"
+          ],
+          [
+            "C",
+            "released",
+            "11:30"
+          ]
+        ],
+        "date": "2026-12-10",
+        "window": [
+          "09:00",
+          "12:00"
+        ],
+        "window_semantics": "[start,end)",
+        "pool_cap": 2,
+        "ready_unheld": [
+          "D"
+        ]
+      },
+      "expected": {
+        "counts": {
+          "starts": 3,
+          "proofs": 2,
+          "accepts": 1,
+          "blocks": 1,
+          "answers": 1,
+          "releases": 1
+        },
+        "claim_to_first_proof_minutes": [
+          20
+        ],
+        "last_proof_to_accept_minutes": [
+          20
+        ],
+        "median_claim_to_proof": 20,
+        "median_proof_to_accept": 20,
+        "B": {
+          "state": "proof",
+          "next_mover": "actor:alpha/orchestrator/session-orch-a/g1",
+          "writer_charge": 0,
+          "proof_age_minutes": 70
+        },
+        "charged": 0,
+        "free": 2,
+        "flags": [
+          "PROOF WAITING"
+        ]
+      },
+      "note": ""
+    },
+    {
+      "id": "V02",
+      "owner": "TD-4",
+      "family": "views",
+      "title": "Every flag carries the declared owner and clearing action",
+      "input": {
+        "independent_flag_scenarios": [
+          {
+            "id": "OVER CAP",
+            "scope": "lane:alpha",
+            "owner": "orchestrator",
+            "input": {
+              "charge": 3,
+              "cap": 2
+            }
+          },
+          {
+            "id": "IDLE SLOTS",
+            "scope": "lane:alpha",
+            "owner": "dispatcher",
+            "input": {
+              "free": 1,
+              "ready": 1,
+              "starts": 0
+            }
+          },
+          {
+            "id": "NO CLOSE",
+            "scope": "lane:alpha",
+            "owner": "lead",
+            "input": {
+              "held": 1,
+              "accepts": 0
+            }
+          },
+          {
+            "id": "PROOF WAITING",
+            "scope": "project:alpha",
+            "owner": "orchestrator",
+            "input": {
+              "proof_age_minutes": 61
+            }
+          },
+          {
+            "id": "SILENT CHATS",
+            "scope": "project:alpha",
+            "owner": "orchestrator",
+            "input": {
+              "health_state": "stale"
+            }
+          },
+          {
+            "id": "EMPTY QUEUE",
+            "scope": "lane:alpha",
+            "owner": "orchestrator",
+            "input": {
+              "free": 1,
+              "ready": 0,
+              "check": [
+                "A-9"
+              ]
+            }
+          },
+          {
+            "id": "PLAN NOT ACTIVE",
+            "scope": "project:queued",
+            "owner": "orchestrator",
+            "input": {
+              "project_state": "queued"
+            }
+          }
+        ],
+        "proof_wait_threshold_minutes": 60
+      },
+      "expected": {
+        "flags": [
+          {
+            "id": "OVER CAP",
+            "owner": "orchestrator",
+            "required_action_nonempty": true
+          },
+          {
+            "id": "IDLE SLOTS",
+            "owner": "dispatcher",
+            "required_action_nonempty": true
+          },
+          {
+            "id": "NO CLOSE",
+            "owner": "lead",
+            "required_action_nonempty": true
+          },
+          {
+            "id": "PROOF WAITING",
+            "owner": "orchestrator",
+            "required_action_nonempty": true
+          },
+          {
+            "id": "SILENT CHATS",
+            "owner": "orchestrator",
+            "required_action_nonempty": true
+          },
+          {
+            "id": "EMPTY QUEUE",
+            "owner": "orchestrator",
+            "required_action_nonempty": true
+          },
+          {
+            "id": "PLAN NOT ACTIVE",
+            "owner": "orchestrator",
+            "required_action_nonempty": true
+          }
+        ],
+        "NO_CLOSE_owner": "lead",
+        "exactly_60_minutes_is_overdue": false
+      },
+      "note": ""
+    },
+    {
+      "id": "V03",
+      "owner": "TD-4",
+      "family": "views",
+      "title": "Readiness is one value, never ready-but-check",
+      "input": {
+        "cards": [
+          {
+            "id": "prose",
+            "condition": "after vendor settles",
+            "stamp": null
+          },
+          {
+            "id": "stamped",
+            "condition": "manual-1",
+            "stamp": "valid-D05"
+          },
+          {
+            "id": "dep-open",
+            "dependency": "task:alpha/open"
+          },
+          {
+            "id": "terminal",
+            "verified_closed": true,
+            "progress": "[ ]"
+          },
+          {
+            "id": "missing-branch",
+            "repository": "fixture/two",
+            "base_branch": null
+          }
+        ]
+      },
+      "expected": {
+        "readiness": {
+          "prose": "CHECK",
+          "stamped": "READY",
+          "dep-open": "WAITING",
+          "terminal": "DONE",
+          "missing-branch": "CHECK"
+        },
+        "prose_owner": "orchestrator",
+        "terminal_finding": "projection-stale",
+        "ready_but_check_output": false
+      },
+      "note": ""
+    },
+    {
+      "id": "V04",
+      "owner": "TD-4",
+      "family": "views",
+      "title": "Window edges and continuation replays do not double count",
+      "input": {
+        "window": [
+          "2026-12-10T09:00:00Z",
+          "2026-12-10T12:00:00Z"
+        ],
+        "events": [
+          {
+            "id": "start-0",
+            "at": "2026-12-10T08:59:00Z"
+          },
+          {
+            "id": "start-1",
+            "at": "2026-12-10T09:00:00Z"
+          },
+          {
+            "id": "start-1",
+            "at": "2026-12-10T09:00:00Z"
+          },
+          {
+            "id": "start-2",
+            "at": "2026-12-10T11:59:00Z"
+          },
+          {
+            "id": "start-3",
+            "at": "2026-12-10T12:00:00Z"
+          }
+        ],
+        "kind": "started"
+      },
+      "expected": {
+        "starts": 2,
+        "in_window_ids": [
+          "start-1",
+          "start-2"
+        ],
+        "prior_history_used_for_current_state": true,
+        "empty_duration_median": null
+      },
+      "note": ""
+    },
+    {
+      "id": "V05",
+      "owner": "TD-4",
+      "family": "views",
+      "title": "Unknown health or board coverage cannot render healthy emptiness",
+      "input": {
+        "board_coverage": "partial",
+        "host_latency": "unknown",
+        "task_count": "unknown"
+      },
+      "expected": {
+        "findings": [
+          "board-incomplete",
+          "schedule-coverage-unknown"
+        ],
+        "EMPTY_QUEUE_emitted": false,
+        "healthy": false,
+        "counts_unknown_not_zero": true
+      },
+      "note": ""
+    },
+    {
+      "id": "Q01",
+      "owner": "TD-6b",
+      "family": "queues",
+      "title": "Every flag has exactly one base owner",
+      "input": {
+        "signals": [
+          {
+            "id": "signal-0",
+            "kind": "OVER CAP",
+            "owner": "orchestrator",
+            "scope": "lane:alpha"
+          },
+          {
+            "id": "signal-1",
+            "kind": "IDLE SLOTS",
+            "owner": "dispatcher",
+            "scope": "lane:alpha"
+          },
+          {
+            "id": "signal-2",
+            "kind": "NO CLOSE",
+            "owner": "lead",
+            "scope": "lane:alpha"
+          },
+          {
+            "id": "signal-3",
+            "kind": "PROOF WAITING",
+            "owner": "orchestrator",
+            "scope": "project:alpha"
+          },
+          {
+            "id": "signal-4",
+            "kind": "SILENT CHATS",
+            "owner": "orchestrator",
+            "scope": "project:alpha"
+          },
+          {
+            "id": "signal-5",
+            "kind": "EMPTY QUEUE",
+            "owner": "orchestrator",
+            "scope": "lane:alpha"
+          },
+          {
+            "id": "signal-6",
+            "kind": "PLAN NOT ACTIVE",
+            "owner": "orchestrator",
+            "scope": "project:queued"
+          }
+        ]
+      },
+      "expected": {
+        "base_queue_counts": {
+          "dispatcher": 1,
+          "orchestrator": 5,
+          "lead": 1
+        },
+        "total_base_obligations": 7,
+        "each_signal_base_owner_count": 1
+      },
+      "note": ""
+    },
+    {
+      "id": "Q02",
+      "owner": "TD-6b",
+      "family": "queues",
+      "title": "Acknowledgement alone clears neither ask nor tool fault",
+      "input": {
+        "items": [
+          {
+            "id": "ask-1",
+            "decider": "lead",
+            "kind": "REQUEST"
+          },
+          {
+            "id": "fault-1",
+            "owner": "lead",
+            "kind": "TOOL-FAULT"
+          }
+        ],
+        "events": [
+          {
+            "id": "status-1",
+            "reply_to": "ask-1",
+            "kind": "STATUS"
+          },
+          {
+            "id": "ack-1",
+            "reply_to": "fault-1",
+            "kind": "ACK"
+          },
+          {
+            "id": "answer-1",
+            "reply_to": "ask-1",
+            "kind": "authorized-answer",
+            "actor": "lead"
+          }
+        ]
+      },
+      "expected": {
+        "after_first_two": [
+          "ask-1",
+          "fault-1"
+        ],
+        "after_authorized_answer": [
+          "fault-1"
+        ],
+        "fault_base_owner": "lead",
+        "fault_base_copies": 1
+      },
+      "note": ""
+    },
+    {
+      "id": "Q03",
+      "owner": "TD-6b",
+      "family": "queues",
+      "title": "Expiry and escalation retain one obligation identity",
+      "input": {
+        "entry": {
+          "id": "KR-1",
+          "repository": "fixture/one",
+          "check_id": "windows-install",
+          "test_ids": [
+            "test_install_old"
+          ],
+          "failure_signature": "install-old-signature",
+          "reason": "tracked deterministic old install failure",
+          "evidence": "fixture-issue-1",
+          "repair_owner": "role:build-owner",
+          "steward": "actor:alpha/orchestrator/session-orch-a/g1",
+          "decider": "actor:alpha/orchestrator/session-orch-a/g1",
+          "authority_verified": true,
+          "created_at": "2026-12-10T08:00:00Z",
+          "expires_at": "2026-12-10T12:00:00Z",
+          "revoked": false,
+          "bindings": [
+            {
+              "task": "task:alpha/A-1",
+              "gate": "proof/windows",
+              "candidate_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ]
+        },
+        "now": "2026-12-10T12:31:00Z",
+        "expiry_due_after_minutes": 30,
+        "escalation_chain": [
+          "role:build-owner",
+          "orchestrator",
+          "lead",
+          "owner"
+        ]
+      },
+      "expected": {
+        "id": "known-red:KR-1:expired",
+        "base_owner": "role:build-owner",
+        "escalation_visible_to": "orchestrator",
+        "base_count": 1,
+        "same_id_in_escalation": true
+      },
+      "note": ""
+    },
+    {
+      "id": "Q04",
+      "owner": "TD-6b",
+      "family": "queues",
+      "title": "Permission refusal survives relayed approval",
+      "input": {
+        "obligation": {
+          "id": "permission:alpha/A-1",
+          "owner": "owner"
+        },
+        "updates": [
+          {
+            "actor": "dispatcher",
+            "kind": "relayed-instruction"
+          },
+          {
+            "actor": "new-worker",
+            "kind": "session-handoff"
+          }
+        ]
+      },
+      "expected": {
+        "open": true,
+        "base_owner": "owner",
+        "eligible_clearing_actor": "owner"
+      },
+      "note": ""
+    },
+    {
+      "id": "Q05",
+      "owner": "TD-6b",
+      "family": "queues",
+      "title": "Two-slot orchestrator hold is its own next-action obligation",
+      "input": {
+        "next_mover": "orchestrator",
+        "elapsed_declared_opportunities": 2,
+        "card": "task:alpha/A-1",
+        "latest_stop": "proof-p2"
+      },
+      "expected": {
+        "base_owner": "orchestrator",
+        "root_event": "proof-p2",
+        "allowed_actions": [
+          "finish-named-transition",
+          "release-with-custody"
+        ],
+        "obligations": 1
+      },
+      "note": ""
+    },
+    {
+      "id": "Q06",
+      "owner": "TD-6b",
+      "family": "queues",
+      "title": "Release and moved state discharge their actual predicates",
+      "input": {
+        "open_obligations": [
+          {
+            "id": "proof:attempt-1",
+            "predicate": "attempt-holds-proof"
+          },
+          {
+            "id": "check:task-A",
+            "predicate": "task-unresolved-condition"
+          }
+        ],
+        "events": [
+          {
+            "kind": "released",
+            "attempt": "attempt-1"
+          },
+          {
+            "kind": "condition-confirmed",
+            "task": "task-A",
+            "valid": true
+          }
+        ]
+      },
+      "expected": {
+        "after_release": [
+          "check:task-A"
+        ],
+        "after_condition_move": [],
+        "unrelated_reply_discharges": false
+      },
+      "note": ""
+    },
+    {
+      "id": "Q07",
+      "owner": "TD-6b",
+      "family": "queues",
+      "title": "Unknown owner uses steward; missing signal route is an error",
+      "input": {
+        "known_red": {
+          "id": "KR-1",
+          "repository": "fixture/one",
+          "check_id": "windows-install",
+          "test_ids": [
+            "test_install_old"
+          ],
+          "failure_signature": "install-old-signature",
+          "reason": "tracked deterministic old install failure",
+          "evidence": "fixture-issue-1",
+          "repair_owner": null,
+          "steward": "actor:alpha/orchestrator/session-orch-a/g1",
+          "decider": "actor:alpha/orchestrator/session-orch-a/g1",
+          "authority_verified": true,
+          "created_at": "2026-12-10T08:00:00Z",
+          "expires_at": "2026-12-10T12:00:00Z",
+          "revoked": false,
+          "bindings": [
+            {
+              "task": "task:alpha/A-1",
+              "gate": "proof/windows",
+              "candidate_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ]
+        },
+        "signal_without_rule": "UNROUTED",
+        "scope_filter": "project:alpha"
+      },
+      "expected": {
+        "known_red_owner": "actor:alpha/orchestrator/session-orch-a/g1",
+        "known_red_base_count": 1,
+        "config_error": "signal-obligation-missing",
+        "unassigned_projects_omitted": false
+      },
+      "note": ""
+    },
+    {
+      "id": "J01",
+      "owner": "R",
+      "family": "join",
+      "title": "Real reader projections agree per card and allocation component",
+      "input": {
+        "semantic_fixture_cards": [
+          {
+            "id": "ready",
+            "readiness": "READY",
+            "state": "unheld",
+            "charge": 0,
+            "eligible": true
+          },
+          {
+            "id": "prose",
+            "readiness": "CHECK",
+            "state": "unheld",
+            "charge": 0,
+            "eligible": false
+          },
+          {
+            "id": "stamped",
+            "readiness": "READY",
+            "state": "unheld",
+            "charge": 0,
+            "eligible": true
+          },
+          {
+            "id": "blocked",
+            "readiness": "HELD",
+            "state": "blocked",
+            "charge": 0,
+            "eligible": false
+          },
+          {
+            "id": "active",
+            "readiness": "HELD",
+            "state": "active",
+            "charge": 1,
+            "eligible": false
+          },
+          {
+            "id": "owner-only",
+            "readiness": "CHECK",
+            "state": "unheld",
+            "charge": 0,
+            "eligible": false
+          },
+          {
+            "id": "chatless",
+            "readiness": "HELD",
+            "state": "chatless",
+            "charge": 0,
+            "eligible": false
+          },
+          {
+            "id": "closed",
+            "readiness": "DONE",
+            "state": "done",
+            "charge": 0,
+            "eligible": false
+          }
+        ],
+        "pool_cap": 2,
+        "candidate_order": [
+          "ready",
+          "stamped"
+        ],
+        "source_fixture_references": [
+          "E03",
+          "E08",
+          "H02",
+          "D05",
+          "V03"
+        ]
+      },
+      "expected": {
+        "all_readers_same_readiness_and_state": true,
+        "admission_writer_charge": 1,
+        "pulse_writer_charge": 1,
+        "eligible_before_capacity": [
+          "ready",
+          "stamped"
+        ],
+        "admitted": [
+          "ready"
+        ],
+        "stamped_wait_reason": "shared-cap",
+        "cap_wait_does_not_change_readiness": "READY"
+      },
+      "note": ""
+    },
+    {
+      "id": "J02",
+      "owner": "R",
+      "family": "join",
+      "title": "Real accept consumes register; real queue consumes expiry",
+      "input": {
+        "entry": {
+          "id": "KR-1",
+          "repository": "fixture/one",
+          "check_id": "windows-install",
+          "test_ids": [
+            "test_install_old"
+          ],
+          "failure_signature": "install-old-signature",
+          "reason": "tracked deterministic old install failure",
+          "evidence": "fixture-issue-1",
+          "repair_owner": "role:build-owner",
+          "steward": "actor:alpha/orchestrator/session-orch-a/g1",
+          "decider": "actor:alpha/orchestrator/session-orch-a/g1",
+          "authority_verified": true,
+          "created_at": "2026-12-10T08:00:00Z",
+          "expires_at": "2026-12-10T12:00:00Z",
+          "revoked": false,
+          "bindings": [
+            {
+              "task": "task:alpha/A-1",
+              "gate": "proof/windows",
+              "candidate_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ]
+        },
+        "proof_gate": "proof/windows",
+        "task": "task:alpha/A-1",
+        "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "run_failure": "test_install_old",
+        "signature": "install-old-signature",
+        "times": [
+          "2026-12-10T11:59:00Z",
+          "2026-12-10T12:00:00Z"
+        ]
+      },
+      "expected": {
+        "accept_before_expiry": "pass-with-KR-1",
+        "known_red_test_reported_green": false,
+        "at_expiry_queue_owner": "role:build-owner",
+        "at_expiry_obligation_count": 1
+      },
+      "note": ""
+    },
+    {
+      "id": "J03",
+      "owner": "R",
+      "family": "join",
+      "title": "Every pulse signal enters one role queue, escalation is a view",
+      "input": {
+        "fixture_references": [
+          "V02",
+          "Q01",
+          "Q02",
+          "Q03",
+          "Q07"
+        ],
+        "all_production_components": true,
+        "fake_external_ports_only": true
+      },
+      "expected": {
+        "base_owner_count_per_signal": 1,
+        "missing_routes": 0,
+        "duplicate_base_owners": 0,
+        "overdue_escalation_reuses_id": true
+      },
+      "note": ""
+    },
+    {
+      "id": "J04",
+      "owner": "R",
+      "family": "join",
+      "title": "Actual CLI and transition paths share one invocation reader",
+      "input": {
+        "entry_paths": [
+          "task ready",
+          "task ready --free",
+          "task pulse",
+          "task queue",
+          "transition task-accept --dry-run"
+        ],
+        "fixed_source_and_clock": true,
+        "provider_ports": "fake",
+        "domain_reader_and_evaluators": "real",
+        "cases": [
+          "success",
+          "refused",
+          "unknown"
+        ]
+      },
+      "expected": {
+        "reader_calls_per_invocation": 1,
+        "printed_output_parsers": 0,
+        "effects_in_read_or_dry_run": 0,
+        "missing_evidence_passes": 0
+      },
+      "note": ""
+    }
+  ]
+}
