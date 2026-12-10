@@ -849,3 +849,154 @@ The [operating contract](../guidance/operating-contract.md) is the common law an
 The installed `otto guidance list` and `otto guidance show <qualified-id>` reader uses the effective inherited/local document inventory, not skill publication flags. Read `otto:operating-contract` and `otto:settings` before applying a procedure; `otto:workstreams/start-session` establishes actual source, authorization and bindings. Ordinary links retain the original source and anchor; a semantic parent follows its validated replacement edge to the selected source. Protected common laws are not replaceable. Missing or ambiguous identities, unknown audiences, invalid parents and missing anchors fail closed.
 
 The modern authored role view regions are `your-workstreams`, `also-binds-you` and `settings-you-use`. For installed roles the same sections are derived in `guidance show` and generated skills without writing package files. Local roles opt into the three marker pairs; `otto views generate` writes only local authored targets. The same role selector serves the views and `otto workstreams --role`. Its grouped workstreams, relevant contract clauses and effective setting links are derived, never another policy source. Existing legacy index regions above remain supported.
+
+## 20. Declared transitions amendment (DT-2)
+
+This section is the bounded opt-in exception to the earlier blanket
+non-goals for execution and transitions in section 1, and to the
+historical status-transition and record-creation exclusions in
+section 12 as they applied to the old pipeline contract. It does not
+make a pipeline an executor or a state machine. Scheduler, general
+state machine, granting approval or publication authority, expression
+language, and sandbox non-goals remain in force.
+
+An opted-in workspace may declare an explicitly invoked guarded
+command as fixed argument bindings, registered guards and ordered
+effects. A declaration with any effect, including a rule factory that
+may return no effects at runtime, must declare its recorded authority;
+missing authority is a located refusal with zero effects, and an
+unresolved or unauthorised actor refuses the same way. An effect-free
+declaration may omit authority. The command can change its bound
+records or perform a separately authorized outbound effect only after
+its authority check, guards and effect preflight pass. Legacy
+Python-registered commands keep their existing invocation behaviour.
+Discovery and structural validation execute no adapter callbacks,
+contact no provider and write no record. Runtime trusted adapters
+remain repository code, not sandboxed extensions. Otto records and
+checks authority evidence; it does not grant authority, schedule work,
+infer a state machine or evaluate expressions.
+
+The runner returns a receipt and has no cross-effect rollback or
+generic durable ledger; each send needs exact-content/target operation
+identity, a proven writer/idempotency mechanism, confirmed lookup or
+explicit reconciliation, and no automatic resend after unknown outcome.
+A printed URL or an eventually consistent marker list is not sufficient
+recovery state. Consent is checked again for the exact outgoing item
+immediately before a new send.
+
+### Opt-in schema and discovery
+
+`[transitions]` in `otto.toml` accepts `register?`, `directory?` and
+`rules?`. At least one of `directory` or `register` is required.
+`register` and `rules` are bare export names in the module named by
+`[adapters].module` and require that adapter; a built-ins-only
+`directory` needs no adapter, and `rules` alone is not an opt-in. An
+absent `[transitions]` table scans no conventional folder.
+
+Discovery reads only direct `*.toml` children of the configured
+directory, sorted by path. A file stem is its command name and must
+equal `name` in the file. Paths must be ordinary contained paths: no
+absolute, drive, UNC, `..`, backslash, control-character, environment,
+home-expansion or symlink-component forms, and no configured
+non-directory. An absent configured directory is an empty inventory.
+Each file is a closed version-1 table with exactly `version`, `name`,
+`description`, `arguments`, `state`, `bindings`, `authority`, `guards`
+and `effects` at the top level (the last five may be empty or absent
+where the contract allows). Arguments are typed
+(`string`, `integer`, `boolean`), positional or flagged, unique, and
+contiguous; `--dry-run` is reserved. Bindings are `record` or `row`
+only; `append-row` names its not-yet-existing row in its own effect
+inputs from an existing owner record (contained `file`, `section`,
+exact `header`, immutable `key_columns`, and a fully supplied `row`
+covering `header` exactly), with no third binding kind. Values are
+closed references: exactly one of `literal`, `arg`, `binding`, `state`
+or `result` (an earlier effect's declared field). No expressions,
+conditionals, loops, imports, shell fragments or arbitrary callable
+paths appear in a declaration.
+
+`[authority]` is a closed table `{actor, allowed, roles, source}`.
+Effectfulness is decided by the declaration alone: any entry in
+`effects` counts, including a `purpose = "fix"` effect and a rule
+factory that would return no effects for this invocation. An
+effectful declaration without `[authority]` is a structural
+`missing-authority` refusal at the first `[[effects]]` line, before
+any state read, guard, factory or preflight, with zero writes or
+posts. A present block whose actor cannot be resolved is the Gate
+`authority-unresolved`; an actor outside `allowed` or outside `roles`
+is the Gate `authority-denied`, both located at the block's `source`.
+An effect-free declaration may omit authority and no authority gate is
+synthesised, but a declared block is always evaluated. Legacy Python
+`Transition` objects gain no authority prerequisite.
+
+### Named rules and one state read
+
+The `rules` export receives the `Workspace` and returns one immutable
+`RuleRegistry` with disjoint `readers`, `predicates`, `effects` and
+`decisions`. Names are looked up in that registry and never imported.
+Readers are `read(Invocation) -> StateRead(values, findings)` and run
+exactly once per invocation; predicates are
+`check(Context, bound_inputs) -> list[Gate | Decision | str]`;
+decision readers return `DecisionEvidence` or `MissingDecision`;
+effect factories `prepare(Context, bound_inputs)` return an `Effect`
+or a finite tuple of effects. A result-capable effect declares its
+result fields and exposes `confirmed_result()`; ordinary `apply()`
+still returns a safe display string or `None`, and the runner never
+scrapes a display string for an identity. Duplicate, unknown,
+wrong-kind, wrong-signature or wrong-return-shape entries fail at
+their declaration before any write. Registered-check guards resolve
+the same registry as `Guard.from_check`, bind only `base`, `event` and
+`body_file` context from invocation arguments or state, and refuse
+(rather than skip) when required PR context is missing.
+
+Execution order is fixed: structural validation; registration, type
+and collision validation; arguments and local records; one state read;
+bindings and authority; all independent guards; all effect factories
+and read-only preflights; dry-run return or ordered application;
+recorded confirmed results and the final receipt. A confirmed result
+is recorded by stable binding identity immediately after its producer
+and can be recovered on a fresh-process retry through the producer's
+`confirmed_result()`.
+
+### Typed refusals and fixes
+
+A `Gate` (stable code, message, sources, acting role and remedy when
+known) and a `Decision` (the same plus deciding role, exact clearing
+step and evidence scope) both refuse. A plain legacy string stays a
+gate. Every gate and decision is rendered in one pass, grouped by the
+acting or deciding role, with legacy `Receipt.missing` preserved.
+A guard may declare `satisfied_by` decision readers; a gate clears
+only when a named reader verifies scoped recorded evidence. A
+`purpose = "fix"` effect repairs deterministic form damage, never
+refuses, appears in dry-run, and applies only when every gate and
+decision has cleared; on any refusing invocation no effect, including
+a fix, applies. Invalid callback shapes and exceptions fail closed as
+located operational errors.
+
+### Compatibility and inspection
+
+| Invocation | Structural/registry behaviour | Runtime callbacks/writes |
+| --- | --- | --- |
+| `otto transitions list/show` | Parse declaration metadata/source only; errors located | None, including no module import or credential access |
+| `otto check` | Validate all declarations, then names, shapes and collisions through trusted registry metadata | Existing checks may run; transition readers, predicates, effects and providers do not |
+| Unrelated legacy `otto transition NAME` with another malformed declaration | Preserve the unique legacy route; no fallback for a conflicting stem/name | Its existing guards/effects, under existing semantics |
+| Selected declared `otto transition NAME --dry-run` | Validate chosen schema, bindings, names, one state and all guards/effect preflights | Read-only callbacks; no application, credential retrieval or send |
+| Selected declared live invocation | Same preflight and typed receipt, then ordered effects | Only authorized effect applications; fresh per-effect identity/consent/window checks |
+| Selected declared effectful command with no `[authority]` | Located structural error at the declaration; `otto check` fails | None: no state read, guard, factory, preflight, write or post |
+| Selected declared effect-free command with no `[authority]` | Valid; no authority gate synthesised | Read-only callbacks only; the command declares no effects to apply |
+
+Every existing singular invocation, including
+`otto transition list` and `otto transition show` naming legacy
+commands, is preserved; the plural commands do not steal those names.
+Runtime declarations may also be invoked through the singular surface.
+A duplicate name between a valid declaration and a legacy registration
+is an error for that command, never silent precedence or fallback, and
+check reports all collisions. The existing package-delivery/local
+override rule for unrelated legacy commands is unchanged. A malformed
+file whose stem is the requested name is a conflict, not permission to
+fall back to a legacy registration of that name.
+
+Declaration loading, binding and invocation live in
+`otto/declarations.py` and the transition seam in `otto/transitions.py`;
+admitted built-in operations live in `otto/builtins.py` and the
+safe-send helper in `otto/send.py` when those cards land. Consumer
+policy and providers stay in their trusted modules.

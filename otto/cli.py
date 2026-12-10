@@ -24,7 +24,7 @@ def _parser() -> argparse.ArgumentParser:
         epilog=(
             "Commands: new, list, check, views generate, skills build, "
             "skills check, skills install, pipeline list, pipeline show, guidance list, guidance show, "
-            "workstreams, agent-test, transition."
+            "workstreams, agent-test, transition, gh read, gh checks."
         ),
     )
     parser.add_argument("--version", action="store_true", help="show Otto's version")
@@ -84,11 +84,94 @@ def _parser() -> argparse.ArgumentParser:
     from .impact import add_arguments
     add_arguments(impact)
 
+    gh = commands.add_parser("gh", help="read GitHub on the shared token without exhausting it")
+    gh_commands = gh.add_subparsers(dest="gh_command", required=True)
+    gh_read = gh_commands.add_parser("read", help="cached REST read; an unchanged read is free")
+    gh_read.add_argument("endpoint", help="slash-prefixed REST path, e.g. /repos/owner/name/pulls/1")
+    gh_checks = gh_commands.add_parser(
+        "checks", help="one batched rollup of a pull request's checks, not one call per check")
+    gh_checks.add_argument("repository", help="owner/name")
+    gh_checks.add_argument("number", type=int, help="pull request number")
+    gh_checks.add_argument("--watch", action="store_true",
+                           help="poll until the checks finish or --timeout elapses")
+    gh_checks.add_argument("--interval", type=float, default=60.0, metavar="SECONDS",
+                           help="minimum gap between polls while pending (default 60)")
+    gh_checks.add_argument("--timeout", type=float, default=1800.0, metavar="SECONDS",
+                           help="stop watching after this long (default 1800)")
+    gh_checks.add_argument("--json", action="store_true", help="print the rollup as JSON")
+    run = commands.add_parser("run", help="read-only run preparation and start checks")
+    run_commands = run.add_subparsers(dest="run_command", required=True)
+    from .runs import add_arguments as add_run_arguments
+    prepare = run_commands.add_parser("prepare", help="explain a candidate run and its blockers")
+    add_run_arguments(prepare, require_record=False)
+    check_start = run_commands.add_parser("check-start", help="refuse a run whose record mismatches the pinned source")
+    add_run_arguments(check_start, require_record=True)
+    board = commands.add_parser("board", help="read and watch a GitHub issue board")
+    board_commands = board.add_subparsers(dest="board_command", required=True)
+
+    def _board_target(parser):
+        parser.add_argument("--repo", required=True, help="owner/name of the board repository")
+        parser.add_argument("--issue", type=int, required=True, help="root board issue number")
+        parser.add_argument("--run", required=True, help="expected run in the board envelope")
+        parser.add_argument("--board", help="logical board id, when the chain declares one")
+        parser.add_argument("--to", required=True, dest="recipient_role",
+                            help="recipient role to classify messages for")
+        parser.add_argument("--to-session", help="exact recipient session, when bound")
+        parser.add_argument("--cache-dir", type=Path,
+                            help="conditional-request cache directory")
+        parser.add_argument("--trusted-author", action="append",
+                            help="allowlisted GitHub login; repeat for each trusted author")
+        parser.add_argument("--actionable-type", action="append",
+                            help="declared type that may wake this recipient; repeat as needed")
+
+    board_read = board_commands.add_parser(
+        "read", help="read board comments classified for a recipient (read-only)")
+    _board_target(board_read)
+    board_read.add_argument("--scan", action="append", default=[], metavar="ISSUE:COMMENT_ID",
+                            help="observation cursor for one segment; repeatable")
+    board_read.add_argument("--watermark", action="append", default=[],
+                            metavar="ISSUE:COMMENT_ID",
+                            help="pre-launch watermark for one segment; repeatable")
+    board_read.add_argument("--json", action="store_true")
+
+    board_watch = board_commands.add_parser(
+        "watch", help="perform one journalled watch poll; schedule subsequent polls at configured slots")
+    _board_target(board_watch)
+    board_watch.add_argument("--state", type=Path, required=True,
+                             help="durable per-recipient delivery state file")
+    board_watch.add_argument("--capture-watermark", action="store_true",
+                             help="on first creation, save the pre-launch watermark in the state")
+    board_watch.add_argument("--json", action="store_true")
+
+    board_mark = board_commands.add_parser(
+        "watermark", help="print the per-segment watermark to save before launch (read-only)")
+    board_mark.add_argument("--repo", required=True)
+    board_mark.add_argument("--issue", type=int, required=True)
+    board_mark.add_argument("--run", required=True)
+    board_mark.add_argument("--board")
+    board_mark.add_argument("--cache-dir", type=Path)
+    board_mark.add_argument("--json", action="store_true")
+
+    usage = commands.add_parser(
+        "usage", help="record private model usage and summarise it publicly (HB-5)")
+    from .usage import add_arguments as add_usage_arguments
+    add_usage_arguments(usage)
+
     transition = commands.add_parser("transition", help="validate and apply a named transition")
     transition.add_argument("--dry-run", action="store_true", help="show edits and posts without applying")
     transition.add_argument("name", help="registered transition name")
     transition.add_argument("arguments", nargs=argparse.REMAINDER,
                             help="transition arguments; use <name> --help for details")
+
+    transitions_parser = commands.add_parser(
+        "transitions", help="inspect declared transitions without running callbacks")
+    transitions_subcommands = transitions_parser.add_subparsers(
+        dest="transitions_command", required=True)
+    transitions_list = transitions_subcommands.add_parser(
+        "list", help="list declared transitions")
+    transitions_show = transitions_subcommands.add_parser(
+        "show", help="show one declared transition source")
+    transitions_show.add_argument("name", help="declared transition name")
 
     for group, description, children in (
         ("views", "manage views", ("generate",)),
@@ -813,7 +896,50 @@ def _workspace_registry(workspace, *, listing=False, include_prerequisite_errors
         entries += (checks.Check("agent-tests", "always",
                                  "Check agent-test cases and run sheets",
                                  lambda context: agent_tests.validate(context.root)),)
+    if (workspace.config.transitions is not None
+            and workspace.config.transitions.directory is not None
+            and not any(entry.id == "declared-transitions" for entry in entries)):
+        from .declarations import check_diagnostics
+        entries += (checks.Check(
+            "declared-transitions", "always", "Declared transitions are well-formed",
+            lambda context, _workspace=workspace: check_diagnostics(_workspace)),)
     return entries
+
+
+def _transitions_inspect(args) -> int:
+    """Module-free declared-transition inspection (list/show)."""
+    from .declarations import discover_declarations, load_declaration_workspace
+    workspace = load_declaration_workspace(args.root)
+    registration = workspace.config.transitions
+    if registration is None or registration.directory is None:
+        if args.transitions_command == "list":
+            return 0
+        print(f"unknown declared transition {args.name!r}", file=sys.stderr)
+        return 1
+    declarations, errors = discover_declarations(
+        workspace.root, registration.directory, config_source=workspace.source_map)
+    if args.transitions_command == "list":
+        if errors:
+            for error in errors:
+                print(str(error), file=sys.stderr)
+            return 1
+        for declaration in declarations:
+            print(f"{declaration.name} — {declaration.description} ({declaration.path})")
+        return 0
+    # show
+    for declaration in declarations:
+        if declaration.name == args.name:
+            text = (workspace.root / declaration.path).read_text(encoding="utf-8")
+            print(text, end="" if text.endswith("\n") else "\n")
+            return 0
+    relevant = [e for e in errors
+                if e.source.path.endswith(f"/{args.name}.toml")
+                or e.source.path == f"{registration.directory}/{args.name}.toml"]
+    for error in relevant or errors:
+        print(str(error), file=sys.stderr)
+    if not relevant:
+        print(f"unknown declared transition {args.name!r}", file=sys.stderr)
+    return 1
 
 
 def _dispatch(args, workspace) -> int:
@@ -916,6 +1042,119 @@ def _guidance(args) -> int:
     return 0
 
 
+def _gh(args) -> int:
+    from . import gh
+    if args.gh_command == "read":
+        print(json.dumps(gh.read(args.endpoint), ensure_ascii=False, indent=2))
+        return 0
+    rollup = (gh.watch(args.repository, args.number, interval=args.interval, timeout=args.timeout)
+              if args.watch else gh.checks(args.repository, args.number))
+    print(json.dumps(rollup, ensure_ascii=False, indent=2) if args.json
+          else gh.format_rollup(rollup))
+    return gh.STATES[rollup["state"]]
+def _board_marks(values) -> dict:
+    marks = {}
+    for value in values or ():
+        issue, sep, comment = value.partition(":")
+        if (not sep or not issue.isascii() or not issue.isdigit() or int(issue) < 1
+                or not comment.isascii() or not comment.isdigit()):
+            raise ValueError(f"board mark must be ISSUE:COMMENT_ID, got {value!r}")
+        if int(issue) in marks:
+            raise ValueError(f"duplicate board mark for issue {issue}")
+        marks[int(issue)] = int(comment)
+    return marks
+
+
+def _board_command(args) -> int:
+    """`otto board read|watch|watermark` (HB-2a). Read-only except watch's
+    own durable delivery-state file; no host adapter is configured here yet
+    (HB-3), so watch journals and reports pending instead of signalling."""
+    from . import boards
+
+    reader = boards.default_board_reader(cache_dir=args.cache_dir)
+    if args.board_command == "watermark":
+        marks = boards.capture_watermark(
+            reader, repository=args.repo, root_issue=args.issue, run=args.run,
+            logical_board=args.board)
+        if args.json:
+            print(json.dumps({"watermark": {str(k): v for k, v in marks.items()},
+                              "cache": reader.stats}, sort_keys=True))
+        else:
+            for segment, comment_id in marks.items():
+                print(f"issue {segment}: {comment_id}")
+            print(f"cache: requests={reader.stats['requests']} "
+                  f"hits={reader.stats['cache_hits']} misses={reader.stats['cache_misses']}")
+        return 0
+    extra_types = (load_workspace(args.root, validate_registrations=False)
+                   .config.board_type_extensions if (args.root / "otto.toml").is_file() else {})
+    if args.actionable_type:
+        unknown = set(args.actionable_type) - set(boards.board_types(extra_types))
+        if unknown:
+            raise ValueError(f"unknown actionable board types: {', '.join(sorted(unknown))}")
+    policy = {"extra_types": extra_types, "actionable_types": args.actionable_type,
+              "trusted_authors": args.trusted_author}
+    if args.board_command == "read":
+        result = boards.read_board(
+            reader, repository=args.repo, root_issue=args.issue, run=args.run,
+            logical_board=args.board, recipient_role=args.recipient_role,
+            recipient_session=args.to_session,
+            scan=_board_marks(args.scan), watermark=_board_marks(args.watermark), **policy)
+        if args.json:
+            print(json.dumps({
+                "segments": list(result.segments),
+                "proposed_scan": {str(k): v for k, v in result.proposed_scan.items()},
+                "complete": result.complete, "coverage": result.coverage,
+                "cache": result.cache_stats,
+                "messages": [{
+                    "comment_id": m.comment_id, "segment_issue": m.segment_issue,
+                    "author": m.author, "url": m.url,
+                    "classification": m.classification, "reason": m.reason,
+                    "body": m.body,
+                    "logical_id": m.logical_id,
+                    "type": m.message.message_type if m.message else None,
+                } for m in result.messages]}, sort_keys=True))
+        else:
+            for m in result.messages:
+                kind = m.message.message_type if m.message else "unparsed"
+                print(f"#{m.comment_id} issue {m.segment_issue} {m.classification} "
+                      f"{kind} {m.logical_id or '-'}: {m.reason}")
+                print(m.body, end="\n" if not m.body.endswith("\n") else "")
+            scan = " ".join(f"{k}:{v}" for k, v in sorted(result.proposed_scan.items()))
+            print(f"proposed scan: {scan or '(none)'}")
+            print(f"cache: requests={result.cache_stats['requests']} "
+                  f"hits={result.cache_stats['cache_hits']} "
+                  f"misses={result.cache_stats['cache_misses']}")
+        return 0
+    # watch
+    state = boards.initial_delivery_state(
+        repository=args.repo, root_issue=args.issue, run=args.run,
+        recipient_role=args.recipient_role, recipient_session=args.to_session,
+        logical_board=args.board)
+    result = boards.watch_board_file(
+        reader, args.state, state, capture=args.capture_watermark, **policy)
+    if args.json:
+        print(json.dumps({
+            "outcome": result.outcome.status if result.outcome else None,
+            "batch": [m.comment_id for m in result.batch],
+            "frontier": [result.state.frontier_segment,
+                         result.state.frontier_comment_id],
+            "scan": {str(k): v for k, v in result.state.scan.items()},
+            "pending": [e.key for e in result.pending],
+            "conflicts": [e.key for e in result.conflicts],
+            "next_mover": result.next_mover,
+            "cache": result.read.cache_stats}, sort_keys=True))
+    else:
+        for m in result.read.messages:
+            print(f"#{m.comment_id} issue {m.segment_issue} {m.classification}: {m.reason}")
+        print(f"outcome: {result.outcome.status if result.outcome else '(no batch)'}")
+        print(f"frontier: issue {result.state.frontier_segment} "
+              f"comment {result.state.frontier_comment_id}")
+        print(f"pending: {len(result.pending)}")
+        if result.next_mover:
+            print(f"next mover: {result.next_mover}")
+    return 3 if result.pending else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     """Dispatch an Otto command and return its exit status."""
     parser = _parser()
@@ -955,6 +1194,19 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "impact":
             from .impact import run
             return run(args.root, args, registry_factory=_workspace_registry)
+        if args.command == "gh":
+            return _gh(args)
+        if args.command == "transitions":
+            return _transitions_inspect(args)
+        if args.command == "run":
+            from .runs import run_command
+            workspace = load_workspace(args.root, validate_registrations=False)
+            return run_command(workspace, args)
+        if args.command == "board":
+            return _board_command(args)
+        if args.command == "usage":
+            from .usage import run_usage_command
+            return run_usage_command(args)
         workspace = load_workspace(args.root, validate_registrations=False)
         return _dispatch(args, workspace)
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as exc:

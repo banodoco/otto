@@ -55,7 +55,7 @@ Every command or script the bound pages name, and what to do here instead. A com
 | `task pulse`, `task flow`, `IDLE SLOTS` and `CHECK` lines | Lead and orchestrator check-ins; orchestrate a deployer lane | Not used. Count as the `scripts/boards.py health` row says. Otto's version is TD-4. |
 | The deployer's progress PR per tick | The deployer's ticks; pipeline | A `tasks.md`-only PR per closed task, as the `task close` row says. |
 | `scripts/ember_runner.py`, `muse exec` | Deploy Muse Ember workers | The dispatcher runs `muse exec` itself, as [the dispatcher option](#the-dispatcher-option) says. |
-| `release contributions <N>`, `scripts/gh_read.py` | Leader; release | Not used. Read the boards with `gh api`. |
+| `release contributions <N>`, `scripts/gh_read.py` | Leader; release | Not used. Read the boards with `otto gh read`. |
 | `astrid_dev.py skills install`, the `astrid-dev-*` skills | The manager's Start step 1 | Skip it. Read the pages on GitHub at the pinned revision. Clone banodoco/otto instead. |
 | `git pull` in the astrid-dev checkout, "pull astrid-dev `main`" | The manager's Start step 1; Every hour step 1 | `git pull --ff-only` in your Otto checkout. astrid-dev stays at the pinned revision. |
 | `astrid_dev.py check`, `sync`, the `lane-briefs` and `review-limits` checks | Check-in, start a session, start a project | `otto check` (pinned and source) on a fresh Otto main. Check the lane brief yourself: Status active and Go given. |
@@ -76,7 +76,7 @@ Every command or script the bound pages name, and what to do here instead. A com
 | `send_later` for the 5-minute Chrome retry; `CHROME LEASE` posts | Codex app, share Chrome | Not used: there is no lease. See Chrome under [the ChatGPT option](#the-chatgpt-option). |
 | The `closed:` line's "proof <run id>" | Close a task | The merged-head commands and their exits, as MERGED records them. |
 | Deleting the task branch | Close a task step 5 and the `closed:` line | Keep it until the project lands (see [bindings](#bindings)); the `closed:` line says "branch kept until the project lands". Delete only local worktrees and scratch folders. |
-| `inbox.py --after`, `boards.py roster` | Run contract | Read the board's comments by your cursor with `gh api`. The roster is each brief's manager table. |
+| `inbox.py --after`, `boards.py roster` | Run contract | Read the board's comments by your cursor with `otto gh read`. The roster is each brief's manager table. |
 | The `flags:` line and `flags.md` | Run contract; check-in | Not required. BLOCKED names the failure, what you tried and the decision needed. |
 | `strategy.md`, `plans/priority.md`, the meta issue in astrid-dev, `releases/<N>/run.md` CI slots | Supervise a check-in; run contract | The release page and the lane briefs. A procedure that did not fit goes on your own board as a note, not to astrid-dev. Stagger full CI runs with the other lanes. |
 | `codex exec` workers, the Codex login check, the codex-in-claude-cloud workstream, falling back to hosted workers | Lane orchestrator; start a session; run contract item 8 | Not used: these lanes run on the ChatGPT option. A manager that stalls after one replacement is the Lead's call. The only exception is DS-1, below. |

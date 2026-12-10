@@ -290,7 +290,9 @@ class ViewRegistration:
 
 @dataclass(frozen=True)
 class TransitionRegistration:
-    register: str
+    register: str | None = None
+    directory: str | None = None
+    rules: str | None = None
 
 
 @dataclass(frozen=True)
@@ -743,7 +745,10 @@ class _Validator:
             if "module" not in raw:
                 if any(kind.reader == "adapter" for kind in kinds):
                     self.fail(key, "adapter record kinds require adapters.module and adapters.records")
-                if "records" in raw or any(key in data for key in ("checks", "views", "transitions")):
+                transition_raw = data.get("transitions") if isinstance(data.get("transitions"), dict) else {}
+                needs_adapter = (isinstance(transition_raw, dict)
+                                 and any(name in transition_raw for name in ("register", "rules")))
+                if "records" in raw or "checks" in data or "views" in data or needs_adapter:
                     self.fail(key, "registrations require adapters.module")
                 self.table(raw, key, required=("module",))
             module = self.string(raw["module"], key + ("module",))
@@ -774,10 +779,24 @@ class _Validator:
                 self.fail(key + ("register",), "registrations require adapters.module")
         if "transitions" in data:
             key = ("transitions",)
-            raw = self.table(data["transitions"], key, {"register"}, ("register",))
-            transitions = TransitionRegistration(self.export_name(raw["register"], key + ("register",)))
-            if not adapters:
+            raw = self.table(data["transitions"], key, {"register", "directory", "rules"})
+            if "directory" not in raw and "register" not in raw:
+                self.fail(key, "transitions missing required key: at least one of directory or register is required")
+            register = (self.export_name(raw["register"], key + ("register",))
+                        if "register" in raw else None)
+            if register is not None and not adapters:
                 self.fail(key + ("register",), "registrations require adapters.module")
+            rules = (self.export_name(raw["rules"], key + ("rules",))
+                     if "rules" in raw else None)
+            if rules is not None and not adapters:
+                self.fail(key + ("rules",), "registrations require adapters.module")
+            directory = None
+            if "directory" in raw:
+                authored = self.string(raw["directory"], key + ("directory",))
+                self.path(authored, key + ("directory",), allow_dot=False)
+                parts = [part for part in authored.split("/") if part not in {"", "."}]
+                directory = "/".join(parts)
+            transitions = TransitionRegistration(register, directory, rules)
         return adapters, adapter_path, checks, views, transitions
 
     def paths(self, raw, kinds):
@@ -1039,7 +1058,10 @@ class _Validator:
         if validate_registrations and views:
             result.export(views.register, declaration=("views", "register"))
         if validate_registrations and config.transitions:
-            result.export(config.transitions.register, declaration=("transitions", "register"))
+            if config.transitions.register:
+                result.export(config.transitions.register, declaration=("transitions", "register"))
+            if config.transitions.rules:
+                result.export(config.transitions.rules, declaration=("transitions", "rules"))
         return result
 
 
