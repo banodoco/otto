@@ -109,11 +109,14 @@ def fixture_observations():
 
 MEMBERS = [
     {"role": "lead", "session": "lead-1", "host": "omp", "binding_generation": 3,
-     "slots": [600], "scheduler_coverage": "supported", "slot_lateness_minutes": 10},
+     "slots": [600], "scheduler_coverage": "supported", "slot_lateness_minutes": 10,
+     "schedule_applicable_from": "2026-12-08T00:00:00Z"},
     {"role": "worker", "session": "w-1", "host": "omp", "slots": [600],
-     "scheduler_coverage": "supported", "slot_lateness_minutes": 10},
+     "scheduler_coverage": "supported", "slot_lateness_minutes": 10,
+     "schedule_applicable_from": "2026-12-08T00:00:00Z"},
     {"role": "quiet-role", "session": "q-1", "slots": [600],
-     "scheduler_coverage": "supported", "slot_lateness_minutes": 10},
+     "scheduler_coverage": "supported", "slot_lateness_minutes": 10,
+     "schedule_applicable_from": "2026-12-08T00:00:00Z"},
 ]
 
 

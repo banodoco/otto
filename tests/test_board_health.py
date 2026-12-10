@@ -51,7 +51,10 @@ class QuietTests(unittest.TestCase):
         # due slots actually occur inside a 10:00-12:00 test window.
         base = {"role": "worker", "session": "work-1", "host": "omp-relay",
                 "slots": list(range(0, 1440, 30)),
-                "scheduler_coverage": "supported", "slot_lateness_minutes": 10}
+                "scheduler_coverage": "supported", "slot_lateness_minutes": 10,
+                # Explicit evidence that this fixture's current binding,
+                # schedule and deadline bound cover the historical window.
+                "schedule_applicable_from": "2026-12-08T00:00:00Z"}
         return {**base, **overrides}
 
     def test_missed_slots_raise_quiet(self):
@@ -607,13 +610,15 @@ class QuietTests(unittest.TestCase):
             "tick_started_at: " + at(5).isoformat() + "\n")), extra_types=EXTRA)
         tick = {"binding_id": "bind-2", "binding_generation": 2,
                 "schedule_version": "v2", "slot_id": "slot-1"}
-        item = {"message": wire, "observed_at": at(5).isoformat(), "tick": tick}
+        item = {"message": wire, "observed_at": at(7).isoformat(), "tick": tick}
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp, "ticks.json")
             def report(items):
                 path.write_text(json.dumps(items), encoding="utf-8")
                 return board_health(load_fixture(path, extra_types=EXTRA), settings, now=at(10))
-            self.assertEqual(signals(report([item]), "quiet"), [])
+            valid = report([item])
+            self.assertEqual(signals(valid, "quiet"), [])
+            self.assertEqual(valid["roster"][0]["last_tick_at"], at(5).isoformat())
             for name, value in (("binding_id", "wrong"), ("binding_generation", 1),
                                 ("schedule_version", "v1"), ("schedule_version", "")):
                 with self.subTest(name=name, value=value):
@@ -632,6 +637,198 @@ class QuietTests(unittest.TestCase):
                 result = report([{**item, "message": wire + body}])
                 self.assertEqual(signals(result, "quiet")[0]["coverage"], "unknown")
                 self.assertIsNone(result["roster"][0]["last_tick_at"])
+
+    def test_canonical_tick_start_alias_uses_exact_validated_timestamp(self):
+        at = lambda mm: NOW.replace(hour=10, minute=mm)
+        member = self.member(slots=[600], binding_generation=2,
+                             binding_id="bind-2", schedule_version="v2")
+        settings = health_settings({"members": [member], "quiet_window_hours": 2,
+                                    "quiet_missed_slots": 1})
+        prefix = ("binding_id: bind-2\nbinding_generation: 2\nschedule_version: v2\n"
+                  "slot_id: slot-1000\nscheduled_for: " + at(0).isoformat() + "\n")
+
+        def report(fields, *, metadata=None, kind="TICK", now=at(10)):
+            item = obs(msg("tick", kind=kind, body=prefix + fields), 1, at(5),
+                       tick_started_at=metadata)
+            return board_health([item], settings, now=now)
+
+        # All existing and canonical aliases must use the asserted start,
+        # not the later native observation time. Explicit STATUS evidence
+        # is still admitted only for a real, validated tick-start field.
+        for alias in ("tick_started_at", "tick-started-at", "tick_started", "tick-started"):
+            with self.subTest(alias=alias):
+                valid = report(f"{alias}: {at(3).isoformat()}\n")
+                self.assertEqual(signals(valid, "quiet"), [])
+                self.assertEqual(valid["roster"][0]["last_tick_at"], at(3).isoformat())
+        valid = report(f"tick_started_at: {at(3).isoformat()}\n", kind="STATUS")
+        self.assertEqual(signals(valid, "quiet"), [])
+        self.assertEqual(valid["roster"][0]["last_tick_at"], at(3).isoformat())
+        # Review witness: 10:20 asserted, 10:05 observed, 10:10 evaluated.
+        # Also refuse starts after observation but before evaluation, and
+        # a later evaluation cannot retrospectively validate that claim.
+        for fields, metadata in (
+                (f"tick_started_at: {at(20).isoformat()}\n", None),
+                (f"tick_started_at: {at(8).isoformat()}\n", None),
+                ("tick_started_at:\n", None),
+                ("tick_started_at: not-a-time\n", None),
+                (f"tick_started_at: {at(3).isoformat()}\ntick-started:\n", None),
+                (f"tick_started_at: {at(3).isoformat()}\ntick-started: {at(3).isoformat()}\n", None),
+                (f"tick_started_at: {at(3).isoformat()}\ntick_started: {at(4).isoformat()}\n", None),
+                (f"tick_started_at: {at(3).isoformat()}\ntick_started_at: {at(3).isoformat()}\n", None),
+                (f"tick_started_at: {at(3).isoformat()}\n", at(5)),
+                ("tick_started_at: 2026-12-10T09:59:00Z\n", None)):
+            with self.subTest(fields=fields, metadata=metadata):
+                for now in (at(10), at(25)):
+                    invalid = report(fields, metadata=metadata, now=now)
+                    self.assertEqual(signals(invalid, "quiet")[0]["coverage"], "unknown")
+                    self.assertIsNone(invalid["roster"][0]["last_tick_at"])
+
+    def test_canonical_nested_fixture_start_metadata_is_not_ignored(self):
+        at = lambda mm: NOW.replace(hour=10, minute=mm)
+        settings = self._single_slot_settings()
+        wire = format_message(msg("tick", kind="TICK", body="started\n"), extra_types=EXTRA)
+        item = {"message": wire, "observed_at": at(5).isoformat(),
+                "tick": {"tick_started_at": at(3).isoformat()}}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, "ticks.json")
+            def report(row):
+                path.write_text(json.dumps([row]), encoding="utf-8")
+                return board_health(load_fixture(path, extra_types=EXTRA), settings, now=at(10))
+            valid = report(item)
+            self.assertEqual(signals(valid, "quiet"), [])
+            self.assertEqual(valid["roster"][0]["last_tick_at"], at(3).isoformat())
+            for row in ({**item, "tick": {"tick_started_at": at(20).isoformat()}},
+                        {**item, "tick": {"tick_started_at": ""}},
+                        {**item, "tick": {"tick_started_at": "not-a-time"}},
+                        {**item, "tick_started_at": at(4).isoformat()},
+                        {**item, "tick": {**item["tick"], "started_at": at(3).isoformat()}},
+                        {**item, "message": wire + f"tick-started: {at(4).isoformat()}\n"}):
+                with self.subTest(row=row):
+                    invalid = report(row)
+                    self.assertEqual(signals(invalid, "quiet")[0]["coverage"], "unknown")
+                    self.assertIsNone(invalid["roster"][0]["last_tick_at"])
+            # Equal nested and flat explicit metadata remains acceptable.
+            valid = report({**item, "tick_started_at": at(3).isoformat()})
+            self.assertEqual(signals(valid, "quiet"), [])
+            self.assertEqual(valid["roster"][0]["last_tick_at"], at(3).isoformat())
+
+    def test_binding_activation_bounds_historical_slots_in_default_quiet_window(self):
+        at = lambda day, hh, mm: NOW.replace(day=day, hour=hh, minute=mm)
+        activation = at(10, 9, 55)
+        member = self.member(slots=[600, 630], binding_generation=2,
+                             binding_id="bind-2", schedule_version="v2",
+                             schedule_applicable_from=activation.isoformat())
+        # Deliberately keep the default 48h window and two-missed threshold.
+        settings = health_settings({"members": [member]})
+
+        def receipt(day, minute, generation, cid):
+            scheduled = at(day, 10, minute)
+            started = scheduled + timedelta(minutes=5)
+            return obs(msg(f"tick-{cid}", kind="TICK", body=(
+                f"slot_id: slot-{minute}\nscheduled_for: {scheduled.isoformat()}\n"
+                f"binding_id: bind-{generation}\nbinding_generation: {generation}\n"
+                f"schedule_version: v{generation}\ntick_started_at: {started.isoformat()}\n")),
+                cid, started + timedelta(minutes=1))
+
+        old = [receipt(9, minute, 1, i + 1) for i, minute in enumerate((0, 30))]
+        current = [receipt(10, minute, 2, i + 3) for i, minute in enumerate((0, 30))]
+        now = at(10, 10, 40)
+        # Exact reviewed failure: both old and both current occurrences
+        # served, but only the latter belong to the declaration's scope.
+        report = board_health(old + current, settings, now=now)
+        self.assertEqual(signals(report, "quiet"), [])
+        self.assertEqual(report["signal_coverage"]["quiet"]["state"], "measured-healthy")
+        self.assertEqual({d["classification"] for d in report["diagnostics"]}, {"other-binding"})
+        entry = report["roster"][0]
+        self.assertEqual(entry["schedule_applicable_from"], activation.isoformat())
+        self.assertEqual(entry["coverage"]["schedule_applicability"], "declared")
+        self.assertEqual(entry["last_tick_at"], at(10, 10, 35).isoformat())
+        self.assertIn(f"schedule_applicable_from={activation.isoformat()}", health.render_report(report))
+        # One missing current occurrence is below threshold; both missing
+        # produces a measured two-of-two result, not a four-of-four result.
+        self.assertEqual(signals(board_health(old + current[:1], settings, now=now), "quiet"), [])
+        missed = signals(board_health(old, settings, now=now), "quiet")[0]
+        self.assertEqual(missed["coverage"], "complete")
+        self.assertIn("missed 2 of 2", missed["observed"])
+        self.assertIn(f"pinned deadline {now.isoformat()}", missed["observed"])
+        self.assertIn(f"schedule_applicable_from={activation.isoformat()}", missed["threshold"])
+        self.assertTrue(any("pinned delay 10 minutes" in e for e in missed["evidence"]))
+        # A known binding identity alone does not establish when its
+        # schedule/deadline became applicable, even if observed ticks match.
+        for unknown_member in ({**member, "schedule_applicable_from": None},
+                               self.member(slots=[600, 630], schedule_applicable_from=None),
+                               {**member, "schedule_applicable_from": at(10, 11, 0).isoformat()}):
+            with self.subTest(member=unknown_member):
+                report = board_health(old + current, health_settings({"members": [unknown_member]}), now=now)
+                quiet = signals(report, "quiet")[0]
+                self.assertEqual(quiet["coverage"], "unknown")
+                self.assertIn("historical slot expectations are unevaluable", quiet["observed"])
+                self.assertEqual(report["signal_coverage"]["quiet"]["state"], "unevaluable")
+                self.assertEqual(report["roster"][0]["coverage"]["schedule_applicability"], "unknown")
+                self.assertIsNone(report["roster"][0]["next_expected_tick"])
+
+    def test_schedule_scope_pins_deadlines_and_rejects_pre_scope_receipts(self):
+        at = lambda mm: NOW.replace(hour=10, minute=mm)
+        # Same binding, new version/cadence or lateness expectation at
+        # 10:15. Only slots on/after that instant use the new 20-minute bound.
+        member = self.member(slots=[600, 630], binding_generation=2,
+                             binding_id="bind-2", schedule_version="v2",
+                             schedule_applicable_from=at(15).isoformat(),
+                             slot_lateness_minutes=20)
+        settings = health_settings({"members": [member], "quiet_missed_slots": 1})
+        def receipt(mid, cid, scheduled, started):
+            return obs(msg(mid, kind="TICK", body=(
+                "binding_id: bind-2\nbinding_generation: 2\nschedule_version: v2\n"
+                "slot_id: reused\n"
+                f"scheduled_for: {at(scheduled).isoformat()}\n"
+                f"tick_started_at: {at(started).isoformat()}\n")), cid, at(started))
+        # A late pre-scope slot, even with exact current identity, cannot
+        # become a current occurrence or update the roster's last tick.
+        prior = receipt("prior", 1, 0, 25)
+        report = board_health([prior], settings, now=at(40))
+        self.assertEqual(signals(report, "quiet"), [])  # 10:30 deadline is 10:50
+        self.assertIsNone(report["roster"][0]["last_tick_at"])
+        self.assertEqual(report["diagnostics"][0]["classification"], "other-schedule-scope")
+        self.assertEqual(health._slot_occurrences(settings.get("members")[0], settings, at(40)),
+                         [(at(30), at(50))])
+        self.assertEqual(signals(board_health([prior], settings, now=at(49)), "quiet"), [])
+        missed = signals(board_health([prior], settings, now=at(50)), "quiet")[0]
+        self.assertEqual(missed["coverage"], "complete")
+        self.assertIn("missed 1 of 1", missed["observed"])
+        self.assertIn(f"pinned deadline {at(50).isoformat()}", missed["observed"])
+        # Pre-scope evidence may not poison a current slot with the same ID.
+        current = receipt("current", 2, 30, 50)
+        report = board_health([prior, current], settings, now=at(50))
+        self.assertEqual(signals(report, "quiet"), [])
+        self.assertEqual(report["roster"][0]["last_tick_at"], at(50).isoformat())
+        # Inclusive applicability boundary: slot exactly at effective start.
+        boundary = health_settings({"members": [{**member, "schedule_applicable_from": at(30).isoformat()}],
+                                    "quiet_missed_slots": 1})
+        self.assertEqual(signals(board_health([current], boundary, now=at(50)), "quiet"), [])
+        self.assertIn("missed 1 of 1", signals(board_health([], boundary, now=at(50)), "quiet")[0]["observed"])
+        # A scope after the 10:30 slot cannot give that slot a new deadline.
+        after = health_settings({"members": [{**member, "schedule_applicable_from": at(31).isoformat()}],
+                                 "quiet_missed_slots": 1})
+        self.assertEqual(health._slot_occurrences(after.get("members")[0], after, at(50)), [])
+        self.assertEqual(signals(board_health([], after, now=at(50)), "quiet"), [])
+
+    def test_applicable_scope_settings_file_round_trip_and_refusal(self):
+        member = self.member(slots=[600], schedule_applicable_from="2026-12-10T10:55:00+01:00")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, "health.json")
+            path.write_text(json.dumps({"members": [member]}), encoding="utf-8")
+            loaded = load_settings(Path(tmp), settings_file=path)
+            self.assertEqual(loaded.get("members")[0]["schedule_applicable_from"],
+                             "2026-12-10T09:55:00+00:00")
+            self.assertEqual(loaded.source("members"), "--settings file")
+            report = board_health([], loaded, now=NOW)
+            json.dumps(report)  # normalized scope remains JSON serializable
+            self.assertEqual(report["roster"][0]["schedule_applicable_from"],
+                             "2026-12-10T09:55:00+00:00")
+            for bad in ("", "not-a-time", "2026-12-10", "2026-12-10T09:55:00",
+                        123, True):
+                with self.subTest(bad=bad), self.assertRaisesRegex(HealthError, "schedule_applicable_from"):
+                    health_settings({"members": [{**member, "schedule_applicable_from": bad}]})
 
     def test_nested_list_tick_example_does_not_serve_slot(self):
         settings = self._single_slot_settings()

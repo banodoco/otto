@@ -42,6 +42,13 @@ Legacy generation-one bindings without an ID or version accept unscoped tick
 receipts; later generations and explicit identities require matching evidence.
 An exact declared binding ID identifies its generation unless a reported
 generation contradicts it. A declared schedule version must match exactly.
+Historical expected slots require a member's explicit schedule_applicable_from
+(ISO 8601 with UTC offset): the earliest instant at which the declared binding, schedule/version,
+UTC slot table and applicable lateness bound jointly took effect. That bound is
+pinned to occurrences within this declared scope; a change to any of these facts
+requires a new applicability start. Previous scopes are not evaluated using the
+current declaration. Without this evidence quiet coverage is unknown, even for
+a supported generation-one binding. The roster retains the applicability start.
 The verified board continuation position, not the native issue number, orders
 all logical events. Offline fixture arrays declare segment order by first
 appearance, or explicitly via segment_position.
@@ -127,7 +134,7 @@ SCHEDULER_COVERAGES = ("supported", "unknown", "unsupported")
 _NON_TICK_TYPES = frozenset(DEFAULT_BOARD_TYPES) | {"ACK"}
 
 
-def _parse_time(value):
+def _parse_time(value, *, require_offset=False):
     if value is None:
         return None
     if isinstance(value, datetime):
@@ -140,7 +147,9 @@ def _parse_time(value):
             raise HealthError(f"health timestamp must be ISO 8601: {value!r}") from None
     else:
         raise HealthError(f"health timestamp must be ISO 8601: {value!r}")
-    if not parsed.tzinfo:
+    if not parsed.tzinfo or parsed.utcoffset() is None:
+        if require_offset:
+            raise HealthError("timestamp must identify an exact instant with a UTC offset")
         parsed = parsed.replace(tzinfo=timezone.utc)
     return parsed.astimezone(timezone.utc)
 
@@ -164,7 +173,8 @@ def _validate_member(raw, where):
         raise HealthError(f"{where}: member must be a table")
     unknown = sorted(set(raw) - {"role", "session", "host", "binding_generation",
                                   "custody", "slots", "slot_lateness_minutes",
-                                  "scheduler_coverage", "binding_id", "schedule_version"})
+                                  "scheduler_coverage", "binding_id", "schedule_version",
+                                  "schedule_applicable_from"})
     if unknown:
         raise HealthError(f"{where}: unknown member field(s): {', '.join(unknown)}")
     role, session = raw.get("role"), raw.get("session")
@@ -195,6 +205,14 @@ def _validate_member(raw, where):
     lateness = raw.get("slot_lateness_minutes")
     if lateness is not None and (type(lateness) is not int or lateness < 0):
         raise HealthError(f"{where}: member slot_lateness_minutes must be a nonnegative integer")
+    # This is the start of the joint binding/schedule/deadline scope, not
+    # merely the first observed post or a guessed activation date. Keep the
+    # normalized string in settings so JSON output is lossless and reusable.
+    try:
+        applicable_from = _parse_time(raw.get("schedule_applicable_from"),
+                                      require_offset=True)
+    except HealthError as exc:
+        raise HealthError(f"{where}: schedule_applicable_from: {exc}") from None
     # Scheduler capability is UNKNOWN unless explicitly declared known:
     # declared slots alone never produce a measured quiet verdict.
     coverage = raw.get("scheduler_coverage", "unknown")
@@ -205,7 +223,9 @@ def _validate_member(raw, where):
             "host": host.strip() if host else None,
             "binding_generation": generation, "custody": custody.strip(),
             "slots": sorted(set(slots)), "slot_lateness_minutes": lateness,
-            "scheduler_coverage": coverage, **identities}
+            "scheduler_coverage": coverage, **identities,
+            "schedule_applicable_from": (applicable_from.isoformat()
+                                         if applicable_from is not None else None)}
 
 
 def _validate_review_assignment(raw, where):
@@ -690,6 +710,12 @@ def _tick_evidence(observation, settings, now=None):
         alias = name.replace("-", "_")
         if alias in fields:
             fields.setdefault(name, []).extend(fields.pop(alias))
+    # HB-1 names tick_started_at. Normalize all asserted aliases into the
+    # same occurrence list before validation; even an identical repeated
+    # alias or an empty alias is ambiguous, not a fallback to observed_at.
+    for alias in ("tick_started_at", "tick-started-at"):
+        if alias in fields:
+            fields.setdefault("tick-started", []).extend(fields.pop(alias))
     is_tick_type = (message.message_type in settings.get("tick_types")
                     and message.message_type not in _NON_TICK_TYPES)
     has_metadata = (observation.tick_started_at is not None
@@ -801,6 +827,14 @@ def _actor_of(observation):
     return (message.from_role, message.from_session)
 
 
+_HISTORICAL_TICK_STATES = frozenset({"other-binding", "other-schedule-scope"})
+
+
+def _schedule_applicable_from(member):
+    """The declared beginning of the joint binding/schedule/latency scope."""
+    return _parse_time(member.get("schedule_applicable_from"))
+
+
 def _tick_for_current_binding(item, tick, members):
     """Classify identity without borrowing it from another receipt.
 
@@ -841,7 +875,18 @@ def _tick_for_current_binding(item, tick, members):
     # A matching declared ID resolves its generation. For legacy receipts
     # only, absence of generation has the established first-binding meaning.
     # Preserve all explicit identity evidence.
-    return replace(tick, binding_generation=declared[1])
+    tick = replace(tick, binding_generation=declared[1])
+    # Even a receipt naming the current identity may refer to a slot before
+    # this expectation became applicable (e.g. a changed lateness bound).
+    # Its scheduled time takes precedence over a later start. Reject it
+    # before named-slot reconciliation so it cannot bind or poison a current
+    # occurrence. Do not mask malformed or contradictory evidence this way.
+    applicable_from = _schedule_applicable_from(member)
+    occurrence = tick.scheduled_for or tick.started_at
+    if (tick.state in ("valid", "untimed") and applicable_from is not None
+            and occurrence is not None and occurrence < applicable_from):
+        return replace(tick, state="other-schedule-scope")
+    return tick
 
 
 def _reconciled_ticks(observations, settings, now, conflicts=()):
@@ -865,14 +910,15 @@ def _reconciled_ticks(observations, settings, now, conflicts=()):
             tick = _tick_evidence(item, settings, now)
             if tick is not None:
                 tick = _tick_for_current_binding(item, tick, members)
-                if tick.slot_id and tick.state not in ("other-binding", "unresolved-binding"):
+                if (tick.slot_id and tick.state not in _HISTORICAL_TICK_STATES
+                        and tick.state != "unresolved-binding"):
                     poisoned.add(key(item, tick))
     for item in _ordered(observations):
         tick = _tick_evidence(item, settings, now)
         if tick is None:
             continue
         tick = _tick_for_current_binding(item, tick, members)
-        if tick.state in ("other-binding", "unresolved-binding"):
+        if tick.state in _HISTORICAL_TICK_STATES or tick.state == "unresolved-binding":
             ticks.append((item, tick))
         elif tick.slot_id:
             named.setdefault(key(item, tick), []).append((item, tick))
@@ -919,11 +965,17 @@ def _lateness_bound(member, settings):
 
 
 def _slot_occurrences(member, settings, now):
-    """(scheduled_for, latest_expected_start) pairs in the quiet window."""
+    """Pinned (scheduled_for, latest_expected_start) pairs in the current scope.
+
+    Never extend the current cadence or bound back before the declared scope.
+    The caller must report unknown coverage when the scope or bound is missing.
+    """
     lateness = _lateness_bound(member, settings)
-    if lateness is None:
+    applicable_from = _schedule_applicable_from(member)
+    if lateness is None or applicable_from is None or applicable_from > now:
         return []
-    window_start = now - timedelta(hours=settings.get("quiet_window_hours"))
+    window_start = max(applicable_from,
+                       now - timedelta(hours=settings.get("quiet_window_hours")))
     occurrences = []
     day = window_start.date() - timedelta(days=1)
     while day <= now.date():
@@ -960,10 +1012,13 @@ def _quiet_findings(members, observations, settings, now, scope=None,
         evidence = tuple(o.evidence for o in own) or (f"declared member {subject}",)
         member_scope = scope or settings_run_scope(observations)
         lateness = _lateness_bound(member, settings)
+        applicable_from = _schedule_applicable_from(member)
+        scope_start = applicable_from.isoformat() if applicable_from else "unknown"
         threshold_text = (
             f"quiet_missed_slots={threshold}; "
             f"quiet_window_hours={settings.get('quiet_window_hours')}; "
-            f"slot_lateness_minutes={lateness if lateness is not None else 'unknown'}")
+            f"slot_lateness_minutes={lateness if lateness is not None else 'unknown'}; "
+            f"schedule_applicable_from={scope_start}")
         if member.get("scheduler_coverage", "unknown") != "supported":
             findings.append(Finding(
                 "quiet", subject, member_scope,
@@ -983,6 +1038,24 @@ def _quiet_findings(members, observations, settings, now, scope=None,
                 "warning", evidence, "unknown", member["role"],
                 "configure an evidenced applicable slot lateness bound"))
             continue
+        if applicable_from is None or applicable_from > now:
+            # Supported capability and a numerical bound alone do not
+            # establish historical applicability, including generation one.
+            observed = ("binding/schedule applicability start is unknown"
+                        if applicable_from is None else
+                        "declared binding/schedule scope has not begun at evaluation time")
+            findings.append(Finding(
+                "quiet", subject, member_scope,
+                observed + "; historical slot expectations are unevaluable",
+                threshold_text, settings.source("members"), "warning",
+                evidence, "unknown", member["role"],
+                "declare when this binding, schedule and lateness bound jointly took effect"))
+            continue
+        evidence = (*evidence, f"{settings.source('members')}: {subject} "
+                    f"binding generation {member['binding_generation']}, "
+                    f"binding {member.get('binding_id') or 'unversioned'}, "
+                    f"schedule {member.get('schedule_version') or 'unversioned'}, "
+                    f"applicable from {scope_start}; pinned delay {lateness} minutes")
         # Only explicit scheduled-tick evidence serves a slot. Ordinary
         # posts from the member are activity, not ticks. A conflicting
         # logical tick is uncertain evidence, not an additional execution.
@@ -997,7 +1070,7 @@ def _quiet_findings(members, observations, settings, now, scope=None,
                 tick = _tick_evidence(item, settings, now)
                 if tick is not None:
                     tick = _tick_for_current_binding(item, tick, {actor: member})
-                    if tick.state != "other-binding":
+                    if tick.state not in _HISTORICAL_TICK_STATES:
                         conflicting_ticks.append((item, tick))
         invalid_tick = bool(conflicting_ticks)
         unresolved_slot = any(tick.slot_id or tick.state in
@@ -1005,7 +1078,7 @@ def _quiet_findings(members, observations, settings, now, scope=None,
                               for _, tick in conflicting_ticks)
         evidence = (*evidence, *(o.evidence for o, _ in conflicting_ticks))
         for item, tick in tick_receipts:
-            if _actor_of(item) != actor or tick.state == "other-binding":
+            if _actor_of(item) != actor or tick.state in _HISTORICAL_TICK_STATES:
                 continue
             if tick.state in ("unresolved-slot", "unresolved-binding"):
                 unresolved_slot = True
@@ -1053,7 +1126,8 @@ def _quiet_findings(members, observations, settings, now, scope=None,
             findings.append(Finding(
                 "quiet", subject, member_scope,
                 f"missed {len(missed)} of {len(due)} due slot(s) in window; "
-                f"last missed {missed[-1][0].isoformat()}",
+                f"last missed {missed[-1][0].isoformat()} "
+                f"(pinned deadline {missed[-1][1].isoformat()})",
                 threshold_text,
                 settings.source("quiet_missed_slots"), "warning",
                 evidence, "complete", member["role"],
@@ -1062,9 +1136,11 @@ def _quiet_findings(members, observations, settings, now, scope=None,
 
 
 def _next_slot(member, settings, now):
-    """Next scheduled slot deadline only with known capability and bound."""
+    """Next scheduled slot deadline only with known applicable scope/bound."""
     lateness = _lateness_bound(member, settings)
-    if member.get("scheduler_coverage") != "supported" or lateness is None:
+    applicable_from = _schedule_applicable_from(member)
+    if (member.get("scheduler_coverage") != "supported" or lateness is None
+            or applicable_from is None or applicable_from > now):
         return None
     day = now.date()
     for _ in range(370):
@@ -1814,7 +1890,7 @@ def _blank_entry(role, session):
     subject = role + (f"/{session}" if session else "")
     return {"role": role, "session": session, "subject": subject,
             "host": "unknown", "binding_generation": None, "binding_id": None,
-            "schedule_version": None,
+            "schedule_version": None, "schedule_applicable_from": None,
             "custody": "unknown", "declared": False, "slots": [],
             "scheduler_coverage": "unknown", "slot_lateness_minutes": None,
             "runs": [], "segments": [], "boards": [],
@@ -1828,6 +1904,7 @@ def _blank_entry(role, session):
             "coverage": {"host": "unknown", "target_activity": "unknown",
                          "controller_heartbeat": "unknown",
                          "scheduler": "unknown", "scheduler_latency": "unknown",
+                         "schedule_applicability": "unknown",
                          "tick_slot": "unknown"}}
 
 
@@ -1848,11 +1925,13 @@ def build_roster(members, observations, settings, now, *,
         key = (member["role"], member["session"])
         declared[key] = member
         entry = _blank_entry(member["role"], member["session"])
+        applicable_from = _schedule_applicable_from(member)
         entry.update({
             "host": member["host"] or "unknown",
             "binding_generation": member["binding_generation"],
             "binding_id": member.get("binding_id"),
             "schedule_version": member.get("schedule_version"),
+            "schedule_applicable_from": member.get("schedule_applicable_from"),
             "custody": member["custody"],
             "declared": True, "slots": list(member["slots"]),
             # The explicitly requested run/board scope is declared
@@ -1868,6 +1947,8 @@ def build_roster(members, observations, settings, now, *,
             "scheduler": member.get("scheduler_coverage", "unknown"),
             "scheduler_latency": ("declared" if _lateness_bound(member, settings)
                                   is not None else "unknown"),
+            "schedule_applicability": ("declared" if applicable_from is not None
+                                       and applicable_from <= now else "unknown"),
             "tick_slot": "unknown"}
         entries[key] = entry
     # Pass 1: complete actor/activity roster. last_tick_at comes only from
@@ -2100,7 +2181,8 @@ def board_health(observations, settings, *, now=None, expected_run=None,
     findings = []
     tick_receipts = _reconciled_ticks(observations, settings, now, conflicts)
     for item, tick in tick_receipts:
-        if tick.state in ("unresolved-slot", "unresolved-binding", "other-binding"):
+        if (tick.state in _HISTORICAL_TICK_STATES
+                or tick.state in ("unresolved-slot", "unresolved-binding")):
             diagnostics.append({
                 "comment_id": item.comment_id, "segment_issue": item.segment_issue,
                 "segment_position": item.segment_position,
@@ -2108,6 +2190,7 @@ def board_health(observations, settings, *, now=None, expected_run=None,
                     "unresolved-slot": "explicit slot identity has no unique consistent scheduled occurrence",
                     "unresolved-binding": "tick cannot be bound to the declared binding and schedule",
                     "other-binding": "tick belongs to a different or retired binding/schedule",
+                    "other-schedule-scope": "tick precedes the declared schedule applicability start",
                 }[tick.state],
                 "slot_id": tick.slot_id, "binding_id": tick.binding_id,
                 "binding_generation": tick.binding_generation,
@@ -2195,12 +2278,15 @@ def load_fixture(path, *, extra_types=None):
         if tick_invalid:
             tick = {}
 
-        def tick_field(nested, flat, parse=_parse_time):
+        def tick_field(nested, flat, parse=_parse_time, *, nested_aliases=()):
             # Preserve explicit malformed or contradictory observations;
             # never use truthiness to discard an empty conflicting value.
             values = []
-            invalid = False
-            for source, key in ((tick, nested), (item, flat)):
+            nested_keys = (nested, *nested_aliases)
+            # Repeated aliases within the same fixture source are
+            # ambiguous; equal explicit nested/flat sources may agree.
+            invalid = sum(key in tick for key in nested_keys) > 1
+            for source, key in (*((tick, key) for key in nested_keys), (item, flat)):
                 if key not in source:
                     continue
                 try:
@@ -2214,7 +2300,8 @@ def load_fixture(path, *, extra_types=None):
             return (values[0] if values else None,
                     invalid or len(set(values)) > 1)
 
-        started, invalid_start = tick_field("started_at", "tick_started_at")
+        started, invalid_start = tick_field("started_at", "tick_started_at",
+                                            nested_aliases=("tick_started_at",))
         scheduled, invalid_slot = tick_field("scheduled_for", "scheduled_for")
 
         def parse_slot_id(value):
@@ -2261,6 +2348,7 @@ def render_report(report):
             f"binding={entry['binding_generation'] or 'unknown'} "
             f"binding_id={entry['binding_id'] or 'unknown'} "
             f"schedule_version={entry['schedule_version'] or 'unknown'} "
+            f"schedule_applicable_from={entry.get('schedule_applicable_from') or 'unknown'} "
             f"last_post={entry['last_post_at'] or entry['last_comment_id'] or 'never'} "
             f"run={','.join(entry['runs']) or 'unknown'} "
             f"board={','.join(entry['boards']) or 'unknown'} "
