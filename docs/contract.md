@@ -1184,3 +1184,44 @@ unowned, malformed-owner, unauthorized or conflicting entry opens exactly
 one register-steward obligation. Expiry is never silently renewed. This
 module records no actual waiver and performs no acceptance or queue effect;
 TD-3 consumes the decision reader and TD-6b routes the findings.
+
+### Role queues
+
+`otto/dispatch_queues.py` owns obligation declaration validation, queue
+ownership, discharge and escalation. `parse_obligations` in
+`otto/dispatch_config.py` parses the manifest `obligations` declarations:
+each names one declared signal and must agree with that signal's owner,
+clear predicate, action and due rule, and no signal may carry two
+obligations. An obligation naming an undeclared signal refuses as
+`signal-obligation-missing`, as does any emitted signal with no route
+when declarations are supplied; `missing_signal_routes` lists declared
+signals with no route.
+
+The builder consumes one immutable snapshot and its typed signals only:
+TD-7 `ScopeSignal` facts (exact root subject, snapshot owner, coverage
+and verified resolution), TD-4 pulse `Signal` flags, known-red validity
+findings, permission-refusal findings and the two-elapsed-opportunities
+next-mover predicate. It reads no board, parses no native message and
+reconstructs no authority. An obligation exists exactly while its
+opening predicate holds in that snapshot, so discharge is substantive:
+a verified scope resolution ends only its own ask or fault, a moved
+task state or release ends only its own flag, and a reply, relay or
+session handoff ends nothing. Permission refusals stay with their
+decider. Every base obligation has exactly one owning role; a signal
+seen through both a scope signal and a derived pulse flag, or through
+both a register entry and a snapshot finding, routes once.
+
+Due rules are `seconds` from the opening evidence or
+`elapsed_opportunities` for the named role, counted from the slot table
+and clock alone; served ticks are recorded as evidence only and never
+satisfy a due rule. When an obligation is overdue, the next role up its
+declared escalation chain sees the same obligation identity with
+`escalated_from` set: a labelled copy, never a second owner or count,
+and never permission to act in place of the decider. Queues filter by
+span (project, lane, release, workspace including unassigned projects)
+and by `--owed-by` role; `otto task queue` registers the view beside
+`ready|flow|pulse` over the one snapshot reader. Expired known-red
+entries belong to their repair owner and unowned or invalid entries to
+the register steward, each exactly once. Cross-reader agreement
+(readiness, admission, pulse and queue on one fixture) is proven at R
+by `tests/test_dispatch_join.py`, authored here and not run by this card.
