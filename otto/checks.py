@@ -230,6 +230,470 @@ def _skill_findings(workspace, *, allow_missing_output=False):
     return located
 
 
+# --- Declared table checks and validated emission (DS-4a) ------------------
+# The sole validated-emission integration: one evaluation validates located
+# rows (types, states, keys through the DS-3 selector, references) and the
+# same evaluation decides emission. Row relations are built exactly in the
+# direction the declaration names and wired into the batch the graph
+# serves; no second emission path exists. DS-2's FieldBinding and graph
+# types and DS-3's selector are consumed read-only.
+
+_ROW_REF_EMPTY = frozenset({"", "—", "–", "-", "none"})
+_ROW_EMPTY = frozenset({"", "—", "–"})
+_ISSUE_URL = re.compile(r"^https?://github\.com/([^/]+)/([^/]+)/issues/(\d+)/?$")
+
+
+@dataclass(frozen=True)
+class RowRelation:
+    """One named direction a declared row column may emit.
+
+    ``direction="out"`` emits owner -> target; ``direction="in"`` emits
+    target -> owner (for example an issue row of a release ledger).
+    ``ref`` overrides the column binding's target kind when given.
+    """
+
+    column: str
+    relation: str
+    role: str
+    direction: str = "out"
+    ref: str | None = None
+
+    def __post_init__(self):
+        for label, value in (("column", self.column), ("relation", self.relation)):
+            if not isinstance(value, str) or not value or value != value.strip():
+                raise ValueError(f"row relation {label} must be a nonempty string")
+        if not isinstance(self.role, str) or not self.role or self.role != self.role.strip():
+            raise ValueError("row relation role must be a nonempty string")
+        if self.direction not in ("out", "in"):
+            raise ValueError("row relation direction must be 'out' or 'in'")
+        if self.ref is not None and (not isinstance(self.ref, str) or not self.ref):
+            raise ValueError("row relation ref must be a nonempty kind name")
+
+
+@dataclass(frozen=True)
+class DeclaredTable:
+    """Declaration of one logical table checked on every matching owner.
+
+    ``columns`` are DS-2 ``FieldBinding`` objects naming the authored cell
+    shapes; a ``ref`` column without a matching ``RowRelation`` is
+    validation-only. ``owner_when`` pairs of (field, value) restrict the
+    declaration to owners whose authored fields match (the witnessed
+    series field choosing between Posts layouts). Emission additionally
+    requires, when declared, the owner's status in
+    ``owner_emit_states``, the row's ``row_state_column`` value in
+    ``row_emit_states``, and a truthy ``gate`` hook result. ``gate`` is a
+    ``local:<name>`` declaration resolved through DS-6's lookup.
+    """
+
+    name: str
+    header: tuple[str, ...]
+    owner_kind: str
+    document: str = "."
+    heading: str | None = None
+    heading_level: int = 2
+    match: str = "one"
+    layout: str = "exclusive"
+    key_column: str | None = None
+    leading_token: bool = False
+    holder_column: str | None = None
+    columns: tuple = ()
+    relations: tuple = ()
+    unset: str | None = None
+    owner_emit_states: tuple[str, ...] | None = None
+    row_state_column: str | None = None
+    row_emit_states: tuple[str, ...] | None = None
+    owner_when: tuple = ()
+    gate: str | None = None
+
+    def __post_init__(self):
+        if not isinstance(self.name, str) or not self.name or self.name != self.name.strip():
+            raise ValueError("declared table name must be a nonempty string")
+        if not isinstance(self.owner_kind, str) or not self.owner_kind:
+            raise ValueError("declared table owner_kind must be a nonempty string")
+        header = tuple(self.header)
+        if (not header or not all(isinstance(c, str) and c for c in header)
+                or len(set(header)) != len(header)):
+            raise ValueError("declared table header must be unique nonempty columns")
+        object.__setattr__(self, "header", header)
+        if self.match not in ("one", "all"):
+            raise ValueError("declared table match must be 'one' or 'all'")
+        if self.layout not in ("exclusive", "omit"):
+            raise ValueError("declared table layout must be 'exclusive' or 'omit'")
+        columns = tuple(self.columns)
+        names = [column.name for column in columns]
+        if len(set(names)) != len(names):
+            raise ValueError("declared table column names must be unique")
+        unknown = [name for name in names if name not in header]
+        if unknown:
+            raise ValueError(f"declared table columns not in header: {unknown!r}")
+        object.__setattr__(self, "columns", columns)
+        relations = tuple(self.relations)
+        by_name = {column.name: column for column in columns}
+        for relation in relations:
+            if not isinstance(relation, RowRelation):
+                raise ValueError("declared table relations must be RowRelation values")
+            column = by_name.get(relation.column)
+            if column is None or column.type != "ref":
+                raise ValueError(
+                    f"row relation column {relation.column!r} must name a declared ref column")
+        object.__setattr__(self, "relations", relations)
+        if self.key_column is not None and self.key_column not in header:
+            raise ValueError(f"unknown table key column {self.key_column!r}")
+        if self.holder_column is not None and self.holder_column not in header:
+            raise ValueError(f"unknown table holder column {self.holder_column!r}")
+        if self.row_state_column is not None and self.row_state_column not in header:
+            raise ValueError(f"unknown table state column {self.row_state_column!r}")
+        if (self.row_state_column is None) != (self.row_emit_states is None):
+            raise ValueError("row_state_column and row_emit_states must be declared together")
+        for label, values in (("owner_emit_states", self.owner_emit_states),
+                              ("row_emit_states", self.row_emit_states)):
+            if values is not None:
+                values = tuple(values)
+                if not values or not all(isinstance(v, str) and v for v in values):
+                    raise ValueError(f"{label} must be nonempty declared state words")
+                object.__setattr__(self, label, values)
+        pairs = []
+        for pair in self.owner_when:
+            field_name, value = pair
+            if not isinstance(field_name, str) or not field_name or not isinstance(value, str):
+                raise ValueError("owner_when pairs must be (field, value) strings")
+            pairs.append((field_name, value))
+        object.__setattr__(self, "owner_when", tuple(pairs))
+
+    def applies_to(self, record) -> bool:
+        return (record.ref.kind == self.owner_kind
+                and all(record.fields.get(field) == value
+                        for field, value in self.owner_when))
+
+
+def _cell_is_empty(value: str, binding) -> bool:
+    text = value.strip()
+    if binding.type == "ref":
+        return text.casefold() in _ROW_REF_EMPTY
+    return text in _ROW_EMPTY
+
+
+def _resolve_issue_cell(label, target, binding, workspace, location):
+    """Canonical issue ref for one cell token; raises LocatedError."""
+    from .records import canonical_issue_id
+    from .ids import LocatedError, RecordRef
+    repository = workspace.config.issue_repository
+    if target is not None:
+        url = _ISSUE_URL.match(target)
+        if not url:
+            raise LocatedError(location,
+                               f"column {binding.name!r} issue link {target!r} "
+                               "is not a GitHub issue URL")
+        canonical = f"{url.group(1)}/{url.group(2)}#{int(url.group(3))}"
+        label_text = label.strip()
+        if re.fullmatch(r"([A-Za-z0-9_.\-]+/[A-Za-z0-9_.\-]+#\d+|#\d+|\d+)", label_text):
+            try:
+                labelled = canonical_issue_id(label_text, repository)
+            except ValueError:
+                labelled = None
+            if labelled != canonical:
+                raise LocatedError(location,
+                                   f"issue label {label!r} disagrees with its URL {target!r}")
+    else:
+        try:
+            canonical = canonical_issue_id(label, repository)
+        except ValueError as exc:
+            raise LocatedError(location, f"column {binding.name!r}: {exc}") from exc
+    inventory = workspace.config.issue_inventory
+    if inventory is not None and canonical not in inventory:
+        raise LocatedError(location,
+                           f"unknown issue issue:{canonical} outside the closed inventory")
+    return RecordRef("issue", canonical)
+
+
+def _resolve_ref_cell(record, row, document, table, binding, text, target,
+                      workspace, refs, by_path):
+    """Resolve one non-issue ref token to its canonical RecordRef."""
+    from .ids import LocatedError, RecordRef
+    location = row.source
+
+    def by_target_path(raw):
+        path_part, _, fragment = raw.partition("#")
+        joined = posixpath.normpath(
+            posixpath.join(posixpath.dirname(document), path_part))
+        candidates = list(by_path.get(joined, ()))
+        if fragment:
+            anchored = [r for r in candidates if by_path.sources[r].anchor == fragment]
+            if anchored:
+                candidates = anchored
+        typed = [r for r in candidates if r.kind == binding.ref]
+        if len(typed) == 1:
+            return typed[0]
+        if not candidates:
+            raise LocatedError(location,
+                               f"column {binding.name!r} names unknown {binding.ref} "
+                               f"at {raw!r}")
+        raise LocatedError(location,
+                           f"column {binding.name!r} reference {raw!r} is ambiguous "
+                           "or names the wrong kind")
+
+    if target is not None:
+        return by_target_path(target)
+    typed = re.fullmatch(r"([a-z0-9]+(?:-[a-z0-9]+)*):(.+)", text)
+    if typed:
+        if typed.group(1) != binding.ref:
+            raise LocatedError(location,
+                               f"column {binding.name!r} names kind {typed.group(1)!r}, "
+                               f"expected {binding.ref!r}")
+        resolved = RecordRef(binding.ref, typed.group(2))
+    elif text.endswith(".md"):
+        return by_target_path(text)
+    else:
+        resolved = RecordRef(binding.ref, text)
+    if resolved not in refs:
+        raise LocatedError(location,
+                           f"column {binding.name!r} names unknown {resolved}")
+    return resolved
+
+
+def _validate_row(table, owner, row, document, workspace, refs, by_path):
+    """Validate one row; return (errors, {column: [(ref, authored_role)]}).
+
+    A required singleton ref is exactly one actual value: blank and
+    em-dash spellings are located refusals here, never a vacuous pass
+    over an empty list.
+    """
+    from .records import _value_tokens
+    from .ids import LocatedError as _LocatedError
+    errors = []
+    resolved_refs: dict[str, list] = {}
+    for binding in table.columns:
+        value = row.cells.get(binding.name, "")
+        if _cell_is_empty(value, binding):
+            if binding.allow_empty:
+                continue
+            if binding.required:
+                errors.append(f"{row.source.path}:{row.source.line}: column "
+                              f"{binding.name!r} is required and empty in table "
+                              f"{table.name!r}")
+            else:
+                errors.append(f"{row.source.path}:{row.source.line}: column "
+                              f"{binding.name!r} is empty in table {table.name!r}; "
+                              "declare allow_empty to permit an empty value")
+            continue
+        try:
+            if binding.type == "text":
+                continue
+            if binding.type == "one_of":
+                candidate = value.split(";", 1)[0].strip()
+                if candidate not in binding.one_of:
+                    raise _LocatedError(row.source,
+                                        f"column {binding.name!r} value {candidate!r} is not "
+                                        f"one of {', '.join(binding.one_of)}")
+            elif binding.type == "url":
+                from urllib.parse import urlparse
+                parsed = urlparse(value.strip())
+                if parsed.scheme not in ("http", "https") or not parsed.netloc:
+                    raise _LocatedError(row.source,
+                                        f"column {binding.name!r} value {value!r} is not an "
+                                        "http(s) URL")
+            elif binding.type == "lifecycle":
+                if value.strip() not in binding.categories:
+                    raise _LocatedError(row.source,
+                                        f"column {binding.name!r} value {value.strip()!r} is "
+                                        "not a declared state word")
+            elif binding.type == "date":
+                from .lifecycle import parse_declared_date
+                parse_declared_date(value, roles=(binding.date_role,),
+                                    unset=table.unset)
+            elif binding.type == "date-range":
+                from .lifecycle import parse_declared_date_range
+                parse_declared_date_range(value, unset=table.unset)
+            elif binding.type == "ref":
+                tokens = _value_tokens(value)
+                if not binding.many and len(tokens) != 1:
+                    raise _LocatedError(row.source,
+                                        f"column {binding.name!r} takes exactly one value, "
+                                        f"found {len(tokens)}")
+                if not tokens:
+                    raise _LocatedError(row.source,
+                                        f"column {binding.name!r} is required and empty in "
+                                        f"table {table.name!r}")
+                seen = []
+                for text, target, authored_role in tokens:
+                    if binding.ref == "issue":
+                        resolved = _resolve_issue_cell(text, target, binding,
+                                                       workspace, row.source)
+                    else:
+                        resolved = _resolve_ref_cell(owner, row, document, table,
+                                                     binding, text, target, workspace,
+                                                     refs, by_path)
+                    if (resolved, authored_role) not in seen:
+                        seen.append((resolved, authored_role))
+                resolved_refs[binding.name] = seen
+            else:  # pragma: no cover - config owns the closed type vocabulary
+                raise _LocatedError(row.source,
+                                    f"column {binding.name!r} has unknown type "
+                                    f"{binding.type!r}")
+        except _LocatedError as exc:
+            errors.append(str(exc))
+        except ValueError as exc:
+            errors.append(f"{row.source.path}:{row.source.line}: column "
+                          f"{binding.name!r}: {exc}")
+    return errors, resolved_refs
+
+
+def _evaluate_declared_tables(workspace, batch, tables):
+    """One validation pass deciding both refusal and emission.
+
+    Returns (errors, emitted RelationshipRows, external issue refs). A row
+    emits only when this validation reports no error for it, the owner
+    and row state gates pass, and any named local gate hook accepts it.
+    Invalid or gated rows emit nothing and materialize no record.
+    """
+    from .ids import LocatedError
+    from .records import RelationshipRow
+    from .tables import resolve_document, select_table
+    tables = tuple(tables)
+    for table in tables:
+        if not isinstance(table, DeclaredTable):
+            raise ValueError("declared tables must be DeclaredTable values")
+    errors: list[str] = []
+    emitted: list = []
+    emitted_keys = set()
+    external = set()
+    refs = {record.ref for record in batch.records}
+    by_path: dict[str, list] = {}
+
+    class _ByPath(dict):
+        pass
+
+    by_path = _ByPath()
+    by_path.sources = {}
+    for record in batch.records:
+        by_path.setdefault(record.source.path, []).append(record.ref)
+        by_path.sources[record.ref] = record.source
+    for table in tables:
+        owners = [record for record in batch.records if table.applies_to(record)]
+        if not owners:
+            continue
+        hook = None
+        hook_failed = False
+        if table.gate is not None:
+            try:
+                hook = workspace.local_hook(table.gate, declaration=("checks", "register"))
+            except LocatedError as exc:
+                errors.append(str(exc))
+                hook_failed = True
+        for owner in owners:
+            try:
+                document = resolve_document(owner.source.path, table.document)
+                text = read(workspace.root, Path(document))
+            except LocatedError as exc:
+                errors.append(str(exc))
+                continue
+            except (OSError, UnicodeError, ValueError) as exc:
+                errors.append(f"{owner.source.path}:{owner.source.line}: cannot read "
+                              f"declared table document for {table.name!r}: {exc}")
+                continue
+            try:
+                located = select_table(
+                    text, owner=owner, table=table.name, header=table.header,
+                    document=table.document, heading=table.heading,
+                    heading_level=table.heading_level, match=table.match,
+                    layout=table.layout, key_column=table.key_column,
+                    leading_token=table.leading_token,
+                    holder_column=table.holder_column)
+            except LocatedError as exc:
+                errors.append(str(exc))
+                continue
+            owner_gate = (table.owner_emit_states is None
+                          or owner.status in table.owner_emit_states)
+            for row in located.rows:
+                row_errors, resolved_refs = _validate_row(
+                    table, owner, row, located.document, workspace, refs, by_path)
+                errors.extend(row_errors)
+                if row_errors or hook_failed or not owner_gate:
+                    continue
+                if (table.row_state_column is not None
+                        and row.cells.get(table.row_state_column, "").strip()
+                        not in table.row_emit_states):
+                    continue
+                if hook is not None:
+                    try:
+                        accepted = hook(owner, row)
+                    except LocatedError as exc:
+                        errors.append(str(exc))
+                        continue
+                    except Exception as exc:
+                        errors.append(f"{row.source.path}:{row.source.line}: local gate "
+                                      f"{table.gate!r} failed: {exc}")
+                        continue
+                    if not accepted:
+                        continue
+                for relation in table.relations:
+                    binding = {c.name: c for c in table.columns}[relation.column]
+                    target_kind = relation.ref or binding.ref
+                    for target, authored_role in resolved_refs.get(relation.column, ()):
+                        if target_kind != binding.ref or target.kind != target_kind:
+                            continue
+                        if authored_role and authored_role != relation.role:
+                            errors.append(
+                                f"{row.source.path}:{row.source.line}: column "
+                                f"{relation.column!r} role {authored_role!r} disagrees "
+                                f"with declared role {relation.role!r}")
+                            continue
+                        if relation.direction == "out":
+                            source, dest = owner.ref, target
+                        else:
+                            source, dest = target, owner.ref
+                        emitted_row = RelationshipRow(
+                            source, relation.relation, dest, relation.role,
+                            row.source.path, row.source.line)
+                        key = (emitted_row.source, emitted_row.kind,
+                               emitted_row.target, emitted_row.role,
+                               emitted_row.source_path, emitted_row.source_line)
+                        if key in emitted_keys:
+                            continue
+                        emitted_keys.add(key)
+                        emitted.append(emitted_row)
+                        if target.kind == "issue":
+                            external.add(target)
+                        if source.kind == "issue":
+                            external.add(source)
+    return errors, tuple(emitted), external
+
+
+def check_declared_tables(workspace, batch, tables) -> list[str]:
+    """Located refusals for declared tables on the bound batch.
+
+    This is the same validation that decides emission: a row refused
+    here emits no relation.
+    """
+    errors, _, _ = _evaluate_declared_tables(workspace, batch, tables)
+    return errors
+
+
+def emit_declared_tables(workspace, batch, tables):
+    """Return the bound batch with validated row relations wired in.
+
+    Only rows passing the check's own validation (and the declared
+    state/local gates) emit; repeated located memberships keep their
+    own edge and source, while the external issue identity is recorded
+    once in ``external_refs``. No record is materialized for an issue.
+    """
+    from .records import RecordBatch
+    _, emitted, external = _evaluate_declared_tables(workspace, batch, tables)
+    relationships = tuple(batch.relationships)
+    known = {(r.source, r.kind, r.target, r.role, r.source_path, r.source_line)
+             for r in relationships}
+    merged = list(relationships)
+    for row in emitted:
+        key = (row.source, row.kind, row.target, row.role,
+               row.source_path, row.source_line)
+        if key not in known:
+            known.add(key)
+            merged.append(row)
+    external_refs = tuple(sorted(set(batch.external_refs) | external))
+    return RecordBatch(tuple(batch.records), tuple(merged),
+                       batch.categories, batch.dates, external_refs)
+
+
 def _load_checks(workspace, generic_ids):
     registration = workspace.config.checks
     if registration is None:
@@ -306,7 +770,7 @@ def _apply_policies(workspace, generic):
 
 
 def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=False,
-                       _check_delivery_clashes=True):
+                       _check_delivery_clashes=True, declared_tables=()):
     """Assemble the fixed checks and local registrations around one workspace.
 
     Record and graph validation are lazy, shared between dependent checks, and
@@ -350,11 +814,22 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
             else:
                 try:
                     schema = RelationshipSchema.from_workspace(workspace)
-                    index = RelationshipIndex.from_batch(current, schema=schema)
+                    # DS-4a's sole validated-emission integration: rows the
+                    # same validation passes are wired into the very batch
+                    # this graph serves; invalid or gated rows emit none.
+                    served = (emit_declared_tables(workspace, current, declared_tables)
+                              if declared_tables else current)
+                    index = RelationshipIndex.from_batch(served, schema=schema)
                 except (OSError, ValueError) as exc:
                     graph_errors.append(str(exc))
                     index = None
         return index
+
+    def declared(context):
+        current = records()
+        if current is None:
+            return list(record_errors) if include_prerequisite_errors else []
+        return check_declared_tables(workspace, current, declared_tables)
 
     def pack(context):
         current = records()
@@ -417,7 +892,7 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
                 errors.append(str(exc))
         return errors + views.check_registered(workspace, selected, [])
 
-    generic = (
+    generic = [
         Check("markdown-links", "always", "Check relative Markdown links", markdown_links),
         Check("link-anchors", "always", "Check relative Markdown headings",
               lambda context: _link_anchors(
@@ -427,14 +902,19 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
                   excluded=excluded, markdown_only=True, policy=anchors_policy)),
         Check("pack-shape", "always", "Check pack shape and templates", pack),
         Check("relationship-validity", "always", "Check declared relationships", relations),
+    ]
+    if declared_tables:
+        generic.append(Check("declared-tables", "always",
+                             "Check declared tables and validated row relations", declared))
+    generic += [
         Check(PIPELINE_CONFORMANCE.id, PIPELINE_CONFORMANCE.trigger,
               PIPELINE_CONFORMANCE.description, conformance),
         Check("skill-packages-current", "always", "Check generated skill packages",
               lambda context: _skill_findings(workspace,
                   allow_missing_output=bool(skills_policy and skills_policy.allow_missing_output))),
         Check("generated-views", "always", "Check generated views", generated_views),
-    )
-    generic = _apply_policies(workspace, generic)
+    ]
+    generic = _apply_policies(workspace, tuple(generic))
     local = _load_checks(workspace, (entry.id for entry in generic))
     from . import delivery_guards, transitions
     if not delivery_guards.delivery_selected(workspace):

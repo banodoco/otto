@@ -21,9 +21,9 @@ import stat
 import subprocess
 import tempfile
 
-from .markdown import markdown_heading_anchors
-from .records import _live_lines
-from .templates import TASK_ID, _cells, _tables, read_task_rows
+from .ids import RecordRef, SourceLocation
+from .tables import select_table
+from .templates import TASK_ID
 from .transitions import Effect
 from .send import (Confirmation, Credentials, Destination, SendEffect, SendError,
                    SendSpec, SQLiteStore, content_digest, safe_send)
@@ -176,27 +176,6 @@ def _cell_value(value):
         raise ValueError("table cell must be trimmed, single-line text without pipes")
 
 
-def _section_span(text, section):
-    """(start, stop) 0-based live-line indices of one level-2 section, or None.
-
-    Fenced code is masked by _live_lines, as in Otto's existing section rule;
-    the span runs to the next heading of level 2 or higher.
-    """
-    if section is None:
-        return None
-    live = _live_lines(text)
-    starts = [i for i, line in enumerate(live)
-              for level, title, _ in markdown_heading_anchors(line)
-              if level == 2 and title == section]
-    if len(starts) != 1:
-        return None
-    start = starts[0]
-    stop = next((i for i in range(start + 1, len(live))
-                 if any(level <= 2 for level, _, _ in markdown_heading_anchors(live[i]))),
-                len(live))
-    return start, stop
-
-
 def _row_effect(root, path, header, key, key_column, task_id, columns, change, verb,
                 *, section=None, compound_key=None, expected=None):
     if (not isinstance(header, tuple) or len(header) < 2
@@ -212,7 +191,6 @@ def _row_effect(root, path, header, key, key_column, task_id, columns, change, v
         raise ValueError("row selection needs exactly one of a single key or a compound key")
     key_columns = ()
     compound_pairs = ()
-    key_index = None
     if compound_form:
         if task_id or key_column is not None:
             raise ValueError("compound key selection cannot use task_id or key_column")
@@ -241,7 +219,6 @@ def _row_effect(root, path, header, key, key_column, task_id, columns, change, v
         if task_id and (key_column != header[0] or not TASK_ID.fullmatch(key)):
             raise ValueError("task ID selection requires a valid ID in the first column")
         key_columns = (key_column,)
-        key_index = header.index(key_column)
     if section is not None and (not isinstance(section, str) or not section
                                 or section != section.strip() or "\n" in section or "\r" in section):
         raise ValueError("section must be a nonempty literal level-2 heading title")
@@ -257,40 +234,25 @@ def _row_effect(root, path, header, key, key_column, task_id, columns, change, v
             expected_cells[column] = value
     if not columns or any(column not in header or column in key_columns for column in columns):
         raise ValueError("table updates must name non-key columns in the header")
-    compound_indexes = tuple(header.index(column) for column, _ in compound_pairs)
-    key_label = compound_pairs if compound_form else key
-
     def transform(old):
         if old is None:
             raise ValueError("table file does not exist")
         text = old.decode("utf-8")
         lines = text.splitlines(keepends=True)
-        span = _section_span(text, section) if section is not None else None
-        if section is not None and span is None:
-            raise ValueError(f"expected exactly one level-2 section {section!r}")
-        def in_span(line_number):
-            return span is None or span[0] < line_number <= span[1]
-        if task_id:
-            matches = [(row.line, row.well_formed) for row in read_task_rows(text, header)
-                       if row.task_id == key and in_span(row.line)]
-        elif compound_form:
-            matches = [(line, len(cells) == len(header))
-                       for found, _, rows in _tables(text) if found == header
-                       for line, cells in rows if in_span(line)
-                       and all(index < len(cells) for index in compound_indexes)
-                       and all(cells[index] == value
-                               for index, (_, value) in zip(compound_indexes, compound_pairs))]
-        else:
-            matches = [(line, len(cells) == len(header))
-                       for found, _, rows in _tables(text) if found == header
-                       for line, cells in rows if in_span(line)
-                       and key_index < len(cells) and cells[key_index] == key]
-        if len(matches) != 1 or not matches[0][1]:
-            raise ValueError(f"expected exactly one well-formed table row for {key_label!r}")
-        line_number = matches[0][0]
+        # Reads and writes share the one located selector: the same
+        # resolution that reads a row also addresses its write, so a key
+        # outside the selected section can never be updated through it.
+        located = select_table(
+            text, owner=RecordRef("table", path),
+            owner_source=SourceLocation(path, 1), table=path, document=".",
+            header=header, heading=section, match="one", layout="omit",
+            key_column=None if compound_form else key_columns[0],
+            leading_token=bool(task_id))
+        selected = (located.row_matching(compound_pairs) if compound_form
+                    else located.row(key))
+        line_number = selected.source.line
         line = lines[line_number - 1]
-        cells = _cells(line)
-        live_cells = dict(zip(header, cells[:len(header)]))
+        live_cells = dict(selected.cells)
         changes = change(dict(live_cells))
         for column, value in changes.items():
             _cell_value(value)
