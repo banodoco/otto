@@ -4,7 +4,7 @@
 
 **Status:** active
 
-**State:** started by the owner's launch on 10 December 2026. [Workspace delivery](workspace-delivery.md) is closed. The owner will create both Claude cloud orchestrators together when the Lead reports the launch records ready; no orchestrator, dispatcher, worker or task GO is running yet.
+**State:** started by the owner's launch on 10 December 2026. [Workspace delivery](workspace-delivery.md) is closed. The owner started both orchestrators as local OMP sessions; their records PRs are [#186](https://github.com/banodoco/otto/pull/186) and [#187](https://github.com/banodoco/otto/pull/187). No dispatcher or task worker has started. Initial GOs wait for the lane dispatcher, which launches every worker by route.
 
 **Owner:** POM
 
@@ -39,8 +39,8 @@ Membership is authored in each lane brief's Relationships table.
 
 | Lane | Projects, in order | Brief | Board | Orchestrator |
 | --- | --- | --- | --- | --- |
-| transitions-and-dispatch | declared transitions → task dispatch and flow | [briefs/transitions-and-dispatch.md](dispatch-mechanism/briefs/transitions-and-dispatch.md) | [#175](https://github.com/banodoco/otto/issues/175) | `transitions-dispatch-orchestrator`, owner-created Claude cloud session pending the Lead's ready signal |
-| boards-and-hosts | agent hosts and boards; declared workspace shapes alongside | [briefs/boards-and-hosts.md](dispatch-mechanism/briefs/boards-and-hosts.md) | [#176](https://github.com/banodoco/otto/issues/176) | `boards-hosts-orchestrator`, owner-created Claude cloud session pending the Lead's ready signal |
+| transitions-and-dispatch | declared transitions → task dispatch and flow | [briefs/transitions-and-dispatch.md](dispatch-mechanism/briefs/transitions-and-dispatch.md) | [#175](https://github.com/banodoco/otto/issues/175) | `transitions-dispatch-orchestrator`, owner-started local OMP session; launch receipt [comment 7571143575](https://github.com/banodoco/otto/issues/175#issuecomment-7571143575) |
+| boards-and-hosts | agent hosts and boards; declared workspace shapes alongside | [briefs/boards-and-hosts.md](dispatch-mechanism/briefs/boards-and-hosts.md) | [#176](https://github.com/banodoco/otto/issues/176) | `boards-hosts-orchestrator`, owner-started local OMP session `omp-local-boards-hosts-orchestrator-20261210`; records PR [#186](https://github.com/banodoco/otto/pull/186) |
 | Lead | — | this page | [#174](https://github.com/banodoco/otto/issues/174) | `otto-lead` |
 
 **Why these two lanes:** task dispatch and flow builds on declared transitions' state reader (DT-2), so they share a lane. Agent hosts and boards and declared shapes each change a different part of Otto (boards and effects, loaders) and meet the first lane only at named joins.
@@ -147,7 +147,9 @@ You are otto-lead, the Otto Lead in banodoco/otto. Read dev/releases/README.md o
 Routing, capacity and holds are in this page's Schedule and capacity and Rulings sections: N cards to Muse Ember, X and S cards and reviews to ChatGPT, up to six ChatGPT sessions at a time (owner, 9 December 2026), and no GO for cards that change astrid-dev until I rule who lands them.
 ~~~
 
-**Launch execution correction (owner, 10 December 2026):** the owner assigned the existing local OMP session as `otto-lead` rather than creating a new Claude Lead. The owner, not the Lead, creates both orchestrators, and only when the Lead reports that closure and the launch records are ready. The Lead supplies the two lane Launch messages and records the returned session URLs; the earlier Lead-side browser restriction is not an owner launch blocker.
+**Launch execution correction (owner, 10 December 2026):** the owner assigned the existing local OMP session as `otto-lead` rather than creating a new Claude Lead. The owner, not the Lead, starts the orchestrators; both actual orchestrators are local OMP sessions. The earlier Lead-side browser restriction is not an owner launch blocker.
+
+**Worker-launch correction (owner, 10 December 2026):** orchestrators do not create Claude cloud, local Claude Code or OMP subagent task workers. Each lane dispatcher launches every task worker after the launch records, host preflight and orchestrator GO. DT-1, HB-1 and DS-1 go to ChatGPT (S); TD-1a goes to Muse Ember (N). Existing GOs may stand, but no author starts before the dispatcher.
 
 ## Relationships
 
