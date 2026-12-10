@@ -25,9 +25,9 @@
     "hashes_are_synthetic": true,
     "external_ports_are_fake": true,
     "known_red_steward": "actor:alpha/orchestrator/session-orch-a/g1",
-    "body_inputs": "normalized typed events after fake HB observation, not an alternate wire format"
+    "body_inputs": "normalized typed events after fake HB observation, except E13 native comment/form ingress; not an alternate wire format"
   },
-  "case_count": 60,
+  "case_count": 61,
   "cases": [
     {
       "id": "E01",
@@ -879,6 +879,751 @@
         "readiness": "CHECK"
       },
       "note": ""
+    },
+    {
+      "id": "E13",
+      "owner": "TD-7",
+      "family": "events",
+      "title": "Native Lead-board messages become exact scope signals without a task",
+      "input": {
+        "workspace": "fixture/workspace",
+        "run": "fixture-run",
+        "scope_graph": {
+          "workspace": "fixture/workspace",
+          "release": "release:fixture",
+          "descendants": [
+            "lane:alpha",
+            "project:alpha"
+          ]
+        },
+        "logical_board": {
+          "id": "board:lead",
+          "repository": "fixture/workspace",
+          "root_issue": 900,
+          "run": "fixture-run",
+          "allowed_scopes": [
+            "release:fixture",
+            "project:alpha"
+          ]
+        },
+        "trusted_actor_bindings": [
+          {
+            "actor": "actor:release-fixture/lead/session-lead/g1",
+            "role_ref": "role:release-fixture/lead",
+            "mailbox": "lead",
+            "session": "session-lead",
+            "provider_author": "fixture-lead",
+            "authority_ref": "authority:lead",
+            "allowed_scopes": [
+              "release:fixture",
+              "project:alpha"
+            ],
+            "allowed_actions": [
+              "answer-ask",
+              "repair-fault",
+              "post"
+            ]
+          },
+          {
+            "actor": "actor:alpha/orchestrator/session-orch-a/g1",
+            "role_ref": "role:alpha/orchestrator",
+            "mailbox": "orchestrator",
+            "session": "session-orch-a",
+            "provider_author": "fixture-orchestrator",
+            "authority_ref": "authority:orchestrator",
+            "allowed_scopes": [
+              "release:fixture",
+              "project:alpha"
+            ],
+            "allowed_actions": [
+              "open-ask",
+              "open-fault",
+              "withdraw-own-ask",
+              "supersede-own-ask",
+              "post"
+            ]
+          },
+          {
+            "actor": "actor:alpha/dispatcher/session-dispatch-a/g1",
+            "role_ref": "role:alpha/dispatcher",
+            "mailbox": "dispatcher",
+            "session": "session-dispatch-a",
+            "provider_author": "fixture-dispatcher",
+            "authority_ref": "authority:dispatcher",
+            "allowed_scopes": [
+              "release:fixture",
+              "project:alpha"
+            ],
+            "allowed_actions": [
+              "post"
+            ]
+          }
+        ],
+        "owner_bindings": [
+          {
+            "scope": "release:fixture",
+            "signal_kind": "unanswered-ask",
+            "addressed_role": "role:release-fixture/lead",
+            "owner_role": "role:release-fixture/lead",
+            "authority_ref": "authority:lead",
+            "clearing_action": "answer-ask"
+          },
+          {
+            "scope": "release:fixture",
+            "signal_kind": "tool-fault",
+            "addressed_role": "role:release-fixture/lead",
+            "owner_role": "role:release-fixture/lead",
+            "authority_ref": "authority:lead",
+            "clearing_action": "repair-fault"
+          }
+        ],
+        "registered_forms": [
+          {
+            "board_type": "REQUEST",
+            "id": "scope-ask-opened",
+            "event_kind": "scope-ask-opened",
+            "schema": "dispatch.scope-ask-opened-form",
+            "formatter": "dispatch.scope-ask-opened-format",
+            "source": "fixture/dispatch/manifest.toml"
+          },
+          {
+            "board_type": "TOOL-FAULT",
+            "id": "scope-fault-opened",
+            "event_kind": "scope-fault-opened",
+            "schema": "dispatch.scope-fault-opened-form",
+            "formatter": "dispatch.scope-fault-opened-format",
+            "source": "fixture/dispatch/manifest.toml"
+          },
+          {
+            "board_type": "DECISION",
+            "id": "scope-ask-resolved",
+            "event_kind": "scope-ask-resolved",
+            "schema": "dispatch.scope-ask-resolved-form",
+            "formatter": "dispatch.scope-ask-resolved-format",
+            "source": "fixture/dispatch/manifest.toml"
+          },
+          {
+            "board_type": "DONE",
+            "id": "scope-fault-resolved",
+            "event_kind": "scope-fault-resolved",
+            "schema": "dispatch.scope-fault-resolved-form",
+            "formatter": "dispatch.scope-fault-resolved-format",
+            "source": "fixture/dispatch/manifest.toml"
+          }
+        ],
+        "informational_types": [
+          "STATUS",
+          "ACK"
+        ],
+        "evidence_port_records": [
+          {
+            "ref": "evidence:fault-report",
+            "scope": "release:fixture",
+            "subject": {
+              "logical_board": "board:lead",
+              "event_id": "fault-1",
+              "native": {
+                "repository": "fixture/workspace",
+                "issue": 900,
+                "comment": 9102
+              }
+            },
+            "actor": "actor:alpha/orchestrator/session-orch-a/g1",
+            "action": "open-fault",
+            "finding": "reproducible tooling error"
+          },
+          {
+            "ref": "evidence:answer",
+            "scope": "release:fixture",
+            "subject": {
+              "logical_board": "board:lead",
+              "event_id": "ask-1",
+              "native": {
+                "repository": "fixture/workspace",
+                "issue": 900,
+                "comment": 9101
+              }
+            },
+            "actor": "actor:release-fixture/lead/session-lead/g1",
+            "action": "answer-ask",
+            "answer": "Repair the release tooling before the next release action."
+          },
+          {
+            "ref": "evidence:repair",
+            "scope": "release:fixture",
+            "subject": {
+              "logical_board": "board:lead",
+              "event_id": "fault-1",
+              "native": {
+                "repository": "fixture/workspace",
+                "issue": 900,
+                "comment": 9102
+              }
+            },
+            "actor": "actor:release-fixture/lead/session-lead/g1",
+            "action": "repair-fault",
+            "repair_receipt": "fixture-tool-repair-1",
+            "verification": "fixture-tool-check-passed"
+          }
+        ],
+        "native_comments": [
+          {
+            "repository": "fixture/workspace",
+            "issue": 900,
+            "comment": 9101,
+            "created_at": "2026-12-10T09:00:00Z",
+            "provider_author": "fixture-orchestrator",
+            "body": "run: fixture-run\nmessage_id: ask-1\nfrom: orchestrator\nfrom_session: session-orch-a\nto: lead\nto_session: session-lead\ntype: REQUEST\nreply_to: none\n\n{\"version\":1,\"event_id\":\"ask-1\",\"kind\":\"scope-ask-opened\",\"run\":\"fixture-run\",\"actor\":\"actor:alpha/orchestrator/session-orch-a/g1\",\"scope\":\"release:fixture\",\"subject\":{\"logical_board\":\"board:lead\",\"event_id\":\"ask-1\"},\"causes\":[],\"data\":{\"owner_role\":\"role:release-fixture/lead\",\"request_kind\":\"decision\",\"summary\":\"Choose the release tooling disposition.\"}}"
+          },
+          {
+            "repository": "fixture/workspace",
+            "issue": 900,
+            "comment": 9102,
+            "created_at": "2026-12-10T09:01:00Z",
+            "provider_author": "fixture-orchestrator",
+            "body": "run: fixture-run\nmessage_id: fault-1\nfrom: orchestrator\nfrom_session: session-orch-a\nto: lead\nto_session: session-lead\ntype: TOOL-FAULT\nreply_to: none\n\n{\"version\":1,\"event_id\":\"fault-1\",\"kind\":\"scope-fault-opened\",\"run\":\"fixture-run\",\"actor\":\"actor:alpha/orchestrator/session-orch-a/g1\",\"scope\":\"release:fixture\",\"subject\":{\"logical_board\":\"board:lead\",\"event_id\":\"fault-1\"},\"causes\":[],\"data\":{\"owner_role\":\"role:release-fixture/lead\",\"summary\":\"Release tooling reported a reproducible fault.\",\"evidence_refs\":[\"evidence:fault-report\"]}}"
+          },
+          {
+            "repository": "fixture/workspace",
+            "issue": 900,
+            "comment": 9103,
+            "created_at": "2026-12-10T09:02:00Z",
+            "provider_author": "fixture-lead",
+            "body": "run: fixture-run\nmessage_id: status-9103\nfrom: lead\nfrom_session: session-lead\nto: orchestrator\nto_session: session-orch-a\ntype: STATUS\nreply_to: 9101\n\nReading the request."
+          },
+          {
+            "repository": "fixture/workspace",
+            "issue": 900,
+            "comment": 9104,
+            "created_at": "2026-12-10T09:03:00Z",
+            "provider_author": "fixture-lead",
+            "body": "run: fixture-run\nmessage_id: ack-9104\nfrom: lead\nfrom_session: session-lead\nto: orchestrator\nto_session: session-orch-a\ntype: ACK\nreply_to: 9102\n\nSaw the fault."
+          },
+          {
+            "repository": "fixture/workspace",
+            "issue": 900,
+            "comment": 9105,
+            "created_at": "2026-12-10T09:04:00Z",
+            "provider_author": "fixture-lead",
+            "body": "run: fixture-run\nmessage_id: ask-wrong-scope\nfrom: lead\nfrom_session: session-lead\nto: orchestrator\nto_session: session-orch-a\ntype: DECISION\nreply_to: 9101\n\n{\"version\":1,\"event_id\":\"ask-wrong-scope\",\"kind\":\"scope-ask-resolved\",\"run\":\"fixture-run\",\"actor\":\"actor:release-fixture/lead/session-lead/g1\",\"scope\":\"project:alpha\",\"subject\":{\"logical_board\":\"board:lead\",\"event_id\":\"ask-1\"},\"causes\":[{\"logical_board\":\"board:lead\",\"event_id\":\"ask-1\"}],\"data\":{\"disposition\":\"answer\",\"evidence_refs\":[\"evidence:answer\"]}}"
+          },
+          {
+            "repository": "fixture/workspace",
+            "issue": 900,
+            "comment": 9106,
+            "created_at": "2026-12-10T09:05:00Z",
+            "provider_author": "fixture-dispatcher",
+            "body": "run: fixture-run\nmessage_id: ask-wrong-actor\nfrom: dispatcher\nfrom_session: session-dispatch-a\nto: orchestrator\nto_session: session-orch-a\ntype: DECISION\nreply_to: 9101\n\n{\"version\":1,\"event_id\":\"ask-wrong-actor\",\"kind\":\"scope-ask-resolved\",\"run\":\"fixture-run\",\"actor\":\"actor:alpha/dispatcher/session-dispatch-a/g1\",\"scope\":\"release:fixture\",\"subject\":{\"logical_board\":\"board:lead\",\"event_id\":\"ask-1\"},\"causes\":[{\"logical_board\":\"board:lead\",\"event_id\":\"ask-1\"}],\"data\":{\"disposition\":\"answer\",\"evidence_refs\":[\"evidence:answer\"]}}"
+          },
+          {
+            "repository": "fixture/workspace",
+            "issue": 900,
+            "comment": 9107,
+            "created_at": "2026-12-10T09:06:00Z",
+            "provider_author": "fixture-lead",
+            "body": "run: fixture-run\nmessage_id: ask-wrong-subject\nfrom: lead\nfrom_session: session-lead\nto: orchestrator\nto_session: session-orch-a\ntype: DECISION\nreply_to: 9101\n\n{\"version\":1,\"event_id\":\"ask-wrong-subject\",\"kind\":\"scope-ask-resolved\",\"run\":\"fixture-run\",\"actor\":\"actor:release-fixture/lead/session-lead/g1\",\"scope\":\"release:fixture\",\"subject\":{\"logical_board\":\"board:lead\",\"event_id\":\"fault-1\"},\"causes\":[{\"logical_board\":\"board:lead\",\"event_id\":\"ask-1\"}],\"data\":{\"disposition\":\"answer\",\"evidence_refs\":[\"evidence:answer\"]}}"
+          },
+          {
+            "repository": "fixture/workspace",
+            "issue": 900,
+            "comment": 9108,
+            "created_at": "2026-12-10T09:07:00Z",
+            "provider_author": "fixture-lead",
+            "body": "run: fixture-run\nmessage_id: fault-wrong-scope\nfrom: lead\nfrom_session: session-lead\nto: orchestrator\nto_session: session-orch-a\ntype: DONE\nreply_to: 9102\n\n{\"version\":1,\"event_id\":\"fault-wrong-scope\",\"kind\":\"scope-fault-resolved\",\"run\":\"fixture-run\",\"actor\":\"actor:release-fixture/lead/session-lead/g1\",\"scope\":\"project:alpha\",\"subject\":{\"logical_board\":\"board:lead\",\"event_id\":\"fault-1\"},\"causes\":[{\"logical_board\":\"board:lead\",\"event_id\":\"fault-1\"}],\"data\":{\"disposition\":\"repair\",\"evidence_refs\":[\"evidence:repair\"]}}"
+          },
+          {
+            "repository": "fixture/workspace",
+            "issue": 900,
+            "comment": 9109,
+            "created_at": "2026-12-10T09:08:00Z",
+            "provider_author": "fixture-dispatcher",
+            "body": "run: fixture-run\nmessage_id: fault-wrong-actor\nfrom: dispatcher\nfrom_session: session-dispatch-a\nto: orchestrator\nto_session: session-orch-a\ntype: DONE\nreply_to: 9102\n\n{\"version\":1,\"event_id\":\"fault-wrong-actor\",\"kind\":\"scope-fault-resolved\",\"run\":\"fixture-run\",\"actor\":\"actor:alpha/dispatcher/session-dispatch-a/g1\",\"scope\":\"release:fixture\",\"subject\":{\"logical_board\":\"board:lead\",\"event_id\":\"fault-1\"},\"causes\":[{\"logical_board\":\"board:lead\",\"event_id\":\"fault-1\"}],\"data\":{\"disposition\":\"repair\",\"evidence_refs\":[\"evidence:repair\"]}}"
+          },
+          {
+            "repository": "fixture/workspace",
+            "issue": 900,
+            "comment": 9110,
+            "created_at": "2026-12-10T09:09:00Z",
+            "provider_author": "fixture-lead",
+            "body": "run: fixture-run\nmessage_id: fault-wrong-subject\nfrom: lead\nfrom_session: session-lead\nto: orchestrator\nto_session: session-orch-a\ntype: DONE\nreply_to: 9102\n\n{\"version\":1,\"event_id\":\"fault-wrong-subject\",\"kind\":\"scope-fault-resolved\",\"run\":\"fixture-run\",\"actor\":\"actor:release-fixture/lead/session-lead/g1\",\"scope\":\"release:fixture\",\"subject\":{\"logical_board\":\"board:lead\",\"event_id\":\"ask-1\"},\"causes\":[{\"logical_board\":\"board:lead\",\"event_id\":\"fault-1\"}],\"data\":{\"disposition\":\"repair\",\"evidence_refs\":[\"evidence:repair\"]}}"
+          },
+          {
+            "repository": "fixture/workspace",
+            "issue": 900,
+            "comment": 9111,
+            "created_at": "2026-12-10T09:10:00Z",
+            "provider_author": "fixture-lead",
+            "body": "run: fixture-run\nmessage_id: answer-1\nfrom: lead\nfrom_session: session-lead\nto: orchestrator\nto_session: session-orch-a\ntype: DECISION\nreply_to: 9101\n\n{\"version\":1,\"event_id\":\"answer-1\",\"kind\":\"scope-ask-resolved\",\"run\":\"fixture-run\",\"actor\":\"actor:release-fixture/lead/session-lead/g1\",\"scope\":\"release:fixture\",\"subject\":{\"logical_board\":\"board:lead\",\"event_id\":\"ask-1\"},\"causes\":[{\"logical_board\":\"board:lead\",\"event_id\":\"ask-1\"}],\"data\":{\"disposition\":\"answer\",\"evidence_refs\":[\"evidence:answer\"]}}"
+          },
+          {
+            "repository": "fixture/workspace",
+            "issue": 900,
+            "comment": 9112,
+            "created_at": "2026-12-10T09:11:00Z",
+            "provider_author": "fixture-lead",
+            "body": "run: fixture-run\nmessage_id: repair-1\nfrom: lead\nfrom_session: session-lead\nto: orchestrator\nto_session: session-orch-a\ntype: DONE\nreply_to: 9102\n\n{\"version\":1,\"event_id\":\"repair-1\",\"kind\":\"scope-fault-resolved\",\"run\":\"fixture-run\",\"actor\":\"actor:release-fixture/lead/session-lead/g1\",\"scope\":\"release:fixture\",\"subject\":{\"logical_board\":\"board:lead\",\"event_id\":\"fault-1\"},\"causes\":[{\"logical_board\":\"board:lead\",\"event_id\":\"fault-1\"}],\"data\":{\"disposition\":\"repair\",\"evidence_refs\":[\"evidence:repair\"]}}"
+          }
+        ],
+        "as_of": "2026-12-10T09:12:00Z",
+        "read_prefixes": [
+          2,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12
+        ],
+        "fake_port_expansion": "Each prefix is one complete fresh logical-board observation at the fixed as_of, with no task records or allocations. Fake HB supplies the trusted native provenance and original receipts by hashing each exact raw body; the real board/form parser must parse the eight headers and the JSON typed body registered for the four kinds. Fake authority/evidence ports return only the supplied bindings/evidence records. Resolve reply_to numeric comment IDs against this repository and verified segment, not against arbitrary text. STATUS and ACK are informational. No production normalizer or reducer is mocked. Check the same registrations pre-POST with the negative form mutations below.",
+        "negative_form_mutations": [
+          {
+            "base_event": "ask-1",
+            "add": {
+              "task": "task:alpha/A-1",
+              "attempt": "reserve-a1"
+            },
+            "expected": "event-form-refused",
+            "provider_posts": 0
+          },
+          {
+            "base_event": "ask-1",
+            "add": {
+              "task": null,
+              "attempt": null
+            },
+            "expected": "event-form-refused",
+            "provider_posts": 0
+          },
+          {
+            "base_event": "ask-1",
+            "remove": [
+              "scope"
+            ],
+            "expected": "event-form-refused",
+            "provider_posts": 0
+          },
+          {
+            "base_event": "answer-1",
+            "remove": [
+              "causes"
+            ],
+            "expected": "event-form-refused",
+            "provider_posts": 0
+          },
+          {
+            "base_event": "repair-1",
+            "replace": {
+              "data": {
+                "disposition": "repair",
+                "evidence_refs": []
+              }
+            },
+            "expected": "event-form-refused",
+            "provider_posts": 0
+          }
+        ],
+        "replay_variant": {
+          "prefix": 2,
+          "duplicate_native_comment": 9102,
+          "expected_open": [
+            "ask-1",
+            "fault-1"
+          ],
+          "expected_signal_count": 2
+        }
+      },
+      "expected": {
+        "roots": {
+          "ask": {
+            "identity": [
+              "fixture/workspace",
+              "fixture-run",
+              "release:fixture",
+              "unanswered-ask",
+              "board:lead",
+              "ask-1"
+            ],
+            "signal_kind": "unanswered-ask",
+            "scope": "release:fixture",
+            "subject": {
+              "logical_board": "board:lead",
+              "event_id": "ask-1",
+              "native": {
+                "repository": "fixture/workspace",
+                "issue": 900,
+                "comment": 9101
+              }
+            },
+            "owner_role": "role:release-fixture/lead",
+            "opening_event": {
+              "logical_board": "board:lead",
+              "event_id": "ask-1"
+            },
+            "opening_native": {
+              "repository": "fixture/workspace",
+              "issue": 900,
+              "comment": 9101
+            },
+            "clearing_action": "answer-ask",
+            "resolution": null,
+            "coverage": "complete",
+            "opening_actor": "actor:alpha/orchestrator/session-orch-a/g1",
+            "opening_authority": "authority:orchestrator",
+            "owner_authority": "authority:lead",
+            "opening_evidence_refs": []
+          },
+          "fault": {
+            "identity": [
+              "fixture/workspace",
+              "fixture-run",
+              "release:fixture",
+              "tool-fault",
+              "board:lead",
+              "fault-1"
+            ],
+            "signal_kind": "tool-fault",
+            "scope": "release:fixture",
+            "subject": {
+              "logical_board": "board:lead",
+              "event_id": "fault-1",
+              "native": {
+                "repository": "fixture/workspace",
+                "issue": 900,
+                "comment": 9102
+              }
+            },
+            "owner_role": "role:release-fixture/lead",
+            "opening_event": {
+              "logical_board": "board:lead",
+              "event_id": "fault-1"
+            },
+            "opening_native": {
+              "repository": "fixture/workspace",
+              "issue": 900,
+              "comment": 9102
+            },
+            "clearing_action": "repair-fault",
+            "resolution": null,
+            "coverage": "complete",
+            "opening_actor": "actor:alpha/orchestrator/session-orch-a/g1",
+            "opening_authority": "authority:orchestrator",
+            "owner_authority": "authority:lead",
+            "opening_evidence_refs": [
+              "evidence:fault-report"
+            ]
+          }
+        },
+        "resolved_roots": {
+          "ask": {
+            "identity": [
+              "fixture/workspace",
+              "fixture-run",
+              "release:fixture",
+              "unanswered-ask",
+              "board:lead",
+              "ask-1"
+            ],
+            "signal_kind": "unanswered-ask",
+            "scope": "release:fixture",
+            "subject": {
+              "logical_board": "board:lead",
+              "event_id": "ask-1",
+              "native": {
+                "repository": "fixture/workspace",
+                "issue": 900,
+                "comment": 9101
+              }
+            },
+            "owner_role": "role:release-fixture/lead",
+            "opening_event": {
+              "logical_board": "board:lead",
+              "event_id": "ask-1"
+            },
+            "opening_native": {
+              "repository": "fixture/workspace",
+              "issue": 900,
+              "comment": 9101
+            },
+            "clearing_action": "answer-ask",
+            "resolution": {
+              "event": {
+                "logical_board": "board:lead",
+                "event_id": "answer-1"
+              },
+              "native": {
+                "repository": "fixture/workspace",
+                "issue": 900,
+                "comment": 9111
+              },
+              "evidence_refs": [
+                "evidence:answer"
+              ],
+              "actor": "actor:release-fixture/lead/session-lead/g1",
+              "authority_ref": "authority:lead",
+              "disposition": "answer"
+            },
+            "coverage": "complete",
+            "opening_actor": "actor:alpha/orchestrator/session-orch-a/g1",
+            "opening_authority": "authority:orchestrator",
+            "owner_authority": "authority:lead",
+            "opening_evidence_refs": []
+          },
+          "fault": {
+            "identity": [
+              "fixture/workspace",
+              "fixture-run",
+              "release:fixture",
+              "tool-fault",
+              "board:lead",
+              "fault-1"
+            ],
+            "signal_kind": "tool-fault",
+            "scope": "release:fixture",
+            "subject": {
+              "logical_board": "board:lead",
+              "event_id": "fault-1",
+              "native": {
+                "repository": "fixture/workspace",
+                "issue": 900,
+                "comment": 9102
+              }
+            },
+            "owner_role": "role:release-fixture/lead",
+            "opening_event": {
+              "logical_board": "board:lead",
+              "event_id": "fault-1"
+            },
+            "opening_native": {
+              "repository": "fixture/workspace",
+              "issue": 900,
+              "comment": 9102
+            },
+            "clearing_action": "repair-fault",
+            "resolution": {
+              "event": {
+                "logical_board": "board:lead",
+                "event_id": "repair-1"
+              },
+              "native": {
+                "repository": "fixture/workspace",
+                "issue": 900,
+                "comment": 9112
+              },
+              "evidence_refs": [
+                "evidence:repair"
+              ],
+              "actor": "actor:release-fixture/lead/session-lead/g1",
+              "authority_ref": "authority:lead",
+              "disposition": "repair"
+            },
+            "coverage": "complete",
+            "opening_actor": "actor:alpha/orchestrator/session-orch-a/g1",
+            "opening_authority": "authority:orchestrator",
+            "owner_authority": "authority:lead",
+            "opening_evidence_refs": [
+              "evidence:fault-report"
+            ]
+          }
+        },
+        "checkpoints": [
+          {
+            "prefix": 2,
+            "accepted_event_ids": [
+              "ask-1",
+              "fault-1"
+            ],
+            "diagnostic_event_ids": [],
+            "open": [
+              "ask-1",
+              "fault-1"
+            ],
+            "resolved": []
+          },
+          {
+            "prefix": 4,
+            "accepted_event_ids": [
+              "ask-1",
+              "fault-1"
+            ],
+            "diagnostic_event_ids": [],
+            "open": [
+              "ask-1",
+              "fault-1"
+            ],
+            "resolved": []
+          },
+          {
+            "prefix": 5,
+            "accepted_event_ids": [
+              "ask-1",
+              "fault-1"
+            ],
+            "diagnostic_event_ids": [
+              "ask-wrong-scope"
+            ],
+            "open": [
+              "ask-1",
+              "fault-1"
+            ],
+            "resolved": []
+          },
+          {
+            "prefix": 6,
+            "accepted_event_ids": [
+              "ask-1",
+              "fault-1"
+            ],
+            "diagnostic_event_ids": [
+              "ask-wrong-scope",
+              "ask-wrong-actor"
+            ],
+            "open": [
+              "ask-1",
+              "fault-1"
+            ],
+            "resolved": []
+          },
+          {
+            "prefix": 7,
+            "accepted_event_ids": [
+              "ask-1",
+              "fault-1"
+            ],
+            "diagnostic_event_ids": [
+              "ask-wrong-scope",
+              "ask-wrong-actor",
+              "ask-wrong-subject"
+            ],
+            "open": [
+              "ask-1",
+              "fault-1"
+            ],
+            "resolved": []
+          },
+          {
+            "prefix": 8,
+            "accepted_event_ids": [
+              "ask-1",
+              "fault-1"
+            ],
+            "diagnostic_event_ids": [
+              "ask-wrong-scope",
+              "ask-wrong-actor",
+              "ask-wrong-subject",
+              "fault-wrong-scope"
+            ],
+            "open": [
+              "ask-1",
+              "fault-1"
+            ],
+            "resolved": []
+          },
+          {
+            "prefix": 9,
+            "accepted_event_ids": [
+              "ask-1",
+              "fault-1"
+            ],
+            "diagnostic_event_ids": [
+              "ask-wrong-scope",
+              "ask-wrong-actor",
+              "ask-wrong-subject",
+              "fault-wrong-scope",
+              "fault-wrong-actor"
+            ],
+            "open": [
+              "ask-1",
+              "fault-1"
+            ],
+            "resolved": []
+          },
+          {
+            "prefix": 10,
+            "accepted_event_ids": [
+              "ask-1",
+              "fault-1"
+            ],
+            "diagnostic_event_ids": [
+              "ask-wrong-scope",
+              "ask-wrong-actor",
+              "ask-wrong-subject",
+              "fault-wrong-scope",
+              "fault-wrong-actor",
+              "fault-wrong-subject"
+            ],
+            "open": [
+              "ask-1",
+              "fault-1"
+            ],
+            "resolved": []
+          },
+          {
+            "prefix": 11,
+            "accepted_event_ids": [
+              "ask-1",
+              "fault-1",
+              "answer-1"
+            ],
+            "diagnostic_event_ids": [
+              "ask-wrong-scope",
+              "ask-wrong-actor",
+              "ask-wrong-subject",
+              "fault-wrong-scope",
+              "fault-wrong-actor",
+              "fault-wrong-subject"
+            ],
+            "open": [
+              "fault-1"
+            ],
+            "resolved": [
+              "ask-1"
+            ]
+          },
+          {
+            "prefix": 12,
+            "accepted_event_ids": [
+              "ask-1",
+              "fault-1",
+              "answer-1",
+              "repair-1"
+            ],
+            "diagnostic_event_ids": [
+              "ask-wrong-scope",
+              "ask-wrong-actor",
+              "ask-wrong-subject",
+              "fault-wrong-scope",
+              "fault-wrong-actor",
+              "fault-wrong-subject"
+            ],
+            "open": [],
+            "resolved": [
+              "ask-1",
+              "fault-1"
+            ]
+          }
+        ],
+        "rejected_resolution_reasons": {
+          "ask-wrong-scope": "scope mismatch",
+          "ask-wrong-actor": "authority mismatch",
+          "ask-wrong-subject": "subject/cause mismatch",
+          "fault-wrong-scope": "scope mismatch",
+          "fault-wrong-actor": "authority mismatch",
+          "fault-wrong-subject": "subject/cause mismatch"
+        },
+        "per_invocation": {
+          "dispatch_reader_calls": 1,
+          "logical_board_observations": 1,
+          "task_count": 0,
+          "reservation_count": 0,
+          "writer_charge": 0,
+          "task_lifecycle_metric_delta": 0,
+          "provider_posts": 0
+        }
+      },
+      "note": "Independent oracle: the root identities, roles, accepted/rejected event IDs and checkpoint open/resolved sets are constants, not computed with production normalization. Typed roots/resolutions include native refs as shown; the reader also retains content digests and due/coverage inputs from the fake ports. Fault/ask provenance must come from real form validation, not an already-constructed queue item. Invalid resolutions stay in diagnostics and never close a subject; the exact authorized resolution ends only its own root. No implementation execution is claimed."
     },
     {
       "id": "H01",
@@ -2579,40 +3324,217 @@
       "id": "Q02",
       "owner": "TD-6b",
       "family": "queues",
-      "title": "Acknowledgement alone clears neither ask nor tool fault",
+      "title": "Typed non-task scope signals survive ACK and invalid resolutions, clear exactly",
       "input": {
-        "items": [
-          {
-            "id": "ask-1",
-            "decider": "lead",
-            "kind": "REQUEST"
-          },
-          {
-            "id": "fault-1",
-            "owner": "lead",
-            "kind": "TOOL-FAULT"
-          }
+        "fixture_reference": "E13",
+        "typed_snapshot_inputs": "Use E13.expected.roots and resolved_roots with each checkpoint's open/resolved sets to construct the TD-7 typed ScopeSignal inputs; retain exact subject, owner, resolution and coverage. No native-message parser in the queue. R repeats with actual E13 reader output.",
+        "checkpoint_prefixes": [
+          2,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12
         ],
-        "events": [
-          {
-            "id": "status-1",
-            "reply_to": "ask-1",
-            "kind": "STATUS"
-          },
-          {
-            "id": "ack-1",
-            "reply_to": "fault-1",
-            "kind": "ACK"
-          },
-          {
-            "id": "answer-1",
-            "reply_to": "ask-1",
-            "kind": "authorized-answer",
-            "actor": "lead"
-          }
-        ]
+        "scope": "release:fixture",
+        "role_filter": "role:release-fixture/lead"
       },
       "expected": {
+        "checkpoints": [
+          {
+            "prefix": 2,
+            "open_root_ids": [
+              "ask-1",
+              "fault-1"
+            ],
+            "base_queue_root_ids": [
+              "ask-1",
+              "fault-1"
+            ],
+            "base_owner_per_root": {
+              "ask-1": "role:release-fixture/lead",
+              "fault-1": "role:release-fixture/lead"
+            },
+            "base_copies_per_root": {
+              "ask-1": 1,
+              "fault-1": 1
+            },
+            "resolved_root_ids": []
+          },
+          {
+            "prefix": 4,
+            "open_root_ids": [
+              "ask-1",
+              "fault-1"
+            ],
+            "base_queue_root_ids": [
+              "ask-1",
+              "fault-1"
+            ],
+            "base_owner_per_root": {
+              "ask-1": "role:release-fixture/lead",
+              "fault-1": "role:release-fixture/lead"
+            },
+            "base_copies_per_root": {
+              "ask-1": 1,
+              "fault-1": 1
+            },
+            "resolved_root_ids": []
+          },
+          {
+            "prefix": 5,
+            "open_root_ids": [
+              "ask-1",
+              "fault-1"
+            ],
+            "base_queue_root_ids": [
+              "ask-1",
+              "fault-1"
+            ],
+            "base_owner_per_root": {
+              "ask-1": "role:release-fixture/lead",
+              "fault-1": "role:release-fixture/lead"
+            },
+            "base_copies_per_root": {
+              "ask-1": 1,
+              "fault-1": 1
+            },
+            "resolved_root_ids": []
+          },
+          {
+            "prefix": 6,
+            "open_root_ids": [
+              "ask-1",
+              "fault-1"
+            ],
+            "base_queue_root_ids": [
+              "ask-1",
+              "fault-1"
+            ],
+            "base_owner_per_root": {
+              "ask-1": "role:release-fixture/lead",
+              "fault-1": "role:release-fixture/lead"
+            },
+            "base_copies_per_root": {
+              "ask-1": 1,
+              "fault-1": 1
+            },
+            "resolved_root_ids": []
+          },
+          {
+            "prefix": 7,
+            "open_root_ids": [
+              "ask-1",
+              "fault-1"
+            ],
+            "base_queue_root_ids": [
+              "ask-1",
+              "fault-1"
+            ],
+            "base_owner_per_root": {
+              "ask-1": "role:release-fixture/lead",
+              "fault-1": "role:release-fixture/lead"
+            },
+            "base_copies_per_root": {
+              "ask-1": 1,
+              "fault-1": 1
+            },
+            "resolved_root_ids": []
+          },
+          {
+            "prefix": 8,
+            "open_root_ids": [
+              "ask-1",
+              "fault-1"
+            ],
+            "base_queue_root_ids": [
+              "ask-1",
+              "fault-1"
+            ],
+            "base_owner_per_root": {
+              "ask-1": "role:release-fixture/lead",
+              "fault-1": "role:release-fixture/lead"
+            },
+            "base_copies_per_root": {
+              "ask-1": 1,
+              "fault-1": 1
+            },
+            "resolved_root_ids": []
+          },
+          {
+            "prefix": 9,
+            "open_root_ids": [
+              "ask-1",
+              "fault-1"
+            ],
+            "base_queue_root_ids": [
+              "ask-1",
+              "fault-1"
+            ],
+            "base_owner_per_root": {
+              "ask-1": "role:release-fixture/lead",
+              "fault-1": "role:release-fixture/lead"
+            },
+            "base_copies_per_root": {
+              "ask-1": 1,
+              "fault-1": 1
+            },
+            "resolved_root_ids": []
+          },
+          {
+            "prefix": 10,
+            "open_root_ids": [
+              "ask-1",
+              "fault-1"
+            ],
+            "base_queue_root_ids": [
+              "ask-1",
+              "fault-1"
+            ],
+            "base_owner_per_root": {
+              "ask-1": "role:release-fixture/lead",
+              "fault-1": "role:release-fixture/lead"
+            },
+            "base_copies_per_root": {
+              "ask-1": 1,
+              "fault-1": 1
+            },
+            "resolved_root_ids": []
+          },
+          {
+            "prefix": 11,
+            "open_root_ids": [
+              "fault-1"
+            ],
+            "base_queue_root_ids": [
+              "fault-1"
+            ],
+            "base_owner_per_root": {
+              "fault-1": "role:release-fixture/lead"
+            },
+            "base_copies_per_root": {
+              "fault-1": 1
+            },
+            "resolved_root_ids": [
+              "ask-1"
+            ]
+          },
+          {
+            "prefix": 12,
+            "open_root_ids": [],
+            "base_queue_root_ids": [],
+            "base_owner_per_root": {},
+            "base_copies_per_root": {},
+            "resolved_root_ids": [
+              "ask-1",
+              "fault-1"
+            ]
+          }
+        ],
         "after_first_two": [
           "ask-1",
           "fault-1"
@@ -2620,10 +3542,12 @@
         "after_authorized_answer": [
           "fault-1"
         ],
-        "fault_base_owner": "lead",
-        "fault_base_copies": 1
+        "after_authorized_repair": [],
+        "fault_base_owner": "role:release-fixture/lead",
+        "fault_base_copies": 1,
+        "queue_board_reads": 0
       },
-      "note": ""
+      "note": "The same root identity is used at every checkpoint, including when a scope or role view is filtered. ACK/STATUS and each independent bad resolution must leave the two base obligations open; closing either changes only its own predicate."
     },
     {
       "id": "Q03",
@@ -2956,16 +3880,23 @@
           "Q01",
           "Q02",
           "Q03",
-          "Q07"
+          "Q07",
+          "E13"
         ],
         "all_production_components": true,
-        "fake_external_ports_only": true
+        "fake_external_ports_only": true,
+        "scope_ingress": "Run each E13 raw-native prefix through actual HB registered forms and TD-7 dispatch.snapshot, then real TD-6b queues (and view filters); compare the independent Q02 checkpoint oracles, no typed signal injection."
       },
       "expected": {
         "base_owner_count_per_signal": 1,
         "missing_routes": 0,
         "duplicate_base_owners": 0,
-        "overdue_escalation_reuses_id": true
+        "overdue_escalation_reuses_id": true,
+        "scope_ingress_oracle": "Q02.expected.checkpoints",
+        "scope_reader_calls_per_invocation": 1,
+        "scope_logical_board_observations_per_invocation": 1,
+        "scope_task_count": 0,
+        "scope_writer_charge": 0
       },
       "note": ""
     },
@@ -2988,14 +3919,20 @@
         "cases": [
           "success",
           "refused",
-          "unknown"
-        ]
+          "unknown",
+          "scope-ingress-E13"
+        ],
+        "scope_ingress": "Invoke real task queue at release/lead role for every E13 native prefix via the normal CLI/invocation reader, including wrong-scope/actor/subject and exact answer/repair. Reuse its snapshot for projections within each invocation; do not inject Q02 typed facts."
       },
       "expected": {
         "reader_calls_per_invocation": 1,
         "printed_output_parsers": 0,
         "effects_in_read_or_dry_run": 0,
-        "missing_evidence_passes": 0
+        "missing_evidence_passes": 0,
+        "scope_ingress_oracle": "Q02.expected.checkpoints",
+        "scope_logical_board_observations_per_invocation": 1,
+        "scope_queue_secondary_reads": 0,
+        "scope_provider_posts": 0
       },
       "note": ""
     }
