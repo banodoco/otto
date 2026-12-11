@@ -499,6 +499,23 @@ class TaskGuard:
         self.check(task)
         event = validate_payload(payload)
         marker = "message_id: " + event["event_id"]
+        from .dispatch_ports import resolve_actor
+        project = snapshot.scope.project_of(task)
+        card = snapshot.tasks[task].card
+        # Case 114: the ordinary dispatcher path is unchanged. The only
+        # additional sender is this card's currently bound orchestrator,
+        # claiming itself (never an arbitrary role label or another holder).
+        own_orchestrator = (
+            card is not None and project is not None and
+            card.proof_decider == sender.key and
+            sender.key.role_ref.rsplit("/", 1)[-1] == "orchestrator" and
+            sender in snapshot.actors and project in sender.scopes and
+            resolve_actor(snapshot.actors, sender.key.ref, project) == sender.key and
+            resolve_actor(snapshot.actors, event["actor"], project) ==
+            resolve_actor(snapshot.actors, event["subject"], project) ==
+            resolve_actor(snapshot.actors, event["data"].get("holder"), project) == sender.key and
+            sender.provider_author in board.trusted_authors and
+            project in (board.scope, *board.allowed_descendants))
         _require(isinstance(spec, SendSpec) and event["kind"] == "reserved" and
                  event["task"] == task and event["run"] == snapshot.identity.run and
                  event["data"]["binding"] is None and
@@ -511,7 +528,8 @@ class TaskGuard:
                  board.run == snapshot.identity.run and board.logical_board in snapshot.coverage and
                  snapshot.coverage[board.logical_board].complete and
                  snapshot.tasks[task].card is not None and
-                 sender.key == snapshot.tasks[task].card.dispatcher and event["actor"] == sender.key.ref,
+                 (sender.key == snapshot.tasks[task].card.dispatcher or own_orchestrator) and
+                 event["actor"] == sender.key.ref,
                  "custody-identity", "non-worker intent does not bind the exact checked event")
         # Validate the body through the existing HB form reader, not a local
         # wire parser. The exact immutable request is the one TD-3 will send.
@@ -1544,7 +1562,7 @@ class CapacityStore:
             _require(current.phase == "proof" and current.card is not None and
                      current.proof is not None and _plain_event_identity(current.proof) == previous["proof"]
                      and current.card.dispatcher == dispatcher and request.holder == holder and
-                     current.card.location != "owner" and not current.card.fields.get("owner_held"),
+                     current.card.location != "owner-computer" and not current.card.fields.get("owner_held"),
                      "authority-mismatch", "retirement requires the exact dispatcher and ordinary held proof")
             relevant, _, _ = self._held_coverage(task, fresh, current, pools, request.board,
                                                  acceptance_marker=marker)
@@ -1568,6 +1586,7 @@ class CapacityStore:
                      "authority-mismatch", "no current recorded retirement decision for exact attempt and revision")
             decider = resolve_actor(fresh.actors, ruling["decider"], fresh.scope.project_of(task))
             _require(decider is not None and decider.ref == ruling["decider"] and
+                     current.card.proof_decider == decider and
                      decider.role_ref.rsplit("/", 1)[-1] == "orchestrator" and
                      decisions.authorize(invocation, ruling, fresh, decider) is True,
                      "authority-mismatch", "retirement requires verified current lane orchestrator")
