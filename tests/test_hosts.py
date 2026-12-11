@@ -6119,6 +6119,198 @@ class DeclaredScheduleTest(unittest.TestCase):
                     self.assertTrue(BindingStore(Path(tmp)).put_binding(second))
                     self.assertEqual(backend.create_calls, 1)
 
+    def test_replay_delayed_inception_with_divergent_disposition_caches(self):
+        from otto.hosts.schedule import plan_schedule
+        at = time.time() + 60
+        expected = None
+        for pending_first in (True, False):
+            for receipt_first in (True, False):
+                with self.subTest(pending_first=pending_first, receipt_first=receipt_first), \
+                        tempfile.TemporaryDirectory() as tmp:
+                    adapter, backend, store = make(tmp)
+                    first, table = self.fixture()
+                    self.assertEqual(adapter.start(first).status, DeliveryStatus.ACCEPTED)
+                    first_plan = plan_schedule(first, table)
+                    second, next_table, next_plan = self._handover_successor(first, table, 2, "next")
+                    third, _, _ = self._handover_successor(second, next_table, 3, "third")
+                    a = self.readback(first_plan, observed_at=at)
+                    early = self.readback(next_plan, observed_at=at + 1)
+                    extra = self.readback(next_plan, native_id="early-extra", observed_at=at + 2)
+                    late = self.readback(next_plan, observed_at=at + 4)
+                    newer = {**late, "observed_at": at + 6}
+                    self.assertTrue(store.record_schedule_installation(first_plan, a))
+                    self.assertTrue(self._handover_rebind(store, first, a, next_plan, late))
+                    self.assertTrue(confirm_retirement(store, first))
+                    self.assertTrue(store.put_binding(second))
+                    store = BindingStore(Path(tmp))
+                    self.assertEqual(OmpRelayAdapter(backend=backend, store=store).start(second).status,
+                                     DeliveryStatus.ACCEPTED)
+                    self.assertEqual(store.schedule_assignment_inception(first.binding_id, 2), at + 4)
+
+                    # Create unequal diagnostic receipt caches through public
+                    # imports alone, with identical durable temporal evidence.
+                    release = lambda st: self._handover_disable(st, second, late, at + 5)
+                    active = lambda st: st.record_schedule_installation(next_plan, newer)
+                    if receipt_first:
+                        self.assertTrue(release(store))
+                        store = BindingStore(Path(tmp))
+                        self.assertTrue(active(store))
+                    else:
+                        self.assertTrue(active(store))
+                        store = BindingStore(Path(tmp))
+                        self.assertFalse(release(store))
+                    store = BindingStore(Path(tmp))
+                    cached = store.schedule_frontier(first.binding_id, 2)[1]
+                    if receipt_first:
+                        self.assertEqual((cached["state"], cached["previous"], cached["observed_at"]),
+                                         ("released", late, at + 5))
+                    else:
+                        self.assertIsNone(cached)
+
+                    witness = lambda st: self._handover_rebind(st, first, a, next_plan, early)
+                    observe = lambda st: st.record_schedule_installation(next_plan, extra)
+                    disable = lambda st: self._handover_disable(st, second, extra, at + 2.5)
+                    if not pending_first:
+                        witness(store)
+                        store = BindingStore(Path(tmp))
+                    self.assertEqual(observe(store), not pending_first)
+                    store = BindingStore(Path(tmp))
+                    self.assertEqual(disable(store), not pending_first)
+                    store = BindingStore(Path(tmp))
+                    original, = [r for r in store.schedule_evidence_history(first.binding_id, 2)["settlements"]
+                                 if r["previous"] == extra]
+                    key = store._schedule_key(first.binding_id, 2, second.session)
+                    if pending_first:
+                        self.assertEqual(store.schedule_assignment_inception(first.binding_id, 2), at + 4)
+                        self.assertEqual(store.transact(lambda d: store._assignment_task_ids_in(d, key),
+                                                        save=False), {late["native_id"]})
+                        self.assertIsNone(store.transact(lambda d: store._task_disposition_in(
+                            d, key, extra["native_id"]), save=False))
+                        witness(store)
+                    store = BindingStore(Path(tmp))
+                    self.assertEqual(store.schedule_assignment_inception(first.binding_id, 2), at + 1)
+                    # No replacement receipt: earlier inception qualifies the
+                    # original disable, but not the superseded release of A.
+                    self.assertEqual(store.transact(lambda d: store._assignment_task_ids_in(d, key),
+                                                    save=False), {late["native_id"], extra["native_id"]})
+                    self.assertEqual(store.transact(lambda d: store._task_disposition_in(
+                        d, key, extra["native_id"]), save=False), original)
+                    self.assertIsNone(store.transact(lambda d: store._task_disposition_in(
+                        d, key, late["native_id"]), save=False))
+                    self.assertEqual(store.schedule_frontier(first.binding_id, 2)[1], cached)
+                    self.assertFalse(store.schedule_accounted(first.binding_id, 2))
+                    self.assertEqual(store.schedule_coverage(first.binding_id, 2), "observed-unaccounted")
+                    self.assertTrue(store.schedule_accounted(first.binding_id, 1))
+
+                    fresh_a = {**newer, "observed_at": at + 7}
+                    fresh_b = {**extra, "observed_at": at + 7}
+                    snapshot = self._replay_matrix_snapshot(store, first.binding_id, 2)
+                    diagnosis_a = self._replay_matrix_public(tmp, backend, store, second, next_table,
+                                                              fresh_a, "unknown")
+                    diagnosis_b = self._replay_matrix_public(tmp, backend, store, second, next_table,
+                                                              fresh_b, "unknown")
+                    self.assertEqual(diagnosis_a["source"], "contradictory recorded readback")
+                    self.assertEqual(diagnosis_a["frontier_at"], newer["observed_at"])
+                    self.assertEqual(diagnosis_b["source"], "schedule handover receipt")
+                    self.assertEqual(diagnosis_b["frontier_at"], original["observed_at"])
+                    # Unchanged re-import cannot resurrect A's old release or
+                    # change B's qualified original receipt and public result.
+                    store = self._replay_matrix_import(tmp, store, [witness, observe, disable, release, active])
+                    self.assertEqual(self._replay_matrix_snapshot(store, first.binding_id, 2), snapshot)
+                    self.assertEqual(store.schedule_frontier(first.binding_id, 2)[1], cached)
+                    self.assertEqual(store.transact(lambda d: store._task_disposition_in(
+                        d, key, extra["native_id"]), save=False), original)
+                    self.assertEqual(self._replay_matrix_public(tmp, backend, store, second, next_table,
+                                                               fresh_a, "unknown"), diagnosis_a)
+                    self.assertEqual(self._replay_matrix_public(tmp, backend, store, second, next_table,
+                                                               fresh_b, "unknown"), diagnosis_b)
+                    self.assertTrue(confirm_retirement(store, second))
+                    store = BindingStore(Path(tmp))
+                    self.assertFalse(store.put_binding(third))
+                    self.assertEqual(OmpRelayAdapter(backend=backend, store=store).start(third).status,
+                                     DeliveryStatus.REFUSED)
+                    # Actual fresh positive settlement of A (not B) is still
+                    # required for admission, in every import/cache ordering.
+                    self.assertTrue(self._handover_disable(store, second, newer, at + 8))
+                    store = BindingStore(Path(tmp))
+                    self.assertTrue(store.schedule_accounted(first.binding_id, 2))
+                    settled = self._replay_matrix_snapshot(store, first.binding_id, 2)
+                    self.assertTrue(store.put_binding(third))
+                    self.assertTrue(store.first_custody_ready(store.get_binding(first.binding_id)))
+                    outcome = (snapshot, diagnosis_a, diagnosis_b, settled)
+                    if expected is None:
+                        expected = outcome
+                    else:
+                        self.assertEqual(outcome, expected)
+                    self.assertEqual(backend.create_calls, 2)
+                    self.assertEqual(backend.sent, [])
+                    self.assertEqual(backend.close_calls, [])
+
+    def test_stop_then_wait_preserves_eligible_scheduler_accounting_after_restart(self):
+        from otto.hosts.schedule import plan_schedule
+        for settled in (False, True):
+            with self.subTest(settled=settled), tempfile.TemporaryDirectory() as tmp:
+                adapter, backend, store = make(tmp)
+                b, table = self.fixture()
+                self.assertEqual(adapter.start(b).status, DeliveryStatus.ACCEPTED)
+                stale = store.get_binding(b.binding_id)
+                target = stale.native_id
+                plan = plan_schedule(b, table)
+                observed = self.readback(plan)
+                self.assertTrue(store.record_schedule_installation(plan, observed))
+                if settled:
+                    self.assertTrue(self._handover_disable(store, b, observed, observed["observed_at"] + 1))
+                self.assertEqual(store.schedule_accounted(b.binding_id, 1), settled)
+                self.assertEqual(store.schedule_coverage(b.binding_id, 1),
+                                 "accounted" if settled else "observed-unaccounted")
+                snapshot = self._replay_matrix_snapshot(store, b.binding_id, 1)
+                self.assertEqual({task[0] for task in snapshot[0][0][2]}, {observed["native_id"]})
+                history = store.schedule_evidence_history(b.binding_id, 1)
+                budget_before = RestartBudget(store, cap=2).ensure(b.binding_id)
+                self.assertEqual(budget_before["consumed"], 0)
+
+                stopped = adapter.stop(b)
+                self.assertEqual(stopped.status, DeliveryStatus.UNKNOWN)
+                self.assertEqual(stopped.target, target)
+                self.assertIn("native tab closure confirmed", stopped.reason)
+                closed = store.get_binding(b.binding_id)
+                self.assertEqual(closed.custody, "created")
+                self.assertEqual(closed.watermark["tab_closed"]["target_id"], target)
+                self.assertNotIn(target, backend.targets)
+                effects = (backend.create_calls, list(backend.sent), list(backend.close_calls),
+                           backend.list_calls, backend.reads)
+                self.assertEqual(effects[:3], (1, [], [target]))
+                self.assertEqual(self._replay_matrix_snapshot(store, b.binding_id, 1), snapshot)
+                self.assertEqual(store.schedule_evidence_history(b.binding_id, 1), history)
+                for kind in ("waiting-resume", "waiting-resume", "crash"):
+                    # First refusal occurs immediately after stop; subsequent
+                    # refusals use a fresh controller over the durable store.
+                    obs, result = adapter.recover(stale, kind=kind, cap=2)
+                    self.assertEqual(obs.status, LivenessStatus.BLOCKED)
+                    self.assertEqual(result.status, DeliveryStatus.UNKNOWN)
+                    self.assertIn("native tab closure confirmed", result.reason)
+                    self.assertEqual(result.target, target)
+                    self.assertEqual(store.get_binding(b.binding_id).to_dict(), closed.to_dict())
+                    self.assertEqual(self._replay_matrix_snapshot(store, b.binding_id, 1), snapshot)
+                    self.assertEqual(store.schedule_evidence_history(b.binding_id, 1), history)
+                    self.assertEqual(store.schedule_accounted(b.binding_id, 1), settled)
+                    self.assertEqual(RestartBudget(store, cap=2).ensure(b.binding_id), budget_before)
+                    self.assertEqual((backend.create_calls, backend.sent, backend.close_calls,
+                                      backend.list_calls, backend.reads), effects)
+                    self.assertEqual(backend.targets, {})
+                    store = BindingStore(Path(tmp))
+                    adapter = OmpRelayAdapter(backend=backend, store=store)
+                self.assertEqual(RestartBudget(store).consumed(b.binding_id), 0)
+                self.assertEqual(self._replay_matrix_snapshot(store, b.binding_id, 1), snapshot)
+                self.assertEqual(store.schedule_evidence_history(b.binding_id, 1), history)
+                successor, _, _ = self._handover_successor(b, table, 2, "next")
+                self.assertFalse(store.put_binding(successor))  # stop never retired the writer
+                self.assertEqual(adapter.start(successor).status, DeliveryStatus.REFUSED)
+                self.assertEqual(backend.create_calls, 1)
+                self.assertEqual(backend.targets, {})
+                self.assertEqual(backend.close_calls, [target])
+                self.assertEqual(backend.sent, [])
+
     def test_cli_explicit_stale_or_contradictory_scheduler_readback_cannot_match(self):
         import io
         from contextlib import redirect_stdout
