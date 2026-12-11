@@ -1,0 +1,46 @@
+{
+  "source": "GO TD-2b, contract A01-A09 and Lead ruling #177 comment 7616660219",
+  "synthetic": true,
+  "custody_index": [
+    {
+      "step": "attempted-without-event",
+      "safe_send_state": "attempted",
+      "resolved": false,
+      "worker_charge": 0,
+      "post_count": 1,
+      "new_operation": "refused"
+    },
+    {
+      "step": "confirmed-exact-event",
+      "safe_send_state": "confirmed",
+      "resolved": true,
+      "worker_charge": 0,
+      "post_count": 1,
+      "new_operation": "refused-live-custody"
+    },
+    {
+      "step": "definite-no-effect",
+      "safe_send_state": "ready",
+      "resolved": true,
+      "worker_charge": 0,
+      "new_operation": "eligible-after-other-gates"
+    },
+    {
+      "step": "orphaned-link",
+      "safe_send_state": null,
+      "resolved": false,
+      "worker_charge": 0,
+      "new_operation": "refused-unknown"
+    }
+  ],
+  "negative_controls": [
+    "foreign TaskRef linkage",
+    "missing/replaced index",
+    "unverified coordinator",
+    "overlapping canonical account",
+    "aliased stores",
+    "stale pool revision",
+    "old slot identity",
+    "different operation while unknown"
+  ]
+}

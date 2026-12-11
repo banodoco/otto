@@ -1,0 +1,814 @@
+"""TD-2b focused fixtures, including real local stores and fake HB transport."""
+from contextlib import redirect_stdout
+from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
+from dataclasses import replace
+from io import StringIO
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Barrier
+from types import SimpleNamespace
+import unittest
+
+from otto import boards, cli
+from otto.config import DeclarationSourceMap
+from otto.declarations import Invocation, RuleRegistry
+from otto.dispatch_admission import (
+    AdmissionContext, ServedTick, OperationIds, PostBinding, checked_post_spec,
+    evaluate_admission, commit_admission,
+)
+from otto.dispatch_capacity import (
+    CapacityStore, CoordinatorBinding, CapacityRefusal, chatless_event_id,
+)
+from otto.dispatch_config import parse_manifest
+from otto.dispatch_ports import SlotFact, bind_capacity_store
+from otto.dispatch_state import read_dispatch
+from otto.dispatch_types import AllocationCharge, CapacityProjection, ScopeGraph, utc
+from otto.send import Credentials, Destination, SendSpec, Confirmation, NotSent, safe_send, content_digest
+from test_dispatch_events import (
+    CASES, FIXTURES, BOARD, RUN, SRC, TASK, EXTRA, World, actor_key, fixture_card,
+    manifest_raw, normalize_e14, capacity_receipt, FakeProofs,
+)
+
+POOL = "pool:p1"
+OTHER_POOL = "pool:p2"
+S = "task:alpha/A-2"
+B = "task:alpha/B-1"
+C = "task:alpha/C-1"
+DISPATCHER = actor_key(FIXTURES["fixture_context"]["actors"]["dispatcher"])
+HOLDER = FIXTURES["fixture_context"]["actors"]["holder"]
+ORCH = FIXTURES["fixture_context"]["actors"]["orchestrator"]
+WORKER2 = "actor:alpha/worker-2/session-worker-2/g1"
+BASE = "b" * 40
+INDEX_ORACLES = {row["step"]: row for row in json.loads(
+    (Path(__file__).parent / "fixtures/task_dispatch/td-2b/admission.json").read_text()
+)["custody_index"]}
+
+
+def card(task=TASK, *, route="web", routes=None, repos=("fixture/one",), priority=0,
+         row_order=0, holder=HOLDER, binding="worker-1/g1", active=True,
+         location="connector", **extra):
+    fields = {"admission": {"route": route, "routes": list(routes or (route,)), "work": "build",
+                "repositories": list(repos), "bases": {repo: BASE for repo in repos},
+                "holder": holder, "worker_binding": binding, "board": BOARD,
+                "priority": priority, "row_order": row_order, "project_active": active}, **extra}
+    return fixture_card(task, fields=fields, location=location)
+
+
+def raw_manifest(*, cap=3, lane_cap=3, route_cap=3, starts=4, disjoint=False,
+                 route_state="available", multi=False, pool_unlimited=False):
+    raw = manifest_raw(pool=True)
+    raw["cadence"] = {"source": SRC, "slot_table": "fixture.slots"}
+    raw["routes"][0].update(limit=route_cap, state=route_state,
+        capabilities=["write", "repository:fixture/one"] +
+                     (["multi-repository", "repository:fixture/two"] if multi else []))
+    if route_state == "held-until":
+        raw["routes"][0]["until"] = "2026-12-10T12:00:00Z"
+    raw["pools"][0].update(limit="unlimited" if pool_unlimited else cap,
+                          lane_limits={"lane:alpha": lane_cap, "lane:beta": lane_cap},
+                          new_starts_per_slot={"lane:alpha": starts, "lane:beta": starts})
+    if disjoint:
+        raw["routes"].append({**raw["routes"][0], "id": "ember", "account": "ember-account",
+                              "fallback": "ember", "limit": 1})
+        raw["pools"].append({**raw["pools"][0], "id": OTHER_POOL, "routes": ["ember"],
+                             "store": "state/capacity-ember", "limit": 1})
+    return raw
+
+
+def verified_binding(root, manifest):
+    guard = root / "state/custody"
+    guard.mkdir(parents=True, exist_ok=True)
+    stat = guard.stat()
+    return CoordinatorBinding("workspace:fixture", "fixture-coordinator", 1, "fixture-owner",
+            root, guard, (stat.st_dev, stat.st_ino), root / "state/safe.sqlite3",
+            {pool: "fixture-store:" + pool for pool in manifest.pools},
+            {route: "canonical:" + route for route in manifest.routes},
+            {route.account: "canonical:" + route.account for route in manifest.routes.values()})
+
+
+class FakeHBTransport:
+    """Only transport is fake; the public safe-send journal is real."""
+    def __init__(self, rig, body):
+        self.rig, self.body = rig, body
+
+    def send(self, spec, attempt_id, payload, credentials, *, follow_redirects):
+        self.rig.sent.append(spec.operation_id)
+        if self.rig.no_effect:
+            return NotSent(spec.operation_id, spec.binding_digest, attempt_id, "fixture-not-sent")
+        return None
+
+    def lookup(self, spec, attempt_id, credentials, *, known_id, reconciliation, follow_redirects):
+        matches = [c for c in self.rig.world.native if c["body"] == self.body]
+        if len(matches) != 1:
+            return None
+        native = str(matches[0]["id"])
+        return Confirmation(spec.operation_id, spec.binding_digest, attempt_id, native,
+                            f"https://github.com/{spec.workspace}/issues/177#issuecomment-{native}")
+
+
+class Rig:
+    def __init__(self, test, cards=None, *, raw=None, revision=0,
+                 now="2026-12-10T11:59:00Z", scheduled="2026-12-10T10:12:00Z",
+                 served="2026-12-10T10:22:00Z", slot_id="fixture-slot-1"):
+        tmp = TemporaryDirectory()
+        test.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.manifest = parse_manifest(raw or raw_manifest(), DeclarationSourceMap(SRC, {}))
+        self.binding = verified_binding(self.root, self.manifest)
+        self.store = CapacityStore(self.manifest, self.binding, extra_types=EXTRA)
+        self.store.provision(revision=revision)
+        cards = tuple(cards or (card(), card(S, row_order=1)))
+        groups = {}
+        for c in cards:
+            groups.setdefault("project:" + c.task[5:].split("/")[0], []).append(c.task)
+        graph = ScopeGraph("workspace:fixture", {"release:fixture": ["lane:alpha", "lane:beta"]},
+                  {"lane:alpha": list(groups), "lane:beta": []}, groups,
+                  {project: ["lane:alpha"] for project in groups})
+        self.world = World(cards=cards, graph=graph, pool=True, now=now)
+        # One fixture dispatcher can own the two explicit projects for the
+        # concurrent last-slot test. Keep actor/authority scopes exact.
+        if len(groups) > 1:
+            self.world.actors = tuple(replace(a, scopes=tuple(groups)) for a in self.world.actors)
+            self.world.authority.actors = {a.key: a for a in self.world.actors}
+            self.world.binding = replace(self.world.binding, scope="lane:alpha",
+                                         allowed_descendants=tuple(groups))
+        self.world.manifest = self.manifest
+        self.slot = SlotFact("dispatcher-alpha", 1, slot_id, utc(scheduled), None, "schedule-v1")
+        self.tick = ServedTick("dispatcher-alpha", 1, slot_id, "schedule-v1", utc(scheduled),
+                               utc(served), DISPATCHER, "lane:alpha", "fixture-tick-receipt")
+        self.sent, self.no_effect = [], False
+
+    def context(self):
+        return AdmissionContext(self.manifest, self.slot, self.tick)
+
+    def at(self, instant):
+        self.world.identity = replace(self.world.identity, observed_at=utc(instant))
+        self.world.observation = replace(self.world.observation, identity=self.world.identity)
+
+    def set_events(self, events):
+        self.world.native = self.world.native_comments(events)
+
+    def snapshot(self):
+        inv = Invocation("fixture", self.root, {})
+        registry = bind_capacity_store(RuleRegistry(), self.store, name="fixture.capacity",
+                                       context_for=lambda _: self.context())
+        self.world.capacity = registry.readers["fixture.capacity"].func(inv)
+        self.world.counts = {}
+        return read_dispatch(inv, self.world.make_ports())
+
+    def plan(self, *, scope="lane:alpha", snapshot=None, context=None):
+        return evaluate_admission(snapshot or self.snapshot(), context or self.context(), scope)
+
+    def refresh(self):
+        return self.snapshot(), self.context()
+
+    def post_binding(self, snapshot, holder):
+        ports = replace(self.world.make_ports(), prepare_board_post=self.prepare)
+        sender = next(a for a in self.world.actors if a.key == DISPATCHER)
+        receiver = next(a for a in self.world.actors if a.key == holder)
+        return PostBinding(ports, self.world.binding, sender, receiver)
+
+    def post_for(self, snapshot, choice):
+        return self.post_binding(snapshot, choice.holder)
+
+    def prepare(self, board, msg, sender):
+        body = boards.format_message(msg, extra_types=EXTRA)
+        marker = "message_id: " + msg.message_id
+        request = json.dumps({"body": body}, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("ascii")
+        repo, poster = board.repository.lower(), sender.provider_author.lower()
+        spec = SendSpec(marker, repo, marker,
+                        Destination("github", f"/repos/{repo}/issues/{board.root_issue}/comments", poster, poster),
+                        content_digest(request), marker)
+        return safe_send(spec, request, store=self.store.safe_send, transport=FakeHBTransport(self, body),
+                         authorize_send=lambda actual, data: actual == spec and data == request,
+                         authorize_lookup=lambda actual, _: actual == spec,
+                         credentials=lambda destination: Credentials(destination))
+
+    def commit(self, plan, op, *, task=None, ids=None):
+        return commit_admission(plan, op, self.store, task=task, ids=ids,
+                                refresh=self.refresh, post_for=self.post_for)
+
+    def restart(self):
+        self.store = CapacityStore(self.manifest, self.binding, extra_types=EXTRA)
+
+    def seed(self, receipt):
+        # Fixture history, not a proof of an earlier admission. Use the actual
+        # durable ledger and guard. Seed starts belong to a prior slot.
+        slot = json.dumps(["lane:alpha", "dispatcher-alpha/g1", "prior-slot", "schedule-v1"],
+                          separators=(",", ":"))
+        with self.store.guard(receipt.task) as guard:
+            with self.store.pool_lock(guard, receipt.pool, receipt.task):
+                rev = self.store.observe_capacity(None, receipt.pool, {}).revision
+                self.store._persist(guard, receipt.pool, receipt, fingerprint="fixture-history",
+                                   kind="start", slot=slot, revision=rev)
+
+    def chatless(self, nonce, task=TASK):
+        snapshot = self.snapshot()
+        binding = self.post_binding(snapshot, actor_key(ORCH))
+        event_id = chatless_event_id(snapshot.scope.workspace, task, nonce)
+        payload = {"version": 1, "event_id": event_id, "kind": "reserved", "run": RUN,
+                   "actor": DISPATCHER.ref, "subject": ORCH, "task": task, "attempt": event_id,
+                   "causes": [], "data": {"holder": ORCH, "base": BASE, "repository": "fixture/one",
+                       "route": "web", "binding": None, "operation_id": event_id,
+                       "chatless_role": actor_key(ORCH).role_ref}}
+        effect, spec, body = checked_post_spec(binding, "RESERVE", payload)
+        return snapshot, binding, payload, effect, spec, body
+
+    def register_chatless(self, guard, pack):
+        _, binding, payload, _, spec, body = pack
+        snap = self.snapshot()  # re-read authoritative state under the guard
+        return guard.register_chatless(payload["task"], snap, (), payload, spec, body=body,
+                                       board=binding.board, sender=binding.sender)
+
+
+def admitted(plan):
+    return [c.task for c in plan.admitted]
+
+
+def charge_tuple(snapshot, pool=POOL):
+    p = snapshot.allocations[pool]
+    return (p.active, p.reserved, p.unknown, p.total_charge, p.free)
+
+
+def with_charges(snapshot, charges, *, pool=POOL, used=None):
+    """Supply a typed shared projection for pure ordering/limit fixtures."""
+    projection = snapshot.allocations[pool]
+    p = CapacityProjection(pool, projection.coverage, tuple(charges), projection.limit,
+                           projection.used_starts if used is None else used)
+    return replace(snapshot, allocations={**snapshot.allocations, pool: p})
+
+
+def charge(i, lane="lane:alpha", route="web", component="active", pool=POOL):
+    return AllocationCharge(f"alloc-{i}", f"task:historical/{i}", "attempt-" + str(i),
+                            pool, lane, route, component)
+
+
+def resume_rig(test, *, cap=3, starts=1):
+    events = CASES["E01"]["input"]["events"][:4]
+    rig = Rig(test, raw=raw_manifest(cap=cap, lane_cap=cap, route_cap=cap, starts=starts))
+    trace = CASES["A08"]["input"]["cap_one_trace"]["durable_commit"]
+    receipt = capacity_receipt(trace, outcome="unknown", attempt="reserve-a1")
+    rig.seed(receipt)
+    rig.set_events(events)
+    return rig
+
+
+class ContractFixtures(unittest.TestCase):
+    def test_A01(self):
+        rig = resume_rig(self)
+        snapshot = rig.snapshot()
+        self.assertEqual(snapshot.tasks[TASK].phase, "resume-waiting")
+        self.assertEqual(snapshot.tasks[TASK].writer_charge, 0)
+        self.assertEqual(snapshot.allocations[POOL].total_charge, 0)
+        snapshot = with_charges(snapshot, [charge("alpha"), charge("beta", "lane:beta")])
+        plan = rig.plan(snapshot=snapshot)
+        self.assertEqual(admitted(plan), [TASK])
+        self.assertEqual(plan.admitted[0].kind, "resume")
+        self.assertIn("shared-cap", plan.refusals[S])
+        self.assertEqual((plan.usage[POOL]["before"], plan.usage[POOL]["projected"],
+                          plan.usage[POOL]["starts"]["lane:alpha"]), (2, 3, 0))
+
+    def test_A02(self):
+        rig = Rig(self, raw=raw_manifest(cap=1, lane_cap=3, route_cap=3, starts=1))
+        plan = rig.plan()
+        ids = OperationIds("alloc-a0", "ticket-a0", "reserve-a0")
+        first = rig.commit(plan, "op-a0", ids=ids)
+        self.assertFalse(first.replay)
+        refused = rig.plan()
+        self.assertTrue({"new-start-limit", "shared-cap"} <= set(refused.refusals[S]))
+        rig.restart()
+        self.assertTrue(rig.commit(plan, "op-a0", ids=ids).replay)
+        rig.set_events([normalize_e14(e) for e in CASES["E14"]["input"]["common_events"][:2]])
+        self.assertEqual(rig.snapshot().allocations[POOL].total_charge, 0)
+        plan2 = rig.plan()
+        self.assertIn("new-start-limit", plan2.refusals[S])
+        self.assertEqual(sum(rig.snapshot().capacity[POOL].used_starts.values()), 1)
+        self.assertEqual(len(rig.sent), 1)
+
+    def test_A03(self):
+        # Distinct project-scoped previews both see the final slot. A shared
+        # pool lock, not the TaskRef guard alone, serializes their commits.
+        for reverse in (False, True):
+            with self.subTest(reverse=reverse):
+                other = "task:beta/B-1"
+                rig = Rig(self, cards=[card(), card(other)], raw=raw_manifest(cap=1), revision=7)
+                p1, p2 = rig.plan(scope="project:alpha"), rig.plan(scope="project:beta")
+                self.assertEqual(admitted(p1), [TASK])
+                self.assertEqual(admitted(p2), [other])
+                barrier = Barrier(2)
+                pairs = [(p1, "race-a"), (p2, "race-b")]
+                if reverse:
+                    pairs.reverse()
+
+                def attempt(pair):
+                    barrier.wait(timeout=10)
+                    try:
+                        return rig.commit(*pair).receipt.operation_id
+                    except CapacityRefusal as exc:
+                        return exc.code
+
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    results = list(pool.map(attempt, pairs))
+                self.assertEqual(sum(result in {"race-a", "race-b"} for result in results), 1)
+                self.assertIn("stale-admission-plan", results)
+                self.assertEqual(len(rig.sent), 1)
+                self.assertEqual(rig.snapshot().capacity[POOL].revision, 8)
+                self.assertEqual(rig.snapshot().allocations[POOL].total_charge, 1)
+        for reverse in (False, True):
+            rig = Rig(self, cards=[card(), card(S, route="ember")],
+                      raw=raw_manifest(cap=1, disjoint=True, starts=1), revision=7)
+            plan = rig.plan()
+            self.assertEqual(set(admitted(plan)), {TASK, S})
+            order = [(TASK, "disjoint-a"), (S, "disjoint-b")]
+            if reverse:
+                order.reverse()
+            for task, op in order:
+                rig.commit(plan, op, task=task)
+            snap = rig.snapshot()
+            for pool in (POOL, OTHER_POOL):
+                self.assertEqual(snap.capacity[pool].revision, 8)
+                self.assertEqual(snap.allocations[pool].total_charge, 1)
+                self.assertEqual(sum(snap.capacity[pool].used_starts.values()), 1)
+            self.assertEqual(len(rig.sent), 2)
+
+    def test_stale_plan_source_and_operation_payload_refuse_before_post(self):
+        rig = Rig(self, raw=raw_manifest(cap=1))
+        old = rig.plan()
+        original = rig.world.observation
+        rig.world.observation = replace(original, identity=replace(original.identity, source_sha="c" * 40))
+        with self.assertRaises(CapacityRefusal) as error:
+            rig.commit(old, "stale-source")
+        self.assertEqual(error.exception.code, "stale-admission-plan")
+        self.assertEqual(rig.sent, [])
+        rig.world.observation = original
+        rig.commit(old, "same-operation")
+        with self.assertRaises(CapacityRefusal) as error:
+            rig.commit(old, "same-operation", ids=OperationIds("other-alloc", "other-ticket", "other-event"))
+        self.assertEqual(error.exception.code, "operation-collision")
+        self.assertEqual(len(rig.sent), 1)
+
+    def test_A04(self):
+        rig = Rig(self, raw=raw_manifest(route_state="held-until"))
+        self.assertEqual(admitted(rig.plan()), [])
+        self.assertIn("route-unavailable", rig.plan().refusals[TASK])
+        rig.at("2026-12-10T12:00:00Z")
+        self.assertIn(TASK, admitted(rig.plan()))
+        self.assertTrue(all(c.route == "web" for c in rig.plan().admitted))
+
+    def test_A05(self):
+        rig = Rig(self, raw=raw_manifest(starts=1))
+        plan = rig.plan()
+        self.assertEqual(admitted(plan), [TASK])
+        rig.commit(plan, "late-start")
+        self.assertEqual(admitted(rig.plan()), [])
+        self.assertIn("new-start-limit", rig.plan().refusals[S])
+        stale = replace(rig.context(), slot=replace(rig.slot, slot_id="missed-previous-slot",
+                                                    scheduled_for=utc("2026-12-10T09:42:00Z")))
+        self.assertIn("slot-unverified", rig.plan(context=stale).refusals[S])
+        self.assertEqual(sum(rig.snapshot().capacity[POOL].used_starts.values()), 1)
+        self.assertEqual(len(rig.sent), 1)
+
+    def test_A06(self):
+        rig = Rig(self, cards=[card(location="owner-computer"),
+              card(S, evidence_url="https://github.com/fixture/two/issues/1"),
+              card(B, repos=("fixture/one", "fixture/two"))])
+        plan = rig.plan()
+        self.assertEqual(admitted(plan), [S])
+        self.assertEqual(plan.admitted[0].repositories, ("fixture/one",))
+        self.assertEqual(plan.refusals[TASK], ("execution-location",))
+        self.assertEqual(plan.refusals[B], ("route-capability",))
+
+    def test_A07(self):
+        rig = Rig(self, cards=[card(), card(S, route="ember")], raw=raw_manifest(disjoint=True))
+        rig.store.paths[POOL].rename(rig.root / "state/offline")
+        snapshot = rig.snapshot()
+        plan = rig.plan(snapshot=snapshot)
+        self.assertIsNone(snapshot.allocations[POOL].free)
+        self.assertIn("capacity-coverage-unknown", plan.refusals[TASK])
+        self.assertEqual(admitted(plan), [S])
+        rig.commit(plan, "independent")
+        self.assertEqual(len(rig.sent), 1)
+        self.assertEqual(rig.snapshot().allocations[OTHER_POOL].total_charge, 1)
+
+    def test_A08(self):
+        rig = Rig(self, raw=raw_manifest(cap=1, route_cap=1, lane_cap=1, starts=2), revision=7)
+        plan = rig.plan()
+        ids = OperationIds("alloc-a1", "ticket-a1", "reserve-a1")
+        result = rig.commit(plan, "claim-a1", ids=ids)
+        self.assertEqual(result.receipt.outcome, "unknown")
+        self.assertEqual(rig.store.safe_send.read("message_id: reserve-a1").state, "attempted")
+        self.assertEqual(len(rig.sent), 1)
+        e02 = CASES["E02"]["input"]["events"]
+        for step, events, revision, components in (
+                ("unknown", [], 8, (0, 0, 1, 1, 0)),
+                ("visible", e02[:1], 8, (0, 1, 0, 1, 0)),
+                ("reopen", e02[:1], 9, (0, 1, 0, 1, 0)),
+                ("lagging-frontier", [], 9, (0, 0, 1, 1, 0)),
+                ("started", e02, 9, (1, 0, 0, 1, 0))):
+            with self.subTest(step=step):
+                rig.set_events(events)
+                if step == "reopen":
+                    snap = rig.snapshot()
+                    with rig.store.guard(TASK) as guard:
+                        receipt = rig.store.reconcile(guard, result.receipt, snap)
+                    self.assertEqual(receipt.verified_event_link["event_id"], "reserve-a1")
+                    rig.restart()
+                snapshot = rig.snapshot()
+                self.assertEqual(charge_tuple(snapshot), components)
+                self.assertEqual(snapshot.capacity[POOL].revision, revision)
+                self.assertEqual({c.allocation_id for c in snapshot.allocations[POOL].charges}, {"alloc-a1"})
+                self.assertEqual(sum(snapshot.capacity[POOL].used_starts.values()), 1)
+                self.assertEqual(snapshot.tasks[S].readiness, "READY")
+                self.assertEqual(snapshot.tasks[TASK].attempt is not None, bool(events))
+                before = rig.store.paths[POOL].read_bytes()
+                other = rig.plan(snapshot=snapshot)
+                self.assertIn("shared-cap", other.refusals[S])
+                with self.assertRaises(CapacityRefusal):
+                    rig.commit(other, "claim-other", task=S)
+                self.assertEqual(rig.store.paths[POOL].read_bytes(), before)
+                self.assertTrue(rig.commit(plan, "claim-a1", ids=ids).replay)
+                self.assertEqual(len(rig.sent), 1)
+        with self.assertRaises(CapacityRefusal):
+            CapacityStore(rig.manifest, replace(rig.binding, custody_identity=(0, 0)))
+        foreign = CapacityStore(rig.manifest, replace(rig.binding, store_ids={POOL: "other-store"}))
+        self.assertFalse(foreign.observe_capacity(None, POOL, {}).verified)
+        self.assertEqual(len(rig.sent), 1)
+
+    def test_A09(self):
+        row = CASES["E14"]["input"]
+        variants = {v["id"]: v for v in row["variants"]}
+        expected = {v["id"]: v for v in CASES["A09"]["expected"]["projections"]}
+        common = [normalize_e14(e) for e in row["common_events"]]
+
+        def history():
+            rig = Rig(self, cards=[card(), card(B, holder=WORKER2, binding="worker-2/g1", row_order=1),
+                                  card(C, row_order=2)],
+                      raw=raw_manifest(cap=1, lane_cap=1, route_cap=1, starts=4),
+                      now=row["as_of"], scheduled="2026-12-10T09:00:00Z",
+                      served="2026-12-10T09:00:00Z")
+            for target, op, ids, visible in (
+                (TASK, "op-a0", OperationIds("alloc-a0", "ticket-a0", "reserve-a0"), 2),
+                (TASK, "op-a1", OperationIds("alloc-a1", "ticket-a1", "reserve-a1"), 5),
+                (B, "op-b1", OperationIds("alloc-b1", "ticket-b1", "reserve-b1"), 7)):
+                rig.commit(rig.plan(), op, task=target, ids=ids)
+                rig.set_events(common[:visible])
+            self.assertEqual(sum(rig.snapshot().capacity[POOL].used_starts.values()), 3)
+            return rig
+
+        def check(rig, label):
+            snap = rig.snapshot()
+            want = expected[label]
+            self.assertEqual(charge_tuple(snap), tuple(want[k] for k in
+                             ("active", "reserved", "unknown", "total_charge", "free")))
+            self.assertEqual({c.allocation_id for c in snap.allocations[POOL].charges}, set(want["charge_ids"]))
+            self.assertEqual(sum(snap.capacity[POOL].used_starts.values()), want["used_starts"])
+            if want["over_cap"]:
+                self.assertGreater(snap.allocations[POOL].total_charge, snap.allocations[POOL].limit)
+            return snap
+
+        for label in ("baseline-full", "no-ticket", "stale-ticket", "wrong-attempt-ticket",
+                      "uncommitted-ticket", "repeated-observation", "b-stopped-a-unresolved"):
+            with self.subTest(label=label):
+                rig = history()
+                events = common + [normalize_e14(e) for e in variants[label]["append_events"]]
+                rig.set_events(events)
+                snapshot = check(rig, label)
+                if label == "baseline-full":
+                    self.assertEqual(snapshot.tasks[TASK].phase, "blocked")
+                    self.assertEqual(snapshot.tasks[TASK].writer_charge, 0)
+                else:
+                    self.assertTrue(snapshot.tasks[TASK].possible_writer)
+                    self.assertTrue(any(f.code == "allocation-unknown" for f in snapshot.findings))
+                plan = rig.plan(snapshot=snapshot)
+                self.assertEqual(admitted(plan), [])
+                with self.assertRaises(CapacityRefusal):
+                    rig.commit(plan, "unpermitted-resume", task=TASK)
+                self.assertEqual(len(rig.sent), 3)
+        rig = history()
+        # A valid request alone does not grant capacity while B is active.
+        resume = normalize_e14(variants["valid-slot-freed"]["append_events"][1])
+        rig.set_events(common + [resume])
+        self.assertIn("shared-cap", rig.plan().refusals[TASK])
+        with self.assertRaises(CapacityRefusal):
+            rig.commit(rig.plan(), "full-resume", task=TASK)
+        rig.set_events(common + [normalize_e14(e) for e in variants["valid-slot-freed"]["append_events"]])
+        check(rig, "valid-slot-freed")
+        plan = rig.plan()
+        self.assertEqual(admitted(plan), [TASK])
+        ids = OperationIds("alloc-resume-a1", "ticket-resume-a1", "admit-a1")
+        result = rig.commit(plan, "op-resume-a1", task=TASK, ids=ids)
+        self.assertEqual(result.receipt.attempt, "reserve-a1")
+        for label in ("valid-admitted", "valid-progress"):
+            rig.set_events(common + [normalize_e14(e) for e in variants[label]["append_events"]])
+            check(rig, label)
+        self.assertTrue(rig.commit(plan, "op-resume-a1", task=TASK, ids=ids).replay)
+        self.assertEqual(len(rig.sent), 4)
+
+
+class CustodyIndexCases(unittest.TestCase):
+    def test_unknown_chatless_retry_cross_route_and_exact_reconciliation(self):
+        rig = Rig(self, cards=[card(routes=("web", "ember")), card(S, route="ember")],
+                  raw=raw_manifest(cap=2, disjoint=True))
+        pack = rig.chatless("first")
+        with rig.store.guard(TASK) as guard:
+            self.assertTrue(rig.register_chatless(guard, pack))
+            with self.assertRaises(ValueError):
+                pack[3].apply()
+        rig.restart()
+        self.assertEqual(rig.store.safe_send.read(pack[4].operation_id).state,
+                         INDEX_ORACLES["attempted-without-event"]["safe_send_state"])
+        snapshot = rig.snapshot()
+        self.assertIsNone(snapshot.tasks[TASK].attempt)
+        self.assertEqual(snapshot.allocations[POOL].total_charge, 0)
+        with rig.store.guard(TASK) as guard:
+            self.assertFalse(rig.register_chatless(guard, pack))
+            self.assertEqual(guard.observe_chatless(TASK, snapshot)[0].resolved,
+                             INDEX_ORACLES["attempted-without-event"]["resolved"])
+            with self.assertRaises(CapacityRefusal):
+                rig.register_chatless(guard, rig.chatless("different"))
+        # Same task cannot be allocated in either route after the unknown
+        # chatless POST. A different task can still use the disjoint pool.
+        plan = rig.plan()
+        with self.assertRaises(CapacityRefusal):
+            rig.commit(plan, "worker-for-chatless", task=TASK)
+        rig.commit(plan, "unrelated-worker", task=S)
+        self.assertEqual(rig.sent.count(pack[4].operation_id), 1)
+        self.assertEqual(rig.snapshot().allocations[POOL].total_charge, 0)
+        # Provider now exposes the exact original checked body. Reconcile via
+        # the real public safe-send effect, not a guessed/edited board receipt.
+        body = pack[5]
+        created = "2026-12-10T11:00:00Z"
+        rig.world.native = [{"id": 1001, "body": body, "user": {"login": pack[1].sender.provider_author},
+                             "created_at": created, "updated_at": created}]
+        with rig.store.guard(TASK) as guard:
+            snap = rig.snapshot()
+            self.assertFalse(guard.observe_chatless(TASK, snap)[0].resolved)
+            pack[3].apply()  # attempted state permits lookup only
+            fresh = rig.snapshot()
+            self.assertEqual(guard.observe_chatless(TASK, fresh)[0].resolved,
+                             INDEX_ORACLES["confirmed-exact-event"]["resolved"])
+            self.assertIsNotNone(fresh.tasks[TASK].holder)
+            self.assertEqual(fresh.tasks[TASK].writer_charge, 0)
+            self.assertEqual(fresh.allocations[POOL].total_charge, 0)
+            with self.assertRaises(CapacityRefusal):
+                guard.verify(TASK, fresh, (POOL, OTHER_POOL))
+        self.assertEqual(rig.sent.count(pack[4].operation_id), 1)
+        # Exact evidenced release ends the chatless custody, not the index
+        # history. The same task can now be admitted on the worker route.
+        event_id = pack[2]["event_id"]
+        release = {"version": 1, "event_id": "release-chatless", "kind": "released",
+                   "run": RUN, "task": TASK, "attempt": event_id, "actor": DISPATCHER.ref,
+                   "subject": ORCH, "causes": [event_id],
+                   "data": {"holder": ORCH, "reason": "confirmed role release",
+                            "branches": [{"repository": "fixture/one", "branch": None, "head": None}],
+                            "notes": [], "stop_receipt": "fixture-chatless-release"},
+                   "observed_source": {"created_at": "2026-12-10T11:01:00Z"}}
+        rig.world.proofs = FakeProofs(extra=[release])
+        native = rig.world.native_comments([release])[0]
+        native["id"] = 1002
+        rig.world.native.append(native)
+        snap = rig.snapshot()
+        self.assertEqual(snap.tasks[TASK].phase, "released")
+        self.assertEqual(snap.tasks[TASK].writer_charge, 0)
+        self.assertIn(TASK, admitted(rig.plan(snapshot=snap)))
+        rig.commit(rig.plan(snapshot=snap), "worker-after-confirmed-release", task=TASK)
+        self.assertEqual(rig.sent.count(pack[4].operation_id), 1)
+
+    def test_orphan_and_definite_no_effect(self):
+        rig = Rig(self, raw=raw_manifest(cap=2))
+        pack = rig.chatless("not-sent")
+        rig.no_effect = True
+        with rig.store.guard(TASK) as guard:
+            self.assertTrue(rig.register_chatless(guard, pack))
+            with self.assertRaises(ValueError):
+                pack[3].apply()
+            self.assertEqual(rig.store.safe_send.read(pack[4].operation_id).state,
+                             INDEX_ORACLES["definite-no-effect"]["safe_send_state"])
+            snap = rig.snapshot()
+            self.assertTrue(guard.observe_chatless(TASK, snap)[0].resolved)
+            guard.verify(TASK, snap, (POOL,))
+            self.assertFalse(rig.register_chatless(guard, pack))
+        rig.no_effect = False
+        # A crash in the gap between link and safe-send receipt is unknown.
+        orphan = rig.chatless("orphan")
+        with rig.store.guard(TASK) as guard:
+            self.assertTrue(rig.register_chatless(guard, orphan))
+        rig.restart()
+        with rig.store.guard(TASK) as guard:
+            with self.assertRaises(CapacityRefusal) as error:
+                guard.observe_chatless(TASK, rig.snapshot())
+            self.assertEqual(error.exception.code, "custody-coverage-unknown")
+        self.assertEqual(rig.snapshot().allocations[POOL].total_charge, 0)
+        with self.assertRaises(CapacityRefusal):
+            rig.commit(rig.plan(), "worker-after-orphan", task=TASK)
+        self.assertEqual(len(rig.sent), 1)
+
+    def test_index_rejects_foreign_or_missing_linkage(self):
+        import sqlite3
+        from contextlib import closing
+        rig = Rig(self)
+        pack = rig.chatless("first")
+        with rig.store.guard(TASK) as guard:
+            self.assertTrue(rig.register_chatless(guard, pack))
+            with self.assertRaises(ValueError):
+                pack[3].apply()
+        # A foreign operation ID cannot be injected into another TaskRef's
+        # index, even if it is a valid operation in the real safe-send store.
+        with closing(sqlite3.connect(rig.store.index)) as db:
+            with db:
+                db.execute("UPDATE task_operations SET task=? WHERE operation_id=?", (S, pack[4].operation_id))
+        with self.assertRaises(CapacityRefusal):
+            with rig.store.guard(S):
+                self.fail("foreign linkage passed the guard")
+        self.assertEqual(len(rig.sent), 1)
+        with self.assertRaises(CapacityRefusal):
+            with rig.store.guard(TASK):
+                self.fail("misplaced original TaskRef linkage passed the guard")
+        # Replace (rather than merely remove) the old database: the
+        # provisioned pool headers still anchor the old file identity.
+        rig.store.index.rename(rig.store.index.with_suffix(".old"))
+        with closing(sqlite3.connect(rig.store.index)) as db:
+            with db:
+                db.execute("CREATE TABLE task_operations (workspace TEXT, task TEXT, operation_id TEXT UNIQUE)")
+        with self.assertRaises(CapacityRefusal):
+            with rig.store.guard(TASK):
+                self.fail("recreated empty index passed the guard")
+        rig.store.index.unlink()
+        with self.assertRaises(CapacityRefusal):
+            with rig.store.guard(TASK):
+                self.fail("missing index passed the guard")
+
+    def test_worker_first_refuses_chatless_and_other_route(self):
+        rig = Rig(self, cards=[card(routes=("web", "ember")), card(S, route="ember")],
+                  raw=raw_manifest(disjoint=True))
+        rig.commit(rig.plan(), "worker-first", task=TASK)
+        # Rebinding the same card to its other authorized route cannot
+        # hide its earlier pending allocation on a complete board.
+        alternate = card(routes=("web", "ember"), route="ember")
+        rig.world.cards = (alternate, *rig.world.cards[1:])
+        rig.world.observation = replace(rig.world.observation, cards=rig.world.cards)
+        self.assertIn("custody-conflict", rig.plan().refusals[TASK])
+        with self.assertRaises(CapacityRefusal):
+            rig.commit(rig.plan(), "other-route", task=TASK)
+        pack = rig.chatless("competing")
+        with rig.store.guard(TASK) as guard:
+            with self.assertRaises(CapacityRefusal):
+                rig.register_chatless(guard, pack)
+        self.assertEqual(len(rig.sent), 1)
+        self.assertEqual(rig.snapshot().allocations[POOL].total_charge, 1)
+
+    def test_worker_definite_no_effect_releases_start_and_charge(self):
+        rig = Rig(self, raw=raw_manifest(cap=1, starts=1))
+        rig.no_effect = True
+        plan = rig.plan()
+        result = rig.commit(plan, "refused")
+        self.assertEqual(result.receipt.outcome, "refused")
+        snap = rig.snapshot()
+        self.assertEqual(snap.allocations[POOL].total_charge, 0)
+        self.assertEqual(sum(snap.capacity[POOL].used_starts.values()), 0)
+        self.assertTrue(rig.commit(plan, "refused").replay)
+        self.assertEqual(len(rig.sent), 1)
+
+
+class ImportedBehaviorTests(unittest.TestCase):
+    def test_task_ready_lane_and_free_read_the_deployer_line_end_to_end(self):
+        rig = Rig(self, raw=raw_manifest(starts=1))
+        args = cli._parser().parse_args(["task", "ready", "lane:alpha", "--free", "--json"])
+        self.assertTrue(args.free)
+        calls = []
+        output = StringIO()
+        with redirect_stdout(output):
+            status = cli._task_admission_dispatch(args, SimpleNamespace(root=rig.root),
+                snapshot_provider=lambda inv: (calls.append(inv), rig.snapshot())[1],
+                context_provider=lambda inv: (calls.append(inv), rig.context())[1])
+        self.assertEqual(status, 0)
+        self.assertEqual(calls[0], calls[1])
+        self.assertEqual([x["task"] for x in json.loads(output.getvalue())["admitted"]], [TASK])
+        self.assertEqual(rig.sent, [])
+
+    def test_task_ready_free_account_count_skips_a_plan_another_lane_has_not_activated(self):
+        rig = Rig(self, cards=[card(active=False), card(S)])
+        self.assertEqual(admitted(rig.plan()), [S])
+        self.assertEqual(rig.plan().refusals[TASK], ("project-not-active",))
+
+    def test_task_ready_free_account_cap_reached_by_two_lanes_admits_nothing(self):
+        rig = Rig(self, raw=raw_manifest(cap=2))
+        snap = with_charges(rig.snapshot(), [charge("alpha"), charge("beta", "lane:beta")])
+        self.assertEqual(admitted(rig.plan(snapshot=snap)), [])
+        self.assertIn("shared-cap", rig.plan(snapshot=snap).refusals[TASK])
+
+    def test_task_ready_free_account_cap_with_room_for_one_admits_the_resume_first(self):
+        rig = resume_rig(self)
+        snap = with_charges(rig.snapshot(), [charge("alpha"), charge("beta", "lane:beta")])
+        self.assertEqual(admitted(rig.plan(snapshot=snap)), [TASK])
+        self.assertEqual(rig.plan(snapshot=snap).admitted[0].kind, "resume")
+
+    def test_task_ready_free_without_an_account_line_ignores_other_lanes(self):
+        rig = Rig(self, raw=raw_manifest(pool_unlimited=True, lane_cap=1, route_cap="unlimited"))
+        snap = with_charges(rig.snapshot(), [charge("beta", "lane:beta")])
+        self.assertEqual(admitted(rig.plan(snapshot=snap)), [TASK])
+        self.assertIn("lane-cap", rig.plan(snapshot=snap).refusals[S])
+
+    def test_task_ready_free_ember_holders_count_only_against_ember_cap(self):
+        rig = Rig(self, cards=[card(), card(S, route="ember")], raw=raw_manifest(disjoint=True))
+        snap = with_charges(rig.snapshot(), [charge("ember", route="ember", pool=OTHER_POOL)],
+                            pool=OTHER_POOL)
+        self.assertEqual(admitted(rig.plan(snapshot=snap)), [TASK])
+        self.assertIn("route-cap", rig.plan(snapshot=snap).refusals[S])
+
+    def test_task_ready_lane_free_skips_a_two_repository_card_unless_the_line_lists_it(self):
+        rig = Rig(self, cards=[card(repos=("fixture/one", "fixture/two")), card(S)])
+        self.assertEqual(admitted(rig.plan()), [S])
+        self.assertIn("route-capability", rig.plan().refusals[TASK])
+
+    def test_task_ready_lane_free_admits_every_two_repository_card_when_the_line_says_so(self):
+        rig = Rig(self, cards=[card(repos=("fixture/one", "fixture/two")),
+              card(S, repos=("fixture/two", "fixture/one"))], raw=raw_manifest(multi=True))
+        self.assertEqual(set(admitted(rig.plan())), {TASK, S})
+        for choice in rig.plan().admitted:
+            self.assertEqual(set(choice.bases), {"fixture/one", "fixture/two"})
+
+    def test_task_ready_lane_free_admits_a_card_whose_only_other_repository_is_a_link(self):
+        rig = Rig(self, cards=[card(evidence_url="https://github.com/fixture/two/issues/7")])
+        self.assertEqual(admitted(rig.plan()), [TASK])
+        self.assertEqual(rig.plan().admitted[0].repositories, ("fixture/one",))
+
+    def test_task_ready_free_blocked_holders_are_not_open_and_replies_go_before_starts(self):
+        rig = resume_rig(self, cap=1)
+        snap = rig.snapshot()
+        self.assertEqual(snap.tasks[TASK].writer_charge, 0)
+        self.assertEqual(admitted(rig.plan(snapshot=snap)), [TASK])
+        self.assertIn("shared-cap", rig.plan(snapshot=snap).refusals[S])
+
+    def test_task_ready_free_five_open_with_cap_six_admits_one(self):
+        rig = Rig(self, raw=raw_manifest(cap=6, lane_cap=6, route_cap=6))
+        snap = with_charges(rig.snapshot(), [charge(i) for i in range(5)])
+        self.assertEqual(admitted(rig.plan(snapshot=snap)), [TASK])
+        self.assertIn("shared-cap", rig.plan(snapshot=snap).refusals[S])
+
+    def test_task_ready_free_admits_resumes_before_starts_oldest_first(self):
+        rig = Rig(self, cards=[card(), card(S, priority=-1),
+                               card(B, holder=WORKER2, binding="worker-2/g1", priority=9)],
+                  raw=raw_manifest(cap=3))
+        first = deepcopy(CASES["E01"]["input"]["events"][:4])
+        earlier = deepcopy(first)
+        renamed = {e["event_id"]: e["event_id"] + "-b" for e in earlier}
+        for e in earlier:
+            e["task"], e["subject"], e["attempt"] = B, WORKER2, renamed[e["attempt"]]
+            if e["actor"] == HOLDER:
+                e["actor"] = WORKER2
+            e["event_id"] = renamed[e["event_id"]]
+            e["causes"] = [renamed[c] for c in e["causes"]]
+            for key, value in list(e["data"].items()):
+                if key == "holder":
+                    e["data"][key] = WORKER2
+                elif key == "binding":
+                    e["data"][key] = "worker-2/g1"
+                elif key in ("operation_id", "admission_ticket"):
+                    e["data"][key] = value + "-b"
+                elif key in ("stop_cause", "instruction_id"):
+                    e["data"][key] = renamed[value]
+            e["observed_source"]["created_at"] = e["observed_source"]["created_at"].replace("T09:", "T08:")
+        trace = CASES["A08"]["input"]["cap_one_trace"]["durable_commit"]
+        rig.seed(capacity_receipt(trace, outcome="unknown", attempt="reserve-a1"))
+        rig.seed(capacity_receipt({**trace, "operation_id": trace["operation_id"] + "-b",
+            "allocation_id": "alloc-b", "task": B, "worker_binding": "worker-2/g1",
+            "admission_ticket": trace["admission_ticket"] + "-b",
+            "expected_event_id": renamed["reserve-a1"]}, outcome="unknown", attempt=renamed["reserve-a1"]))
+        rig.world.proofs = FakeProofs(extra=earlier)
+        rig.set_events(earlier + first)
+        plan = rig.plan()
+        self.assertEqual(admitted(plan), [B, TASK, S])
+        self.assertEqual([c.kind for c in plan.admitted], ["resume", "resume", "start"])
+        self.assertEqual(plan.admitted[0].instruction.event_id, renamed["resume-r1"])
+        with self.assertRaises(CapacityRefusal) as error:
+            rig.commit(plan, "out-of-order-start", task=S)
+        self.assertEqual(error.exception.code, "admission-order")
+
+    def test_task_ready_free_counts_an_admitted_undelivered_resume_as_open(self):
+        rig = resume_rig(self, cap=1)
+        plan = rig.plan()
+        result = rig.commit(plan, "resume-once", task=TASK)
+        # No delivery/event has arrived; the durable unknown receipt still
+        # consumes one slot, not zero.
+        self.assertEqual(result.receipt.outcome, "unknown")
+        self.assertEqual(rig.snapshot().allocations[POOL].total_charge, 1)
+        self.assertIn("shared-cap", rig.plan().refusals[S])
+
+    def test_task_ready_free_seventh_resume_stays_queued_until_a_slot_opens(self):
+        rig = resume_rig(self, cap=6)
+        snapshot = rig.snapshot()
+        full = with_charges(snapshot, [charge(i, component="reserved") for i in range(6)])
+        self.assertIn("shared-cap", rig.plan(snapshot=full).refusals[TASK])
+        free = with_charges(snapshot, [charge(i, component="reserved") for i in range(5)])
+        self.assertEqual(admitted(rig.plan(snapshot=free)), [TASK])
+
+    def test_task_ready_free_limits_new_starts_per_tick(self):
+        rig = Rig(self, raw=raw_manifest(starts=1))
+        self.assertEqual(admitted(rig.plan()), [TASK])
+        self.assertIn("new-start-limit", rig.plan().refusals[S])
+
+
+if __name__ == "__main__":
+    unittest.main()

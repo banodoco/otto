@@ -214,9 +214,59 @@ class HB3SchedulePort:
         return tuple(sorted(facts, key=lambda f: f.scheduled_for))
 
 
-def bind_capacity_store(*args, **kwargs):
-    """Reserved registration hook for TD-2b; no store implementation in TD-7."""
-    raise NotImplementedError("capacity store binding is not installed")
+def bind_capacity_store(registry, factory, *, name="dispatch.capacity-store", context_for=None):
+    """Register the TD-2b observer through TD-7's existing named binding.
+
+    Call from the trusted workspace rules factory before bind_dispatch_rules.
+    A factory supplies the verified coordinator for this invocation; neither
+    registration nor the read adapter provisions or writes its stores.
+    """
+    from .dispatch_capacity import CapacityStore
+
+    if not isinstance(registry, RuleRegistry):
+        raise ValueError("capacity store requires DT-2 RuleRegistry")
+    if not callable(factory) and not isinstance(factory, CapacityStore):
+        raise ValueError("capacity store requires a verified store/factory")
+    readers = dict(registry.readers)
+    names = (name, "dispatch.admission-context") if context_for is not None else (name,)
+    if len(set(names)) != len(names) or any(
+            key in coll for key in names for coll in
+            (registry.readers, registry.predicates, registry.effects, registry.decisions)):
+        raise ValueError("duplicate capacity/admission registration")
+
+    class Observer:
+        def __init__(self, invocation):
+            self.invocation, self.store, self.error = invocation, None, None
+
+        def observe_capacity(self, invocation, pool_ref, board_frontiers):
+            if invocation is not self.invocation:
+                return CapacityObservation(pool_ref, None, None, None, None, "unavailable",
+                                           errors=("observer invocation mismatch",))
+            if self.store is None and self.error is None:
+                try:
+                    value = factory(invocation) if callable(factory) else factory
+                    if not isinstance(value, CapacityStore):
+                        raise ValueError("capacity store factory returned no verified store")
+                    self.store = value
+                except (OSError, ValueError, TypeError, AttributeError) as exc:
+                    self.error = str(exc)
+            if self.store is None:
+                return CapacityObservation(pool_ref, None, None, None, None, "unavailable",
+                                           errors=(self.error or "coordinator unavailable",))
+            return self.store.observe_capacity(invocation, pool_ref, board_frontiers)
+
+    readers[name] = RuleEntry(Observer, source="dispatch.capacity")
+    if context_for is not None:
+        if not callable(context_for):
+            raise ValueError("admission context must be a trusted invocation reader")
+        def context_reader(invocation):
+            from .dispatch_admission import AdmissionContext
+            value = context_for(invocation)
+            if not isinstance(value, AdmissionContext):
+                raise ValueError("admission context unavailable")
+            return StateRead(frozen({"context": value}))
+        readers["dispatch.admission-context"] = RuleEntry(context_reader, source="dispatch.capacity")
+    return RuleRegistry(frozen(readers), registry.predicates, registry.effects, registry.decisions)
 
 
 @dataclass(frozen=True)
