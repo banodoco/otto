@@ -629,7 +629,8 @@ def parse_manifest(raw, source):
         p.fail(("version",), "unsupported dispatch version; expected integer 1")
 
     bindings = p.table(raw["bindings"], ("bindings",), {"source", "cards", "actors", "authority", "boards", "proofs"},
-                       {"capacity_observer"})
+                       {"capacity_observer", "promotion", "decision_authority", "command_store",
+                        "command_inputs", "projection"})
     p.text(bindings["source"], ("bindings", "source"))
     p.rules(bindings, ("bindings",), set(bindings) - {"source"})
     scope = p.table(raw["scope"], ("scope",), {"source", "workspace", "release_lane_relation",

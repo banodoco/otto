@@ -80,6 +80,49 @@ class ProofPort(Protocol):
     def closure(self, invocation, card, event) -> EvidenceGrant | None: ...
 
 
+@dataclass(frozen=True)
+class ProofPortAdapter:
+    """Consumer of the workspace's verified proof and closure evidence."""
+    evidence: Callable
+    closure: Callable
+    run: Callable
+    proof: Callable
+
+
+@dataclass(frozen=True)
+class PromotionPort:
+    """Exact registered workspace ref effects and readbacks; never a Git implementation."""
+    select: Callable
+    prepare: Callable
+    readback: Callable
+    post_no_effect: Callable
+
+
+@dataclass(frozen=True)
+class DecisionAuthorityPort:
+    """Trusted, invocation-local recorded decision and authority adapters.
+
+    The workspace verifies original board provenance and the current scoped
+    deciding role. It returns no record on incomplete, disputed or stale
+    evidence. The consumer additionally matches the closed exact subject.
+    """
+    lookup: Callable
+    authorize: Callable
+    evidence: Callable
+    conditions: Callable
+
+
+def command_port(ports, invocation, name, expected):
+    binding = ports.manifest.bindings.get(name)
+    factory = ports.rules.get(binding)
+    if not callable(factory):
+        raise ValueError(f"unbound dispatch command port: {name}")
+    value = factory(invocation)
+    if not isinstance(value, expected):
+        raise ValueError(f"unverified dispatch command port: {name}")
+    return value
+
+
 class CapacityObservationPort(Protocol):
     def observe_capacity(self, invocation, pool_ref: str,
                          board_frontiers: Mapping) -> CapacityObservation: ...
