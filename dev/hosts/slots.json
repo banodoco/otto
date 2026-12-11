@@ -1,0 +1,83 @@
+{
+  "slots": [
+    {
+      "role": "otto-lead",
+      "run": "dispatch-mechanism",
+      "binding_id": "otto-lead-binding",
+      "generation": 1,
+      "session": "otto-lead",
+      "timezone": "Europe/Berlin",
+      "recurrence": "hourly",
+      "due_minutes": [
+        52
+      ],
+      "scope": "Dispatch-mechanism release lead (board #174)",
+      "check_in": "Read dev/releases/dispatch-mechanism.md Check-ins and serve due cross-lane items",
+      "resource_policy": "One writer per tab"
+    },
+    {
+      "role": "transitions-dispatch-orchestrator",
+      "run": "dispatch-mechanism",
+      "binding_id": "transitions-dispatch-orchestrator-binding",
+      "generation": 1,
+      "session": "transitions-dispatch-orchestrator",
+      "timezone": "Europe/Berlin",
+      "recurrence": "hourly",
+      "due_minutes": [
+        2,
+        32
+      ],
+      "scope": "Transitions-and-dispatch lane (board #175)",
+      "check_in": "Read dev/releases/dispatch-mechanism/briefs/transitions-and-dispatch.md and serve its due queue",
+      "resource_policy": "No browser; opens no chats"
+    },
+    {
+      "role": "transitions-dispatch-manager",
+      "run": "dispatch-mechanism",
+      "binding_id": "transitions-dispatch-manager-binding",
+      "generation": 1,
+      "session": "transitions-dispatch-manager",
+      "timezone": "Europe/Berlin",
+      "recurrence": "hourly",
+      "due_minutes": [
+        12,
+        42
+      ],
+      "scope": "Transitions-and-dispatch dispatcher for declared-transitions and task-dispatch-and-flow",
+      "check_in": "Read the transitions-and-dispatch brief and serve admitted cards at :12 and :42",
+      "resource_policy": "OMP browser relay in own tabs under the lane sentinel; one writer per tab"
+    },
+    {
+      "role": "boards-hosts-orchestrator",
+      "run": "dispatch-mechanism",
+      "binding_id": "boards-hosts-orchestrator-binding",
+      "generation": 1,
+      "session": "omp-local-boards-hosts-orchestrator-20261210",
+      "timezone": "Europe/Berlin",
+      "recurrence": "hourly",
+      "due_minutes": [
+        17,
+        47
+      ],
+      "scope": "Boards-and-hosts lane (board #176)",
+      "check_in": "Read dev/releases/dispatch-mechanism/briefs/boards-and-hosts.md and serve its due queue",
+      "resource_policy": "No browser; opens no chats"
+    },
+    {
+      "role": "boards-hosts-manager",
+      "run": "dispatch-mechanism",
+      "binding_id": "boards-hosts-manager-binding",
+      "generation": 1,
+      "session": "boards-hosts-manager",
+      "timezone": "Europe/Berlin",
+      "recurrence": "hourly",
+      "due_minutes": [
+        27,
+        57
+      ],
+      "scope": "Boards-and-hosts dispatcher for agent-hosts-and-boards and declared workspace shapes",
+      "check_in": "Read the boards-and-hosts brief and serve admitted cards at :27 and :57",
+      "resource_policy": "OMP browser relay in own tabs under the lane sentinel; one writer per tab"
+    }
+  ]
+}

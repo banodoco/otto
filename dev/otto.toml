@@ -97,3 +97,8 @@ PREFLIGHT-COMPLETE = "A manager's launch preflight finished, including the board
 [delivery]
 planning_origins = ["https://github.com/banodoco/otto.git", "https://github.com/banodoco/otto"]
 planning_ref = "refs/heads/main"
+
+# Hosts, slots and health (HB-8): this declaration schema has no host,
+# slot or health table, so this workspace declares them beside it in
+# hosts/slots.json (otto host schedule --slot-table) and
+# hosts/health.json (otto board health --settings); see hosts/README.md.
