@@ -410,6 +410,16 @@ def proof_receipt(session, port, row):
             (not row.get("workflow") or row["workflow"] == receipt.workflow) and
             (not original[0].get("workflow") or original[0]["workflow"] == receipt.workflow),
             "proof-binding", "receipt does not bind this repository, proof and current referenced subject")
+    reservation = next((e for e in session.snapshot.events if e.kind == "reserved" and
+                        e.task == session.task and e.attempt == proof.attempt), None)
+    require(reservation is not None, "proof-binding", "original reservation evidence unavailable")
+    if reservation.data["repository"].lower() == receipt.repository:
+        require(reservation.data["base"] == receipt.base,
+                "proof-binding", "proof base differs from original reservation")
+    if proof.attempt == session.state.attempt:
+        facts = card_admission(session.state.card, session.ports.manifest)
+        require(facts.bases.get(receipt.repository) == receipt.base,
+                "proof-binding", "proof base differs from declared repository base")
     return receipt, proof
 
 
@@ -790,6 +800,8 @@ def claim_effects(session, plan):
         board, payload = plan.request
         eid = payload["event_id"]
         initial = checked_request(session, board, plan.holder, payload, note=note)
+        preview = (observed_request(session, plan.replay)[0]
+                   if plan.replay is not None and hasattr(plan.replay, "evidence") else initial[2])
         def apply():
             with session.store.guard(session.task) as guard:
                 current = session.fresh()
@@ -816,7 +828,7 @@ def claim_effects(session, plan):
                 require(any(i.operation_id == spec.operation_id and i.resolved for i in receipts),
                         "custody-conflict", "chatless reservation remains unresolved")
                 return "reservation " + event.event_id if first else None
-        effect = Effect("guarded chatless reservation", "post", lambda: preflight(initial[2]), apply)
+        effect = Effect("guarded chatless reservation", "post", lambda: preflight(preview), apply)
     return (effect, *projection_effects(session, "reserved", eid, note, holder=plan.holder))
 
 
@@ -829,7 +841,7 @@ def projection_effects(session, kind, eid, note="", holder=None):
     require(callable(prepare), "projection-unavailable", "registered projection effect factory required")
     text = ("notes before claim on reservation " + eid + "; holder: " + holder.ref
             if kind == "reserved" and note else "")
-    if kind == "released":
+    if kind == "released" and note:
         text = "notes on release " + eid
     planned = prepare(session.invocation, session.task, kind, eid, text)
     def apply():
@@ -860,7 +872,9 @@ def release_effects(session, plan):
                 guard.observe_releases(current.task, current.snapshot)
                 reconcile_post(current, effect, spec)
                 return None
-        return (Effect("reconcile original release", "post", lambda: preflight(effect), reconcile),)
+        return (Effect("reconcile original release", "post", lambda: preflight(effect), reconcile),
+                *projection_effects(session, "released", plan.replay.event_id,
+                                    note=bool(plan.replay.data["notes"])))
     board, payload = plan.request
     eid = payload["event_id"]
     initial = checked_request(session, board, plan.holder, payload, reply=payload["causes"][0])
@@ -898,7 +912,7 @@ def release_effects(session, plan):
                     "custody-conflict", "release result not confirmed")
             return "release " + event.event_id if old is None else None
     return (Effect("guarded release", "post", lambda: preflight(initial[2]), apply),
-            *projection_effects(session, "released", eid))
+            *projection_effects(session, "released", eid, note=bool(payload["data"]["notes"])))
 
 
 def acceptance_request(session, plan):
@@ -990,6 +1004,8 @@ def register_command_decisions(registry):
         if name in decisions:
             raise ValueError("duplicate command decision registration " + name)
         decisions[name] = RuleEntry(decision_rule(kind), source=SOURCE)
+    if "dispatch.known-red" not in decisions:
+        decisions["dispatch.known-red"] = RuleEntry(known_red_decision, source=SOURCE)
     return RuleRegistry(registry.readers, registry.predicates, registry.effects, frozen(decisions))
 
 

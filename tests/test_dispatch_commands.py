@@ -130,8 +130,11 @@ class Fixture:
         self.fail_unknown = set()
         self.notes = ()
         self.stop_receipt = "stopped-1"
-        self.branches = BRANCHES
+        self.branches = BRANCHES + (({"repository": "fixture/two", "branch": "task/alpha/A-1",
+                                     "head": "d"*40},) if multi else ())
         self.accepted_claims = ()
+        self.known_red = {"entries": (), "authorized_deciders": ()}
+        self.projection_unheld = False
         self.claim_responsibilities = {}
         self.closure = "close-1"
         self._write_workspace()
@@ -214,7 +217,8 @@ class Fixture:
             self.projections.append(value)
             return "projection " + task
         return Effect("fixture projection " + kind, "change",
-                      lambda: self.progress.get(task) != value, apply)
+                      lambda: self.progress.get(task) != value and
+                      not (kind == "released" and self.projection_unheld and not text), apply)
 
     def ports_for(self, inv):
         registry = bind_capacity_store(RuleRegistry(), self.rig.store, name="fixture.capacity",
@@ -224,7 +228,8 @@ class Fixture:
         rules = {**current.rules, "fixture.command_store": lambda _: self.rig.store,
                  "fixture.command_inputs": self.inputs, "fixture.projection": lambda _: self.prepare_projection,
                  "fixture.promotion": self.promotion_port, "fixture.decision_authority": self.decision_port,
-                 "fixture.command-authority": lambda *args: True}
+                 "fixture.command-authority": lambda *args: True,
+                 "fixture.known-red": lambda inv: self.known_red}
         return replace(current, capacity_observer=observer, read_proofs=self.proof_port,
                        prepare_board_post=self.prepare, rules=rules,
                        fresh_factory=self.ports_for)
@@ -456,7 +461,7 @@ class Fixture:
         return [m for m in messages if kind is None or m.message_type == kind]
 
 
-class CommandCases(unittest.TestCase):
+class CommandAssertions:
     def accepted(self, receipt):
         self.assertTrue(receipt.ok, receipt.render())
         return receipt
@@ -493,7 +498,8 @@ class CommandCases(unittest.TestCase):
         self.assertEqual(f.venue.applied, [])
         self.assertEqual(f.messages("MERGED"), [])
 
-    def test_C01_aggregate_independent_refusals(self):
+class ContractFixtures(CommandAssertions, unittest.TestCase):
+    def test_C01(self):
         f = self.proof(claims=["not-owned"])
         f.actor = HOLDER_KEY
         f.runs.clear()
@@ -506,7 +512,7 @@ class CommandCases(unittest.TestCase):
         self.assertEqual(f.preparations, 0)
         self.assert_no_promotion(f)
 
-    def test_C02_release_retains_notes_and_distinct_attempts_at_same_head(self):
+    def test_C02(self):
         f = self.fixture()
         self.accepted(f.claim())
         first = self.assert_custody(f, HOLDER).attempt
@@ -526,7 +532,7 @@ class CommandCases(unittest.TestCase):
         self.assertEqual(len(f.rig.sent), before)
         self.assertEqual(len(releases), 2)
 
-    def test_C03_real_overlapping_claims_cross_pool_and_unknown_first_post(self):
+    def test_C03(self):
         for first_route, first_mode in (("web", "confirmed"), ("ember", "confirmed"), ("web", "unknown")):
             with self.subTest(first_route=first_route, mode=first_mode):
                 raw = raw_commands(disjoint=True, cap=1, starts=1)
@@ -594,7 +600,7 @@ class CommandCases(unittest.TestCase):
         self.assertEqual(missing.snapshot().capacity[OTHER_POOL].receipts, ())
         self.assertEqual(sum(missing.snapshot().capacity[OTHER_POOL].used_starts.values()), 0)
 
-    def test_C04_board_close_and_release_before_projection(self):
+    def test_C04(self):
         f = self.fixture()
         f.history(closed=True)
         self.refused(f.claim(), "task-closed")
@@ -605,7 +611,7 @@ class CommandCases(unittest.TestCase):
         self.assertIsNone(g.snapshot().tasks[TASK].holder)
         self.accepted(g.claim(operation="after-external-release"))
 
-    def test_C05_partial_multi_repo_promotion_and_exact_retry(self):
+    def test_C05(self):
         f = self.proof(multi=True)
         f.fail_before.add("fixture/two")
         receipt = self.refused(f.accept())
@@ -620,7 +626,7 @@ class CommandCases(unittest.TestCase):
         self.assertEqual(len(f.venue.applied), 2)
         self.assertEqual(len(f.rig.sent), 1)
 
-    def test_C06_lost_post_reconciles_exact_original(self):
+    def test_C06(self):
         f = self.proof()
         f.post_mode = "unknown"
         self.refused(f.accept())
@@ -635,7 +641,7 @@ class CommandCases(unittest.TestCase):
         self.assertEqual(len(f.rig.sent), 1)
         self.assertEqual(len(f.venue.applied), 1)
 
-    def test_C07_all_preflight_and_dry_run_no_effects(self):
+    def test_C07(self):
         f = self.proof(multi=True)
         receipt = self.accepted(f.accept(dry_run=True))
         self.assertEqual(receipt.status, "dry-run")
@@ -649,6 +655,11 @@ class CommandCases(unittest.TestCase):
 
     def test_114_exact_scoped_orchestrator_self_claim(self):
         f = self.fixture()
+        for actor in (replace(ORCHESTRATOR, binding_generation=2),
+                      actor_key("actor:beta/orchestrator/session-orch-b/g1")):
+            f.actor = actor
+            self.refused(f.claim(actor.ref, "foreign"), "actor-not-allowed")
+            self.assertIsNone(f.snapshot().tasks[TASK].holder)
         f.actor = ORCHESTRATOR
         self.refused(f.claim(HOLDER), "actor-not-allowed")
         self.assertIsNone(f.snapshot().tasks[TASK].holder)
@@ -725,7 +736,10 @@ class CommandCases(unittest.TestCase):
         self.assertEqual(msg.body, "payload: " + f.rig.manifest.forms.render("RESERVE", p))
 
     def test_removed_row_release_and_transfer(self):
-        f = self.proof()
+        f = self.fixture()
+        f.rig.seed(capacity_receipt(CASES["A08"]["input"]["cap_one_trace"]["durable_commit"],
+                                  outcome="unknown", attempt="reserve-a1"))
+        f.rig.set_events(deepcopy(CASES["E04"]["input"]["events"][:2]))
         f.remove_card()
         self.accepted(f.release(attempt="reserve-a1"))
         state = f.snapshot().tasks[TASK]
