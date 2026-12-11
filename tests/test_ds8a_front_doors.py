@@ -18,7 +18,13 @@ from otto.records import load_records
 from otto.tables import select_table
 
 SOURCE = Path(__file__).resolve().parents[1]
-BASE = "4365cde1425bafee2ccabd50a6d9ba2b87a5b9dd"
+# Actions checks out a shallow PR merge commit: its first parent is the exact
+# main baseline. Local task checkouts retain the pinned main commit instead.
+BASE = os.environ.get(
+    "DS8A_BASE_HEAD",
+    "HEAD^1" if os.environ.get("GITHUB_ACTIONS") == "true"
+    else "4365cde1425bafee2ccabd50a6d9ba2b87a5b9dd",
+)
 
 CONFIG = '''version = 1
 [workspace]
