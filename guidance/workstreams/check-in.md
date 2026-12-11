@@ -32,4 +32,4 @@ Leads, orchestrators and managers post one STATUS on their own board at the [che
 
 ## Prove resume
 
-Every continuing manager and every continuing Claude role establishes its own supported scheduled task at start-up using the [scheduler offset](../settings.md#scheduler-offset), checks that it fires, and never disables another session's task. Use the [host mechanics](../references/environments/session-liveness.md) only where verified and authorized. If a host cannot wake, name the manual receiver instead. ChatGPT task sessions post BLOCKED rather than claiming an unsupported wake.
+Every continuing manager and continuing role establishes its own supported scheduled task at start-up using the [scheduler offset](../settings.md#scheduler-offset), checks that it fires, and never disables another session's task. Use the [host mechanics](../references/environments/session-liveness.md) only where verified and authorized. If a host cannot wake, name the manual receiver instead. A task session without a supported wake posts BLOCKED rather than claiming an unsupported wake.
