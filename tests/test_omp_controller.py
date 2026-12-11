@@ -62,12 +62,26 @@ for line in sys.stdin:
         sys.exit(7)
     if q["type"] == "get_state":
         messages = [x for x in rows() if x["type"] == "message"]
-        respond(q, dict(sessionId=header()["id"] if m != "wrong-session" else str(uuid.uuid4()),
-                   sessionFile=str(path) if m != "wrong-file" else str(path)+".other",
-                   isStreaming=m == "busy", isCompacting=False, queuedMessageCount=0,
-                   messageCount=len(messages)))
+        # The fixture completes its own delayed prompt on a later RPC read.
+        if m == "complete-late" and messages and messages[-1]["message"]["role"] == "user":
+            append("assistant", "RUN-STATUS: WAITING", messages[-1]["id"])
+            messages = [x for x in rows() if x["type"] == "message"]
+        state = dict(sessionId=header()["id"] if m != "wrong-session" else str(uuid.uuid4()),
+                     sessionFile=str(path) if m != "wrong-file" else str(path)+".other",
+                     isStreaming=m == "busy", isCompacting=False, queuedMessageCount=0,
+                     messageCount=len(messages))
+        if m == "missing-count":
+            state.pop("messageCount")
+        if m == "bad-count":
+            state["messageCount"] += 1
+        respond(q, state)
     elif q["type"] == "get_messages":
-        respond(q, dict(messages=[x["message"] for x in rows() if x["type"] == "message"]))
+        messages = [x["message"] for x in rows() if x["type"] == "message"]
+        if m == "unstable-history":
+            append("assistant", "RUN-STATUS: DONE", "unrelated-parent")
+        if m == "mismatched-readback" and messages:
+            messages[-1] = dict(role="assistant", content="RUN-STATUS: DONE")
+        respond(q, dict(messages=messages))
     elif q["type"] == "prompt":
         if m == "exit-prompt":
             sys.exit(7)
@@ -75,7 +89,8 @@ for line in sys.stdin:
             continue  # no native history or acknowledgement
         previous = [x["id"] for x in rows() if x["type"] == "message"]
         u = append("user", q["message"], previous[-1] if previous else None)
-        append("assistant", "RUN-STATUS: WAITING", u)
+        if m != "accepted-only":
+            append("assistant", "RUN-STATUS: WAITING", u)
         if m != "lost-ack":
             respond(q)
     else:
@@ -445,6 +460,204 @@ class ControllerTransportTest(unittest.TestCase):
         self.assertTrue(BindingStore(self.state).schedule_accounted(b.binding_id, 1))
         self.start(successor)
         self.assertEqual(self.adapter.stop(successor).status, DeliveryStatus.ACCEPTED)
+
+    def test_receipt_persistence_failure_after_submission_is_unknown(self):
+        # Both call paths, before and after the atomic store replacement. A
+        # storage error must not be reported as affirmative non-submission.
+        for path in ("deliver", "reconcile"):
+            for after_write in (False, True):
+                with self.subTest(path=path, after_write=after_write):
+                    b = self.binding(bid="storage-" + path + str(after_write),
+                                     actor="storage-" + path + str(after_write))
+                    self.start(b)
+                    text = "disposable persistence failure"
+                    digest = hashlib.sha256(text.encode()).hexdigest()
+                    if path == "reconcile":
+                        self.mode(b, "ambiguous")
+                        self.assertEqual(self.deliver(b, text=text).status, DeliveryStatus.UNKNOWN)
+                        entry = self.store.journal_find(b.binding_id, 1, "message")
+                        with self.path(b).open("a") as f:
+                            f.write(json.dumps({"type": "message", "id": "accepted-user", "parentId": None,
+                                "message": {"role": "user", "content": entry["payload"]}}) + "\n")
+                            f.write(json.dumps({"type": "message", "id": "accepted-reply", "parentId": "accepted-user",
+                                "message": {"role": "assistant", "content": "RUN-STATUS: WAITING"}}) + "\n")
+                        self.mode(b, "normal")
+                    original_save = BindingStore._save_locked
+                    failed = []
+                    def fail_settlement(store, data):
+                        target = next((e for e in data["journal"].values()
+                                       if e["binding_id"] == b.binding_id and e.get("state") == "woken"), None)
+                        if target and not failed:
+                            failed.append(target["attempt_id"])
+                            if after_write:
+                                original_save(store, data)
+                            raise OSError("fixture: receipt persistence failed")
+                        return original_save(store, data)
+                    with patch.object(BindingStore, "_save_locked", fail_settlement):
+                        result = (self.deliver(b, text=text) if path == "deliver"
+                                  else self.adapter.reconcile(b, "message", digest))
+                    self.assertEqual(len(failed), 1)
+                    self.assertEqual(result.status, DeliveryStatus.UNKNOWN, result.reason)
+                    self.assertEqual(result.receipt, "")
+                    durable = BindingStore(self.state).journal_find(b.binding_id, 1, "message")
+                    self.assertEqual(durable["attempt_id"], failed[0])
+                    self.assertIn(durable["state"], ("pending", "unknown", "woken"))
+                    self.assertEqual(durable["state"] == "woken", after_write)
+                    self.assertEqual(len(self.prompts(b)), 1)
+                    fresh = get_adapter("omp-controller", store=BindingStore(self.state))
+                    # Visible replacement bytes aren't permission to claim a
+                    # durable receipt while the storage failure persists.
+                    if after_write:
+                        failed.clear()
+                        with patch.object(BindingStore, "_save_locked", fail_settlement):
+                            still_unknown = fresh.reconcile(b, "message", digest)
+                        self.assertEqual(still_unknown.status, DeliveryStatus.UNKNOWN)
+                        self.assertEqual(still_unknown.receipt, "")
+                        self.assertEqual(failed, [durable["attempt_id"]])
+                    recovered = fresh.reconcile(b, "message", digest)
+                    self.assertEqual(recovered.status, DeliveryStatus.WOKEN, recovered.reason)
+                    self.assertEqual(json.loads(recovered.receipt)["attempt"], failed[0])
+                    self.assertEqual(fresh.deliver(b, "message", digest, text).receipt, recovered.receipt)
+                    if after_write:
+                        self.assertEqual(recovered.receipt, durable["receipt"])
+                    self.assertEqual(len(self.prompts(b)), 1)
+                    self.assertFalse(self.store.has_unresolved_delivery(b.binding_id, 1))
+                    self.assertEqual(fresh.stop(b).status, DeliveryStatus.ACCEPTED)
+
+    def test_prepared_same_session_successor_checks_archived_stopped_predecessor(self):
+        b = self.binding()
+        self.start(b)
+        self.assertEqual(self.deliver(b).status, DeliveryStatus.WOKEN)
+        pid = self.process(b)["pid"]
+        self.assertEqual(self.adapter.stop(b).status, DeliveryStatus.ACCEPTED)
+        self.assertTrue(self.absence(b))
+        self.assertTrue(self.retire(b))
+        self.assertEqual(self.adapter.observe(b).status, LivenessStatus.STOPPED)
+        self.assertTrue(self.adapter.shutdown())
+        self.servers[0][0].join(3)
+        self.store = BindingStore(self.state)
+        self.adapter = self.serve(self.store)
+        successor = Binding.from_dict(b.to_dict() | {"generation": 2, "owned": False, "custody": ""})
+        self.assertTrue(self.store.put_binding(successor))
+        self.assertTrue(self.store.first_custody_ready(successor))
+        wrong = self.adapter.start(successor, **self.handoff(successor))
+        self.assertEqual(wrong.status, DeliveryStatus.REFUSED, wrong.reason)
+        self.assertIn("exact recorded stopped predecessor", wrong.reason)
+        self.assertIsNone(self.process(successor))
+        self.assertEqual(len(self.prompts(b)), 1)
+        self.start(successor, predecessor_pid=pid)
+        self.assertEqual(self.process(successor)["predecessor"]["pid"], pid)
+        self.assertEqual(self.deliver(b).status, DeliveryStatus.REFUSED)
+        before = self.store.heartbeat(b.binding_id)
+        self.assertEqual(self.adapter.heartbeat(b, self.store).status, LivenessStatus.BLOCKED)
+        self.assertEqual(self.store.heartbeat(b.binding_id), before)
+        self.assertEqual(self.adapter.stop(successor).status, DeliveryStatus.ACCEPTED)
+        # Independently prepared successor with the same UUID but a different
+        # canonical file is not the recorded stopped native session either.
+        other = self.binding(bid="uri-slot", actor="uri-role")
+        self.start(other)
+        other_pid = self.process(other)["pid"]
+        self.assertEqual(self.adapter.stop(other).status, DeliveryStatus.ACCEPTED)
+        self.assertTrue(self.absence(other))
+        self.assertTrue(self.retire(other))
+        alias = self.root / "different-session-file.jsonl"
+        alias.write_text(self.path(other).read_text())
+        bad = Binding.from_dict(other.to_dict() | {"generation": 2, "owned": False,
+            "custody": "", "native_url": alias.as_uri()})
+        self.assertTrue(self.store.put_binding(bad))
+        denied = self.adapter.start(bad, **self.handoff(bad, predecessor_pid=other_pid))
+        self.assertEqual(denied.status, DeliveryStatus.REFUSED, denied.reason)
+        self.assertIn("exact recorded stopped predecessor", denied.reason)
+        self.assertIsNone(self.process(bad))
+        self.assertEqual(self.prompts(bad), [])
+
+    def test_terminal_observation_requires_current_generation_and_stable_native_turn(self):
+        b = self.binding()
+        self.start(b)
+        old = self.deliver(b)
+        self.assertEqual(old.status, DeliveryStatus.WOKEN)
+        self.assertEqual(self.adapter.observe(b).terminal_outcome, "WAITING")
+        pid = self.process(b)["pid"]
+        self.assertEqual(self.adapter.stop(b).status, DeliveryStatus.ACCEPTED)
+        self.assertTrue(self.absence(b))
+        self.assertTrue(self.retire(b))
+        retired = self.adapter.observe(b)
+        self.assertEqual(retired.status, LivenessStatus.STOPPED)
+        self.assertEqual(retired.terminal_outcome, "")
+        successor = Binding.from_dict(b.to_dict() | {"generation": 2, "owned": False, "custody": ""})
+        self.start(successor, predecessor_pid=pid)
+        idle = self.adapter.heartbeat(successor, self.store)
+        self.assertEqual(idle.status, LivenessStatus.UNKNOWN, idle.reason)
+        self.assertEqual(idle.terminal_outcome, "")
+        self.assertIsNotNone(idle.controller_heartbeat_at)
+        self.assertIsNone(idle.target_activity_at)
+        before = self.store.heartbeat(b.binding_id)
+        self.assertEqual(self.adapter.heartbeat(b, self.store).status, LivenessStatus.BLOCKED)
+        self.assertEqual(self.store.heartbeat(b.binding_id), before)
+        current = self.deliver(successor)
+        self.assertEqual(current.status, DeliveryStatus.WOKEN)
+        self.assertEqual(self.adapter.observe(successor).terminal_outcome, "WAITING")
+        history = self.path(successor).read_text()
+        for mode in ("missing-count", "bad-count", "mismatched-readback", "unstable-history"):
+            with self.subTest(mode=mode):
+                self.mode(successor, mode)
+                obs = self.adapter.observe(successor)
+                self.assertEqual(obs.status, LivenessStatus.UNKNOWN, obs.reason)
+                self.assertEqual(obs.terminal_outcome, "")
+                self.path(successor).write_text(history)
+        self.mode(successor, "normal")
+        self.assertEqual(self.adapter.observe(successor).terminal_outcome, "WAITING")
+        # RPC text without its durable response identity cannot establish an outcome.
+        no_id = [json.loads(line) for line in history.splitlines()]
+        no_id[-1].pop("id")
+        self.path(successor).write_text("".join(json.dumps(row) + "\n" for row in no_id))
+        missing = self.adapter.observe(successor)
+        self.assertEqual(missing.status, LivenessStatus.UNKNOWN)
+        self.assertEqual(missing.terminal_outcome, "")
+        self.path(successor).write_text(history)
+        # A newer unrelated user/assistant turn isn't an Otto current claim.
+        with self.path(successor).open("a") as f:
+            f.write(json.dumps({"type": "message", "id": "other-user", "parentId": None,
+                "message": {"role": "user", "content": "other turn"}}) + "\n")
+            f.write(json.dumps({"type": "message", "id": "other-response", "parentId": "other-user",
+                "message": {"role": "assistant", "content": "RUN-STATUS: DONE"}}) + "\n")
+        self.assertEqual(self.adapter.observe(successor).status, LivenessStatus.UNKNOWN)
+        self.assertEqual(self.adapter.observe(successor).terminal_outcome, "")
+        self.assertEqual(len(self.prompts(b)), 2)
+        self.assertEqual(self.adapter.stop(successor).status, DeliveryStatus.ACCEPTED)
+
+    def test_late_correlated_wake_preserves_accepted_receipt(self):
+        b = self.binding()
+        self.start(b)
+        self.mode(b, "accepted-only")
+        accepted = self.deliver(b)
+        self.assertEqual(accepted.status, DeliveryStatus.ACCEPTED, accepted.reason)
+        original = self.store.journal_find(b.binding_id, 1, "message")
+        self.assertIsNone(json.loads(accepted.receipt)["assistant_entry"])
+        self.assertFalse(self.adapter.capabilities(b)["wake"].supported)
+        self.assertEqual(self.adapter.observe(b).terminal_outcome, "")
+        self.mode(b, "complete-late")
+        fresh = get_adapter("omp-controller", store=BindingStore(self.state))
+        later = fresh.reconcile(b, "message", accepted.digest)
+        self.assertEqual(later.status, DeliveryStatus.ACCEPTED, later.reason)
+        self.assertEqual(later.receipt, accepted.receipt)
+        journal = BindingStore(self.state).journal_find(b.binding_id, 1, "message")
+        wake = journal.pop("controller_wake_evidence")
+        self.assertEqual(journal, original)
+        correlated = json.loads(wake["receipt"])
+        self.assertEqual(correlated["user_entry"], json.loads(accepted.receipt)["user_entry"])
+        self.assertEqual(correlated["attempt"], original["attempt_id"])
+        _, rows = controller._snapshot(b)
+        native = {row["id"]: row for row in rows}
+        self.assertEqual(native[correlated["assistant_entry"]]["parentId"], correlated["user_entry"])
+        cap = fresh.capabilities(b)["wake"]
+        self.assertTrue(cap.supported)
+        self.assertEqual(cap.evidence, wake["receipt"])
+        self.assertEqual(fresh.observe(b).terminal_outcome, "WAITING")
+        self.assertEqual(self.deliver(b).receipt, accepted.receipt)
+        self.assertEqual(BindingStore(self.state).journal_find(b.binding_id, 1, "message")["controller_wake_evidence"], wake)
+        self.assertEqual(len(self.prompts(b)), 1)
+        self.assertEqual(fresh.stop(b).status, DeliveryStatus.ACCEPTED)
 
     def test_cross_store_session_reservation_and_rpc_state_mismatch(self):
         b = self.binding()
