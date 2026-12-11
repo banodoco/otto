@@ -178,16 +178,23 @@ class GrandfatheringTests(unittest.TestCase):
                                      document=Path(document).name)
         self.write(owner_a, self.original + b"changed")
         for boundary in self.boundaries():
-            def evaluate(actual_workspace, actual_batch, scoped):
+            def evaluate(actual_workspace, actual_batch, declared):
                 self.assertIs(actual_workspace, workspace)
                 self.assertIs(actual_batch, batch)
+                self.assertEqual(declared, (table,))
                 self.assertEqual([r.ref.id for r in actual_batch.records
-                                  if scoped[0].applies_to(r)], ["a"])
-                return [f"{document}:3: authored finding"]
-            with patch.object(checks, "check_declared_tables", side_effect=evaluate):
+                                  if table.applies_to(r)], ["a", "b"])
+                # Same rendered message, two distinct owner occurrences.
+                findings = tuple(checks._DeclaredFinding(
+                    0, record.ref, f"{document}:3: authored finding")
+                    for record in records)
+                return checks._DeclaredEvaluation(findings, (), frozenset(),
+                                                  (), frozenset({document}))
+            with patch.object(checks, "_evaluate_declared_tables", side_effect=evaluate) as evaluator:
                 self.assertEqual(checks._check_grandfathered_batch(
                     workspace, batch, (table,), boundary, lambda: None),
                     [f"{document}:3: authored finding"])
+                evaluator.assert_called_once_with(workspace, batch, (table,))
 
 
     def test_owner_inputs_follow_each_declarations_bound_provenance(self):

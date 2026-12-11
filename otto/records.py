@@ -5,7 +5,11 @@ from dataclasses import dataclass, field
 import posixpath
 import re
 from types import MappingProxyType
-from typing import Mapping
+from typing import Mapping, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .checks import DeclaredTable
+    from .tables import LocatedRow
 from urllib.parse import urlparse
 
 from . import markdown
@@ -62,6 +66,9 @@ class RecordBatch:
     categories: Mapping[RecordRef, Mapping[str, str]] = field(default_factory=dict)
     dates: Mapping[RecordRef, Mapping[str, DeclaredDate]] = field(default_factory=dict)
     external_refs: tuple[RecordRef, ...] = ()
+    # None denotes the old, undeclared record path. An opted-in empty set is
+    # distinct: no located table row is eligible for a projection.
+    accepted_rows: tuple[tuple[DeclaredTable, LocatedRow], ...] | None = None
 
     def __post_init__(self):
         object.__setattr__(self, "categories", MappingProxyType({
@@ -69,6 +76,8 @@ class RecordBatch:
         object.__setattr__(self, "dates", MappingProxyType({
             ref: MappingProxyType(dict(values)) for ref, values in self.dates.items()}))
         object.__setattr__(self, "external_refs", tuple(self.external_refs))
+        if self.accepted_rows is not None:
+            object.__setattr__(self, "accepted_rows", tuple(self.accepted_rows))
 
     def resolver(self) -> IdResolver:
         return IdResolver((record.ref, record.source) for record in self.records)
@@ -726,6 +735,19 @@ def _bind_batch(workspace: Workspace, records, rows, boundaries) -> RecordBatch:
 
 
 def load_records(workspace: Workspace) -> RecordBatch:
+    """Read the workspace's bound batch, including opt-in validated rows.
+
+    The opt-in provider belongs to this loaded workspace and shares its one
+    canonical identity load with checks, graph consumers and view renderers.
+    Without declarations this retains the historical uncached reader.
+    """
+    provider = getattr(workspace, "_declared_provider", None)
+    if provider is not None:
+        return provider.served()
+    return _load_bound_records(workspace)
+
+
+def _load_bound_records(workspace: Workspace) -> RecordBatch:
     """Combine generic sources and one adapter batch, without graph semantics.
 
     Identity is loaded once; declared field bindings then produce the one

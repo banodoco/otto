@@ -459,6 +459,31 @@ class DeclaredTableTests(unittest.TestCase):
         self.write(f"releases/{name}.md", text)
         return text
 
+    def test_mixed_authored_roles_are_row_atomic_in_both_orders(self):
+        from dataclasses import replace
+        table = replace(CRITIQUES, columns=(
+            replace(CRITIQUES.columns[0], many=True), CRITIQUES.columns[1]))
+        for tokens in ("#7 (critique), #8 (idea)", "#8 (idea), #7 (critique)"):
+            with self.subTest(tokens=tokens):
+                text = ("# Tires\n\n## Critiques\n\n"
+                        "| Issue | Note |\n| --- | --- |\n"
+                        f"| {tokens} | refused |\n| #9 | sibling |\n")
+                self.write("campaigns/tires.md", text)
+                workspace = self.workspace()
+                batch = load_records(workspace)
+                self.assertEqual(checks.check_declared_tables(workspace, batch, (table,)), [
+                    "campaigns/tires.md:7: column 'Issue' role 'idea' "
+                    "disagrees with declared role 'critique'"])
+                emitted = checks.emit_declared_tables(workspace, batch, (table,))
+                self.assertEqual([(edge.target, edge.source_line)
+                                  for edge in emitted.relationships],
+                                 [(RecordRef("issue", f"{REPO}#9"), 8)])
+                self.assertEqual(emitted.external_refs,
+                                 (RecordRef("issue", f"{REPO}#9"),))
+                self.assertEqual([(declared, row.source.path, row.source.line)
+                                  for declared, row in emitted.accepted_rows],
+                                 [(table, "campaigns/tires.md", 8)])
+
     def test_issue_to_release_direction_gates_and_no_materialization(self):
         frozen = self.ledger_release("r1", "Frozen", [
             "| #7 | Frozen on 2026-01-01 |\n",
