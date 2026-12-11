@@ -131,7 +131,19 @@ class LocatedTableTests(unittest.TestCase):
             "plans/107-example/plan.md:7: unexpected table header "
             "('Unexpected', 'Wrong') in plans/107-example/plan.md (scope "
             "heading 'Posts' at plans/107-example/plan.md:1, table 'posts'); "
-            "declared header matched at plans/107-example/plan.md:3")
+            "expected header ('Deliverable', 'Channel'); declared header "
+            "matched at plans/107-example/plan.md:3")
+        only_wrong = ("## Posts\n\n"
+                      "| Channel | Planned | Status |\n"
+                      "| --- | --- | --- |\n"
+                      "| x | 2026-01-01 | draft |\n")
+        with self.assertRaises(LocatedError) as caught:
+            select_table(only_wrong, owner=OWNER, table="posts",
+                         header=("Deliverable", "Channel", "Planned", "Status"),
+                         heading="Posts")
+        self.assertIn("'Deliverable'", str(caught.exception))
+        self.assertIn("no table with the declared header is present",
+                      str(caught.exception))
         located = select_table(text, owner=OWNER, table="posts",
                                header=("Deliverable", "Channel"), heading="Posts",
                                layout="omit")
