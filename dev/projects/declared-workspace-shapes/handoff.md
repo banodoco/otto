@@ -1,10 +1,10 @@
 # DS-8 — Integrated installed proof and release handoff
 
-**Worker:** boards-hosts-shapes-DS-8-e2 (correction of e1's `c1789a6`/`adfc7ac` candidate after fresh review CHANGES REQUESTED), under boards-hosts-manager
-**Date:** 10 December 2026
-**Task base:** `a6cd49048856c8fd5917913dd28f86cfe9c649a5` (branch `task/declared-workspace-shapes/DS-8`)
-**Dispatch GO:** [boards-hosts-manager GO](https://github.com/banodoco/otto/issues/130#issuecomment-7598362867)
-**RESERVE:** [boards-hosts-shapes-DS-8-e1 RESERVE](https://github.com/banodoco/otto/issues/130#issuecomment-7598602891)
+**Worker:** boards-hosts-shapes-DS-8-e2's committed correction, recovered onto DS-8a by boards-hosts-manager under the second GO; no replacement worker launched
+**Date:** 11 December 2026 recovery (original worker correction: 10 December 2026)
+**Task base:** `abe2904e320856a30369a982d3e0ae088076e871` (branch `task/declared-workspace-shapes/DS-8`, observed prior head `8e41af26c2a9afbff3df8e931728ce7a4e90f15a`)
+**Dispatch GO:** [boards-hosts-orchestrator second GO](https://github.com/banodoco/otto/issues/130#issuecomment-7617966477)
+**RESERVE:** [boards-hosts-shapes-DS-8-e1 RESERVE](https://github.com/banodoco/otto/issues/130#issuecomment-7598602891); [boards-hosts-manager recovery RESERVE](https://github.com/banodoco/otto/issues/130#issuecomment-7618540768)
 **Deliverable:** [tests/test_ds8_installed_proof.py](../../../tests/test_ds8_installed_proof.py) and this handoff only. No earlier-card product code, shape reader, check, projection or consumer repository was touched; no task row, tick or prior evidence was edited. All populated, upgrade and switch-back work runs in disposable copies created by the test.
 
 This handoff fixes the exact identities, commands and expected evidence for the dispatcher's official exact-head proof. It does **not** claim that proof: final command exits and counts on the committed DS-8 head belong to the dispatcher's run in its own checkout (see "Dispatcher proof" below). The author's focused foreground run is recorded at the end, at the pre-commit base tree.
@@ -15,7 +15,7 @@ This handoff fixes the exact identities, commands and expected evidence for the 
 | --- | --- | --- |
 | Old source | Otto v0.3.0 at `2c444949cf8a691431345c2199ca7df08ca8b65c` | `git archive` of that commit inside the checkout. The identity is asserted: `DS8_OLD_HEAD`, when set, must equal this commit or the fixture fails closed |
 | Old wheel | `banodoco_otto-0.3.0`, hash-pinned requirement printed by the test | Built offline from the archived tree (`pip wheel --no-deps --no-index --no-build-isolation` with the fixture venv seeded from the test interpreter's own setuptools/wheel build backend; `PIP_NO_INDEX=1` throughout); installed with `--require-hashes` |
-| Candidate source | The committed DS-8 task head (base `a6cd49048856c8fd5917913dd28f86cfe9c649a5` plus this card's commits) | Copy of this checkout's `otto/ templates/ guidance/ docs/` package inputs (starter-upgrade pattern) |
+| Candidate source | The committed DS-8 task head (base `abe2904e320856a30369a982d3e0ae088076e871` plus this card's commits) | Copy of this checkout's `otto/ templates/ guidance/ docs/` package inputs (starter-upgrade pattern) |
 | Candidate wheel | `banodoco_otto-0.4.0` (`otto.__version__` at the candidate head), hash-pinned | Built the same way; installed with `--require-hashes` |
 | Witness | Synthetic Marketing-shaped workspace authored in the test (pieces, series, channels, campaign, shipments, project pack; ordinary and made-with-astrid Posts layouts; issue critiques; frozen ledger; milestones) | Disposable copies only; no consumer repository is read or written |
 
