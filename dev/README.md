@@ -15,6 +15,8 @@ The [vision](vision.md) records where we are going. Use [gaps](gaps/templates/ga
 - [Agent hosts and boards](projects/agent-hosts-and-boards/plan.md)
 - [Declared transitions](projects/declared-transitions/plan.md)
 - [Declared workspace shapes](projects/declared-workspace-shapes/plan.md)
+- [Organisation templates](projects/organisation-templates/plan.md)
+- [Software development template](projects/software-development-template/plan.md)
 - [Task dispatch and flow](projects/task-dispatch-and-flow/plan.md)
 
 ### Open decisions

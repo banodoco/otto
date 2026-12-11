@@ -1,4 +1,4 @@
-"""One local OMP process per dispatch-mechanism lane, across checkouts.
+"""One local OMP process per delivery lane, across checkouts.
 
 Use the same absolute --state-dir for every caller. Bind a verified incumbent
 once (generation 0). Check its current generation before dispatching. Only
@@ -15,7 +15,7 @@ import subprocess
 import sys
 from uuid import UUID
 
-ROLES = ("transitions-dispatch-manager", "boards-hosts-manager")
+ROLES = ("transitions-dispatch-manager", "boards-hosts-manager", "templates-dispatcher")
 
 
 def session_id(value):
@@ -116,14 +116,17 @@ def guard(args):
             pid = args.pid
             if matches != {pid} or sessions.get(pid) != {args.session}:
                 raise ValueError("missing, conflicting or duplicate OMP process identity")
+        # Generations are role-local. Compare every other incumbent, including
+        # on check, without treating a retired generation as still active.
+        others = db.execute("""SELECT session, pid, started FROM bindings JOIN
+            (SELECT role, MAX(generation) AS generation FROM bindings GROUP BY role)
+            USING (role, generation) WHERE role != ?""", (args.role,))
+        if any(args.session == other["session"] or
+               (pid, starts[pid]) == (other["pid"], other["started"]) for other in others):
+            raise ValueError("dispatcher already bound to another role")
         if args.action == "check":
             return dict(row)
 
-        other = db.execute("SELECT * FROM bindings WHERE role != ? ORDER BY generation DESC LIMIT 1",
-                           (args.role,)).fetchone()
-        if other and (args.session == other["session"] or
-                      (pid, starts[pid]) == (other["pid"], other["started"])):
-            raise ValueError("dispatcher already bound to another role")
         result = dict(role=args.role, generation=args.generation + 1, session=args.session,
                       pid=pid, started=starts[pid], handoff=getattr(args, "handoff", None))
         db.execute("""INSERT INTO bindings VALUES

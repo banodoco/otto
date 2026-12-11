@@ -1,4 +1,4 @@
-"""Protect the four dispatch-mechanism projects' agreed review stops.
+"""Protect the agreed review stops of the dispatch and templates lanes.
 
 Run at the repo root with --base <trusted commit> [--candidate <merge commit>].
 Without --candidate, read the working tree. A policy amendment needs a separate
@@ -14,7 +14,8 @@ import sys
 
 
 PROJECTS = ("declared-transitions", "task-dispatch-and-flow",
-            "agent-hosts-and-boards", "declared-workspace-shapes")
+            "agent-hosts-and-boards", "declared-workspace-shapes",
+            "organisation-templates", "software-development-template")
 STOPS = ("RS1", "R")
 DECLARATIONS = (
     "RS1 and R, one round each",
