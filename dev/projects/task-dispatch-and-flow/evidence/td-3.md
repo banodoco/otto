@@ -85,3 +85,31 @@ Every row maps to a planned consumer symbol in the new dispatch_commands.py, dis
 | 170 — `test_release_refuses_an_unlisted_session_a_closed_card_and_a_multiline_reason` | release | release_plan; aggregate authority/lifecycle/reason refusals | Inside command/decision/consumer adapter files; call existing shared APIs unchanged |
 | 189 — `test_accept_review_dependency_uses_verdict_not_merge` | accept | accept_plan; shared readiness and registered review evidence | Inside command/decision/consumer adapter files; call existing shared APIs unchanged |
 
+
+
+## Amended GO #2 — implementation and proof handoff
+
+The implementation following the completed 54-case map consumes the existing shared snapshot, admission, custody and safe-send boundaries through the three declared task commands and registered exact decision adapters. It does not change the generic transition engine, runner, Git provider implementation, live workspace adapters, or project task rows.
+
+- Case 114: one narrowly extended chatless sender clause requires the actual current scoped orchestrator binding, the card's bound proof decider, authenticated sender, exact same actor/subject/holder, and the original custody/receipt checks. Ordinary dispatcher authority is unchanged. The command fixture exercises the same dispatcher-owned card for the accepted self-claim and refused other-holder claim, stale generation and foreign scope, occupied custody and replay; the actual reducer supplies resulting state. Direct guard refusal cases also check the scoped binding.
+- Case 166: the complete note is appended to the canonical reservation body before send identity and digest are computed. Worker admission, checked chatless registration, and the shared wire reader use the same rendering/typed parser. The typed fields and no-note formatting remain unchanged. The projection references the original reservation rather than truncating the note; the authorized inventory row is corrected.
+- Retirement: one public `TaskGuard.retire_acceptance` operation revalidates the original intent, current actor/attempt, fresh registered coverage and exact relevant store revisions, the recorded current orchestrator decision, and affirmative per-ref and post no-effect readbacks. The immutable request/receipt/audit remain in the existing index; retirement resolves only that acceptance fence and does not fabricate a closure. A subsequent ordinary guarded release still requires its own stop evidence. Tests cover restart, original audit identity, replay, stale/revoked/expired authority and partial, unknown and confirmed effect refusals.
+- Acceptance: current held proof, explicit earlier-holder transfer/adoption, exact per-repository independent proof/run receipts, closed exact-subject decisions, all-effect preflight, individual promotion readbacks, original HB request recovery and final guarded closure. Claims-left handling and known-red use typed evidence and the existing register boundary. Reconciliation never grants a second first POST. Release/transfer uses existing guarded paths, including retained board custody after row removal.
+- Tests: all 54 pinned source selector names under ImportedBehaviorTests, C01–C07 and D01–D06, including the shared reader's actual D05 fixture; focused case 114, case 166, retirement and additional command binding tests. The command tests invoke the real declared transition entry point against fixture-only external ports and the actual temporary durable stores and reader. These are authored tests, not observed passing results.
+
+### Exact proof status
+
+| Command / check | Result |
+| --- | --- |
+| `timeout 10 git ls-remote https://github.com/banodoco/otto.git HEAD` | exit 128, DNS: Could not resolve host github.com; no local checkout found. |
+| `python3 -m unittest discover -s tests -p test_dispatch_commands.py` | NOT RUN — exact checkout unavailable. |
+| `python3 -m unittest discover -s tests -p test_dispatch_decisions.py` | NOT RUN — exact checkout unavailable. |
+| `python3 -m unittest discover -s tests -p test_dispatch_config.py` | NOT RUN — exact checkout unavailable. |
+| `otto check` in `dev/` | NOT RUN — exact checkout unavailable. |
+| Connector compare against required main parent a690478b8f982318327ef8f90cbfb07e230fecfe | Ahead 13, behind 0 at implementation head ad13c915fe3aa3a75814a75ddf42f8c7d2d6dbd5; 15 changed paths, all within the original card or expressly amended reservations/inventory correction. |
+| Connector exact source/evidence selector comparison | 54/54 mapped and authored; zero missing or extra ImportedBehaviorTests selectors. C01–C07 and D01–D06 all present. |
+| Connector push workflow lookup at implementation head | No push workflow runs returned. |
+
+Implementation head before this evidence-only update: `ad13c915fe3aa3a75814a75ddf42f8c7d2d6dbd5`. The final pushed head is recorded on the project board; no runtime-tested head exists. The dispatcher must run all four exact checks on the final pushed head and merged head and resolve any test/implementation failures before treating this card as proved. Static inspection and selector presence alone are not runtime parity or acceptance proof.
+
+No live task operation was executed. No new branch, PR, rebase, force-push, or independent reviewer. Only the required main-record merge was made to the existing task branch.
