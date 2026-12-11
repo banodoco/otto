@@ -281,6 +281,9 @@ class Ds8InstalledProof(unittest.TestCase):
                                 ignore=shutil.ignore_patterns("__pycache__"))
 
         seed("setuptools")
+        # setuptools/__init__.py imports _distutils_hack (top-level in
+        # the outer interpreter); Python >=3.12 venvs do not seed it.
+        seed("_distutils_hack")
         seed("wheel")  # bdist_wheel backend for older setuptools
         cls._run(cls.python, "-c",
                  "import setuptools.build_meta; print(setuptools.__version__)")
