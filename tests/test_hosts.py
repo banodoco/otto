@@ -5012,7 +5012,9 @@ class DeclaredScheduleTest(unittest.TestCase):
                     self.assertIn(t2, [e["observation"] for e in
                         store.schedule_evidence_history(b.binding_id, 2)["observations"]])
                     self.assertFalse(store.schedule_accounted(b.binding_id, 2))
-                    self.assertFalse(self._handover_disable(store, successor, t2, at + 2.5))
+                    # Observation-only case: do not submit a settlement here.
+                    # The next regression proves pending receipt reconsideration.
+                    self.assertEqual(store.schedule_evidence_history(b.binding_id, 2)["settlements"], [])
                     self.assertFalse(store.put_binding(successor))
                 self._handover_rebind(store, b, t0, next_plan, t1)
                 store = BindingStore(Path(tmp))
@@ -5030,6 +5032,127 @@ class DeclaredScheduleTest(unittest.TestCase):
                 self.assertTrue(store.put_binding(successor))
                 self.assertEqual(OmpRelayAdapter(backend=backend, store=store).start(successor).status,
                                  DeliveryStatus.ACCEPTED)
+
+    def test_pending_exact_disable_receipt_is_reused_after_earlier_inception(self):
+        from otto.hosts.schedule import plan_schedule
+        for pending_first in (True, False):
+            for disable_offset in (2.5, 3.5):
+                with self.subTest(pending_first=pending_first, disable_offset=disable_offset), \
+                        tempfile.TemporaryDirectory() as tmp:
+                    adapter, backend, store = make(tmp)
+                    b, table = self.fixture()
+                    self.assertEqual(adapter.start(b).status, DeliveryStatus.ACCEPTED)
+                    plan = plan_schedule(b, table)
+                    successor, _, next_plan = self._handover_successor(b, table, 2, "next", transfer=True)
+                    t0 = self.readback(plan)
+                    at = t0["observed_at"]
+                    t1 = self.readback(next_plan, observed_at=at + 1)
+                    t2 = self.readback(next_plan, native_id="pending-task", observed_at=at + 2)
+                    disable_at = at + disable_offset
+                    self.assertTrue(store.record_schedule_installation(plan, t0))
+                    self.assertTrue(store.record_custody_transfer(b.binding_id, 1, 2, "owner", "owner", b.session,
+                        "fixture: writer retired", old_writer_evidence_at=at + 3, new_writer=successor.session,
+                        changes_evidence="fixture: accounted changes", confirmation_evidence="fixture: owner receipt"))
+                    store = BindingStore(Path(tmp))
+                    self.assertEqual(store.schedule_assignment_inception(b.binding_id, 2), at + 3)
+                    if not pending_first:
+                        self.assertTrue(self._handover_rebind(store, b, t0, next_plan, t1))
+                        store = BindingStore(Path(tmp))
+                    self.assertEqual(store.record_schedule_installation(next_plan, t2), not pending_first)
+                    store = BindingStore(Path(tmp))
+                    receipt_args = dict(previous=t2, observed_at=disable_at, disabled=True,
+                        evidence="fixture: original exact independently verified disable")
+                    # No unverified anchor or unauthorized confirmation can enter history.
+                    self.assertFalse(store.record_schedule_release(b.binding_id, 2, "owner", "stranger",
+                        successor.session, **receipt_args))
+                    self.assertFalse(store.record_schedule_release(b.binding_id, 2, "owner", "owner",
+                        successor.session, **{**receipt_args, "previous": {**t2, "evidence": "unseen"}}))
+                    self.assertEqual(store.schedule_evidence_history(b.binding_id, 2)["settlements"], [])
+                    self.assertEqual(store.record_schedule_release(b.binding_id, 2, "owner", "owner",
+                        successor.session, **receipt_args), not pending_first)
+                    store = BindingStore(Path(tmp))
+                    original = store.schedule_evidence_history(b.binding_id, 2)["settlements"]
+                    self.assertEqual(original, [{"state": "released", **receipt_args, "governing_owner": "owner",
+                        "confirmed_by": "owner", "writer": successor.session,
+                        "relay_authority": b.relay_authority}])
+                    if pending_first:
+                        # A receipt is pending if its anchor is pre-inception, even when
+                        # its own observed_at is after the provisional transfer boundary.
+                        self.assertEqual(store.schedule_assignment_inception(b.binding_id, 2), at + 3)
+                        self.assertEqual(store.schedule_frontier(b.binding_id, 2), (None, None))
+                        self.assertFalse(store.schedule_accounted(b.binding_id, 2))
+                        self.assertFalse(store.put_binding(successor))
+                        self.assertEqual(OmpRelayAdapter(backend=backend, store=store).start(successor).status,
+                                         DeliveryStatus.REFUSED)
+                        self.assertTrue(self._handover_rebind(store, b, t0, next_plan, t1))
+                    store = BindingStore(Path(tmp))
+                    self.assertEqual(store.schedule_assignment_inception(b.binding_id, 2), at + 1)
+                    # The original receipt alone settles B; no second disable is imported.
+                    self.assertEqual(store.schedule_evidence_history(b.binding_id, 2)["settlements"], original)
+                    self.assertTrue(store.schedule_accounted(b.binding_id, 1))
+                    self.assertTrue(store.put_binding(successor))
+                    store = BindingStore(Path(tmp))
+                    self.assertEqual(OmpRelayAdapter(backend=backend, store=store).start(successor).status,
+                                     DeliveryStatus.ACCEPTED)
+                    self.assertEqual(store.schedule_installation(b.binding_id, 2), t1)
+                    self.assertEqual(store.schedule_evidence_history(b.binding_id, 2)["settlements"], original)
+                    self.assertEqual(backend.sent, [])
+
+    def test_pending_exact_rebind_receipt_is_reused_without_writer_nomination(self):
+        from otto.hosts.schedule import plan_schedule
+        for pending_first in (True, False):
+            for rebind_offset in (2.5, 3.5):
+                with self.subTest(pending_first=pending_first, rebind_offset=rebind_offset), \
+                        tempfile.TemporaryDirectory() as tmp:
+                    adapter, backend, store = make(tmp)
+                    b, table = self.fixture()
+                    self.assertEqual(adapter.start(b).status, DeliveryStatus.ACCEPTED)
+                    plan = plan_schedule(b, table)
+                    successor, next_table, next_plan = self._handover_successor(b, table, 2, "next", transfer=True)
+                    third, _, third_plan = self._handover_successor(successor, next_table, 3, "third")
+                    t0 = self.readback(plan)
+                    at = t0["observed_at"]
+                    t1 = self.readback(next_plan, observed_at=at + 1)
+                    t2 = self.readback(next_plan, native_id="pending-task", observed_at=at + 2)
+                    rebound = self.readback(third_plan, native_id=t2["native_id"], observed_at=at + rebind_offset)
+                    self.assertTrue(store.record_schedule_installation(plan, t0))
+                    self.assertTrue(store.record_custody_transfer(b.binding_id, 1, 2, "owner", "owner", b.session,
+                        "fixture: writer retired", old_writer_evidence_at=at + 3, new_writer=successor.session,
+                        changes_evidence="fixture: accounted changes", confirmation_evidence="fixture: owner receipt"))
+                    store = BindingStore(Path(tmp))
+                    if not pending_first:
+                        self.assertTrue(self._handover_rebind(store, b, t0, next_plan, t1))
+                    self.assertEqual(store.record_schedule_installation(next_plan, t2), not pending_first)
+                    # The generation-two writer is not yet established. Its exact
+                    # scheduler receipt is evidence, not permission to skip custody.
+                    self.assertFalse(self._handover_rebind(store, successor, t2, third_plan, rebound))
+                    store = BindingStore(Path(tmp))
+                    original = store.schedule_evidence_history(b.binding_id, 2)["settlements"]
+                    self.assertEqual(len(original), 1)
+                    self.assertEqual(original[0]["previous"], t2)
+                    self.assertEqual(original[0]["successor_readback"], rebound)
+                    self.assertEqual(original[0]["observed_at"], rebound["observed_at"])
+                    self.assertIn(rebound, [e["observation"] for e in
+                        store.schedule_evidence_history(b.binding_id, 3, third.session)["observations"]])
+                    self.assertFalse(store.schedule_accounted(b.binding_id, 2))
+                    self.assertFalse(store.put_binding(successor))
+                    self.assertFalse(store.put_binding(third))
+                    if pending_first:
+                        self.assertEqual(store.schedule_assignment_inception(b.binding_id, 2), at + 3)
+                        self.assertFalse(self._handover_rebind(store, b, t0, next_plan, t1))
+                    store = BindingStore(Path(tmp))
+                    self.assertEqual(store.schedule_assignment_inception(b.binding_id, 2), at + 1)
+                    self.assertEqual(store.schedule_evidence_history(b.binding_id, 2)["settlements"], original)
+                    self.assertFalse(store.schedule_accounted(b.binding_id, 2))
+                    # Settle the distinct incoming task A, not the pending B.
+                    self.assertTrue(self._handover_disable(store, successor, t1, at + 4))
+                    store = BindingStore(Path(tmp))
+                    self.assertEqual(store.schedule_evidence_history(b.binding_id, 2)["settlements"][0], original[0])
+                    self.assertTrue(store.schedule_accounted(b.binding_id, 2))
+                    # Positive scheduler accounting does not nominate or admit a writer.
+                    self.assertFalse(store.put_binding(successor))
+                    self.assertFalse(store.put_binding(third))
+                    self.assertEqual(backend.sent, [])
 
     def test_exact_stale_anchor_never_accounts_on_replay(self):
         from otto.hosts.schedule import plan_schedule

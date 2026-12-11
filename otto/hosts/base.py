@@ -1014,7 +1014,12 @@ class BindingStore:
 
     @classmethod
     def _remember_rebind_assignment_in(cls, data, old, identity, observed):
-        """Verified scheduler assignment evidence is not a writer nomination."""
+        """Verified scheduler assignment evidence is not a writer nomination.
+
+        The independently observed successor readback is evidence of that
+        assignment even if its predecessor receipt has a pending anchor.
+        Receipt replay separately checks the predecessor's inception.
+        """
         from .schedule import readback_time
         at = readback_time(observed)
         if (at is None or any(observed.get(k) != v for k, v in identity.items())
@@ -1022,8 +1027,7 @@ class BindingStore:
                 or identity.get("generation") != old.get("generation") + 1
                 or identity.get("role") != old.get("actor") or identity.get("run") != old.get("run")
                 or identity.get("session") == old.get("session")
-                or observed.get("relay_authority", old.get("relay_authority")) != old.get("relay_authority")
-                or at < old.get("created_at", 0)):
+                or observed.get("relay_authority", old.get("relay_authority")) != old.get("relay_authority")):
             return None
         candidate = {**old, "generation": identity["generation"], "session": identity["session"],
                      "custody": "provisional", "created_at": at}
@@ -1099,20 +1103,16 @@ class BindingStore:
             return False
 
     @classmethod
-    def _task_facts_in(cls, data, key, native_id):
-        """Complete immutable facts plus the materialized legacy rows.
+    def _task_evidence_in(cls, data, key, native_id):
+        """All retained exact evidence, including pending and legacy rows.
 
-        The rows are retained for diagnostics and compatibility, not the
-        source of current authority. A receipt is never lost merely because
-        it could not be selected at import time.
+        This unqualified view is for validating an independently confirmed
+        receipt against an actually witnessed anchor, not for authority.
         """
         from .schedule import readback_time
         observations, receipts = [], []
-        assignment = cls._schedule_assignment_in(data, key)
-        inception = assignment.get("created_at", 0) if assignment else 0
         def add(collection, fact, identity):
             if (isinstance(fact, dict) and readback_time(fact) is not None
-                    and readback_time(fact) >= inception
                     and identity(fact) == native_id and fact not in collection):
                 collection.append(fact)
         for item in data["schedule_observation_history"].get(key, []):
@@ -1130,6 +1130,25 @@ class BindingStore:
                 add(receipts, temporal["settlement"], lambda f: (f.get("previous") or {}).get("native_id"))
             else:
                 add(observations, temporal, lambda f: f.get("native_id"))
+        return observations, receipts
+
+    @classmethod
+    def _task_facts_in(cls, data, key, native_id):
+        """Authority input: both a receipt and its exact anchor must qualify.
+
+        A later receipt time cannot qualify an observation predating inception.
+        Recompute eligibility from the current durable inception on each replay;
+        an independently established earlier boundary can qualify the same
+        retained receipt without any new confirmation or projection.
+        """
+        from .schedule import readback_time
+        assignment = cls._schedule_assignment_in(data, key)
+        inception = assignment.get("created_at", 0) if assignment else 0
+        observations, receipts = cls._task_evidence_in(data, key, native_id)
+        observations = [fact for fact in observations if readback_time(fact) >= inception]
+        receipts = [fact for fact in receipts if readback_time(fact) >= inception
+                    and readback_time(fact.get("previous")) is not None
+                    and readback_time(fact["previous"]) >= inception]
         return observations, receipts
 
     @classmethod
@@ -1631,12 +1650,13 @@ class BindingStore:
             installation = d["schedule_installations"].get(key)
             if (not old or old.get("governing_owner") != governing_owner or old.get("session") != writer
                     or not old.get("relay_authority") or old["relay_authority"] != d.get("relay_authority")
-                    or previous["observed_at"] < old.get("created_at", 0)
-                    or observed_at < old.get("created_at", 0)
                     or any(previous.get(k) != v for k, v in self._schedule_identity(old).items())
                     or previous.get("relay_authority", old["relay_authority"]) != old["relay_authority"]):
                 return False
-            facts, existing_receipts = self._task_facts_in(d, key, native_id)
+            # Authenticity and exact-anchor membership do not depend on the
+            # current inception. A pending anchor may validate retention,
+            # but only _task_facts_in can qualify it for authority replay.
+            facts, existing_receipts = self._task_evidence_in(d, key, native_id)
             if previous not in facts or not self._remember_schedule_assignment_in(d, old):
                 return False
             receipt = {"state": "rebound" if rebind else "released",
