@@ -789,8 +789,11 @@ class Ds8InstalledProof(unittest.TestCase):
         # outcomes on BOTH pins, at root and nested. 0 = generation
         # succeeds, 1 = generation refuses. Genuine old/candidate
         # differences are explicit in this table (old provider views
-        # re-parse and refuse structurally broken tables; the
-        # candidate projects only accepted rows and generates).
+        # re-parse and refuse structurally broken tables before
+        # writing; the candidate writes accepted-row projections,
+        # then exits nonzero reporting its declared findings — every
+        # planted candidate case below therefore exits 1 at root and
+        # nested, as the printed DS-8 gen lines record).
         gen_expected = {
             "old": {
                 "wrong-header-table": 1, "duplicate-header": 0,
@@ -805,16 +808,16 @@ class Ds8InstalledProof(unittest.TestCase):
                 "impossible-date": 0,
             },
             "cand": {
-                "wrong-header-table": 0, "duplicate-header": 0,
-                "blank-channel": 0, "emdash-channel": 0,
-                "blank-channel-package": 0, "emdash-channel-package": 0,
-                "unknown-channel": 0, "unknown-status": 0,
-                "bad-planned": 0, "duplicate-series": None,
-                "missing-format-field": 0, "bad-channel-owner": 0,
-                "missing-series": None, "indented-series": None,
-                "misspelt-series": None, "campaign-range-reversed": 0,
-                "campaign-range-malformed": 0, "orphan-row": 0,
-                "impossible-date": 0,
+                "wrong-header-table": 1, "duplicate-header": 1,
+                "blank-channel": 1, "emdash-channel": 1,
+                "blank-channel-package": 1, "emdash-channel-package": 1,
+                "unknown-channel": 1, "unknown-status": 1,
+                "bad-planned": 1, "duplicate-series": 1,
+                "missing-format-field": 1, "bad-channel-owner": 1,
+                "missing-series": 1, "indented-series": 1,
+                "misspelt-series": 1, "campaign-range-reversed": 1,
+                "campaign-range-malformed": 1, "orphan-row": 1,
+                "impossible-date": 1,
             },
         }
 
@@ -865,9 +868,10 @@ class Ds8InstalledProof(unittest.TestCase):
         for name, old_loc, cand_loc, old_sub, cand_sub in tightenings:
             saved = self._plant(old_root, name)
             if old_loc is None:
-                self._check(old_root, expect_pass=True)  # old accepts
+                # Old accepts: generation first brings views in line
+                # with the planted sources, then check passes.
                 gen_round(old_root, "old", name, cand_loc)
-                self._check(old_root, expect_pass=True)
+                self._check(old_root, expect_pass=True)  # old accepts
                 self._check(old_root, expect_pass=True,
                             cwd=old_root / "pieces")
             else:
@@ -881,10 +885,9 @@ class Ds8InstalledProof(unittest.TestCase):
                 self._primary(nested, old_loc, old_sub)
             self._restore(old_root, saved)
         saved = self._plant(old_root, "impossible-date")
-        self._check(old_root, expect_pass=True)  # old accepts the content
         gen_round(old_root, "old", "impossible-date",
                   ("pieces/ordinary/README.md", 11))
-        self._check(old_root, expect_pass=True)
+        self._check(old_root, expect_pass=True)  # old accepts the content
         self._check(old_root, expect_pass=True, cwd=old_root / "pieces")
         self._restore(old_root, saved)
         self._prepare(old_root)
@@ -1161,7 +1164,12 @@ class Ds8InstalledProof(unittest.TestCase):
                                "channel:pom-x", "planned",
                                "pieces/sample/README.md", line), edges)
         self.assertIn(frozen, edge_set(probe, "index_edges"))
-        self._front(root, "views", "generate")
+        # Candidate generation writes the accepted-row projections,
+        # then exits nonzero reporting the declared finding (F5).
+        gen = self._front(root, "views", "generate", code=None)
+        self.assertNotEqual(gen.returncode, 0, gen.stdout + gen.stderr)
+        self._primary(gen, ("pieces/sample/README.md", 12),
+                      "required and empty")
         calendar = (root / "views/calendar.md").read_text(encoding="utf-8")
         channel = (root / "channels/pom-x.md").read_text(encoding="utf-8")
         backlinks = (root / "backlinks-pom-x.md").read_text(encoding="utf-8")
@@ -1209,7 +1217,9 @@ class Ds8InstalledProof(unittest.TestCase):
         self.assertEqual(backlinks.count("### [Sample](pieces/sample/README.md)"), 1)
         for line in (11, 12, 13):
             self.assertIn(f"pieces/sample/README.md:{line}", backlinks)
-            self.assertEqual(backlinks.count(f"pieces/sample/README.md:{line}"), 1)
+            # Opted-in batch: each row yields its emitted-edge entry
+            # and its row-reference entry at the same located line.
+            self.assertEqual(backlinks.count(f"pieces/sample/README.md:{line}"), 2)
         for rel in ("pieces/creative/README.md:11",
                     "pieces/ordinary/README.md:11",
                     "pieces/paused/README.md:11"):
