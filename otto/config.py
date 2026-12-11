@@ -8,7 +8,10 @@ from __future__ import annotations
 
 from bisect import bisect_right
 from dataclasses import dataclass, field, replace
+from contextlib import contextmanager
+from contextvars import ContextVar
 import errno
+import hashlib
 from fnmatch import fnmatchcase
 import importlib.util
 import keyword
@@ -402,6 +405,7 @@ class Workspace:
     sources: Mapping[str, tuple[str, ...]]
     _module: ModuleType | None = field(default=None, repr=False, compare=False)
     _declared_provider: object = field(default=None, init=False, repr=False, compare=False)
+    _adapter_input_reads: Mapping = field(default_factory=dict, init=False, repr=False, compare=False)
     skill_config: SkillConfig = field(init=False, repr=False)
 
     def __post_init__(self):
@@ -1335,9 +1339,13 @@ class _Validator:
         config, authored, adapter_path = self.declaration()
         sources = self.discover(config.record_kinds, authored)
         adapters, checks, views = config.adapters, config.checks, config.views
-        module = (_load_adapter(self.root, adapter_path, adapters.module, self.source)
+        captured_inputs = {} if adapters and adapters.tables is not None else None
+        module = (_load_adapter(self.root, adapter_path, adapters.module, self.source,
+                                captured_inputs=captured_inputs)
                   if adapters else None)
         result = Workspace(self.root, config, self.source, sources, module)
+        if captured_inputs is not None:
+            object.__setattr__(result, "_adapter_input_reads", MappingProxyType(captured_inputs))
         if adapters and adapters.records:
             result.export(adapters.records, declaration=("adapters", "records"))
         if adapters and adapters.tables is not None:
@@ -1420,8 +1428,82 @@ def _discover_pattern(root: Path, directory: Path, pattern: str,
     yield from walk(directory, 0, {contained(directory)})
 
 
+# Observe ordinary file reads only while an opted-in adapter is initialized
+# (or a bounded layout candidate is rendered). The audit hook is inert outside
+# that context; unlike replacing open()/Path.read_text(), it also observes
+# ordinary pathlib and os.open reads without changing their behavior.
+_input_read_capture = ContextVar("otto_input_read_capture", default=None)
+_input_audit_installed = False
+
+
+def _workspace_input_digest(path):
+    try:
+        if not stat.S_ISREG(path.stat().st_mode):
+            return None
+        with path.open("rb") as stream:
+            return hashlib.file_digest(stream, "sha256").hexdigest()
+    except OSError:
+        return None
+
+
+@dataclass
+class _InputReadCapture:
+    root: Path
+    reads: dict = field(default_factory=dict)
+    observed: bool = False
+
+
+def _observe_input_read(event, args):
+    capture = _input_read_capture.get()
+    if capture is None:
+        return
+    if event == "otto.input_read_witness":
+        capture.observed = True
+        return
+    if event != "open":
+        return
+    path, _mode, flags = args
+    if (not isinstance(path, (str, bytes, os.PathLike))
+            or isinstance(flags, int) and flags & os.O_ACCMODE == os.O_WRONLY):
+        return
+    # Reading the digest must not recursively record its own open.
+    token = _input_read_capture.set(None)
+    try:
+        try:
+            resolved = Path(os.fsdecode(path)).resolve()
+            relative = resolved.relative_to(capture.root).as_posix()
+        except (OSError, RuntimeError, ValueError):
+            return
+        capture.reads.setdefault(relative, set()).add(_workspace_input_digest(resolved))
+    finally:
+        _input_read_capture.reset(token)
+
+
+@contextmanager
+def _capture_workspace_inputs(root):
+    """Retain the actual byte versions read within this workspace.
+
+    This is a conservative input witness for trusted Python file readers,
+    not a sandbox or an analysis of arbitrary Python. An observed input
+    changed since its read cannot be certified by reusing the loaded module.
+    """
+    global _input_audit_installed
+    if not _input_audit_installed:
+        sys.addaudithook(_observe_input_read)
+        _input_audit_installed = True
+    capture = _InputReadCapture(root.resolve())
+    token = _input_read_capture.set(capture)
+    try:
+        sys.audit("otto.input_read_witness")
+        if not capture.observed:
+            raise ValueError("cannot establish workspace input read witness")
+        yield capture.reads
+    finally:
+        _input_read_capture.reset(token)
+
+
 def _load_adapter(root: Path, path: Path, declared: str,
-                  source: DeclarationSourceMap) -> ModuleType:
+                  source: DeclarationSourceMap, *, captured_inputs=None) -> ModuleType:
     key = ("adapters", "module")
     try:
         mode = path.stat().st_mode
@@ -1445,7 +1527,13 @@ def _load_adapter(root: Path, path: Path, declared: str,
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
     try:
-        exec(code, module.__dict__)
+        if captured_inputs is None:
+            exec(code, module.__dict__)
+        else:
+            with _capture_workspace_inputs(root) as reads:
+                exec(code, module.__dict__)
+            captured_inputs.update((path, frozenset(versions))
+                                   for path, versions in reads.items())
     except Exception as exc:
         sys.modules.pop(name, None)
         raise source.error(key, f"cannot load adapter {declared}: {exc}") from exc

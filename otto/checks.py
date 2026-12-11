@@ -1333,6 +1333,23 @@ class _DeclaredBatchProvider:
                      if f.source is not None)
         return frozenset(paths)
 
+    def uncertified_coordinate_paths(self):
+        """Authored paths whose movement could invalidate an unmarked gate."""
+        self.served()
+        owners = {record.ref: record for record in self._raw.records}
+        paths = set()
+        for ordinal, owner, selected in self._evaluation.located_tables:
+            if (self.tables[ordinal].gate is None
+                    or ordinal in self._evaluation.coordinate_independent_gates
+                    or not selected.rows):
+                continue
+            record = owners[owner]
+            paths.add(record.source.path)
+            paths.update(location.path for location in record.field_locations.values())
+            for row in selected.rows:
+                paths.update((row.source.path, row.header.path))
+        return frozenset(paths)
+
     def preview_relocation(self, edits):
         """Relocate exactly the existing provenance; never load or validate rows.
 

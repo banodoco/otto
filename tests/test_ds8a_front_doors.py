@@ -1,4 +1,5 @@
 """DS-8a: ordinary installed front doors, one emitted batch and accepted rows."""
+from contextlib import redirect_stdout
 import hashlib
 import io
 import json
@@ -411,20 +412,33 @@ def register_views(workspace):
     candidates = tuple(replace(row) for row in rows) + rows
     subject = RecordRef("channel", "scratch")
     refs = (RowReference("Channel", "channel"),)
-    def structured(root):
-        served = load_records(workspace)
-        groups = grouped_backlinks(served, subject, rows=candidates, row_references=refs)
-        backlinks = [entry.row for group in groups.values() for entry in group if entry.row]
-        entries = calendar_entries(candidates, batch=served, date_of=lambda row: row.cells["Date"])
-        assert [entry.row for entry in entries] == backlinks
-        return "".join(f"{row.source.path}:{row.source.line}\\n" for row in backlinks)
-    return registered + (
-        View("structured", ("otto.toml",), "structured.md", structured),
-        backlinks_view(workspace, "row-backlinks", "row-backlinks.md", subject,
-                       rows=candidates, row_references=refs),
-        calendar_view(workspace, "row-calendar", "row-calendar.md",
-                      rows=candidates, date_column="Date"),
-    ), errors
+    selected = tuple(row for row in rows if row.key == "valid")
+    assert len(selected) == 2 and selected[0] is not selected[1]
+    accepted_only = tuple(row for row, passed in zip(selected, OUTCOMES) if passed)
+    refused_only = tuple(row for row, passed in zip(selected, OUTCOMES) if not passed)
+    # Even the both-accepted case has canonical gate-refused objects.
+    refused_only += tuple(row for row in rows if row.key == "local-gated")
+
+    def selection_views(prefix, selection, expected_rows):
+        def structured(root):
+            served = load_records(workspace)
+            groups = grouped_backlinks(served, subject, rows=selection, row_references=refs)
+            backlinks = [entry.row for group in groups.values() for entry in group if entry.row]
+            entries = calendar_entries(selection, batch=served, date_of=lambda row: row.cells["Date"])
+            assert len(backlinks) == len(entries) == len(expected_rows)
+            assert all(row is expected for row, expected in zip(backlinks, expected_rows))
+            assert all(entry.row is expected for entry, expected in zip(entries, expected_rows))
+            return "".join(f"{row.source.path}:{row.source.line}\\n" for row in backlinks)
+        return (
+            View(prefix + "structured", ("otto.toml",), prefix + "structured.md", structured),
+            backlinks_view(workspace, prefix + "row-backlinks", prefix + "row-backlinks.md",
+                           subject, rows=selection, row_references=refs),
+            calendar_view(workspace, prefix + "row-calendar", prefix + "row-calendar.md",
+                          rows=selection, date_column="Date"),
+        )
+    return (registered + selection_views("", candidates, accepted_only)
+            + selection_views("accepted-only-", accepted_only, accepted_only)
+            + selection_views("refused-only-", refused_only, ())), errors
 '''
 
 REGION_HELPER = '''
@@ -451,6 +465,8 @@ def register_views(workspace):
 '''
 
 OCCURRENCE_TARGETS = ("structured.md", "row-backlinks.md", "row-calendar.md")
+OCCURRENCE_ACCEPTED_TARGETS = tuple("accepted-only-" + name for name in OCCURRENCE_TARGETS)
+OCCURRENCE_REFUSED_TARGETS = tuple("refused-only-" + name for name in OCCURRENCE_TARGETS)
 
 
 def plant_occurrences(root, mode, outcomes, movement="none"):
@@ -473,6 +489,11 @@ def plant_occurrences(root, mode, outcomes, movement="none"):
 
 
 SEPARATE_DEPENDENCY = '''
+from pathlib import Path
+if MODULE_CAPTURE:
+    MODULE_SUMMARY = (Path(__file__).parent / "summary.md").read_text(
+        encoding="utf-8").split("\\n", 1)[1]
+
 _separate_views = register_views
 def register_views(workspace):
     registered, errors = _separate_views(workspace)
@@ -481,6 +502,8 @@ def register_views(workspace):
     if CAPTURE:
         captured = (workspace.root / "summary.md").read_text(encoding="utf-8").split("\\n", 1)[1]
     def overview(root):
+        if MODULE_CAPTURE:
+            return MODULE_SUMMARY
         return captured if CAPTURE else (root / "summary.md").read_text(encoding="utf-8").split("\\n", 1)[1]
     summary_view = View("summary", ("summary-source.md",), "summary.md", summary)
     overview_view = View("overview", ("summary.md",), "overview.md", overview)
@@ -492,7 +515,7 @@ def register_views(workspace):
 
 
 def plant_separate_dependency(root, *, reverse=False, capture=False, missing=False,
-                              grow=False, shift=False):
+                              grow=False, shift=False, module_capture=False):
     if not missing:
         (root / "summary.md").write_text(
             "<!-- Generated view: summary; sources: summary-source.md. Do not edit. -->\n"
@@ -504,7 +527,8 @@ def plant_separate_dependency(root, *, reverse=False, capture=False, missing=Fal
             REGION_SOURCE.replace("block:overview:", "block:overview-region:"),
             encoding="utf-8")
     (root / "workspace.py").write_text(
-        ADAPTER + REGION_HELPER + f"\nREVERSE={reverse!r}\nCAPTURE={capture!r}\nSHIFT={shift!r}\n"
+        ADAPTER + REGION_HELPER
+        + f"\nREVERSE={reverse!r}\nCAPTURE={capture!r}\nSHIFT={shift!r}\nMODULE_CAPTURE={module_capture!r}\n"
         + SEPARATE_DEPENDENCY, encoding="utf-8")
 
 
@@ -614,7 +638,11 @@ def register_views(workspace):
 def plant_coordinate_gate(root, *, moving, marker=None):
     if moving:
         plant_source_regions(root)
-    old = row_line(REGION_SOURCE if moving else VALID, "| valid |")
+    append_coordinate_gate(root, marker=marker)
+
+
+def append_coordinate_gate(root, *, marker=None):
+    old = row_line((root / ROW_PATH).read_text(encoding="utf-8"), "| valid |")
     append_adapter(root, f"\nGATE_LINE={old}\n" + '''
 coordinate_gate_calls = {}
 def allow_row(owner, row):
@@ -624,6 +652,43 @@ def allow_row(owner, row):
 ''')
     if marker is not None:
         append_adapter(root, f"\nallow_row.otto_coordinate_independent = {marker!r}\n")
+
+
+def plant_gate_dependency(root, *, grow, grandfather=False):
+    """The producer must run before the source-region consumer."""
+    initial, body = plant_content_dependency(root, grow=grow)
+    append_coordinate_gate(root)
+    # Include both an existing would-be overwrite and absent generated files.
+    (root / "edges.md").write_text("stale edge output\n", encoding="utf-8")
+    if grandfather:
+        (root / "inventory.json").write_text(json.dumps({
+            ROW_PATH: hashlib.sha256(initial.encode("utf-8")).hexdigest()}),
+            encoding="utf-8")
+        configure(root, grandfather=True)
+    return initial, body
+
+
+def workspace_tree(root):
+    """Also witness directory creation and symlink changes, not just files."""
+    return {path.relative_to(root).as_posix():
+            ("link", os.readlink(path)) if path.is_symlink() else
+            ("dir",) if path.is_dir() else ("file", path.read_bytes())
+            for path in root.rglob("*")
+            if ".git" not in path.relative_to(root).parts}
+
+
+def plant_initial_registration_refusal(root):
+    plant_separate_dependency(root, capture=True, missing=True)
+    (root / ROW_PATH).write_text(INVALID, encoding="utf-8")
+    append_adapter(root, '''
+_original_f3_gate = allow_row
+f3_gate_calls = {}
+def allow_row(owner, row):
+    f3_gate_calls[row.key] = f3_gate_calls.get(row.key, 0) + 1
+    assert f3_gate_calls[row.key] == 1
+    return _original_f3_gate(owner, row)
+allow_row.otto_coordinate_independent = True
+''')
 
 
 class DeclaredFrontDoorTests(unittest.TestCase):
@@ -1092,11 +1157,14 @@ def explicit_checks(workspace):
                                 channel = next(r for r in batch.records if r.ref.kind == "channel")
                                 self.assertEqual(channel.field_locations["Category"].line, row_line(
                                     (root / "channels/scratch.md").read_text(), "**Category:**"))
-                            for name in OCCURRENCE_TARGETS:
+                            for name in OCCURRENCE_TARGETS + OCCURRENCE_ACCEPTED_TARGETS:
                                 output = (root / name).read_text(encoding="utf-8")
                                 self.assertEqual(output.count(f"{ROW_PATH}:{line}"), sum(outcomes))
                                 self.assertNotIn("2026-01-10", output)
                                 self.assertNotIn("2026-01-11", output)
+                            for name in OCCURRENCE_REFUSED_TARGETS:
+                                output = (root / name).read_text(encoding="utf-8")
+                                self.assertEqual(output.split("\n", 1)[1], "")
                             # Reconstructed rows remain usable for the standalone
                             # sorter, but not for a batch-authorized row projection.
                             copies = tuple(replace(row) for row in selected)
@@ -1214,14 +1282,15 @@ def explicit_checks(workspace):
                         if not moving:
                             workspace, _ = self.settled(root)
                         else:
-                            initial = (root / ROW_PATH).read_bytes()
+                            (root / "edges.md").write_text("old output\n", encoding="utf-8")
+                            before = workspace_tree(root)
                             workspace = load_workspace(root)
                             registry, errors = views.load_views(workspace)
                             self.assertEqual(errors, [])
                             with self.assertRaisesRegex(LocatedError,
                                                         "otto_coordinate_independent=True"):
                                 views.sync(root, registry)
-                            self.assertEqual((root / ROW_PATH).read_bytes(), initial)
+                            self.assertEqual(workspace_tree(root), before)
                         self.assertEqual(workspace._module.coordinate_gate_calls,
                                          {"valid": 1, "local-gated": 1})
                         self.assertEqual(workspace._module.loads, 1)
@@ -1230,6 +1299,93 @@ def explicit_checks(workspace):
         plant_source_regions(self.root)
         workspace, _ = self.settled(self.root)
         self.assertEqual(sorted(workspace._module.region_gate_calls.values()), [1, 1])
+
+    def test_gate_sensitive_ordered_source_layout_prepublication(self):
+        from otto.ids import LocatedError
+        for grandfather in (False, True):
+            for grow in (False, True):
+                with self.subTest(grandfather=grandfather, grow=grow):
+                    with tempfile.TemporaryDirectory() as directory:
+                        root = Path(directory)
+                        make_workspace(root)
+                        initial, body = plant_gate_dependency(root, grow=grow,
+                                                             grandfather=grandfather)
+                        before = workspace_tree(root)
+                        if grow:
+                            workspace = load_workspace(root)
+                            registry, errors = views.load_views(workspace)
+                            self.assertEqual(errors, [])
+                            with self.assertRaisesRegex(LocatedError, "otto_coordinate_independent=True"):
+                                views.sync(root, registry)
+                            self.assertEqual(workspace_tree(root), before)
+                        else:
+                            workspace, _ = self.settled(root)
+                            final = (root / ROW_PATH).read_text(encoding="utf-8")
+                            self.assertIn(body, final)
+                            self.assertEqual(row_line(final, "| valid |"),
+                                             row_line(initial, "| valid |"))
+                            self.assertEqual(workspace._declared_provider.findings(), [])
+                        self.assertEqual(workspace.root, root.resolve())
+                        self.assertEqual(workspace._module.loads, 1)
+                        self.assertEqual(workspace._module.table_loads, 1)
+                        self.assertEqual(workspace._module.coordinate_gate_calls,
+                                         {"valid": 1, "local-gated": 1})
+
+    def test_module_captured_dependency_same_process(self):
+        for capture, changed in ((False, True), (True, True), (True, False)):
+            with self.subTest(capture=capture, changed=changed):
+                with tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory)
+                    make_workspace(root)
+                    plant_separate_dependency(root, module_capture=capture)
+                    if not changed:
+                        (root / "summary-source.md").write_text("old summary\n", encoding="utf-8")
+                    workspace = load_workspace(root)
+                    module = workspace._module
+                    batch = load_records(workspace)
+                    registry, errors = views.load_views(workspace)
+                    self.assertEqual(errors, [])
+                    if capture and changed:
+                        with self.assertRaisesRegex(views.ViewDependencyError,
+                                                    r"summary\.md: cannot settle .*adapter initialization.*captured input changed"):
+                            views.sync(root, registry)
+                        self.assertIn("current summary", (root / "summary.md").read_text())
+                        self.assertIn("old summary", (root / "overview.md").read_text())
+                    else:
+                        views.sync(root, registry)
+                        expected = "current summary" if changed else "old summary"
+                        self.assertIn(expected, (root / "overview.md").read_text())
+                        self.assertIs(load_records(workspace), batch)
+                        self.assertEqual(views.check_registered(workspace, registry, errors), [])
+                        before = workspace_tree(root)
+                        self.assertEqual(views.sync(root, registry), [])
+                        self.assertEqual(workspace_tree(root), before)
+                    # In particular the successful producer/consumer witness
+                    # did not reload a module, record loader or gate.
+                    self.assertIs(workspace._module, module)
+                    self.assertEqual(module.loads, 1)
+                    self.assertEqual(module.table_loads, 1)
+
+    def test_initial_registration_refusal_retains_authoritative_diagnostic(self):
+        from argparse import Namespace
+        from otto.cli import _dispatch
+        plant_initial_registration_refusal(self.root)
+        workspace = load_workspace(self.root)
+        before = workspace_tree(self.root)
+        output = io.StringIO()
+        with redirect_stdout(output):
+            with self.assertRaises(views.ViewDependencyError):
+                _dispatch(Namespace(command="views"), workspace)
+        self.assertIn(diagnostic(INVALID), output.getvalue().splitlines())
+        self.assertEqual(workspace_tree(self.root), before)
+        self.assertEqual(workspace._module.loads, 1)
+        self.assertEqual(workspace._module.table_loads, 1)
+        self.assertEqual(workspace._module.f3_gate_calls,
+                         {"valid": 1, "refused": 1, "local-gated": 1})
+        self.assertEqual(workspace._declared_provider.findings(),
+                         [diagnostic(INVALID).removeprefix("ERROR declared-tables: ")])
+        self.assertEqual(workspace._module.f3_gate_calls,
+                         {"valid": 1, "refused": 1, "local-gated": 1})
 
     def test_relocation_retains_grandfather_subset_and_alternate_boundary(self):
         from otto.checks import GrandfatherBoundary, check_grandfathered_tables
@@ -1633,9 +1789,12 @@ class InstalledFrontDoorTests(unittest.TestCase):
                         self.assert_installed_settled(run, root)
                         final = (root / ROW_PATH).read_text(encoding="utf-8")
                         line = row_line(final, "| valid |")
-                        for target in OCCURRENCE_TARGETS:
+                        for target in OCCURRENCE_TARGETS + OCCURRENCE_ACCEPTED_TARGETS:
                             output = (root / target).read_text(encoding="utf-8")
                             self.assertEqual(output.count(f"{ROW_PATH}:{line}"), sum(outcomes))
+                        for target in OCCURRENCE_REFUSED_TARGETS:
+                            output = (root / target).read_text(encoding="utf-8")
+                            self.assertEqual(output.split("\n", 1)[1], "")
 
     def test_installed_separate_and_coordinate_dependencies_root_and_nested(self):
         for nested in (False, True):
@@ -1691,13 +1850,73 @@ class InstalledFrontDoorTests(unittest.TestCase):
                 plant_coordinate_gate(root, moving=moving)
                 run = lambda *args: self.invoke(self.candidate, repo, root, *args)
                 if moving:
-                    initial = (root / ROW_PATH).read_bytes()
+                    (root / "edges.md").write_text("old output\n", encoding="utf-8")
+                    before = workspace_tree(root)
                     result = run("views", "generate")
                     self.assertNotEqual(result[0], 0, result)
                     self.assertIn("otto_coordinate_independent=True", result[1] + result[2])
-                    self.assertEqual((root / ROW_PATH).read_bytes(), initial)
+                    self.assertEqual(workspace_tree(root), before)
                 else:
                     self.assert_installed_settled(run, root)
+
+    def test_installed_gate_prepublication_with_ordered_dependency(self):
+        for nested in (False, True):
+            for grandfather in (False, True):
+                for grow in (False, True):
+                    with self.subTest(nested=nested, grandfather=grandfather, grow=grow):
+                        repo, root = self.new(f"prepublication-{nested}-{grandfather}-{grow}", nested)
+                        initial, body = plant_gate_dependency(root, grow=grow,
+                                                             grandfather=grandfather)
+                        run = lambda *args: self.invoke(self.candidate, repo, root, *args)
+                        if grow:
+                            before = workspace_tree(root)
+                            result = run("views", "generate")
+                            self.assertNotEqual(result[0], 0, result)
+                            self.assertIn("otto_coordinate_independent=True", result[1] + result[2])
+                            self.assertEqual(workspace_tree(root), before)
+                        else:
+                            self.assert_installed_settled(run, root)
+                            final = (root / ROW_PATH).read_text(encoding="utf-8")
+                            self.assertIn(body, final)
+                            self.assertEqual(row_line(final, "| valid |"),
+                                             row_line(initial, "| valid |"))
+
+    def test_installed_module_captured_and_live_dependencies(self):
+        for nested in (False, True):
+            for capture, changed in ((False, True), (True, True), (True, False)):
+                with self.subTest(nested=nested, capture=capture, changed=changed):
+                    repo, root = self.new(f"module-capture-{nested}-{capture}-{changed}", nested)
+                    plant_separate_dependency(root, module_capture=capture)
+                    if not changed:
+                        (root / "summary-source.md").write_text("old summary\n", encoding="utf-8")
+                    run = lambda *args: self.invoke(self.candidate, repo, root, *args)
+                    if capture and changed:
+                        result = run("views", "generate")
+                        self.assertNotEqual(result[0], 0, result)
+                        self.assertIn("summary.md: cannot settle", result[1] + result[2])
+                        self.assertIn("captured input changed", result[1] + result[2])
+                        # A fresh check sees the actual stale overview.
+                        self.assertNotEqual(run("check")[0], 0)
+                    else:
+                        self.assert_installed_settled(run, root)
+                        self.assertIn("current summary" if changed else "old summary",
+                                      (root / "overview.md").read_text())
+
+    def test_installed_initial_registration_refusal_retains_diagnostic(self):
+        for nested in (False, True):
+            with self.subTest(nested=nested):
+                repo, root = self.new(f"registration-refusal-{nested}", nested)
+                plant_initial_registration_refusal(root)
+                run = lambda *args: self.invoke(self.candidate, repo, root, *args)
+                before = workspace_tree(root)
+                generated = run("views", "generate")
+                checked = run("check")
+                self.assertNotEqual(generated[0], 0, generated)
+                self.assertNotEqual(checked[0], 0, checked)
+                self.assertIn(diagnostic(INVALID), generated[1].splitlines())
+                self.assertIn(diagnostic(INVALID), checked[1].splitlines())
+                self.assertIn("cannot load adapter", generated[1] + generated[2])
+                self.assertEqual(workspace_tree(root), before)
 
     def test_installed_grandfather_reactivation_after_source_edit(self):
         for nested in (False, True):

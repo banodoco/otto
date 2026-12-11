@@ -974,14 +974,14 @@ def _dispatch(args, workspace) -> int:
         # Evaluate once before writes. The opted-in generator relocates that
         # outcome snapshot across generated source regions before projections.
         findings = provider.findings() if provider is not None else []
-        declared, errors = views.load_views(workspace)
-        if errors:
-            for message in checks._ordered(findings):
-                print(f"ERROR declared-tables: {message}")
-            for message in errors:
-                print(message, file=sys.stderr)
-            return 1
         try:
+            declared, errors = views.load_views(workspace)
+            if errors:
+                for message in checks._ordered(findings):
+                    print(f"ERROR declared-tables: {message}")
+                for message in errors:
+                    print(message, file=sys.stderr)
+                return 1
             changed = views.sync(workspace.root, declared, workspace=workspace)
         except (OSError, ValueError):
             for message in checks._ordered(findings):

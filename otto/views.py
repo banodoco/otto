@@ -1,9 +1,13 @@
 """Declared generated views, their sources, and stale-view diagnostics."""
 from dataclasses import dataclass, field, replace
+from contextlib import contextmanager
 from pathlib import Path
+from types import MappingProxyType
 from fnmatch import fnmatchcase
 import subprocess
 import os
+import shutil
+import tempfile
 import re
 import html
 from urllib.parse import quote
@@ -361,6 +365,39 @@ def _require_source_membership(workspace):
         raise ViewDependencyError("generated targets changed authored source membership")
 
 
+def _require_input_versions(root, reads, phase):
+    """Refuse a witness whose captured file bytes do not describe this root."""
+    from .config import _workspace_input_digest
+    for path, versions in sorted(reads.items()):
+        if versions != {_workspace_input_digest(root / path)}:
+            raise ViewDependencyError(
+                f"{path}: cannot settle {phase}: captured input changed since it was read")
+
+
+def _view_signature(view):
+    return (view.name, view.sources, view.target, view.region,
+            view.marker_prefix, view.require_owned_target)
+
+
+def _paths_alias(target, other):
+    if target.resolve() == other.resolve():
+        return True
+    return target.exists() and other.exists() and target.samefile(other)
+
+
+def _require_target_transition(workspace, target, sources):
+    """Retain the real authored/generated ownership and physical-alias guards."""
+    root = workspace.root
+    path = target.relative_to(root).as_posix()
+    protected = (root / "otto.toml", root / workspace.config.adapters.module)
+    if any(_paths_alias(target, other) for other in protected):
+        raise ViewDependencyError(f"{path}: cannot rewrite the bound workspace declaration or adapter")
+    if any(path != name and _paths_alias(target, root / name) for name in sources):
+        raise ViewDependencyError(f"{path}: generated target aliases an authored source")
+    if path not in sources and _could_be_source(workspace, target):
+        raise ViewDependencyError(f"{path}: generated target would change authored source membership")
+
+
 def _sync_declared_sources(workspace, declared, targets, provider):
     """Keep the ordinary content order, then settle source coordinates.
 
@@ -373,19 +410,12 @@ def _sync_declared_sources(workspace, declared, targets, provider):
     root = workspace.root
     provider.verified_batch()
     sources = provider.authored_paths()
-    source_targets = tuple((path, root / path) for path in sources)
-    protected = (root / "otto.toml", root / workspace.config.adapters.module)
-
-    def signature(view):
-        return (view.name, view.sources, view.target, view.region,
-                view.marker_prefix, view.require_owned_target)
-
     def fresh_registry(current):
         try:
             rebound, errors = load_views(workspace)
             if errors:
                 raise ValueError("; ".join(errors))
-            if [signature(v) for v in rebound] != [signature(v) for v in current]:
+            if [_view_signature(v) for v in rebound] != [_view_signature(v) for v in current]:
                 raise ValueError("registered view targets changed during source settlement")
             _safe_targets(root, rebound)
         except (OSError, ValueError) as exc:
@@ -393,6 +423,11 @@ def _sync_declared_sources(workspace, declared, targets, provider):
         return rebound
 
     def witness(current, phase):
+        # Re-registering an existing module cannot refresh values it captured
+        # at initialization. Compare the observed byte versions themselves;
+        # never reload that module (or its declarations/gates) to mask drift.
+        _require_input_versions(root, workspace._adapter_input_reads,
+                                phase + " adapter initialization")
         _require_settled_views(root, current, phase)
         # Opted-in direct calls are subject to the same registered witness.
         # An arbitrary unregistered declaration set has no fresh registration
@@ -400,24 +435,13 @@ def _sync_declared_sources(workspace, declared, targets, provider):
         _require_settled_views(root, fresh_registry(current),
                                phase + " registration witness")
 
-    def aliases(target, other):
-        if target.resolve() == other.resolve():
-            return True
-        return target.exists() and other.exists() and target.samefile(other)
-
     def sync_ordered(current, *, final=False):
         edits = []
 
         def before_write(view, target, previous, content):
             path = target.relative_to(root).as_posix()
-            if any(aliases(target, other) for other in protected):
-                raise ViewDependencyError(f"{path}: cannot rewrite the bound workspace declaration or adapter")
-            if any(path != name and aliases(target, other)
-                   for name, other in source_targets):
-                raise ViewDependencyError(f"{path}: generated target aliases an authored source")
+            _require_target_transition(workspace, target, sources)
             if path not in sources:
-                if _could_be_source(workspace, target):
-                    raise ViewDependencyError(f"{path}: generated target would change authored source membership")
                 return
             # read_text normalizes CRLF (and bare CR). Never certify those
             # normalized characters as the actual unchanged outside bytes.
@@ -452,6 +476,120 @@ def _sync_declared_sources(workspace, declared, targets, provider):
     return list(dict.fromkeys(view.target for view in declared if view.target in changed))
 
 
+@contextmanager
+def _candidate_workspace(workspace, provider, root):
+    """Temporarily bind the already evaluated workspace to a private layout.
+
+    No adapter/module/declaration/identity reload and no gate evaluation.
+    Existing closures retain the very same workspace and canonical batch.
+    Only the filesystem roots of that snapshot are rebound for planning.
+    """
+    original, config = workspace.root, workspace.config
+    paths = MappingProxyType({
+        name: root / path.relative_to(original) for name, path in config.paths.items()})
+    candidate_config = replace(config, paths=paths)
+    boundary = provider.boundary
+    reader = provider._reader if boundary is not None else None
+    boundary_root = boundary.root if boundary is not None else None
+    reader_root = reader.root if reader is not None else None
+    object.__setattr__(workspace, "root", root)
+    object.__setattr__(workspace, "config", candidate_config)
+    try:
+        if boundary is not None:
+            object.__setattr__(boundary, "root", root)
+            reader.root = root
+        yield
+    finally:
+        if boundary is not None:
+            object.__setattr__(boundary, "root", boundary_root)
+            reader.root = reader_root
+        object.__setattr__(workspace, "config", config)
+        object.__setattr__(workspace, "root", original)
+
+
+def _sync_gate_sensitive_layout(workspace, declared, targets, provider):
+    """Plan a C12-sensitive layout before publishing *any* workspace output.
+
+    Only generation that may move an uncertified governed occurrence uses
+    this private candidate. Run the existing ordered writer and bounded
+    coordinate refresh there; a located gate refusal leaves the real
+    workspace entirely untouched. Publish only the already certified target
+    bytes, not a copied tree, and never roll back real files. Unrelated
+    dependency/I/O refusals on the ordinary path retain their old semantics.
+    """
+    from .config import _capture_workspace_inputs, _workspace_input_digest
+    root = workspace.root
+    sources = provider.authored_paths()
+    # Protect the real source/target snapshot as well as the candidate's.
+    watched = sources | {target.relative_to(root).as_posix() for target in targets}
+    versions = {path: {_workspace_input_digest(root / path)} for path in watched}
+    if Path(tempfile.gettempdir()).resolve().is_relative_to(root):
+        raise ViewDependencyError("cannot settle gate-sensitive layout outside the workspace")
+    with tempfile.TemporaryDirectory(prefix="otto-view-layout-") as directory:
+        candidate = Path(directory).resolve() / "workspace"
+        # Keep all ordinary renderer inputs and relative paths available.
+        # Symlinks are copied as links, never followed into another tree.
+        shutil.copytree(root, candidate, symlinks=True)
+        for link in candidate.rglob("*"):
+            if not link.is_symlink():
+                continue
+            destination = Path(os.readlink(link))
+            if destination.is_absolute() and destination.is_relative_to(root):
+                link.unlink()
+                link.symlink_to(candidate / destination.relative_to(root))
+        _require_input_versions(candidate, versions, "candidate source snapshot")
+        # A renderer that uses a captured absolute original path instead of
+        # the bound root may read an older generated dependency. Record those
+        # actual reads and refuse before publication if their bytes differ.
+        with _capture_workspace_inputs(root) as outside_reads:
+            with _candidate_workspace(workspace, provider, candidate):
+                staged_targets = _safe_targets(candidate, declared)
+                changed = _sync_declared_sources(
+                    workspace, declared, staged_targets, provider)
+        _require_input_versions(candidate, outside_reads, "candidate dependency")
+        _require_input_versions(root, versions, "prepublication source snapshot")
+        targets = _safe_targets(root, declared)
+        planned = {}
+        for view, target in zip(declared, targets):
+            if view.target not in changed or target in planned:
+                continue
+            # Recheck real aliases (including hardlinks that the copy does
+            # not retain), source membership and ownership before ANY write.
+            _require_target_transition(workspace, target, sources)
+            data = (candidate / target.relative_to(root)).read_bytes()
+            if str(candidate).encode("utf-8") in data:
+                raise ViewDependencyError(
+                    f"{view.target}: cannot settle a renderer that publishes the private layout root")
+            if target.is_file() and target.read_bytes() == data:
+                continue
+            planned[target] = (view, data)
+        # All C12 source transitions in both ordered passes have now been
+        # checked. Do not rerender/revalidate a source while publishing.
+        for target, (view, data) in planned.items():
+            _require_owned_target(view, target)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if view.require_owned_target and not target.exists():
+                with target.open("xb") as stream:
+                    stream.write(data)
+            else:
+                target.write_bytes(data)
+        provider.verify_current()
+        _require_source_membership(workspace)
+        _require_input_versions(root, workspace._adapter_input_reads,
+                                "published adapter initialization")
+        try:
+            registered, errors = load_views(workspace)
+            if errors or [_view_signature(v) for v in registered] != [
+                    _view_signature(v) for v in declared]:
+                raise ValueError("; ".join(errors) or "registered view targets changed")
+            _safe_targets(root, registered)
+        except (OSError, ValueError) as exc:
+            raise ViewDependencyError(f"cannot settle final view registration: {exc}") from exc
+        _require_settled_views(root, registered, "published layout")
+        return list(dict.fromkeys(view.target for view, target in zip(declared, targets)
+                                  if target in planned))
+
+
 def sync(root: Path, declarations=(), *, workspace=None) -> list[str]:
     root = root.resolve()
     declared, errors = views_for(root, declarations)
@@ -469,6 +607,13 @@ def sync(root: Path, declarations=(), *, workspace=None) -> list[str]:
         if workspace.root != root:
             raise ViewDependencyError("registered views belong to a different workspace root")
         try:
+            # The stronger prepublication obligation belongs to C12, not
+            # general generation. If a target can change an uncertified
+            # row/owner coordinate, certify the entire layout before writes.
+            guarded = provider.uncertified_coordinate_paths()
+            if any(_paths_alias(target, root / path)
+                   for target in targets for path in guarded):
+                return _sync_gate_sensitive_layout(workspace, declared, targets, provider)
             return _sync_declared_sources(workspace, declared, targets, provider)
         except (OSError, ValueError) as exc:
             # Earlier writes need not roll back, but a failed settlement
