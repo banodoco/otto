@@ -560,6 +560,7 @@ class _DeclaredEvaluation:
     # including refused and gated rows and their physical header provenance.
     located_tables: tuple = ()
     unresolved_paths: frozenset = frozenset()
+    coordinate_independent_gates: frozenset = frozenset()
 
     @property
     def errors(self):
@@ -600,6 +601,7 @@ def _evaluate_declared_tables(workspace, batch, tables):
     emitted_keys = set()
     external = set()
     accepted_rows = []
+    coordinate_independent_gates = set()
     refs = {record.ref for record in batch.records}
     by_path: dict[str, list] = {}
 
@@ -630,6 +632,14 @@ def _evaluate_declared_tables(workspace, batch, tables):
                                if getattr(registration, "tables", None) is not None
                                else ("checks", "register"))
                 hook = workspace.local_hook(table.gate, declaration=declaration)
+                # This is the named callable's explicit semantic contract,
+                # not an inference from its result or a second invocation.
+                try:
+                    independent = getattr(hook, "otto_coordinate_independent", False) is True
+                except Exception:
+                    independent = False
+                if independent:
+                    coordinate_independent_gates.add(ordinal)
             except LocatedError as exc:
                 report(str(exc), source=exc.source)
                 hook_failed = True
@@ -729,7 +739,8 @@ def _evaluate_declared_tables(workspace, batch, tables):
                 external.update(staged_external)
     return _DeclaredEvaluation(tuple(findings), tuple(emitted), frozenset(external),
                                tuple(accepted_rows), frozenset(documents),
-                               tuple(located_tables), frozenset(unresolved_paths))
+                               tuple(located_tables), frozenset(unresolved_paths),
+                               frozenset(coordinate_independent_gates))
 
 
 def check_declared_tables(workspace, batch, tables) -> list[str]:
@@ -738,6 +749,13 @@ def check_declared_tables(workspace, batch, tables) -> list[str]:
     This is the same validation that decides emission: a row refused
     here emits no relation.
     """
+    provider = getattr(workspace, "_declared_provider", None)
+    if provider is not None:
+        ordinals = _registered_table_ordinals(provider.tables, tuple(tables))
+        if batch is not provider.verified_batch():
+            raise DeclaredTableSubsetError("registered checks require the current canonical batch")
+        return [finding.message for ordinal in ordinals
+                for finding in provider._evaluation.findings if finding.table == ordinal]
     return _evaluate_declared_tables(workspace, batch, tables).errors
 
 
@@ -749,9 +767,21 @@ def emit_declared_tables(workspace, batch, tables, *, _evaluated=None):
     own edge and source, while the external issue identity is recorded
     once in ``external_refs``. No record is materialized for an issue.
     """
-    from .records import RecordBatch
+    provider = getattr(workspace, "_declared_provider", None)
+    if provider is not None:
+        ordinals = _registered_table_ordinals(provider.tables, tuple(tables))
+        if (_evaluated is not None or batch is not provider.verified_batch()
+                or ordinals != tuple(range(len(provider.tables)))):
+            raise DeclaredTableSubsetError(
+                "registered emission requires the current canonical batch and full declaration order")
+        return batch
     result = (_evaluate_declared_tables(workspace, batch, tables)
               if _evaluated is None else _evaluated)
+    return _emit_evaluated(batch, result)
+
+
+def _emit_evaluated(batch, result):
+    from .records import RecordBatch
     relationships = tuple(batch.relationships)
     known = {(r.source, r.kind, r.target, r.role, r.source_path, r.source_line)
              for r in relationships}
@@ -1163,6 +1193,42 @@ def grandfather_declared_registry(workspace, boundary, *, declared_tables, **opt
                               grandfather_boundary=boundary, **options)
 
 
+def _source_shape(text):
+    """Conservative syntax witness, not a second identity or field load.
+
+    Prose may move unchanged authored occurrences. Changes to live heading
+    boundaries, header fields, frontmatter, fences or relationship bodies
+    cannot be certified as coordinate-only by that witness.
+    """
+    from .records import _live_lines
+    original = text.splitlines()
+    live = _live_lines(text)
+    tokens = []
+    offset = 0
+    if original and original[0].strip() == "---":
+        offset = next((i + 1 for i, line in enumerate(original[1:], 1)
+                       if line.strip() == "---"), len(original))
+        tokens.append(("frontmatter", tuple(original[:offset])))
+    tokens.append(("first", next((line for line in live[offset:] if line.strip()), None)))
+    header = True
+    relationships = False
+    for raw, line in zip(original[offset:], live[offset:]):
+        headings = markdown_heading_anchors(line)
+        if headings:
+            tokens.append(("heading", tuple(headings)))
+            for level, title, _ in headings:
+                if level == 2:
+                    header = False
+                    relationships = title == "Relationships"
+        elif relationships and raw.strip():
+            tokens.append(("relationship-body", raw))
+        if header and line.lstrip().startswith("**"):
+            tokens.append(("header-field", line))
+        if re.match(r"^ {0,3}(`{3,}|~{3,})", raw):
+            tokens.append(("fence", raw))
+    return tuple(tokens)
+
+
 class _DeclaredBatchProvider:
     """The opted-in workspace's one canonical identity and emission snapshot.
 
@@ -1230,8 +1296,7 @@ class _DeclaredBatchProvider:
                     self.workspace, self._raw, self.tables)
                 if self._selection is not None:
                     self._selection.verify(self._reader.verify_current)
-                self._batch = emit_declared_tables(
-                    self.workspace, self._raw, self.tables, _evaluated=self._evaluation)
+                self._batch = _emit_evaluated(self._raw, self._evaluation)
             except Exception as exc:
                 self._failure = exc
                 raise
@@ -1274,7 +1339,7 @@ class _DeclaredBatchProvider:
         Each edit is a line mapping proved by the generator from its actual
         before/after region bytes. Compose mappings in write order.
         """
-        from .ids import SourceLocation
+        from .ids import LocatedError, SourceLocation
 
         for path, _ in edits:
             if path in self._evaluation.unresolved_paths:
@@ -1299,8 +1364,19 @@ class _DeclaredBatchProvider:
             fields = {name: location(where) for name, where in item.field_locations.items()}
             return replace(item, source=source, field_locations=fields)
 
+        # A selected row object is the occurrence token, not its structural
+        # value. Both the accepted pairs and selected tables must refer to the
+        # same relocated object, including equal declarations or repeated
+        # declaration objects. Keep unchanged occurrence objects unchanged.
+        relocated_rows = {}
+
         def row_location(row):
-            return replace(row, source=location(row.source), header=location(row.header))
+            key = id(row)
+            if key not in relocated_rows:
+                source, header = location(row.source), location(row.header)
+                relocated_rows[key] = (row if (source, header) == (row.source, row.header)
+                                       else replace(row, source=source, header=header))
+            return relocated_rows[key]
 
         def accepted(pair):
             table, row = pair
@@ -1335,13 +1411,48 @@ class _DeclaredBatchProvider:
             emitted=tuple(edge(r) for r in self._evaluation.emitted),
             accepted_rows=tuple(accepted(p) for p in self._evaluation.accepted_rows),
             located_tables=tuple(selected(t) for t in self._evaluation.located_tables))
+        old_owners = {record.ref: record for record in self._raw.records}
+        new_owners = {record.ref: record for record in raw.records}
+        for old, new in zip(self._evaluation.located_tables, evaluation.located_tables):
+            ordinal, owner, original = old
+            table = self.tables[ordinal]
+            if table.gate is None or ordinal in evaluation.coordinate_independent_gates:
+                continue
+            for previous, relocated in zip(original.rows, new[2].rows):
+                if (previous != relocated or old_owners[owner] != new_owners[owner]):
+                    raise LocatedError(
+                        previous.source, f"local gate {table.gate!r} has no explicit "
+                        "otto_coordinate_independent=True capability; cannot relocate governed row")
         return raw, evaluation
+
+    def validate_source_edit(self, path, before, after, edits):
+        """Prove supported source semantics before writing the proposed edit."""
+        from .ids import LocatedError, SourceLocation
+        raw, evaluation = self.preview_relocation(edits)
+        # Adapter record readers may interpret arbitrary bytes. No additional
+        # identity load or speculative invocation can prove those edits safe.
+        if any(kind.reader == "adapter" and path in self.workspace.sources[kind.name]
+               for kind in self.workspace.record_kinds):
+            raise LocatedError(SourceLocation(path, 1),
+                               "cannot certify generated edits to an adapter record source")
+        if _source_shape(before) != _source_shape(after):
+            raise LocatedError(SourceLocation(path, 1),
+                               "generated region changed authored source semantics")
+        owners = {record.ref: record for record in raw.records}
+        for ordinal, owner, expected in evaluation.located_tables:
+            if expected.document != path:
+                continue
+            actual = _select_declared_table(self.tables[ordinal], owners[owner], after)
+            if actual != expected:
+                raise LocatedError(SourceLocation(path, 1),
+                                   f"generated regions changed the authored occurrences of table {expected.table!r}")
+        return raw != self._raw or evaluation != self._evaluation
 
     def relocation_moves(self, edits):
         raw, evaluation = self.preview_relocation(edits)
         return raw != self._raw or evaluation != self._evaluation
 
-    def apply_relocation(self, edits):
+    def apply_relocation(self, edits, *, provisional_witness=None):
         """Publish the coordinate-rebased immutable snapshot after source writes.
 
         The original accepted/refused decisions, identities and gates remain
@@ -1366,10 +1477,6 @@ class _DeclaredBatchProvider:
                     raise ValueError(f"{expected.document}: generated regions changed "
                                      f"the authored occurrences of table {expected.table!r}")
         moved = raw != self._raw or evaluation != self._evaluation
-        if moved:
-            self._raw, self._evaluation = raw, evaluation
-            self._batch = emit_declared_tables(
-                self.workspace, raw, self.tables, _evaluated=evaluation)
         if self.boundary is not None:
             # All old exempt inputs not written by this generator must still
             # have exactly their old bytes, including sibling table sources.
@@ -1385,6 +1492,18 @@ class _DeclaredBatchProvider:
                 self.workspace, self._raw, self.tables, self.boundary,
                 self._reader.verify_current)
             self._selection.verify(self._reader.verify_current)
+        # All source transitions have passed the exact-byte and shape
+        # witnesses. A read-only registration witness can now observe final
+        # content (including the current byte boundary) while still serving
+        # the provisional coordinates. It cannot repair a content dependency
+        # under cover of rebinding coordinates.
+        if moved and provisional_witness is not None:
+            provisional_witness()
+        if moved:
+            self._raw, self._evaluation = raw, evaluation
+            self._batch = _emit_evaluated(raw, evaluation)
+            if self.boundary is not None:
+                self._reader.batch = raw
         return moved
 
 

@@ -77,6 +77,7 @@ def read_records(workspace):
 
 def allow_row(owner, row):
     return row.cells["Note"] != "local-gated"
+allow_row.otto_coordinate_independent = True
 
 HEADER = ("Issue", "Channel", "Date", "State", "Note")
 COLUMNS = (
@@ -168,10 +169,11 @@ def allow_row(owner, row):
     if row.key == "outside-gated":
         raise LocatedError(SourceLocation("workspace.py", 1), "first-pass outside gate refusal")
     return True
+allow_row.otto_coordinate_independent = True
 
 # Exercise the supported subset from the ordinary installed view factory
 # too, not only from a focused direct invocation of the helper.
-from otto.checks import check_grandfathered_tables
+from otto.checks import check_grandfathered_tables, check_declared_tables, emit_declared_tables
 _original_stateful_boundary = grandfather_boundary
 registered_boundary = None
 def grandfather_boundary(workspace):
@@ -184,6 +186,10 @@ def register_views(workspace):
     registered, errors = _original_stateful_views(workspace)
     subset = check_grandfathered_tables(workspace, (TABLES[0],), registered_boundary)
     assert subset[0] == "workspace.py:1: first-pass outside gate refusal"
+    batch = load_records(workspace)
+    raw = check_declared_tables(workspace, batch, TABLES)
+    assert raw == check_declared_tables(workspace, batch, (TABLES[0],))
+    assert len(raw) == 2 and emit_declared_tables(workspace, batch, TABLES) is batch
     assert sorted(gate_calls.values()) == [1, 1, 1]
     return registered, errors
 '''
@@ -197,6 +203,7 @@ def allow_row(owner, row):
     if region_gate_calls[key] != 1:
         raise AssertionError("source relocation revalidated a row")
     return _original_gate(owner, row)
+allow_row.otto_coordinate_independent = True
 
 _original_views = register_views
 def register_views(workspace):
@@ -231,6 +238,7 @@ def allow_row(owner, row):
     if dependency_gate_calls[key] != 1:
         raise AssertionError("dependency settlement revalidated a row")
     return _original_gate(owner, row)
+allow_row.otto_coordinate_independent = True
 
 _original_views = register_views
 def register_views(workspace):
@@ -369,6 +377,255 @@ def diagnostic(content):
             "column 'Issue' role 'idea' disagrees with declared role 'critique'")
 
 
+
+# R08–R16, R20–R21: use actual canonical selected objects, not raw equality.
+OCCURRENCE_ADAPTER = '''
+from dataclasses import replace
+from otto.checks import check_declared_tables, emit_declared_tables
+from otto.views import calendar_entries, grouped_backlinks
+first = TABLES[0]
+if MODE == "same":
+    second = first
+elif MODE == "different":
+    second = replace(first, owner_emit_states=("Active", "Inactive"))
+else:
+    second = replace(first)
+TABLES = (first, second) + TABLES[1:]
+occurrence_calls = {}
+def allow_row(owner, row):
+    count = occurrence_calls.get(row.key, 0)
+    occurrence_calls[row.key] = count + 1
+    assert count < 2, "re-evaluated occurrence"
+    return OUTCOMES[count] if row.key == "valid" else False
+allow_row.otto_coordinate_independent = True
+
+_occurrence_views = register_views
+def register_views(workspace):
+    registered, errors = _occurrence_views(workspace)
+    batch = load_records(workspace)
+    provider = workspace._declared_provider
+    assert check_declared_tables(workspace, batch, TABLES) == []
+    assert emit_declared_tables(workspace, batch, TABLES) is batch
+    rows = tuple(row for ordinal, _, selected in provider._evaluation.located_tables
+                 if ordinal < 2 for row in selected.rows)
+    candidates = tuple(replace(row) for row in rows) + rows
+    subject = RecordRef("channel", "scratch")
+    refs = (RowReference("Channel", "channel"),)
+    def structured(root):
+        served = load_records(workspace)
+        groups = grouped_backlinks(served, subject, rows=candidates, row_references=refs)
+        backlinks = [entry.row for group in groups.values() for entry in group if entry.row]
+        entries = calendar_entries(candidates, batch=served, date_of=lambda row: row.cells["Date"])
+        assert [entry.row for entry in entries] == backlinks
+        return "".join(f"{row.source.path}:{row.source.line}\\n" for row in backlinks)
+    return registered + (
+        View("structured", ("otto.toml",), "structured.md", structured),
+        backlinks_view(workspace, "row-backlinks", "row-backlinks.md", subject,
+                       rows=candidates, row_references=refs),
+        calendar_view(workspace, "row-calendar", "row-calendar.md",
+                      rows=candidates, date_column="Date"),
+    ), errors
+'''
+
+REGION_HELPER = '''
+def region_view(path, name, body):
+    def render(root):
+        text = (root / path).read_text(encoding="utf-8")
+        start = f"<!-- block:{name}:start -->"
+        end = f"<!-- block:{name}:end -->"
+        before, rest = text.split(start, 1)
+        _, after = rest.split(end, 1)
+        return before + start + "\\n" + body + "\\n" + end + after
+    return View(name, ("otto.toml",), path, render, region="block:" + name)
+'''
+
+OCCURRENCE_REGIONS = '''
+_moving_occurrence_views = register_views
+def register_views(workspace):
+    registered, errors = _moving_occurrence_views(workspace)
+    extra = (region_view("campaigns/tires.md", "overview", "plain prose"),)
+    if MOVEMENT == "multi":
+        extra += (region_view("campaigns/tires.md", "dates-summary", "more prose"),
+                  region_view("channels/scratch.md", "channel-region", "channel prose"))
+    return registered + extra, errors
+'''
+
+OCCURRENCE_TARGETS = ("structured.md", "row-backlinks.md", "row-calendar.md")
+
+
+def plant_occurrences(root, mode, outcomes, movement="none"):
+    initial = VALID
+    code = ADAPTER + f"\nMODE = {mode!r}\nOUTCOMES = {outcomes!r}\n"
+    code += OCCURRENCE_ADAPTER
+    if movement != "none":
+        initial = REGION_SOURCE
+        if movement == "shrink":
+            initial = initial.replace("<!-- block:overview:start -->\n",
+                                      "<!-- block:overview:start -->\n" + "old prose\n" * 7)
+        if movement == "multi":
+            (root / "channels/scratch.md").write_text(
+                "# Scratch\n<!-- block:channel-region:start -->\n"
+                "<!-- block:channel-region:end -->\n**Category:** Channel\n", encoding="utf-8")
+        code += f"\nMOVEMENT = {movement!r}\n" + REGION_HELPER + OCCURRENCE_REGIONS
+    (root / ROW_PATH).write_text(initial, encoding="utf-8")
+    (root / "workspace.py").write_text(code, encoding="utf-8")
+    return initial
+
+
+SEPARATE_DEPENDENCY = '''
+_separate_views = register_views
+def register_views(workspace):
+    registered, errors = _separate_views(workspace)
+    def summary(root):
+        return (root / "summary-source.md").read_text(encoding="utf-8")
+    if CAPTURE:
+        captured = (workspace.root / "summary.md").read_text(encoding="utf-8").split("\\n", 1)[1]
+    def overview(root):
+        return captured if CAPTURE else (root / "summary.md").read_text(encoding="utf-8").split("\\n", 1)[1]
+    summary_view = View("summary", ("summary-source.md",), "summary.md", summary)
+    overview_view = View("overview", ("summary.md",), "overview.md", overview)
+    extra = (overview_view, summary_view) if REVERSE else (summary_view, overview_view)
+    if SHIFT:
+        extra += (region_view("campaigns/tires.md", "overview-region", "layout prose"),)
+    return registered + extra, errors
+'''
+
+
+def plant_separate_dependency(root, *, reverse=False, capture=False, missing=False,
+                              grow=False, shift=False):
+    if not missing:
+        (root / "summary.md").write_text(
+            "<!-- Generated view: summary; sources: summary-source.md. Do not edit. -->\n"
+            "old summary\n", encoding="utf-8")
+    (root / "summary-source.md").write_text(
+        "current summary\n" + ("extra line\n" if grow else ""), encoding="utf-8")
+    if shift:
+        (root / ROW_PATH).write_text(
+            REGION_SOURCE.replace("block:overview:", "block:overview-region:"),
+            encoding="utf-8")
+    (root / "workspace.py").write_text(
+        ADAPTER + REGION_HELPER + f"\nREVERSE={reverse!r}\nCAPTURE={capture!r}\nSHIFT={shift!r}\n"
+        + SEPARATE_DEPENDENCY, encoding="utf-8")
+
+
+COORDINATE_DEPENDENCY = '''
+_coordinate_views = register_views
+def register_views(workspace):
+    registered, errors = _coordinate_views(workspace)
+    batch = load_records(workspace)
+    row = next(row for _, row in batch.accepted_rows if row.key == "valid")
+    def summary(root):
+        body = f"Final authored line: {row.source.line}\\n"
+        if UNSTABLE and row.source.line != ORIGINAL:
+            body += "extra coordinate-dependent line\\n"
+        return body
+    if CAPTURE:
+        captured = (workspace.root / "coordinate.md").read_text(encoding="utf-8").split("\\n", 1)[1]
+    def overview(root):
+        text = (root / "campaigns/tires.md").read_text(encoding="utf-8")
+        start, end = "<!-- block:overview:start -->", "<!-- block:overview:end -->"
+        before, rest = text.split(start, 1)
+        _, after = rest.split(end, 1)
+        body = captured if CAPTURE else (root / "coordinate.md").read_text(encoding="utf-8").split("\\n", 1)[1]
+        return before + start + "\\n" + body + end + after
+    return registered + (
+        View("coordinate", ("campaigns/tires.md",), "coordinate.md", summary),
+        View("overview", ("coordinate.md",), "campaigns/tires.md", overview,
+             region="block:overview"),
+    ), errors
+'''
+
+
+def plant_coordinate_dependency(root, *, capture=False, unstable=False):
+    (root / ROW_PATH).write_text(REGION_SOURCE, encoding="utf-8")
+    old = row_line(REGION_SOURCE, "| valid |")
+    (root / "coordinate.md").write_text(
+        "<!-- Generated view: coordinate; sources: campaigns/tires.md. Do not edit. -->\n"
+        f"Final authored line: {old}\n", encoding="utf-8")
+    (root / "workspace.py").write_text(
+        ADAPTER + f"\nORIGINAL={old}\nCAPTURE={capture!r}\nUNSTABLE={unstable!r}\n"
+        + COORDINATE_DEPENDENCY, encoding="utf-8")
+
+
+def append_adapter(root, code):
+    path = root / "workspace.py"
+    path.write_text(path.read_text(encoding="utf-8") + code, encoding="utf-8")
+
+
+def plant_guard_region(root, initial, body, *, target=ROW_PATH):
+    (root / target).write_text(initial, encoding="utf-8")
+    append_adapter(root, REGION_HELPER + f"\nGUARD_PATH={target!r}\nGUARD_BODY={body!r}\n" + '''
+_guard_views = register_views
+def register_views(workspace):
+    registered, errors = _guard_views(workspace)
+    return registered + (region_view(GUARD_PATH, "guard", GUARD_BODY),), errors
+''')
+
+
+def plant_guard_case(root, case):
+    start, end = "<!-- block:guard:start -->\n", "<!-- block:guard:end -->\n"
+    if case == "heading-insert":
+        initial = VALID.replace("# Tires\n", "# Tires\n" + start + "prose\n" + end, 1)
+        plant_guard_region(root, initial, "## Generated boundary")
+    elif case == "heading-remove":
+        initial = VALID.replace("# Tires\n", "# Tires\n" + start + "## Old boundary\n" + end, 1)
+        plant_guard_region(root, initial, "prose")
+    elif case == "field":
+        config = root / "otto.toml"
+        config.write_text(config.read_text(encoding="utf-8").replace(
+            'reader = "headers"\n[[record_kinds]]',
+            'reader = "headers"\nfields = { Priority = {type="text"} }\n[[record_kinds]]', 1),
+            encoding="utf-8")
+        initial = VALID.replace("# Tires\n", "# Tires\n" + start + "prose\n" + end, 1)
+        plant_guard_region(root, initial, "**Priority:** High")
+    elif case == "relationship":
+        initial = LEGACY.replace("## Relationships\n", start + "prose\n" + end
+                                 + "## Relationships\n", 1)
+        plant_guard_region(root, initial, "## Relationships")
+    elif case == "tracked":
+        initial = VALID.replace("## Critiques\n", start + "## Critiques\n", 1).replace(
+            "\n## Owner gated", "\n" + end + "\n## Owner gated", 1)
+        body = initial.split(start, 1)[1].split(end, 1)[0].replace("| valid |", "| changed |")
+        plant_guard_region(root, initial, body.rstrip("\n"))
+    elif case in ("crlf", "mixed"):
+        plant_source_regions(root)
+        data = (root / ROW_PATH).read_bytes()
+        (root / ROW_PATH).write_bytes(data.replace(b"\n", b"\r\n", -1 if case == "crlf" else 3))
+    elif case == "alias":
+        alias = root / "channels/scratch.md"
+        alias.unlink()
+        (root / "physical.md").write_text("# Scratch\n" + start + "prose\n" + end,
+                                           encoding="utf-8")
+        alias.symlink_to("../physical.md")
+        plant_guard_region(root, "# Scratch\n" + start + "prose\n" + end,
+                           "new prose", target="physical.md")
+    elif case == "new-source":
+        append_adapter(root, '''
+_new_views = register_views
+def register_views(workspace):
+    registered, errors = _new_views(workspace)
+    return registered + (View("new-source", ("otto.toml",), "channels/generated.md",
+                              lambda root: "# Generated\\n"),), errors
+''')
+    else:
+        raise AssertionError(case)
+
+
+def plant_coordinate_gate(root, *, moving, marker=None):
+    if moving:
+        plant_source_regions(root)
+    old = row_line(REGION_SOURCE if moving else VALID, "| valid |")
+    append_adapter(root, f"\nGATE_LINE={old}\n" + '''
+coordinate_gate_calls = {}
+def allow_row(owner, row):
+    coordinate_gate_calls[row.key] = coordinate_gate_calls.get(row.key, 0) + 1
+    assert coordinate_gate_calls[row.key] == 1
+    return row.key == "valid" and row.source.line == GATE_LINE
+''')
+    if marker is not None:
+        append_adapter(root, f"\nallow_row.otto_coordinate_independent = {marker!r}\n")
+
+
 class DeclaredFrontDoorTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix="otto-ds8a-focused-")
@@ -437,14 +694,52 @@ class DeclaredFrontDoorTests(unittest.TestCase):
         grouped = views.grouped_backlinks(
             batch, RecordRef("channel", "scratch"), rows=raw,
             row_references=(views.RowReference("Channel", "channel"),))
-        self.assertEqual([entry.row.key for entry in grouped[owner.ref]], ["valid"])
+        self.assertEqual(grouped, {})
+        canonical = tuple(row for _, row in batch.accepted_rows)
+        grouped = views.grouped_backlinks(
+            batch, RecordRef("channel", "scratch"), rows=raw + canonical,
+            row_references=(views.RowReference("Channel", "channel"),))
+        self.assertEqual([entry.row.key for entry in grouped[owner.ref]],
+                         ["valid", "validation-only"])
         calendar = views.calendar_view(workspace, "test", "test.md",
-                                       rows=raw, date_column="Date")
+                                       rows=raw + canonical, date_column="Date")
         rendered = calendar.render(self.root)
         self.assertIn("2026-01-01", rendered)
+        self.assertEqual(views.calendar_entries(raw, batch=batch,
+                         date_of=lambda row: row.cells["Date"]), ())
+        self.assertEqual([entry.raw for entry in views.calendar_entries(
+            raw + canonical, batch=batch, date_of=lambda row: row.cells["Date"])],
+            ["2026-01-01", "2026-01-02", "2026-01-03"])
         for day in ("08", "10", "11"):
             self.assertNotIn("2026-01-" + day, rendered)
         self.assertIs(batch, load_records(workspace))
+
+    def test_structured_calendar_mixed_record_and_refused_rows(self):
+        content = INVALID.replace("**Status:** Active\n", "**Status:** Active\n**Due:** 2026-01-01\n")
+        content = content.replace("| #10 |",
+            "| #14 | nonexistent | 2026-01-04 | ready | missing-channel |\n| #10 |", 1)
+        (self.root / ROW_PATH).write_text(content, encoding="utf-8")
+        workspace = load_workspace(self.root)
+        batch = load_records(workspace)
+        owner = next(r for r in batch.records if r.ref.kind == "campaign")
+        table = workspace._module.TABLES[0]
+        raw = select_table(content, owner=owner, table=table.name, header=table.header,
+                           heading=table.heading, key_column=table.key_column).rows
+        canonical = tuple(row for _, row in batch.accepted_rows)
+        from otto.tables import LocatedRow
+        mixed = views.calendar_entries((owner,) + raw + canonical, batch=batch,
+            date_of=lambda item: item.cells["Date"] if isinstance(item, LocatedRow) else item.fields["Due"])
+        self.assertIs(mixed[0].record, owner)
+        self.assertEqual([entry.raw for entry in mixed],
+                         ["2026-01-01", "2026-01-01", "2026-01-02", "2026-01-03"])
+        self.assertEqual([entry.row.key for entry in mixed[1:]],
+                         ["valid", "date-only", "validation-only"])
+        record_calendar = views.calendar_view(workspace, "records", "records.md",
+                                             kind="campaign", date_field="Due")
+        self.assertIn("2026-01-01", record_calendar.render(self.root))
+        self.assertNotIn("2026-01-04", views.calendar_view(workspace, "rows", "rows.md",
+                         rows=raw + canonical, date_column="Date").render(self.root))
+        self.assertEqual(workspace._module.loads, 1)
 
     def test_zero_edge_invalid_date_is_not_accepted(self):
         content = VALID.replace("| 2026-01-02 | date-only |",
@@ -503,6 +798,56 @@ class DeclaredFrontDoorTests(unittest.TestCase):
                 self.assertIs(load_records(workspace), batch)
                 self.assertEqual(workspace._module.loads, 1)
                 self.assertEqual(sorted(workspace._module.gate_calls.values()), [1, 1, 1])
+
+    def test_registered_explicit_check_and_emission_do_not_reenter_gate(self):
+        from dataclasses import replace
+        from otto.checks import (DeclaredTableSubsetError, check_declared_tables,
+                                 emit_declared_tables)
+        plant_stateful_gate(self.root)
+        workspace = load_workspace(self.root)
+        batch = load_records(workspace)
+        provider = workspace._declared_provider
+        expected = [f"{ROW_PATH}:{row_line(STATEFUL, '| local-gated |')}: "
+                    "first-pass authored gate refusal",
+                    "workspace.py:1: first-pass outside gate refusal"]
+        # The public check reports raw validation findings, not waivers.
+        expected = list(reversed(expected))
+        for _ in range(2):
+            self.assertEqual(check_declared_tables(workspace, batch, provider.tables), expected)
+            self.assertEqual(check_declared_tables(workspace, batch, (provider.tables[0],)), expected)
+            self.assertEqual(check_declared_tables(workspace, batch, ()), [])
+            self.assertIs(emit_declared_tables(workspace, batch, provider.tables), batch)
+        for requested in ((provider.tables[0],), (replace(provider.tables[0], name="unknown"),)):
+            with self.assertRaises(DeclaredTableSubsetError):
+                emit_declared_tables(workspace, batch, requested)
+        with self.assertRaises(DeclaredTableSubsetError):
+            check_declared_tables(workspace, replace(batch), provider.tables)
+        self.assertEqual(sorted(workspace._module.gate_calls.values()), [1, 1, 1])
+        self.assertEqual(workspace._module.loads, 1)
+
+    def test_registered_check_factory_and_view_factory_share_explicit_outcomes(self):
+        from otto.checks import workspace_registry, Context
+        plant_stateful_gate(self.root)
+        toml = self.root / "otto.toml"
+        toml.write_text(toml.read_text(encoding="utf-8") +
+                        '\n[checks]\nregister = "explicit_checks"\n', encoding="utf-8")
+        append_adapter(self.root, '''
+from otto.checks import Check, check_declared_tables, emit_declared_tables
+def explicit_checks(workspace):
+    batch = load_records(workspace)
+    def run(context):
+        assert check_declared_tables(workspace, batch, TABLES) == check_declared_tables(
+            workspace, batch, (TABLES[0],))
+        assert emit_declared_tables(workspace, batch, TABLES) is batch
+        assert sorted(gate_calls.values()) == [1, 1, 1]
+        return []
+    return (Check("explicit", "always", "Explicit registered outcomes", run),)
+''')
+        workspace = load_workspace(self.root)
+        registry = workspace_registry(workspace)
+        explicit = next(check for check in registry if check.id == "explicit")
+        self.assertEqual(explicit.run(Context(self.root)), [])
+        self.assertEqual(workspace._module.loads, 1)
 
     def test_registered_subsets_filter_original_ordinals_and_reject_unknowns(self):
         from dataclasses import replace
@@ -694,6 +1039,295 @@ class DeclaredFrontDoorTests(unittest.TestCase):
                     views.sync(self.root, registered, workspace=workspace)
                 self.assertEqual(workspace._module.loads, 1)
                 self.assertEqual(sorted(workspace._module.dependency_gate_calls.values()), [1, 1])
+
+
+    def settled(self, root, *, sync_without_workspace=False):
+        workspace = load_workspace(root)
+        registered, errors = views.load_views(workspace)
+        self.assertEqual(errors, [])
+        kwargs = {} if sync_without_workspace else {"workspace": workspace}
+        changed = views.sync(root, registered, **kwargs)
+        fresh = load_workspace(root)
+        registry, errors = views.load_views(fresh)
+        self.assertEqual(views.check_registered(fresh, registry, errors), [])
+        before = workspace_bytes(root)
+        self.assertEqual(views.sync(root, registry, workspace=fresh), [])
+        self.assertEqual(workspace_bytes(root), before)
+        return workspace, changed
+
+    def test_occurrence_authority_all_orders_and_relocations(self):
+        from dataclasses import replace
+        from otto.checks import (DeclaredTableSubsetError, GrandfatherBoundary,
+                                 check_declared_tables, check_grandfathered_tables)
+        for mode in ("equal", "same", "different"):
+            for outcomes in ((True, False), (False, True), (True, True)):
+                for movement in ("none", "grow", "shrink", "multi"):
+                    with self.subTest(mode=mode, outcomes=outcomes, movement=movement):
+                        with tempfile.TemporaryDirectory() as directory:
+                            root = Path(directory)
+                            make_workspace(root)
+                            initial = plant_occurrences(root, mode, outcomes, movement)
+                            workspace, _ = self.settled(root, sync_without_workspace=True)
+                            batch = load_records(workspace)
+                            provider = workspace._declared_provider
+                            selected = [next(row for row in table.rows if row.key == "valid")
+                                        for ordinal, _, table in provider._evaluation.located_tables
+                                        if ordinal < 2]
+                            expected = [row for row, passed in zip(selected, outcomes) if passed]
+                            actual = [row for _, row in batch.accepted_rows if row.key == "valid"]
+                            self.assertEqual(len(actual), len(expected))
+                            self.assertTrue(all(a is b for a, b in zip(actual, expected)))
+                            self.assertEqual(workspace._module.occurrence_calls,
+                                             {"valid": 2, "local-gated": 2})
+                            self.assertEqual(workspace._module.loads, 1)
+                            final = (root / ROW_PATH).read_text(encoding="utf-8")
+                            line = row_line(final, "| valid |")
+                            if movement == "shrink":
+                                self.assertLess(line, row_line(initial, "| valid |"))
+                            elif movement != "none":
+                                self.assertGreater(line, row_line(initial, "| valid |"))
+                            for _, row in batch.accepted_rows:
+                                self.assertEqual(row.source.line, row_line(final, "| " + row.key + " |"))
+                            if movement == "multi":
+                                channel = next(r for r in batch.records if r.ref.kind == "channel")
+                                self.assertEqual(channel.field_locations["Category"].line, row_line(
+                                    (root / "channels/scratch.md").read_text(), "**Category:**"))
+                            for name in OCCURRENCE_TARGETS:
+                                output = (root / name).read_text(encoding="utf-8")
+                                self.assertEqual(output.count(f"{ROW_PATH}:{line}"), sum(outcomes))
+                                self.assertNotIn("2026-01-10", output)
+                                self.assertNotIn("2026-01-11", output)
+                            # Reconstructed rows remain usable for the standalone
+                            # sorter, but not for a batch-authorized row projection.
+                            copies = tuple(replace(row) for row in selected)
+                            self.assertEqual(len(views.calendar_entries(
+                                copies, date_of=lambda r: r.cells["Date"])), 2)
+                            self.assertEqual(views.calendar_entries(
+                                copies, batch=batch, date_of=lambda r: r.cells["Date"]), ())
+                            if mode == "same":
+                                self.assertEqual(check_declared_tables(workspace, batch, provider.tables), [])
+                                with self.assertRaisesRegex(DeclaredTableSubsetError, "ambiguous"):
+                                    check_declared_tables(workspace, batch, (provider.tables[0],))
+                                boundary = GrandfatherBoundary(root, {})
+                                self.assertEqual(check_grandfathered_tables(
+                                    workspace, provider.tables, boundary), [])
+                                with self.assertRaisesRegex(DeclaredTableSubsetError, "ambiguous"):
+                                    check_grandfathered_tables(workspace, (provider.tables[0],), boundary)
+
+    def test_separate_targets_capture_missing_and_forward_dependencies(self):
+        for reverse in (False, True):
+            for capture in (False, True):
+                for grow in (False, True):
+                    for shift in (False, True):
+                        with self.subTest(reverse=reverse, capture=capture, grow=grow, shift=shift):
+                            with tempfile.TemporaryDirectory() as directory:
+                                root = Path(directory)
+                                make_workspace(root)
+                                plant_separate_dependency(root, reverse=reverse, capture=capture,
+                                                          grow=grow, shift=shift)
+                                if reverse or capture:
+                                    workspace = load_workspace(root)
+                                    registry, errors = views.load_views(workspace)
+                                    self.assertEqual(errors, [])
+                                    with self.assertRaises(views.ViewDependencyError):
+                                        views.sync(root, registry)
+                                    self.assertEqual(workspace._module.loads, 1)
+                                else:
+                                    self.settled(root, sync_without_workspace=True)
+                                    self.assertIn("current summary", (root / "overview.md").read_text())
+        for reverse in (False, True):
+            with self.subTest(missing=True, reverse=reverse):
+                with tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory)
+                    make_workspace(root)
+                    plant_separate_dependency(root, reverse=reverse, missing=True)
+                    if reverse:
+                        workspace = load_workspace(root)
+                        registry, errors = views.load_views(workspace)
+                        self.assertEqual(errors, [])
+                        with self.assertRaisesRegex(views.ViewDependencyError, "missing dependency"):
+                            views.sync(root, registry)
+                    else:
+                        self.settled(root)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            make_workspace(root)
+            plant_separate_dependency(root, capture=True, missing=True)
+            with self.assertRaises(views.ViewDependencyError):
+                views.load_views(load_workspace(root))
+
+    def test_coordinate_dependent_summary_and_final_witness(self):
+        for capture, unstable in ((False, False), (True, False), (False, True)):
+            with self.subTest(capture=capture, unstable=unstable):
+                with tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory)
+                    make_workspace(root)
+                    plant_coordinate_dependency(root, capture=capture, unstable=unstable)
+                    if capture or unstable:
+                        workspace = load_workspace(root)
+                        registry, errors = views.load_views(workspace)
+                        self.assertEqual(errors, [])
+                        with self.assertRaises(views.ViewDependencyError):
+                            views.sync(root, registry)
+                        self.assertEqual(workspace._module.loads, 1)
+                    else:
+                        self.settled(root)
+                        final = (root / ROW_PATH).read_text(encoding="utf-8")
+                        self.assertIn(f"Final authored line: {row_line(final, '| valid |')}\n", final)
+
+    def test_source_semantics_membership_and_exact_byte_refusals(self):
+        for case in ("heading-insert", "heading-remove", "field", "relationship",
+                     "tracked", "alias", "new-source", "crlf", "mixed"):
+            with self.subTest(case=case):
+                with tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory)
+                    make_workspace(root)
+                    plant_guard_case(root, case)
+                    target = root / ("physical.md" if case == "alias" else ROW_PATH)
+                    before = target.read_bytes()
+                    workspace = load_workspace(root)
+                    registry, errors = views.load_views(workspace)
+                    self.assertEqual(errors, [])
+                    with self.assertRaisesRegex(ValueError, {
+                        "tracked": "would change an authored occurrence",
+                        "alias": "aliases an authored source",
+                        "new-source": "source membership",
+                        "crlf": "outside-region bytes",
+                        "mixed": "outside-region bytes",
+                    }.get(case, "authored source semantics")):
+                        views.sync(root, registry)
+                    self.assertEqual(target.read_bytes(), before)
+                    self.assertFalse((root / "channels/generated.md").exists())
+                    self.assertEqual(workspace._module.loads, 1)
+        # A genuinely separate new destination remains supported.
+        self.settled(self.root)
+
+    def test_coordinate_sensitive_gate_moving_and_nonmoving(self):
+        from otto.ids import LocatedError
+        for moving in (False, True):
+            for marker in (None, False, "true"):
+                with self.subTest(moving=moving, marker=marker):
+                    with tempfile.TemporaryDirectory() as directory:
+                        root = Path(directory)
+                        make_workspace(root)
+                        plant_coordinate_gate(root, moving=moving, marker=marker)
+                        if not moving:
+                            workspace, _ = self.settled(root)
+                        else:
+                            initial = (root / ROW_PATH).read_bytes()
+                            workspace = load_workspace(root)
+                            registry, errors = views.load_views(workspace)
+                            self.assertEqual(errors, [])
+                            with self.assertRaisesRegex(LocatedError,
+                                                        "otto_coordinate_independent=True"):
+                                views.sync(root, registry)
+                            self.assertEqual((root / ROW_PATH).read_bytes(), initial)
+                        self.assertEqual(workspace._module.coordinate_gate_calls,
+                                         {"valid": 1, "local-gated": 1})
+                        self.assertEqual(workspace._module.loads, 1)
+        # The marked, stateful region gate must still run once, even though
+        # final coordinates move and registration is witnessed again.
+        plant_source_regions(self.root)
+        workspace, _ = self.settled(self.root)
+        self.assertEqual(sorted(workspace._module.region_gate_calls.values()), [1, 1])
+
+    def test_relocation_retains_grandfather_subset_and_alternate_boundary(self):
+        from otto.checks import GrandfatherBoundary, check_grandfathered_tables
+        plant_source_regions(self.root)
+        initial = REGION_SOURCE.replace("| #10 |", REFUSED + "| #10 |", 1)
+        (self.root / ROW_PATH).write_text(initial, encoding="utf-8")
+        (self.root / "inventory.json").write_text(json.dumps({
+            ROW_PATH: hashlib.sha256(initial.encode("utf-8")).hexdigest()}), encoding="utf-8")
+        configure(self.root, grandfather=True)
+        append_adapter(self.root, '''
+from otto.checks import check_grandfathered_tables
+_subsets_in_view_factory = register_views
+def register_views(workspace):
+    registered, errors = _subsets_in_view_factory(workspace)
+    provider = workspace._declared_provider
+    boundary = provider.boundary
+    assert check_grandfathered_tables(workspace, (TABLES[0],), boundary) == provider.findings()
+    return registered, errors
+''')
+        workspace = load_workspace(self.root)
+        provider = workspace._declared_provider
+        registry, errors = views.load_views(workspace)
+        self.assertEqual(errors, [])
+        views.sync(self.root, registry)
+        final = (self.root / ROW_PATH).read_text(encoding="utf-8")
+        expected = diagnostic(final).removeprefix("ERROR declared-tables: ")
+        self.assertEqual(check_grandfathered_tables(
+            workspace, (provider.tables[0],), provider.boundary), [expected])
+        adopted = GrandfatherBoundary(self.root, {
+            ROW_PATH: hashlib.sha256(final.encode("utf-8")).hexdigest()})
+        self.assertEqual(check_grandfathered_tables(
+            workspace, (provider.tables[0],), adopted), [])
+        self.assertEqual(sorted(workspace._module.region_gate_calls.values()), [1, 1, 1])
+        self.assertEqual(workspace._module.loads, 1)
+
+    def test_equal_declaration_grandfather_outcomes_survive_moving_source(self):
+        from otto.checks import GrandfatherBoundary, check_grandfathered_tables
+        plant_source_regions(self.root)
+        append_adapter(self.root, '''
+from dataclasses import replace
+from otto.ids import LocatedError
+TABLES += (replace(TABLES[0]),)
+equal_calls = {}
+def allow_row(owner, row):
+    count = equal_calls.get(row.key, 0)
+    equal_calls[row.key] = count + 1
+    assert count < 2
+    if row.key == "valid" and count == 1:
+        raise LocatedError(row.source, "second occurrence refused")
+    return row.key == "valid"
+allow_row.otto_coordinate_independent = True
+''')
+        initial = (self.root / ROW_PATH).read_bytes()
+        (self.root / "inventory.json").write_text(json.dumps({
+            ROW_PATH: hashlib.sha256(initial).hexdigest()}), encoding="utf-8")
+        configure(self.root, grandfather=True)
+        workspace = load_workspace(self.root)
+        provider = workspace._declared_provider
+        self.assertEqual(provider.findings(), [])
+        registry, errors = views.load_views(workspace)
+        self.assertEqual(errors, [])
+        views.sync(self.root, registry)
+        final = (self.root / ROW_PATH).read_text(encoding="utf-8")
+        message = f"{ROW_PATH}:{row_line(final, '| valid |')}: second occurrence refused"
+        self.assertEqual(provider.findings(), [message])
+        first, later = provider.tables[0], provider.tables[-1]
+        self.assertEqual(check_grandfathered_tables(workspace, (first,), provider.boundary), [])
+        self.assertEqual(check_grandfathered_tables(workspace, (later,), provider.boundary), [message])
+        adopted = GrandfatherBoundary(self.root, {
+            ROW_PATH: hashlib.sha256(final.encode("utf-8")).hexdigest()})
+        self.assertEqual(check_grandfathered_tables(workspace, (later, first), adopted), [])
+        batch = load_records(workspace)
+        self.assertEqual([row.key for _, row in batch.accepted_rows],
+                         ["valid", "date-only", "validation-only"])
+        self.assertEqual(workspace._module.equal_calls, {"valid": 2, "local-gated": 2})
+        self.assertEqual(workspace._module.loads, 1)
+        fresh = load_workspace(self.root)
+        self.assertEqual(fresh._declared_provider.findings(), [message])
+        declarations, errors = views.load_views(fresh)
+        self.assertEqual(views.check_registered(fresh, declarations, errors), [])
+        before = workspace_bytes(self.root)
+        self.assertEqual(views.sync(self.root, declarations), [])
+        self.assertEqual(workspace_bytes(self.root), before)
+
+    def test_opted_in_target_ownership_and_symlink_preflight(self):
+        workspace = load_workspace(self.root)
+        target = self.root / "owned.md"
+        target.write_text("authored\n", encoding="utf-8")
+        protected = views.View("protected", ("otto.toml",), "owned.md",
+                               lambda root: "generated\n", require_owned_target=True)
+        with self.assertRaisesRegex(ValueError, "ownership marker"):
+            views.sync(self.root, (protected,), workspace=workspace)
+        self.assertEqual(target.read_text(encoding="utf-8"), "authored\n")
+        (self.root / "alias.md").symlink_to("owned.md")
+        unsafe = views.View("unsafe", ("otto.toml",), "alias.md", lambda root: "generated\n")
+        with self.assertRaisesRegex(ValueError, "contains symlink"):
+            views.sync(self.root, (unsafe,), workspace=workspace)
+        self.assertEqual(target.read_text(encoding="utf-8"), "authored\n")
 
     def test_no_declaration_retains_uncached_reader(self):
         configure(self.root, tables=False)
@@ -974,6 +1608,119 @@ class InstalledFrontDoorTests(unittest.TestCase):
                     self.assertEqual(run("views", "generate"), (0, "", ""))
                     self.assertEqual(workspace_bytes(root), before)
                     self.assertEqual(run("check"), (0, "", ""))
+
+
+    def assert_installed_settled(self, run, root):
+        status, output, error = run("views", "generate")
+        self.assertEqual((status, error), (0, ""), (output, error))
+        self.assertEqual(run("check"), (0, "", ""))
+        before = workspace_bytes(root)
+        self.assertEqual(run("views", "generate"), (0, "", ""))
+        self.assertEqual(workspace_bytes(root), before)
+        self.assertEqual(run("check"), (0, "", ""))
+
+    def test_installed_occurrence_matrix_root_and_nested(self):
+        for nested in (False, True):
+            for mode in ("equal", "same", "different"):
+                for outcomes, movement in (((True, False), "grow"),
+                                           ((False, True), "shrink"),
+                                           ((True, True), "multi"),
+                                           ((True, False), "none")):
+                    with self.subTest(nested=nested, mode=mode, outcomes=outcomes, movement=movement):
+                        repo, root = self.new(f"occurrence-{nested}-{mode}-{outcomes}-{movement}", nested)
+                        plant_occurrences(root, mode, outcomes, movement)
+                        run = lambda *args: self.invoke(self.candidate, repo, root, *args)
+                        self.assert_installed_settled(run, root)
+                        final = (root / ROW_PATH).read_text(encoding="utf-8")
+                        line = row_line(final, "| valid |")
+                        for target in OCCURRENCE_TARGETS:
+                            output = (root / target).read_text(encoding="utf-8")
+                            self.assertEqual(output.count(f"{ROW_PATH}:{line}"), sum(outcomes))
+
+    def test_installed_separate_and_coordinate_dependencies_root_and_nested(self):
+        for nested in (False, True):
+            for label, kwargs, success in (
+                ("settled", {}, True),
+                ("settled-missing", {"missing": True}, True),
+                ("settled-mixed", {"shift": True, "grow": True}, True),
+                ("forward", {"reverse": True}, False),
+                ("forward-missing", {"reverse": True, "missing": True}, False),
+                ("capture", {"capture": True}, False),
+                ("capture-reverse-mixed", {"capture": True, "reverse": True, "shift": True}, False),
+                ("capture-mixed", {"capture": True, "shift": True}, False),
+            ):
+                with self.subTest(nested=nested, label=label):
+                    repo, root = self.new(f"separate-{nested}-{label}", nested)
+                    plant_separate_dependency(root, **kwargs)
+                    run = lambda *args: self.invoke(self.candidate, repo, root, *args)
+                    if success:
+                        self.assert_installed_settled(run, root)
+                        self.assertIn("current summary", (root / "overview.md").read_text())
+                    else:
+                        result = run("views", "generate")
+                        self.assertNotEqual(result[0], 0, result)
+                        self.assertIn("cannot settle", result[1] + result[2])
+            for capture, unstable in ((False, False), (True, False), (False, True)):
+                with self.subTest(nested=nested, capture=capture, unstable=unstable):
+                    repo, root = self.new(f"coordinate-{nested}-{capture}-{unstable}", nested)
+                    plant_coordinate_dependency(root, capture=capture, unstable=unstable)
+                    run = lambda *args: self.invoke(self.candidate, repo, root, *args)
+                    if capture or unstable:
+                        result = run("views", "generate")
+                        self.assertNotEqual(result[0], 0, result)
+                    else:
+                        self.assert_installed_settled(run, root)
+                        final = (root / ROW_PATH).read_text(encoding="utf-8")
+                        self.assertIn(f"Final authored line: {row_line(final, '| valid |')}\n", final)
+
+    def test_installed_source_guard_and_gate_boundary_root_and_nested(self):
+        for nested in (False, True):
+            for case in ("heading-insert", "heading-remove", "field", "relationship",
+                         "tracked", "alias", "new-source", "crlf", "mixed"):
+                with self.subTest(nested=nested, case=case):
+                    repo, root = self.new(f"guard-{nested}-{case}", nested)
+                    plant_guard_case(root, case)
+                    target = root / ("physical.md" if case == "alias" else ROW_PATH)
+                    before = target.read_bytes()
+                    result = self.invoke(self.candidate, repo, root, "views", "generate")
+                    self.assertNotEqual(result[0], 0, result)
+                    self.assertEqual(target.read_bytes(), before)
+                    self.assertFalse((root / "channels/generated.md").exists())
+            for moving in (False, True):
+                repo, root = self.new(f"unmarked-{nested}-{moving}", nested)
+                plant_coordinate_gate(root, moving=moving)
+                run = lambda *args: self.invoke(self.candidate, repo, root, *args)
+                if moving:
+                    initial = (root / ROW_PATH).read_bytes()
+                    result = run("views", "generate")
+                    self.assertNotEqual(result[0], 0, result)
+                    self.assertIn("otto_coordinate_independent=True", result[1] + result[2])
+                    self.assertEqual((root / ROW_PATH).read_bytes(), initial)
+                else:
+                    self.assert_installed_settled(run, root)
+
+    def test_installed_grandfather_reactivation_after_source_edit(self):
+        for nested in (False, True):
+            with self.subTest(nested=nested):
+                repo, root = self.new(f"adoption-edit-{nested}", nested)
+                plant_source_regions(root)
+                initial = REGION_SOURCE.replace("| #10 |", REFUSED + "| #10 |", 1)
+                (root / ROW_PATH).write_text(initial, encoding="utf-8")
+                (root / "inventory.json").write_text(json.dumps({
+                    ROW_PATH: hashlib.sha256(initial.encode("utf-8")).hexdigest()}), encoding="utf-8")
+                configure(root, grandfather=True)
+                run = lambda *args: self.invoke(self.candidate, repo, root, *args)
+                result = run("views", "generate")
+                final = (root / ROW_PATH).read_text(encoding="utf-8")
+                expected = diagnostic(final)
+                self.assertEqual((result[0], result[2]), (1, ""), result)
+                self.assertIn(expected, result[1].splitlines())
+                self.assert_outputs(root, final)
+                self.assertEqual(run("check"), (1, expected + "\n", ""))
+                before = workspace_bytes(root)
+                self.assertEqual(run("views", "generate"), (1, expected + "\n", ""))
+                self.assertEqual(workspace_bytes(root), before)
+                self.assertEqual(run("check"), (1, expected + "\n", ""))
 
     def test_no_declaration_installed_base_parity_root_and_nested(self):
         for nested in (False, True):
