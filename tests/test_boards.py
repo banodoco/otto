@@ -1625,8 +1625,15 @@ print("HTTP/2 200 OK\nETag: W/" + opaque + "\n\n" + json.dumps(payload))
         self.assertEqual(len(self.host.prompts(self.b)), 1)
 
     def test_installed_command_refuses_stale_generation_and_wrong_binding(self):
-        self.b = replace(self.b, generation=2)
         self.host.start(self.b)
+        predecessor_pid = self.host.process(self.b)["pid"]
+        stopped = self.host.adapter.stop(self.b)
+        self.assertEqual(stopped.status.value, "accepted", stopped.reason)
+        self.assertTrue(self.host.absence(self.b))
+        self.assertTrue(self.host.retire(self.b))
+        self.b = replace(self.b, generation=2, owned=False, custody="")
+        self.host.start(self.b, predecessor_pid=predecessor_pid)
+        self.assertEqual(self.host.process(self.b)["predecessor"]["pid"], predecessor_pid)
         self.board([comment(1, self.text("do-not-retarget"))])
         for args in ({"generation": 1}, {"binding-id": "another-binding"},
                      {"to-session": "another-session"}, {"to": "another-role"},
@@ -1694,21 +1701,54 @@ print("HTTP/2 200 OK\nETag: W/" + opaque + "\n\n" + json.dumps(payload))
         self.assertEqual(len(self.host.prompts(self.b)), 1)
 
     def test_installed_command_preserves_edit_conflict_and_delivers_linked_correction(self):
+        def exact_entry(message_id, body):
+            entry = self.store.journal_get(self.b.binding_id, message_id,
+                                           boards._payload_digest(body), self.b.generation)
+            self.assertIsNotNone(entry)
+            self.assertEqual(entry["logical_payload"], body)
+            self.assertEqual(entry["state"], "woken")
+            receipt = json.loads(entry["receipt"])
+            self.assertEqual((receipt["session"], receipt["generation"], receipt["attempt"]),
+                             (self.b.session, self.b.generation, entry["attempt_id"]))
+            self.assertTrue(receipt["user_entry"] and receipt["assistant_entry"])
+            return entry
+
         self.host.start(self.b)
-        self.board([comment(1, self.text("original"))])
+        original_body = self.text("original")
+        self.board([comment(1, original_body)])
         self.cli()
-        first_receipt = self.journal()[0]["receipt"]
+        first_entry = exact_entry("original", original_body)
+        first_receipt = first_entry["receipt"]
+        self.assertEqual(len(self.host.prompts(self.b)), 1)
         correction = format_message(replace(parse_message(self.text("correction")), reply_to="original"))
         self.board([comment(1, self.text("erased-id", body="edited\n"), updated_at=EDIT_TIME),
                     comment(2, correction)])
         second = self.cli(code=3)
         self.assertEqual(second["batch"], [2])
         self.assertEqual(len(second["conflicts"]), 1)
-        self.assertEqual(self.journal()[0]["receipt"], first_receipt)
-        self.assertEqual([e["message_id"] for e in self.journal()], ["original", "correction"])
+        original = exact_entry("original", original_body)
+        self.assertEqual(original["receipt"], first_receipt)
+        self.assertEqual(original["attempt_id"], first_entry["attempt_id"])
+        corrected = exact_entry("correction", correction)
+        self.assertEqual(parse_message(corrected["logical_payload"]).reply_to, "original")
+        self.assertNotEqual(corrected["attempt_id"], first_entry["attempt_id"])
+        # Storage keys are sorted on disk; their order is not native prompt
+        # order and index zero now identifies the correction, not the original.
+        self.assertEqual([e["message_id"] for e in self.journal()], ["correction", "original"])
         self.assertEqual(len(self.host.prompts(self.b)), 2)
+        prompts = self.host.prompts(self.b)
+        entries = (first_entry, corrected)
+        for entry in entries:
+            self.assertEqual(sum(p["id"] == entry["attempt_id"] for p in prompts), 1)
+        self.assertEqual([p["id"] for p in prompts], [e["attempt_id"] for e in entries])
+        self.assertEqual([p["message"] for p in prompts], [e["payload"] for e in entries])
         self.assertEqual(self.cli(code=3)["batch"], [])
         self.assertEqual(len(self.host.prompts(self.b)), 2)
+        self.assertEqual(self.host.prompts(self.b), prompts)
+        for entry in entries:
+            after = exact_entry(entry["message_id"], entry["logical_payload"])
+            self.assertEqual((after["attempt_id"], after["receipt"]),
+                             (entry["attempt_id"], entry["receipt"]))
 
     def test_library_prelaunch_watermark_and_continuation_past_full_board(self):
         self.host.start(self.b)
@@ -1734,6 +1774,33 @@ print("HTTP/2 200 OK\nETag: W/" + opaque + "\n\n" + json.dumps(payload))
         self.assertEqual([e["message_id"] for e in self.journal()], ["launch-gap"])
         with self.assertRaisesRegex(BoardReadError, "only for creating"):
             self.watch(transport=transport, initial=initial, capture=True)
+
+
+class BoundBoardJournalOrderTests(unittest.TestCase):
+    def test_persisted_key_order_is_not_logical_receipt_identity(self):
+        """Storage-order regression only; no native delivery is simulated."""
+        from otto.hosts import BindingStore, DeliveryResult, DeliveryStatus
+
+        with tempfile.TemporaryDirectory() as root:
+            store = BindingStore(Path(root))
+            for boundary, message_id in enumerate(("original", "correction"), 1):
+                body = board_text(message_id)
+                digest = boards._payload_digest(body)
+                claim = store.journal_claim(
+                    "slot", 1, message_id, digest, "marker-" + message_id,
+                    payload=body, logical_payload=body, pre_count=(boundary - 1) * 2,
+                    pre_ids=[], boundary_at=boundary, attempt_id="attempt-" + message_id,
+                    relay_version="17.4.0")
+                store.journal_result(claim["key"], DeliveryResult(
+                    DeliveryStatus.WOKEN, "slot", message_id=message_id, digest=digest,
+                    receipt="receipt-" + message_id))
+                if message_id == "original":
+                    original = store.journal_get("slot", message_id, digest, 1)
+            raw = store.transact(lambda d: list(d["journal"].values()), save=False)
+            self.assertEqual([e["message_id"] for e in raw], ["correction", "original"])
+            self.assertEqual(raw[0]["receipt"], "receipt-correction")
+            self.assertNotEqual(raw[0]["attempt_id"], original["attempt_id"])
+            self.assertEqual(store.journal_get("slot", "original", original["digest"], 1), original)
 
 
 if __name__ == "__main__":
