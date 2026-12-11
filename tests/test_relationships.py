@@ -400,6 +400,55 @@ class GenericGraphTests(LocatedAssertions):
         with self.assertRaises(FrozenInstanceError):
             edges[0].source_line = 20
 
+    def test_declared_memberships_do_not_waive_ordinary_pair_conflicts(self):
+        schema = generic_schema()
+        source, target = self.note.ref, self.topic.ref
+        path = self.note.source.path
+        header = RelationshipRow(source, "tags", target, "owner", path, 4)
+        listing = RelationshipRow(source, "tags", target, "owner", path, 8,
+                                  declared_membership=True)
+        other = replace(listing, role="observer", source_line=9)
+        same_role = replace(listing, source_line=10)
+
+        def graph(rows, rule=schema):
+            return RelationshipIndex.from_batch(RecordBatch(self.records, tuple(rows)),
+                                                schema=rule)
+
+        rows = (header, listing, other, same_role)
+        index = graph(rows)
+        self.assertEqual(index.relationships, graph(reversed(rows)).relationships)
+        self.assertEqual(len(index.outgoing(source, "tags")), 4)
+        self.assertEqual(len(index.incoming(target, "tags")), 4)
+        self.assertEqual({(e.role, e.source_location, e.declared_membership)
+                          for e in index.relationships}, {
+            ("owner", SourceLocation(path, 4), False),
+            ("owner", SourceLocation(path, 8), True),
+            ("observer", SourceLocation(path, 9), True),
+            ("owner", SourceLocation(path, 10), True),
+        })
+        self.assertEqual({e.identity() for e in index.relationships},
+                         {(source, "tags", target)})
+        # Neither the ordinary duplicate nor the ordinary role conflict
+        # gets a waiver from an intervening validated membership.
+        for role in ("owner", "observer"):
+            duplicate = replace(header, role=role, source_line=11)
+            for marked_first in (False, True):
+                with self.subTest(role=role, marked_first=marked_first):
+                    ordered = ((listing, header, duplicate) if marked_first else
+                               (header, listing, duplicate))
+                    self.refuse(lambda: graph(ordered), path, 11,
+                                f"{path}: duplicate or contradictory tags {source} -> {target}")
+        self.refuse(lambda: graph((listing, listing)), path, 8,
+                    f"{path}: duplicate or contradictory tags {source} -> {target}")
+        # A marker is not a degree exemption or a way to create an
+        # unlocated membership.
+        limited = generic_schema(per_source="at-most-one")
+        self.refuse(lambda: graph((listing, same_role), limited), path, 10,
+                    f"{source} has 2 tags targets; expected at-most-one")
+        with self.assertRaisesRegex(RelationshipError, "requires a referring source line"):
+            Relationship(source, "tags", target, "owner", path,
+                         schema=schema, declared_membership=True)
+
     def test_schema_isolation_and_immediate_multi_endpoint_refusal(self):
         schema = generic_schema()
         self.refuse(lambda: Relationship(self.topic.ref, "tags", self.note.ref,
