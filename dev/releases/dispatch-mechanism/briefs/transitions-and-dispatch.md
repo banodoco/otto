@@ -58,6 +58,7 @@ The cards in each project's tasks table are the queue. Do not copy them here.
 - **Routes:** as the release page's Routes ruling says. DT-3a/3b, TD-1a/1b, TD-2a/2b, TD-5a/5b and TD-6a/6b are already split and rated in their packs. Before each `GO`, recheck the route and exact row dependencies; any further split is recorded in `tasks.md`. When the card consumes an interface another card built, map every behaviour the card must deliver against the files its `GO` lets it write, in one pass and before the `GO`: read each source case with the check that would refuse it. Reserve every file a behaviour needs in that `GO`, or the card stops once per missing interface.
 - **astrid-dev cards:** no `GO` for DT-5, DT-7, DT-M3, DT-8 or TD-5b until the owner rules who lands them (owner, 8 December 2026).
 - **Task dispatch and flow's review rows:** TD-1b -> RS1 gates TD-7. Integrated R follows TD-2b, TD-3, TD-4 and TD-6b and gates TD-5a. Each review has at most one round.
+- Before issuing or amending a GO, [check the assignment](../../../../guidance/workstreams/packet-dispatch.md#check-the-assignment-before-dispatch) against the actual base and reserved symbols. On recovery or after long proof, [catch up](../../../../guidance/workstreams/check-in.md#act-on-current-instructions) and use the [dispatch checks](../../organisations/references/astrid-execution.md#dispatch-mechanism-launch-checks).
 
 ## Cut line and coordination
 

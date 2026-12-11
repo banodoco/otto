@@ -57,6 +57,8 @@ The cards in each project's tasks table are the queue. Do not copy them here.
 
 ## Standing rulings
 
+- Before issuing or amending a GO, [check the assignment](../../../../guidance/workstreams/packet-dispatch.md#check-the-assignment-before-dispatch) against the actual base and reserved symbols. On recovery or after long proof, [catch up](../../../../guidance/workstreams/check-in.md#act-on-current-instructions) and use the [dispatch checks](../../organisations/references/astrid-execution.md#dispatch-mechanism-launch-checks).
+
 - **Routes:** as the release page's Routes ruling says. HB-2a/2b and DS-4a/4b are already split and rated in their packs. Before each `GO`, recheck the route and exact row dependencies; any further split is recorded in `tasks.md`.
 - **astrid-dev and Marketing cards:** no `GO` for HB-9, DS-10 or DS-11 until the owner rules who lands them; DS-9, Astrid Marketing's adoption, stays owner-only (owner, 8 December 2026).
 
