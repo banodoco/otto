@@ -4,11 +4,11 @@
 
 **Status:** active
 
-**State:** started by the owner's launch on 10 December 2026. [Workspace delivery](workspace-delivery.md) is closed. The owner started both orchestrators as local OMP sessions; their records PRs are [#186](https://github.com/banodoco/otto/pull/186) and [#187](https://github.com/banodoco/otto/pull/187). No dispatcher or task worker has started. Initial GOs wait for the lane dispatcher, which launches every worker by route.
+**State:** started by the owner's launch on 10 December 2026. [Workspace delivery](workspace-delivery.md) is closed. The owner started both orchestrators as local OMP sessions; their records PRs are [#186](https://github.com/banodoco/otto/pull/186) and [#187](https://github.com/banodoco/otto/pull/187). Both dispatchers are active. Each lane keeps its own workers and reservations through the Lead transfer.
 
 **Owner:** POM
 
-**Release lead:** the **Otto Lead**, signing `otto-lead`: the owner directly assigned the existing local OMP session from [Launch](#launch) on 10 December 2026. This host exposes no public session URL; its durable launch receipt is [board #174, comment 7571076837](https://github.com/banodoco/otto/issues/174#issuecomment-7571076837). It closed [workspace delivery](workspace-delivery.md), first. Earlier Otto Lead sessions ([session_011EzfW1Lc24EARJQsmbgNfo](https://claude.ai/code/session_011EzfW1Lc24EARJQsmbgNfo), stopped 6 December 2026, and [session_011EzfW4eY7PeQqSsUYDUeEM](https://claude.ai/code/session_011EzfW4eY7PeQqSsUYDUeEM)) are history and do not act for this release.
+**Release lead:** `otto-lead`, assigned by the owner on 11 December 2026 to local Codex session `01a266a8-eb22-7473-9da7-e8481d46a161`. The [outgoing OMP Lead released the role and cancelled its hourly schedule](https://github.com/banodoco/otto/issues/174#issuecomment-7633545314). The [incoming Lead acknowledged the transfer](https://github.com/banodoco/otto/issues/174#issuecomment-7633564116) at main `4b569fd5c6adadea06e66164f805c4b4fd104973`. The owner retains all existing holds. The original launch instructions below are historical.
 
 **Board:** [#174](https://github.com/banodoco/otto/issues/174), active for the owner-launched Lead.
 
@@ -125,6 +125,9 @@ Package numbers are chosen at publication. Each publication is the owner's go on
 | Lessons arrive as contract, not patches | TD-1a's sorting of astrid-dev's fixes, and each one present as a fixture or a write-time check |
 
 ## Rulings
+
+- **Review limits and recovery, 11 December 2026.** The [owner-directed Lead ruling](https://github.com/banodoco/otto/issues/174#issuecomment-7633564116) supersedes per-card review gates, including the TD-2b, HB-2a and DS-8 correction instructions. Each project has one RS1 and one R, at most one round each. Every independent re-evaluation consumes a round, including a correction described as proof. Do not start a reviewer without a declared row, remaining allowance and explicit GO. Dispatchers inspect worker diffs and run agreed tests on exact and merged heads. Preserve findings and prove their fixes. Escalate unresolved blockers without starting another review. Only an owner-approved plan amendment can add review authority.
+- **One dispatcher per lane.** A late board update triggers a check of the actual session, children, working trees and recent evidence. Preserve live holders. Require confirmed release or stopped state and a single successor before recovery. Never launch a concurrent resume to check liveness.
 
 - **Hierarchy:** release → lane brief → project pack → task card. A lower rung may narrow a ruling, never widen it.
 - **Slice landing:** a project lands each accepted slice on Otto main, so the other lane builds from main. The Lead approves and merges slice and project PRs on green CI and recorded proof; package tags stay with the owner.
