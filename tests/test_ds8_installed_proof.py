@@ -76,6 +76,30 @@ def snapshot(root):
     return result
 
 
+def copy_source_tree(source, dest):
+    """Copy a checkout without following symlinks or generated skills.
+
+    Generated skills output (`dev/.generated`) is excluded while every
+    authored source is preserved: a skills-built checkout contains
+    `repo` symlinks there back to the source root, and following them
+    recurses without bound. Symlinks elsewhere are recreated as links,
+    never followed.
+    """
+    source = Path(source)
+
+    def ignore(dirpath, names):
+        ignored = set()
+        rel = Path(dirpath).relative_to(source)
+        for name in names:
+            if name in (".git", "__pycache__") or name.endswith(".pyc"):
+                ignored.add(name)
+            elif rel == Path("dev") and name == ".generated":
+                ignored.add(name)
+        return ignored
+
+    shutil.copytree(source, dest, symlinks=True, ignore=ignore)
+
+
 def digest(entries):
     hasher = hashlib.sha256()
     for path, data in sorted(entries.items()):
@@ -444,6 +468,32 @@ class Ds8InstalledProof(unittest.TestCase):
         return [edge for edge in current["edges"] if edge["declared"]]
 
     # ------------------------------------------------------------ tests
+    def test_dev_copy_excludes_generated_skills_symlinks(self):
+        # Card 1 regression: a skills-built source tree whose generated
+        # skills contain a `repo` symlink back to its own root must copy
+        # in bounded time via the same helper the dev-witness copy uses,
+        # preserving authored sources without recursively copying the
+        # generated tree. (Uncorrected copytree follows the link.)
+        src = self.scratch / "skills-built-source"
+        (src / "dev" / ".generated" / "skills" / "sample").mkdir(parents=True)
+        (src / "dev" / "agent").mkdir(parents=True)
+        (src / "dev" / "agent" / "start.md").write_text(
+            "authored sentinel\n", encoding="utf-8")
+        (src / "otto.toml").write_text("authored root\n", encoding="utf-8")
+        os.symlink(src, src / "dev" / ".generated" / "skills" / "sample" / "repo")
+        dest = self.scratch / "skills-built-copy"
+        copy_source_tree(src, dest)
+        self.assertEqual(
+            (dest / "dev" / "agent" / "start.md").read_text(encoding="utf-8"),
+            "authored sentinel\n")
+        self.assertEqual(
+            (dest / "otto.toml").read_text(encoding="utf-8"),
+            "authored root\n")
+        self.assertFalse((dest / "dev" / ".generated").exists())
+        copied = [p for p in dest.rglob("*")]
+        self.assertLess(len(copied), 20, copied)
+        self.assertFalse(any(p.is_symlink() for p in copied))
+
     def test_unplanted_parity_root_and_nested(self):
         self._install(self.old_pin, self.old_version)
         old_root = self._fresh("parity-old", candidate=False)
@@ -521,6 +571,35 @@ class Ds8InstalledProof(unittest.TestCase):
         def located_count(result, check_id):
             return len(self._located(result, check_id))
 
+        def planted_gen(name, loc, expected, substance):
+            # Card 2: run generation on the PLANTED input (before any
+            # restore) at root and nested on this pin, separately from
+            # check. `expected` is this side's exit0=True/False;
+            # `substance` is required diagnostic text when generation
+            # refuses. Actual old/candidate differences are recorded
+            # honestly here; no false parity is asserted.
+            results = []
+            for label, cwd in (("root", None), ("nested", root / "pieces")):
+                gen = self._front(root, "views", "generate", cwd=cwd,
+                                  code=None)
+                results.append(gen.returncode)
+                self.assertEqual(gen.returncode == 0, expected,
+                                 (side, name, label,
+                                  gen.stdout + gen.stderr))
+                if gen.returncode != 0:
+                    self.assertIn(f"{loc[0]}:{loc[1]}:",
+                                  gen.stdout + gen.stderr,
+                                  (side, name, label,
+                                   gen.stdout + gen.stderr))
+                    if substance:
+                        self.assertIn(substance,
+                                      gen.stdout + gen.stderr,
+                                      (side, name, label,
+                                       gen.stdout + gen.stderr))
+            print(f"DS-8 six-gen {side} {name}: exits={results} "
+                  f"expected0={expected}")
+            return results
+
         sample = "pieces/sample/README.md"
         original = (root / sample).read_bytes()
 
@@ -561,6 +640,7 @@ class Ds8InstalledProof(unittest.TestCase):
             self.assertIn("unknown", text)
         nested = self._check(root, expect_pass=False, cwd=root / "pieces")
         self.assertEqual(self._located(nested, posts_check), [(sample, 11)])
+        planted_gen("invalid-deliverable", (sample, 11), False, "Deliverable")
         (root / sample).write_bytes(original)
 
         # Original test 2b: missing package column (ordinary header
@@ -584,6 +664,7 @@ class Ds8InstalledProof(unittest.TestCase):
         # Nested invocation (inside pieces/) refuses at the same line.
         nested = self._check(root, expect_pass=False, cwd=root / "pieces")
         self.assertEqual(self._located(nested, posts_check), [(sample, 9)])
+        planted_gen("missing-package-column", (sample, 9), False, "Deliverable")
         (root / sample).write_bytes(original)
 
         # Original test 3: approval and public-link checks per row.
@@ -619,6 +700,10 @@ class Ds8InstalledProof(unittest.TestCase):
         nested = self._check(root, expect_pass=False, cwd=root / "pieces")
         self.assertEqual(self._located(nested, approval_check),
                          [(sample, 12), (sample, 13)])
+        # Generation on the planted approval rows succeeds on both
+        # pins (rows are structurally/typedly valid; the refusals
+        # above are check policy, candidate declared findings empty).
+        planted_gen("multi-row-approval", (sample, 12), True, None)
         (root / sample).write_bytes(original)
         self._prepare(root)
 
@@ -661,6 +746,9 @@ class Ds8InstalledProof(unittest.TestCase):
         nested = self._check(root, expect_pass=False, cwd=root / "pieces")
         self.assertEqual(self._located(nested, posts_check),
                          [(creative_rel, 9)])
+        planted_gen("creative-package-header", (creative_rel, 9), False,
+                    "Posts table header must be" if side == "old"
+                    else "Deliverable")
         creative.write_bytes(creative_original)
         self._prepare(root)
 
@@ -676,6 +764,7 @@ class Ds8InstalledProof(unittest.TestCase):
         nested = self._check(root, expect_pass=False, cwd=root / "pieces")
         self.assertEqual(self._located(nested, approval_check),
                          [(sample, 11)])
+        planted_gen("unlisted-channel", (sample, 11), True, None)
         (root / sample).write_bytes(original)
         self._prepare(root)
 
@@ -1311,6 +1400,15 @@ class Ds8InstalledProof(unittest.TestCase):
         self._prepare(root)
 
     def test_populated_upgrade_and_switchback(self):
+        def front_door_snapshot(workspace):
+            # Card 3: comparable diagnostic findings (exit + stdout +
+            # stderr) from both ordinary front doors, for baseline vs
+            # final restored-old snapshot comparison.
+            check = self._front(workspace, "check", code=None)
+            gen = self._front(workspace, "views", "generate", code=None)
+            return ((check.returncode, check.stdout, check.stderr),
+                    (gen.returncode, gen.stdout, gen.stderr))
+
         # Baseline on the exact old pin in a populated disposable copy.
         self._install(self.old_pin, self.old_version)
         root = self._fresh("populated", candidate=False)
@@ -1337,6 +1435,10 @@ class Ds8InstalledProof(unittest.TestCase):
         self.assertEqual(first, self._shared_snapshot(root))
         calendar.write_bytes(calendar_original)
         self._prepare(root)
+        self.assertEqual(baseline, self._shared_snapshot(root))
+        baseline_diagnostics = front_door_snapshot(root)
+        self.assertEqual(baseline_diagnostics[0][0], 0)
+        self.assertEqual(baseline_diagnostics[1][0], 0)
         self.assertEqual(baseline, self._shared_snapshot(root))
         # Undeclared copy baselined under the old pin (complete shared
         # generated state + record/edge probe) for the default check.
@@ -1399,9 +1501,7 @@ class Ds8InstalledProof(unittest.TestCase):
         # so root-relative links resolve): candidate check passes and
         # generation is a byte no-op over the complete dev tree.
         devprobe = self.scratch / "devprobe"
-        shutil.copytree(
-            SOURCE, devprobe,
-            ignore=shutil.ignore_patterns(".git", "__pycache__", "*.pyc"))
+        copy_source_tree(SOURCE, devprobe)
         dev_root = devprobe / "dev"
         self._front(dev_root, "skills", "build")
         self._check(dev_root, expect_pass=True)
@@ -1427,8 +1527,13 @@ class Ds8InstalledProof(unittest.TestCase):
         self._front(root, "views", "generate")
         self._front(root, "skills", "build")
         self._check(root, expect_pass=True)
+        final_diagnostics = front_door_snapshot(root)
         self.assertEqual(baseline, self._shared_snapshot(root))
         self.assertEqual(baseline_probe, self._probe(root))
+        # Card 3: restored-old front-door diagnostics equal baseline.
+        self.assertEqual(baseline_diagnostics, final_diagnostics)
+        self.assertEqual(final_diagnostics[0][0], 0)
+        self.assertEqual(final_diagnostics[1][0], 0)
 
 def side_label(root):
     return Path(root).name
