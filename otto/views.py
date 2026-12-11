@@ -289,62 +289,85 @@ def _region_relocation(view, path, before, after):
     return relocate
 
 
-def _sync_declared_sources(workspace, declared, targets, provider):
-    """Settle generated regions in authored sources before final projections.
+class ViewDependencyError(ValueError):
+    """Ordinary render order cannot settle this generated layout/content."""
 
-    A coordinate-only snapshot replacement preserves the one identity and
-    row evaluation. Rebind registered closures if coordinates moved so even
-    a renderer that captured the immutable batch at registration sees the
-    final source. Other output targets are rendered only after that phase.
+
+def _require_settled_views(root, declared, phase):
+    """Read-only consistency guard; do not silently repair a dependency cycle.
+
+    Compare against the same snapshot used for the pass. A non-coordinate
+    dependency that is stale even with that snapshot is not a justification
+    for an extra generation pass.
+    """
+    for view in declared:
+        errors = check_view(view, root, generic=True)
+        if errors:
+            raise ViewDependencyError(
+                f"view {view.name}: cannot settle {view.target} in declaration order "
+                f"({phase}): {'; '.join(errors)}")
+
+
+def _sync_declared_sources(workspace, declared, targets, provider):
+    """Keep the ordinary content order, then settle source coordinates.
+
+    The first pass is the existing ordered writer, also witnessing exact
+    source-region changes. Its coordinates are provisional until the layout
+    settles. If they moved, rebind to one coordinate-rebased immutable
+    snapshot and refresh in the SAME order, not source-first order. Refuse
+    unsettled dependencies/layout instead of iterating arbitrary renderers.
     """
     root = workspace.root
     provider.verified_batch()
     sources = provider.authored_paths()
-    source_indices = [i for i, target in enumerate(targets)
-                      if target.relative_to(root).as_posix() in sources]
-    if not source_indices:
+    if not any(target.relative_to(root).as_posix() in sources for target in targets):
         return _sync_targets(root, declared, targets)
 
-    def sync_sources(views, *, final=False):
+    def sync_ordered(registered, *, final=False):
         edits = []
 
         def before_write(view, target, previous, content):
             path = target.relative_to(root).as_posix()
+            if path not in sources:
+                return
             edits.append((path, _region_relocation(view, path, previous, content)))
             # Prove relocation before touching a protected authored line.
             moved = provider.relocation_moves(edits)
             if final and moved:
-                raise ValueError(f"{path}: generated region {view.name} would move "
-                                 "authored locations again after final rebinding")
+                raise ViewDependencyError(
+                    f"{path}: generated region {view.name} would move authored "
+                    "locations again after final rebinding")
 
-        changed = _sync_targets(root, [views[i] for i in source_indices],
-                                [targets[i] for i in source_indices],
-                                before_write=before_write)
+        changed = _sync_targets(root, registered, targets, before_write=before_write)
+        # When coordinates move, the provisional outputs may have old line
+        # numbers, but their ordinary-order content must already be stable
+        # against that same provisional snapshot. A forward content
+        # dependency is not silently repaired by the coordinate pass.
+        if not final and edits and provider.relocation_moves(edits):
+            _require_settled_views(root, registered, "provisional layout")
         return changed, provider.apply_relocation(edits)
 
-    changed, moved = sync_sources(declared)
+    changed, moved = sync_ordered(declared)
     if moved:
         rebound, errors = load_views(workspace)
         if errors:
-            raise ValueError("shared blocks: " + "; ".join(errors))
+            raise ViewDependencyError("shared blocks: " + "; ".join(errors))
 
         def signature(view):
-            return view.name, view.target, view.region, view.require_owned_target
+            return (view.name, view.sources, view.target, view.region,
+                    view.marker_prefix, view.require_owned_target)
 
         if [signature(v) for v in rebound] != [signature(v) for v in declared]:
-            raise ValueError("registered view targets changed during source relocation")
+            raise ViewDependencyError("registered view targets changed during source relocation")
         targets = _safe_targets(root, rebound)
         declared = rebound
-        # A source-region renderer may itself display locations. Refresh its
-        # bytes with the final snapshot, but do not allow a second shift.
-        refreshed, _ = sync_sources(declared, final=True)
+        # The final pass renders against the settled immutable coordinates.
+        # Ordinary content dependencies see their usual predecessors.
+        refreshed, _ = sync_ordered(declared, final=True)
         changed.extend(refreshed)
 
-    source_set = set(source_indices)
-    rest = [i for i in range(len(declared)) if i not in source_set]
-    changed.extend(_sync_targets(root, [declared[i] for i in rest],
-                                 [targets[i] for i in rest]))
-    # Preserve the ordinary declaration order of changed-target reporting.
+    provider.verify_current()
+    _require_settled_views(root, declared, "final layout")
     return list(dict.fromkeys(view.target for view in declared if view.target in changed))
 
 

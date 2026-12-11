@@ -168,6 +168,24 @@ def allow_row(owner, row):
     if row.key == "outside-gated":
         raise LocatedError(SourceLocation("workspace.py", 1), "first-pass outside gate refusal")
     return True
+
+# Exercise the supported subset from the ordinary installed view factory
+# too, not only from a focused direct invocation of the helper.
+from otto.checks import check_grandfathered_tables
+_original_stateful_boundary = grandfather_boundary
+registered_boundary = None
+def grandfather_boundary(workspace):
+    global registered_boundary
+    registered_boundary = _original_stateful_boundary(workspace)
+    return registered_boundary
+
+_original_stateful_views = register_views
+def register_views(workspace):
+    registered, errors = _original_stateful_views(workspace)
+    subset = check_grandfathered_tables(workspace, (TABLES[0],), registered_boundary)
+    assert subset[0] == "workspace.py:1: first-pass outside gate refusal"
+    assert sorted(gate_calls.values()) == [1, 1, 1]
+    return registered, errors
 '''
 
 REGION_ADAPTER = '''
@@ -202,6 +220,38 @@ def register_views(workspace):
                     render, region="block:" + name)
     # Deliberately register the source regions AFTER all projection targets.
     return registered + (region("overview", "valid"), region("dates-summary", "date-only")), errors
+'''
+
+DEPENDENCY_ADAPTER = '''
+_original_gate = allow_row
+dependency_gate_calls = {}
+def allow_row(owner, row):
+    key = (owner.ref, row.key)
+    dependency_gate_calls[key] = dependency_gate_calls.get(key, 0) + 1
+    if dependency_gate_calls[key] != 1:
+        raise AssertionError("dependency settlement revalidated a row")
+    return _original_gate(owner, row)
+
+_original_views = register_views
+def register_views(workspace):
+    registered, errors = _original_views(workspace)
+    def summary(root):
+        return (root / "summary-source.md").read_text(encoding="utf-8")
+    def overview(root):
+        text = (root / "campaigns/tires.md").read_text(encoding="utf-8")
+        start = "<!-- block:overview:start -->"
+        end = "<!-- block:overview:end -->"
+        before, rest = text.split(start)
+        _, after = rest.split(end)
+        # Read the actual generated whole-file target, not its raw input.
+        body = (root / "summary.md").read_text(encoding="utf-8").split("\\n", 1)[1]
+        return before + start + "\\n" + body + end + after
+    summary_view = View("summary", ("summary-source.md",), "summary.md", summary)
+    overview_view = View("overview", ("summary.md",), "campaigns/tires.md",
+                         overview, region="block:overview")
+    # The summary is registered late, but BEFORE its consuming source
+    # region. Source-first ordering reverses that ordinary dependency.
+    return registered + (summary_view, overview_view), errors
 '''
 
 HEADER = "| Issue | Channel | Date | State | Note |\n| --- | --- | --- | --- | --- |\n"
@@ -258,6 +308,46 @@ def plant_stateful_gate(root):
 def plant_source_regions(root):
     (root / ROW_PATH).write_text(REGION_SOURCE, encoding="utf-8")
     (root / "workspace.py").write_text(ADAPTER + REGION_ADAPTER, encoding="utf-8")
+
+
+def plant_content_dependency(root, *, grow=False, reverse=False, other_shift=False):
+    # The stale and current bodies can have the same line count; a fix that
+    # refreshes source renderers only when coordinates move misses this case.
+    overview = ("<!-- block:overview:start -->\n"
+                "<!-- Generated view: overview; sources: summary.md. Do not edit. -->\n"
+                "old summary\n"
+                "<!-- block:overview:end -->\n")
+    initial = VALID.replace("\n## Critiques", "\n" + overview + "\n## Critiques", 1)
+    if other_shift:
+        initial = initial.replace("\n## Dates", "\n<!-- block:extra:start -->\n"
+                                  "<!-- block:extra:end -->\n\n## Dates", 1)
+    (root / ROW_PATH).write_text(initial, encoding="utf-8")
+    (root / "summary.md").write_text(
+        "<!-- Generated view: summary; sources: summary-source.md. Do not edit. -->\n"
+        "old summary\n", encoding="utf-8")
+    body = "current summary\n" + ("extra summary line\n" if grow else "")
+    (root / "summary-source.md").write_text(body, encoding="utf-8")
+    adapter = DEPENDENCY_ADAPTER
+    if reverse:
+        adapter = adapter.replace("(summary_view, overview_view)",
+                                  "(overview_view, summary_view)")
+    if other_shift:
+        adapter += '''
+_dependency_views = register_views
+def register_views(workspace):
+    registered, errors = _dependency_views(workspace)
+    def extra(root):
+        text = (root / "campaigns/tires.md").read_text(encoding="utf-8")
+        start = "<!-- block:extra:start -->"
+        end = "<!-- block:extra:end -->"
+        before, rest = text.split(start)
+        _, after = rest.split(end)
+        return before + start + "\\nextra layout line\\n" + end + after
+    return registered + (View("extra", ("otto.toml",), "campaigns/tires.md",
+                              extra, region="block:extra"),), errors
+'''
+    (root / "workspace.py").write_text(ADAPTER + adapter, encoding="utf-8")
+    return initial, body
 
 
 def read_targets(root):
@@ -406,9 +496,83 @@ class DeclaredFrontDoorTests(unittest.TestCase):
                 from otto.checks import check_grandfathered_tables
                 self.assertEqual(check_grandfathered_tables(
                     workspace, provider.tables, provider.boundary), expected)
+                # The reviewer's existing scoped public entry point must
+                # filter the same outcomes; it must not re-enter the gate.
+                self.assertEqual(check_grandfathered_tables(
+                    workspace, (workspace._module.TABLES[0],), provider.boundary), expected)
                 self.assertIs(load_records(workspace), batch)
                 self.assertEqual(workspace._module.loads, 1)
                 self.assertEqual(sorted(workspace._module.gate_calls.values()), [1, 1, 1])
+
+    def test_registered_subsets_filter_original_ordinals_and_reject_unknowns(self):
+        from dataclasses import replace
+        from otto.checks import (DeclaredTableSubsetError, GrandfatherBoundary,
+                                 check_grandfathered_tables)
+        plant_stateful_gate(self.root)
+        content = STATEFUL.replace("| 2026-01-02 | date-only |",
+                                   "| 2026-01-02 | date-only |\n| 2026-02-31 | bad-date |")
+        (self.root / ROW_PATH).write_text(content, encoding="utf-8")
+        workspace = load_workspace(self.root)
+        provider = workspace._declared_provider
+        batch = load_records(workspace)
+        tables = provider.tables
+        boundary = provider.boundary
+        full = provider.findings()
+        outside = "workspace.py:1: first-pass outside gate refusal"
+        authored = f"{ROW_PATH}:{row_line(content, '| local-gated |')}: first-pass authored gate refusal"
+        date = next(message for message in full if "2026-02-31" in message)
+        self.assertEqual(full, [outside, authored, date])
+        scoped = lambda requested, adoption=boundary: check_grandfathered_tables(
+            workspace, requested, adoption)
+        self.assertEqual(scoped((tables[0],)), [outside, authored])
+        self.assertEqual(scoped((tables[2],)), [date])
+        self.assertEqual(scoped((tables[2], tables[0])), [date, outside, authored])
+        self.assertEqual(scoped((replace(tables[0]),)), [outside, authored])
+        self.assertEqual(scoped(()), [])
+        self.assertEqual(scoped(tables), full)
+        adopted = GrandfatherBoundary(self.root, {
+            ROW_PATH: hashlib.sha256(content.encode("utf-8")).hexdigest()})
+        self.assertEqual(scoped((tables[0],), adopted), [outside])
+        self.assertEqual(scoped((tables[2],), adopted), [])
+        for requested in ((replace(tables[0], name="unsupported"),),
+                          (tables[0], tables[0]), (object(),)):
+            with self.subTest(requested=requested):
+                with self.assertRaises(DeclaredTableSubsetError):
+                    scoped(requested)
+        self.assertIs(batch, load_records(workspace))
+        self.assertEqual(workspace._module.loads, 1)
+        self.assertEqual(sorted(workspace._module.gate_calls.values()), [1, 1, 1])
+
+    def test_equal_registered_declarations_keep_distinct_occurrence_outcomes(self):
+        from dataclasses import replace
+        from otto.checks import DeclaredTableSubsetError, check_grandfathered_tables
+        plant_stateful_gate(self.root)
+        adapter = self.root / "workspace.py"
+        adapter.write_text(adapter.read_text(encoding="utf-8") +
+                           "\nfrom dataclasses import replace\nTABLES += (replace(TABLES[0]),)\n",
+                           encoding="utf-8")
+        workspace = load_workspace(self.root)
+        provider = workspace._declared_provider
+        batch = load_records(workspace)
+        first, later = provider.tables[0], provider.tables[-1]
+        self.assertEqual(first, later)
+        self.assertIsNot(first, later)
+        scoped = lambda requested: check_grandfathered_tables(
+            workspace, requested, provider.boundary)
+        outside = "workspace.py:1: first-pass outside gate refusal"
+        repeated = "workspace.py:1: second gate call"
+        self.assertEqual(scoped((first,)), [outside])
+        self.assertEqual(scoped((later,)), [repeated] * 3)
+        self.assertEqual(scoped((later, first)), [repeated] * 3 + [outside])
+        self.assertEqual(scoped(provider.tables), [outside] + [repeated] * 3)
+        with self.assertRaisesRegex(DeclaredTableSubsetError, "ambiguous"):
+            scoped((replace(first),))
+        self.assertEqual([edge.target for edge in batch.relationships],
+                         [RecordRef("issue", "owner/repo#7")])
+        self.assertEqual([row.key for _, row in batch.accepted_rows],
+                         ["valid", "date-only", "validation-only"])
+        self.assertEqual(sorted(workspace._module.gate_calls.values()), [2, 2, 2])
+        self.assertEqual(workspace._module.loads, 1)
 
     def test_source_regions_relocate_without_reloading_or_revalidating(self):
         plant_source_regions(self.root)
@@ -485,6 +649,51 @@ class DeclaredFrontDoorTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "cannot relocate an unresolved declared table"):
             views.sync(self.root, (view,), workspace=workspace)
         self.assertEqual((self.root / ROW_PATH).read_text(encoding="utf-8"), initial)
+
+    def test_content_dependencies_keep_declaration_order_with_and_without_relocation(self):
+        for grow in (False, True):
+            with self.subTest(grow=grow):
+                initial, body = plant_content_dependency(self.root, grow=grow)
+                workspace = load_workspace(self.root)
+                registered, errors = views.load_views(workspace)
+                self.assertEqual(errors, [])
+                self.assertEqual(views.sync(self.root, registered, workspace=workspace),
+                                 list(TARGETS) + ["summary.md", ROW_PATH])
+                final = (self.root / ROW_PATH).read_text(encoding="utf-8")
+                self.assertIn(body, final)
+                self.assertNotIn("old summary", final)
+                self.assertEqual(row_line(final, "| valid |"),
+                                 row_line(initial, "| valid |") + int(grow))
+                batch = load_records(workspace)
+                self.assertEqual(batch.relationships[0].source_line, row_line(final, "| valid |"))
+                self.assertEqual(sorted(workspace._module.dependency_gate_calls.values()), [1, 1])
+                self.assertEqual(workspace._module.loads, 1)
+                fresh = load_workspace(self.root)
+                registered, errors = views.load_views(fresh)
+                self.assertEqual(views.check_registered(fresh, registered, errors), [])
+                before = workspace_bytes(self.root)
+                self.assertEqual(views.sync(self.root, registered, workspace=fresh), [])
+                self.assertEqual(workspace_bytes(self.root), before)
+                # Reset only the independent generated outputs for the next
+                # first-generation assertion; the next fixture resets source.
+                for target in TARGETS:
+                    (self.root / target).unlink()
+
+    def test_unsettled_forward_dependency_is_a_typed_refusal(self):
+        for other_shift in (False, True):
+            with self.subTest(other_shift=other_shift):
+                plant_content_dependency(self.root, reverse=True, other_shift=other_shift)
+                workspace = load_workspace(self.root)
+                registered, errors = views.load_views(workspace)
+                self.assertEqual(errors, [])
+                # Ordinary order genuinely cannot consume the new summary.
+                # Even an unrelated coordinate shift is not authority for
+                # silently repairing it with an extra content pass.
+                with self.assertRaisesRegex(views.ViewDependencyError,
+                                            "overview: cannot settle .* in declaration order"):
+                    views.sync(self.root, registered, workspace=workspace)
+                self.assertEqual(workspace._module.loads, 1)
+                self.assertEqual(sorted(workspace._module.dependency_gate_calls.values()), [1, 1])
 
     def test_no_declaration_retains_uncached_reader(self):
         configure(self.root, tables=False)
@@ -735,6 +944,36 @@ class InstalledFrontDoorTests(unittest.TestCase):
                 self.assertEqual(run("views", "generate"), (0, "", ""))
                 self.assertEqual(workspace_bytes(root), before)
                 self.assertEqual(run("check"), (0, "", ""))
+
+    def test_installed_content_dependencies_root_and_nested(self):
+        for nested in (False, True):
+            for grow in (False, True):
+                with self.subTest(nested=nested, grow=grow):
+                    repo, root = self.new(f"dependencies-{nested}-{grow}", nested)
+                    initial, body = plant_content_dependency(root, grow=grow)
+                    run = lambda *args: self.invoke(self.candidate, repo, root, *args)
+                    self.assertEqual(run("views", "generate"),
+                        (0, "\n".join(TARGETS + ("summary.md", ROW_PATH)) + "\n", ""))
+                    final = (root / ROW_PATH).read_text(encoding="utf-8")
+                    self.assertIn(body, final)
+                    self.assertNotIn("old summary", final)
+                    self.assertEqual(row_line(final, "| valid |"),
+                                     row_line(initial, "| valid |") + int(grow))
+                    self.assert_outputs(root, final)
+                    for key in ("valid", "date-only", "validation-only"):
+                        line = row_line(final, "| " + key + " |")
+                        self.assertIn(f"{key} at {ROW_PATH}:{line}",
+                                      (root / "accepted.md").read_text(encoding="utf-8"))
+                        self.assertIn(f"{ROW_PATH}:{line}",
+                                      (root / "calendar.md").read_text(encoding="utf-8"))
+                        if key != "date-only":
+                            self.assertIn(f"row {key} at {ROW_PATH}:{line}",
+                                          (root / "backlinks.md").read_text(encoding="utf-8"))
+                    self.assertEqual(run("check"), (0, "", ""))
+                    before = workspace_bytes(root)
+                    self.assertEqual(run("views", "generate"), (0, "", ""))
+                    self.assertEqual(workspace_bytes(root), before)
+                    self.assertEqual(run("check"), (0, "", ""))
 
     def test_no_declaration_installed_base_parity_root_and_nested(self):
         for nested in (False, True):

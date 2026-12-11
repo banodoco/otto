@@ -1017,9 +1017,15 @@ class _GrandfatherSelection:
                 raise ValueError(f"{path}:1: inconsistent grandfathering authored snapshot; "
                                  "rerun the check")
 
-    def findings(self, evaluation):
+    def findings(self, evaluation, *, ordinals=None):
         errors = []
-        for finding in evaluation.findings:
+        findings = evaluation.findings
+        if ordinals is not None:
+            # Retain the requested declaration order, but use the original
+            # occurrence ordinals for both diagnostics and exemptions.
+            findings = (finding for ordinal in ordinals
+                        for finding in evaluation.findings if finding.table == ordinal)
+        for finding in findings:
             inputs = self.exemptions.get((finding.table, finding.owner))
             # Global declaration failures and gate errors with structured
             # primary sources outside the exempt inputs are never waived.
@@ -1029,13 +1035,15 @@ class _GrandfatherSelection:
         return errors
 
 
-def _grandfather_selection(workspace, batch, tables, boundary, verify_records):
-    """Select exact-byte owner/document/field exemptions before evaluation."""
+def _grandfather_selection(workspace, batch, tables, boundary, verify_records, *, ordinals=None):
+    """Select exact-byte owner/document/field exemptions for original occurrences."""
     from .tables import resolve_document
     verify_records()
     digests = {}
     exemptions = {}
-    for ordinal, table in enumerate(tables):
+    selected = (range(len(tables)) if ordinals is None else ordinals)
+    for ordinal in selected:
+        table = tables[ordinal]
         for owner in batch.records:
             if not table.applies_to(owner):
                 continue
@@ -1070,20 +1078,59 @@ def _check_grandfathered_batch(workspace, batch, tables, boundary, verify_record
     return selection.findings(evaluation)
 
 
+class DeclaredTableSubsetError(ValueError):
+    """The request cannot name unique registered declaration occurrences."""
+
+
+def _registered_table_ordinals(registered, requested):
+    """Resolve a subset to original ordinals, not newly evaluated declarations.
+
+    Exact object identity distinguishes equal declarations at different
+    ordinals. A separately constructed equal declaration is supported only
+    when it uniquely identifies an occurrence. The complete original tuple
+    (including repeated objects) retains its positional meaning.
+    """
+    if (len(requested) == len(registered)
+            and all(a is b for a, b in zip(requested, registered))):
+        return tuple(range(len(registered)))
+    ordinals = []
+    for table in requested:
+        if not isinstance(table, DeclaredTable):
+            raise DeclaredTableSubsetError("expected a registered DeclaredTable occurrence")
+        matches = [i for i, candidate in enumerate(registered) if candidate is table]
+        if not matches:
+            matches = [i for i, candidate in enumerate(registered) if candidate == table]
+        if len(matches) != 1:
+            reason = "ambiguous" if matches else "unsupported"
+            raise DeclaredTableSubsetError(
+                f"{reason} registered declared-table occurrence {table.name!r}")
+        ordinal = matches[0]
+        if ordinal in ordinals:
+            raise DeclaredTableSubsetError(
+                f"repeated registered declared-table occurrence {table.name!r}")
+        ordinals.append(ordinal)
+    return tuple(ordinals)
+
+
 def check_grandfathered_tables(workspace, tables, boundary):
-    """Reuse registered outcomes, or bind a standalone explicit snapshot."""
+    """Filter registered outcomes, or bind a genuinely standalone snapshot."""
     from .records import load_records
     _check_grandfather_boundary(workspace, boundary)
     tables = tuple(tables)
     provider = getattr(workspace, "_declared_provider", None)
-    if provider is not None and tables == provider.tables:
+    if provider is not None:
+        # Never route a registered workspace to the standalone evaluator:
+        # even an unsupported request must not execute a second gate.
+        ordinals = _registered_table_ordinals(provider.tables, tables)
         provider.verified_batch()
-        if boundary == provider.boundary:
-            return provider.findings()
-        selection = _grandfather_selection(
-            workspace, provider._raw, tables, boundary, provider.verify_current)
-        selection.verify(provider.verify_current)
-        return selection.findings(provider._evaluation)
+        if boundary == provider.boundary and provider._selection is not None:
+            selection = provider._selection
+        else:
+            selection = _grandfather_selection(
+                workspace, provider._raw, provider.tables, boundary,
+                provider.verify_current, ordinals=ordinals)
+            selection.verify(provider.verify_current)
+        return selection.findings(provider._evaluation, ordinals=ordinals)
     records = _GrandfatherRecordReader(workspace, lambda: load_records(workspace))
     return _check_grandfathered_batch(workspace, records(), tables, boundary,
                                       records.verify_current)
