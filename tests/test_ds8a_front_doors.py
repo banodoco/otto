@@ -786,6 +786,51 @@ if getattr(_original_n3_gate, "otto_coordinate_independent", False) is True:
     return initial
 
 
+def plant_raw_adapter_membership(root, *, case, marker):
+    """Ordinary loader fixture, deliberately separate from declared Raises."""
+    roles = {"single": ("primary",),
+             "duplicate": ("primary", "primary"),
+             "conflict": ("primary", "supporting")}[case]
+    path = root / ROW_PATH
+    authored = path.read_text(encoding="utf-8") + "\n## Adapter relationships\n\n"
+    edges = []
+    for ordinal, role in enumerate(roles):
+        line = len(authored.splitlines()) + 1
+        authored += f"- {role} tag scratch (entry {ordinal + 1})\n"
+        # Test both the reserved value and the ordinary default on the
+        # exact same otherwise valid authored occurrences.
+        edges.append((role, line, marker if ordinal == len(roles) - 1 else False))
+    path.write_text(authored, encoding="utf-8")
+    config_path = root / "otto.toml"
+    config = config_path.read_text(encoding="utf-8").replace(
+        "[issues]\n", '[[relation_kinds]]\nname = "tags"\n'
+        'sources = ["campaign"]\ntargets = ["channel"]\n'
+        'roles = ["primary", "supporting"]\n[issues]\n', 1)
+    config_path.write_text(config, encoding="utf-8")
+    append_adapter(root, f"\nRAW_EDGES = {edges!r}\n" + '''
+from otto.records import RelationshipRow
+
+def read_records(workspace):
+    global loads
+    loads += 1
+    return RecordBatch(relationships=tuple(
+        RelationshipRow(RecordRef("campaign", "tires"), "tags",
+                        RecordRef("channel", "scratch"), role,
+                        "campaigns/tires.md", line, declared_membership=marker)
+        for role, line, marker in RAW_EDGES))
+''')
+    source_line = row_line(config, 'records = "read_records"')
+    last_line = edges[-1][1]
+    reserved = (
+        f"otto.toml:{source_line}: adapter export 'read_records' returned reserved "
+        f"declared_membership marker at {ROW_PATH}:{last_line}; "
+        "only validated declared-table emission may set it")
+    ordinary_conflict = (
+        f"{ROW_PATH}:{last_line}: {ROW_PATH}: duplicate or contradictory tags "
+        "campaign:tires -> channel:scratch")
+    return reserved, ordinary_conflict
+
+
 class DeclaredFrontDoorTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix="otto-ds8a-focused-")
@@ -1901,6 +1946,68 @@ allow_row.otto_coordinate_independent = True
             views.sync(self.root, (unsafe,), workspace=workspace)
         self.assertEqual(target.read_text(encoding="utf-8"), "authored\n")
 
+    def test_raw_adapter_membership_refused_before_graph_in_both_loader_modes(self):
+        from unittest.mock import patch
+        from otto import checks
+        from otto.ids import LocatedError
+        from otto.relationships import RelationshipIndex
+
+        for tables in (False, True):
+            for case in ("single", "duplicate", "conflict"):
+                for marker in (True, False):
+                    with self.subTest(tables=tables, case=case, marker=marker):
+                        with tempfile.TemporaryDirectory() as directory:
+                            root = Path(directory).resolve()
+                            make_workspace(root, tables=tables)
+                            reserved, ordinary_conflict = plant_raw_adapter_membership(
+                                root, case=case, marker=marker)
+                            workspace = load_workspace(root)
+                            self.assertEqual(workspace._declared_provider is not None, tables)
+                            if marker:
+                                before = workspace_bytes(root)
+                                with self.assertRaises(LocatedError) as caught:
+                                    load_records(workspace)
+                                self.assertEqual(str(caught.exception), reserved)
+                                # The real registry must report the input
+                                # refusal without ever handing these edges
+                                # to its special graph identity machinery.
+                                with patch.object(RelationshipIndex, "from_batch") as graph:
+                                    registry = checks.workspace_registry(workspace)
+                                    entry = next(e for e in registry if e.id == "relationship-validity")
+                                    self.assertEqual(entry.run(checks.Context(root)), [reserved])
+                                    graph.assert_not_called()
+                                self.assertEqual(workspace_bytes(root), before)
+                            else:
+                                batch = load_records(workspace)
+                                raw = [r for r in batch.relationships if r.kind == "tags"]
+                                self.assertEqual(len(raw), 1 if case == "single" else 2)
+                                self.assertTrue(all(r.declared_membership is False for r in raw))
+                                if tables:
+                                    declared = [r for r in batch.relationships if r.kind == "raises"]
+                                    self.assertEqual(len(declared), 1)
+                                    self.assertIs(declared[0].declared_membership, True)
+                                    self.assertIs(load_records(workspace), batch)
+                                registry = checks.workspace_registry(workspace)
+                                entry = next(e for e in registry if e.id == "relationship-validity")
+                                self.assertEqual(entry.run(checks.Context(root)),
+                                                 [] if case == "single" else [ordinary_conflict])
+
+    def test_raw_adapter_membership_requires_exact_false(self):
+        from otto.ids import LocatedError
+
+        for tables in (False, True):
+            for marker in (None, 0, 1, "False"):
+                with self.subTest(tables=tables, marker=marker):
+                    with tempfile.TemporaryDirectory() as directory:
+                        root = Path(directory).resolve()
+                        make_workspace(root, tables=tables)
+                        reserved, _ = plant_raw_adapter_membership(
+                            root, case="single", marker=marker)
+                        workspace = load_workspace(root)
+                        with self.assertRaises(LocatedError) as caught:
+                            load_records(workspace)
+                        self.assertEqual(str(caught.exception), reserved)
+
     def test_no_declaration_retains_uncached_reader(self):
         configure(self.root, tables=False)
         workspace = load_workspace(self.root)
@@ -2634,6 +2741,40 @@ print(json.dumps({
                 self.assertEqual(run("views", "generate"), (0, "", ""))
                 self.assertEqual(workspace_bytes(root), before)
                 self.assertEqual(run("check")[0], 0)
+
+    def test_installed_raw_adapter_membership_boundary(self):
+        for nested in (False, True):
+            for tables in (False, True):
+                for case in ("single", "duplicate", "conflict"):
+                    for marker in (True, False):
+                        with self.subTest(nested=nested, tables=tables, case=case, marker=marker):
+                            repo, root = self.new(
+                                f"raw-membership-{nested}-{tables}-{case}-{marker}",
+                                nested, tables=tables)
+                            reserved, ordinary_conflict = plant_raw_adapter_membership(
+                                root, case=case, marker=marker)
+                            run = lambda *args: self.invoke(self.candidate, repo, root, *args)
+                            if marker:
+                                before = workspace_bytes(root)
+                                for args in (("check",), ("views", "generate")):
+                                    result = run(*args)
+                                    self.assertNotEqual(result[0], 0, (args, result))
+                                    self.assertIn(reserved, result[1] + result[2])
+                                    if args == ("check",):
+                                        self.assertIn("ERROR relationship-validity: " + reserved,
+                                                      result[1].splitlines())
+                                self.assertEqual(workspace_bytes(root), before)
+                            else:
+                                generated = run("views", "generate")
+                                self.assertEqual(generated[0], 0, generated)
+                                result = run("check")
+                                if case == "single":
+                                    self.assertEqual(result, (0, "", ""))
+                                else:
+                                    self.assertNotEqual(result[0], 0, result)
+                                    self.assertIn("ERROR relationship-validity: " + ordinary_conflict,
+                                                  result[1].splitlines())
+                                self.assertNotIn("reserved declared_membership", result[1] + result[2])
 
     def test_real_installed_commands_root_and_nested(self):
         for nested in (False, True):

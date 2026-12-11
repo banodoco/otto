@@ -546,6 +546,73 @@ class DeclaredTableTests(unittest.TestCase):
             entry = next(e for e in registry if e.id == name)
             self.assertEqual(entry.run(checks.Context(self.root)), [], name)
 
+        # The production opt-in must also accept the identical five
+        # memberships after the ordinary raw-record boundary has run.
+        # Keep the compatibility assertions above; do not inject the
+        # declarations into this workspace's registry.
+        self.write("local_policy.py", LOCAL_POLICY + '''
+from otto.checks import DeclaredTable, RowRelation
+from otto.config import FieldBinding
+from otto.records import RecordBatch
+
+def read_records(workspace):
+    return RecordBatch()
+
+def declared_tables(workspace):
+    return (
+        DeclaredTable(name="critiques", header=("Issue", "Note"),
+            owner_kind="campaign", heading="Critiques",
+            columns=(FieldBinding("Issue", type="ref", required=True, ref="issue"),
+                     FieldBinding("Note")),
+            relations=(RowRelation("Issue", "raises", "critique"),)),
+        DeclaredTable(name="ideas", header=("Issue", "Note"),
+            owner_kind="campaign", heading="Ideas",
+            columns=(FieldBinding("Issue", type="ref", required=True, ref="issue"),
+                     FieldBinding("Note")),
+            relations=(RowRelation("Issue", "raises", "idea"),)),
+        DeclaredTable(name="ledger", header=("Issue", "Stamp"),
+            owner_kind="release", heading="Issues",
+            columns=(FieldBinding("Issue", type="ref", required=True, ref="issue"),
+                     FieldBinding("Stamp", required=True)),
+            relations=(RowRelation("Issue", "listed-in", "frozen", direction="in"),),
+            owner_emit_states=("Frozen",), gate="local:ledger_frozen"),
+    )
+''')
+        self.write("otto.toml", CONFIG.replace(
+            '[adapters]\nmodule = "local_policy.py"\n',
+            '[adapters]\nmodule = "local_policy.py"\n'
+            'records = "read_records"\ntables = "declared_tables"\n'))
+        registered = load_workspace(self.root)
+        self.assertIsNotNone(registered._declared_provider)
+        served = load_records(registered)
+        self.assertIs(load_records(registered), served)
+        self.assertEqual(len(served.accepted_rows), 5)
+        self.assertEqual(served.external_refs, (issue,))
+        self.assertEqual(served.records, raw.records)
+        self.assertCountEqual(served.relationships, emitted.relationships)
+        self.assertTrue(all(r.declared_membership is True for r in served.relationships))
+
+        # Observe the real production registry's graph without substituting
+        # an evaluator or another batch.
+        from unittest.mock import patch
+        captured = []
+        real = RelationshipIndex.from_batch
+
+        def observe(batch, *, schema, enablers=()):
+            self.assertIs(batch, served)
+            index = real(batch, schema=schema, enablers=enablers)
+            captured.append(index)
+            return index
+
+        with patch.object(RelationshipIndex, "from_batch", side_effect=observe):
+            registry = checks.workspace_registry(registered)
+            for name in ("declared-tables", "relationship-validity"):
+                entry = next(e for e in registry if e.id == name)
+                self.assertEqual(entry.run(checks.Context(self.root)), [], name)
+        self.assertEqual(len(captured), 1)
+        self.assertEqual(captured[0].relationships, graph.relationships)
+        self.assertEqual(captured[0].records, graph.records)
+
     def test_issue_to_release_direction_gates_and_no_materialization(self):
         frozen = self.ledger_release("r1", "Frozen", [
             "| #7 | Frozen on 2026-01-01 |\n",
