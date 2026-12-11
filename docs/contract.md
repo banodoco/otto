@@ -1159,6 +1159,91 @@ API, so `latest_expected` is present only when the caller supplies the
 measurement; without it the elapsed count is unknown, never
 zero-as-healthy.
 
+### Admission
+
+TD-2b consumes the immutable shared snapshot and its allocation-charge union.
+`evaluate_admission(snapshot, context, scope)` is a proposal, not a reservation.
+It uses a trusted `AdmissionContext` (the manifest, HB-3's exact `SlotFact` and
+the verified current served tick with its binding generation, schedule version,
+dispatcher and scope). The context reader is responsible for supplying the
+current receipt from the declared HB binding, never a wall-clock guess or
+catch-up receipt. A late tick uses its original slot. Resumes sort by verified
+instruction event order, then starts by declared priority, row order and TaskRef.
+The route, pool-local lane and shared pool limits all apply; resumes consume
+capacity but not the pool-local start budget. Unknown coverage is not free.
+
+The authoritative Card port supplies closed `fields.admission` facts: selected
+`route`, explicit `routes` (all possible prior/alternate routes until their
+custody is reconciled), work kind, exact repository list and full SHA per
+repository in `bases`, intended holder/worker binding, logical board, priority,
+row order and project activation. The workspace owns completeness of these
+bindings, including route history during reconfiguration. A route must authorize
+the work, `write`, each exact `repository:owner/name`, and
+`multi-repository` for multi-repository work. Links in evidence are not
+repositories. Owner-computer rows and unactivated projects are not candidates.
+An already held resume must retain its exact holder, route, binding, attempt
+and instruction; the proposal never manufactures a fallback or a ticket.
+
+The workspace rules factory calls the existing
+`bind_capacity_store(registry, factory, name=..., context_for=...)` before
+`bind_dispatch_rules`. Its manifest names that capacity observer. The factory
+supplies a verified `CapacityStore` from the one trusted coordinator host;
+`context_for` supplies the typed admission context, registered as
+`dispatch.admission-context`. No implicit local coordinator is created.
+`otto task ready --free` (optionally `--json`) reads those registered facts
+and the single snapshot; it never commits, starts workers or reparses READY.
+A preview may still require final custody revalidation under the task guard.
+
+`parse_admission` checks resolved route/account identities, distinct contained
+stores, a common verified custody directory and coordinator generation.
+The owner provisions the durable domain explicitly; observation cannot create
+or reset it. Capacity receipts and per-slot start usage are stored in one
+atomically replaced revisioned file per pool, with a persistent pool lock
+separate from that file. A store identity, topology, or guard change requires
+reconciliation and an authorized migration under the old domain. The read-only
+observer returns the full receipt/link/counter union and exact revision at the
+requested board frontiers. TD-7 remains the only allocation projection.
+
+`commit_admission` takes the first selected proposal in a pool and one stable
+operation ID. TD-3 will compose it using the fresh registered snapshot/context
+and the checked HB post binding. It holds the canonical TaskRef guard before
+the selected pool lock, checks live source/config/frontier/slot/custody and
+capacity, and persists the operation before applying the typed HB effect.
+No cross-pool atomic batch is supported. Before the first effect there is no
+positive POST outcome evidence, so the durable fence is conservatively unknown
+until exact event reconciliation; the unknown outcome retains one charge and
+a consumed start, if applicable. An exact same-operation retry reads the
+existing receipt without another send; a changed immutable request refuses.
+Only an exact authoritative safe-send ready/no-effect receipt can settle a
+provisional allocation as refused and release its start budget. Reconciliation
+records an exact verified event/attempt/allocation link and retains it across
+restarts and lagging board frontiers; only TD-7's shared projection changes
+the charge as the corresponding event becomes visible.
+
+**Non-worker custody index (RS1.5, Lead ruling #177 comment 7616660219).**
+TD-2b owns the common TaskRef guard and a durable index containing only
+canonical (workspace, TaskRef) to safe-send operation ID links. It does not
+store payloads, outcomes, holder state or an alternative board parser. The
+index uses task-namespaced event IDs from `chatless_event_id`; the registered
+HB operation is the exact message-ID marker. The pool store headers anchor the
+same provisioned index identity. Under the guard, TD-3 must obtain a fresh
+shared snapshot, prepare the typed HB effect, call `guard.register_chatless`
+with its exact payload, body, board, sender and safe-send spec, then perform
+the first POST before releasing the guard. TD-3 owns command authority,
+claim/release/transfer composition and safe-send reconciliation, not TD-2b.
+An existing registration means reconciliation only, never another first POST.
+`guard.observe_chatless` discovers every indexed operation via the public
+safe-send read-by-operation-ID API. Missing/orphaned/foreign linkage or
+unverifiable receipts refuse closed. An attempted POST with no visible board
+event remains exclusive, even after restart; confirmed receipts require the
+exact original verified board event, native target, poster and content digest.
+The shared snapshot decides whether visible custody is still live. The
+safe-send ready state proves definitive no effect, not a provider list miss.
+Prior and alternate worker receipts are checked through RS1.3 observations
+under this same guard; unrelated TaskRefs do not consume worker capacity.
+Chatless claims always charge zero. No upstream safe-send, board, host or
+event-reader change is required.
+
 ### Views
 
 `otto/dispatch_views.py` owns the flow, pulse and readiness projections. Each

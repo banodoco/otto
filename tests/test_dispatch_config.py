@@ -456,3 +456,81 @@ class RoutePoolCadenceConfigCases(unittest.TestCase):
         del candidate["slot_table"]
         with self.assertRaises(LocatedError):
             parse_cadence_reference(candidate, self.source)
+
+class AdmissionCoordinatorConfigCases(unittest.TestCase):
+    def test_shared_pool_requires_one_coordinator(self):
+        from copy import deepcopy
+        from dataclasses import replace
+        from tempfile import TemporaryDirectory
+        from otto.dispatch_capacity import CapacityStore, CapacityRefusal
+        from otto.dispatch_config import parse_admission
+        from test_dispatch_admission import raw_manifest, verified_binding, POOL, OTHER_POOL
+
+        source = DeclarationSourceMap(SRC, {})
+        valid = raw_manifest(disjoint=True)
+        for key, value in (("coordinator_binding", "different-coordinator"),
+                           ("custody_lock_dir", "state/other-custody"),
+                           ("store", valid["pools"][0]["store"]),
+                           ("new_starts_per_slot", {})):
+            raw = deepcopy(valid)
+            raw["pools"][1][key] = value
+            with self.subTest(key=key), self.assertRaises(LocatedError):
+                parse_manifest(raw, source)
+        raw = deepcopy(valid)
+        raw["pools"][1]["routes"] = ["web", "ember"]
+        with self.assertRaises(LocatedError) as err:
+            parse_manifest(raw, source)
+        self.assertIn("overlapping-capacity-pools", str(err.exception))
+        raw = deepcopy(valid)
+        raw["pools"][0]["global_start_limit"] = 1
+        with self.assertRaises(LocatedError):
+            parse_manifest(raw, source)
+
+        manifest = parse_manifest(valid, source)
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            binding = verified_binding(root, manifest)
+            paths = parse_admission(manifest, binding)
+            self.assertNotEqual(paths[POOL], paths[OTHER_POOL])
+            variants = (
+                replace(binding, account_ids={"fixture-account": "same", "ember-account": "same"}),
+                replace(binding, route_ids={"web": "same", "ember": "same"}),
+                replace(binding, store_ids={POOL: "same", OTHER_POOL: "same"}),
+                replace(binding, custody_identity=(0, 0)),
+                replace(binding, generation=0),
+            )
+            for invalid in variants:
+                with self.subTest(binding=invalid), self.assertRaises(CapacityRefusal):
+                    CapacityStore(manifest, invalid).provision()
+                self.assertFalse(any(path.exists() for path in paths.values()))
+                self.assertFalse((binding.custody_dir / "task-operations.sqlite3").exists())
+
+            # A filesystem alias must not become an independent lock or store.
+            paths[POOL].write_text("not a provisioned store")
+            paths[OTHER_POOL].symlink_to(paths[POOL])
+            with self.assertRaises(CapacityRefusal):
+                CapacityStore(manifest, binding)
+            self.assertEqual(paths[POOL].read_text(), "not a provisioned store")
+
+    def test_admission_binding_registers_without_store_io_and_fails_closed(self):
+        from otto.declarations import RuleRegistry
+        from otto.dispatch_ports import bind_capacity_store
+        from pathlib import Path
+        calls = []
+        def unavailable(inv):
+            calls.append(inv)
+            raise OSError("fixture coordinator unavailable")
+        reg = bind_capacity_store(RuleRegistry(), unavailable, name="fixture.capacity")
+        self.assertEqual(calls, [])
+        inv = Invocation("fixture", Path("."), {})
+        observer = reg.readers["fixture.capacity"].func(inv)
+        self.assertEqual(calls, [])
+        obs = observer.observe_capacity(inv, "pool:p1", {})
+        self.assertFalse(obs.verified)
+        self.assertEqual(obs.coverage, "unavailable")
+        self.assertEqual(calls, [inv])
+        self.assertFalse(observer.observe_capacity(inv, "pool:p2", {}).verified)
+        self.assertEqual(calls, [inv])
+        with self.assertRaises(ValueError):
+            bind_capacity_store(reg, unavailable, name="fixture.capacity")
+

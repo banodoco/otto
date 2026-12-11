@@ -1,0 +1,699 @@
+"""TD-2b durable allocation receipts and common TaskRef custody boundary.
+
+The trusted workspace provisions a single local coordinator and registers the
+observer. No read initializes files; no lock is inferred from a clone or route.
+The task-operation index stores *only* links to HB's existing safe-send store.
+"""
+from collections.abc import Mapping
+from contextlib import contextmanager, ExitStack, closing
+from dataclasses import dataclass, fields, is_dataclass, replace
+from hashlib import sha256
+import json
+import os
+import re
+import stat
+from pathlib import Path
+import sqlite3
+import tempfile
+import fcntl
+
+from .dispatch_types import CapacityObservation, CapacityReceipt, canonical_scope, canonical_task, frozen
+from .send import SQLiteStore, SendSpec, SendRecord, content_digest
+
+
+class CapacityRefusal(ValueError):
+    def __init__(self, code, detail):
+        self.code = code
+        super().__init__(f"{code}: {detail}")
+
+
+def _require(test, code, detail):
+    if not test:
+        raise CapacityRefusal(code, detail)
+
+
+def _plain(value):
+    if is_dataclass(value):
+        return {f.name: _plain(getattr(value, f.name)) for f in fields(value)}
+    if isinstance(value, Mapping):
+        return {k: _plain(v) for k, v in value.items()}
+    if isinstance(value, (tuple, list)):
+        return [_plain(v) for v in value]
+    return value
+
+
+def _json(value):
+    return json.dumps(_plain(value), sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+
+
+def _hash(value):
+    return sha256(_json(value).encode("ascii")).hexdigest()
+
+
+def _token(value):
+    return isinstance(value, str) and bool(value) and value == value.strip() and value.isprintable()
+
+
+def _lane(value):
+    return value if value.startswith("lane:") else "lane:" + value
+
+
+def _unique_pairs(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate durable key {key}")
+        result[key] = value
+    return result
+
+
+@dataclass(frozen=True)
+class CoordinatorBinding:
+    """Evidence from a trusted workspace binding resolver, never CLI flags.
+
+    Paths and guard device/inode refer to the provisioned coordinator host,
+    not a workspace clone. Store IDs are assigned once by the resource owner.
+    The resolver verifies the actual host, authority and canonical route and
+    account identities before constructing this value.
+    """
+    workspace: str
+    binding: str
+    generation: int
+    authority: str
+    root: Path
+    custody_dir: Path
+    custody_identity: tuple[int, int]
+    safe_send_path: Path
+    store_ids: Mapping
+    route_ids: Mapping
+    account_ids: Mapping
+
+    def __post_init__(self):
+        for name in ("root", "custody_dir", "safe_send_path"):
+            object.__setattr__(self, name, Path(getattr(self, name)))
+        for name in ("store_ids", "route_ids", "account_ids"):
+            object.__setattr__(self, name, frozen(getattr(self, name)))
+        _require(canonical_scope(self.workspace).startswith("workspace:") and
+                 all(_token(x) for x in (self.binding, self.authority, *self.store_ids.values(),
+                                        *self.route_ids.values(), *self.account_ids.values())),
+                 "capacity-coordinator-unavailable", "invalid verified binding")
+
+
+def _topology(manifest, binding):
+    # The durable identity changes when a route, account, lane membership,
+    # store, guard or generation changes. Such a reconfiguration needs an
+    # owner-authorized reconciliation and migration under the old domain.
+    return _hash({
+        "workspace": binding.workspace, "coordinator": binding.binding,
+        "generation": binding.generation, "custody": list(binding.custody_identity),
+        "safe_send": str(binding.safe_send_path),
+        "pools": {key: {"store": pool.store, "store_id": binding.store_ids[key],
+                        "routes": sorted(pool.routes),
+                        "lanes": sorted(_lane(lane) for lane in pool.lane_limits)}
+                  for key, pool in manifest.pools.items()},
+        "route_ids": binding.route_ids, "accounts": binding.account_ids,
+    })
+
+
+@contextmanager
+def _lock(path):
+    # Lock an enduring sibling, never the atomically replaced data file.
+    fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        st = os.fstat(fd)
+        _require(st.st_nlink == 1 and stat.S_ISREG(st.st_mode), "capacity-coordinator-unavailable", "aliased or nonregular lock file")
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
+
+
+def _publish(path, value):
+    fd, name = tempfile.mkstemp(prefix=".capacity-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="ascii") as output:
+            output.write(_json(value) + "\n")
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(name, path)
+        dfd = os.open(path.parent, os.O_RDONLY)
+        try:
+            os.fsync(dfd)
+        finally:
+            os.close(dfd)
+    finally:
+        if os.path.exists(name):
+            os.unlink(name)
+
+
+def _read_file(path):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    with os.fdopen(fd, "r", encoding="ascii") as source:
+        _require(os.fstat(source.fileno()).st_nlink == 1,
+                 "capacity-coordinator-unavailable", "aliased capacity file")
+        return json.load(source, object_pairs_hook=_unique_pairs)
+
+
+def _exact_board_receipt(row, event):
+    """Match HB's public SendRecord against TD-7's validated event, not prose.
+
+    HB's safe-send body identity is the digest of the canonical JSON comment
+    request. Native target and poster must match the observed original too.
+    """
+    ev = event.evidence
+    spec = row.spec
+    marker = "message_id: " + event.event_id
+    target = f"/repos/{ev.native.repository.lower()}/issues/{ev.native.issue}/comments"
+    payload = _json({"body": ev.body}).encode("ascii")
+    confirmation = row.confirmation
+    return (ev.provenance == "verified_original" and
+            sha256(ev.body.encode("utf-8")).hexdigest() == ev.digest and
+            spec.operation_id == spec.record == spec.approval_id == marker and
+            spec.workspace == ev.native.repository.lower() and
+            spec.destination.provider == "github" and spec.destination.target == target and
+            spec.destination.poster == spec.destination.account == ev.provider_author.lower() and
+            spec.content_digest == content_digest(payload) and
+            (confirmation is None or (
+                confirmation.operation_id == marker and
+                confirmation.binding_digest == spec.binding_digest and
+                confirmation.attempt_id == row.attempt_id and
+                confirmation.provider_id == str(ev.native.comment) and
+                confirmation.url.lower() ==
+                f"https://github.com/{ev.native.repository}/issues/{ev.native.issue}#issuecomment-{ev.native.comment}".lower())))
+
+
+def chatless_event_id(workspace, task, nonce):
+    """Namespaced event ID for TD-3's typed non-worker reservation."""
+    canonical_task(task)
+    _require(_token(nonce) and not any(c.isspace() for c in nonce),
+             "custody-identity", "invalid operation nonce")
+    return "chatless-" + _hash([workspace, task]) + "-" + nonce
+
+
+def _chatless_marker(workspace, task, operation_id):
+    prefix = "message_id: " + chatless_event_id(workspace, task, "x")[:-1]
+    return (_token(operation_id) and operation_id.startswith(prefix) and
+            bool(operation_id[len(prefix):]) and
+            not any(c.isspace() for c in operation_id[len(prefix):]))
+
+
+@dataclass(frozen=True)
+class IndexedIntent:
+    operation_id: str
+    receipt: SendRecord
+    resolved: bool
+
+
+class TaskGuard:
+    """An active guard capability; callers must not retain it after exit."""
+    def __init__(self, store, tasks):
+        self._store, self.tasks, self._active = store, tasks, True
+        self._pools = set()
+
+    def check(self, task):
+        _require(self._active and task in self.tasks,
+                 "custody-guard-unavailable", "exact TaskRef guard is not held")
+
+    def observe_chatless(self, task, snapshot):
+        """Read all indexed operations using safe-send's public read API."""
+        self.check(task)
+        return self._store._observe_chatless(task, snapshot)
+
+    def verify(self, task, snapshot, relevant_pools, *, resume=False):
+        """Revalidate current task and relevant worker/non-worker intents.
+
+        Every custody-changing caller (including TD-3) uses this under the
+        same guard. An existing indexed operation can be reconciled, not
+        silently skipped as if it were a new operation.
+        """
+        self.check(task)
+        self._store._verify_custody(task, snapshot, relevant_pools, resume=resume)
+
+    def register_chatless(self, task, snapshot, relevant_pools, payload, spec, *, body, board, sender):
+        """Register linkage before the first POST under this same guard.
+
+        TD-3 prepares the checked HB effect from this exact typed payload
+        and body, registers its immutable safe-send identity here, and
+        applies the prepared effect before leaving the guard. False means
+        existing operation: reconciliation only, never another first POST.
+        A crash after linkage and before a receipt is unresolved, not free.
+        """
+        from .dispatch_events import validate_payload
+        self.check(task)
+        event = validate_payload(payload)
+        marker = "message_id: " + event["event_id"]
+        _require(isinstance(spec, SendSpec) and event["kind"] == "reserved" and
+                 event["task"] == task and event["run"] == snapshot.identity.run and
+                 event["data"]["binding"] is None and
+                 _chatless_marker(self._store.binding.workspace, task, marker) and
+                 spec.operation_id == spec.record == spec.approval_id == marker and
+                 spec.content_digest == content_digest(_json({"body": body}).encode("ascii")) and
+                 spec.workspace == board.repository.lower() and spec.destination.provider == "github" and
+                 spec.destination.target == f"/repos/{board.repository.lower()}/issues/{board.root_issue}/comments" and
+                 spec.destination.poster == spec.destination.account == sender.provider_author.lower() and
+                 board.run == snapshot.identity.run and board.logical_board in snapshot.coverage and
+                 snapshot.coverage[board.logical_board].complete and
+                 snapshot.tasks[task].card is not None and
+                 sender.key == snapshot.tasks[task].card.dispatcher and event["actor"] == sender.key.ref,
+                 "custody-identity", "non-worker intent does not bind the exact checked event")
+        # Validate the body through the existing HB form reader, not a local
+        # wire parser. The exact immutable request is the one TD-3 will send.
+        from . import boards
+        from .dispatch_events import parse_payload
+        msg = boards.parse_message(body, extra_types=self._store.extra_types)
+        raw = msg.body
+        if msg.message_type in boards.body_form_registry(self._store.extra_types):
+            raw = raw.removeprefix("payload: ")
+        _require(msg.message_id == event["event_id"] and msg.run == event["run"] and
+                 msg.from_role == sender.header_role and msg.from_session == sender.header_session and
+                 self._store.manifest.forms.validate(msg.message_type, parse_payload(raw)) == event,
+                 "custody-identity", "HB envelope does not bind the registered event")
+        existing = self._store._operation_ids(task)
+        if marker in existing:
+            indexed = self.observe_chatless(task, snapshot)
+            row = next((i.receipt for i in indexed if i.operation_id == marker), None)
+            _require(row is not None and row.spec == spec,
+                     "custody-coverage-unknown", "indexed operation lacks exact safe-send receipt")
+            return False
+        self.verify(task, snapshot, relevant_pools)
+        from .dispatch_ports import resolve_actor
+        project = snapshot.scope.project_of(task)
+        holder = resolve_actor(snapshot.actors, event["data"]["holder"], project)
+        _require(holder is not None and
+                 resolve_actor(snapshot.actors, event["subject"], project) == holder and
+                 event["data"]["chatless_role"] == holder.role_ref and
+                 sender in snapshot.actors and project in sender.scopes and
+                 project in (board.scope, *board.allowed_descendants) and
+                 sender.provider_author in board.trusted_authors,
+                 "custody-identity", "non-worker holder or board authority is not exactly bound")
+        _require(self._store._safe_row(marker) is None,
+                 "custody-identity", "unindexed operation already exists")
+        self._store._register(task, marker)
+        return True
+
+
+class CapacityStore:
+    """One verified topology; one independent atomic receipt file per pool."""
+
+    def __init__(self, manifest, binding, *, extra_types=None):
+        from .dispatch_config import parse_admission
+        self.manifest, self.binding = manifest, binding
+        self.extra_types = dict(extra_types or {})
+        try:
+            self.paths = parse_admission(manifest, binding)
+        except (OSError, ValueError, TypeError, AttributeError) as exc:
+            if isinstance(exc, CapacityRefusal):
+                raise
+            raise CapacityRefusal("capacity-coordinator-unavailable", str(exc)) from exc
+        self.topology = _topology(manifest, binding)
+        self.index = binding.custody_dir / "task-operations.sqlite3"
+        self.safe_send = SQLiteStore(binding.safe_send_path)
+
+    def _header(self, pool):
+        st = self.index.stat()
+        _require(stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and self.index.resolve() == self.index,
+                 "custody-coverage-unknown", "unverified operation index identity")
+        return {"workspace": self.binding.workspace, "pool": pool,
+                "index_identity": [st.st_dev, st.st_ino],
+                "store_identity": self.binding.store_ids[pool], "coordinator": self.binding.binding,
+                "generation": self.binding.generation, "topology": self.topology}
+
+    def _verify_domain(self):
+        from .dispatch_config import parse_admission
+        try:
+            _require(parse_admission(self.manifest, self.binding) == self.paths,
+                     "capacity-coordinator-unavailable", "coordinator topology changed")
+        except (OSError, ValueError, TypeError, AttributeError) as exc:
+            if isinstance(exc, CapacityRefusal):
+                raise
+            raise CapacityRefusal("capacity-coordinator-unavailable", str(exc)) from exc
+
+    def provision(self, *, revision=0):
+        """Explicit initial provisioning by resource owner; never called by reads.
+
+        Require all paths to be new. No reset, migration or automatic repair.
+        Tests use only temporary directories. Provisioning is not admission.
+        """
+        self._verify_domain()
+        _require(type(revision) is int and revision >= 0,
+                 "capacity-coordinator-unavailable", "invalid initial revision")
+        with _lock(self.binding.custody_dir / "provision.lock"):
+            _require(not self.index.exists() and not any(p.exists() for p in self.paths.values()),
+                     "capacity-coordinator-unavailable", "refuse to initialize an existing domain")
+            with closing(sqlite3.connect(self.index)) as db:
+                db.execute("PRAGMA synchronous=FULL")
+                with db:
+                    db.execute("CREATE TABLE task_operations (workspace TEXT NOT NULL, "
+                               "task TEXT NOT NULL, operation_id TEXT NOT NULL UNIQUE, "
+                               "PRIMARY KEY(workspace, task, operation_id))")
+            for pool, path in self.paths.items():
+                _publish(path, {"identity": self._header(pool), "revision": revision,
+                                "operations": {}, "starts": {}})
+            dfd = os.open(self.index.parent, os.O_RDONLY)
+            try:
+                os.fsync(dfd)
+            finally:
+                os.close(dfd)
+
+    @contextmanager
+    def guard(self, *tasks):
+        self._verify_domain()
+        tasks = tuple(sorted(set(canonical_task(t) for t in tasks)))
+        _require(bool(tasks), "custody-guard-unavailable", "no affected task")
+        with ExitStack() as stack:
+            for task in tasks:
+                key = _hash([self.binding.workspace, task])
+                stack.enter_context(_lock(self.binding.custody_dir / ("task-" + key + ".lock")))
+            self._verify_domain()
+            # Verify the durable index is present even when it has no rows.
+            self._operation_ids(tasks[0])
+            # At least one provisioned store must attest to this index inode.
+            # Do not let a deleted/recreated empty index masquerade as free
+            # custody. Unavailable unrelated stores do not block a healthy one.
+            anchored = False
+            for pool in self.paths:
+                try:
+                    self._read(pool)
+                    anchored = True
+                    break
+                except CapacityRefusal:
+                    continue
+            _require(anchored, "custody-coverage-unknown", "no verified index identity anchor")
+            guard = TaskGuard(self, tasks)
+            try:
+                yield guard
+            finally:
+                guard._active = False
+
+    @contextmanager
+    def pool_lock(self, guard, pool, task):
+        guard.check(task)
+        _require(guard._store is self and pool in self.paths,
+                 "capacity-coordinator-unavailable", "guard or pool belongs to another store")
+        _require(not guard._pools, "custody-guard-unavailable", "one pool lock at a time")
+        with _lock(self.paths[pool].with_name(self.paths[pool].name + ".lock")):
+            self._verify_domain()
+            guard._pools.add(pool)
+            try:
+                yield
+            finally:
+                guard._pools.remove(pool)
+
+    def _index_open(self, write=False):
+        _require(self.index.is_file() and self.index.resolve() == self.index and
+                 self.index.stat().st_nlink == 1,
+                 "custody-coverage-unknown", "missing or aliased TaskRef operation index")
+        return sqlite3.connect(self.index.as_uri() + ("?mode=rw" if write else "?mode=ro"),
+                               uri=True, timeout=10)
+
+    def _operation_ids(self, task):
+        try:
+            with closing(self._index_open()) as db:
+                prefix = "message_id: " + chatless_event_id(self.binding.workspace, task, "x")[:-1]
+                rows = db.execute("SELECT workspace, task, operation_id FROM task_operations "
+                                  "WHERE (workspace=? AND task=?) OR operation_id LIKE ? ORDER BY operation_id",
+                                  (self.binding.workspace, task, prefix + "%")).fetchall()
+                ids = tuple(row[2] for row in rows)
+                _require(len(set(ids)) == len(ids) and all(
+                    w == self.binding.workspace and t == task and
+                    _chatless_marker(w, t, op) for w, t, op in rows),
+                    "custody-coverage-unknown", "ambiguous or foreign TaskRef linkage")
+                return ids
+        except (sqlite3.Error, OSError) as exc:
+            raise CapacityRefusal("custody-coverage-unknown", "cannot read TaskRef index") from exc
+
+    def _register(self, task, marker):
+        try:
+            with closing(self._index_open(write=True)) as db:
+                db.execute("PRAGMA synchronous=FULL")
+                with db:
+                    db.execute("BEGIN IMMEDIATE")
+                    db.execute("INSERT INTO task_operations VALUES (?, ?, ?)",
+                               (self.binding.workspace, task, marker))
+        except (sqlite3.Error, OSError) as exc:
+            raise CapacityRefusal("custody-coverage-unknown", "cannot persist unique TaskRef linkage") from exc
+
+    def _safe_row(self, marker):
+        try:
+            row = self.safe_send.read(marker)
+        except (sqlite3.Error, OSError, ValueError, TypeError, AttributeError) as exc:
+            raise CapacityRefusal("custody-coverage-unknown", "safe-send receipt unavailable") from exc
+        if row is not None:
+            _require(isinstance(row, SendRecord) and row.spec.operation_id == marker and
+                     row.spec.record == row.spec.approval_id == marker and
+                     row.spec.destination.provider == "github" and
+                     row.spec.destination.account == row.spec.destination.poster and
+                     re.fullmatch(r"/repos/" + re.escape(row.spec.workspace) +
+                                  r"/issues/[1-9][0-9]*/comments", row.spec.destination.target) and
+                     row.spec.governing_timezone is None and row.spec.window is None and
+                     _token(row.attempt_id) and row.state in {"ready", "reserved", "attempted", "confirmed"}
+                     and (row.confirmation is not None) == (row.state == "confirmed"),
+                     "custody-coverage-unknown", "unverifiable safe-send receipt")
+        return row
+
+    def _observe_chatless(self, task, snapshot):
+        _require(snapshot.scope.workspace == self.binding.workspace,
+                 "custody-coverage-unknown", "foreign workspace snapshot")
+        results = []
+        for marker in self._operation_ids(task):
+            row = self._safe_row(marker)
+            _require(row is not None, "custody-coverage-unknown",
+                     "orphaned TaskRef linkage: no authoritative safe-send receipt")
+            matching = [e for e in snapshot.events
+                        if "message_id: " + e.event_id == marker]
+            if matching:
+                _require(len(matching) == 1 and matching[0].task == task and
+                         matching[0].workspace == snapshot.identity.workspace and
+                         matching[0].run == snapshot.identity.run and
+                         matching[0].kind == "reserved" and matching[0].data["binding"] is None and
+                         matching[0].attempt == matching[0].event_id and
+                         _exact_board_receipt(row, matching[0]),
+                         "custody-coverage-unknown", "indexed receipt/event identity mismatch")
+                cov = snapshot.coverage.get(matching[0].ref.logical_board)
+                _require(cov is not None and cov.complete,
+                         "custody-coverage-unknown", "indexed event board coverage incomplete")
+                _require(row.state != "ready", "custody-coverage-unknown",
+                         "no-effect receipt conflicts with visible event")
+            # ready is safe-send's definitive no-effect state (release before
+            # attempt or NotSent). confirmed still needs exact visible event;
+            # task state then decides whether live custody has ended.
+            resolved = row.state == "ready" or (row.state == "confirmed" and len(matching) == 1)
+            results.append(IndexedIntent(marker, row, resolved))
+        return tuple(results)
+
+    def _read(self, pool):
+        try:
+            value = _read_file(self.paths[pool])
+            _require(set(value) == {"identity", "revision", "operations", "starts"} and
+                     value["identity"] == self._header(pool) and
+                     type(value["revision"]) is int and value["revision"] >= 0 and
+                     isinstance(value["operations"], dict) and isinstance(value["starts"], dict),
+                     "capacity-coverage-unknown", "invalid store identity, schema or revision")
+            for key, count in value["starts"].items():
+                parsed = json.loads(key)
+                _require(isinstance(parsed, list) and len(parsed) == 4 and all(_token(p) for p in parsed)
+                         and type(count) is int and count >= 0,
+                         "capacity-coverage-unknown", "malformed persisted slot budget")
+            allocation_ids = set()
+            expected_starts = {}
+            for op, entry in value["operations"].items():
+                _require(set(entry) == {"receipt", "fingerprint", "kind", "slot"} and
+                         _token(entry["fingerprint"]) and entry["kind"] in {"start", "resume"},
+                         "capacity-coverage-unknown", "malformed operation ledger")
+                receipt = CapacityReceipt(**entry["receipt"])
+                _require(receipt.operation_id == op and receipt.pool == pool and
+                         receipt.route in self.manifest.pools[pool].routes and
+                         _lane(receipt.lane) in {_lane(x) for x in self.manifest.pools[pool].lane_limits} and
+                         all(_token(x) for x in (receipt.operation_id, receipt.allocation_id,
+                             receipt.worker_binding, receipt.admission_ticket, receipt.expected_event_id,
+                             receipt.expected_board)) and receipt.allocation_id not in allocation_ids and
+                         receipt.uncertainty in {"post", "launch", "release"} and
+                         (receipt.outcome != "confirmed" or receipt.verified_event_link is not None),
+                         "capacity-coverage-unknown", "malformed or conflicting allocation receipt")
+                allocation_ids.add(receipt.allocation_id)
+                if entry["kind"] == "start" and receipt.outcome != "refused":
+                    slot = entry["slot"]
+                    _require(slot in value["starts"], "capacity-coverage-unknown", "missing start counter")
+                    expected_starts[slot] = expected_starts.get(slot, 0) + 1
+            _require({k: v for k, v in value["starts"].items() if v} == expected_starts,
+                     "capacity-coverage-unknown", "start counters disagree with durable operations")
+            return value
+        except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+            if isinstance(exc, CapacityRefusal):
+                raise
+            raise CapacityRefusal("capacity-coverage-unknown", "cannot read verified capacity file") from exc
+
+    def observe_capacity(self, invocation, pool_ref, board_frontiers):
+        """Read-only implementation of the TD-7 named CapacityObservationPort."""
+        try:
+            self._verify_domain()
+            row = self._read(pool_ref)
+            pool = self.manifest.pools[pool_ref]
+            receipts = tuple(CapacityReceipt(**e["receipt"]) for e in row["operations"].values())
+            return CapacityObservation(pool_ref, self.binding.store_ids[pool_ref],
+                        self.binding.binding, self.binding.generation, row["revision"], "complete",
+                        pool.routes, tuple(pool.lane_limits), board_frontiers, receipts, row["starts"])
+        except (CapacityRefusal, KeyError, OSError, TypeError) as exc:
+            return CapacityObservation(pool_ref, None, None, None, None, "unavailable",
+                                       errors=(str(exc),))
+
+    def _verify_observation(self, snapshot, pool):
+        observed = snapshot.capacity.get(pool)
+        _require(observed is not None and observed.verified and
+                 observed.pool == pool and observed.store_identity == self.binding.store_ids[pool] and
+                 observed.coordinator == self.binding.binding and
+                 observed.binding_generation == self.binding.generation and
+                 set(observed.routes) == set(self.manifest.pools[pool].routes) and
+                 set(map(_lane, observed.lanes)) == set(map(_lane, self.manifest.pools[pool].lane_limits)),
+                 "custody-coverage-unknown", f"unverified relevant pool {pool}")
+        for board, frontier in observed.board_frontiers.items():
+            cov = snapshot.coverage.get(board)
+            _require(cov is not None and cov.complete and cov.frontier == frontier,
+                     "custody-coverage-unknown", "incomplete task-relevant board frontier")
+        current = self.observe_capacity(None, pool, observed.board_frontiers)
+        _require(current.verified and current.revision == observed.revision and
+                 current.receipts == observed.receipts and current.used_starts == observed.used_starts,
+                 "stale-admission-plan", "capacity store changed since fresh observation")
+        return observed
+
+    def _verify_custody(self, task, snapshot, relevant_pools, *, resume):
+        from .dispatch_state import _receipt_matches
+        state = snapshot.tasks.get(task)
+        _require(snapshot.scope.workspace == self.binding.workspace and state is not None and
+                 state.lifecycle == "open" and not state.possible_writer and
+                 not any(f.blocking and f.task == task for f in snapshot.findings),
+                 "custody-coverage-unknown", "task custody is unresolved or terminal")
+        _require((resume and state.holder is not None and state.phase == "resume-waiting") or
+                 (not resume and state.holder is None and state.phase in {"unheld", "released"}),
+                 "custody-conflict", "task does not have the requested custody state")
+        # Historical observed routes/receipts are relevant even when the
+        # current card no longer advertises them. A missing historical route
+        # is a topology change requiring reconciliation under the old guard.
+        historical = {e.data["route"] for e in snapshot.events
+                      if e.task == task and e.kind == "reserved" and e.data["binding"] is not None}
+        relevant = set(relevant_pools)
+        lane = snapshot.scope.owner(task)
+        _require(lane is not None, "custody-coverage-unknown", "task operational lane unresolved")
+        # Use the card's explicit route set. If no worker binding is declared
+        # (chatless-only work), conservatively cover every pool for that lane.
+        declared = state.card.fields.get("admission", {}) if state.card else {}
+        routes = declared.get("routes", ()) if isinstance(declared, Mapping) else ()
+        if not routes:
+            relevant.update(p for p, row in self.manifest.pools.items()
+                            if lane in {_lane(k) for k in row.lane_limits})
+        else:
+            _require(isinstance(routes, (tuple, list)) and all(isinstance(r, str) for r in routes),
+                     "custody-coverage-unknown", "malformed possible-route binding")
+            historical.update(routes)
+        for route in historical:
+            found = {pool for pool, p in self.manifest.pools.items() if route in p.routes}
+            _require(len(found) == 1, "custody-coverage-unknown", "historical route is not covered")
+            relevant.update(found)
+        for pool, obs in snapshot.capacity.items():
+            if any(r.task == task for r in obs.receipts):
+                relevant.add(pool)
+        _require(relevant <= set(self.paths), "custody-coverage-unknown", "unresolved relevant pool")
+        for pool in sorted(relevant):
+            observation = self._verify_observation(snapshot, pool)
+            for receipt in observation.receipts:
+                if receipt.task != task or receipt.outcome == "refused":
+                    continue
+                matches = []
+                for event in snapshot.events:
+                    if event.task != task or event.kind not in {"reserved", "resume-admitted"}:
+                        continue
+                    reservation = event if event.kind == "reserved" else next(
+                        (e for e in snapshot.events if e.task == task and e.kind == "reserved" and
+                         e.attempt == event.attempt), None)
+                    if _receipt_matches(receipt, event, reservation, pool, snapshot.scope):
+                        matches.append(event)
+                _require(len(matches) == 1 and receipt.uncertainty == "post",
+                         "custody-conflict", "prior worker allocation intent is unresolved")
+        for intent in self._observe_chatless(task, snapshot):
+            _require(intent.resolved, "custody-conflict", "prior chatless intent is unresolved")
+
+    def operation(self, guard, pool, task, operation_id):
+        guard.check(task)
+        _require(guard._store is self and pool in guard._pools,
+                 "custody-guard-unavailable", "foreign guard or pool lock not held")
+        return self._read(pool)["operations"].get(operation_id)
+
+    def _persist(self, guard, pool, receipt, *, fingerprint, kind, slot, revision):
+        """Caller holds TaskRef then pool lock; persist before first HB effect."""
+        guard.check(receipt.task)
+        _require(guard._store is self and receipt.pool == pool and pool in guard._pools,
+                 "custody-guard-unavailable", "foreign receipt or pool lock not held")
+        row = self._read(pool)
+        _require(row["revision"] == revision, "stale-admission-plan", "capacity revision changed")
+        _require(receipt.operation_id not in row["operations"] and all(
+                 e["receipt"]["allocation_id"] != receipt.allocation_id for e in row["operations"].values()),
+                 "operation-collision", "allocation or operation identity already exists")
+        row["operations"][receipt.operation_id] = {"receipt": _plain(receipt), "fingerprint": fingerprint,
+                                                  "kind": kind, "slot": slot}
+        if kind == "start":
+            row["starts"][slot] = row["starts"].get(slot, 0) + 1
+        row["revision"] += 1
+        _publish(self.paths[pool], row)
+
+    def _settle(self, guard, receipt, outcome, link=None):
+        guard.check(receipt.task)
+        _require(guard._store is self and receipt.pool in guard._pools,
+                 "custody-guard-unavailable", "foreign guard or pool lock not held")
+        row = self._read(receipt.pool)
+        entry = row["operations"].get(receipt.operation_id)
+        _require(entry is not None and CapacityReceipt(**entry["receipt"]) == receipt,
+                 "stale-admission-plan", "receipt changed")
+        if receipt.outcome == outcome and receipt.verified_event_link == link:
+            return receipt
+        _require(receipt.outcome != "refused" and
+                 (receipt.outcome != "confirmed" or outcome == "confirmed"),
+                 "custody-conflict", "cannot reverse settled receipt")
+        updated = replace(receipt, outcome=outcome, verified_event_link=link)
+        entry["receipt"] = _plain(updated)
+        if outcome == "refused" and entry["kind"] == "start":
+            row["starts"][entry["slot"]] -= 1
+        row["revision"] += 1
+        _publish(self.paths[receipt.pool], row)
+        return updated
+
+    def reconcile(self, guard, receipt, snapshot):
+        """Exact typed event-link reconciliation; no send and no dropped receipt."""
+        from .dispatch_state import _receipt_matches
+        guard.check(receipt.task)
+        matches = []
+        for event in snapshot.events:
+            if event.task != receipt.task or event.kind not in {"reserved", "resume-admitted"}:
+                continue
+            reservation = event if event.kind == "reserved" else next(
+                (e for e in snapshot.events if e.task == receipt.task and e.kind == "reserved" and
+                 e.attempt == event.attempt), None)
+            if _receipt_matches(receipt, event, reservation, receipt.pool, snapshot.scope):
+                matches.append(event)
+        _require(snapshot.scope.workspace == self.binding.workspace and
+                 len(matches) == 1 and receipt.uncertainty == "post",
+                 "custody-conflict", "no exact event-link evidence")
+        event = matches[0]
+        cov = snapshot.coverage.get(event.ref.logical_board)
+        _require(cov is not None and cov.complete and event.workspace == snapshot.identity.workspace
+                 and event.run == snapshot.identity.run and
+                 not any(f.blocking and (f.task == receipt.task or f.board == event.ref.logical_board)
+                         for f in snapshot.findings),
+                 "custody-coverage-unknown", "event is not covered by an authoritative frontier")
+        link = {"operation_id": receipt.operation_id, "allocation_id": receipt.allocation_id,
+                "event_id": event.event_id, "attempt": event.attempt, "logical_board": event.ref.logical_board}
+        with self.pool_lock(guard, receipt.pool, receipt.task):
+            self._verify_observation(snapshot, receipt.pool)
+            return self._settle(guard, receipt, "confirmed", link)
+
+    def definite_no_effect(self, guard, receipt, expected_spec):
+        """Only HB safe-send's exact durable ready state can release a fence."""
+        _require(isinstance(expected_spec, SendSpec) and
+                 expected_spec.operation_id == "message_id: " + receipt.expected_event_id,
+                 "custody-identity", "wrong expected safe-send identity")
+        row = self._safe_row(expected_spec.operation_id)
+        _require(row is not None and row.spec == expected_spec and row.state == "ready",
+                 "custody-conflict", "no definitive no-effect receipt")
+        return self._settle(guard, receipt, "refused")
