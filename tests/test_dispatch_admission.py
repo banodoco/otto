@@ -714,11 +714,18 @@ class HeldCustodyGuardCases(unittest.TestCase):
                ports=None, **changes):
         old, _, _, args = request
         method = guard.verify_transfer if transfer else guard.verify_release
-        # The registered reader must re-read the current board, not the
-        # transport captured when the preview/checked effect was prepared.
+        # Match the existing registered-reader contract: each invocation
+        # gets its own observer. A preview's observer deliberately refuses
+        # a different Invocation object, even with identical arguments.
+        invocation = Invocation("fixture", rig.root, {})
+        registry = bind_capacity_store(RuleRegistry(), rig.store, name="fixture.capacity",
+                                       context_for=lambda _: rig.context())
+        observer = registry.readers["fixture.capacity"].func(invocation)
+        # Re-read the current board as well, not the transport captured
+        # when the preview/checked effect was prepared. Keep custom rules.
+        current_ports = replace(ports or rig.world.make_ports(), capacity_observer=observer)
         return method(TASK, snapshot or old, pools, **{**args, **changes},
-                      invocation=Invocation("fixture", rig.root, {}),
-                      ports=ports or rig.world.make_ports())
+                      invocation=invocation, ports=current_ports)
 
     def refuses(self, rig, request, code, **changes):
         before = {p: path.read_bytes() for p, path in rig.store.paths.items()}
@@ -890,6 +897,30 @@ class HeldCustodyGuardCases(unittest.TestCase):
         self.assertEqual(current.tasks[TASK], request[0].tasks[TASK])
         self.assertNotEqual(current.coverage[BOARD].frontier, request[0].coverage[BOARD].frontier)
         self.refuses(rig, request, "stale-admission-plan")
+
+    def test_fresh_read_refuses_observer_bound_to_preview_invocation(self):
+        rig, _, _ = self.history()
+        snapshot, _, _, args = self.request(rig)
+        self.assertTrue(snapshot.capacity[POOL].verified)
+        # Deliberately keep the preview's observer with a new invocation.
+        # This is the original fixture defect; production must still refuse.
+        invocation = Invocation("fixture", rig.root, {})
+        ports = rig.world.make_ports()
+        observed = ports.capacity_observer.observe_capacity(
+            invocation, POOL, snapshot.capacity[POOL].board_frontiers)
+        self.assertFalse(observed.verified)
+        self.assertIsNone(observed.store_identity)
+        self.assertIn("observer invocation mismatch", observed.errors)
+        before = {p: path.read_bytes() for p, path in rig.store.paths.items()}
+        sent = list(rig.sent)
+        with rig.store.guard(TASK) as guard:
+            with self.assertRaises(CapacityRefusal) as error:
+                guard.verify_release(TASK, snapshot, (), **args,
+                                     invocation=invocation, ports=ports)
+        self.assertEqual(error.exception.code, "custody-coverage-unknown")
+        self.assertIn("unverified relevant pool " + POOL, str(error.exception))
+        self.assertEqual(rig.sent, sent)
+        self.assertEqual({p: path.read_bytes() for p, path in rig.store.paths.items()}, before)
 
     def test_unknown_pool_coverage(self):
         rig, _, _ = self.history(disjoint=True)

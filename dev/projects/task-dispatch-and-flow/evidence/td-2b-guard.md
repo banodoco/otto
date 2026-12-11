@@ -117,3 +117,46 @@ after dispatcher proof. TD-3's existing author resumes only on separate GO
 after acceptance. The trusted workspace must supply the actual stop/transfer
 evidence and authority for the prospective exact event; no live adoption
 claim is made. R owns integrated cross-card join checks.
+
+## Same-author red-run correction (11 December 2026)
+
+Dispatcher and orchestrator on `be88dec666343fbd76d3052ad34c336ea9105507`: admission ran
+51 tests, failures=5, errors=4 (all in the new held-custody class;
+original 30 passed). The orchestrator's [diagnostic](https://github.com/banodoco/otto/issues/177#issuecomment-7623791763)
+located the refusal on the fresh read, not the preview read. This is
+a fixture binding defect: `Rig.snapshot()` registers a capacity observer
+with an invocation object; `HeldCustodyGuardCases.verify()` constructed
+a distinct invocation but reused that observer via `world.make_ports()`.
+The existing `bind_capacity_store` observer checks object identity
+(`invocation is not self.invocation`) and reports unavailable coverage,
+with error `observer invocation mismatch`. A bound observer therefore
+existed, but was not bound to the fresh invocation.
+
+The correction only changes the new held-custody test helper: construct
+the fresh Invocation, instantiate its existing registered capacity
+observer with that exact object, and supply both to the unchanged public
+guard. The current board read is still fresh, the observer reads the
+actual durable store, and all custom test rules and expected assertions
+are retained. The guard, shared reader, capacity adapter and original 30
+tests are unchanged. TD-3 must likewise supply invocation-local ports
+bound to the very invocation passed into the guard, as the existing
+`bind_dispatch_rules` reader does; a previous invocation's observer
+cannot be used with a different Invocation object.
+
+One additive regression deliberately passes the mismatched observer
+again, confirms its explicit error, then proves that the unchanged
+guard refuses on the fresh read even with verified preview coverage,
+without any new send or store mutation. The class now has 22 tests.
+The prior 21 tests' assertions are unchanged; no stale/unknown
+coverage refusal is waived or snapshot synthesized.
+
+Author commands for this correction: `timeout 10 git ls-remote
+https://github.com/banodoco/otto.git HEAD` exit 128 (DNS: could not
+resolve github.com); no local repository checkout available.
+The three requested unittest modules (admission, config, CLI) are
+NOT RUN locally for that reason; no successful exit or corrected
+runtime result is claimed. Dispatcher owns exact-head and merged-head
+execution. Connector verification: branch ref, orchestrator red-run
+comment, pinned guard/test/observer/reader and evidence source inspected;
+new blobs and additive single-parent commit are verified against the
+previous head, and the task branch alone advances without force.
