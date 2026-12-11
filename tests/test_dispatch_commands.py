@@ -762,6 +762,16 @@ class ContractFixtures(CommandAssertions, unittest.TestCase):
                 with self.assertRaises(CapacityRefusal):
                     guard.register_chatless(TASK, s.snapshot, (), payload, spec, body=body,
                                             board=binding.board, sender=binding.sender)
+        p = wire_event(s, eid, "reserved", ORCHESTRATOR, eid,
+            {"holder": ORCH, "base": BASE, "repository": "fixture/one", "route": "web",
+             "binding": None, "operation_id": eid, "chatless_role": ORCHESTRATOR.role_ref})
+        binding, payload, _, spec, body = checked_request(s, BOARD, ORCHESTRATOR, p)
+        for bad_sender in (replace(binding.sender, key=replace(ORCHESTRATOR, binding_generation=2)),
+                           replace(binding.sender, scopes=("project:beta",))):
+            with f.rig.store.guard(TASK) as guard:
+                with self.assertRaises(CapacityRefusal):
+                    guard.register_chatless(TASK, s.snapshot, (), payload, spec, body=body,
+                                            board=binding.board, sender=bad_sender)
         self.assertEqual(f.rig.sent, [])
         self.assertEqual(f.snapshot().capacity[POOL].receipts, ())
 
@@ -1207,7 +1217,7 @@ class ImportedBehaviorTests(CommandAssertions, unittest.TestCase):
         self.assertEqual(len(f.venue.applied), 1)
 
     def test_accept_with_a_ruling_keeps_long_claims_left_out_of_the_progress_cell(self):
-        claims = ("Long residual claim " + "not yet reviewed; " * 60,)
+        claims = (("Long residual claim " + "not yet reviewed; " * 60).strip(),)
         f = self.proof(claims=claims)
         decision = f.carried(claims)
         self.accepted(f.accept(decisions=[decision]))
@@ -1280,7 +1290,8 @@ class ImportedBehaviorTests(CommandAssertions, unittest.TestCase):
         self.accepted(f.claim())
         eid = self.assert_custody(f, HOLDER).attempt
         f.set_card(card(holder=WORKER2, binding="worker-2/g1"))
-        self.refused(f.claim(WORKER2, "second"), "custody-conflict")
+        lost = self.refused(f.claim(WORKER2, "second"), "custody-conflict")
+        self.assertIn(eid, lost.render())
         self.accepted(f.claim(HOLDER))
         self.assertEqual(self.assert_custody(f, HOLDER).attempt, eid)
         self.assertEqual(len(f.messages("RESERVE")), 1)
@@ -1315,7 +1326,7 @@ class ImportedBehaviorTests(CommandAssertions, unittest.TestCase):
     def test_release_moves_notes_too_long_for_the_cell_onto_the_release_post(self):
         f = self.fixture()
         self.accepted(f.claim())
-        f.notes = ("Lead ruling; " + "measured target accepted; " * 35,)
+        f.notes = (("Lead ruling; " + "measured target accepted; " * 35).strip(),)
         self.assertGreater(len(f.notes[0]), 600)
         self.accepted(f.release())
         event = next(e for e in f.snapshot().events if e.kind == "released")

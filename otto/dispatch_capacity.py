@@ -501,7 +501,8 @@ class TaskGuard:
         marker = "message_id: " + event["event_id"]
         from .dispatch_ports import resolve_actor
         project = snapshot.scope.project_of(task)
-        card = snapshot.tasks[task].card
+        state = snapshot.tasks.get(task)
+        card = state.card if state is not None else None
         # Case 114: the ordinary dispatcher path is unchanged. The only
         # additional sender is this card's currently bound orchestrator,
         # claiming itself (never an arbitrary role label or another holder).
@@ -527,8 +528,8 @@ class TaskGuard:
                  spec.destination.poster == spec.destination.account == sender.provider_author.lower() and
                  board.run == snapshot.identity.run and board.logical_board in snapshot.coverage and
                  snapshot.coverage[board.logical_board].complete and
-                 snapshot.tasks[task].card is not None and
-                 (sender.key == snapshot.tasks[task].card.dispatcher or own_orchestrator) and
+                 card is not None and
+                 (sender.key == card.dispatcher or own_orchestrator) and
                  event["actor"] == sender.key.ref,
                  "custody-identity", "non-worker intent does not bind the exact checked event")
         # Validate the body through the existing HB form reader, not a local

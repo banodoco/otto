@@ -302,7 +302,11 @@ def claim_plan(session):
         findings.append(gate("operation-collision", "existing claim has different actor or holder"))
     if not replay:
         if state.holder is not None or state.phase not in {"unheld", "released"}:
-            findings.append(gate("custody-conflict", "another attempt retains custody"))
+            prior = state.reservation
+            detail = ("another attempt retains custody; reservation " + prior.event_id +
+                      " on " + prior.ref.logical_board if prior is not None else
+                      "another attempt retains custody")
+            findings.append(gate("custody-conflict", detail))
         if state.readiness != "READY":
             findings.append(gate("task-not-ready", "shared readiness is " + state.readiness))
     if chatless:
@@ -858,7 +862,8 @@ def projection_effects(session, kind, eid, note="", holder=None):
             return None
         if kind == "reserved" and current.state.attempt != event.attempt:
             return None
-        if kind == "released" and (current.state.holder is not None or current.state.lifecycle == "done"):
+        if kind == "released" and (current.state.holder is not None or current.state.lifecycle == "done"
+                or current.state.reservation is None or current.state.reservation.attempt != event.attempt):
             return None
         if kind == "merged" and current.state.lifecycle != "done":
             return None
