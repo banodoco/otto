@@ -403,6 +403,9 @@ class DeclaredFrontDoorTests(unittest.TestCase):
                     self.assertNotIn("local-gated", content)
                     self.assertNotIn("2026-01-13", content)
                 self.assertEqual(provider.findings(), expected)
+                from otto.checks import check_grandfathered_tables
+                self.assertEqual(check_grandfathered_tables(
+                    workspace, provider.tables, provider.boundary), expected)
                 self.assertIs(load_records(workspace), batch)
                 self.assertEqual(workspace._module.loads, 1)
                 self.assertEqual(sorted(workspace._module.gate_calls.values()), [1, 1, 1])
@@ -461,6 +464,27 @@ class DeclaredFrontDoorTests(unittest.TestCase):
         before = workspace_bytes(self.root)
         self.assertEqual(views.sync(self.root, registered, workspace=fresh), [])
         self.assertEqual(workspace_bytes(self.root), before)
+
+    def test_unresolved_table_source_is_not_rewritten_during_relocation(self):
+        plant_source_regions(self.root)
+        # A second exact header is an unresolved table selection, not a row
+        # outcome that can be moved by guessing from its rendered diagnostics.
+        initial = REGION_SOURCE.replace("| #10 |", "\n" + HEADER + "| #10 |", 1)
+        (self.root / ROW_PATH).write_text(initial, encoding="utf-8")
+        workspace = load_workspace(self.root)
+        provider = workspace._declared_provider
+        self.assertTrue(provider.findings())
+        # Use a minimal region-only view so the fixture's normal overview
+        # renderer need not assume a valid accepted critique.
+        def render(root):
+            text = (root / ROW_PATH).read_text(encoding="utf-8")
+            return text.replace("<!-- block:overview:start -->\n",
+                                "<!-- block:overview:start -->\nnew generated line\n")
+        view = views.View("overview", ("otto.toml",), ROW_PATH, render,
+                          region="block:overview")
+        with self.assertRaisesRegex(ValueError, "cannot relocate an unresolved declared table"):
+            views.sync(self.root, (view,), workspace=workspace)
+        self.assertEqual((self.root / ROW_PATH).read_text(encoding="utf-8"), initial)
 
     def test_no_declaration_retains_uncached_reader(self):
         configure(self.root, tables=False)

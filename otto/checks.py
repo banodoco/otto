@@ -559,6 +559,7 @@ class _DeclaredEvaluation:
     # Preserve the selected occurrences for coordinate-only relocation,
     # including refused and gated rows and their physical header provenance.
     located_tables: tuple = ()
+    unresolved_paths: frozenset = frozenset()
 
     @property
     def errors(self):
@@ -594,6 +595,7 @@ def _evaluate_declared_tables(workspace, batch, tables):
     findings = []
     documents = set()
     located_tables = []
+    unresolved_paths = set()
     emitted: list = []
     emitted_keys = set()
     external = set()
@@ -632,14 +634,21 @@ def _evaluate_declared_tables(workspace, batch, tables):
                 report(str(exc), source=exc.source)
                 hook_failed = True
         for owner in owners:
+            document = None
             try:
                 document = resolve_document(owner.source.path, table.document)
                 documents.add(document)
                 text = read(workspace.root, Path(document))
             except LocatedError as exc:
+                unresolved_paths.add(owner.source.path)
+                if document is not None:
+                    unresolved_paths.add(document)
                 report(str(exc), owner, exc.source)
                 continue
             except (OSError, UnicodeError, ValueError) as exc:
+                unresolved_paths.add(owner.source.path)
+                if document is not None:
+                    unresolved_paths.add(document)
                 report(f"{owner.source.path}:{owner.source.line}: cannot read "
                        f"declared table document for {table.name!r}: {exc}",
                        owner, owner.source)
@@ -647,6 +656,7 @@ def _evaluate_declared_tables(workspace, batch, tables):
             try:
                 located = _select_declared_table(table, owner, text)
             except LocatedError as exc:
+                unresolved_paths.update((owner.source.path, document))
                 report(str(exc), owner, exc.source)
                 continue
             located_tables.append((ordinal, owner.ref, located))
@@ -719,7 +729,7 @@ def _evaluate_declared_tables(workspace, batch, tables):
                 external.update(staged_external)
     return _DeclaredEvaluation(tuple(findings), tuple(emitted), frozenset(external),
                                tuple(accepted_rows), frozenset(documents),
-                               tuple(located_tables))
+                               tuple(located_tables), frozenset(unresolved_paths))
 
 
 def check_declared_tables(workspace, batch, tables) -> list[str]:
@@ -1061,9 +1071,19 @@ def _check_grandfathered_batch(workspace, batch, tables, boundary, verify_record
 
 
 def check_grandfathered_tables(workspace, tables, boundary):
-    """Standalone opt-in check; load and bind its own actual record snapshot."""
+    """Reuse registered outcomes, or bind a standalone explicit snapshot."""
     from .records import load_records
     _check_grandfather_boundary(workspace, boundary)
+    tables = tuple(tables)
+    provider = getattr(workspace, "_declared_provider", None)
+    if provider is not None and tables == provider.tables:
+        provider.verified_batch()
+        if boundary == provider.boundary:
+            return provider.findings()
+        selection = _grandfather_selection(
+            workspace, provider._raw, tables, boundary, provider.verify_current)
+        selection.verify(provider.verify_current)
+        return selection.findings(provider._evaluation)
     records = _GrandfatherRecordReader(workspace, lambda: load_records(workspace))
     return _check_grandfathered_batch(workspace, records(), tables, boundary,
                                       records.verify_current)
@@ -1208,6 +1228,11 @@ class _DeclaredBatchProvider:
         before/after region bytes. Compose mappings in write order.
         """
         from .ids import SourceLocation
+
+        for path, _ in edits:
+            if path in self._evaluation.unresolved_paths:
+                raise ValueError(f"{path}: cannot relocate an unresolved declared table; "
+                                 "fix its located refusal before generating into this source")
 
         def location(source):
             if source is None:
