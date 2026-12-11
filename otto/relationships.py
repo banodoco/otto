@@ -203,6 +203,7 @@ class Relationship:
     source_path: str
     source_line: int | None = None
     schema: InitVar[RelationshipSchema] = field(kw_only=True)
+    declared_membership: bool = field(default=False, kw_only=True)
 
     def __post_init__(self, schema: RelationshipSchema) -> None:
         self._validate(schema)
@@ -236,14 +237,19 @@ class Relationship:
                                     location)
         if self.source_line is not None and self.source_location is None:
             raise RelationshipError(f"{self.kind}: invalid source line {self.source_line!r}")
+        if type(self.declared_membership) is not bool:
+            raise RelationshipError(f"{self.kind}: invalid declared membership marker", location)
+        if self.declared_membership and location is None:
+            raise RelationshipError(f"{self.kind}: declared membership requires a referring source line")
 
     @classmethod
     def from_row(cls, row: RelationshipRow, *, schema: RelationshipSchema) -> Relationship:
         return cls(row.source, row.kind, row.target, row.role, row.source_path,
-                   row.source_line, schema=schema)
+                   row.source_line, schema=schema,
+                   declared_membership=row.declared_membership)
 
     def identity(self) -> tuple[RecordRef, str, RecordRef]:
-        """Role is intentionally excluded: primary+supporting is a conflict."""
+        """Ordinary authored pair identity; role is intentionally excluded."""
         return self.source, self.kind, self.target
 
 
@@ -319,6 +325,7 @@ class RelationshipIndex:
         object.__setattr__(self, "enablers", accepted_enablers)
 
         identities: set[tuple[RecordRef, str, RecordRef]] = set()
+        memberships = set()
         for link in links:
             link._validate(schema)
             # The adapter decides which records qualify; never infer an
@@ -333,16 +340,28 @@ class RelationshipIndex:
                 raise RelationshipError(
                     f"{link.source_path}: {link.kind} names unknown {missing}",
                     link.source_location)
-            if link.identity() in identities:
+            # Declared rows carry their own located membership identity.
+            # A header edge and several validated listings may coexist;
+            # ordinary duplicate/conflicting authored edges remain illegal
+            # even if a declared membership occurs between them. The
+            # exception is only for explicitly marked located memberships,
+            # never inferred from line differences on ordinary edges.
+            if link.declared_membership:
+                seen = memberships
+                key = (*link.identity(), link.role, link.source_path, link.source_line)
+            else:
+                seen = identities
+                key = link.identity()
+            if key in seen:
                 raise RelationshipError(
                     f"{link.source_path}: duplicate or contradictory {link.kind} "
                     f"{link.source} -> {link.target}", link.source_location)
-            identities.add(link.identity())
+            seen.add(key)
         object.__setattr__(self, "relationships", tuple(sorted(
             links,
             key=lambda e: (e.source.kind, e.source.id, e.kind,
                            e.target.kind, e.target.id, e.role, e.source_path,
-                           e.source_line or 0))))
+                           e.source_line or 0, e.declared_membership))))
 
         for rule in schema.relation_kinds.values():
             for direction, kinds, token in (
