@@ -88,6 +88,9 @@ def digest(entries):
 # Diagnostic probe only (records/header edges for independent comparison).
 # Front-door claims never come from this probe: they come from the exit
 # codes and located diagnostics of the installed `otto` binary above.
+# Each edge carries its declared-membership marker when the installed
+# version has one, so historical header-edge parity can be distinguished
+# from intentional new emitted relationships on adoption (F7).
 PROBE = """
 import json
 from pathlib import Path
@@ -102,28 +105,29 @@ records = sorted(
 edges = sorted(
     ({"source": f"{r.source.kind}:{r.source.id}", "kind": r.kind,
       "target": f"{r.target.kind}:{r.target.id}", "role": r.role,
-      "path": r.source_path, "line": r.source_line}
+      "path": r.source_path, "line": r.source_line,
+      "declared": bool(getattr(r, "declared_membership", False))}
      for r in batch.relationships),
     key=lambda r: (r["source"], r["kind"], r["target"], r["role"],
-                   r["path"], r["line"]))
+                   r["path"], r["line"], r["declared"]))
 print(json.dumps({"records": records, "edges": edges}, sort_keys=True))
 """
 
-# DS-4a integration probe (diagnostic only): builds the candidate
-# workspace's real registry through otto.checks.workspace_registry with
-# the witness adapter's declared TABLES, runs the registry's own
-# relationship-validity entry so its graph() closure builds the served
-# RelationshipIndex, and captures that index. A regression that removes
-# the validated-emission integration from graph() leaves the captured
-# index without emitted row edges and fails the gate test. The same
-# capture without declared tables is the discriminating control.
+# DS-4a integration probe (diagnostic only): loads the workspace as-is
+# (genuinely opted in through its [adapters] tables declaration on the
+# principal witness, or genuinely undeclared on the control copy),
+# builds the ordinary registry with NO externally injected
+# declared_tables (production rejects that for an opted-in workspace),
+# runs the registry's own relationship-validity and declared-tables
+# entries capturing their findings, and captures the batch/index its
+# graph() serves. A failed index construction is reported as
+# index_ok=False with index_edges=None, never masked as empty. The
+# undeclared control copy (tables/grandfather lines removed) is the
+# discriminating control.
 GRAPH_PROBE = """
-import importlib.util, json
+import json
 from pathlib import Path
 root = Path.cwd()
-spec = importlib.util.spec_from_file_location("ds8_local_policy", root / "local_policy.py")
-mod = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(mod)
 from otto.config import load_workspace
 from otto import checks
 from otto.relationships import RelationshipIndex
@@ -131,37 +135,44 @@ captured = []
 orig = RelationshipIndex.from_batch
 @classmethod
 def cap(cls, batch, *, schema, enablers=()):
-    # Capture the batch graph() serves before indexing: the served
-    # batch carries every located membership, while the index keeps
-    # pair-unique identities and may refuse repeated pairs.
-    entry = [batch, None]
+    entry = [batch, None, None]
     captured.append(entry)
-    idx = orig(batch, schema=schema, enablers=enablers)
+    try:
+        idx = orig(batch, schema=schema, enablers=enablers)
+    except Exception as exc:
+        entry[2] = str(exc)
+        raise
     entry[1] = idx
     return idx
 RelationshipIndex.from_batch = cap
 ws = load_workspace(root)
+reg = checks.workspace_registry(ws)
 ctx = checks.Context(root)
+findings = {}
+for entry in reg:
+    if entry.id in ("relationship-validity", "declared-tables"):
+        findings[entry.id] = list(entry.run(ctx))
 def edge_dicts(rows):
     return sorted(({"source": f"{r.source.kind}:{r.source.id}", "kind": r.kind,
         "target": f"{r.target.kind}:{r.target.id}", "role": r.role,
         "path": r.source_path, "line": r.source_line} for r in rows),
         key=lambda r: (r["source"], r["kind"], r["target"], r["path"], r["line"]))
-def served(tables):
-    captured.clear()
-    reg = checks.workspace_registry(ws, declared_tables=tables)
-    for entry in reg:
-        if entry.id in ("relationship-validity", "declared-tables"):
-            entry.run(ctx)
-    batch, idx = captured[-1]
-    return {
-        "batch_edges": edge_dicts(batch.relationships),
-        "index_edges": edge_dicts(idx.relationships) if idx is not None else None,
-        "index_records": sorted(f"{r.kind}:{r.id}" for r in idx.records) if idx is not None else None,
-        "batch_records": sorted(f"{r.ref.kind}:{r.ref.id}" for r in batch.records),
-        "external": sorted(f"{r.kind}:{r.id}" for r in batch.external_refs),
-    }
-print(json.dumps({"served": served(mod.TABLES), "plain": served(())}, sort_keys=True))
+if captured:
+    batch, idx, error = captured[-1]
+else:
+    batch, idx, error = None, None, "no index construction captured"
+result = {
+    "relationship_findings": findings.get("relationship-validity"),
+    "declared_findings": findings.get("declared-tables"),
+    "index_ok": idx is not None,
+    "index_error": error,
+    "batch_edges": edge_dicts(batch.relationships) if batch is not None else None,
+    "index_edges": edge_dicts(idx.relationships) if idx is not None else None,
+    "index_records": sorted(f"{r.kind}:{r.id}" for r in idx.records) if idx is not None else None,
+    "batch_records": sorted(f"{r.ref.kind}:{r.ref.id}" for r in batch.records) if batch is not None else None,
+    "external": sorted(f"{r.kind}:{r.id}" for r in batch.external_refs) if batch is not None else None,
+}
+print(json.dumps(result, sort_keys=True))
 """
 
 
@@ -410,8 +421,24 @@ class Ds8InstalledProof(unittest.TestCase):
 
     @staticmethod
     def _shared_snapshot(root):
+        # Narrow exclusion (F7): only the generated skill packages are
+        # excluded, because each installed version embeds its own
+        # guidance/assets there; every other generated byte is compared.
         return {name: data for name, data in snapshot(root).items()
-                if not name.startswith(".generated/")}
+                if not name.startswith(".generated/skills/")}
+
+    def _assert_probe_parity(self, baseline, current):
+        """Records and historical header edges equal across probes.
+
+        Declared-membership edges exist only on the opted-in candidate
+        side; they are intentional new emitted relationships on
+        adoption, distinguished here from header-edge parity.
+        """
+        self.assertEqual(baseline["records"], current["records"])
+        def header(probe):
+            return [edge for edge in probe["edges"] if not edge["declared"]]
+        self.assertEqual(header(baseline), header(current))
+        return [edge for edge in current["edges"] if edge["declared"]]
 
     # ------------------------------------------------------------ tests
     def test_unplanted_parity_root_and_nested(self):
@@ -450,7 +477,12 @@ class Ds8InstalledProof(unittest.TestCase):
                 self._block((old_root / "README.md").read_text(encoding="utf-8"), name),
                 self._block((cand_root / "README.md").read_text(encoding="utf-8"), name),
                 name)
-        self.assertEqual(baseline_probe, self._probe(cand_root))
+        declared = self._assert_probe_parity(baseline_probe,
+                                             self._probe(cand_root))
+        # Intentional new emitted relationships on adoption (F7):
+        # present only on the candidate side, never header parity.
+        self.assertTrue(declared)
+        self.assertTrue(all(edge["declared"] for edge in declared))
         # Nested invocation on the candidate side: check and generation.
         self._check(cand_root, expect_pass=True, cwd=cand_root / "pieces")
         self._front(cand_root, "views", "generate", cwd=cand_root / "pieces")
@@ -471,7 +503,7 @@ class Ds8InstalledProof(unittest.TestCase):
         self._install(self.new_pin, __version__)
         cand_root = self._fresh("six-cand", candidate=True)
         self._prepare(cand_root)
-        self._six_cases(cand_root, side="cand", posts_check="ds8-declared-tables",
+        self._six_cases(cand_root, side="cand", posts_check="declared-tables",
                         approval_check="ds8-exact-approval")
 
     def _six_cases(self, root, side, posts_check, approval_check):
@@ -524,6 +556,8 @@ class Ds8InstalledProof(unittest.TestCase):
             self.assertIn("Deliverable must be", text)
         else:
             self.assertIn("unknown", text)
+        nested = self._check(root, expect_pass=False, cwd=root / "pieces")
+        self.assertEqual(self._located(nested, posts_check), [(sample, 11)])
         (root / sample).write_bytes(original)
 
         # Original test 2b: missing package column (ordinary header
@@ -538,8 +572,15 @@ class Ds8InstalledProof(unittest.TestCase):
             self.assertIn("Posts table header must be | Deliverable",
                           result.stdout + result.stderr)
         else:
+            # F6: the diagnostic must name the expected Deliverable
+            # column; the found ordinary header alone does not prove
+            # the expected package layout was demanded.
             self.assertIn("unexpected table header ('Channel', 'Planned'",
                           result.stdout + result.stderr)
+            self.assertIn("Deliverable", result.stdout + result.stderr)
+        # Nested invocation (inside pieces/) refuses at the same line.
+        nested = self._check(root, expect_pass=False, cwd=root / "pieces")
+        self.assertEqual(self._located(nested, posts_check), [(sample, 9)])
         (root / sample).write_bytes(original)
 
         # Original test 3: approval and public-link checks per row.
@@ -563,6 +604,17 @@ class Ds8InstalledProof(unittest.TestCase):
         self.assertTrue(any("must link to the public post" in h for h in hits),
                         (side, hits))
         self.assertEqual(self._located(result, approval_check),
+                         [(sample, 12), (sample, 13)])
+        if side == "cand":
+            # F6: account for ALL Posts-related findings across
+            # declared validation and the named policy: exactly the
+            # two expected errors and no others.
+            self.assertEqual(self._located(result, posts_check), [], text)
+            self.assertEqual(
+                located_count(result, posts_check)
+                + located_count(result, approval_check), 2, text)
+        nested = self._check(root, expect_pass=False, cwd=root / "pieces")
+        self.assertEqual(self._located(nested, approval_check),
                          [(sample, 12), (sample, 13)])
         (root / sample).write_bytes(original)
         self._prepare(root)
@@ -603,6 +655,9 @@ class Ds8InstalledProof(unittest.TestCase):
         result = self._check(root, expect_pass=False)
         self.assertEqual(self._located(result, posts_check),
                          [(creative_rel, 9)])
+        nested = self._check(root, expect_pass=False, cwd=root / "pieces")
+        self.assertEqual(self._located(nested, posts_check),
+                         [(creative_rel, 9)])
         creative.write_bytes(creative_original)
         self._prepare(root)
 
@@ -615,6 +670,9 @@ class Ds8InstalledProof(unittest.TestCase):
         self.assertEqual(self._located(result, approval_check),
                          [(sample, 11)])
         self.assertIn("is not listed", result.stdout + result.stderr)
+        nested = self._check(root, expect_pass=False, cwd=root / "pieces")
+        self.assertEqual(self._located(nested, approval_check),
+                         [(sample, 11)])
         (root / sample).write_bytes(original)
         self._prepare(root)
 
@@ -694,14 +752,98 @@ class Ds8InstalledProof(unittest.TestCase):
              "", "orphan table row"),
         ]
         # Candidate generation after a plant reaches no projection for
-        # the offending row (checked per case below).
+        # the offending row: calendar AND channel AND backlinks must
+        # all omit it, while valid siblings from other pieces remain.
+        # (calendar absent, channel absent, backlinks absent,
+        #  calendar sibling, channel sibling, backlinks sibling)
+        _sample_sibling = ("[Sample — Creative work]",
+                           "approved — Creative work",
+                           "pieces/sample/README.md:11")
         no_projection = {
-            "blank-channel": ("[Ordinary]", "views/calendar.md"),
-            "emdash-channel-package": ("[Sample — Creative work]",
-                                       "views/calendar.md"),
-            "unknown-channel": ("[Ordinary]", "views/calendar.md"),
-            "orphan-row": ("2026-12-09", "views/calendar.md"),
+            "blank-channel": ("[Ordinary]", "2026-12-07 draft |",
+                              "pieces/ordinary/README.md:11") + _sample_sibling,
+            "emdash-channel": ("[Ordinary]", "2026-12-07 draft |",
+                               "pieces/ordinary/README.md:11") + _sample_sibling,
+            "blank-channel-package": (
+                "[Sample — Creative work]", "approved — Creative work",
+                "pieces/sample/README.md:11",
+                "[Sample — Making-of]", "draft — Making-of",
+                "pieces/sample/README.md:12"),
+            "emdash-channel-package": (
+                "[Sample — Creative work]", "approved — Creative work",
+                "pieces/sample/README.md:11",
+                "[Sample — Making-of]", "draft — Making-of",
+                "pieces/sample/README.md:12"),
+            "unknown-channel": ("[Ordinary]", "2026-12-07 draft |",
+                                "pieces/ordinary/README.md:11") + _sample_sibling,
+            "unknown-status": ("[Ordinary]", "2026-12-07 frobnicate |",
+                               "pieces/ordinary/README.md:11") + _sample_sibling,
+            "bad-planned": ("[Ordinary]", "soon draft |",
+                            "pieces/ordinary/README.md:11") + _sample_sibling,
+            "impossible-date": ("[Ordinary]", "2026-02-31 draft |",
+                                "pieces/ordinary/README.md:11") + _sample_sibling,
+            "orphan-row": ("2026-12-09", "2026-12-09 draft |",
+                           "pieces/ordinary/README.md:13") + _sample_sibling,
         }
+        # F5: generation outcomes are asserted separately from check
+        # outcomes on BOTH pins, at root and nested. 0 = generation
+        # succeeds, 1 = generation refuses. Genuine old/candidate
+        # differences are explicit in this table (old provider views
+        # re-parse and refuse structurally broken tables; the
+        # candidate projects only accepted rows and generates).
+        gen_expected = {
+            "old": {
+                "wrong-header-table": 1, "duplicate-header": 0,
+                "blank-channel": 0, "emdash-channel": 0,
+                "blank-channel-package": 0, "emdash-channel-package": 0,
+                "unknown-channel": 0, "unknown-status": 0,
+                "bad-planned": 0, "duplicate-series": 1,
+                "missing-format-field": 0, "bad-channel-owner": 0,
+                "missing-series": 1, "indented-series": 1,
+                "misspelt-series": 1, "campaign-range-reversed": 0,
+                "campaign-range-malformed": 0, "orphan-row": 0,
+                "impossible-date": 0,
+            },
+            "cand": {
+                "wrong-header-table": 0, "duplicate-header": 0,
+                "blank-channel": 0, "emdash-channel": 0,
+                "blank-channel-package": 0, "emdash-channel-package": 0,
+                "unknown-channel": 0, "unknown-status": 0,
+                "bad-planned": 0, "duplicate-series": None,
+                "missing-format-field": 0, "bad-channel-owner": 0,
+                "missing-series": None, "indented-series": None,
+                "misspelt-series": None, "campaign-range-reversed": 0,
+                "campaign-range-malformed": 0, "orphan-row": 0,
+                "impossible-date": 0,
+            },
+        }
+
+        def gen_round(root, side, name, loc):
+            expected = gen_expected[side][name]
+            results = []
+            for label, cwd in (("root", None), ("nested", root / "pieces")):
+                gen = self._front(root, "views", "generate", cwd=cwd,
+                                  code=None)
+                results.append(gen.returncode)
+                if expected is not None:
+                    self.assertEqual(gen.returncode == 0, expected == 0,
+                                     (side, name, label,
+                                      gen.stdout + gen.stderr))
+                if gen.returncode != 0 and loc is not None:
+                    self.assertIn(f"{loc[0]}:{loc[1]}:",
+                                  gen.stdout + gen.stderr,
+                                  (side, name, label,
+                                   gen.stdout + gen.stderr))
+            print(f"DS-8 gen {side} {name}: exits={results} "
+                  f"expected={expected}")
+            return results
+
+        def old_primary_assert(result, loc, sub, name):
+            if sub:
+                self._primary(result, loc, sub)
+            else:
+                self.assertIn(loc[0] + ":" + str(loc[1]) + ":",
+                              result.stdout + result.stderr, name)
         # One venv, two installs: finish every old-side case (including
         # its skills/views preparation) before installing the candidate.
         self._install(self.old_pin, self.old_version)
@@ -710,30 +852,40 @@ class Ds8InstalledProof(unittest.TestCase):
         for name, old_loc, _cand_loc, old_sub, _cand_sub in parity:
             saved = self._plant(old_root, name)
             result = self._check(old_root, expect_pass=False)
-            if old_sub:
-                self._primary(result, old_loc, old_sub)
-            else:
-                self.assertIn(old_loc[0] + ":" + str(old_loc[1]) + ":",
-                              result.stdout + result.stderr, name)
-            # Generation through the old front door does not cure the
-            # refusal: the planted row still refuses on re-check.
-            # (Old generation itself may refuse on malformed tables;
-            # either way the re-check outcome is the oracle.)
-            self._front(old_root, "views", "generate", code=None)
-            self._check(old_root, expect_pass=False)
+            old_primary_assert(result, old_loc, old_sub, name)
+            gen_round(old_root, "old", name, old_loc)
+            # F5: post-generation check asserts the original primary
+            # refusal remains (root and nested).
+            again = self._check(old_root, expect_pass=False)
+            old_primary_assert(again, old_loc, old_sub, name)
+            nested = self._check(old_root, expect_pass=False,
+                                   cwd=old_root / "pieces")
+            old_primary_assert(nested, old_loc, old_sub, name)
             self._restore(old_root, saved)
         for name, old_loc, cand_loc, old_sub, cand_sub in tightenings:
             saved = self._plant(old_root, name)
-            self._front(old_root, "views", "generate", code=None)
             if old_loc is None:
                 self._check(old_root, expect_pass=True)  # old accepts
+                gen_round(old_root, "old", name, cand_loc)
+                self._check(old_root, expect_pass=True)
+                self._check(old_root, expect_pass=True,
+                            cwd=old_root / "pieces")
             else:
                 result = self._check(old_root, expect_pass=False)
                 self._primary(result, old_loc, old_sub)
+                gen_round(old_root, "old", name, old_loc)
+                again = self._check(old_root, expect_pass=False)
+                self._primary(again, old_loc, old_sub)
+                nested = self._check(old_root, expect_pass=False,
+                                       cwd=old_root / "pieces")
+                self._primary(nested, old_loc, old_sub)
             self._restore(old_root, saved)
         saved = self._plant(old_root, "impossible-date")
-        self._front(old_root, "views", "generate")
         self._check(old_root, expect_pass=True)  # old accepts the content
+        gen_round(old_root, "old", "impossible-date",
+                  ("pieces/ordinary/README.md", 11))
+        self._check(old_root, expect_pass=True)
+        self._check(old_root, expect_pass=True, cwd=old_root / "pieces")
         self._restore(old_root, saved)
         self._prepare(old_root)
         self._install(self.new_pin, __version__)
@@ -743,29 +895,62 @@ class Ds8InstalledProof(unittest.TestCase):
             saved = self._plant(cand_root, name)
             result = self._check(cand_root, expect_pass=False)
             self._primary(result, cand_loc, cand_sub)
-            # Generation after the planted invalid row: the offending
-            # row reaches no candidate projection, and re-check still
-            # refuses at the same primary location. (Generation may
-            # itself refuse on structurally broken plants; the
-            # no-projection cases must generate successfully.)
-            gen = self._front(cand_root, "views", "generate", code=None)
+            gen_round(cand_root, "cand", name, cand_loc)
             if name in no_projection:
-                self.assertEqual(gen.returncode, 0,
-                                 gen.stdout + gen.stderr)
-                marker, rel = no_projection[name]
-                self.assertNotIn(marker,
-                                 (cand_root / rel).read_text(encoding="utf-8"),
-                                 (name, rel))
+                (cal_abs, chan_abs, back_abs,
+                 cal_pres, chan_pres, back_pres) = no_projection[name]
+                calendar = (cand_root / "views/calendar.md").read_text(
+                    encoding="utf-8")
+                channel = (cand_root / "channels/pom-x.md").read_text(
+                    encoding="utf-8")
+                backlinks = (cand_root / "backlinks-pom-x.md").read_text(
+                    encoding="utf-8")
+                self.assertNotIn(cal_abs, calendar, (name, "calendar"))
+                self.assertNotIn(chan_abs, channel, (name, "channel"))
+                self.assertNotIn(back_abs, backlinks, (name, "backlinks"))
+                self.assertIn(cal_pres, calendar, (name, "calendar"))
+                self.assertIn(chan_pres, channel, (name, "channel"))
+                self.assertIn(back_pres, backlinks, (name, "backlinks"))
+                if name == "orphan-row":
+                    # Production selection refuses the whole located
+                    # table for the stray row: Ordinary's valid row is
+                    # excluded too, other pieces' siblings remain.
+                    self.assertNotIn("[Ordinary]", calendar, name)
+                    self.assertNotIn("pieces/ordinary/README.md:11",
+                                     backlinks, name)
             again = self._check(cand_root, expect_pass=False)
             self._primary(again, cand_loc, cand_sub)
+            nested = self._check(cand_root, expect_pass=False,
+                                   cwd=cand_root / "pieces")
+            self._primary(nested, cand_loc, cand_sub)
             self._restore(cand_root, saved)
-        # Impossible date: candidate refuses at the row (tightening T1).
+        # Impossible date: candidate refuses at the row (tightening T1)
+        # through production validation, and the row reaches no
+        # projection (F4) though generation itself succeeds.
         saved = self._plant(cand_root, "impossible-date")
-        self._front(cand_root, "views", "generate")
         result = self._check(cand_root, expect_pass=False)
-        self.assertEqual(self._located(result, "ds8-declared-tables"),
+        self.assertEqual(self._located(result, "declared-tables"),
                          [("pieces/ordinary/README.md", 11)])
         self.assertIn("2026-02-31", result.stdout + result.stderr)
+        gen_round(cand_root, "cand", "impossible-date",
+                  ("pieces/ordinary/README.md", 11))
+        (cal_abs, chan_abs, back_abs,
+         cal_pres, chan_pres, back_pres) = no_projection["impossible-date"]
+        calendar = (cand_root / "views/calendar.md").read_text(encoding="utf-8")
+        channel = (cand_root / "channels/pom-x.md").read_text(encoding="utf-8")
+        backlinks = (cand_root / "backlinks-pom-x.md").read_text(encoding="utf-8")
+        self.assertNotIn("2026-02-31", calendar)
+        self.assertNotIn(cal_abs, calendar)
+        self.assertNotIn(chan_abs, channel)
+        self.assertNotIn(back_abs, backlinks)
+        self.assertIn(cal_pres, calendar)
+        self.assertIn(chan_pres, channel)
+        self.assertIn(back_pres, backlinks)
+        again = self._check(cand_root, expect_pass=False)
+        self._primary(again, ("pieces/ordinary/README.md", 11), "2026-02-31")
+        nested = self._check(cand_root, expect_pass=False,
+                               cwd=cand_root / "pieces")
+        self._primary(nested, ("pieces/ordinary/README.md", 11), "2026-02-31")
         self._restore(cand_root, saved)
         self._prepare(cand_root)
 
@@ -849,53 +1034,110 @@ class Ds8InstalledProof(unittest.TestCase):
         self._prepare(root)
 
         # --- DS-4a validated emission through the real registry graph.
-        # The probe builds otto.checks.workspace_registry(declared_tables=)
-        # in the installed candidate and captures the RelationshipIndex
-        # its graph() serves; the plain capture (no declared tables) is
-        # the discriminating control. Removing the emission integration
-        # from graph() makes served == plain for emitted rows and fails
-        # every assertion below.
-        def edge_set(probe, side, layer="batch_edges"):
-            rows = probe[side][layer] or []
+        # F2: the probe loads this genuinely opted-in workspace as-is
+        # and builds the ordinary registry with NO externally injected
+        # declared_tables. Successful index construction and empty
+        # relationship findings are required on this principal witness
+        # (repeated memberships included); a captured batch with a
+        # failed index is never permitted, and findings are never
+        # ignored. The undeclared control copy below (tables and
+        # grandfather lines removed) is the discriminating control.
+        def edge_set(probe, layer):
+            rows = probe[layer]
+            self.assertIsNotNone(rows, (layer, probe["index_error"],
+                                        probe["relationship_findings"]))
             return {(e["source"], e["kind"], e["target"], e["role"],
                      e["path"], e["line"]) for e in rows}
 
+        def assert_index_ok(probe):
+            self.assertTrue(probe["index_ok"], probe["index_error"])
+            self.assertIsNone(probe["index_error"])
+            self.assertEqual(probe["relationship_findings"], [])
+
         probe = self._graph_probe(root)
-        served = edge_set(probe, "served")
-        plain = edge_set(probe, "plain")
+        assert_index_ok(probe)
+        self.assertEqual(probe["declared_findings"], [])
+        served = edge_set(probe, "batch_edges")
+        served_index = edge_set(probe, "index_edges")
         frozen = ("issue:owner/repo#7", "listed-in", "shipment:r1",
                   "frozen", "shipments/r1.md", 9)
         self.assertIn(frozen, served)
-        self.assertNotIn(frozen, plain)
-        # State-gated rows emit nothing: unstamped #8 and Pulled-owner #9.
-        self.assertFalse(any(t == "issue:owner/repo#8" for _, _, t, *_ in served))
-        self.assertFalse(any(t == "issue:owner/repo#9" for _, _, t, *_ in served))
+        self.assertIn(frozen, served_index)
+        # F3: state-gated rows emit nothing at the correct SOURCE
+        # endpoint (issue:owner/repo#8/#9 as source), appear in no
+        # external membership identity, and materialize no record.
+        for gated in ("issue:owner/repo#8", "issue:owner/repo#9"):
+            for edges in (served, served_index):
+                self.assertFalse(any(s == gated for s, *_ in edges), gated)
+                self.assertFalse(any(t == gated for _, _, t, *_ in edges),
+                                 gated)
+            self.assertNotIn(gated, probe["external"])
+            self.assertNotIn(gated, probe["batch_records"])
+            self.assertNotIn(gated, probe["index_records"])
         # Campaign critiques: both spellings canonicalize to one issue
         # identity with two located edges; another repo stays distinct.
-        raises42 = sorted(e for e in served
-                          if e[1] == "raises" and e[2] == "issue:owner/repo#42")
-        self.assertEqual(raises42, [
-            ("campaign:tires", "raises", "issue:owner/repo#42", "critique",
-             "campaigns/tires.md", 11),
-            ("campaign:tires", "raises", "issue:owner/repo#42", "critique",
-             "campaigns/tires.md", 12)])
-        self.assertIn(("campaign:tires", "raises", "issue:other/repo#42",
-                       "critique", "campaigns/tires.md", 13), served)
-        # Valid Posts rows emit located on-channel edges.
-        for line in (11, 12, 13):
-            edge = ("piece:sample", "on-channel", "channel:pom-x",
-                    "planned", "pieces/sample/README.md", line)
-            self.assertIn(edge, served)
-            self.assertNotIn(edge, plain)
+        # Repeated memberships survive at batch AND index layer.
+        for edges in (served, served_index):
+            raises42 = sorted(e for e in edges
+                              if e[1] == "raises"
+                              and e[2] == "issue:owner/repo#42")
+            self.assertEqual(raises42, [
+                ("campaign:tires", "raises", "issue:owner/repo#42",
+                 "critique", "campaigns/tires.md", 11),
+                ("campaign:tires", "raises", "issue:owner/repo#42",
+                 "critique", "campaigns/tires.md", 12)])
+            self.assertIn(("campaign:tires", "raises",
+                           "issue:other/repo#42", "critique",
+                           "campaigns/tires.md", 13), edges)
+            # Valid Posts rows emit located on-channel edges.
+            for line in (11, 12, 13):
+                self.assertIn(("piece:sample", "on-channel",
+                               "channel:pom-x", "planned",
+                               "pieces/sample/README.md", line), edges)
         # External identity deduplication and non-materialization:
         # one canonical issue identity on the served batch, recorded
         # once in external_refs, and no issue Record materialized.
-        served_view = probe["served"]
-        self.assertEqual(served_view["external"].count("issue:owner/repo#42"), 1)
+        self.assertEqual(probe["external"].count("issue:owner/repo#42"), 1)
+        self.assertEqual(
+            probe["index_records"].count("issue:owner/repo#42"), 1)
         self.assertFalse(any(r.startswith("issue:")
-                             for r in served_view["batch_records"]))
+                             for r in probe["batch_records"]))
 
-        # Invalid rows emit no edges (and refuse check generation).
+        # Undeclared control: same witness with the production
+        # declarations removed. The ordinary registry builds no
+        # declared-tables check and emits no row edges, while the
+        # historical header on-channel edge remains.
+        control = self.scratch / "witness-undeclared-control"
+        shutil.rmtree(control, ignore_errors=True)
+        shutil.copytree(root, control,
+                        ignore=shutil.ignore_patterns(".generated"))
+        control_config = control / "otto.toml"
+        control_text = control_config.read_text(encoding="utf-8")
+        control_text = control_text.replace(
+            'tables = "declared_tables"\n', "").replace(
+            'grandfather = "grandfather_boundary"\n', "")
+        self.assertNotIn("declared_tables", control_text)
+        control_config.write_text(control_text, encoding="utf-8")
+        cprobe = self._graph_probe(control)
+        assert_index_ok(cprobe)
+        self.assertIsNone(cprobe["declared_findings"])
+        c_batch = edge_set(cprobe, "batch_edges")
+        c_index = edge_set(cprobe, "index_edges")
+        self.assertNotIn(frozen, c_batch)
+        self.assertNotIn(frozen, c_index)
+        for line in (11, 12, 13):
+            edge = ("piece:sample", "on-channel", "channel:pom-x",
+                    "planned", "pieces/sample/README.md", line)
+            self.assertNotIn(edge, c_batch)
+            self.assertNotIn(edge, c_index)
+        self.assertFalse(any(e[1] == "raises" for e in c_batch))
+        # Historical header edge (Channels line) remains in control.
+        self.assertIn(("piece:sample", "on-channel", "channel:pom-x",
+                       "planned", "pieces/sample/README.md", 5), c_batch)
+
+        # Invalid rows emit no edges (F3/F4): index construction still
+        # succeeds, relationship findings stay empty, valid sibling
+        # edges are retained, and the row reaches no projection.
         saved_sample = (root / "pieces/sample/README.md").read_bytes()
         self._edit(root, "pieces/sample/README.md",
                    "| making-of | pom-x |", "| making-of |  |")
@@ -903,57 +1145,35 @@ class Ds8InstalledProof(unittest.TestCase):
         self._primary(result, ("pieces/sample/README.md", 12),
                       "required and empty")
         probe = self._graph_probe(root)
-        self.assertNotIn(("piece:sample", "on-channel", "channel:pom-x",
-                          "planned", "pieces/sample/README.md", 12),
-                         edge_set(probe, "served"))
+        assert_index_ok(probe)
+        self.assertTrue(probe["declared_findings"])
+        self.assertTrue(any("pieces/sample/README.md:12:" in finding
+                            and "required and empty" in finding
+                            for finding in probe["declared_findings"]),
+                        probe["declared_findings"])
+        invalid_edge = ("piece:sample", "on-channel", "channel:pom-x",
+                        "planned", "pieces/sample/README.md", 12)
+        for layer in ("batch_edges", "index_edges"):
+            edges = edge_set(probe, layer)
+            self.assertNotIn(invalid_edge, edges)
+            for line in (11, 13):
+                self.assertIn(("piece:sample", "on-channel",
+                               "channel:pom-x", "planned",
+                               "pieces/sample/README.md", line), edges)
+        self.assertIn(frozen, edge_set(probe, "index_edges"))
+        self._front(root, "views", "generate")
+        calendar = (root / "views/calendar.md").read_text(encoding="utf-8")
+        channel = (root / "channels/pom-x.md").read_text(encoding="utf-8")
+        backlinks = (root / "backlinks-pom-x.md").read_text(encoding="utf-8")
+        self.assertNotIn("[Sample — Making-of]", calendar)
+        self.assertNotIn("draft — Making-of", channel)
+        self.assertNotIn("pieces/sample/README.md:12", backlinks)
+        self.assertIn("[Sample — Creative work]", calendar)
+        self.assertIn("approved — Creative work", channel)
+        self.assertIn("pieces/sample/README.md:11", backlinks)
+        self.assertIn("pieces/sample/README.md:13", backlinks)
         (root / "pieces/sample/README.md").write_bytes(saved_sample)
         self._prepare(root)
-
-        # --- RelationshipIndex layer: on a unique-pair witness the
-        # index graph() builds from the served batch carries the
-        # emitted edges (the main witness repeats pairs, which the
-        # pair-unique index refuses while the served batch keeps every
-        # located membership). Same external identity from two
-        # campaigns deduplicates to one external ref/record here.
-        graph_root = self.scratch / "witness-graph"
-        shutil.rmtree(graph_root, ignore_errors=True)
-        write_graph_witness(graph_root)
-        gprobe = self._graph_probe(graph_root)
-        g_served_batch = edge_set(gprobe, "served")
-        g_served_index = edge_set(gprobe, "served", "index_edges")
-        g_plain_index = edge_set(gprobe, "plain", "index_edges")
-        self.assertIsNotNone(gprobe["served"]["index_edges"])
-        for edge in (
-                ("issue:owner/repo#7", "listed-in", "shipment:s1",
-                 "frozen", "shipments/s1.md", 9),
-                ("campaign:c1", "raises", "issue:owner/repo#42",
-                 "critique", "campaigns/c1.md", 11),
-                ("campaign:c2", "raises", "issue:owner/repo#42",
-                 "critique", "campaigns/c2.md", 11),
-                ("piece:solo", "on-channel", "channel:pom-x",
-                 "planned", "pieces/solo/README.md", 11)):
-            self.assertIn(edge, g_served_index)
-            self.assertIn(edge, g_served_batch)
-            self.assertNotIn(edge, g_plain_index)
-        self.assertFalse(any(t == "issue:owner/repo#8"
-                             for _, _, t, *_ in g_served_index))
-        self.assertFalse(any(t == "issue:owner/repo#9"
-                             for _, _, t, *_ in g_served_index))
-        self.assertEqual(
-            gprobe["served"]["index_records"].count("issue:owner/repo#42"), 1)
-        self.assertEqual(
-            gprobe["served"]["external"].count("issue:owner/repo#42"), 1)
-        self.assertFalse(any(r.startswith("issue:")
-                             for r in gprobe["served"]["batch_records"]))
-        # Invalid row on the mini witness emits no edge at either layer.
-        self._edit(graph_root, "pieces/solo/README.md",
-                   "| pom-x | 2026-12-07 |", "|  | 2026-12-07 |")
-        gprobe = self._graph_probe(graph_root)
-        for layer in ("batch_edges", "index_edges"):
-            self.assertNotIn(
-                ("piece:solo", "on-channel", "channel:pom-x", "planned",
-                 "pieces/solo/README.md", 11),
-                edge_set(gprobe, "served", layer))
 
         # --- DS-5 opt-in Now over every lifecycle-declaring kind, with
         # active records included and inactive records excluded.
@@ -1025,8 +1245,10 @@ class Ds8InstalledProof(unittest.TestCase):
         self._primary(result, ("campaigns/tires.md", 13),
                       "outside the closed inventory")
         probe = self._graph_probe(root)
-        self.assertFalse(any(e["target"] == "issue:owner/repo#999"
-                             for e in probe["served"]["batch_edges"]))
+        assert_index_ok(probe)
+        for layer in ("batch_edges", "index_edges"):
+            self.assertFalse(any(e["target"] == "issue:owner/repo#999"
+                                 for e in probe[layer]), layer)
         (root / "campaigns/tires.md").write_bytes(saved_tires)
         config.write_text(config_original, encoding="utf-8")
         self._prepare(root)
@@ -1042,10 +1264,6 @@ class Ds8InstalledProof(unittest.TestCase):
             text, r"otto\.toml:\d+: local hook 'local:ledger_frozen' "
                   r"does not name a callable export")
         module.write_text(CAND_MODULE.replace(
-            "def ledger_frozen(owner, row):\n"
-            "    return row.cells.get(\"Stamp\", \"\").startswith(\"Frozen on \")",
-            "ledger_frozen = 42"), encoding="utf-8")
-        module.write_text(module.read_text(encoding="utf-8").replace(
             "def ledger_frozen(owner, row):\n"
             "    return row.cells.get(\"Stamp\", \"\").startswith(\"Frozen on \")",
             "ledger_frozen = 42"), encoding="utf-8")
@@ -1141,7 +1359,8 @@ class Ds8InstalledProof(unittest.TestCase):
                 self._block(baseline_readme.decode("utf-8"), name),
                 self._block((root / "README.md").read_text(encoding="utf-8"), name),
                 name)
-        self.assertEqual(baseline_probe, self._probe(root))
+        declared = self._assert_probe_parity(baseline_probe, self._probe(root))
+        self.assertTrue(declared)
         # Candidate stale-output sequence: planted stale calendar fails
         # check, generation fixes it, second generation is a byte no-op.
         calendar.write_text(calendar.read_text(encoding="utf-8").replace(
@@ -1361,7 +1580,8 @@ def _config(candidate):
     text = text.replace("@@MODULE@@",
                         "local_policy.py" if candidate else "scripts/workspace.py")
     text = text.replace("@@RECORDS_LINE@@",
-                        'records = "load_header_links"\n' if not candidate else "")
+                        'records = "load_header_links"\n' if not candidate else
+                        'tables = "declared_tables"\ngrandfather = "grandfather_boundary"\n')
     if candidate:
         text += '[issues]\nrepository = "owner/repo"\n'
     return text
@@ -1788,7 +2008,7 @@ def register_views(workspace):
 
 CAND_MODULE = r'''
 import re
-from otto.checks import Check, DeclaredTable, RowRelation, check_declared_tables, check_grandfathered_tables, GrandfatherBoundary
+from otto.checks import Check, DeclaredTable, RowRelation, GrandfatherBoundary
 from otto.config import FieldBinding
 from otto.ids import RecordRef
 from otto.records import load_records
@@ -1838,6 +2058,18 @@ LEDGER = DeclaredTable(name="ledger", header=("Issue", "Stamp"), owner_kind="shi
 
 TABLES = POSTS + (CRITIQUES, LEDGER)
 
+def declared_tables(workspace):
+    """Production [adapters] tables export: the declared tables."""
+    return TABLES
+
+def grandfather_boundary(workspace):
+    """Production [adapters] grandfather export: exact-byte inventory."""
+    import json
+    from pathlib import Path
+    path = Path(workspace.root) / "grandfathering.json"
+    inventory = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    return GrandfatherBoundary(workspace.root, inventory)
+
 MILESTONES = MilestoneTable(name="milestones", owner_kind="project",
     header=("Milestone", "Outcome", "Type", "State", "Due", "Prerequisites", "Evidence"),
     categories={"planned": "waiting", "active": "active", "complete": "done"},
@@ -1885,11 +2117,6 @@ def _inventory(workspace):
     if not path.is_file(): return None
     return {k: v for k, v in json.loads(path.read_text(encoding="utf-8")).items()}
 
-def _grandfathered(workspace):
-    inventory = _inventory(workspace)
-    if inventory is None: return []
-    return check_grandfathered_tables(workspace, TABLES, GrandfatherBoundary(workspace.root, inventory))
-
 def _exempt(workspace, record):
     import hashlib
     from pathlib import Path
@@ -1901,14 +2128,12 @@ def _exempt(workspace, record):
     return hashlib.sha256(data).hexdigest() == digest
 
 def register_checks(workspace):
-    def declared(context):
-        if _inventory(workspace) is not None:
-            return _grandfathered(workspace)
-        return check_declared_tables(workspace, load_records(workspace), TABLES)
+    # Declared tables are checked by the production declared-tables
+    # check driven by the [adapters] tables/grandfather exports above;
+    # this registry carries only the named local policy.
     def local_policy(context):
         return exact_approval(workspace)
     return (
-        Check("ds8-declared-tables", "always", "Check declared tables", declared),
         Check("ds8-exact-approval", "always", "Check named exact-approval policy", local_policy),
     )
 
@@ -1931,43 +2156,32 @@ def _table(header, rows, empty):
     lines += ["| " + " | ".join(r) + " |" for r in rows]
     return "\n".join(lines)
 
-PLANNED_OK = re.compile(r"\d{4}-\d{2}-\d{2}")
-POST_STATUSES = ("draft", "approved", "posted")
+def _accepted_posts(workspace):
+    """Production batch's accepted located Posts rows (canonical objects).
 
-def _posts_rows(workspace, record):
-    """Located Posts rows that reach projections.
-
-    Invalid rows reach no projection: a row without an actual listed
-    channel, an unknown deliverable, a malformed Planned value or an
-    undeclared status is excluded here, matching the declared checks
-    (the custom renderer must not bypass validation).
+    Only rows the production declared validation accepted appear in
+    ``accepted_rows``; structural and typed validation (required
+    Channel, impossible dates, unknown deliverables, undeclared
+    states) has already excluded every invalid row there. Projections
+    consume these objects directly and add no second validation.
     """
-    table = next((t for t in POSTS if t.applies_to(record)), None)
-    if table is None: return []
-    text = (workspace.root / record.source.path).read_text(encoding="utf-8")
-    try:
-        located = select_table(text, owner=record, table="posts", header=table.header, heading="Posts")
-    except Exception:
-        return []
-    raw = record.fields.get("Channels", "")
-    listed = set() if raw.strip().lower() in NONE else {p.strip() for p in raw.split(",") if p.strip()}
-    rows = []
-    for row in located.rows:
-        post = row.cells
-        if post.get("Channel", "").strip().lower() in NONE: continue
-        if post.get("Channel", "") not in listed: continue
-        if "Deliverable" in post and post.get("Deliverable") not in LABELS: continue
-        planned = post.get("Planned", "")
-        if not (PLANNED_OK.fullmatch(planned) or planned == "TBD"): continue
-        if post.get("Status", "") not in POST_STATUSES: continue
-        rows.append((row.source.line, post))
-    return rows
+    batch = load_records(workspace)
+    by_ref = {record.ref: record for record in batch.records}
+    rows = [(by_ref.get(row.owner), row)
+            for table, row in (batch.accepted_rows or ())
+            if table.name == "posts"]
+    return batch, rows
 
 def register_views(workspace):
     sources = ("projects/*/README.md", "projects/*/plan.md", "series/*/README.md", "channels/*.md", "campaigns/*.md")
     def graph_links(batch):
+        # Header edges and validated row emissions may name the same
+        # target; the historical link lists name each target once, in
+        # first-seen order.
         links = {}
-        for r in batch.relationships: links.setdefault((r.source, r.kind), []).append(r.target.id)
+        for r in batch.relationships:
+            values = links.setdefault((r.source, r.kind), [])
+            if r.target.id not in values: values.append(r.target.id)
         return links
     def readme(root):
         batch = load_records(workspace); links = graph_links(batch)
@@ -1992,12 +2206,14 @@ def register_views(workspace):
         return render
     def channel_page(record):
         def render(root):
-            batch = load_records(workspace); links = graph_links(batch)
+            batch, accepted = _accepted_posts(workspace); links = graph_links(batch)
             rows = []
             for r in sorted([x for x in batch.records if x.ref.kind in ("piece", "project")], key=lambda x: x.ref.id):
                 if record.ref.id not in links.get((r.ref, "on-channel"), []): continue
                 posts = []
-                for _, p in _posts_rows(workspace, r):
+                for owner, row in accepted:
+                    if owner is None or owner.ref != r.ref: continue
+                    p = row.cells
                     if p.get("Channel") != record.ref.id: continue
                     label = LABELS.get(p.get("Deliverable"))
                     summary = f"{p['Planned']} {p['Status']}"
@@ -2006,32 +2222,27 @@ def register_views(workspace):
             return _replace_block(root, record.source.path, "pieces", _table(["Piece", "Status", "Series", "Posts here"], rows, "No pieces name this channel yet."))
         return render
     def calendar(root):
-        batch = load_records(workspace)
+        _batch, accepted = _accepted_posts(workspace)
         rows = []
-        for record in sorted([r for r in batch.records if r.ref.kind == "piece"], key=lambda r: r.ref.id):
-            for _, post in _posts_rows(workspace, record):
-                label = LABELS.get(post.get("Deliverable"))
-                title = f"{record.title} — {label}" if label else record.title
-                rows.append(((post["Planned"] == "TBD", post["Planned"], post["Channel"], record.ref.id), [post["Planned"], post["Channel"], _link(title, record.source.path, "views/calendar.md"), post["Status"], post["Approved by"] or "—", post["Link"] or "—"]))
+        for record, row in accepted:
+            if record is None: continue
+            post = row.cells
+            label = LABELS.get(post.get("Deliverable"))
+            title = f"{record.title} — {label}" if label else record.title
+            rows.append(((post["Planned"] == "TBD", post["Planned"], post["Channel"], record.ref.id), [post["Planned"], post["Channel"], _link(title, record.source.path, "views/calendar.md"), post["Status"], post["Approved by"] or "—", post["Link"] or "—"]))
         rows.sort(key=lambda i: i[0])
         return "\n".join(["# Posts calendar", "", "Every row of every piece's Posts table, across all channels, by planned date (TBD last). Edit the piece's README, then run `otto views generate`. A row here is a plan, not permission to post: each post needs the owner's approval of that exact post first.", "", _table(["Planned", "Channel", "Piece", "Status", "Approved by", "Link"], [r for _, r in rows], "No posts planned yet."), ""])
     def _backlink_rows():
         from otto.views import RowReference
-        rows = []
-        batch_now = load_records(workspace)
-        for record in batch_now.records:
-            if record.ref.kind != "piece": continue
-            table = next((t for t in POSTS if t.applies_to(record)), None)
-            if table is None: continue
-            text = (workspace.root / record.source.path).read_text(encoding="utf-8")
-            try:
-                located = select_table(text, owner=record, table="posts", header=table.header, heading="Posts")
-            except Exception:
-                continue
-            rows.extend(located.rows)
+        # Canonical accepted located rows from the production batch
+        # captured at registration (the DS-8a pattern); grouped
+        # backlinks then admit only those canonical objects.
+        batch = load_records(workspace)
+        rows = tuple(row for table, row in (batch.accepted_rows or ())
+                     if table.name == "posts")
         refs = (RowReference("Channel", "channel", relation="on-channel", role="planned"),)
         return backlinks_view(workspace, "channel-pom-x-backlinks", "backlinks-pom-x.md",
-                              RecordRef("channel", "pom-x"), rows=tuple(rows),
+                              RecordRef("channel", "pom-x"), rows=rows,
                               row_references=refs)
     views = [View("pieces", sources, "README.md", readme, region="block:pieces"),
              View("calendar", ("projects/*/README.md",), "views/calendar.md", calendar),
@@ -2073,49 +2284,3 @@ def write_witness(root, candidate, candidate_head=None):
         (root / "scripts").mkdir(parents=True, exist_ok=True)
         (root / "scripts" / "workspace.py").write_text(OLD_PROVIDER, encoding="utf-8")
         (root / "scripts" / "__init__.py").write_text("", encoding="utf-8")
-
-
-def write_graph_witness(root):
-    """Unique-pair witness for the RelationshipIndex layer."""
-    files = {
-        "pieces/solo/README.md": piece_readme(
-            "Solo", "astrid-explainers", "pom-x", ORD, [
-                ["pom-x", "2026-12-07", "draft", "—", "—"]]),
-        "series/astrid-explainers/README.md":
-            "# Astrid Explainers\n\n**Format:** explainer\n**Length:** 3\n"
-            "**Voice:** plain\n**Tone:** warm\n**Default channels:** pom-x\n",
-        "channels/pom-x.md":
-            "# POM on X\n\n**Platform:** X\n**Owner:** POM\n**Handle:** @pom\n"
-            "**Aspect ratio:** 16:9\n**Max length:** 280\n**Who may post:** POM\n",
-        "campaigns/c1.md":
-            "# C1\n\n**Status:** active\n**Dates:** 2026-12-01..2026-12-31\n"
-            "**Owner:** POM\n\n## Critiques\n\n| Issue | Note |\n| --- | --- |\n"
-            "| #42 | first |\n",
-        "campaigns/c2.md":
-            "# C2\n\n**Status:** active\n**Dates:** 2026-12-01..2026-12-31\n"
-            "**Owner:** POM\n\n## Critiques\n\n| Issue | Note |\n| --- | --- |\n"
-            "| owner/repo#42 | qualified |\n",
-        "shipments/s1.md":
-            "# S1\n\n**Status:** Frozen\n\n## Issues\n\n| Issue | Stamp |\n"
-            "| --- | --- |\n| #7 | Frozen on 2026-01-01 |\n| #8 | Draft |\n",
-        "shipments/s2.md":
-            "# S2\n\n**Status:** Pulled\n\n## Issues\n\n| Issue | Stamp |\n"
-            "| --- | --- |\n| #9 | Frozen on 2026-01-01 |\n",
-    }
-    root.mkdir(parents=True, exist_ok=True)
-    for rel, text in files.items():
-        path = root / rel
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
-    (root / "projects").mkdir(parents=True, exist_ok=True)
-    (root / "agent").mkdir(parents=True, exist_ok=True)
-    config = _config(True)
-    # Validation-only Channels here: the header edge would duplicate
-    # the emitted Posts edge identity in the pair-unique index.
-    config = config.replace(
-        'Channels = {type = "ref", ref = "channel", many = true, '
-        'allow_empty = true, relation = "on-channel", role = "planned"}',
-        'Channels = {type = "ref", ref = "channel", many = true, '
-        'allow_empty = true}')
-    (root / "otto.toml").write_text(config, encoding="utf-8")
-    (root / "local_policy.py").write_text(CAND_MODULE, encoding="utf-8")
