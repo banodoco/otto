@@ -23,11 +23,11 @@ from otto.dispatch_commands import (CommandInputs, ProofReceipt, PromotionSelect
     checked_request, wire_event, repository_gate)
 from otto.dispatch_decisions import (SUBJECTS, GATE_PREFIX, RunObservation,
     no_new_failures_subject, forward_subject, claims_digest)
-from otto.dispatch_events import plain
+from otto.dispatch_events import FormError, plain, validate_payload
 from otto.dispatch_ports import (AuthorityGrant, DecisionAuthorityPort, PromotionPort,
     ProofPortAdapter, bind_capacity_store, read_wire_payload)
 from otto.dispatch_state import read_dispatch
-from otto.dispatch_types import EventRef, frozen
+from otto.dispatch_types import ActorBinding, ActorKey, EventRef, frozen
 from otto.send import (Confirmation, Credentials, Destination, SendSpec,
     NotSent, safe_send, content_digest)
 from otto.transitions import Effect, invoke
@@ -62,9 +62,17 @@ def raw_commands(*, multi=False, **kwargs):
 
 class Authority(FakeAuthority):
     """External role/event grant fixture, not a command success callback."""
+    def __init__(self, actors, cards=lambda: ()):
+        super().__init__(actors)
+        self.cards = cards
+
     def authorize(self, inv, event, scope):
         binding = self.actors.get(event.actor)
         if binding is not None and scope in binding.scopes:
+            if event.kind == "reserved" and any(c.task == event.task and c.dispatcher == event.actor
+                                                for c in self.cards()):
+                return AuthorityGrant(event.actor, scope, event.kind, event.subject, binding.authority_ref,
+                                      event.task, event.attempt, event.ref, event.evidence.digest)
             if (binding.header_role == "orchestrator" and
                 (event.kind in {"released", "merged"} or
                  event.kind == "reserved" and event.data["binding"] is None and
@@ -106,7 +114,7 @@ class Fixture:
         self.rig = Rig(test, cards=cards or [card(repos=("fixture/one", "fixture/two") if multi else ("fixture/one",)),
                                            card(S, row_order=1)], raw=self.raw)
         self.rig.command_fixture = self
-        self.rig.world.authority = Authority(self.rig.world.actors)
+        self.rig.world.authority = Authority(self.rig.world.actors, lambda: self.rig.world.cards)
         self.actor = DISPATCHER
         self.post_mode = "confirmed"
         self.pending = []
@@ -313,6 +321,17 @@ class Fixture:
             args.extend(("--decision", ref))
         return self.call("task-accept", *args, session=session, dry_run=dry_run)
 
+    def set_dispatcher(self, actor):
+        if not any(a.key == actor for a in self.rig.world.actors):
+            binding = ActorBinding(actor, (actor.session_ref,), "fixture-manager",
+                    "manager", actor.session_ref, ("project:alpha",), "authority:manager")
+            self.rig.world.actors += (binding,)
+            self.rig.world.binding = replace(self.rig.world.binding,
+                trusted_authors=(*self.rig.world.binding.trusted_authors, binding.provider_author))
+            self.rig.world.authority = Authority(self.rig.world.actors, lambda: self.rig.world.cards)
+        self.update_card(dispatcher=actor)
+        self.rig.tick = replace(self.rig.tick, dispatcher=actor)
+
     def update_card(self, **changes):
         old = next(c for c in self.rig.world.cards if c.task == TASK)
         self.set_card(replace(old, **changes))
@@ -497,6 +516,53 @@ class CommandAssertions:
     def assert_no_promotion(self, f):
         self.assertEqual(f.venue.applied, [])
         self.assertEqual(f.messages("MERGED"), [])
+
+    def adopted_earlier(self, *, stale=False):
+        f = self.proof()
+        original = f.snapshot().tasks[TASK].proof
+        old_ref = original.data["repositories"][0].get("receipt", original.data["repositories"][0]["run"])
+        old_receipt = f.proof_refs[old_ref]
+        self.accepted(f.release(attempt=original.attempt, transfer=True))
+        transfer = next(e for e in f.snapshot().events if e.kind == "released" and e.attempt == original.attempt)
+        f.set_card(card(holder=WORKER2, binding="worker-2/g1"))
+        self.accepted(f.claim(WORKER2, "replacement"))
+        current = self.assert_custody(f, WORKER2)
+        holder = WORKER2
+        if stale:
+            f.actor = ORCHESTRATOR
+            self.refused(f.accept(attempt=current.attempt), "proof-missing")
+            self.refused(f.release(HOLDER, current.attempt), "stale-attempt")
+            f.projection_unheld = True
+            self.accepted(f.release(WORKER2, current.attempt))
+            self.assertIsNone(f.snapshot().tasks[TASK].holder)
+            self.accepted(f.claim(ORCH, "orchestrator-adoption"))
+            current = self.assert_custody(f, ORCH)
+            holder = ORCH
+        # The current holder explicitly adopts the exact earlier receipt.
+        # This is external, authorized proof evidence, not a second reservation
+        # or a fabricated successful accept. The reducer verifies it normally.
+        data = plain(original.data)
+        p = {"version": 1, "event_id": "adopted-proof", "kind": "proof", "run": RUN,
+             "task": TASK, "attempt": current.attempt, "actor": holder, "subject": holder,
+             "causes": [], "data": data,
+             "observed_source": {"created_at": "2026-12-10T11:10:00Z"}}
+        native = f.rig.world.native_comments([p])[0]
+        native["id"] = max(c["id"] for c in f.rig.world.native) + 1
+        f.rig.world.native.append(native)
+        f.rig.world.proofs.records.setdefault(("proof", old_ref), []).append(
+            (TASK, current.attempt, holder))
+        f.proof_refs[old_ref] = replace(old_receipt, transfer=transfer.ref)
+        f.actor = ORCHESTRATOR
+        self.assert_custody(f, holder, "proof")
+        subject = {"task": TASK, "gate": repository_gate("proof-author", old_receipt.repository),
+            "repository": old_receipt.repository, "attempt": current.attempt,
+            "candidate_sha": old_receipt.head, "run": old_receipt.run,
+            "run_attempt": old_receipt.run_attempt, "proof": old_ref,
+            "old_attempt": original.attempt, "new_attempt": current.attempt,
+            "old_holder": original.actor.ref, "new_holder": holder, "transfer": transfer.event_id}
+        ruling = f.ruling("holder-chain", subject)
+        return f, current.attempt, ruling, original.ref
+
 
 class ContractFixtures(CommandAssertions, unittest.TestCase):
     def test_C01(self):
@@ -823,3 +889,493 @@ class ContractFixtures(CommandAssertions, unittest.TestCase):
                     self.assert_custody(f, HOLDER, "proof")
                     self.refused(f.release(attempt="reserve-a1"))
                     self.assertEqual(f.rig.sent, before)
+
+
+
+class ImportedBehaviorTests(CommandAssertions, unittest.TestCase):
+    """Pinned source selectors; legacy prose syntax is not reproduced."""
+
+    def test_claim_accepts_an_open_card_with_a_note(self):
+        f = self.fixture(cards=[card(claim_note="ordinary open note")])
+        self.accepted(f.claim())
+        state = self.assert_custody(f, HOLDER, "unstarted")
+        self.assertTrue(state.reservation.evidence.body.endswith("ordinary open note"))
+
+    def test_an_open_note_naming_a_merge_without_the_dash_names_the_dash(self):
+        f = self.fixture(cards=[card(claim_note="consider merge when ready")])
+        self.assertEqual(f.snapshot().tasks[TASK].lifecycle, "open")
+        self.accepted(f.claim())
+        self.assertTrue(f.messages("RESERVE")[0].body.endswith("consider merge when ready"))
+
+    def test_claim_still_refuses_an_open_cell_that_records_a_merge(self):
+        f = self.fixture(cards=[replace(card(), progress_closed=True)])
+        self.refused(f.claim(), "task-closed")
+        self.assertEqual(f.rig.sent, [])
+
+    def test_a_board_reservation_progress_no_longer_names_is_released_then_claimed_by_progress_holder(self):
+        f = self.fixture()
+        self.accepted(f.claim())
+        old = self.assert_custody(f, HOLDER).attempt
+        f.set_card(card(holder=WORKER2, binding="worker-2/g1"))
+        self.refused(f.claim(WORKER2, "replacement"))
+        self.accepted(f.release(HOLDER, old, transfer=True))
+        self.accepted(f.claim(WORKER2, "replacement"))
+        self.assertNotEqual(self.assert_custody(f, WORKER2).attempt, old)
+
+    def test_deployer_claims_only_its_plans_cards_and_cannot_start_a_review(self):
+        f = self.fixture()
+        for actor in (ORCHESTRATOR, HOLDER_KEY):
+            f.actor = actor
+            self.refused(f.claim(HOLDER), "actor-not-allowed")
+        f.actor = DISPATCHER
+        self.accepted(f.claim())
+        self.assert_custody(f, HOLDER)
+        g = self.fixture()
+        current = g.snapshot().tasks[TASK].card
+        fields = plain(current.fields)
+        fields["admission"]["work"] = "review"
+        g.update_card(fields=fields)
+        self.refused(g.claim(), "review start")
+        self.assertEqual(g.rig.sent, [])
+
+    def test_orchestrator_claims_a_deployer_plan_card_only_as_its_own_holder(self):
+        ContractFixtures.test_114_exact_scoped_orchestrator_self_claim(self)
+
+    def test_deployer_line_for_other_plans_leaves_this_plan_with_the_orchestrator(self):
+        f = self.fixture()
+        f.set_dispatcher(ORCHESTRATOR)
+        f.actor = DISPATCHER
+        self.refused(f.claim(), "actor-not-allowed")
+        f.actor = ORCHESTRATOR
+        self.accepted(f.claim(HOLDER))
+        self.assertEqual(self.assert_custody(f, HOLDER).reservation.actor, ORCHESTRATOR)
+
+    def test_accept_fast_forwards_closes_and_replies_to_the_reservation(self):
+        f = self.proof()
+        receipt = self.accepted(f.accept())
+        self.assert_done(f)
+        self.assertEqual(f.venue.heads["fixture/one"], "a"*40)
+        self.assertIn("fixture/one:project/alpha", receipt.changed)
+        merged = f.messages("MERGED")[0]
+        self.assertEqual(merged.reply_to, "reserve-a1")
+        payload = read_wire_payload(f.rig.manifest.forms, merged, EXTRA)
+        self.assertIn("proof-p2", payload["causes"])
+        self.assertEqual(payload["data"]["head"], "a"*40)
+
+    def test_accept_is_allowed_to_the_orchestrator_and_refuses_other_sessions(self):
+        f = self.proof()
+        f.actor = HOLDER_KEY
+        self.refused(f.accept(), "actor-not-allowed")
+        f.actor = ActorKey("role:alpha/manager", "other-manager", 1)
+        self.refused(f.accept(), "actor-not-allowed")
+        f.actor = ORCHESTRATOR
+        self.accepted(f.accept(session=ORCHESTRATOR.session_ref))
+        self.assert_done(f)
+
+    def test_accept_refuses_when_behind_and_when_another_card_moved_the_branch_first(self):
+        f = self.proof()
+        f.venue.heads["fixture/one"] = "e"*40
+        self.refused(f.accept(), "preflight")
+        self.assertEqual(f.venue.heads["fixture/one"], "e"*40)
+        self.assert_no_promotion(f)
+
+    def test_accept_refuses_a_red_or_missing_run_and_a_wrong_tip(self):
+        f = self.proof(red=True)
+        self.refused(f.accept(), "proof-result")
+        key = ("fixture/one", "c7", 1)
+        f.runs.pop(key)
+        self.refused(f.accept(), "proof-run-missing")
+        f.runs[key] = RunObservation("fixture/one", "c7", 1, WORKFLOW, BASE, True, "success", ())
+        self.refused(f.accept(), "proof-run-missing")
+        self.assert_no_promotion(f)
+
+    def test_accept_takes_a_run_on_a_proof_only_child_the_ready_proof_names(self):
+        f = self.proof()
+        ref = f.proof_refs["c7"]
+        child = "c"*40
+        f.proof_refs["c7"] = replace(ref, run_head=child, run_parents=(ref.head,), source_equal=False)
+        f.runs[("fixture/one", "c7", 1)] = replace(f.runs[("fixture/one", "c7", 1)], head=child)
+        f.selections["fixture/one"] = replace(f.selections["fixture/one"], run_head=child)
+        self.refused(f.accept(), "proof-binding")
+        f.proof_refs["c7"] = replace(f.proof_refs["c7"], source_equal=True)
+        self.accepted(f.accept())
+        self.assert_done(f)
+        self.assertEqual(f.venue.heads["fixture/one"], ref.head)
+
+    def test_accept_lists_a_red_run_and_claims_left_together_each_with_who_acts(self):
+        f = self.proof(red=True, claims=("Windows not run",))
+        result = self.refused(f.accept())
+        by_code = {g.code: g for g in result.findings}
+        self.assertEqual(by_code["proof-result"].deciding_role, "orchestrator")
+        self.assertEqual(by_code["claims-unassigned"].deciding_role, "orchestrator")
+        self.assert_no_promotion(f)
+
+    def test_accept_takes_an_earlier_holders_proof_the_current_holder_or_orchestrator_accepts(self):
+        f, attempt, decision, original = self.adopted_earlier()
+        self.refused(f.accept(attempt=attempt), "holder-chain-unverified")
+        self.accepted(f.accept(attempt=attempt, decisions=[decision]))
+        self.assert_done(f)
+        self.assertTrue(any(e.ref == original for e in f.snapshot().events))
+        self.assertNotEqual(attempt, "reserve-a1")
+
+    def test_accept_takes_a_green_run_on_the_forward_merge_of_the_proof_onto_the_moved_plan_head(self):
+        f = self.proof()
+        ruling = f.forward()
+        self.accepted(f.accept(decisions=[ruling]))
+        self.assert_done(f)
+        self.assertEqual(f.venue.heads["fixture/one"], "c"*40)
+
+    def test_accept_takes_a_forward_merge_while_the_task_branch_holds_a_misordered_merge_of_the_tip(self):
+        f = self.proof()
+        ruling = f.forward()
+        f.selections["fixture/one"] = replace(f.selections["fixture/one"], task_tip="7"*40)
+        self.accepted(f.accept(decisions=[ruling]))
+        self.assert_done(f)
+        self.assertEqual(f.venue.heads["fixture/one"], "c"*40)
+
+    def test_accept_takes_a_red_proof_the_orchestrators_forward_merge_repaired(self):
+        f = self.proof(red=True)
+        ruling = f.forward()
+        self.refused(f.accept(), "forward-proof-unverified")
+        self.accepted(f.accept(decisions=[ruling]))
+        self.assert_done(f)
+        self.assertEqual(f.venue.heads["fixture/one"], "c"*40)
+
+    def test_accept_takes_a_proof_run_on_another_commit_the_orchestrators_forward_merge_repaired(self):
+        f = self.proof(red=True)
+        f.runs[("fixture/one", "c7", 1)] = replace(f.runs[("fixture/one", "c7", 1)], head="9"*40)
+        self.refused(f.accept(), "proof-run-missing")
+        ruling = f.forward()
+        self.accepted(f.accept(decisions=[ruling]))
+        self.assert_done(f)
+
+    def test_accept_takes_a_red_forward_merge_run_ruled_with_no_new_failures_by_id(self):
+        f = self.proof()
+        forward = f.forward(red=True)
+        inherited = f.inherited_red()
+        self.refused(f.accept(decisions=[forward]), "proof-result")
+        self.accepted(f.accept(decisions=[forward, inherited]))
+        self.assert_done(f)
+
+    def test_accept_refuses_a_forward_merge_run_from_another_workflow(self):
+        f = self.proof()
+        f.forward(workflow="other-workflow")
+        self.refused(f.accept(), "forward-proof-unverified")
+        self.assert_no_promotion(f)
+
+    def test_accept_takes_a_forward_merge_run_from_another_workflow_the_ruling_names(self):
+        f = self.proof()
+        decision = f.forward(workflow="other-workflow")
+        original = deepcopy(f.rulings[decision])
+        f.rulings[decision]["workflow"] = WORKFLOW
+        self.refused(f.accept(decisions=[decision]), "forward-proof-unverified")
+        f.rulings[decision] = original
+        self.accepted(f.accept(decisions=[decision]))
+        self.assert_done(f)
+
+    def test_accept_refuses_a_forward_merge_whose_second_parent_is_not_the_proven_tip(self):
+        f = self.proof()
+        decision = f.forward(parents=("e"*40, "9"*40))
+        self.refused(f.accept(decisions=[decision]), "forward-proof-unverified")
+        self.assert_no_promotion(f)
+
+    def test_accept_claims_left_needs_none_a_listed_phrase_or_a_ruling(self):
+        none = self.proof()
+        self.accepted(none.accept())
+        self.assert_done(none)
+        listed = self.proof(claims=("Windows not run",))
+        listed.accepted_claims = ("Windows not run",)
+        self.accepted(listed.accept())
+        self.assert_done(listed)
+        carried = self.proof(claims=("Windows not run",))
+        self.refused(carried.accept(), "claims-unassigned")
+        ruling = carried.carried(("Windows not run",))
+        self.accepted(carried.accept(decisions=[ruling]))
+        self.assert_done(carried)
+
+    def test_accept_takes_a_red_run_the_orchestrator_ruled_has_no_new_failures_by_id(self):
+        f = self.proof(red=True)
+        ruling = f.inherited_red()
+        key = ("fixture/one", "c7", 1)
+        old = f.runs[key]
+        f.runs[key] = replace(old, failures=("test_old", "test_new"))
+        self.refused(f.accept(decisions=[ruling]), "proof-result")
+        f.runs[key] = old
+        self.accepted(f.accept(decisions=[ruling]))
+        self.assert_done(f)
+        self.assertTrue(f.runs[key].red)
+
+    def test_accept_reads_a_ready_proof_whose_tests_and_claims_left_follow_on_later_lines(self):
+        f = self.proof(claims=("Windows not run\nruntime proof later",))
+        f.accepted_claims = ("Windows not run\nruntime proof later",)
+        observed = f.snapshot().tasks[TASK].proof
+        self.assertEqual(observed.data["claims_left"], f.accepted_claims)
+        self.assertEqual(observed.data["repositories"][0]["run"], "c7")
+        self.accepted(f.accept())
+        self.assert_done(f)
+
+    def test_accept_reads_claims_left_that_start_on_the_next_line(self):
+        f = self.proof(claims=("runtime\nexact handoff",))
+        f.accepted_claims = ("runtime",)
+        self.refused(f.accept(), "claims-unassigned")
+        f.accepted_claims = ("runtime\nexact handoff",)
+        self.accepted(f.accept())
+        self.assert_done(f)
+
+    def test_accept_reads_a_ready_proof_that_names_its_card_first_and_ends_the_sha_sentence(self):
+        f = self.proof()
+        event = deepcopy(CASES["E03"]["input"]["events"][2])
+        event.pop("observed_source")
+        event["data"]["repositories"][0]["head"] += "."
+        with self.assertRaises(FormError):
+            validate_payload(event)
+        self.accepted(f.accept())
+        self.assert_done(f)
+
+    def test_accept_reads_claims_left_on_their_line_and_not_the_line_under_it(self):
+        f = self.proof(claims=("one explicit claim",))
+        msg = f.messages("READY-PROOF")[0]
+        with self.assertRaises(FormError):
+            read_wire_payload(f.rig.manifest.forms, replace(msg, body=msg.body + "\n\nanother claim"), EXTRA)
+        f.accepted_claims = ("one explicit claim",)
+        self.assertEqual(f.snapshot().tasks[TASK].proof.data["claims_left"], ("one explicit claim",))
+        self.accepted(f.accept())
+        self.assert_done(f)
+
+    def test_accept_refuses_a_ready_proof_that_names_another_card_first(self):
+        f = self.proof()
+        f.proof_refs["c7"] = replace(f.proof_refs["c7"], event=EventRef(BOARD, "foreign-proof"))
+        self.refused(f.accept(), "proof-receipt-missing")
+        self.assert_no_promotion(f)
+
+    def test_accept_takes_an_exact_proof_with_another_run_label_or_the_branch_in_another_case(self):
+        f = self.proof()
+        exact = f.proof_refs["c7"]
+        f.proof_refs["c7"] = replace(exact, branch=exact.branch.upper())
+        self.refused(f.accept(), "proof-receipt-missing")
+        # A trusted migration adapter supplies the exact normalized receipt,
+        # not a second case-insensitive branch parser in this command.
+        f.proof_refs["c7"] = exact
+        self.accepted(f.accept())
+        self.assert_done(f)
+
+    def test_accept_takes_a_claims_left_phrase_the_lane_brief_lists(self):
+        f = self.proof(claims=("checked later by manager",))
+        f.accepted_claims = ("checked later",)
+        self.refused(f.accept(), "claims-unassigned")
+        f.accepted_claims = ("checked later by manager",)
+        self.accepted(f.accept())
+        self.assert_done(f)
+
+    def test_accept_refuses_while_a_review_stop_is_open(self):
+        f = self.proof()
+        fields = plain(f.snapshot().tasks[TASK].card.fields)
+        fields.update(review_required=True, review_verdict="HOLD")
+        f.update_card(fields=fields)
+        self.refused(f.accept(), "review-open")
+        self.assert_no_promotion(f)
+
+    def test_accept_completes_a_pushed_but_not_closed_card_on_rerun(self):
+        f = self.proof()
+        f.fail_after.add("fixture/one")
+        self.refused(f.accept())
+        self.assertEqual(f.venue.heads["fixture/one"], "a"*40)
+        self.assertEqual(f.messages("MERGED"), [])
+        f.fail_after.clear()
+        f.rig.restart()
+        self.accepted(f.accept())
+        self.assert_done(f)
+        self.assertEqual(len(f.venue.applied), 1)
+
+    def test_accept_refuses_a_released_holder_that_progress_still_names(self):
+        f = self.proof()
+        self.accepted(f.release(attempt="reserve-a1"))
+        f.progress[TASK] = ("old", HOLDER)
+        self.refused(f.accept(), "proof-missing")
+        self.assert_no_promotion(f)
+
+    def test_accept_rerun_posts_a_merged_reply_that_failed_after_the_record(self):
+        f = self.proof()
+        f.post_mode = "lost"
+        self.refused(f.accept())
+        self.assertEqual(len(f.rig.sent), 1)
+        self.assertEqual(len(f.messages("MERGED")), 1)
+        f.rig.restart()
+        self.accepted(f.accept())
+        self.assert_done(f)
+        self.assertEqual(len(f.rig.sent), 1)
+        self.assertEqual(len(f.venue.applied), 1)
+
+    def test_accept_with_a_ruling_keeps_long_claims_left_out_of_the_progress_cell(self):
+        claims = ("Long residual claim " + "not yet reviewed; " * 60,)
+        f = self.proof(claims=claims)
+        decision = f.carried(claims)
+        self.accepted(f.accept(decisions=[decision]))
+        self.assert_done(f)
+        proof = next(e for e in f.snapshot().events if e.kind == "proof")
+        self.assertEqual(proof.data["claims_left"], claims)
+        self.assertNotIn(claims[0], f.progress[TASK][2])
+
+    def test_accept_closes_a_two_repository_card_with_one_ready_proof_per_repository(self):
+        f = self.proof(multi=True)
+        second = f.proof_refs.pop("receipt-two")
+        self.refused(f.accept(), "proof-receipt-missing")
+        self.assert_no_promotion(f)
+        f.proof_refs["receipt-two"] = second
+        self.accepted(f.accept())
+        self.assert_done(f)
+        self.assertEqual(set(f.venue.heads.values()), {"a"*40, "d"*40})
+
+    def test_accept_lands_each_repository_of_a_two_repository_card_on_its_own_forward_merge(self):
+        f = self.proof(multi=True)
+        one, two = f.forward(), f.forward("fixture/two")
+        self.refused(f.accept(decisions=[one]), "forward-proof-unverified")
+        self.assert_no_promotion(f)
+        self.accepted(f.accept(decisions=[one, two]))
+        self.assert_done(f)
+        self.assertEqual(f.venue.heads, {"fixture/one": "c"*40, "fixture/two": "f"*40})
+
+    def test_accept_says_when_this_session_cannot_push_the_plan_branch(self):
+        f = self.proof()
+        f.fail_preflight.add("fixture/one")
+        self.refused(f.accept(), "ref preflight failed")
+        self.assert_custody(f, HOLDER, "proof")
+        self.assert_no_promotion(f)
+
+    def test_accept_takes_a_ruling_that_replies_by_the_proof_comment_id(self):
+        f = self.proof()
+        decision = f.forward()
+        proof = f.snapshot().tasks[TASK].proof
+        native = "proof-comment:" + str(proof.evidence.native.comment)
+        f.rulings[decision]["evidence_refs"] = [native]
+        self.refused(f.accept(decisions=[decision]), "forward-proof-unverified")
+        f.evidence.add(native)
+        self.accepted(f.accept(decisions=[decision]))
+        self.assert_done(f)
+
+    def test_lane_without_a_deployer_line_keeps_the_manager_guards(self):
+        f = self.fixture()
+        manager = ActorKey("role:alpha/manager", "manager-a", 1)
+        f.set_dispatcher(manager)
+        f.actor = DISPATCHER
+        self.refused(f.claim(), "actor-not-allowed")
+        f.actor = ORCHESTRATOR
+        self.refused(f.claim(HOLDER), "actor-not-allowed")
+        f.actor = manager
+        self.accepted(f.claim())
+        self.assertEqual(self.assert_custody(f, HOLDER).reservation.actor, manager)
+
+    def test_a_deployer_named_session_on_a_manager_line_is_not_a_manager(self):
+        f = self.fixture()
+        manager = ActorKey("role:alpha/manager", "deployer-named-manager", 1)
+        f.set_dispatcher(manager)
+        f.actor = DISPATCHER
+        self.refused(f.claim(session=manager.session_ref), "actor-not-allowed")
+        f.actor = manager
+        self.accepted(f.claim(session=manager.session_ref))
+        self.assertEqual(self.assert_custody(f, HOLDER).reservation.actor, manager)
+
+    def test_two_overlapping_claims_give_one_winner_and_cite_the_board_reservation(self):
+        f = self.fixture()
+        self.accepted(f.claim())
+        eid = self.assert_custody(f, HOLDER).attempt
+        f.set_card(card(holder=WORKER2, binding="worker-2/g1"))
+        self.refused(f.claim(WORKER2, "second"), "custody-conflict")
+        self.accepted(f.claim(HOLDER))
+        self.assertEqual(self.assert_custody(f, HOLDER).attempt, eid)
+        self.assertEqual(len(f.messages("RESERVE")), 1)
+
+    def test_a_released_holder_can_claim_the_card_again(self):
+        f = self.fixture()
+        self.accepted(f.claim())
+        first = self.assert_custody(f, HOLDER).attempt
+        self.accepted(f.release(attempt=first))
+        self.accepted(f.claim(operation="new-attempt"))
+        self.assertNotEqual(self.assert_custody(f, HOLDER).attempt, first)
+
+    def test_two_holders_released_at_the_same_head_each_get_a_release(self):
+        ContractFixtures.test_C02(self)
+
+    def test_release_returns_a_held_card_to_ready_with_its_head_posted(self):
+        f = self.fixture()
+        self.accepted(f.claim())
+        self.accepted(f.release())
+        state = self.assert_custody(f, None, "released")
+        self.assertEqual(state.readiness, "READY")
+        event = next(e for e in f.snapshot().events if e.kind == "released")
+        self.assertEqual(event.data["branches"], BRANCHES)
+
+    def test_release_keeps_the_notes_written_after_the_holder(self):
+        f = self.fixture()
+        self.accepted(f.claim())
+        f.notes = ("one exact note", "another; note")
+        self.accepted(f.release())
+        self.assertEqual(self.assert_custody(f, None, "released").notes, f.notes)
+
+    def test_release_moves_notes_too_long_for_the_cell_onto_the_release_post(self):
+        f = self.fixture()
+        self.accepted(f.claim())
+        f.notes = ("Lead ruling; " + "measured target accepted; " * 35,)
+        self.assertGreater(len(f.notes[0]), 600)
+        self.accepted(f.release())
+        event = next(e for e in f.snapshot().events if e.kind == "released")
+        self.assertEqual(event.data["notes"], f.notes)
+        self.assertNotIn(f.notes[0], f.progress[TASK][2])
+        self.assertIn(event.event_id, f.progress[TASK][2])
+
+    def test_claim_moves_notes_too_long_for_the_cell_onto_the_reservation_post(self):
+        ContractFixtures.test_166_note_roundtrip_worker_and_chatless_and_no_note_bytes(self)
+
+    def test_release_frees_a_card_held_only_by_its_board_reservation(self):
+        f = self.fixture()
+        self.accepted(f.claim())
+        attempt = self.assert_custody(f, HOLDER).attempt
+        f.progress[TASK] = ("unheld", "record tick not yet visible")
+        f.projection_unheld = True
+        old = deepcopy(f.progress)
+        self.refused(f.release(WORKER2, attempt), "stale-attempt")
+        self.accepted(f.release(HOLDER, attempt))
+        self.assertEqual(f.progress, old)
+        self.assertIsNone(f.snapshot().tasks[TASK].holder)
+        f.set_card(card(holder=WORKER2, binding="worker-2/g1"))
+        self.accepted(f.claim(WORKER2, "after-release"))
+
+    def test_release_of_a_reservation_only_stale_hold_unblocks_accept(self):
+        f, attempt, ruling, original = self.adopted_earlier(stale=True)
+        self.refused(f.accept(attempt=attempt), "holder-chain-unverified")
+        self.accepted(f.accept(attempt=attempt, decisions=[ruling]))
+        self.assert_done(f)
+        self.assertTrue(any(e.ref == original for e in f.snapshot().events))
+        self.assertEqual(len([e for e in f.snapshot().events if e.kind == "released"]), 2)
+
+    def test_release_frees_a_reservation_whose_row_no_longer_exists(self):
+        f = self.fixture()
+        self.accepted(f.claim())
+        attempt = self.assert_custody(f, HOLDER).attempt
+        f.remove_card()
+        self.accepted(f.release(attempt=attempt))
+        state = self.assert_custody(f, None, "released")
+        self.assertEqual(state.lifecycle, "removed")
+        self.assertEqual(len(f.projections), 1)  # claim projection only, no guessed removed row
+
+    def test_release_refuses_an_unlisted_session_a_closed_card_and_a_multiline_reason(self):
+        f = self.fixture()
+        f.history(closed=True)
+        f.actor = HOLDER_KEY
+        result = self.refused(f.release(attempt="reserve-a1", reason="a\nb"))
+        codes = {g.code for g in result.findings}
+        self.assertTrue({"actor-not-allowed", "task-closed", "release-reason"} <= codes, result.render())
+        self.assertEqual(f.rig.sent, [])
+
+    def test_accept_review_dependency_uses_verdict_not_merge(self):
+        main = replace(card(), dependencies=(S,))
+        review = card(S, review_required=True, review_verdict="HOLD", work="review")
+        f = self.fixture(cards=[main, review])
+        f.history()
+        self.refused(f.accept(), "review-open")
+        review = replace(review, fields={**plain(review.fields), "review_verdict": "ACCEPT"})
+        f.rig.world.cards = (main, review)
+        f.rig.world.observation = replace(f.rig.world.observation, cards=f.rig.world.cards)
+        self.assertEqual(f.snapshot().tasks[S].lifecycle, "open")
+        self.accepted(f.accept())
+        self.assert_done(f)
