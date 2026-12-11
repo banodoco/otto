@@ -14,7 +14,7 @@
 
 **Dispatcher:** one for both projects, signing `boards-hosts-manager`: an OMP session on the owner's computer, with the OMP Browser Relay connected to Chrome signed in to the owner's ChatGPT account and Muse Code signed in, which the owner opens from the orchestrator's `LAUNCH`. Wherever the bootstrap or a bound page says "the manager", read the dispatcher.
 
-**Reviewer:** one fresh ChatGPT Pro chat per declared review (RS1 and R in each project), opened by the dispatcher on the orchestrator's `GO`.
+**Reviewer:** one fresh ChatGPT Pro chat per declared review (RS1 and R in each project), opened by the dispatcher on the orchestrator's `GO` after the [launch checks](../../organisations/references/astrid-execution.md#dispatch-mechanism-launch-checks).
 
 **Board:** [#176](https://github.com/banodoco/otto/issues/176). Each project keeps its own board for its cards: [agent hosts and boards #132](https://github.com/banodoco/otto/issues/132) and [declared workspace shapes #130](https://github.com/banodoco/otto/issues/130).
 
@@ -80,7 +80,7 @@ The cards in each project's tasks table are the queue. Do not copy them here.
 The owner started this lane's orchestrator on 10 December 2026 as a local OMP session, after claude.ai was restricted, and sent it this line:
 
 ~~~text
-You are boards-hosts-orchestrator for the boards-and-hosts lane of Otto's dispatch mechanism release in banodoco/otto. Read dev/releases/dispatch-mechanism.md on main, then dev/releases/dispatch-mechanism/briefs/boards-and-hosts.md and the bootstrap it links, dispatcher option and Lane launch first. The brief is your whole job. First use lane board #176, push both project branches from main, and open and merge your records PR as Lane launch says. Set your check-in at :17 and :47. Then give me the dispatcher's LAUNCH, from the bootstrap's dispatcher launch message, to paste into a new OMP session on my computer. Report every 30 minutes on your lane board to otto-lead, whose board is https://github.com/banodoco/otto/issues/174.
+You are boards-hosts-orchestrator for the boards-and-hosts lane of Otto's dispatch mechanism release in banodoco/otto. Read dev/releases/dispatch-mechanism.md on main, then dev/releases/dispatch-mechanism/briefs/boards-and-hosts.md and the bootstrap it links, dispatcher option and Lane launch first. The brief is your whole job. First use lane board #176, push both project branches from main, and open and merge your records PR as Lane launch says. Set your check-in at :17 and :47. Then give me the dispatcher's LAUNCH, from the bootstrap's dispatcher launch message, to paste into a new OMP session on my computer. Report every 30 minutes on your lane board to otto-lead, whose board is https://github.com/banodoco/otto/issues/174. For this release check the registered dispatcher generation before starting work. Only an explicit GO for a declared RS1 or R row and a new review reservation permit a reviewer. No fresh reviewers for ordinary tasks or corrections. Read the dispatcher option's launch checks on every recovery.
 ~~~
 
 The owner's launch message as sent also said to create one Claude cloud worker each for HB-1 and DS-1. The owner corrected that on 10 December 2026: the dispatcher launches every task worker, HB-1 and DS-1 included, and the orchestrator creates none.

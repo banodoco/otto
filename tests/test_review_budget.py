@@ -1,0 +1,159 @@
+"""One coordinator, independent callers, actual dispatch-mechanism packs."""
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import redirect_stdout
+import io
+import json
+import re
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
+    import review_budget as budget
+
+REQUEST = dict(project="agent-hosts-and-boards", row="R", round=1,
+               reviewer="reviewer-1", base="a" * 40, head="b" * 40)
+REPORT = "https://github.com/banodoco/otto/issues/132#issuecomment-123"
+
+
+class ReviewBudgetTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.directory = Path(temp.name).resolve()
+        self.head = REQUEST["head"]
+        self.source = "c" * 40
+        self.load_pack(REQUEST["project"])
+        self.enterContext(patch.object(budget, "git", side_effect=self.git))
+
+    def load_pack(self, project):
+        path = ROOT / "dev" / "projects" / project
+        self.inputs = (path / "inputs.md").read_text(encoding="utf-8")
+        tasks = (path / "tasks.md").read_text(encoding="utf-8")
+        # Model the moment before R even after the canonical pack closes.
+        self.inputs = re.sub(r"\bR is consumed,? 1 of 1", "R is unused, 0 of 1", self.inputs)
+        self.tasks = "\n".join(
+            line.rstrip("|").rsplit("|", 1)[0] + "| [ ] rounds used: 0 of 1 |"
+            if line.startswith("| R ") else line.replace("| [ ]", "| [x]")
+            for line in tasks.splitlines())
+        self.project = project
+
+    def git(self, command, *args):
+        if command == "rev-parse":
+            refs = {"--git-common-dir": str(self.directory),
+                    "refs/remotes/origin/main^{commit}": self.source,
+                    f"refs/remotes/origin/project/{self.project}^{{commit}}": self.head}
+            return refs[args[-1]]
+        if command == "show":
+            directory = f"{self.source}:dev/projects/{self.project}"
+            return {directory + "/inputs.md": self.inputs, directory + "/tasks.md": self.tasks}[args[0]]
+        self.assertEqual(command, "merge-base")
+        if args != ("--is-ancestor", REQUEST["base"], self.head):
+            raise ValueError("unrelated range")
+        return ""
+
+    def start(self, **changes):
+        return budget.run("start", dict(REQUEST, **changes), {})
+
+    def test_real_packs_preserve_final_round_after_stop(self):
+        for project in budget.PROJECTS:
+            with self.subTest(project=project):
+                self.load_pack(project)
+                with self.assertRaises(ValueError):
+                    self.start(project=project, row="RS1")
+                self.assertTrue(self.start(project=project, reviewer=project)["launch"])
+
+    def test_reject_ordinary_cards_aliases_and_forged_limits(self):
+        for row in ("HB-3", "RS1.1", "proof", "R2", "r"):
+            with self.assertRaises(ValueError):
+                self.start(row=row)
+        for changes in (dict(project="../agent-hosts-and-boards"), dict(round=0),
+                        dict(round=2), dict(head="deadbee"), dict(head="d" * 40),
+                        dict(base=self.head), dict(base="e" * 40)):
+            with self.assertRaises(ValueError):
+                self.start(**changes)
+        self.tasks = self.tasks.replace("rounds used: 0 of 1", "rounds used: 0 of 2")
+        with self.assertRaises(ValueError):
+            self.start()
+        self.load_pack(REQUEST["project"])
+        self.inputs = ""
+        with self.assertRaises(ValueError):
+            self.start()
+
+    def test_declared_dependencies_block_launch(self):
+        self.tasks = "\n".join(line.replace("[x]", "[ ]") if line.startswith("| HB-8 ")
+                               else line for line in self.tasks.splitlines())
+        with self.assertRaisesRegex(ValueError, "HB-8"):
+            self.start()
+
+    def test_a_real_stop_then_a_distinct_final_reviewer(self):
+        # Exercise the initial state before RS1, which has already run in all four packs.
+        self.inputs = "**Review rounds:** RS1 and R, one round each (owner, recorded)."
+        self.tasks = "\n".join(
+            line.rstrip("|").rsplit("|", 1)[0] + "| [ ] rounds used: 0 of 1 |"
+            if line.startswith("| RS1 ") else line for line in self.tasks.splitlines())
+        with self.assertRaisesRegex(ValueError, "RS1"):
+            self.start()
+        self.assertTrue(self.start(row="RS1")["launch"])
+        self.load_pack(REQUEST["project"])
+        with self.assertRaisesRegex(ValueError, "fresh reviewer"):
+            self.start()
+        self.assertTrue(self.start(reviewer="another")["launch"])
+
+    def test_concurrent_retries_authorize_one_launch_and_cannot_reset(self):
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            results = list(pool.map(lambda _: self.start(), range(10)))
+        self.assertEqual(sum(r["launch"] for r in results), 1)
+        self.assertEqual(len({r["receipt"] for r in results}), 1)
+        with self.assertRaises(ValueError):
+            self.start(reviewer="another")
+        self.head = "f" * 40
+        with self.assertRaises(ValueError):
+            self.start(head=self.head)
+
+    def test_receipt_identity_replays_and_conflicts(self):
+        start = self.start()
+        proof = dict(receipt=start["receipt"], report=REPORT, result="HOLD")
+        with self.assertRaises(ValueError):
+            budget.run("verify", REQUEST, proof)
+        for changes in (dict(row="RS1"), dict(round=2), dict(reviewer="other"),
+                        dict(base="e" * 40), dict(head="e" * 40)):
+            with self.assertRaises(ValueError):
+                budget.run("verdict", dict(REQUEST, **changes), proof)
+        for changes in (dict(receipt="bogus"), dict(report="not-a-report")):
+            with self.assertRaises(ValueError):
+                budget.run("verdict", REQUEST, dict(proof, **changes))
+        self.head = "d" * 40
+        with self.assertRaises(ValueError):
+            budget.run("verdict", REQUEST, proof)
+        self.head = REQUEST["head"]
+        verdict = budget.run("verdict", REQUEST, proof)
+        self.assertEqual(verdict["result"], "HOLD")
+        self.assertFalse(verdict["launch"])
+        self.assertFalse(self.start()["launch"])
+        state = self.directory / "otto-review-budget.sqlite3"
+        before = state.read_bytes()
+        for action in ("verdict", "verify"):
+            self.assertEqual(budget.run(action, REQUEST, proof), verdict)
+            for changes in (dict(result="ACCEPT"), dict(report=REPORT + "9")):
+                with self.assertRaises(ValueError):
+                    budget.run(action, REQUEST, dict(proof, **changes))
+        self.assertEqual(before, state.read_bytes())
+
+    def test_cli_round_trip(self):
+        args = [v for k, value in REQUEST.items() for v in ("--" + k, str(value))]
+
+        def invoke(action, *extra):
+            output = io.StringIO()
+            with redirect_stdout(output):
+                self.assertEqual(budget.main([action, *args, *extra]), 0)
+            return json.loads(output.getvalue())
+
+        start = invoke("start")
+        self.assertTrue(start["launch"])
+        self.assertFalse(invoke("start")["launch"])
+        evidence = ["--receipt", start["receipt"], "--result", "ACCEPT", "--report", REPORT]
+        self.assertEqual(invoke("verdict", *evidence), invoke("verify", *evidence))

@@ -1,0 +1,171 @@
+"""Reserve one declared dispatch-mechanism review or bind its verdict.
+
+Run in the trusted dispatcher checkout after fetching origin/main and the
+project branch. Use the same checkout (or linked worktree) for every operation.
+Only a successful start with launch=true allows opening the named reviewer,
+and the lane GO is still required. Reconcile a lost response with the Lead.
+This command never opens a chat, fetches a report or edits the project pack.
+"""
+import argparse
+from contextlib import closing
+import json
+from pathlib import Path
+import re
+import secrets
+import sqlite3
+import subprocess
+import sys
+from urllib.parse import urlsplit
+
+if __package__:
+    from .check_review_limits import PROJECTS, parse
+else:
+    from check_review_limits import PROJECTS, parse
+
+
+def git(*args):
+    result = subprocess.run(["git", "--no-replace-objects", *args],
+                            capture_output=True, text=True)
+    if result.returncode:
+        raise ValueError(result.stderr.strip() or "missing history or invalid review range")
+    return result.stdout.strip()
+
+
+def require_ready(tasks, row):
+    """Use the declared predecessors, not every card (some follow R)."""
+    cards = {}
+    for line in tasks.splitlines():
+        if not line.startswith("|"):
+            continue
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if len(cells) != 6 or not cells[0]:
+            raise ValueError("malformed task row")
+        task = cells[0].split()[0]
+        if task in cards:
+            raise ValueError(f"duplicate task {task}")
+        cards[task] = cells
+    if row not in cards or cards[row][1] != "S":
+        raise ValueError("missing declared review row")
+    needs = {key.strip() for key in cards[row][2].split(",")}
+    if row == "R":
+        needs.add("RS1")
+        needs.update(key for key in cards if key.startswith("RS1."))
+    waiting = sorted(key for key in needs if key not in cards
+                     or not cards[key][-1].startswith("[x]"))
+    if waiting:
+        raise ValueError("open or missing review dependencies: " + ", ".join(waiting))
+
+
+def authority(request):
+    """Candidate files never supply the limits or task completion record."""
+    project, row = request["project"], request["row"]
+    source = git("rev-parse", "--verify", "refs/remotes/origin/main^{commit}")
+    directory = f"{source}:dev/projects/{project}"
+    inputs = git("show", directory + "/inputs.md")
+    tasks = git("show", directory + "/tasks.md")
+    used, limit = parse(inputs, tasks)[row]
+    if used >= limit or request["round"] != used + 1:
+        raise ValueError(f"{row}: expected next available round, used {used} of {limit}")
+    require_ready(tasks, row)
+    head = git("rev-parse", "--verify", f"refs/remotes/origin/project/{project}^{{commit}}")
+    if request["head"] != head or request["base"] == head:
+        raise ValueError("review requires a nonempty range ending at the fetched project head")
+    git("merge-base", "--is-ancestor", request["base"], head)
+    return source
+
+
+def record(db, action, request, evidence):
+    """One reservation per project/stop/round, independent of head or session."""
+    if action == "start":
+        db.execute("""CREATE TABLE IF NOT EXISTS reviews (
+            project TEXT NOT NULL, stop TEXT NOT NULL, round INTEGER NOT NULL,
+            reviewer TEXT NOT NULL UNIQUE, base TEXT NOT NULL, head TEXT NOT NULL,
+            source TEXT NOT NULL, receipt TEXT NOT NULL UNIQUE,
+            result TEXT, report TEXT UNIQUE,
+            PRIMARY KEY (project, stop, round))""")
+    key = request["project"], request["row"], request["round"]
+    identity = request["reviewer"], request["base"], request["head"]
+    existing = db.execute("""SELECT reviewer, base, head, source, receipt, result, report
+                             FROM reviews WHERE project=? AND stop=? AND round=?""",
+                          key).fetchone()
+    if existing is None:
+        if action != "start":
+            raise ValueError("no prior review reservation")
+        if db.execute("SELECT 1 FROM reviews WHERE reviewer=?", (request["reviewer"],)).fetchone():
+            raise ValueError("each review round requires a fresh reviewer")
+        source = authority(request)
+        receipt = secrets.token_hex(24)
+        db.execute("INSERT INTO reviews VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)",
+                   (*key, *identity, source, receipt))
+        return dict(request, source=source, receipt=receipt, launch=True)
+
+    reviewer, base, head, source, receipt, result, report = existing
+    if identity != (reviewer, base, head):
+        raise ValueError("round already reserved for another reviewer or range")
+    if action != "start":
+        if evidence["receipt"] != receipt:
+            raise ValueError("receipt does not match the reservation")
+        if result is None and action == "verdict":
+            # Never accept a stale head or an allowance already closed on main.
+            authority(request)
+            result, report = evidence["result"], evidence["report"]
+            db.execute("UPDATE reviews SET result=?, report=? WHERE receipt=?",
+                       (result, report, receipt))
+        elif (result, report) != (evidence["result"], evidence["report"]):
+            raise ValueError("missing or conflicting recorded verdict")
+    return dict(request, source=source, receipt=receipt, launch=False,
+                result=result, report=report)
+
+
+def run(action, request, evidence):
+    if request["project"] not in PROJECTS or request["row"] not in ("RS1", "R"):
+        raise ValueError("only a declared dispatch-mechanism review can be reserved")
+    if request["round"] != 1:
+        raise ValueError("each declared stop allows only round 1")
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,159}", request["reviewer"]):
+        raise ValueError("expected a single reviewer session identifier")
+    if not all(re.fullmatch("[0-9a-f]{40}", request[key]) for key in ("base", "head")):
+        raise ValueError("expected full base and head commit SHAs")
+    if action != "start":
+        if evidence["result"] not in ("ACCEPT", "HOLD"):
+            raise ValueError("expected ACCEPT or HOLD")
+        report = urlsplit(evidence["report"])
+        if (report.scheme != "https" or not report.hostname or not report.path.strip("/")
+                or re.search(r"\s", evidence["report"])):
+            raise ValueError("expected an HTTPS report URL")
+    common = git("rev-parse", "--path-format=absolute", "--git-common-dir")
+    journal = Path(common) / "otto-review-budget.sqlite3"
+    mode = {"start": "rwc", "verdict": "rw", "verify": "ro"}[action]
+    with closing(sqlite3.connect(f"{journal.as_uri()}?mode={mode}", uri=True)) as db:
+        with db:
+            if action != "verify":
+                db.execute("BEGIN IMMEDIATE")
+            return record(db, action, request, evidence)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    commands = parser.add_subparsers(dest="action", required=True)
+    for action in ("start", "verdict", "verify"):
+        command = commands.add_parser(action, allow_abbrev=False)
+        for key in ("project", "row", "base", "head", "reviewer"):
+            command.add_argument("--" + key, required=True)
+        command.add_argument("--round", type=int, required=True)
+        if action != "start":
+            command.add_argument("--receipt", required=True)
+            command.add_argument("--result", required=True, choices=("ACCEPT", "HOLD"))
+            command.add_argument("--report", required=True)
+    args = vars(parser.parse_args(argv))
+    action = args.pop("action")
+    evidence = {k: args.pop(k) for k in ("receipt", "result", "report") if k in args}
+    try:
+        output = run(action, args, evidence)
+    except (ValueError, OSError, sqlite3.Error) as exc:
+        print(json.dumps({"launch": False, "error": str(exc)}), file=sys.stderr)
+        return 1
+    print(json.dumps(output, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

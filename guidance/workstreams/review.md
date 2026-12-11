@@ -86,6 +86,10 @@ Review rounds are proportional, not a default ritual: where the accepted plan se
 
 Follow [review and promotion](../operating-contract.md#review-and-promotion) and the plan's [chosen stops](plan.md#choose-review-stops).
 
+**Classify by the work requested.** Asking a separate reviewer to judge correctness or approve a correction consumes a round, including a request called proof, a recheck or a continuation. A manager inspecting a diff and rerunning specified tests is bounded verification. A correction, new commit, new name, replacement session or changed route never replenishes an allowance. Only a recorded owner amendment to the accepted plan can authorize another stop or raise the limit. Keep ordinary authorized contribution review separate.
+
+Before opening a reviewer, reconcile the approved row, remaining count, exact range, independence and prior reservations. Reserve the round once. If a launch has an unknown outcome, reconcile that reservation before acting. Record the verdict against that same reservation. At the limit, prove kept findings with their focused checks and escalate anything unresolved. Never require a new independent ACCEPT to close each fix.
+
 ## Run declared round
 
 An accepted plan may also set a review stop after a load-bearing part (see [choose review stops](plan.md#choose-review-stops)); a stop follows this same protocol on that part's integrated result, with its own agreed rounds, and the tasks built on it wait for it. The declared final review runs after required scoped checks and before publishing or closing, by the `completion_reviewer`. The plan records how many rounds at most; use [review-round guidance](../settings.md#review-round-guidance) for the recommendation and the owner's actual agreement. Each finding comes back as a task card (outcome, route, scope, dependencies, focused proof) and is done before the next round.
