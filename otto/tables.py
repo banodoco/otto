@@ -269,7 +269,8 @@ def select_table(text: str, *, owner, table: str, header: tuple[str, ...],
         raise LocatedError(
             location,
             f"unexpected table header {found!r} in {canonical} "
-            f"(scope {scope_text}, table {table!r}){matched_text}")
+            f"(scope {scope_text}, table {table!r}); expected header "
+            f"{header!r}{matched_text}")
     if not matched:
         where = scope_location or SourceLocation(canonical, source.line)
         raise LocatedError(
