@@ -4813,7 +4813,16 @@ class DeclaredScheduleTest(unittest.TestCase):
                     t2 = self.readback(next_plan, native_id="delayed-extra", observed_at=at + 2)
                     successor = Binding.from_dict(nominated.to_dict())
                     successor.created_at = at + 3
-                    self.assertTrue(self._handover_retire(store, b, successor, transfer))
+                    if transfer:
+                        # Make the actual owner retirement witness later than
+                        # T1; otherwise the wall clock in this synthetic future
+                        # timeline would independently qualify the T0.5 fact.
+                        self.assertTrue(store.record_custody_transfer(b.binding_id, 1, 2,
+                            b.governing_owner, b.governing_owner, b.session, "fixture: writer retired",
+                            old_writer_evidence_at=at + 3, new_writer=successor.session,
+                            changes_evidence="fixture: accounted changes", confirmation_evidence="fixture: owner"))
+                    else:
+                        self.assertTrue(self._handover_retire(store, b, successor, transfer))
                     fresh = BindingStore(Path(tmp))
                     self.assertFalse(fresh.record_schedule_installation(next_plan, {**t2, "observed_at": at + .5}))
                     self.assertFalse(fresh.record_schedule_installation(next_plan, {**t2, "session": "unrelated"}))
@@ -5461,6 +5470,654 @@ class DeclaredScheduleTest(unittest.TestCase):
             self.assertTrue(store.record_schedule_installation(next_plan, self.readback(
                 next_plan, observed_at=rebound["observed_at"] + 1)))
             self.assertEqual(backend.create_calls, 2)
+
+    def _replay_matrix_snapshot(self, store, binding_id, generation, initial=None):
+        """Authority-bearing state only: audit projections may differ by arrival."""
+        def read(d):
+            rows = BindingStore._generation_assignments_in(d, binding_id, generation)
+            result = []
+            for key in sorted(rows):
+                row = BindingStore._schedule_assignment_in(d, key)
+                tasks = sorted(BindingStore._assignment_task_ids_in(d, key))
+                task_states = []
+                for native in tasks:
+                    replay = BindingStore._task_replay_in(d, key, native)
+                    receipt = replay["receipt"]
+                    if receipt and receipt["state"] == "rebound" and not BindingStore._carry_qualified_in(
+                            d, key, native, receipt):
+                        receipt = None
+                    # The controller namespace differs between independent
+                    # fixtures, but the exact native evidence is fixed.
+                    effect = None if receipt is None else (
+                        receipt["state"], receipt["previous"], receipt["observed_at"],
+                        receipt.get("successor"), receipt.get("successor_readback"))
+                    task_states.append((native, effect, replay["ambiguous"],
+                        sorted(replay["anchors"], key=lambda o: json.dumps(o, sort_keys=True))))
+                carry = BindingStore._schedule_disposition_in(d, key)
+                inception = row["created_at"]
+                if initial is not None:
+                    # Each fixture registers its initial writer at a different
+                    # wall-clock time. Check that exact original boundary, then
+                    # compare the scheduler facts across the independent stores.
+                    self.assertEqual(inception, initial)
+                    inception = "unchanged-initial-boundary"
+                result.append((key, inception, task_states,
+                    carry.get("successor_readback") if carry and carry["state"] == "rebound" else None,
+                    BindingStore._schedule_accounted_in(d, key=key)))
+            return result
+        return (store.transact(read, save=False), store.schedule_accounted(binding_id, generation),
+                store.schedule_coverage(binding_id, generation), store.schedule_accounting_issue(binding_id, generation))
+
+    def _replay_matrix_import(self, tmp, store, actions):
+        for action in actions:
+            action(store)
+            store = BindingStore(Path(tmp))
+        return store
+
+    def _replay_matrix_transfer(self, store, old, successor, at):
+        return store.record_custody_transfer(old.binding_id, old.generation, successor.generation,
+            old.governing_owner, old.governing_owner, old.session, "fixture: writer retired",
+            old_writer_evidence_at=at, new_writer=successor.session,
+            changes_evidence="fixture: accounted changes", confirmation_evidence="fixture: owner")
+
+    def _replay_matrix_public(self, tmp, backend, store, binding, table, observed, expected):
+        """The real CLI and read-only adapter must agree, without native effects."""
+        import io
+        from contextlib import redirect_stdout
+        from otto.cli import main
+        adapter = OmpRelayAdapter(backend=backend, store=store)
+        slot_file, readback_file = Path(tmp) / "matrix-slots.json", Path(tmp) / "matrix-readback.json"
+        slot_file.write_text(json.dumps(table))
+        readback_file.write_text(json.dumps(observed))
+        common = ["host", "schedule", "--binding-id", binding.binding_id, "--session", binding.session,
+                  "--generation", str(binding.generation), "--state-dir", tmp, "--slot-table", str(slot_file),
+                  "--readback", str(readback_file), "--json"]
+        before = store.path.read_bytes()
+        effects = (backend.create_calls, list(backend.sent), list(backend.close_calls))
+        result = adapter.schedule(binding, table, installed=observed)
+        self.assertEqual(result["installation"]["status"], expected, result)
+        out = io.StringIO()
+        with patch("otto.hosts.get_adapter", return_value=adapter), redirect_stdout(out):
+            self.assertEqual(main(common), {"match": 0, "drift": 1, "unknown": 3}[expected], out.getvalue())
+        self.assertEqual(json.loads(out.getvalue()), result)
+        self.assertEqual(store.path.read_bytes(), before)
+        self.assertEqual((backend.create_calls, backend.sent, backend.close_calls), effects)
+        return result["installation"]
+
+    def test_replay_matrix_m01_m02_m09_later_rebind_nomination_and_absence(self):
+        from itertools import permutations
+        from otto.hosts.schedule import plan_schedule
+        at = time.time() + 60
+        for include_absence in (False, True):
+            expected = None
+            events = "NRB" + ("V" if include_absence else "")
+            for order in permutations(events):
+                # Before either exact assignment basis, B/V cannot be authenticated.
+                if order[0] not in "NR":
+                    continue
+                with self.subTest(order=order), tempfile.TemporaryDirectory() as tmp:
+                    adapter, backend, store = make(tmp)
+                    b, table = self.fixture()
+                    self.assertEqual(adapter.start(b).status, DeliveryStatus.ACCEPTED)
+                    plan = plan_schedule(b, table)
+                    successor, _, next_plan = self._handover_successor(b, table, 2, "next", transfer=True)
+                    a = self.readback(plan, observed_at=at)
+                    rebound = self.readback(next_plan, observed_at=at + 4)
+                    extra = self.readback(next_plan, native_id="extra", observed_at=at + 3.5)
+                    too_early = {**extra, "native_id": "pre-all-bases", "observed_at": at + 2}
+                    self.assertTrue(store.record_schedule_installation(plan, a))
+                    actions = {"N": lambda st: self._replay_matrix_transfer(st, b, successor, at + 3),
+                        "R": lambda st: self._handover_rebind(st, b, a, next_plan, rebound),
+                        "B": lambda st: st.record_schedule_installation(next_plan, extra),
+                        "V": lambda st: confirm_absence(st, successor, at=at + 3.25)}
+                    store = self._replay_matrix_import(tmp, store, [actions[e] for e in order])
+                    self.assertFalse(store.record_schedule_installation(next_plan, too_early))
+                    store = BindingStore(Path(tmp))
+                    self.assertEqual(store.schedule_assignment_inception(b.binding_id, 2),
+                                     at + (3.25 if include_absence else 3.5))
+                    snapshot = self._replay_matrix_snapshot(store, b.binding_id, 2)
+                    tasks = snapshot[0][0][2]
+                    self.assertEqual({t[0] for t in tasks}, {extra["native_id"], rebound["native_id"]})
+                    self.assertFalse(store.schedule_accounted(b.binding_id, 2))
+                    self.assertFalse(store.put_binding(successor))
+                    self.assertEqual(OmpRelayAdapter(backend=backend, store=store).start(successor).status,
+                                     DeliveryStatus.REFUSED)
+                    self.assertEqual(backend.create_calls, 1)
+                    if include_absence:
+                        self.assertEqual(len(store.schedule_evidence_history(b.binding_id, 2)["absences"]), 1)
+                    if expected is None:
+                        expected = snapshot
+                    else:
+                        self.assertEqual(snapshot, expected)
+                    store = self._replay_matrix_import(tmp, store, [actions[e] for e in order])
+                    self.assertEqual(self._replay_matrix_snapshot(store, b.binding_id, 2), snapshot)
+                    self.assertFalse(store.put_binding(successor))
+                    self.assertTrue(self._handover_disable(store, successor, extra, at + 5))
+                    store = BindingStore(Path(tmp))
+                    self.assertTrue(store.put_binding(successor))
+                    self.assertEqual(OmpRelayAdapter(backend=backend, store=store).start(successor).status,
+                                     DeliveryStatus.ACCEPTED)
+                    self.assertEqual(store.schedule_installation(b.binding_id, 2), rebound)
+                    self.assertEqual(backend.create_calls, 1)
+                    self.assertEqual(backend.sent, [])
+
+    def test_replay_matrix_m06_m08_m10_original_pending_absence_and_disable(self):
+        from otto.hosts.schedule import plan_schedule
+        at = time.time() + 60
+        expected = None
+        for pending_first in (True, False):
+            with self.subTest(pending_first=pending_first), tempfile.TemporaryDirectory() as tmp:
+                adapter, backend, store = make(tmp)
+                b, table = self.fixture()
+                self.assertEqual(adapter.start(b).status, DeliveryStatus.ACCEPTED)
+                plan = plan_schedule(b, table)
+                successor, next_table, next_plan = self._handover_successor(b, table, 2, "next", transfer=True)
+                a = self.readback(plan, observed_at=at)
+                rebound = self.readback(next_plan, observed_at=at + 1)
+                extra = self.readback(next_plan, native_id="extra", observed_at=at + 2.1)
+                self.assertTrue(store.record_schedule_installation(plan, a))
+                self.assertTrue(self._replay_matrix_transfer(store, b, successor, at + 3))
+                actions = [lambda st: confirm_absence(st, successor, at=at + 2),
+                    lambda st: st.record_schedule_installation(next_plan, extra),
+                    lambda st: self._handover_disable(st, successor, extra, at + 2.4)]
+                rebind = lambda st: self._handover_rebind(st, b, a, next_plan, rebound)
+                if pending_first:
+                    store = self._replay_matrix_import(tmp, store, actions)
+                    history = store.schedule_evidence_history(b.binding_id, 2)
+                    self.assertEqual(len(history["absences"]), 1)
+                    self.assertEqual(len(history["settlements"]), 1)
+                    self.assertEqual(store.schedule_coverage(b.binding_id, 2), "unknown")
+                    self.assertFalse(store.schedule_accounted(b.binding_id, 2))
+                    self.assertFalse(store.put_binding(successor))
+                    store = self._replay_matrix_import(tmp, store, [rebind])
+                    self.assertEqual(store.schedule_evidence_history(b.binding_id, 2)["absences"], history["absences"])
+                    self.assertEqual(store.schedule_evidence_history(b.binding_id, 2)["settlements"], history["settlements"])
+                else:
+                    store = self._replay_matrix_import(tmp, store, [rebind, *actions])
+                self.assertEqual(store.schedule_assignment_inception(b.binding_id, 2), at + 1)
+                self.assertFalse(store.schedule_accounted(b.binding_id, 2))  # absence cannot settle A
+                snapshot = self._replay_matrix_snapshot(store, b.binding_id, 2)
+                if expected is None:
+                    expected = snapshot
+                else:
+                    self.assertEqual(snapshot, expected)
+                history = store.schedule_evidence_history(b.binding_id, 2)
+                store = self._replay_matrix_import(tmp, store, [rebind, *actions])
+                self.assertEqual(self._replay_matrix_snapshot(store, b.binding_id, 2), snapshot)
+                self.assertEqual(store.schedule_evidence_history(b.binding_id, 2)["absences"], history["absences"])
+                self.assertEqual(store.schedule_evidence_history(b.binding_id, 2)["settlements"], history["settlements"])
+                self.assertTrue(store.put_binding(successor))
+                store = BindingStore(Path(tmp))
+                self.assertEqual(OmpRelayAdapter(backend=backend, store=store).start(successor).status,
+                                 DeliveryStatus.ACCEPTED)
+                self._replay_matrix_public(tmp, backend, store, successor, next_table,
+                    {**rebound, "observed_at": at + 1.5}, "unknown")
+                self._replay_matrix_public(tmp, backend, store, successor, next_table,
+                    {**rebound, "observed_at": at + 2.5}, "match")
+
+    def test_replay_matrix_m03_m05_earliest_of_multiple_witnesses(self):
+        from otto.hosts.schedule import plan_schedule
+        at = time.time() + 60
+        expected = None
+        for reverse in (True, False):
+            for observations_first in (True, False):
+                with self.subTest(reverse=reverse, observations_first=observations_first), tempfile.TemporaryDirectory() as tmp:
+                    adapter, backend, store = make(tmp)
+                    b, table = self.fixture()
+                    self.assertEqual(adapter.start(b).status, DeliveryStatus.ACCEPTED)
+                    plan = plan_schedule(b, table)
+                    second, _, next_plan = self._handover_successor(b, table, 2, "next", transfer=True)
+                    a = self.readback(plan, observed_at=at)
+                    t1, t4 = (self.readback(next_plan, observed_at=at + n) for n in (1, 4))
+                    extra = self.readback(next_plan, native_id="extra", observed_at=at + 2)
+                    early = {**extra, "native_id": "pre-all-bases", "observed_at": at + .5}
+                    self.assertTrue(store.record_schedule_installation(plan, a))
+                    self.assertTrue(self._replay_matrix_transfer(store, b, second, at + 3))
+                    witnesses = [lambda st: self._handover_rebind(st, b, a, next_plan, t1),
+                                 lambda st: self._handover_rebind(st, b, a, next_plan, t4)]
+                    if reverse:
+                        witnesses.reverse()
+                    observations = [lambda st: st.record_schedule_installation(next_plan, extra),
+                                    lambda st: st.record_schedule_installation(next_plan, early)]
+                    actions = observations + witnesses if observations_first else witnesses + observations
+                    store = self._replay_matrix_import(tmp, store, actions)
+                    self.assertEqual(store.schedule_assignment_inception(b.binding_id, 2), at + 1)
+                    self.assertFalse(store.record_schedule_installation(next_plan, early))
+                    snapshot = self._replay_matrix_snapshot(store, b.binding_id, 2)
+                    self.assertEqual({t[0] for t in snapshot[0][0][2]}, {extra["native_id"], t4["native_id"]})
+                    self.assertFalse(store.put_binding(second))
+                    if expected is None:
+                        expected = snapshot
+                    else:
+                        self.assertEqual(snapshot, expected)
+                    store = self._replay_matrix_import(tmp, store, actions)
+                    self.assertEqual(self._replay_matrix_snapshot(store, b.binding_id, 2), snapshot)
+                    self.assertTrue(self._handover_disable(store, second, extra, at + 5))
+                    store = BindingStore(Path(tmp))
+                    self.assertTrue(store.put_binding(second))
+                    self.assertEqual(store.schedule_installation(b.binding_id, 2), t4)
+                    self.assertEqual(backend.create_calls, 1)
+
+    def test_replay_matrix_m03_m04_m05_m20_m21_lifecycle_and_earlier_witness(self):
+        from otto.hosts.schedule import plan_schedule
+        at = time.time() + 60
+        for phase in ("provisional", "prepared", "active", "archived"):
+            expected = None
+            for pending_first in (True, False):
+                with self.subTest(phase=phase, pending_first=pending_first), tempfile.TemporaryDirectory() as tmp:
+                    adapter, backend, store = make(tmp)
+                    b, table = self.fixture()
+                    self.assertEqual(adapter.start(b).status, DeliveryStatus.ACCEPTED)
+                    plan = plan_schedule(b, table)
+                    successor, next_table, next_plan = self._handover_successor(b, table, 2, "next")
+                    a = self.readback(plan, observed_at=at)
+                    t1, t4 = (self.readback(next_plan, observed_at=at + n) for n in (1, 4))
+                    extra = self.readback(next_plan, native_id="extra", observed_at=at + 2)
+                    early = {**extra, "native_id": "pre-all-bases", "observed_at": at + .5}
+                    self.assertTrue(store.record_schedule_installation(plan, a))
+                    self.assertTrue(self._handover_rebind(store, b, a, next_plan, t4))
+                    self.assertTrue(confirm_retirement(store, b))
+                    store = BindingStore(Path(tmp))
+                    if phase != "provisional":
+                        self.assertTrue(store.put_binding(successor))
+                    if phase in ("active", "archived"):
+                        self.assertEqual(OmpRelayAdapter(backend=backend, store=store).start(successor).status,
+                                         DeliveryStatus.ACCEPTED)
+                    current = successor
+                    if phase == "archived":
+                        self.assertTrue(self._handover_disable(store, successor, t4, at + 5))
+                        self.assertTrue(confirm_retirement(store, successor))
+                        current, _, _ = self._handover_successor(successor, next_table, 3, "third")
+                        self.assertTrue(store.put_binding(current))
+                        self.assertEqual(OmpRelayAdapter(backend=backend, store=store).start(current).status,
+                                         DeliveryStatus.ACCEPTED)
+                    observations = [lambda st: st.record_schedule_installation(next_plan, extra),
+                                    lambda st: st.record_schedule_installation(next_plan, early)]
+                    witness = lambda st: self._handover_rebind(st, b, a, next_plan, t1)
+                    actions = observations + [witness] if pending_first else [witness, *observations]
+                    store = self._replay_matrix_import(tmp, store, actions)
+                    self.assertFalse(store.record_schedule_installation(next_plan, early))
+                    store = BindingStore(Path(tmp))
+                    self.assertEqual(store.schedule_assignment_inception(b.binding_id, 2), at + 1)
+                    snapshot = self._replay_matrix_snapshot(store, b.binding_id, 2)
+                    self.assertEqual({t[0] for t in snapshot[0][0][2]}, {extra["native_id"], t4["native_id"]})
+                    self.assertFalse(store.schedule_accounted(b.binding_id, 2))
+                    if expected is None:
+                        expected = snapshot
+                    else:
+                        self.assertEqual(snapshot, expected)
+                    store = self._replay_matrix_import(tmp, store, actions + [lambda st: self._handover_rebind(st, b, a, next_plan, t4)])
+                    self.assertEqual(self._replay_matrix_snapshot(store, b.binding_id, 2), snapshot)
+                    adapter = OmpRelayAdapter(backend=backend, store=store)
+                    count = backend.create_calls
+                    if phase in ("provisional", "prepared"):
+                        if phase == "provisional":
+                            self.assertFalse(store.put_binding(successor))
+                        else:
+                            self.assertFalse(store.first_custody_ready(store.get_binding(b.binding_id)))
+                        self.assertEqual(adapter.start(successor).status, DeliveryStatus.REFUSED)
+                    else:
+                        self.assertEqual(adapter.start(current).status, DeliveryStatus.ACCEPTED)
+                    self.assertEqual(backend.create_calls, count)
+                    if phase == "archived":
+                        # Established generation three can operate, but its
+                        # next handover must account for the newly qualified
+                        # archived generation-two obligation.
+                        self.assertTrue(confirm_absence(store, current, at=at + 5.5))
+                        self.assertTrue(confirm_retirement(store, current))
+                        fourth, _, _ = self._handover_successor(current, next_table, 4, "fourth")
+                        self.assertFalse(store.put_binding(fourth))
+                    self.assertTrue(self._handover_disable(store, successor, extra, at + 6))
+                    store = BindingStore(Path(tmp))
+                    if phase == "archived":
+                        self.assertTrue(store.put_binding(fourth))
+                    if phase == "provisional":
+                        self.assertTrue(store.put_binding(successor))
+                    if phase != "archived":
+                        self.assertEqual(OmpRelayAdapter(backend=backend, store=store).start(successor).status,
+                                         DeliveryStatus.ACCEPTED)
+                    self.assertEqual(store.schedule_assignment_inception(b.binding_id, 2), at + 1)
+                    self.assertEqual(backend.sent, [])
+
+    def test_replay_matrix_m11_m12_m13_m22_temporal_public_diagnosis(self):
+        from otto.hosts.schedule import plan_schedule
+        at = time.time() + 60
+        for rebind in (False, True):
+            for drift in (False, True):
+                expected = None
+                for reverse in (False, True):
+                    with self.subTest(rebind=rebind, drift=drift, reverse=reverse), tempfile.TemporaryDirectory() as tmp:
+                        adapter, backend, store = make(tmp)
+                        b, table = self.fixture()
+                        self.assertEqual(adapter.start(b).status, DeliveryStatus.ACCEPTED)
+                        initial = store.schedule_assignment_inception(b.binding_id, 1)
+                        plan = plan_schedule(b, table)
+                        successor, _, next_plan = self._handover_successor(b, table, 2, "next")
+                        t1 = self.readback(plan, observed_at=at)
+                        t4 = self.readback(plan, observed_at=at + 4,
+                            **({"native_expression": "17 * * * *"} if drift else {}))
+                        rebound = self.readback(next_plan, observed_at=at + 3)
+                        self.assertTrue(store.record_schedule_installation(plan, t1))
+                        actions = [lambda st: (self._handover_rebind(st, b, t1, next_plan, rebound) if rebind else
+                                               self._handover_disable(st, b, t1, at + 3)),
+                                   lambda st: st.record_schedule_installation(plan, t4)]
+                        store = self._replay_matrix_import(tmp, store, actions[::-1] if reverse else actions)
+                        self.assertFalse(store.schedule_accounted(b.binding_id, 1))
+                        observed = self.readback(plan, observed_at=at + 5)
+                        snapshot = self._replay_matrix_snapshot(store, b.binding_id, 1, initial)
+                        diagnosis = self._replay_matrix_public(tmp, backend, store, b, table, observed, "unknown")
+                        if expected is None:
+                            expected = snapshot, diagnosis
+                        else:
+                            self.assertEqual((snapshot, diagnosis), expected)
+                        store = self._replay_matrix_import(tmp, store, actions)
+                        self.assertEqual(self._replay_matrix_snapshot(store, b.binding_id, 1, initial), snapshot)
+                        self.assertEqual(self._replay_matrix_public(tmp, backend, store, b, table, observed, "unknown"), diagnosis)
+                        self.assertTrue(self._handover_disable(store, b, t4, at + 6))
+                        store = BindingStore(Path(tmp))
+                        self.assertTrue(store.schedule_accounted(b.binding_id, 1))
+                        settled = self._replay_matrix_snapshot(store, b.binding_id, 1, initial)
+                        store = self._replay_matrix_import(tmp, store, actions + [lambda st: self._handover_disable(st, b, t4, at + 6)])
+                        self.assertEqual(self._replay_matrix_snapshot(store, b.binding_id, 1, initial), settled)
+                        self.assertTrue(confirm_retirement(store, b))
+                        if rebind:
+                            self.assertFalse(store.put_binding(successor))
+                            self.assertTrue(self._handover_disable(store, successor, rebound, at + 7))
+                        self.assertTrue(BindingStore(Path(tmp)).put_binding(successor))
+                        self.assertEqual(backend.create_calls, 1)
+
+    def test_replay_matrix_m14_m16_task_specific_public_eligibility(self):
+        from otto.hosts.schedule import plan_schedule
+        at = time.time() + 60
+        for carry in (False, True):
+            expected = None
+            for reverse in (False, True):
+                with self.subTest(carry=carry, reverse=reverse), tempfile.TemporaryDirectory() as tmp:
+                    adapter, backend, store = make(tmp)
+                    b, table = self.fixture()
+                    self.assertEqual(adapter.start(b).status, DeliveryStatus.ACCEPTED)
+                    initial = store.schedule_assignment_inception(b.binding_id, 1)
+                    plan = plan_schedule(b, table)
+                    successor, _, next_plan = self._handover_successor(b, table, 2, "next")
+                    a = self.readback(plan, native_id="task-a", observed_at=at)
+                    other = self.readback(plan, native_id="task-b", observed_at=at + 1)
+                    rebound = self.readback(next_plan, native_id="task-a", observed_at=at + 3)
+                    actions = [lambda st: st.record_schedule_installation(plan, a),
+                               lambda st: st.record_schedule_installation(plan, other)]
+                    store = self._replay_matrix_import(tmp, store, actions[::-1] if reverse else actions)
+                    self.assertTrue(self._handover_disable(store, b, other, at + 2))
+                    if carry:
+                        self.assertTrue(self._handover_rebind(store, b, a, next_plan, rebound))
+                    store = BindingStore(Path(tmp))
+                    self.assertIsNone(store.schedule_accounting_issue(b.binding_id, 1))
+                    self.assertEqual(store.schedule_accounted(b.binding_id, 1), carry)
+                    projected = store.schedule_frontier(b.binding_id, 1)
+                    observed = {**a, "observed_at": at + 4}
+                    diagnosis = self._replay_matrix_public(tmp, backend, store, b, table, observed, "unknown" if carry else "match")
+                    self.assertEqual(store.schedule_frontier(b.binding_id, 1), projected)
+                    if not carry:
+                        self._replay_matrix_public(tmp, backend, store, b, table,
+                            {**observed, "native_expression": "17 * * * *"}, "drift")
+                    snapshot = self._replay_matrix_snapshot(store, b.binding_id, 1, initial)
+                    if expected is None:
+                        expected = snapshot, diagnosis
+                    else:
+                        self.assertEqual((snapshot, diagnosis), expected)
+                    store = self._replay_matrix_import(tmp, store, actions + [lambda st: self._handover_disable(st, b, other, at + 2)])
+                    if carry:
+                        store = self._replay_matrix_import(tmp, store, [lambda st: self._handover_rebind(st, b, a, next_plan, rebound)])
+                    self.assertEqual(self._replay_matrix_snapshot(store, b.binding_id, 1, initial), snapshot)
+                    self.assertTrue(confirm_retirement(store, b))
+                    self.assertEqual(store.put_binding(successor), carry)
+                    if not carry:
+                        self.assertTrue(self._handover_disable(store, b, a, at + 5))
+                        self.assertTrue(store.put_binding(successor))
+                    self.assertEqual(backend.create_calls, 1)
+
+    def test_replay_matrix_m15_foreign_reservation_public_eligibility(self):
+        from otto.hosts.schedule import plan_schedule
+        at = time.time() + 60
+        expected = None
+        for reverse in (False, True):
+            with self.subTest(reverse=reverse), tempfile.TemporaryDirectory() as tmp:
+                adapter, backend, store = make(tmp)
+                b, table = self.fixture()
+                self.assertEqual(adapter.start(b).status, DeliveryStatus.ACCEPTED)
+                initial = store.schedule_assignment_inception(b.binding_id, 1)
+                foreign, foreign_table, foreign_plan = self._handover_foreign(adapter, b, table, "foreign")
+                plan = plan_schedule(b, table)
+                remote = self.readback(foreign_plan, observed_at=at)
+                local = self.readback(plan, observed_at=at + 1)
+                actions = [lambda st: st.record_schedule_installation(foreign_plan, remote),
+                           lambda st: st.record_schedule_installation(plan, local)]
+                store = self._replay_matrix_import(tmp, store, actions[::-1] if reverse else actions)
+                fresh = {**local, "observed_at": at + 3}
+                self._replay_matrix_public(tmp, backend, store, b, table, fresh, "unknown")
+                release = lambda st: self._handover_disable(st, foreign, remote, at + 2)
+                self.assertTrue(release(store))
+                store = BindingStore(Path(tmp))
+                snapshot = self._replay_matrix_snapshot(store, b.binding_id, 1, initial)
+                projected = store.schedule_frontier(b.binding_id, 1)
+                diagnosis = self._replay_matrix_public(tmp, backend, store, b, table, fresh, "match")
+                if expected is None:
+                    expected = snapshot, diagnosis
+                else:
+                    self.assertEqual((snapshot, diagnosis), expected)
+                store = self._replay_matrix_import(tmp, store, actions + [release])
+                self.assertEqual(self._replay_matrix_snapshot(store, b.binding_id, 1, initial), snapshot)
+                self.assertEqual(store.schedule_frontier(b.binding_id, 1), projected)
+                self.assertFalse(store.schedule_accounted(b.binding_id, 1))
+                self.assertTrue(store.schedule_accounted(foreign.binding_id, 1))
+                self.assertEqual(self._replay_matrix_public(tmp, backend, store, b, table, fresh, "match"), diagnosis)
+                self.assertEqual(backend.create_calls, 2)
+
+    def test_replay_matrix_m13_later_settlement_resolves_earlier_contradiction(self):
+        from otto.hosts.schedule import plan_schedule
+        at = time.time() + 60
+        expected = None
+        for later_first in (True, False):
+            for reverse in (True, False):
+                with self.subTest(later_first=later_first, reverse=reverse), tempfile.TemporaryDirectory() as tmp:
+                    adapter, backend, store = make(tmp)
+                    b, table = self.fixture()
+                    self.assertEqual(adapter.start(b).status, DeliveryStatus.ACCEPTED)
+                    initial = store.schedule_assignment_inception(b.binding_id, 1)
+                    plan = plan_schedule(b, table)
+                    successor, _, next_plan = self._handover_successor(b, table, 2, "next")
+                    a = self.readback(plan, observed_at=at)
+                    rebound = self.readback(next_plan, observed_at=at + 2)
+                    self.assertTrue(store.record_schedule_installation(plan, a))
+                    earlier = [lambda st: self._handover_disable(st, b, a, at + 2),
+                               lambda st: self._handover_rebind(st, b, a, next_plan, rebound)]
+                    if reverse:
+                        earlier.reverse()
+                    later = lambda st: self._handover_disable(st, b, a, at + 4)
+                    store = self._replay_matrix_import(tmp, store, [later, *earlier] if later_first else earlier)
+                    if not later_first:
+                        self.assertFalse(store.schedule_accounted(b.binding_id, 1))
+                        self.assertTrue(later(store))
+                        store = BindingStore(Path(tmp))
+                    self.assertTrue(store.schedule_accounted(b.binding_id, 1))
+                    self.assertIsNone(store.schedule_accounting_issue(b.binding_id, 1))
+                    snapshot = self._replay_matrix_snapshot(store, b.binding_id, 1, initial)
+                    diagnosis = self._replay_matrix_public(tmp, backend, store, b, table,
+                        {**a, "observed_at": at + 5}, "unknown")
+                    if expected is None:
+                        expected = snapshot, diagnosis
+                    else:
+                        self.assertEqual((snapshot, diagnosis), expected)
+                    store = self._replay_matrix_import(tmp, store, [*earlier, later])
+                    self.assertEqual(self._replay_matrix_snapshot(store, b.binding_id, 1, initial), snapshot)
+                    self.assertEqual(len(store.schedule_evidence_history(b.binding_id, 1)["settlements"]), 3)
+                    self.assertTrue(confirm_retirement(store, b))
+                    self.assertFalse(store.put_binding(successor))
+                    self.assertTrue(self._handover_disable(store, successor, rebound, at + 6))
+                    self.assertTrue(BindingStore(Path(tmp)).put_binding(successor))
+                    self.assertEqual(backend.create_calls, 1)
+
+    def test_replay_matrix_m17_fixed_nomination_pending_settlement_and_competition(self):
+        from otto.hosts.schedule import plan_schedule
+        at = time.time() + 60
+        expected = None
+        for pending_first in (True, False):
+            for reverse in (True, False):
+                with self.subTest(pending_first=pending_first, reverse=reverse), tempfile.TemporaryDirectory() as tmp:
+                    adapter, backend, store = make(tmp)
+                    b, table = self.fixture()
+                    self.assertEqual(adapter.start(b).status, DeliveryStatus.ACCEPTED)
+                    initial = store.schedule_assignment_inception(b.binding_id, 1)
+                    plan = plan_schedule(b, table)
+                    successor, _, next_plan = self._handover_successor(b, table, 2, "next", transfer=True)
+                    wrong, _, wrong_plan = self._handover_successor(b, table, 2, "wrong", transfer=True)
+                    a = self.readback(plan, observed_at=at)
+                    nominated = self.readback(next_plan, observed_at=at + 1)
+                    competing = self.readback(wrong_plan, observed_at=at + 1)
+                    extra = self.readback(next_plan, native_id="extra", observed_at=at + 2)
+                    later = self.readback(next_plan, observed_at=at + 4)
+                    self.assertTrue(store.record_schedule_installation(plan, a))
+                    self.assertTrue(self._replay_matrix_transfer(store, b, successor, at + 3))
+                    owner_receipt = store.transact(lambda d: d["custody_transfers"], save=False)
+                    pending = [lambda st: st.record_schedule_installation(next_plan, extra),
+                               lambda st: self._handover_disable(st, successor, extra, at + 2.5)]
+                    conflict = [lambda st: self._handover_rebind(st, b, a, next_plan, nominated),
+                                lambda st: self._handover_rebind(st, b, a, wrong_plan, competing)]
+                    if reverse:
+                        conflict.reverse()
+                    actions = [*pending, *conflict] if pending_first else [*conflict, *pending]
+                    store = self._replay_matrix_import(tmp, store, actions)
+                    self.assertFalse(store.schedule_accounted(b.binding_id, 1))
+                    self.assertEqual(store.schedule_assignment_inception(b.binding_id, 2), at + 1)
+                    self.assertFalse(store.put_binding(successor))
+                    self.assertFalse(store.put_binding(wrong))
+                    self.assertFalse(self._replay_matrix_transfer(store, b, wrong, at + 3))
+                    self.assertFalse(self._replay_matrix_transfer(store, b, successor, at + 3))
+                    self.assertEqual(store.transact(lambda d: d["custody_transfers"], save=False), owner_receipt)
+                    before = (self._replay_matrix_snapshot(store, b.binding_id, 1, initial),
+                              self._replay_matrix_snapshot(store, b.binding_id, 2))
+                    if expected is None:
+                        expected = before
+                    else:
+                        self.assertEqual(before, expected)
+                    history = store.schedule_evidence_history(b.binding_id, 2)["settlements"]
+                    self.assertEqual(len(history), 1)
+                    self.assertEqual(history[0]["previous"], extra)
+                    store = self._replay_matrix_import(tmp, store, actions)
+                    self.assertEqual((self._replay_matrix_snapshot(store, b.binding_id, 1, initial),
+                                      self._replay_matrix_snapshot(store, b.binding_id, 2)), before)
+                    self.assertEqual(store.schedule_evidence_history(b.binding_id, 2)["settlements"], history)
+                    self._handover_rebind(store, b, a, next_plan, later)
+                    store = BindingStore(Path(tmp))
+                    self.assertTrue(store.schedule_accounted(b.binding_id, 1))
+                    self.assertFalse(store.put_binding(successor))  # competing assignment is independent
+                    self.assertTrue(self._handover_disable(store, wrong, competing, at + 3.5))
+                    store = BindingStore(Path(tmp))
+                    self.assertFalse(store.put_binding(wrong))
+                    self.assertTrue(store.put_binding(successor))
+                    self.assertEqual(store.schedule_installation(b.binding_id, 2), later)
+                    self.assertEqual(OmpRelayAdapter(backend=backend, store=store).start(successor).status,
+                                     DeliveryStatus.ACCEPTED)
+                    self.assertEqual(store.schedule_evidence_history(b.binding_id, 2)["settlements"], history)
+                    self.assertEqual(backend.create_calls, 1)
+
+    def test_replay_matrix_m07_m18_pending_rebind_and_temporal_exclusive_carry(self):
+        from otto.hosts.schedule import plan_schedule
+        at = time.time() + 60
+        expected = None
+        for pending_first in (True, False):
+            for later_first in (True, False):
+                with self.subTest(pending_first=pending_first, later_first=later_first), tempfile.TemporaryDirectory() as tmp:
+                    adapter, backend, store = make(tmp)
+                    b, table = self.fixture()
+                    self.assertEqual(adapter.start(b).status, DeliveryStatus.ACCEPTED)
+                    plan = plan_schedule(b, table)
+                    second, next_table, next_plan = self._handover_successor(b, table, 2, "next", transfer=True)
+                    third, _, third_plan = self._handover_successor(second, next_table, 3, "third")
+                    a = self.readback(plan, native_id="task-a", observed_at=at)
+                    incoming = self.readback(next_plan, native_id="task-a", observed_at=at + 1)
+                    extra = self.readback(next_plan, native_id="task-b", observed_at=at + 2)
+                    carry_a = self.readback(third_plan, native_id="task-a", observed_at=at + 3.5)
+                    carry_b = self.readback(third_plan, native_id="task-b", observed_at=at + 4)
+                    self.assertTrue(store.record_schedule_installation(plan, a))
+                    self.assertTrue(self._replay_matrix_transfer(store, b, second, at + 3))
+                    arrive = lambda st: self._handover_rebind(st, b, a, next_plan, incoming)
+                    observe_b = lambda st: st.record_schedule_installation(next_plan, extra)
+                    receipt_a = lambda st: self._handover_rebind(st, second, incoming, third_plan, carry_a)
+                    receipt_b = lambda st: self._handover_rebind(st, second, extra, third_plan, carry_b)
+                    if pending_first and later_first:
+                        actions = [observe_b, receipt_b, arrive, receipt_a]
+                    elif pending_first:
+                        actions = [observe_b, arrive, receipt_a, receipt_b]
+                    elif later_first:
+                        actions = [arrive, observe_b, receipt_b, receipt_a]
+                    else:
+                        actions = [arrive, observe_b, receipt_a, receipt_b]
+                    store = self._replay_matrix_import(tmp, store, actions)
+                    self.assertEqual(store.schedule_assignment_inception(b.binding_id, 2), at + 1)
+                    self.assertFalse(store.schedule_accounted(b.binding_id, 2))
+                    self.assertFalse(store.put_binding(second))
+                    self.assertFalse(store.put_binding(third))
+                    history = store.schedule_evidence_history(b.binding_id, 2)["settlements"]
+                    self.assertEqual({r["previous"]["native_id"] for r in history}, {"task-a", "task-b"})
+                    snapshot = (self._replay_matrix_snapshot(store, b.binding_id, 2),
+                                self._replay_matrix_snapshot(store, b.binding_id, 3))
+                    self.assertEqual(snapshot[0][0][0][3], carry_a)
+                    if expected is None:
+                        expected = snapshot
+                    else:
+                        self.assertEqual(snapshot, expected)
+                    store = self._replay_matrix_import(tmp, store, actions)
+                    self.assertEqual((self._replay_matrix_snapshot(store, b.binding_id, 2),
+                                      self._replay_matrix_snapshot(store, b.binding_id, 3)), snapshot)
+                    self.assertEqual(store.schedule_evidence_history(b.binding_id, 2)["settlements"], history)
+                    self.assertTrue(self._handover_disable(store, second, extra, at + 5))
+                    store = BindingStore(Path(tmp))
+                    self.assertTrue(store.schedule_accounted(b.binding_id, 2))
+                    self.assertFalse(store.schedule_accounted(b.binding_id, 3))
+                    # No established generation-two writer: replay cannot skip
+                    # custody or let either scheduler receipt nominate a writer.
+                    self.assertFalse(store.put_binding(second))
+                    self.assertFalse(store.put_binding(third))
+                    self.assertEqual(backend.create_calls, 1)
+
+    def test_replay_matrix_m19_stale_anchor_remains_refused_after_delayed_inception(self):
+        from otto.hosts.schedule import plan_schedule
+        at = time.time() + 60
+        expected = None
+        for pending_first in (True, False):
+            for reverse in (True, False):
+                with self.subTest(pending_first=pending_first, reverse=reverse), tempfile.TemporaryDirectory() as tmp:
+                    adapter, backend, store = make(tmp)
+                    b, table = self.fixture()
+                    self.assertEqual(adapter.start(b).status, DeliveryStatus.ACCEPTED)
+                    plan = plan_schedule(b, table)
+                    second, _, next_plan = self._handover_successor(b, table, 2, "next", transfer=True)
+                    a = self.readback(plan, observed_at=at)
+                    incoming = self.readback(next_plan, observed_at=at + 1)
+                    extra = self.readback(next_plan, native_id="extra", observed_at=at + 2)
+                    newer = {**extra, "observed_at": at + 2.2}
+                    self.assertTrue(store.record_schedule_installation(plan, a))
+                    self.assertTrue(self._replay_matrix_transfer(store, b, second, at + 3))
+                    arrive = lambda st: self._handover_rebind(st, b, a, next_plan, incoming)
+                    observe = lambda st: st.record_schedule_installation(next_plan, extra)
+                    update = lambda st: st.record_schedule_installation(next_plan, newer)
+                    stale = lambda st: self._handover_disable(st, second, extra, at + 2.5)
+                    middle = [stale, update] if reverse else [update, stale]
+                    actions = [observe, *middle, arrive] if pending_first else [arrive, observe, *middle]
+                    store = self._replay_matrix_import(tmp, store, actions)
+                    self.assertEqual(len(store.schedule_evidence_history(b.binding_id, 2)["settlements"]), 1)
+                    self.assertFalse(stale(store))
+                    self.assertFalse(store.put_binding(second))
+                    snapshot = self._replay_matrix_snapshot(store, b.binding_id, 2)
+                    if expected is None:
+                        expected = snapshot
+                    else:
+                        self.assertEqual(snapshot, expected)
+                    store = self._replay_matrix_import(tmp, store, actions)
+                    self.assertEqual(self._replay_matrix_snapshot(store, b.binding_id, 2), snapshot)
+                    self.assertFalse(store.put_binding(second))
+                    self.assertTrue(self._handover_disable(store, second, newer, at + 4))
+                    self.assertTrue(BindingStore(Path(tmp)).put_binding(second))
+                    self.assertEqual(backend.create_calls, 1)
 
     def test_cli_explicit_stale_or_contradictory_scheduler_readback_cannot_match(self):
         import io

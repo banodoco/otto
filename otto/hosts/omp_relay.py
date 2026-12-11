@@ -1351,7 +1351,7 @@ class OmpRelayAdapter(HostAdapter):
             if err or eff.custody == "retired" or self._tab_closed(eff) \
                     or self._unconfirmed_stop(eff) or self._pending_creation(eff):
                 raise ValueError(err or "schedule planning requires an active exact assignment")
-            recorded, disposition = (self.store.schedule_frontier(eff.binding_id, eff.generation)
+            recorded, disposition = (self.store.schedule_diagnosis_frontier(eff.binding_id, eff.generation, installed)
                                      if self.store is not None else (None, None))
             from .schedule import schedule_result
             scheduler_binding = Binding.from_dict(eff.to_dict())
