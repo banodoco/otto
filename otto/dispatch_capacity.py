@@ -502,15 +502,18 @@ class TaskGuard:
         # Validate the body through the existing HB form reader, not a local
         # wire parser. The exact immutable request is the one TD-3 will send.
         from . import boards
-        from .dispatch_events import parse_payload
+        from .dispatch_ports import read_wire_payload, render_dispatch_body
+        from .dispatch_admission import reservation_note
+        from types import SimpleNamespace
         msg = boards.parse_message(body, extra_types=self._store.extra_types)
-        raw = msg.body
-        if msg.message_type in boards.body_form_registry(self._store.extra_types):
-            raw = raw.removeprefix("payload: ")
+        expected_body = render_dispatch_body(
+            SimpleNamespace(manifest=self._store.manifest, extra_types=self._store.extra_types),
+            msg.message_type, event, note=reservation_note(snapshot.tasks[task].card))
         _require(msg.message_id == event["event_id"] and msg.run == event["run"] and
                  msg.from_role == sender.header_role and msg.from_session == sender.header_session and
-                 self._store.manifest.forms.validate(msg.message_type, parse_payload(raw)) == event,
-                 "custody-identity", "HB envelope does not bind the registered event")
+                 msg.body == expected_body and
+                 read_wire_payload(self._store.manifest.forms, msg, self._store.extra_types) == event,
+                 "custody-identity", "HB envelope does not bind the registered event and note")
         existing = self._store._operation_ids(task)
         if marker in existing:
             indexed = self.observe_chatless(task, snapshot)

@@ -392,7 +392,14 @@ class PostBinding:
     recipient: object
 
 
-def checked_post_spec(binding, message_type, payload, *, reply_to=None):
+def reservation_note(card):
+    """Opaque full note supplied by the authoritative workspace card adapter."""
+    note = card.fields.get("claim_note", "") if card is not None else ""
+    _require(isinstance(note, str), "card-binding-unresolved", "claim note must be exact text")
+    return note
+
+
+def checked_post_spec(binding, message_type, payload, *, reply_to=None, note=""):
     """Prepare via TD-7's typed port and HB; expose exact safe-send identity.
 
     The body uses the existing form formatter and HB envelope formatter.
@@ -400,11 +407,11 @@ def checked_post_spec(binding, message_type, payload, *, reply_to=None):
     """
     from . import boards
     ports, board, sender, to = binding.ports, binding.board, binding.sender, binding.recipient
+    from .dispatch_ports import render_dispatch_body
     effect = prepare_dispatch_post(ports, board, message_type, payload, sender,
-                    to_role=to.header_role, to_session=to.header_session, reply_to=reply_to)
-    body = ports.manifest.forms.render(message_type, payload)
-    if message_type in boards.body_form_registry(ports.extra_types):
-        body = "payload: " + body
+                    to_role=to.header_role, to_session=to.header_session, reply_to=reply_to,
+                    note=note)
+    body = render_dispatch_body(ports, message_type, payload, note=note)
     message = boards.BoardMessage(run=board.run, message_id=payload["event_id"],
                   from_role=sender.header_role, from_session=sender.header_session,
                   to_role=to.header_role, to_session=to.header_session,
@@ -454,7 +461,8 @@ def _post(plan, choice, receipt, binding):
             continue
         matches.append(message_type)
     _require(len(matches) == 1, "authority-unresolved", "no unique registered event form")
-    return checked_post_spec(binding, matches[0], payload, reply_to=reply)
+    note = reservation_note(state.card) if choice.kind == "start" else ""
+    return checked_post_spec(binding, matches[0], payload, reply_to=reply, note=note)
 
 
 @dataclass(frozen=True)
@@ -488,9 +496,13 @@ def commit_admission(plan, operation_id, capacity_store, *, task=None, ids=None,
                 choice.route, choice.worker_binding, ids.admission_ticket, ids.event_id, "unknown",
                 choice.attempt if choice.kind == "resume" else ids.event_id, expected_board=choice.board)
     budget = plan.context.budget_key(choice.lane)
-    fingerprint = _hash({"workspace": store.binding.workspace, "run": plan.snapshot.identity.run,
-                         "choice": choice, "receipt": receipt, "slot": budget,
-                         "config": _config_key(plan.context.manifest)})
+    identity = {"workspace": store.binding.workspace, "run": plan.snapshot.identity.run,
+                "choice": choice, "receipt": receipt, "slot": budget,
+                "config": _config_key(plan.context.manifest)}
+    note = reservation_note(plan.snapshot.tasks[choice.task].card) if choice.kind == "start" else ""
+    if note:
+        identity["claim_note"] = note
+    fingerprint = _hash(identity)
     with store.guard(choice.task) as guard:
         with store.pool_lock(guard, choice.pool, choice.task):
             existing = store.operation(guard, choice.pool, choice.task, operation_id)
