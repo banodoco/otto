@@ -28,8 +28,8 @@ A workspace is a chosen template plus its own product binding. Otto ships an emp
 
 | Project | Starts when | Branch |
 | --- | --- | --- |
-| [Organisation templates](../../../projects/organisation-templates/plan.md) | **Now:** TM-1, the contract, agreed with Foundation's template owner. TM-3 after DS-2 lands on main. | `project/organisation-templates` from main |
-| [Software development template](../../../projects/software-development-template/plan.md) | **Now:** SW-1, the contract cut to what both witnesses use. After D1, SW-7 needs its RS1 and TM-1 placement. SW-2 needs its RS1, TM-4, TM-5, DT-2, DT-3 and TD-3 on main. | `project/software-development-template` from main |
+| [Organisation templates](../../../projects/organisation-templates/plan.md) | **Now:** TM-1, the contract, checked against shipped Foundation decisions or a Lead ruling. TM-2 needs D1 and shapes R. TM-3 also needs DS-2 on main. TM-7 waits for DS-9. | `project/organisation-templates` from main |
+| [Software development template](../../../projects/software-development-template/plan.md) | **Now:** SW-1, the contract cut to what both witnesses use. After D1, SW-7 needs its RS1 and TM-1 placement. SW-2 needs its RS1, shapes R, TM-4, TM-5, DT-2, DT-3 and TD-3 on main. | `project/software-development-template` from main |
 
 Organisation templates leads this lane: the software template is a template.
 
