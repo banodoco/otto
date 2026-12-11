@@ -3242,6 +3242,61 @@ class FinalReviewRegressionTest(unittest.TestCase):
                                                      {"role": "assistant", "text": text}])
                 self.assertEqual(adapter.observe(b).status, status)
 
+    def test_final_status_after_html_comment_endings(self):
+        """Both accepted comment endings restore final-line parsing."""
+        with tempfile.TemporaryDirectory() as tmp:
+            adapter, backend, _ = make(tmp)
+            b = Binding("b1", "omp-relay", native_url="https://chatgpt.com/c/work")
+            self.assertEqual(adapter.start(b).status, DeliveryStatus.ACCEPTED)
+            for ending in ("-->", "--!>"):
+                prefixes = (
+                    "<!-- note " + ending,
+                    "<!--\nRUN-STATUS: DONE\n" + ending,
+                    "<!--\n```\n" + ending,  # fence marker inside a comment
+                    "~~~markdown\n<!-- example\n~~~\n<!-- note " + ending,
+                    "<!-- note " + ending + "\n```\nRUN-STATUS: DONE\n```",
+                )
+                for prefix in prefixes:
+                    for declaration, status in (
+                            ("RUN-STATUS: DONE", LivenessStatus.DONE),
+                            ("RUN-STATUS: WAITING", LivenessStatus.WAITING),
+                            ("RUN-STATUS: RUNNING", LivenessStatus.RUNNING),
+                            ("RUN-STATUS: BLOCKED: owner ruling needed", LivenessStatus.BLOCKED)):
+                        with self.subTest(ending=ending, prefix=prefix, declaration=declaration):
+                            text = prefix + "\n" + declaration
+                            backend.history[b.native_id].extend([
+                                {"role": "user", "text": "question"},
+                                {"role": "assistant", "text": text}])
+                            obs = adapter.observe(b)
+                            self.assertEqual(obs.status, status, obs.reason)
+                            self.assertEqual(obs.terminal_outcome, status.name)
+
+    def test_html_comment_endings_do_not_expose_status_examples(self):
+        """Closing a comment does not close a fence or waive final-line grammar."""
+        with tempfile.TemporaryDirectory() as tmp:
+            adapter, backend, _ = make(tmp)
+            b = Binding("b1", "omp-relay", native_url="https://chatgpt.com/c/work")
+            self.assertEqual(adapter.start(b).status, DeliveryStatus.ACCEPTED)
+            for ending in ("-->", "--!>"):
+                examples = (
+                    "<!-- note " + ending + "\n<!--\nRUN-STATUS: DONE",
+                    "<!-- note " + ending + "\n```\nRUN-STATUS: DONE",
+                    "~~~markdown\n<!-- note " + ending + "\nRUN-STATUS: DONE",
+                    "<!--\n~~~\n" + ending + "\n~~~\nRUN-STATUS: DONE",
+                    "<!--\nRUN-STATUS: DONE\n" + ending,
+                    "RUN-STATUS: DONE\n<!-- note " + ending,
+                    "<!-- note " + ending + "\nRUN-STATUS: DONE is an example",
+                    "<!-- note " + ending + "\nRUN-STATUS: BLOCKED",
+                )
+                for text in examples:
+                    with self.subTest(ending=ending, text=text):
+                        backend.history[b.native_id].extend([
+                            {"role": "user", "text": "question"},
+                            {"role": "assistant", "text": text}])
+                        obs = adapter.observe(b)
+                        self.assertEqual(obs.status, LivenessStatus.UNKNOWN, obs.reason)
+                        self.assertEqual(obs.terminal_outcome, "")
+
     def test_latest_response_supersedes_earlier_status_even_on_partial_read(self):
         with tempfile.TemporaryDirectory() as tmp:
             adapter, backend, _ = make(tmp)

@@ -933,7 +933,8 @@ def final_status_line(text):
                 fence = None
             continue
         if fence is None:
-            for token in re.findall(r"<!--|-->", line):
+            # HTML comments can end with either --> or --!>.
+            for token in re.findall(r"<!--|--!?>", line):
                 if token == "<!--":
                     in_comment = True
                 elif in_comment:
