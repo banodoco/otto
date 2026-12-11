@@ -13,22 +13,22 @@ import unittest
 
 from otto import boards, cli
 from otto.config import DeclarationSourceMap
-from otto.declarations import Invocation, RuleRegistry
+from otto.declarations import Invocation, RuleRegistry, RuleEntry
 from otto.dispatch_admission import (
     AdmissionContext, ServedTick, OperationIds, PostBinding, checked_post_spec,
     evaluate_admission, commit_admission,
 )
 from otto.dispatch_capacity import (
-    CapacityStore, CoordinatorBinding, CapacityRefusal, chatless_event_id,
+    CapacityStore, CoordinatorBinding, CapacityRefusal, chatless_event_id, release_event_id,
 )
 from otto.dispatch_config import parse_manifest
-from otto.dispatch_ports import SlotFact, bind_capacity_store
+from otto.dispatch_ports import SlotFact, bind_capacity_store, bind_dispatch_rules
 from otto.dispatch_state import read_dispatch
 from otto.dispatch_types import AllocationCharge, CapacityProjection, ScopeGraph, utc
 from otto.send import Credentials, Destination, SendSpec, Confirmation, NotSent, safe_send, content_digest
 from test_dispatch_events import (
     CASES, FIXTURES, BOARD, RUN, SRC, TASK, EXTRA, World, actor_key, fixture_card,
-    manifest_raw, normalize_e14, capacity_receipt, FakeProofs,
+    manifest_raw, normalize_e14, capacity_receipt, FakeProofs, NativeTransport,
 )
 
 POOL = "pool:p1"
@@ -700,9 +700,11 @@ class HeldCustodyGuardCases(unittest.TestCase):
         rig.set_events(events)
         return rig, receipt, events
 
-    def request(self, rig, *, event=None, snapshot=None):
+    def request(self, rig, *, event=None, snapshot=None, operation=None):
         snapshot = snapshot or rig.snapshot()
         event = deepcopy(event or CASES["E04"]["input"]["events"][-1])
+        event["event_id"] = operation or release_event_id(
+            snapshot.scope.workspace, snapshot.identity.run, event["task"], event["attempt"])
         payload = {k: v for k, v in event.items() if k != "observed_source"}
         holder = actor_key(event["subject"])
         binding = rig.post_binding(snapshot, holder)
@@ -710,22 +712,32 @@ class HeldCustodyGuardCases(unittest.TestCase):
         return snapshot, event, effect, dict(holder=holder, attempt=event["attempt"],
                    payload=payload, spec=spec, body=body, board=binding.board, sender=binding.sender)
 
-    def verify(self, guard, rig, request, *, transfer=False, snapshot=None, pools=(),
-               ports=None, **changes):
-        old, _, _, args = request
-        method = guard.verify_transfer if transfer else guard.verify_release
-        # Match the existing registered-reader contract: each invocation
-        # gets its own observer. A preview's observer deliberately refuses
-        # a different Invocation object, even with identical arguments.
-        invocation = Invocation("fixture", rig.root, {})
+    def ports_for(self, rig, invocation, *, rules=None, wrong_observer=None):
+        # The fixture uses the same registered capacity observer and real
+        # HBPort/ConditionalBoardReader, recreated for each guarded read.
         registry = bind_capacity_store(RuleRegistry(), rig.store, name="fixture.capacity",
                                        context_for=lambda _: rig.context())
-        observer = registry.readers["fixture.capacity"].func(invocation)
-        # Re-read the current board as well, not the transport captured
-        # when the preview/checked effect was prepared. Keep custom rules.
-        current_ports = replace(ports or rig.world.make_ports(), capacity_observer=observer)
+        observer = (wrong_observer if wrong_observer is not None
+                    else registry.readers["fixture.capacity"].func(invocation))
+        current = rig.world.make_ports()
+        return replace(current, capacity_observer=observer,
+                       rules=current.rules if rules is None else rules,
+                       fresh_factory=lambda inv: self.ports_for(
+                           rig, inv, rules=rules, wrong_observer=wrong_observer))
+
+    def verify(self, guard, rig, request, *, transfer=False, snapshot=None, pools=(),
+               ports=None, invocation=None, **changes):
+        old, _, _, args = request
+        method = guard.verify_transfer if transfer else guard.verify_release
+        invocation = invocation if invocation is not None else Invocation("fixture", rig.root, {})
+        if ports is None:
+            ports = self.ports_for(rig, invocation)
+        elif ports.fresh_factory is None:
+            # Existing custom declared-move test supplies a modified rule
+            # set. Keep its exact rules while obtaining a new reader.
+            ports = self.ports_for(rig, invocation, rules=ports.rules)
         return method(TASK, snapshot or old, pools, **{**args, **changes},
-                      invocation=invocation, ports=current_ports)
+                      invocation=invocation, ports=ports)
 
     def refuses(self, rig, request, code, **changes):
         before = {p: path.read_bytes() for p, path in rig.store.paths.items()}
@@ -769,7 +781,10 @@ class HeldCustodyGuardCases(unittest.TestCase):
         self.assertIsNone(released.holder)
         self.assertIsNone(released.attempt)
         self.assertEqual(released.writer_charge, 0)
-        self.assertEqual(released.notes, tuple(event["data"]["notes"]))
+        if snapshot.tasks[TASK].notes:
+            self.assertEqual(released.notes, snapshot.tasks[TASK].notes + tuple(event["data"]["notes"]))
+        else:
+            self.assertEqual(released.notes, tuple(event["data"]["notes"]))
         self.assertEqual(rig.sent.count(args["spec"].operation_id), 1)
         return released
 
@@ -911,6 +926,11 @@ class HeldCustodyGuardCases(unittest.TestCase):
         self.assertFalse(observed.verified)
         self.assertIsNone(observed.store_identity)
         self.assertIn("observer invocation mismatch", observed.errors)
+        # Renew the HB reader but deliberately keep the wrong observer in
+        # the factory's fresh result, so the second capacity check still
+        # independently refuses the original invocation-mismatch case.
+        ports = replace(ports, fresh_factory=lambda inv: self.ports_for(
+            rig, inv, wrong_observer=ports.capacity_observer))
         before = {p: path.read_bytes() for p, path in rig.store.paths.items()}
         sent = list(rig.sent)
         with rig.store.guard(TASK) as guard:
@@ -1000,6 +1020,255 @@ class HeldCustodyGuardCases(unittest.TestCase):
         ports = replace(ports, rules={**ports.rules,
             "dispatch.move-authorized": lambda old, new, event: event.kind != "released"})
         self.refuses(rig, request, "move-refused", ports=ports)
+
+    def test_registered_factory_renews_already_used_preview_ports(self):
+        from unittest.mock import patch
+        rig, _, events = self.history()
+        # Exercise the actual named rule registration, not a second reader.
+        # The manifest is the fixture's parsed manifest; the transport is
+        # disposable and uses the real ConditionalBoardReader/HBPort.
+        workspace = SimpleNamespace(root=rig.root, config=SimpleNamespace(
+            dispatch=SimpleNamespace(manifest=SRC), board_type_extensions=EXTRA))
+        initial_ports = rig.world.make_ports()
+        readers = {rig.manifest.bindings[name]: RuleEntry(getattr(initial_ports, "read_" + name))
+                   for name in ("cards", "actors", "boards", "authority", "proofs")}
+        readers["fixture.owner"] = RuleEntry(lambda invocation: None)
+        registry = bind_capacity_store(RuleRegistry(readers=readers), rig.store,
+                                       name="fixture.capacity")
+        transports = []
+        def hb_factory():
+            transport = NativeTransport(rig.world.native, rig.world.root, rig.world.fail_page)
+            transports.append(transport)
+            return boards.ConditionalBoardReader(transport, scope="fixture")
+        with patch("otto.dispatch_ports.load_manifest", return_value=rig.manifest):
+            registered = bind_dispatch_rules(workspace, registry, hb_reader=hb_factory)
+        invocation = Invocation("fixture", rig.root, {}, workspace=workspace)
+        values = registered.readers["dispatch.snapshot"].func(invocation).values
+        snapshot, ports = values["snapshot"], values["dispatch_ports"]
+        self.assertTrue(snapshot.capacity[POOL].verified)
+        self.assertEqual(len(transports), 1)
+        self.assertTrue(transports[0].calls)
+        request = self.request(rig, snapshot=snapshot)
+        # A different task changes the same relevant board's frontier,
+        # without changing the held task or any capacity store.
+        other = deepcopy(rig.chatless("later-board-event", task=S)[2])
+        other["observed_source"] = {"created_at": "2026-12-10T10:01:00Z"}
+        rig.set_events(events + [other])
+        # Show the supplied old ports really are stale and memoized.
+        memoized = read_dispatch(invocation, ports)
+        self.assertEqual(memoized.coverage[BOARD].frontier, snapshot.coverage[BOARD].frontier)
+        self.assertEqual(len(transports), 1)
+        before = {p: path.read_bytes() for p, path in rig.store.paths.items()}
+        sent = list(rig.sent)
+        for transfer in (False, True):
+            with self.subTest(transfer=transfer):
+                with rig.store.guard(TASK) as guard:
+                    with self.assertRaises(CapacityRefusal) as error:
+                        self.verify(guard, rig, request, transfer=transfer,
+                                    invocation=invocation, ports=ports)
+                self.assertEqual(error.exception.code, "stale-admission-plan", str(error.exception))
+                self.assertTrue(transports[-1].calls)
+        self.assertEqual(len(transports), 3)
+        self.assertEqual(rig.sent, sent)
+        self.assertEqual({p: path.read_bytes() for p, path in rig.store.paths.items()}, before)
+        self.assertIsNone(rig.store.safe_send.read(request[3]["spec"].operation_id))
+        # Unchanged current coverage using the same real registered seam
+        # can verify; only a newly observed frontier is accepted.
+        current = registered.readers["dispatch.snapshot"].func(invocation).values
+        self.assertNotEqual(current["snapshot"].coverage[BOARD].frontier,
+                            snapshot.coverage[BOARD].frontier)
+        self.assertTrue(current["snapshot"].capacity[POOL].verified)
+        with rig.store.guard(TASK) as guard:
+            self.verify(guard, rig, self.request(rig, snapshot=current["snapshot"]),
+                        invocation=invocation, ports=current["dispatch_ports"])
+
+    def test_release_intent_survives_restart_and_later_attempt_is_distinct(self):
+        rig, receipt, events = self.history()
+        request = self.request(rig)
+        old, event, effect, args = request
+        marker = args["spec"].operation_id
+        before = {p: path.read_bytes() for p, path in rig.store.paths.items()}
+        alternate = self.request(rig, operation="another-release-id")
+        self.refuses(rig, alternate, "custody-identity")
+        self.refuses(rig, alternate, "custody-identity", transfer=True)
+        with rig.store.guard(TASK) as guard:
+            self.verify(guard, rig, request)
+            # Even the gap before safe-send has created its receipt is
+            # an exclusive indexed intent, not absence.
+            with self.assertRaises(CapacityRefusal):
+                guard.observe_releases(TASK, rig.snapshot())
+            with self.assertRaises(ValueError):
+                effect.apply()
+        self.assertEqual(rig.store.safe_send.read(marker).state, "attempted")
+        self.assertEqual(rig.sent, [marker])
+        rig.restart()
+        held = rig.snapshot()
+        self.assertEqual(held.tasks[TASK].attempt, "reserve-a1")
+        with rig.store.guard(TASK) as guard:
+            intents = guard.observe_releases(TASK, held)
+            self.assertEqual(len(intents), 1)
+            self.assertEqual(intents[0].operation_id, marker)
+            self.assertFalse(intents[0].resolved)
+        # Different marker and either public entry point cannot start a
+        # second effect; the same-marker retry also remains reconciliation.
+        self.refuses(rig, alternate, "custody-conflict")
+        self.refuses(rig, alternate, "custody-conflict", transfer=True)
+        self.refuses(rig, request, "custody-conflict")
+        # A genuine resume-waiting state is otherwise eligible for the
+        # common resume guard; the outstanding release must fence it.
+        resume = deepcopy(CASES["E01"]["input"]["events"][3])
+        rig.set_events(events + [resume])
+        waiting = rig.snapshot()
+        self.assertEqual(waiting.tasks[TASK].phase, "resume-waiting")
+        with rig.store.guard(TASK) as guard:
+            with self.assertRaises(CapacityRefusal) as error:
+                guard.verify(TASK, waiting, (), resume=True)
+            self.assertEqual(error.exception.code, "custody-conflict")
+            self.assertIn("prior release/transfer intent", str(error.exception))
+        self.assertEqual(rig.sent, [marker])
+        self.assertEqual({p: path.read_bytes() for p, path in rig.store.paths.items()}, before)
+        # Keep the observed resume request in history; reconcile the
+        # original release's exact native body through the existing HB store.
+        created = event["observed_source"]["created_at"]
+        rig.world.native.append({"id": max(c["id"] for c in rig.world.native) + 1,
+            "body": args["body"], "user": {"login": args["sender"].provider_author},
+            "created_at": created, "updated_at": created})
+        with rig.store.guard(TASK) as guard:
+            # Board-visible release with unconfirmed HB receipt must still
+            # fence an otherwise eligible new claim.
+            released = rig.snapshot()
+            self.assertEqual(released.tasks[TASK].phase, "released")
+            with self.assertRaises(CapacityRefusal) as error:
+                guard.verify(TASK, released, ())
+            self.assertEqual(error.exception.code, "custody-conflict")
+            effect.apply()
+            self.assertTrue(guard.observe_releases(TASK, rig.snapshot())[0].resolved)
+            guard.verify(TASK, rig.snapshot(), ())
+        self.assertEqual(rig.sent, [marker])
+        self.assertEqual(rig.store.safe_send.read(marker).state, "confirmed")
+        # The next legitimate attempt has exactly the same base/head
+        # values but a distinct canonical attempt and release identity.
+        prepared = []
+        original_prepare = rig.prepare
+        def capture(board, msg, sender):
+            prepared.append((boards.format_message(msg, extra_types=EXTRA), sender.provider_author))
+            return original_prepare(board, msg, sender)
+        rig.prepare = capture
+        ids = OperationIds("later-allocation", "later-ticket", "later-attempt")
+        result = rig.commit(rig.plan(), "later-claim", task=TASK, ids=ids)
+        self.assertEqual(result.receipt.attempt, ids.event_id)
+        self.assertEqual(len(prepared), 1)
+        body, poster = prepared[0]
+        created = "2026-12-10T10:01:00Z"
+        rig.world.native.append({"id": max(c["id"] for c in rig.world.native) + 1,
+            "body": body, "user": {"login": poster}, "created_at": created, "updated_at": created})
+        second = deepcopy(CASES["E04"]["input"]["events"][-1])
+        second["attempt"] = ids.event_id
+        second["causes"] = [ids.event_id]
+        second["data"]["stop_receipt"] = "later-stop"
+        second["observed_source"]["created_at"] = "2026-12-10T10:02:00Z"
+        rig.world.proofs = FakeProofs(extra=[second])
+        newer = self.request(rig, event=second)
+        self.assertEqual(newer[0].tasks[TASK].attempt, ids.event_id)
+        self.assertNotEqual(newer[3]["spec"].operation_id, marker)
+        self.assertEqual(newer[1]["data"]["branches"], event["data"]["branches"])
+        self.visible_release(rig, newer, transfer=True)
+        self.assertEqual(rig.sent.count(marker), 1)
+        self.assertEqual(len(rig.sent), 3)
+
+    def test_release_definite_no_effect_retries_only_original_checked_operation(self):
+        rig, _, _ = self.history()
+        request = self.request(rig)
+        _, event, effect, args = request
+        marker = args["spec"].operation_id
+        rig.no_effect = True
+        with rig.store.guard(TASK) as guard:
+            self.verify(guard, rig, request)
+            with self.assertRaises(ValueError):
+                effect.apply()
+        self.assertEqual(rig.store.safe_send.read(marker).state, "ready")
+        rig.restart()
+        with rig.store.guard(TASK) as guard:
+            self.assertTrue(guard.observe_releases(TASK, rig.snapshot())[0].resolved)
+        changed = deepcopy(event)
+        changed["data"]["reason"] = "different release bytes"
+        self.refuses(rig, self.request(rig, event=changed), "custody-conflict", transfer=True)
+        self.assertEqual(rig.sent, [marker])
+        rig.no_effect = False
+        with rig.store.guard(TASK) as guard:
+            self.verify(guard, rig, request)
+            with self.assertRaises(ValueError):
+                effect.apply()
+            self.assertFalse(guard.observe_releases(TASK, rig.snapshot())[0].resolved)
+            created = event["observed_source"]["created_at"]
+            rig.world.native.append({"id": max(c["id"] for c in rig.world.native) + 1,
+                "body": args["body"], "user": {"login": args["sender"].provider_author},
+                "created_at": created, "updated_at": created})
+            effect.apply()
+            self.assertTrue(guard.observe_releases(TASK, rig.snapshot())[0].resolved)
+        self.assertEqual(rig.sent, [marker, marker])
+        self.assertEqual(rig.snapshot().tasks[TASK].phase, "released")
+
+    def test_managed_chatless_inverse_link_required_but_historical_event_allowed(self):
+        import sqlite3
+        from contextlib import closing
+        rig = Rig(self)
+        pack = rig.chatless("inverse-link")
+        with rig.store.guard(TASK) as guard:
+            self.assertTrue(rig.register_chatless(guard, pack))
+            with self.assertRaises(ValueError):
+                pack[3].apply()
+            created = "2026-12-10T10:00:00Z"
+            rig.world.native = [{"id": 1001, "body": pack[5],
+                "user": {"login": pack[1].sender.provider_author}, "created_at": created,
+                "updated_at": created}]
+            pack[3].apply()
+            self.assertTrue(guard.observe_chatless(TASK, rig.snapshot())[0].resolved)
+        attempt = pack[2]["event_id"]
+        release = {"version": 1, "event_id": "release-inverse-link", "kind": "released",
+            "run": RUN, "task": TASK, "attempt": attempt, "actor": DISPATCHER.ref,
+            "subject": ORCH, "causes": [attempt], "data": {"holder": ORCH,
+                "reason": "role released", "branches": [{"repository": "fixture/one",
+                    "branch": None, "head": None}], "notes": [],
+                "stop_receipt": "fixture-inverse-link-stop"},
+            "observed_source": {"created_at": "2026-12-10T10:01:00Z"}}
+        rig.world.proofs = FakeProofs(extra=[release])
+        request = self.request(rig, event=release)
+        self.assertEqual(request[0].tasks[TASK].phase, "chatless")
+        # Lose only the exact managed link, not the anchored database file
+        # or its confirmed safe-send receipt.
+        with closing(sqlite3.connect(rig.store.index)) as db:
+            with db:
+                db.execute("DELETE FROM task_operations WHERE operation_id=?", (pack[4].operation_id,))
+        rig.restart()
+        self.assertEqual(rig.store.safe_send.read(pack[4].operation_id).state, "confirmed")
+        self.assertEqual(rig.snapshot().tasks[TASK].attempt, attempt)
+        self.refuses(rig, request, "custody-coverage-unknown")
+        self.refuses(rig, request, "custody-coverage-unknown", transfer=True)
+        # Restore the original fixture linkage, not a fabricated receipt,
+        # and the very same held attempt can be released normally.
+        with closing(sqlite3.connect(rig.store.index)) as db:
+            with db:
+                db.execute("INSERT INTO task_operations VALUES (?, ?, ?)",
+                           (rig.store.binding.workspace, TASK, pack[4].operation_id))
+        self.visible_release(rig, request)
+        # Historical external reservation deliberately has no managed
+        # namespace and no journal row. It needs real board/proof evidence,
+        # not a retroactively invented safe-send reservation.
+        external = Rig(self)
+        historical = deepcopy(pack[2])
+        historical["event_id"] = historical["attempt"] = "historical-role-attempt"
+        historical["data"]["operation_id"] = "historical-role-attempt"
+        historical["observed_source"] = {"created_at": "2026-12-10T10:00:00Z"}
+        external.set_events([historical])
+        external_release = deepcopy(release)
+        external_release["attempt"] = "historical-role-attempt"
+        external_release["causes"] = ["historical-role-attempt"]
+        external.world.proofs = FakeProofs(extra=[external_release])
+        external_request = self.request(external, event=external_release)
+        self.assertEqual(external_request[0].tasks[TASK].phase, "chatless")
+        self.visible_release(external, external_request)
+        self.assertIsNone(external.store.safe_send.read("message_id: historical-role-attempt"))
 
     def test_release_request_bytes_must_match_prepared_effect(self):
         rig, _, _ = self.history()

@@ -160,3 +160,149 @@ execution. Connector verification: branch ref, orchestrator red-run
 comment, pinned guard/test/observer/reader and evidence source inspected;
 new blobs and additive single-parent commit are verified against the
 previous head, and the task branch alone advances without force.
+
+## Round 2 — sustained HOLD disposition (11 December 2026)
+
+Same author, same conversation and reservation; GPT-6.2, Extra High
+confirmed by dispatcher ACK [7626835873](https://github.com/banodoco/otto/issues/177#issuecomment-7626835873).
+Round base `5d6217372b476da36c875324b38d4ca121045f2e`, following
+[review report 9f92bfb0](https://github.com/banodoco/otto/blob/9f92bfb0d6a976fceacca803de2cfa2e243f4939/dev/projects/task-dispatch-and-flow/evidence/td-2b-guard-review.md),
+Lead DECISION [7626258825](https://github.com/banodoco/otto/issues/174#issuecomment-7626258825)
+and GO [7626506050](https://github.com/banodoco/otto/issues/177#issuecomment-7626506050).
+Author ACK 7627023917. Scope is exactly the original three paths plus
+`otto/dispatch_ports.py` solely for the trusted fresh factory.
+The old exact head was green (52 admission, 20 config, 17 CLI and source
+check in dispatcher proof, orchestrator 7624593680) but review HOLD
+identified three source gaps. That proof is not proof of this new head.
+
+### Current consumer interface (supersedes the earlier interface notes)
+
+- The existing `bind_dispatch_rules` registered state reader returns
+  its ordinary `snapshot` / `dispatch` facts plus `dispatch_ports`
+  (the trusted invocation-local DispatchPorts). Its same factory constructs
+  a fresh HBPort/reader and capacity observer for the supplied Invocation.
+  `DispatchPorts.fresh_for(invocation)` rejects a missing factory, a
+  returned identical ports/observe callable or an identifiable reused
+  HB reader. The guard calls it inside the TaskRef lock, even if passed
+  the ports already used for preview. Both original coverage passes
+  remain, including matching source, task history, board frontiers and
+  durable receipt/store observations; no direct network/cache bypass
+  or second state reader.
+- Use public `release_event_id(snapshot.scope.workspace,
+  snapshot.identity.run, task, expected_attempt)` for the event_id of
+  either release or transfer. The deterministic managed event/operation
+  identity is namespaced by canonical workspace/TaskRef and exact
+  run/attempt (not branch/head, release mode, reason or caller).
+  Use the existing checked HB post preparation and SendSpec for that
+  identity. Same arguments to `guard.verify_release` / `verify_transfer`
+  as above; the supplied ports must carry their trusted factory.
+- On successful validation the guard registers the marker in the existing
+  inode-anchored TaskRef operation index **before** the caller's first
+  effect under the same lock. This is linkage only, not a second receipt
+  store or a new projected custody state. The original safe-send store
+  is the only receipt authority. `guard.observe_releases(task, snapshot)`
+  exposes its indexed receipts/resolution. No new release/transfer or
+  ordinary claim/resume may proceed past unresolved linked intents.
+  Absent/unreadable journal receipt, absent attempt history, mismatched
+  visible event or missing linkage for an observed managed release /
+  derivable existing receipt refuses. An orphaned link before any journal
+  row is unknown and requires reconciliation, not automatic repair.
+  Only exact confirmed original visible RELEASE, or definitive HB
+  `ready` no-effect evidence, resolves the fence. The latter permits
+  fresh revalidation of the original immutable SendSpec only, not new
+  bytes or another marker. Pending/attempted/confirmed-but-unobserved
+  receipts never permit a second first POST. Reconcile the original
+  checked effect via the existing safe-send API. A later legitimate
+  attempt has a distinct operation identity even at the same head.
+  If earlier run/attempt history cannot be verified, refuse instead of
+  guessing that an indexed release has resolved.
+- The common custody verification also requires the inverse exact link
+  for a current managed chatless reservation, distinguished by the
+  existing task-namespaced `chatless-<hash>-<nonce>` event identity.
+  Its matching indexed receipt must be confirmed and resolve against
+  the exact observed event. The old forward checks are retained;
+  an external historical reservation without the managed namespace
+  still relies on authoritative event/stop evidence, not invented
+  safe-send receipts. The release namespace is likewise reserved
+  for the new canonical release identity.
+
+TD-3 consumes the public API, supplies the registered invocation/ports
+and exact prepared effect, holds the guard through application, and
+reconciles the same operation. It does not duplicate this index, invent
+new IDs, call guard-private helpers, or fabricate an unheld snapshot.
+The earlier text delegating stable identity to TD-3 and describing
+held verification as purely read-only is superseded by this bounded
+guard-owned linkage. No changes to the typed event schema, shared
+reader/reducer, projection, boards, safe-send, or TD-3.
+
+### Focused regressions for the sustained findings
+
+`tests/test_dispatch_admission.py` adds four cases (56 expected tests
+total, including the 52 on 5d62173). The old test setup is adjusted to
+use the canonical managed release event ID and the existing registered
+fresh factory; the previous mismatch regression deliberately returns a
+wrong-invocation observer from a fresh board-reader factory. The original
+30 tests/Rig source is unchanged apart from additional imports. Connector
+comparison finds all 52 prior test selectors and all 243 earlier assertion
+lines retained; the original single-release notes assertion remains and
+the successive-attempt case additionally checks cumulative preserved notes.
+
+1. `test_registered_factory_renews_already_used_preview_ports`: real
+   named `bind_dispatch_rules` registration, real ConditionalBoardReader
+   / HBPort with disposable fake provider, preview uses and memoizes its
+   ports; change relevant board frontier with unchanged stores, show
+   those same ports are stale, then both guarded release and transfer
+   obtain new reader instances and refuse stale plan. A newly observed
+   current frontier verifies. Existing independent stale-board/observer
+   tests remain.
+2. `test_release_intent_survives_restart_and_later_attempt_is_distinct`:
+   refuse an alternative ID even before first effect, verify the gap
+   between index linkage and HB receipt is not free, attempt actual
+   safe-send, exit the guard/restart, discover the unresolved intent,
+   refuse different-marker release/transfer and same-marker retry,
+   refuse a real resume-waiting state through ordinary verification,
+   and refuse a claim after board-visible release before receipt
+   confirmation. Reconcile only the original operation, then ordinary
+   admission of a distinct later attempt and a release at the same
+   branch/head. Check actual sends, store bytes, new attempt identity,
+   notes and charge.
+3. `test_managed_chatless_inverse_link_required_but_historical_event_allowed`:
+   real indexed chatless reservation and confirmed original receipt;
+   simulate loss of its link while keeping receipt and anchored index,
+   restart, refuse release and transfer without new effects or pool
+   mutation; restore exact fixture linkage and release normally. Also
+   release an externally evidenced non-managed historical role attempt,
+   without fabricating a reservation receipt.
+4. `test_release_definite_no_effect_retries_only_original_checked_operation`:
+   HB definitive no-effect survives restart, changed release bytes
+   refuse, exact original immutable operation can retry only with
+   fresh full revalidation and then reconcile. No alternate operation
+   identity.
+
+All four are authored tests, not asserted runtime successes.
+
+### Author proof availability
+
+| Command / check | Result |
+| --- | --- |
+| `timeout 10 git ls-remote https://github.com/banodoco/otto.git HEAD` | actually attempted locally; exit 128 (Could not resolve host github.com) |
+| exact base public archive download | attempted; download tool denied unviewed URL, web open returned inaccessible, retry denied; no local archive or checkout |
+| `python3 -m unittest discover -s tests -p test_dispatch_admission.py` (includes the four focused regressions) | NOT RUN on this candidate; no checkout |
+| `python3 -m unittest discover -s tests -p test_dispatch_config.py` | NOT RUN |
+| `python3 -m unittest discover -s tests -p test_cli.py` | NOT RUN |
+| holder, state/event, view, queue, known-red modules and `otto check` in dev/ | NOT RUN |
+
+Connector get_repo, exact task ref, Lead decision, GO, review report,
+current board, pinned capacity/ports/board reader/reader registration/
+safe-send/types/config and test source, and candidate blobs inspected.
+Candidate static check: all 52 original selectors and all 243 original
+assertion lines retained, original Rig/test bodies outside HeldCustodyGuardCases
+identical, no trailing whitespace in the three Python blobs. No local
+green result or independently executed focused proof claimed.
+
+**Claims left:** dispatcher runs all four focused regressions and full
+required modules/check on exact new head and merged-project-head candidate;
+one fresh independent cumulative review must ACCEPT before merge.
+TD-3 remains held under its existing reservation until separate GO.
+No additional card, PR, merge, tick, production mutation, rebase or
+force-push, no astrid-dev command.

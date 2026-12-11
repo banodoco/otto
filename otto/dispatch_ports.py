@@ -283,10 +283,33 @@ class DispatchPorts:
     read_retained: Callable = lambda invocation: ()
     rules: Mapping = field(default_factory=dict)
     extra_types: Mapping = field(default_factory=dict)
+    fresh_factory: Callable | None = None
 
     def __post_init__(self):
         object.__setattr__(self, "extra_types", frozen(self.extra_types))
         object.__setattr__(self, "rules", frozen(self.rules))
+
+    def fresh_for(self, invocation):
+        """Obtain fresh invocation-local ports, never reuse a preview HB memo.
+
+        The trusted registered factory creates the HB reader and binds the
+        capacity observer to this invocation. An unavailable factory is
+        an unknown observation, not permission to reuse old ports.
+        """
+        if not callable(self.fresh_factory):
+            raise ValueError("fresh dispatch ports factory is not bound")
+        fresh = self.fresh_factory(invocation)
+        if (not isinstance(fresh, DispatchPorts) or fresh is self
+                or fresh.observe_board == self.observe_board):
+            raise ValueError("fresh dispatch ports did not renew the board reader")
+        prior_hb = getattr(self.observe_board, "__self__", None)
+        current_hb = getattr(fresh.observe_board, "__self__", None)
+        if isinstance(current_hb, HBPort):
+            reader = current_hb.reader
+            if (isinstance(prior_hb, HBPort) and reader is prior_hb.reader
+                    or isinstance(reader, boards.ConditionalBoardReader) and reader.stats["requests"]):
+                raise ValueError("fresh dispatch ports reused a board reader")
+        return fresh
 
 
 class HBPort:
@@ -503,18 +526,25 @@ def bind_dispatch_rules(workspace, registry, *, hb_reader=None, read_retained=la
         if kind.id != "condition-confirmed":
             lookup(kind.resolver, kind.source)
         lookup(kind.authority, kind.source)
-    def reader(invocation):
+    def ports_for(invocation):
         # HB memoization is invocation-local, never retained by the registry.
         # A caller injecting HB must supply an invocation-local reader factory.
         hb = HBPort(hb_reader() if hb_reader is not None else boards.default_board_reader(),
                     extra_types, manifest.forms)
         capacity_name = manifest.bindings.get("capacity_observer")
         observer = lookup(capacity_name, "bindings.capacity_observer")(invocation) if capacity_name else None
-        ports = DispatchPorts(manifest, *(lookup(manifest.bindings[name], name)
+        return DispatchPorts(manifest, *(lookup(manifest.bindings[name], name)
             for name in ("cards", "actors", "boards", "authority", "proofs")),
-            hb.observe, hb.prepare, observer, read_retained, rules, extra_types)
+            hb.observe, hb.prepare, observer, read_retained, rules, extra_types,
+            fresh_factory=ports_for)
+
+    def reader(invocation):
+        ports = ports_for(invocation)
         snapshot = read_dispatch(invocation, ports)
-        return StateRead(frozen({"snapshot": snapshot, "dispatch": snapshot}))
+        # Consumers of a custody-changing effect may use these trusted ports
+        # to acquire a fresh set under the guard, not reuse the preview reader.
+        return StateRead(frozen({"snapshot": snapshot, "dispatch": snapshot,
+                                 "dispatch_ports": ports}))
     for collection, name, func in (
         (readers, "dispatch.snapshot", reader),
         (predicates, "dispatch.task-ready", task_ready_predicate),

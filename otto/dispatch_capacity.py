@@ -200,6 +200,27 @@ def _chatless_marker(workspace, task, operation_id):
             not any(c.isspace() for c in operation_id[len(prefix):]))
 
 
+def release_event_id(workspace, run, task, attempt):
+    """One managed RELEASE operation for a workspace/run/TaskRef/attempt.
+
+    Release and transfer use the same identity, regardless of branch/head,
+    route, holder, reason or caller. Another attempt has its own identity.
+    """
+    canonical_task(task)
+    _require(_token(run) and _token(attempt), "custody-identity",
+             "invalid release run/attempt identity")
+    return "held-release-" + _hash([workspace, task]) + "-" + _hash([run, attempt])
+
+
+def _release_prefix(workspace, task):
+    return "message_id: held-release-" + _hash([workspace, task]) + "-"
+
+
+def _release_marker(workspace, task, marker):
+    return (isinstance(marker, str) and
+            re.fullmatch(re.escape(_release_prefix(workspace, task)) + r"[0-9a-f]{64}", marker) is not None)
+
+
 @dataclass(frozen=True)
 class IndexedIntent:
     operation_id: str
@@ -222,6 +243,15 @@ class TaskGuard:
         self.check(task)
         return self._store._observe_chatless(task, snapshot)
 
+    def observe_releases(self, task, snapshot):
+        """Discover registered release/transfer intents; receipt state is HB's.
+
+        Reconcile the original checked effect through safe-send, never a new
+        first effect. A missing receipt is an unresolved linkage, not absence.
+        """
+        self.check(task)
+        return self._store._observe_releases(task, snapshot)
+
     def verify(self, task, snapshot, relevant_pools, *, resume=False):
         """Revalidate current task and relevant worker/non-worker intents.
 
@@ -236,10 +266,12 @@ class TaskGuard:
                        payload, spec, body, board, sender, invocation, ports):
         """Revalidate the exact held attempt and prepared RELEASE before its first effect.
 
-        snapshot is the expected read; ports are the trusted registered readers.
-        The caller holds this guard through the checked HB effect and its
-        durable safe-send intent. A retry reconciles that same operation.
-        This method neither posts nor changes custody.
+        snapshot is the expected read; ports carry the trusted fresh factory.
+        Use release_event_id for the typed event and checked HB effect.
+        After validation, this registers the durable TaskRef linkage before
+        the first effect. The caller holds the guard through its application.
+        A retry reconciles the original operation, not a second first POST.
+        This method neither posts nor changes projected custody.
         """
         self.check(task)
         self._store._verify_held_move(
@@ -443,13 +475,16 @@ class CapacityStore:
         try:
             with closing(self._index_open()) as db:
                 prefix = "message_id: " + chatless_event_id(self.binding.workspace, task, "x")[:-1]
+                release_prefix = _release_prefix(self.binding.workspace, task)
                 rows = db.execute("SELECT workspace, task, operation_id FROM task_operations "
-                                  "WHERE (workspace=? AND task=?) OR operation_id LIKE ? ORDER BY operation_id",
-                                  (self.binding.workspace, task, prefix + "%")).fetchall()
+                                  "WHERE (workspace=? AND task=?) OR operation_id LIKE ? "
+                                  "OR operation_id LIKE ? ORDER BY operation_id",
+                                  (self.binding.workspace, task, prefix + "%", release_prefix + "%")).fetchall()
                 ids = tuple(row[2] for row in rows)
                 _require(len(set(ids)) == len(ids) and all(
                     w == self.binding.workspace and t == task and
-                    _chatless_marker(w, t, op) for w, t, op in rows),
+                    (_chatless_marker(w, t, op) or _release_marker(w, t, op))
+                    for w, t, op in rows),
                     "custody-coverage-unknown", "ambiguous or foreign TaskRef linkage")
                 return ids
         except (sqlite3.Error, OSError) as exc:
@@ -489,6 +524,8 @@ class CapacityStore:
                  "custody-coverage-unknown", "foreign workspace snapshot")
         results = []
         for marker in self._operation_ids(task):
+            if not _chatless_marker(self.binding.workspace, task, marker):
+                continue
             row = self._safe_row(marker)
             _require(row is not None, "custody-coverage-unknown",
                      "orphaned TaskRef linkage: no authoritative safe-send receipt")
@@ -510,6 +547,61 @@ class CapacityStore:
             # ready is safe-send's definitive no-effect state (release before
             # attempt or NotSent). confirmed still needs exact visible event;
             # task state then decides whether live custody has ended.
+            resolved = row.state == "ready" or (row.state == "confirmed" and len(matching) == 1)
+            results.append(IndexedIntent(marker, row, resolved))
+        return tuple(results)
+
+    def _observe_releases(self, task, snapshot):
+        """Resolve links in the existing index against the existing HB store.
+
+        The canonical marker is also derivable from every observed attempt:
+        an orphaned safe-send receipt or managed visible RELEASE must not
+        masquerade as an empty index. Historical external RELEASEs have no
+        managed marker and are not given fabricated receipts.
+        """
+        _require(snapshot.scope.workspace == self.binding.workspace,
+                 "custody-coverage-unknown", "foreign workspace snapshot")
+        workspace, run = self.binding.workspace, snapshot.identity.run
+        indexed = {m for m in self._operation_ids(task) if _release_marker(workspace, task, m)}
+        attempts = {}
+        for event in snapshot.events:
+            if event.task != task:
+                continue
+            if event.kind == "reserved":
+                marker = "message_id: " + release_event_id(workspace, run, task, event.attempt)
+                _require(event.workspace == snapshot.identity.workspace and event.run == run
+                         and marker not in attempts,
+                         "custody-coverage-unknown", "ambiguous release attempt history")
+                attempts[marker] = event
+            elif event.kind == "released" and event.event_id.startswith("held-release-"):
+                marker = "message_id: " + event.event_id
+                _require(marker == "message_id: " + release_event_id(workspace, run, task, event.attempt)
+                         and marker in indexed,
+                         "custody-coverage-unknown", "managed release lacks exact TaskRef linkage")
+        _require(indexed <= set(attempts), "custody-coverage-unknown",
+                 "indexed release attempt history unavailable")
+        results = []
+        for marker, reservation in sorted(attempts.items()):
+            row = self._safe_row(marker)
+            if marker not in indexed:
+                _require(row is None, "custody-coverage-unknown", "unindexed managed release receipt")
+                continue
+            _require(row is not None, "custody-coverage-unknown",
+                     "orphaned release linkage: no authoritative safe-send receipt")
+            matching = [e for e in snapshot.events if "message_id: " + e.event_id == marker]
+            if matching:
+                _require(len(matching) == 1 and matching[0].task == task
+                         and matching[0].workspace == snapshot.identity.workspace and matching[0].run == run
+                         and matching[0].kind == "released" and matching[0].attempt == reservation.attempt
+                         and reservation.ref in matching[0].causes and _exact_board_receipt(row, matching[0]),
+                         "custody-coverage-unknown", "indexed release receipt/event identity mismatch")
+                cov = snapshot.coverage.get(matching[0].ref.logical_board)
+                _require(cov is not None and cov.complete and not any(
+                         f.blocking and f.board == matching[0].ref.logical_board and f.task in (None, task)
+                         for f in snapshot.findings),
+                         "custody-coverage-unknown", "indexed release board coverage incomplete")
+                _require(row.state != "ready", "custody-coverage-unknown",
+                         "no-effect release receipt conflicts with visible event")
             resolved = row.state == "ready" or (row.state == "confirmed" and len(matching) == 1)
             results.append(IndexedIntent(marker, row, resolved))
         return tuple(results)
@@ -652,8 +744,22 @@ class CapacityStore:
                 _require(len(matches) == 1 and receipt.uncertainty == "post",
                          "custody-conflict", "prior worker allocation intent is unresolved")
                 matched_refs.add(matches[0].ref)
-        for intent in self._observe_chatless(task, snapshot):
+        chatless = self._observe_chatless(task, snapshot)
+        for intent in chatless:
             _require(intent.resolved, "custody-conflict", "prior chatless intent is unresolved")
+        # Forward checks alone cannot detect deletion of the managed link.
+        # The task-namespaced reservation marker identifies managed events,
+        # not arbitrary externally evidenced historical chatless reservations.
+        reservation = state.reservation
+        if reservation is not None and reservation.data["binding"] is None:
+            marker = "message_id: " + reservation.event_id
+            if re.match(r"chatless-[0-9a-f]{64}(?:-|$)", reservation.event_id):
+                _require(_chatless_marker(self.binding.workspace, task, marker)
+                         and any(i.operation_id == marker and i.resolved
+                                 and i.receipt.state == "confirmed" for i in chatless),
+                         "custody-coverage-unknown", "managed chatless reservation lacks exact registered receipt")
+        for intent in self._observe_releases(task, snapshot):
+            _require(intent.resolved, "custody-conflict", "prior release/transfer intent is unresolved")
         return relevant, matched_refs
 
     def _held_state(self, task, snapshot, holder, attempt, *, transfer):
@@ -743,6 +849,10 @@ class CapacityStore:
             pools, names, history = self._held_coverage(task, expected, state, relevant_pools, board)
             # Fresh authoritative read under the exact TaskRef guard. Capture
             # the trusted bindings once, using them for read and preflight.
+            ports = ports.fresh_for(invocation)
+            _require(_config_key(ports.manifest) == _config_key(self.manifest)
+                     and dict(ports.extra_types) == self.extra_types,
+                     "custody-coverage-unknown", "fresh dispatch configuration changed")
             bindings = tuple(ports.read_boards(invocation))
             authority = ports.read_authority(invocation)
             proofs = ports.read_proofs(invocation)
@@ -769,6 +879,7 @@ class CapacityStore:
             marker = "message_id: " + typed["event_id"]
             _require(typed["kind"] == "released" and typed["task"] == task
                      and typed["attempt"] == attempt and typed["run"] == fresh.identity.run
+                     and typed["event_id"] == release_event_id(self.binding.workspace, typed["run"], task, attempt)
                      and msg.message_id == typed["event_id"] and msg.run == typed["run"]
                      and read_wire_payload(self.manifest.forms, msg, ports.extra_types) == typed
                      and board.run == typed["run"] and sender in fresh.actors
@@ -783,8 +894,15 @@ class CapacityStore:
                      and spec.content_digest == content_digest(_json({"body": body}).encode("ascii"))
                      and spec.governing_timezone is None and spec.window is None,
                      "custody-identity", "release evidence does not bind the exact checked event and effect")
+            registered = marker in self._operation_ids(task)
+            receipt = self._safe_row(marker)
+            # Only safe-send's definitive no-effect state permits retrying
+            # the very same immutable operation after fresh revalidation.
+            # An unsettled or confirmed attempt never authorizes another POST.
             _require(not any(e.event_id == typed["event_id"] for e in fresh.events)
-                     and self._safe_row(marker) is None,
+                     and ((not registered and receipt is None)
+                          or (registered and receipt is not None
+                              and receipt.state == "ready" and receipt.spec == spec)),
                      "custody-conflict", "release operation exists; reconcile rather than send again")
             accepted = {e.ref: e for e in fresh.events}
             aliases = {e.evidence.native: e.ref for e in fresh.events}
@@ -809,6 +927,11 @@ class CapacityStore:
             _require(refusal is None and result.phase == "released" and result.holder is None
                      and result.attempt is None and result.lifecycle == current.lifecycle,
                      "custody-conflict", "declared release does not end the exact attempt")
+            # Persist the single attempt-scoped link before returning the
+            # first-effect capability. A crash here or after POST is discoverable
+            # and fences every custody path until the original HB receipt resolves.
+            if not registered:
+                self._register(task, marker)
         except CapacityRefusal:
             raise
         except Refusal as exc:
