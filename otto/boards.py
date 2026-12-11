@@ -904,7 +904,8 @@ def capture_watermark(reader: ConditionalBoardReader, *, repository: str,
 
 # --- Journal, cursors, and watch ------------------------------------------
 
-_RESOLVED_STATES = frozenset({"accepted", "queued", "filtered", "informational",
+_DELIVERED_STATES = frozenset({"accepted", "woken", "resumed", "queued"})
+_RESOLVED_STATES = _DELIVERED_STATES | frozenset({"filtered", "informational",
                               "duplicate"})
 _UNRESOLVED_STATES = frozenset({"ready", "pending", "unknown", "conflict", "unsupported",
                                 "refused"})
@@ -950,7 +951,7 @@ class JournalEntry:
         for value in (entry.logical_id, entry.message_type, entry.receipt, entry.reason):
             if value is not None and not isinstance(value, str):
                 raise BoardReadError("delivery journal entry is malformed")
-        if entry.state in ("accepted", "queued") and not (entry.receipt or "").strip():
+        if entry.state in _DELIVERED_STATES and not (entry.receipt or "").strip():
             raise BoardReadError("delivery acceptance has no receipt")
         return entry
 
@@ -1210,7 +1211,7 @@ def load_delivery_state(path) -> BoardDeliveryState:
 class DeliveryOutcome:
     """An adapter's evidenced result for one call (section 6.2 vocabulary,
     reduced here to the delivery facts watch may act on)."""
-    status: str  # accepted | queued | refused | unknown | unsupported
+    status: str  # accepted | woken | resumed | queued | refused | unknown | unsupported
     receipt: str | None = None
     reason: str | None = None
 
@@ -1218,11 +1219,11 @@ class DeliveryOutcome:
 def _delivery_outcome(outcome) -> DeliveryOutcome:
     if (not isinstance(outcome, DeliveryOutcome)
             or not isinstance(outcome.status, str)
-            or outcome.status not in ("accepted", "queued", "refused", "unknown", "unsupported")
+            or outcome.status not in _DELIVERED_STATES | {"refused", "unknown", "unsupported"}
             or (outcome.reason is not None and not isinstance(outcome.reason, str))
             or (outcome.receipt is not None and not isinstance(outcome.receipt, str))):
         return DeliveryOutcome("unknown", reason="adapter returned no usable outcome")
-    if outcome.status in ("accepted", "queued") and not (outcome.receipt or "").strip():
+    if outcome.status in _DELIVERED_STATES and not (outcome.receipt or "").strip():
         return DeliveryOutcome("unknown", reason="adapter acceptance has no native receipt")
     return outcome
 
@@ -1353,6 +1354,7 @@ def watch_board(reader: ConditionalBoardReader, state: BoardDeliveryState, *,
                 journal[index] = replace(current, **changes)
                 return
 
+    reconciled_outcome = None
     reconcile = getattr(adapter, "reconcile", None)
     if callable(reconcile):
         for entry in list(journal):
@@ -1366,6 +1368,7 @@ def watch_board(reader: ConditionalBoardReader, state: BoardDeliveryState, *,
                 outcome = DeliveryOutcome("unknown", reason="adapter cannot reconcile prior submission")
             replace_entry(entry, state=outcome.status, receipt=outcome.receipt,
                           reason=outcome.reason)
+            reconciled_outcome = outcome
 
     # Ambiguity carried over from an earlier poll pauses this recipient;
     # a conflict discovered in this poll halts the frontier at its position
@@ -1414,7 +1417,7 @@ def watch_board(reader: ConditionalBoardReader, state: BoardDeliveryState, *,
 
     ready = [e for e in journal if e.state in ("ready", "refused", "unsupported")]
     batch: tuple[ClassifiedComment, ...] = ()
-    outcome: DeliveryOutcome | None = None
+    outcome: DeliveryOutcome | None = reconciled_outcome
     next_mover = None
     if blocking:
         next_mover = ("manager/manual receiver must reconcile the pending journal "
@@ -1457,17 +1460,38 @@ def watch_board(reader: ConditionalBoardReader, state: BoardDeliveryState, *,
     if batch:
         if persist is not None:
             persist(working)  # journal before signalling
-        try:
-            outcome = _delivery_outcome(adapter.deliver(batch))
-        except Exception as exc:
-            outcome = DeliveryOutcome("unknown", reason=f"adapter failed: {type(exc).__name__}")
-        batch_keys = {_entry_for(state, c, "pending").key for c in batch}
-        for entry in list(journal):
-            if entry.state == "pending" and entry.key in batch_keys:
+        deliver_one = getattr(adapter, "deliver_one", None)
+        if callable(deliver_one):
+            # Host adapters admit and receipt one logical identity at a time.
+            # A partial batch must never lend one message's receipt to another.
+            attempted = []
+            paused = False
+            for comment in batch:
+                entry = _entry_for(state, comment, "pending")
+                if paused:
+                    replace_entry(entry, state="ready", receipt=None)
+                    continue
+                attempted.append(comment)
+                try:
+                    outcome = _delivery_outcome(deliver_one(comment))
+                except Exception as exc:
+                    outcome = DeliveryOutcome("unknown", reason=f"adapter failed: {type(exc).__name__}")
                 replace_entry(entry, state=outcome.status, receipt=outcome.receipt,
                               reason=outcome.reason or entry.reason)
+                paused = outcome.status not in _DELIVERED_STATES
+            batch = tuple(attempted)
+        else:
+            try:
+                outcome = _delivery_outcome(adapter.deliver(batch))
+            except Exception as exc:
+                outcome = DeliveryOutcome("unknown", reason=f"adapter failed: {type(exc).__name__}")
+            batch_keys = {_entry_for(state, c, "pending").key for c in batch}
+            for entry in list(journal):
+                if entry.state == "pending" and entry.key in batch_keys:
+                    replace_entry(entry, state=outcome.status, receipt=outcome.receipt,
+                                  reason=outcome.reason or entry.reason)
     receipts = {(e.logical_id, e.digest): e.receipt for e in journal
-                if e.state in ("accepted", "queued")}
+                if e.state in _DELIVERED_STATES}
     for entry in list(journal):
         if entry.state == "duplicate":
             receipt = receipts.get((entry.logical_id, entry.digest))
@@ -1485,3 +1509,198 @@ def watch_board(reader: ConditionalBoardReader, state: BoardDeliveryState, *,
         next_mover = ("manager/manual receiver must reconcile the pending journal "
                       "entries before this recipient is signalled again")
     return WatchResult(final, read, batch, outcome, pending, conflicts, next_mover)
+
+
+def watch_board_binding(reader: ConditionalBoardReader, store, binding,
+                        initial: BoardDeliveryState, *, capture: bool = False,
+                        extra_types=None, actionable_types=None,
+                        informational_types=None, trusted_authors=None) -> WatchResult:
+    """Poll an exact binding through the production OMP controller adapter.
+
+    BindingStore's host journal is the ONLY delivery ledger. The controller
+    owns claim-before-prompt, native receipts and reconciliation. The adjacent
+    ``board_watches`` records contain observation cursors, classifications and
+    original bytes, never pending/accepted states or delivery receipts. The
+    returned BoardDeliveryState is a projection of those observations and the
+    host journal, not another persisted delivery journal.
+
+    Callers supply the expected generation/session/run/actor; none is inferred
+    from a newer binding. The watch guard serializes observations. The host
+    lifecycle lock is held only for local transactions, NEVER across an RPC
+    to the supervisor, which takes that same lock itself.
+    """
+    import fcntl
+    from .hosts import BindingStore, get_adapter
+
+    _validate_delivery_state(initial)
+    if not isinstance(store, BindingStore):
+        raise BoardReadError("board watch requires the existing BindingStore")
+    if (binding.adapter_id != "omp-controller" or not binding.binding_id
+            or type(binding.generation) is not int or binding.generation < 1
+            or not binding.session or not binding.run or not binding.actor
+            or (binding.run, binding.actor, binding.session, binding.generation) !=
+            (initial.run, initial.recipient_role, initial.recipient_session,
+             initial.binding_generation)):
+        raise BoardReadError("board watch requires the exact controller binding, generation, run, actor and session")
+    if initial.journal or dict(initial.scan) != dict(initial.watermark):
+        raise BoardReadError("initial board watch state may supply only a pre-launch watermark")
+
+    identity_fields = ("binding_id", "adapter_id", "generation", "run", "actor",
+                       "session", "native_id", "native_url", "governing_owner")
+    board_fields = ("repository", "root_issue", "logical_board", "run",
+                    "recipient_role", "recipient_session", "binding_generation")
+
+    def exact_binding():
+        current = store.get_binding(binding.binding_id)
+        if (current is None or any(getattr(current, k) != getattr(binding, k)
+                                  for k in identity_fields[:6])
+                or any(getattr(binding, k) and getattr(binding, k) != getattr(current, k)
+                       for k in identity_fields[6:])):
+            raise BoardReadError("wrong or stale exact controller binding/generation/session")
+        if (not BindingStore._verified(current.to_dict())
+                or BindingStore._unresolved(current.to_dict())):
+            raise BoardReadError("board watch requires verified, unretired controller custody")
+        return current
+
+    # Snapshot all native identity fields once; later checks may only confirm
+    # them, never substitute a current target for the caller's expected one.
+    binding = exact_binding()
+    identity = {k: getattr(binding, k) for k in identity_fields}
+    key = json.dumps([binding.binding_id, binding.generation], separators=(",", ":"))
+    guard = store.state_dir / ("board-watch-" + hashlib.sha256(key.encode()).hexdigest() + ".lock")
+    with guard.open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise BoardReadError("board watch is already running for this exact binding") from exc
+
+        with store.lifecycle_lock():
+            exact_binding()
+            saved, deliveries = store.transact(lambda d: (
+                d.get("board_watches", {}).get(key),
+                {e["message_id"]: e for e in d["journal"].values()
+                 if e.get("binding_id") == binding.binding_id
+                 and e.get("generation") == binding.generation}), save=False)
+        if saved is not None:
+            if (not isinstance(saved, dict) or saved.get("version") != 1
+                    or saved.get("binding") != identity
+                    or not isinstance(saved.get("board"), dict)
+                    or not isinstance(saved.get("observations"), list)
+                    or "journal" in saved["board"]
+                    or any(saved["board"].get(k) != getattr(initial, k) for k in board_fields)):
+                raise BoardReadError("board watch arguments do not match the saved binding/observations")
+            if capture:
+                raise BoardReadError("--capture-watermark is only for creating new watch observations")
+            entries = []
+            for observation in saved["observations"]:
+                if (not isinstance(observation, dict) or "state" in observation
+                        or "receipt" in observation):
+                    raise BoardReadError("board watch observations contain a second delivery ledger")
+                fields = dict(observation)
+                disposition = fields.pop("disposition", None)
+                if disposition not in ("eligible", "duplicate", "conflict", "filtered", "informational"):
+                    raise BoardReadError("board watch observation is malformed")
+                entry = JournalEntry.from_dict({**fields,
+                    "state": "ready" if disposition == "eligible" else disposition})
+                host = deliveries.get(entry.logical_id)
+                if disposition == "eligible" and host:
+                    if host.get("digest") != entry.digest or host.get("logical_payload") != entry.body:
+                        entry = replace(entry, state="conflict", reason="host journal has a different logical payload")
+                    else:
+                        status, receipt = host.get("state"), host.get("receipt")
+                        if status in _DELIVERED_STATES and (not receipt or not host.get("attempt_id")):
+                            status, receipt = "unknown", None
+                        if status not in _DELIVERED_STATES | {"pending", "unknown", "refused", "unsupported"}:
+                            status, receipt = "unknown", None
+                        entry = replace(entry, state=status, receipt=receipt, reason=host.get("reason"))
+                entries.append(entry.to_dict())
+            state = BoardDeliveryState.from_dict({**saved["board"], "journal": entries})
+            if initial.watermark and dict(initial.watermark) != dict(state.watermark):
+                raise BoardReadError("pre-launch watermark differs from the saved watch")
+        else:
+            state = initial
+            if capture:
+                marks = capture_watermark(reader, repository=state.repository,
+                                          root_issue=state.root_issue, run=state.run,
+                                          logical_board=state.logical_board)
+                state = initial_delivery_state(
+                    repository=state.repository, root_issue=state.root_issue,
+                    logical_board=state.logical_board, run=state.run,
+                    recipient_role=state.recipient_role, recipient_session=state.recipient_session,
+                    binding_generation=state.binding_generation, watermark=marks)
+
+        def persist(view):
+            """Persist read evidence, attaching native observations to ONE journal."""
+            _validate_delivery_state(view)
+            board = view.to_dict()
+            entries = board.pop("journal")
+            with store.lifecycle_lock():
+                exact_binding()
+
+                def save(data):
+                    watches = data.setdefault("board_watches", {})
+                    previous = watches.get(key, {}).get("observations", [])
+                    reasons = {e["key"]: e.get("reason") for e in previous}
+                    observations = []
+                    host_entries = {e["message_id"]: e for e in data["journal"].values()
+                                    if e.get("binding_id") == binding.binding_id
+                                    and e.get("generation") == binding.generation}
+                    for entry in entries:
+                        fact = dict(entry)
+                        status = fact.pop("state")
+                        fact.pop("receipt")
+                        fact["disposition"] = (status if status in
+                            ("duplicate", "conflict", "filtered", "informational") else "eligible")
+                        # Native read reasons survive; adapter outcomes live
+                        # only in the controller's journal.
+                        fact["reason"] = reasons.get(fact["key"], fact.get("reason"))
+                        observations.append(fact)
+                        host = host_entries.get(fact["logical_id"])
+                        if host is not None:
+                            native = {"repository": view.repository, "root_issue": view.root_issue,
+                                      **{k: fact[k] for k in ("segment_issue", "comment_id", "digest", "classification")}}
+                            if native not in host.setdefault("observations", []):
+                                host["observations"].append(native)
+                    watches[key] = {"version": 1, "binding": identity,
+                                    "board": board, "observations": observations}
+
+                store.transact(save)
+
+        adapter = get_adapter("omp-controller", store=store)
+
+        class ControllerDelivery:
+            """Translate watch identities; do not claim or settle host deliveries."""
+
+            def result(self, result, logical_id, digest, body):
+                status = result.status.value
+                if (result.binding_id, result.message_id, result.digest) != (binding.binding_id, logical_id, digest):
+                    return DeliveryOutcome("unknown", reason="controller returned another delivery identity")
+                if status in _DELIVERED_STATES:
+                    exact_binding()
+                    entry = store.journal_get(binding.binding_id, logical_id, digest, binding.generation)
+                    if (result.target != binding.native_id or not entry or not entry.get("attempt_id")
+                            or entry.get("logical_payload") != body or entry.get("state") != status
+                            or not result.receipt or entry.get("receipt") != result.receipt):
+                        return DeliveryOutcome("unknown", reason="controller acceptance lacks its exact durable receipt")
+                return _delivery_outcome(DeliveryOutcome(status, result.receipt or None, result.reason))
+
+            def deliver_one(self, comment):
+                exact_binding()
+                result = adapter.deliver(binding, comment.logical_id, comment.digest, comment.body, mode="wake")
+                return self.result(result, comment.logical_id, comment.digest, comment.body)
+
+            def reconcile(self, entry):
+                exact_binding()
+                result = adapter.reconcile(binding, entry.logical_id, entry.digest)
+                return self.result(result, entry.logical_id, entry.digest, entry.body)
+
+        if saved is None:
+            persist(state)  # the launch watermark precedes observation/effects
+        result = watch_board(reader, state, adapter=ControllerDelivery(), persist=persist,
+                             extra_types=extra_types, actionable_types=actionable_types,
+                             informational_types=informational_types, trusted_authors=trusted_authors)
+        if result.pending:
+            result = replace(result, next_mover=(
+                f"governing owner {binding.governing_owner}: reconcile binding "
+                f"{binding.binding_id} generation {binding.generation} and its controller journal"))
+        return result
