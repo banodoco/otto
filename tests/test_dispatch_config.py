@@ -9,7 +9,8 @@ from otto.config import load_workspace, DeclarationSourceMap
 from otto.declarations import discover, load_rule_registry, Invocation, StateRead
 from otto.dispatch_config import (parse_manifest, parse_decision_kinds, parse_known_red,
                                   parse_health_thresholds, parse_obligations, parse_signals,
-                                  parse_views, missing_signal_routes)
+                                  parse_views, parse_routes, parse_pools,
+                                  parse_cadence_reference, missing_signal_routes)
 from otto.ids import LocatedError
 from test_dispatch_events import manifest_raw, SRC, World, CASES
 
@@ -342,3 +343,116 @@ class ObligationConfigCases(unittest.TestCase):
         with self.assertRaises(LocatedError) as err:
             parse_obligations([self.duty(signal="undeclared-signal")], source, signals)
         self.assertIn("signal-obligation-missing", str(err.exception))
+
+
+class RoutePoolCadenceConfigCases(unittest.TestCase):
+    """TD-2a closed route/pool schemas, RS1.5 topology validator, cadence reference."""
+
+    def setUp(self):
+        import json as _json
+        self.fixture = _json.loads(
+            (Path(__file__).parent / "fixtures/task_dispatch/td-2a/holders.json").read_text())
+        self.source = DeclarationSourceMap(SRC, {})
+
+    def routes(self):
+        return parse_routes(self.fixture["routes"], self.source)
+
+    def test_parse_routes_pools_and_cadence_typed(self):
+        routes = self.routes()
+        self.assertEqual(routes["web"].account, "fixture-account")
+        self.assertEqual(routes["web"]["fallback"], "review-alt")
+        self.assertEqual(routes["held-route"].until, "2026-12-10T12:00:00Z")
+        pools = parse_pools(self.fixture["pools"], self.source, routes)
+        self.assertEqual(pools["pool:p1"].routes, ("web", "review-alt"))
+        self.assertEqual(pools["pool:p1"]["lane_limits"]["lane:alpha"], 3)
+        self.assertEqual(pools["pool:p2"].new_starts_per_slot["lane:alpha"], 1)
+        cadence = parse_cadence_reference(self.fixture["cadence"], self.source)
+        self.assertEqual((cadence.slot_table, cadence["source"]),
+                         ("fixture.slots", SRC))
+
+    def test_manifest_wires_routes_pools_cadence(self):
+        raw = manifest_raw(pool=False)
+        raw["routes"] = self.fixture["routes"]
+        raw["pools"] = self.fixture["pools"]
+        raw["cadence"] = self.fixture["cadence"]
+        manifest = parse_manifest(raw, self.source)
+        self.assertEqual(manifest.routes["web"].limit, 1)
+        self.assertEqual(manifest.pools["pool:p1"].limit, 3)
+        self.assertEqual(manifest.other["cadence"].slot_table, "fixture.slots")
+
+    def test_topology_validator_refusals(self):
+        import copy
+        routes = self.routes()
+        pools = copy.deepcopy(self.fixture["pools"])
+        # One route in two pools refuses, even with separate stores.
+        pools[1]["routes"] = ["web"]
+        with self.assertRaises(LocatedError) as err:
+            parse_pools(pools, self.source, routes)
+        self.assertIn("overlapping-capacity-pools", str(err.exception))
+        # Same canonical account split across independent pools refuses.
+        pools = copy.deepcopy(self.fixture["pools"])
+        pools[1]["routes"] = ["review-alt"]
+        pools[0]["routes"] = ["web"]
+        with self.assertRaises(LocatedError) as err:
+            parse_pools(pools, self.source, routes)
+        self.assertIn("overlapping-capacity-pools", str(err.exception))
+        # A dispatchable route in no pool refuses.
+        pools = copy.deepcopy(self.fixture["pools"])
+        pools[0]["routes"] = ["web"]
+        with self.assertRaises(LocatedError):
+            parse_pools(pools, self.source, routes)
+        # A pool naming an undeclared route refuses.
+        pools = copy.deepcopy(self.fixture["pools"])
+        pools[0]["routes"] = ["web", "review-alt", "ghost"]
+        with self.assertRaises(LocatedError):
+            parse_pools(pools, self.source, routes)
+
+    def test_pool_local_maps_and_shared_constraint_refusals(self):
+        import copy
+        routes = self.routes()
+        pools = copy.deepcopy(self.fixture["pools"])
+        pools[0]["new_starts_per_slot"] = {}
+        with self.assertRaises(LocatedError):
+            parse_pools(pools, self.source, routes)
+        pools = copy.deepcopy(self.fixture["pools"])
+        pools[0]["lane_limits"] = {"alpha": 3, "lane:alpha": 3}
+        with self.assertRaises(LocatedError):
+            parse_pools(pools, self.source, routes)
+        pools = copy.deepcopy(self.fixture["pools"])
+        pools[0]["global_limit"] = 9
+        with self.assertRaises(LocatedError):
+            parse_pools(pools, self.source, routes)
+        pools = copy.deepcopy(self.fixture["pools"])
+        pools[1]["store"] = pools[0]["store"]
+        with self.assertRaises(LocatedError):
+            parse_pools(pools, self.source, routes)
+        pools = copy.deepcopy(self.fixture["pools"])
+        pools[1]["custody_lock_dir"] = "state/other-custody"
+        with self.assertRaises(LocatedError):
+            parse_pools(pools, self.source, routes)
+
+    def test_route_and_cadence_schema_refusals(self):
+        import copy
+        bad_routes = copy.deepcopy(self.fixture["routes"])
+        del bad_routes[2]["until"]
+        with self.assertRaises(LocatedError):
+            parse_routes(bad_routes, self.source)
+        bad_routes = copy.deepcopy(self.fixture["routes"])
+        bad_routes[0]["until"] = "2026-12-10T12:00:00Z"
+        with self.assertRaises(LocatedError):
+            parse_routes(bad_routes, self.source)
+        bad_routes = copy.deepcopy(self.fixture["routes"])
+        bad_routes[0]["fallback"] = "undeclared-route"
+        with self.assertRaises(LocatedError):
+            parse_routes(bad_routes, self.source)
+        bad_routes = copy.deepcopy(self.fixture["routes"])
+        bad_routes[0]["limit"] = -1
+        with self.assertRaises(LocatedError):
+            parse_routes(bad_routes, self.source)
+        for changes in ({"slot_table": "slots/table.toml"}, {"foreign": True}):
+            with self.assertRaises(LocatedError, msg=str(changes)):
+                parse_cadence_reference({**self.fixture["cadence"], **changes}, self.source)
+        candidate = dict(self.fixture["cadence"])
+        del candidate["slot_table"]
+        with self.assertRaises(LocatedError):
+            parse_cadence_reference(candidate, self.source)

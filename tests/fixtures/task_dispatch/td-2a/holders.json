@@ -1,0 +1,52 @@
+{
+  "schema": "td-2a-holder-fixtures-v1",
+  "synthetic": true,
+  "routes": [
+    {"id": "web", "source": "fixture/dispatch/manifest.toml", "host": "web-host",
+     "account": "fixture-account", "model_binding": "fixture-model",
+     "allowed_work": ["build", "review"], "capabilities": ["write"],
+     "limit": 1, "state": "available", "fallback": "review-alt"},
+    {"id": "review-alt", "source": "fixture/dispatch/manifest.toml", "host": "web-host",
+     "account": "fixture-account", "model_binding": "fixture-model-alt",
+     "allowed_work": ["review"], "capabilities": ["write"],
+     "limit": "unlimited", "state": "available", "fallback": "web"},
+    {"id": "held-route", "source": "fixture/dispatch/manifest.toml", "host": "slow-host",
+     "account": "other-account", "model_binding": "fixture-model-slow",
+     "allowed_work": ["build"], "capabilities": ["write"],
+     "limit": 2, "state": "held-until", "until": "2026-12-10T12:00:00Z", "fallback": "web"}
+  ],
+  "pools": [
+    {"id": "pool:p1", "source": "fixture/dispatch/manifest.toml",
+     "routes": ["web", "review-alt"], "limit": 3,
+     "coordinator_binding": "fixture-coordinator", "store": "state/capacity-p1",
+     "custody_lock_dir": "state/custody",
+     "lane_limits": {"lane:alpha": 3}, "new_starts_per_slot": {"lane:alpha": 4}},
+    {"id": "pool:p2", "source": "fixture/dispatch/manifest.toml",
+     "routes": ["held-route"], "limit": "unlimited",
+     "coordinator_binding": "fixture-coordinator", "store": "state/capacity-p2",
+     "custody_lock_dir": "state/custody",
+     "lane_limits": {"lane:alpha": 1}, "new_starts_per_slot": {"lane:alpha": 1}}
+  ],
+  "cadence": {"source": "fixture/dispatch/manifest.toml", "slot_table": "fixture.slots"},
+  "slot_table": {
+    "slots": [
+      {"role": "orchestrator", "run": "fixture-run", "binding_id": "dispatcher-a",
+       "generation": 1, "session": "session-orch-a", "timezone": "UTC",
+       "recurrence": "hourly", "due_minutes": [2, 12, 32],
+       "scope": "lane:alpha", "check_in": "fixture-check-in",
+       "resource_policy": "fixture-policy"}
+    ]
+  },
+  "H01_expected": [
+    {"state": "unstarted", "next_mover": "actor:alpha/worker-1/session-worker-1/g1", "writer_charge": 1, "holder": "actor:alpha/worker-1/session-worker-1/g1"},
+    {"state": "active", "next_mover": "actor:alpha/worker-1/session-worker-1/g1", "writer_charge": 1, "holder": "actor:alpha/worker-1/session-worker-1/g1"},
+    {"state": "stale", "next_mover": "actor:alpha/worker-1/session-worker-1/g1", "writer_charge": 1, "holder": "actor:alpha/worker-1/session-worker-1/g1"},
+    {"state": "nudged", "next_mover": "actor:alpha/worker-1/session-worker-1/g1", "writer_charge": 1, "holder": "actor:alpha/worker-1/session-worker-1/g1"},
+    {"state": "blocked", "next_mover": "actor:alpha/orchestrator/session-orch-a/g1", "writer_charge": 0, "holder": "actor:alpha/worker-1/session-worker-1/g1"},
+    {"state": "proof", "next_mover": "actor:alpha/orchestrator/session-orch-a/g1", "writer_charge": 0, "holder": "actor:alpha/worker-1/session-worker-1/g1"},
+    {"state": "resume-waiting", "next_mover": "actor:alpha/dispatcher/session-dispatch-a/g1", "writer_charge": 0, "holder": "actor:alpha/worker-1/session-worker-1/g1"},
+    {"state": "resume-admitted", "next_mover": "actor:alpha/worker-1/session-worker-1/g1", "writer_charge": 1, "holder": "actor:alpha/worker-1/session-worker-1/g1"},
+    {"state": "released", "next_mover": "actor:alpha/dispatcher/session-dispatch-a/g1", "writer_charge": 0, "holder": null},
+    {"state": "done", "next_mover": null, "writer_charge": 0, "holder": null}
+  ]
+}

@@ -6,6 +6,7 @@ performed by this module's read path.
 """
 from collections.abc import Mapping, Callable
 from dataclasses import dataclass, field
+from datetime import datetime
 from hashlib import sha256
 from pathlib import Path
 from typing import Protocol
@@ -142,6 +143,75 @@ class HB4HealthPort:
             return health_observation_from_report(self._report_for(invocation))
         except Exception as exc:  # HB-4 refusal stays explicit unknown coverage.
             return HealthObservation("unavailable", errors=(str(exc),))
+
+
+@dataclass(frozen=True)
+class SlotFact:
+    """One declared HB-3 slot occurrence for an exact binding generation.
+
+    ``latest_expected`` is ``scheduled_for`` plus HB-3's measured expected
+    delay when a measurement is supplied; without one it stays ``None``
+    (unknown), never an invented bound, so elapsed-opportunity counting
+    stays unknown rather than healthy-empty.
+    """
+    binding_id: str
+    generation: int
+    slot_id: str
+    scheduled_for: object
+    latest_expected: object | None
+    schedule_version: str
+
+
+class HostSchedulePort(Protocol):
+    """Consume HB-3's one slot table by reference (TD-2a binding)."""
+    def plan(self, binding): ...
+    def slots_between(self, binding, start, end, expected_delay=None): ...
+
+
+class HB3SchedulePort:
+    """Adapt landed HB-3 ``otto.hosts.schedule.plan_schedule`` unchanged.
+
+    The workspace supplies the one declared slot table once; every
+    cadence fact (due minutes, timezone, schedule version, launch
+    prompt) comes from HB-3's ``SchedulePlan``. This adapter authors no
+    schedule, copies no minutes into dispatch configuration and installs
+    nothing. Slot occurrences are enumerated arithmetically from the
+    plan's declared hourly due minutes; HB-3 landed code ships no
+    measured expected-delay API, so ``latest_expected`` is present only
+    when the caller supplies the measured delay.
+    """
+    def __init__(self, table):
+        self._table = table
+
+    def plan(self, binding):
+        from .hosts.schedule import plan_schedule
+        return plan_schedule(binding, self._table)
+
+    def slots_between(self, binding, start, end, expected_delay=None):
+        from datetime import timedelta
+        from zoneinfo import ZoneInfo
+        plan = self.plan(binding)
+        tz = ZoneInfo(plan.timezone)
+        start_utc, end_utc = utc(start), utc(end)
+        facts, seen = [], set()
+        bucket = start_utc.astimezone(tz).replace(
+            minute=0, second=0, microsecond=0, tzinfo=None) - timedelta(hours=1)
+        last = end_utc.astimezone(tz).replace(
+            minute=0, second=0, microsecond=0, tzinfo=None) + timedelta(hours=1)
+        while bucket <= last:
+            for minute in plan.due_minutes:
+                local = datetime(bucket.year, bucket.month, bucket.day,
+                                 bucket.hour, minute, tzinfo=tz)
+                scheduled = utc(local)
+                if scheduled in seen or not start_utc <= scheduled <= end_utc:
+                    continue
+                seen.add(scheduled)
+                slot_id = f"{plan.binding_id}/{scheduled.isoformat().replace('+00:00', 'Z')}"
+                latest = scheduled + expected_delay if expected_delay is not None else None
+                facts.append(SlotFact(plan.binding_id, plan.generation, slot_id,
+                                      scheduled, latest, plan.schedule_version))
+            bucket += timedelta(hours=1)
+        return tuple(sorted(facts, key=lambda f: f.scheduled_for))
 
 
 def bind_capacity_store(*args, **kwargs):

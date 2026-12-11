@@ -1104,6 +1104,61 @@ CHECK. Read-only capacity observations are optional; absent or partial observati
 remain unknown rather than being treated as free capacity. Admission effects and
 later view/queue consumers are separate from this reader.
 
+### Holder states and cadence
+
+`otto/dispatch_holders.py` owns the holder projections over the TD-7
+snapshot: `holder` is custody with its attempt and `next_mover` is the
+task's substantive next mover, kept distinct in every projection.
+Unstarted, active, stale and nudged name the worker and charge one
+(reserved for unstarted, active otherwise); blocked and proof name the
+decider and charge zero while custody remains; resume-waiting names
+the dispatcher and charges zero; a pending admitted resume charges
+one (reserved) even before delivery. A release ends the old attempt's
+custody: `holder` clears, the charge falls to zero, and the open task
+keeps the dispatcher as next mover (READY when the other gates pass)
+or its explicit gate owner when one is declared. Only a terminal task
+has no mover and is not startable. An owner-computer row keeps its
+owner as mover and is never worker-eligible; a chatless role-held card
+(orchestrator holding its own card with no worker binding) charges
+zero and takes no worker slot. Credible activity after a stop without
+a current admission keeps the decider and custody and charges one in
+the unknown component until reconciled. Quiet workers go stale only
+past a configured threshold, and a verified recent push in a recorded
+code repository keeps a quiet chat active; no threshold is a package
+constant. Admission ordering and commit remain TD-2b's.
+
+Routes and pools are closed declarations parsed by `parse_routes` and
+`parse_pools` in `otto/dispatch_config.py`, with `parse_cadence_reference`
+binding the one HB-3 slot table by reference. The RS1.5 topology
+validator refuses a route in two pools, routes of one canonical
+account in different pools (`overlapping-capacity-pools`), a
+dispatchable route in no pool, a pool naming an undeclared route, a
+lane missing from either pool-local `lane_limits` or
+`new_starts_per_slot` map (aliased duplicate lane keys refuse too), a
+shared capacity store, and split custody directories; the closed
+schema admits no global limit declaration, so no limit is shared
+across independent pools. Lane and per-slot start limits are per
+`(pool, lane)`, read through `pool_lane_limit` and `pool_new_starts`.
+A route held until an exact UTC instant admits no start before it and
+is reconsidered at expiry; a temporarily limited route waits one
+served tick, and two consecutive served limited ticks propose
+replacement, which starts only with confirmed custody transfer onto a
+declared compatible fallback that admits starts. Unserved slots
+advance no streak.
+
+Cadence is consumed, never re-authored: `HB3SchedulePort` in
+`otto/dispatch_ports.py` binds landed HB-3 `plan_schedule` unchanged
+and enumerates declared slot occurrences from its plan. `elapsed_opportunities`
+counts distinct declared slots after an anchor whose
+`latest_expected` is at or before the observation time, with no served
+tick required; `served_slots` counts distinct
+`(binding, slot_id, schedule_version)` receipts as evidence only and
+never satisfies a due rule. A late tick serves its declared slot once;
+duplicates add nothing. Landed HB-3 ships no measured expected-delay
+API, so `latest_expected` is present only when the caller supplies the
+measurement; without it the elapsed count is unknown, never
+zero-as-healthy.
+
 ### Views
 
 `otto/dispatch_views.py` owns the flow, pulse and readiness projections. Each
