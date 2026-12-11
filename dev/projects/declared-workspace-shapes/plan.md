@@ -4,9 +4,9 @@
 
 **Goal:** A workspace declares the shape of its records in `otto.toml`: fields, links, keyed tables, dates, issue references and the lists people read. Otto checks and generates everything that follows, so Astrid Marketing runs with no local Python for common shape and astrid-dev keeps only its genuine domain rules.
 
-**Status:** prepared
+**Status:** active
 
-**Owner:** `boards-hosts-manager`, the boards-and-hosts lane's manager, under `boards-hosts-orchestrator`
+**Owner:** `boards-hosts-manager`, the boards-and-hosts lane's dispatcher, under `boards-hosts-orchestrator`
 
 **Estimate:** Provisional, to be measured at DS-1:
 - about 2 weeks of engineering for the Otto capability and Marketing adoption;
@@ -14,7 +14,7 @@
 
 Package and review waits are excluded. Split any card over three days before dispatch.
 
-**Waiting on:** the owner's launch of the [dispatch mechanism](../../releases/dispatch-mechanism.md) release, which starts without waiting for an astrid-dev Release 17 lane. DS-1 starts in a Claude cloud worker; N build cards use Ember and X/S cards and reviews use the release's shared ChatGPT capacity. Cross-project waits are on specific cards landing on main, listed in the [release's joins](../../releases/dispatch-mechanism.md#joins-between-lanes).
+**Waiting on:** the owner's launch of the [dispatch mechanism](../../releases/dispatch-mechanism.md) release, given on 10 December 2026. The lane's dispatcher starts every worker: DS-1 runs in a ChatGPT chat at Pro, N build cards use Ember and X/S cards and reviews use the release's shared ChatGPT capacity. Cross-project waits are on specific cards landing on main, listed in the [release's joins](../../releases/dispatch-mechanism.md#joins-between-lanes).
 
 ## Outcome and scope
 
@@ -97,7 +97,7 @@ The second supported header bindings, after five bindings reproduced all 22 Mark
 6. **astrid-dev adopts in two steps (DS-10, DS-11),** each as one family, shadow then switch ([otto#168](https://github.com/banodoco/otto/issues/168)).
 7. **Otto dev and the starter follow (DS-12).**
 
-Run DS-1 in a Claude cloud worker session, not through the shared Chrome ([organisations bootstrap](../../releases/organisations/references/astrid-execution.md#ds-1-runs-in-a-claude-cloud-session)). Details are in [tasks.md](tasks.md). Recording this plan does not authorize implementation.
+Run DS-1 in a ChatGPT chat started by the lane's dispatcher, not through a Claude cloud session (owner, 10 December 2026, replacing the [organisations bootstrap's](../../releases/organisations/references/astrid-execution.md#ds-1-runs-in-a-claude-cloud-session) cloud worker for this lane). Details are in [tasks.md](tasks.md). Recording this plan does not authorize implementation.
 
 ## Interfaces and handoff
 

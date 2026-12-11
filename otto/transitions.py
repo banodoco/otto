@@ -130,6 +130,48 @@ class Transition:
 
 
 @dataclass(frozen=True)
+class Gate:
+    """A typed objective refusal from a declared transition."""
+    code: str
+    message: str
+    source: str = ""
+    role: str | None = None
+    step: str | None = None
+    kind: Literal["gate"] = "gate"
+
+    def __post_init__(self):
+        _name(self.code, "finding code")
+        _line(self.message, "finding message")
+
+
+@dataclass(frozen=True)
+class Decision:
+    """A typed discretionary refusal naming the deciding role and clearing step."""
+    code: str
+    message: str
+    source: str = ""
+    role: str | None = None
+    step: str | None = None
+    deciding_role: str | None = None
+    kind: Literal["decision"] = "decision"
+
+    def __post_init__(self):
+        _name(self.code, "finding code")
+        _line(self.message, "finding message")
+        if not self.deciding_role:
+            raise ValueError("decision requires a deciding role")
+        if not self.step:
+            raise ValueError("decision requires a clearing step")
+
+    @property
+    def role_name(self) -> str:
+        return self.deciding_role or "operator"
+
+
+Finding = Gate | Decision
+
+
+@dataclass(frozen=True)
 class Receipt:
     transition: str
     dry_run: bool = False
@@ -141,6 +183,7 @@ class Receipt:
     planned_posts: tuple[str, ...] = ()
     skipped: tuple[str, ...] = ()
     errors: tuple[str, ...] = ()
+    findings: tuple[Finding, ...] = ()
 
     @property
     def ok(self) -> bool:
@@ -167,6 +210,24 @@ class Receipt:
             if items or label in ("checked", "changed", "posted"):
                 lines.append(label + ":")
                 lines.extend(f"- {item}" for item in (items or ("none",)))
+        if self.findings:
+            lines.append("findings:")
+            groups: dict[str, list] = {}
+            for finding in self.findings:
+                role = (finding.deciding_role if isinstance(finding, Decision)
+                        else finding.role) or "operator"
+                groups.setdefault(role, []).append(finding)
+            for role, items in groups.items():
+                lines.append(f"- {role}:")
+                for finding in items:
+                    detail = f"[{finding.kind}] {finding.code}: {finding.message}"
+                    if isinstance(finding, Decision):
+                        detail += f" (decided by {finding.deciding_role}; step: {finding.step})"
+                    elif finding.step:
+                        detail += f" (step: {finding.step})"
+                    if finding.source:
+                        detail += f" ({finding.source})"
+                    lines.append(f"  - {detail}")
         return "\n".join(lines) + "\n"
 
 
@@ -174,7 +235,7 @@ def workspace_registry(workspace: Workspace, *, _check_ids=None) -> tuple[Transi
     """Resolve local exports, then only the selected common delivery transitions."""
     registration = workspace.config.transitions
     entries = ()
-    if registration is not None:
+    if registration is not None and registration.register is not None:
         declaration = ("transitions", "register")
         error = lambda message: workspace.source_map.error(declaration, message)
         factory = workspace.export(registration.register, declaration=declaration)
@@ -189,6 +250,19 @@ def workspace_registry(workspace: Workspace, *, _check_ids=None) -> tuple[Transi
             if entry.name in seen:
                 raise error(f"duplicate transition name {entry.name!r}")
             seen.add(entry.name)
+    # A declared command and a legacy registration must never silently
+    # shadow each other. Filename stems identify declarations without
+    # parsing or loading any registry here.
+    if registration is not None and registration.directory is not None:
+        from .declarations import declaration_stems
+        stems = declaration_stems(workspace.root, registration.directory)
+        for entry in entries:
+            if entry.name in stems:
+                raise workspace.source_map.error(
+                    ("transitions", "register"),
+                    f"transition {entry.name!r} is both declared in "
+                    f"{registration.directory!r} and legacy-registered; "
+                    "remove one registration")
     from . import delivery_guards
     if not delivery_guards.delivery_selected(workspace):
         return entries
@@ -281,6 +355,17 @@ def run_transition(workspace: Workspace, transition: Transition,
 
 def invoke(workspace: Workspace, name: str, argv=(), *, dry_run=False) -> Receipt:
     """Resolve a named transition and validate its CLI arguments before guards."""
+    registration = workspace.config.transitions
+    if registration is not None and registration.directory is not None:
+        from .declarations import resolve_declared
+        resolved = resolve_declared(workspace, name)
+        if resolved is not None:
+            declaration, error = resolved
+            if error is not None:
+                raise ValueError(
+                    f"transition {name!r}: declared command cannot be invoked: {error}")
+            from .declarations import invoke_declared
+            return invoke_declared(workspace, declaration, argv, dry_run=dry_run)
     entries = workspace_registry(workspace)
     transition = next((entry for entry in entries if entry.name == name), None)
     if transition is None:

@@ -6,6 +6,7 @@ permission to act, deduplicate messages, or implement a mailbox transport.
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
+from datetime import datetime
 import hashlib
 import json
 import os
@@ -58,7 +59,78 @@ def issue_types(extra_types: Mapping[str, str] | None = None) -> dict[str, str]:
 
 def board_types(extra_types: Mapping[str, str] | None = None) -> dict[str, str]:
     """Return the built-in message types plus additive workspace declarations."""
-    return _extend_types(DEFAULT_BOARD_TYPES, extra_types, _BOARD_NAME, "board")
+    result = _extend_types(DEFAULT_BOARD_TYPES, extra_types, _BOARD_NAME, "board")
+    for name, declaration in result.items():
+        _declared_body_form(name, declaration)
+    return result
+
+
+# A reserved line in the existing description string keeps the declaration
+# readable by older workspace loaders. No field names or prose are built in.
+_FORM_MARKER = "@body-fields"
+_FIELD_NAME = re.compile(r"[a-z][a-z0-9]*(?:[-_ ][a-z0-9]+)*")
+
+
+@dataclass(frozen=True)
+class BodyForm:
+    required_fields: tuple[str, ...]
+
+    def render(self) -> str:
+        return "\n".join(f"{name}: <value>" for name in self.required_fields)
+
+
+def _declared_body_form(name: str, declaration: str) -> BodyForm | None:
+    lines = declaration.splitlines()
+    markers = [line for line in lines if line.lstrip().startswith(_FORM_MARKER)]
+    if not markers:
+        return None
+    if (len(markers) != 1 or not markers[0].startswith(_FORM_MARKER + ": ")
+            or lines[-1] != markers[0] or not "\n".join(lines[:-1]).strip()):
+        raise ValueError(f"board type {name!r} needs one final '@body-fields: field, field' line")
+    fields = tuple(field.strip() for field in markers[0].split(": ", 1)[1].split(","))
+    if (any(not _FIELD_NAME.fullmatch(field) for field in fields)
+            or len(fields) != len(set(fields))):
+        raise ValueError(f"board type {name!r} has invalid or duplicate required body fields")
+    return BodyForm(fields)
+
+
+def body_form_registry(extra_types: Mapping[str, str] | None = None) -> Mapping[str, BodyForm]:
+    """The declared forms, shared by writers and readers; undeclared types stay unchecked."""
+    return MappingProxyType({name: form for name, declaration in board_types(extra_types).items()
+                             if (form := _declared_body_form(name, declaration)) is not None})
+
+
+def validate_body_form(message: "BoardMessage", *,
+                       extra_types: Mapping[str, str] | None = None) -> dict[str, str] | None:
+    """Check a canonical field block, followed optionally by a blank line and prose.
+
+    Required fields must be nonempty and occur exactly once. Optional named
+    fields are allowed. Notes, quotes and code after the blank line cannot
+    satisfy the form. Values are opaque; policy belongs to the workspace.
+    """
+    form = body_form_registry(extra_types).get(message.message_type)
+    if form is None:
+        return None
+    fields, errors, seen = {}, [], set()
+    for number, line in enumerate(message.body.splitlines(), 1):
+        if not line.strip():
+            break
+        name, sep, value = line.partition(":")
+        if not sep or not _FIELD_NAME.fullmatch(name):
+            errors.append(f"line {number} (expected field: value)")
+            continue
+        if name in seen:
+            errors.append(f"duplicate field {name!r}")
+        seen.add(name)
+        if not value.strip():
+            errors.append(f"empty field {name!r}")
+        else:
+            fields[name] = value.strip()
+    errors.extend(f"missing field {name!r}" for name in form.required_fields if name not in seen)
+    if errors:
+        raise BoardFormatError(f"{message.message_type} body mismatch: {'; '.join(errors)}"
+                               f"\nRequired form:\n{form.render()}")
+    return fields
 
 
 # One header layout for both serialization and parsing. The session fields
@@ -161,6 +233,36 @@ def format_message(message: BoardMessage, *, extra_types: Mapping[str, str] | No
     return "\n".join(f"{key}: {value}" for key, value in header.items()) + "\n\n" + message.body
 
 
+# --- Write transport ------------------------------------------------------
+
+def post_message(repository: str, issue: int, message: BoardMessage, *,
+                 run: str, actor: str, actor_session: str,
+                 extra_types: Mapping[str, str] | None = None,
+                 reconcile: bool = False):
+    """Prepare a checked board comment with the envelope's stable message ID.
+
+    The caller supplies its authorized exact board/run and actor binding;
+    the envelope does not itself confer that authority. GitHub account and
+    shared operation-store custody are checked by the board effect. No read
+    or watch operation imports the write/transition implementation.
+    """
+    from .effects import comment_issue
+
+    _validate_header_value("expected run", run)
+    _validate_header_value("expected actor", actor)
+    _validate_header_value("expected actor session", actor_session)
+    body = format_message(message, extra_types=extra_types)
+    validate_body_form(message, extra_types=extra_types)
+    if message.run != run:
+        raise BoardFormatError("board post run must match the authorized run")
+    if message.from_role != actor or message.from_session != actor_session:
+        raise BoardFormatError("board post from/from_session must match the authorized actor binding")
+    # The canonical envelope already contains this exact marker line.
+    return comment_issue(repository, issue, body, "message_id: " + message.message_id,
+                         reconcile=reconcile)
+
+
+
 # --- Read/watch transport -------------------------------------------------
 # HB-2a (evidence/hb-1.md sections 5.2 and 5.4). Read is read-only transport:
 # it returns classified comments and a proposed scan position, and never
@@ -183,6 +285,18 @@ FILTERED_UNBOUND_SESSION = "filtered_unbound_session"
 FILTERED_UNTRUSTED_AUTHOR = "filtered_untrusted_author"
 FILTERED_BROADCAST = "filtered_broadcast"
 FILTERED_UNKNOWN_TYPE = "filtered_unknown_type"
+EDIT_CONFLICT = "edit_conflict"
+UNVERIFIED_ORIGINAL = "unverified_original"
+LOGICAL_CONFLICT = "logical_conflict"
+DUPLICATE_LOGICAL = "duplicate_logical"
+FILTERED_EDIT = "filtered_edit"
+# Explicit non-authoritative classifications, not delivery conflicts. A
+# native edit which stays in one of these classes is only a diagnostic if
+# its original observation was also filtered.
+_NON_AUTHORITATIVE = frozenset({FILTERED_WRONG_RECIPIENT, FILTERED_WRONG_RUN,
+                                FILTERED_MALFORMED, FILTERED_UNBOUND_SESSION,
+                                FILTERED_UNTRUSTED_AUTHOR, FILTERED_BROADCAST,
+                                FILTERED_UNKNOWN_TYPE})
 
 
 class BoardReadError(ValueError):
@@ -390,10 +504,56 @@ class ClassifiedComment:
     digest: str
     body: str
     message: BoardMessage | None = None
+    provenance: "OriginalProvenance | None" = None
 
     @property
     def logical_id(self) -> str | None:
         return self.message.message_id if self.message else None
+
+
+@dataclass(frozen=True)
+class OriginalProvenance:
+    """Provider observation, not an authorization or delivery receipt.
+
+    GitHub REST comments report creation and last update. Only a valid
+    equal pair establishes an unedited provider observation. Missing or
+    contradictory evidence never establishes an original.
+    """
+    status: str
+    repository: str
+    segment_issue: int
+    comment_id: int
+    author: str | None
+    digest: str
+    created_at: str | None
+    updated_at: str | None
+    reason: str
+
+    def to_dict(self) -> dict:
+        return {name: getattr(self, name) for name in self.__dataclass_fields__}
+
+
+def _provider_time(value):
+    if not isinstance(value, str) or not re.fullmatch(
+            r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z", value):
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def _original_provenance(repository, segment, comment_id, author, digest, created, updated):
+    first, last = _provider_time(created), _provider_time(updated)
+    if first is None or last is None or last < first or not author:
+        status, reason = "unverified", "missing or invalid original-comment metadata"
+    elif last > first:
+        status, reason = "edited", "GitHub updated_at is later than created_at"
+    else:
+        status, reason = "verified_original", "GitHub created_at equals updated_at"
+    return OriginalProvenance(status, repository, segment, comment_id, author, digest,
+                              created if isinstance(created, str) else None,
+                              updated if isinstance(updated, str) else None, reason)
 
 
 def _payload_digest(body: str) -> str:
@@ -563,7 +723,7 @@ def _comment_fields(item, endpoint: str):
     if author is not None and not isinstance(author, str):
         raise BoardReadError(f"board comments page {endpoint} carries a malformed author")
     url = item.get("html_url") if isinstance(item.get("html_url"), str) else None
-    return item["id"], body or "", author, url
+    return item["id"], body or "", author, url, item.get("created_at"), item.get("updated_at")
 
 
 _MAX_PAGES_PER_SEGMENT = COMMENTS_CAP // _PAGE_SIZE + 1
@@ -607,7 +767,8 @@ def read_board(reader: ConditionalBoardReader, *, repository: str, root_issue: i
                watermark: Mapping[int, int] | None = None,
                extra_types: Mapping[str, str] | None = None,
                actionable_types=None, informational_types=None,
-               trusted_authors=None, known_comments=None) -> BoardRead:
+               trusted_authors=None, known_comments=None, known_conflicts=None,
+               known_logical=None, known_unrelated=None, known_filtered_edits=None) -> BoardRead:
     """Read-only transport (section 5.2): classify every comment after the
     scan/watermark floor, in chain order, and propose a new scan position.
 
@@ -629,27 +790,93 @@ def read_board(reader: ConditionalBoardReader, *, repository: str, root_issue: i
     if (set(scan) | set(watermark)) - {n for n, _ in segments}:
         raise BoardReadError("board cursor names an issue outside the verified continuation chain")
     messages, proposed, seen = [], {}, 0
+    # Include earlier observations (even below a scan cursor) when checking
+    # identity. A native original receipt is not a second logical event.
+    # None denotes a disputed identity with no verified original digest.
+    logical = dict(known_logical or {})
     pages_by_segment: dict[int, int] = {}
     for segment, _issue in segments:
         floor = _scan_floor(scan, watermark, segment)
         highest = proposed.get(segment, floor)
-        for (comment_id, body, author, url), _page_count in _iter_segment_comments(
+        for (comment_id, body, author, url, created, updated), _page_count in _iter_segment_comments(
                 reader, repository, segment, expected_count=_issue["comments"],
                 coverage=pages_by_segment):
             seen += 1
             highest = max(highest, comment_id)
             digest = _payload_digest(body)
-            prior = (known_comments or {}).get((segment, comment_id))
-            if comment_id <= floor and (not prior or digest in prior):
+            native = (segment, comment_id)
+            prior = (known_comments or {}).get(native)
+            provenance = _original_provenance(repository, segment, comment_id, author,
+                                              digest, created, updated)
+            recorded_conflict = (segment, comment_id, digest) in (known_conflicts or ())
+            already_scanned = comment_id <= floor and (not prior or (digest in prior and
+                (provenance.status == "verified_original" or recorded_conflict)))
+            # A journalled disputed observation cannot become a verified
+            # logical identity merely because its digest is now known and
+            # the provider still reports equal timestamps.
+            if recorded_conflict and already_scanned:
                 continue
             classification, reason, message = _classify(
                 body, run=run, recipient_role=recipient_role,
                 recipient_session=recipient_session, author=author,
                 trusted_authors=trusted_authors, extra_types=extra_types,
                 actionable_types=actionable, informational_types=informational)
-            messages.append(ClassifiedComment(
-                comment_id, segment, author, url, classification, reason,
-                digest, body, message))
+            # A malformed form is non-authoritative independently of the
+            # timestamp evidence; an earlier authoritative native still
+            # retains its edit-conflict protection below.
+            if classification in (ACTIONABLE, INFORMATIONAL):
+                try:
+                    validate_body_form(message, extra_types=extra_types)
+                except BoardFormatError as exc:
+                    classification, reason = FILTERED_MALFORMED, str(exc)
+            was_filtered = native in (known_unrelated or ())
+            still_filtered = was_filtered and classification in _NON_AUTHORITATIVE
+            recorded_filtered_edit = (segment, comment_id, digest) in (known_filtered_edits or ())
+            if recorded_conflict:
+                classification, reason = LOGICAL_CONFLICT, "native observation already recorded as disputed"
+            elif prior and digest not in prior:
+                provenance = replace(provenance, status="edited",
+                                     reason="native comment payload changed after observation")
+                if not still_filtered:
+                    classification, reason = EDIT_CONFLICT, provenance.reason
+            elif still_filtered:
+                # Missing metadata on the same filtered bytes is not edit
+                # evidence. Suppress repeated diagnostics, not authority
+                # checks if the observation later crosses into scope.
+                if comment_id <= floor and (provenance.status != "edited" or recorded_filtered_edit):
+                    continue
+            elif classification in (ACTIONABLE, INFORMATIONAL):
+                if recorded_filtered_edit:
+                    classification, reason = EDIT_CONFLICT, "previously recorded filtered edit entered authoritative scope"
+                    already_scanned = False
+                elif provenance.status == "edited":
+                    classification, reason = EDIT_CONFLICT, provenance.reason
+                elif provenance.status != "verified_original":
+                    classification, reason = UNVERIFIED_ORIGINAL, provenance.reason
+                elif was_filtered and already_scanned:
+                    # No new native observation/receipt for this binding.
+                    # Do not let a previously filtered ID seed the map.
+                    continue
+            elif prior and not was_filtered and provenance.status == "edited":
+                classification, reason = EDIT_CONFLICT, provenance.reason
+            if classification in (ACTIONABLE, INFORMATIONAL):
+                identity = message.message_id
+                if identity in logical:
+                    if logical[identity] == digest:
+                        classification, reason = DUPLICATE_LOGICAL, "logical message already observed with this payload"
+                    else:
+                        classification, reason = LOGICAL_CONFLICT, "logical message id reused without a matching verified original"
+                else:
+                    logical[identity] = digest
+            elif (classification in (EDIT_CONFLICT, UNVERIFIED_ORIGINAL)
+                  and message is not None and not prior):
+                # A fresh reader must not let a later native comment claim
+                # an identity whose earlier original is unverifiable.
+                logical.setdefault(message.message_id, None)
+            if not already_scanned:
+                messages.append(ClassifiedComment(
+                    comment_id, segment, author, url, classification, reason,
+                    digest, body, message, provenance))
         proposed[segment] = highest
     return BoardRead(tuple(messages), proposed, tuple(n for n, _ in segments), True,
                      {"segments": len(segments), "comments_seen": seen,
@@ -668,7 +895,7 @@ def capture_watermark(reader: ConditionalBoardReader, *, repository: str,
     watermark = {}
     for segment, _issue in segments:
         highest = 0
-        for (comment_id, _b, _a, _u), _p in _iter_segment_comments(
+        for (comment_id, _b, _a, _u, _created, _updated), _p in _iter_segment_comments(
                 reader, repository, segment, expected_count=_issue["comments"]):
             highest = max(highest, comment_id)
         watermark[segment] = highest
@@ -834,7 +1061,15 @@ def _validate_delivery_state(state: BoardDeliveryState) -> None:
         JournalEntry.from_dict(entry.to_dict())
         expected_key = (f"g{state.binding_generation}:{entry.segment_issue}:"
                         f"{entry.comment_id}:{entry.logical_id or '-'}:{entry.digest[:16]}")
-        if (entry.key != expected_key or entry.key in keys
+        # Conflict observations have their own key, even when the edited
+        # bytes equal the original delivery bytes. Old conflict-only journal
+        # entries remain readable; never reinterpret them as deliveries.
+        valid_keys = {expected_key}
+        if entry.state == "conflict":
+            valid_keys.add(expected_key + ":conflict")
+        elif entry.state == "filtered" and entry.classification == FILTERED_EDIT:
+            valid_keys.add(expected_key + ":filtered-edit")
+        if (entry.key not in valid_keys or entry.key in keys
                 or entry.comment_id > state.scan.get(entry.segment_issue, -1)
                 or entry.segment_issue not in state.segments):
             raise BoardReadError("delivery journal does not match its binding and scan")
@@ -1012,13 +1247,18 @@ class WatchResult:
 
 
 def _entry_for(state: BoardDeliveryState, comment: ClassifiedComment,
-               entry_state: str, reason: str | None = None) -> JournalEntry:
-    logical = comment.logical_id or "-"
+               entry_state: str, reason: str | None = None, *,
+               original: JournalEntry | None = None) -> JournalEntry:
+    logical_id = original.logical_id if original is not None else comment.logical_id
+    logical = logical_id or "-"
+    suffix = ":conflict" if entry_state == "conflict" else ""
+    if entry_state == "filtered" and comment.classification == FILTERED_EDIT:
+        suffix = ":filtered-edit"
     return JournalEntry(
         key=f"g{state.binding_generation}:{comment.segment_issue}:"
-            f"{comment.comment_id}:{logical}:{comment.digest[:16]}",
+            f"{comment.comment_id}:{logical}:{comment.digest[:16]}{suffix}",
         segment_issue=comment.segment_issue, comment_id=comment.comment_id,
-        logical_id=comment.logical_id, digest=comment.digest,
+        logical_id=logical_id, digest=comment.digest,
         message_type=comment.message.message_type if comment.message else None,
         classification=comment.classification, state=entry_state,
         body=comment.body, reason=reason or comment.reason)
@@ -1074,9 +1314,25 @@ def watch_board(reader: ConditionalBoardReader, state: BoardDeliveryState, *,
     """
     _validate_delivery_state(state)
     adapter = adapter or NoBoardAdapter()
-    known_native = {}
+    known_native, known_conflicts, original_native, known_logical = {}, set(), {}, {}
+    known_filtered_edits = set()
     for entry in state.journal:
-        known_native.setdefault((entry.segment_issue, entry.comment_id), set()).add(entry.digest)
+        native = (entry.segment_issue, entry.comment_id)
+        known_native.setdefault(native, set()).add(entry.digest)
+        # The earliest journalled native identity survives subsequent edits,
+        # including edits that change or erase the envelope.
+        original_native.setdefault(native, entry)
+        if entry.state == "conflict":
+            known_conflicts.add((*native, entry.digest))
+        elif entry.classification == FILTERED_EDIT:
+            known_filtered_edits.add((*native, entry.digest))
+        elif entry.logical_id and entry.classification in (ACTIONABLE, INFORMATIONAL):
+            known_logical.setdefault(entry.logical_id, entry.digest)
+    for entry in state.journal:
+        if entry.state == "conflict" and entry.logical_id:
+            known_logical.setdefault(entry.logical_id, None)
+    known_unrelated = {native for native, entry in original_native.items()
+                       if entry.state == "filtered" and entry.classification in _NON_AUTHORITATIVE}
     read = read_board(reader, repository=state.repository, root_issue=state.root_issue,
                       run=state.run, logical_board=state.logical_board,
                       recipient_role=state.recipient_role,
@@ -1084,7 +1340,9 @@ def watch_board(reader: ConditionalBoardReader, state: BoardDeliveryState, *,
                       scan=state.scan, watermark=state.watermark,
                       extra_types=extra_types, actionable_types=actionable_types,
                       informational_types=informational_types,
-                      trusted_authors=trusted_authors, known_comments=known_native)
+                      trusted_authors=trusted_authors, known_comments=known_native,
+                      known_conflicts=known_conflicts, known_logical=known_logical,
+                      known_unrelated=known_unrelated, known_filtered_edits=known_filtered_edits)
     if state.segments and read.segments[:len(state.segments)] != state.segments:
         raise BoardReadError("verified board continuation chain changed under the delivery binding")
     journal = list(state.journal)
@@ -1116,27 +1374,38 @@ def watch_board(reader: ConditionalBoardReader, state: BoardDeliveryState, *,
     # rather than blocking, like `refused`.
     blocking = [e for e in journal if e.state in ("pending", "unknown")]
 
-    known_logical = {}
-    for entry in journal:
-        if entry.logical_id and entry.classification in (ACTIONABLE, INFORMATIONAL):
-            known_logical.setdefault(entry.logical_id, set()).add(entry.digest)
-
     for comment in read.messages:
-        if (comment.segment_issue, comment.comment_id) in known_native:
-            journal.append(_entry_for(state, comment, "conflict",
-                                      "native comment was edited after observation"))
+        native = (comment.segment_issue, comment.comment_id)
+        if native in known_unrelated and comment.classification in _NON_AUTHORITATIVE:
+            # Keep actual edit evidence without assigning a non-authoritative
+            # observation's conflict to this delivery binding. Unchanged
+            # unverified metadata alone cannot create a new obligation.
+            proof = comment.provenance
+            if proof.status != "edited":
+                continue
+            reason = (f"{comment.reason}; {proof.reason}; "
+                      f"created_at={proof.created_at}; updated_at={proof.updated_at}")
+            diagnostic = _entry_for(state, replace(comment, classification=FILTERED_EDIT),
+                                    "filtered", reason, original=original_native[native])
+            if not any(e.key == diagnostic.key for e in journal):
+                journal.append(diagnostic)
             continue
-        if comment.classification in (ACTIONABLE, INFORMATIONAL) and comment.logical_id:
-            digests = known_logical.get(comment.logical_id, set())
-            if comment.digest in digests:
-                journal.append(_entry_for(state, comment, "duplicate",
-                                          "logical message already journalled with this payload"))
-                continue
-            if digests:
-                journal.append(_entry_for(state, comment, "conflict",
-                                          "logical message id reused with a changed payload"))
-                continue
-            known_logical[comment.logical_id] = {comment.digest}
+        if (comment.classification in (EDIT_CONFLICT, UNVERIFIED_ORIGINAL, LOGICAL_CONFLICT)
+                or native in known_native):
+            original = original_native.get(native)
+            reason = comment.reason
+            if original is not None and original.logical_id != comment.logical_id:
+                reason += (f"; original logical id {original.logical_id!r}, "
+                           f"observed logical id {comment.logical_id!r}")
+            conflict = _entry_for(state, comment, "conflict", reason, original=original)
+            # Never replace a delivery entry, including a pending/unknown
+            # submission or an accepted original with the same digest.
+            if not any(e.key == conflict.key for e in journal):
+                journal.append(conflict)
+            continue
+        if comment.classification == DUPLICATE_LOGICAL:
+            journal.append(_entry_for(state, comment, "duplicate"))
+        elif comment.classification in (ACTIONABLE, INFORMATIONAL):
             journal.append(_entry_for(state, comment,
                                       "ready" if comment.classification == ACTIONABLE
                                       else "informational"))
@@ -1155,12 +1424,29 @@ def watch_board(reader: ConditionalBoardReader, state: BoardDeliveryState, *,
         conflict_at = [(order.get(e.segment_issue, len(order)), e.comment_id)
                        for e in journal if e.state == "conflict"]
         cutoff = min(conflict_at) if conflict_at else None
+        conflict_ids = {e.logical_id for e in journal
+                        if e.state == "conflict" and e.logical_id}
+        conflict_natives = {(e.segment_issue, e.comment_id) for e in journal
+                            if e.state == "conflict"}
+        # A new, explicitly linked correction is a separate logical message.
+        # It may be delivered without treating the disputed event as accepted
+        # or advancing the contiguous frontier through that conflict.
+        def correction(entry):
+            try:
+                message = parse_message(entry.body, extra_types=extra_types)
+            except BoardFormatError:
+                return False
+            return (message.reply_to in conflict_ids and
+                    message.message_id not in conflict_ids)
+
         retryable = [e for e in ready
-                     if cutoff is None
-                     or (order.get(e.segment_issue, len(order)), e.comment_id) < cutoff]
+                     if (e.segment_issue, e.comment_id) not in conflict_natives
+                     and (cutoff is None
+                          or (order.get(e.segment_issue, len(order)), e.comment_id) < cutoff
+                          or correction(e))]
         retryable.sort(key=lambda e: (order[e.segment_issue], e.comment_id))
-        fresh = {(m.segment_issue, m.comment_id): m for m in read.messages}
-        batch = tuple(fresh.get((e.segment_issue, e.comment_id))
+        fresh = {(m.segment_issue, m.comment_id, m.digest): m for m in read.messages}
+        batch = tuple(fresh.get((e.segment_issue, e.comment_id, e.digest))
                       or _retry_comment(e, extra_types) for e in retryable)
         # Every attempt, including a retry after affirmative non-submission,
         # is ambiguous if the controller dies during the adapter call.
@@ -1184,7 +1470,9 @@ def watch_board(reader: ConditionalBoardReader, state: BoardDeliveryState, *,
                 if e.state in ("accepted", "queued")}
     for entry in list(journal):
         if entry.state == "duplicate":
-            replace_entry(entry, receipt=receipts.get((entry.logical_id, entry.digest)))
+            receipt = receipts.get((entry.logical_id, entry.digest))
+            if receipt is not None:
+                replace_entry(entry, receipt=receipt)
     working = replace(working, journal=tuple(journal))
     frontier_segment, frontier_id = _advance_frontier(working, read.segments)
     final = replace(working, frontier_segment=frontier_segment,
