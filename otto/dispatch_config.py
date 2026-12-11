@@ -648,6 +648,13 @@ def parse_manifest(raw, source):
                         "command_inputs", "projection"})
     p.text(bindings["source"], ("bindings", "source"))
     p.rules(bindings, ("bindings",), set(bindings) - {"source"})
+    command_bindings = {"command_store", "command_inputs", "projection", "promotion", "decision_authority"}
+    if {"command_store", "command_inputs"} & set(bindings):
+        missing = command_bindings - set(bindings)
+        if missing:
+            p.fail(("bindings",), "missing command binding " + sorted(missing)[0])
+        if len({bindings[key] for key in command_bindings}) != len(command_bindings):
+            p.fail(("bindings",), "command ports require distinct named bindings")
     scope = p.table(raw["scope"], ("scope",), {"source", "workspace", "release_lane_relation",
                     "lane_project_relation", "task_owner_binding"})
     p.text(scope["source"], ("scope", "source"))

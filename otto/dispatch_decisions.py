@@ -3,6 +3,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from hashlib import sha256
 import json
+import re
 
 from .declarations import DecisionEvidence, MissingDecision
 from .dispatch_types import frozen, utc
@@ -50,6 +51,9 @@ class RunObservation:
         object.__setattr__(self, "failures", tuple(self.failures))
         if (type(self.attempt) is not int or self.attempt < 1 or
                 type(self.completed) is not bool or not self.run or not self.workflow or
+                not isinstance(self.repository, str) or not re.fullmatch(r"[a-z0-9_.-]+/[a-z0-9_.-]+", self.repository) or
+                not isinstance(self.head, str) or not re.fullmatch(r"[0-9a-f]{40}", self.head) or
+                not isinstance(self.conclusion, str) or not self.conclusion or
                 len(set(self.failures)) != len(self.failures) or
                 not all(isinstance(t, str) and t for t in self.failures)):
             raise ValueError("invalid run observation")

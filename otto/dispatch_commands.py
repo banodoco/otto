@@ -11,7 +11,7 @@ import json
 import re
 
 from . import boards
-from .declarations import RuleRegistry, RuleEntry, StateRead
+from .declarations import RuleRegistry, RuleEntry, StateRead, DecisionEvidence
 from .dispatch_admission import (AdmissionContext, OperationIds, PostBinding,
     card_admission, checked_post_spec, commit_admission, evaluate_admission,
     reservation_note)
@@ -24,7 +24,7 @@ from .dispatch_known_red import KnownRedObservation, known_red_decision
 from .dispatch_ports import (DecisionAuthorityPort, PromotionPort, ProofPortAdapter,
     command_port, read_wire_payload, resolve_actor, resolve_sender)
 from .dispatch_state import read_dispatch
-from .dispatch_types import ActorKey, DispatchSnapshot, EventRef, canonical_task, frozen
+from .dispatch_types import ActorKey, DispatchSnapshot, EventRef, CapacityReceipt, canonical_task, frozen
 from .transitions import Effect, Gate, Decision
 from .send import SendSpec, Destination, content_digest
 
@@ -364,7 +364,9 @@ def release_plan(session):
             required = set(card_admission(state.card, session.ports.manifest).repositories)
         require(len(branches) == len(repos) and repos == required,
                 "repository-binding-unresolved", "release must name all exact repository heads or explicit none")
-        notes = tuple(dict.fromkeys((*state.notes, *session.inputs.notes)))
+        # Prior release notes remain in the authoritative event stream.
+        # Preserve the current holder's notes exactly, including repetitions.
+        notes = tuple(session.inputs.notes)
         payload = wire_event(session, eid, "released", holder, attempt,
                   {"holder": holder.ref, "reason": reason, "branches": list(branches),
                    "notes": notes, "stop_receipt": session.inputs.stop_receipt},
@@ -384,9 +386,10 @@ def repository_gate(prefix, repository):
 def decision_for(session, kind, subject, authority):
     if authority is None:
         return False
-    return match_decision(kind, subject, session.args.get("decision", ()) or (),
+    result = match_decision(kind, subject, session.args.get("decision", ()) or (),
               invocation=session.invocation, snapshot=session.snapshot,
-              manifest=session.ports.manifest, authority=authority).found
+              manifest=session.ports.manifest, authority=authority)
+    return isinstance(result, DecisionEvidence) and result.found
 
 
 def proof_receipt(session, port, row):
@@ -404,7 +407,8 @@ def proof_receipt(session, port, row):
             (receipt.reference, receipt.branch, receipt.head, receipt.base, receipt.run, receipt.run_attempt) and
             (row["repository"].lower(), row["branch"], row["head"], row["base"], row["run"], row["attempt"]) ==
             (receipt.repository, receipt.branch, receipt.head, receipt.base, receipt.run, receipt.run_attempt) and
-            (not row.get("workflow") or row["workflow"] == receipt.workflow),
+            (not row.get("workflow") or row["workflow"] == receipt.workflow) and
+            (not original[0].get("workflow") or original[0]["workflow"] == receipt.workflow),
             "proof-binding", "receipt does not bind this repository, proof and current referenced subject")
     return receipt, proof
 
@@ -455,9 +459,10 @@ def accepted_red(session, run, selection, proof, authority):
         for subject in ({"candidate_sha": run.head}, {"run": run.run, "attempt": run.attempt}):
             observation = KnownRedObservation(run.repository, run.check_id, run.failures,
                 run.failure_signature, session.task, gid, run_completed=True, **subject)
-            if known_red_decision(None, {"entries": raw["entries"], "observation": observation,
+            result = known_red_decision(None, {"entries": raw["entries"], "observation": observation,
                     "now": session.snapshot.identity.observed_at, "steward": declaration.steward,
-                    "authorized_deciders": raw["authorized_deciders"]}).found:
+                    "authorized_deciders": raw["authorized_deciders"]})
+            if isinstance(result, DecisionEvidence) and result.found:
                 return True
     except (ValueError, KeyError, TypeError, AttributeError):
         return False
@@ -471,7 +476,10 @@ def claims_accepted(session, claims, receipt, run, authority):
     if not isinstance(policy, Mapping) or set(policy) != {"claim_ids", "receiving_owner", "responsibility"}:
         return False
     owner = actor_for(session, policy["receiving_owner"])
-    if owner is None or not policy["responsibility"] or not policy["claim_ids"]:
+    ids = policy["claim_ids"]
+    if (owner is None or not policy["responsibility"] or
+            not isinstance(ids, (tuple, list)) or len(ids) != len(claims) or
+            not all(valid_token(i) for i in ids) or len(set(ids)) != len(ids)):
         return False
     return decision_for(session, "claims-carried",
         {"task": session.task, "gate": repository_gate("claims", receipt.repository),
@@ -508,6 +516,22 @@ def accept_plan(session, recovery=None):
         return Plan(tuple(findings))
     if session.args.get("attempt") != state.attempt:
         findings.append(gate("stale-attempt", "accept must name exact current attempt"))
+    if state.card.progress_closed:
+        findings.append(gate("task-closed", "record already closes this card"))
+    for dep in state.card.dependencies:
+        dependency = session.snapshot.tasks.get(dep)
+        if dependency is None:
+            findings.append(gate("dependency-unresolved", dep))
+            continue
+        fields = dependency.card.fields if dependency.card is not None else {}
+        admission = fields.get("admission", {})
+        review = fields.get("review_required") or fields.get("work") == "review" or (
+            isinstance(admission, Mapping) and admission.get("work") == "review")
+        if review:
+            if fields.get("review_verdict") != "ACCEPT":
+                findings.append(gate("review-open", dep + ": required verdict not accepted"))
+        elif dependency.lifecycle != "done":
+            findings.append(gate("dependency-open", dep + ": required task is not closed"))
     if state.card.fields.get("review_stop") or state.card.fields.get("review_verdict") in {"HOLD", "pending"}:
         findings.append(gate("review-open", "required review verdict has not cleared"))
     if state.card.fields.get("review_required") and state.card.fields.get("review_verdict") != "ACCEPT":
@@ -541,7 +565,8 @@ def accept_plan(session, recovery=None):
             findings.append(gate("proof-receipt-missing", repo + ": " + str(exc), "holder", "supply original receipt"))
         try:
             selected = promotion.select(session.invocation, session.snapshot, row, original_targets.get(repo))
-            require(isinstance(selected, PromotionSelection) and selected.target.repository == repo,
+            require(isinstance(selected, PromotionSelection) and isinstance(selected.target, PromotionTarget)
+                    and selected.target.repository == repo,
                     "plan-ref-missing", "no exact promotion target")
             require(recovery is None or selected.target == original_targets.get(repo),
                     "custody-conflict", "recovery changed selected target")
@@ -578,6 +603,7 @@ def accept_plan(session, recovery=None):
                 if (selected.task_tip != receipt.head or selected.run_head != receipt.run_head or
                     (selected.run, selected.run_attempt, selected.workflow) !=
                     (receipt.run, receipt.run_attempt, receipt.workflow) or
+                    run.conclusion != row["conclusion"] or
                     (alternate and not (receipt.source_equal is True and
                                        tuple(receipt.run_parents) == (receipt.head,)))):
                     findings.append(gate("proof-binding", repo + ": exact task tip and proof-only child do not match"))
@@ -620,7 +646,9 @@ def session_plan(session):
         with session.store.guard(session.task) as guard:
             recovery = acceptance_recovery(session, guard)
     except (ValueError, TypeError) as exc:
-        return Plan(tuple(base_findings(session) + [gate("custody-coverage-unknown", str(exc))]))
+        independent = accept_plan(session)
+        return replace(independent, findings=(*independent.findings,
+                                               gate("custody-coverage-unknown", str(exc))))
     return accept_plan(session, recovery)
 
 
@@ -713,6 +741,21 @@ def claim_effects(session, plan):
     if plan.worker is not None:
         ids = OperationIds.for_operation(session.snapshot.scope.workspace, session.task, args["operation"], "start")
         eid = ids.event_id
+        if plan.replay is not None and hasattr(plan.replay, "evidence"):
+            preview, _ = observed_request(session, plan.replay)
+        else:
+            rows = [r for o in session.snapshot.capacity.values() for r in o.receipts
+                    if r.task == session.task and r.operation_id == args["operation"] and r.expected_event_id == eid]
+            if rows:
+                require(len(rows) == 1, "operation-collision", "ambiguous prior allocation")
+                receipt = rows[0]
+            else:
+                choice = plan.worker.choice(session.task)
+                receipt = CapacityReceipt(args["operation"], ids.allocation_id, session.task,
+                    choice.pool, choice.lane, choice.route, choice.worker_binding,
+                    ids.admission_ticket, ids.event_id, "unknown", ids.event_id,
+                    expected_board=choice.board)
+            _, _, preview, _, _ = worker_request(session, plan.holder, receipt)
         def apply():
             current = session.fresh()
             fresh_plan = claim_plan(current)
@@ -725,20 +768,24 @@ def claim_effects(session, plan):
                 return None
             # Preserve the initial proposal: commit_admission performs its
             # own exact fresh-plan comparison under TaskRef then pool lock.
+            # Keep the invocation-local ports that produced the exact
+            # guarded fresh snapshot, not another clock/board read.
+            fresh_session = None
             def refresh():
-                fresh = current.fresh()
-                check_plan(claim_plan(fresh))
-                return fresh.snapshot, fresh.inputs.admission
+                nonlocal fresh_session
+                fresh_session = current.fresh()
+                check_plan(claim_plan(fresh_session))
+                return fresh_session.snapshot, fresh_session.inputs.admission
             def post_for(snapshot, choice):
-                fresh = current.fresh()
-                require(fresh.snapshot == snapshot, "stale-admission-plan", "post bindings changed after revalidation")
-                return binding_for(fresh, choice.board, choice.holder)
+                require(fresh_session is not None and fresh_session.snapshot is snapshot,
+                        "stale-admission-plan", "post must use guarded fresh bindings")
+                return binding_for(fresh_session, choice.board, choice.holder)
             result = commit_admission(plan.worker, args["operation"], current.store, task=current.task,
                                       ids=ids, refresh=refresh, post_for=post_for)
             require(result.receipt.outcome != "refused", "admission-refused", result.detail)
             event = finish_worker_claim(current, fresh_plan, result.receipt)
             return "reservation " + event.event_id if not result.replay else None
-        effect = Effect("guarded worker reservation", "post", lambda: True, apply)
+        effect = Effect("guarded worker reservation", "post", lambda: preflight(preview) or True, apply)
     else:
         board, payload = plan.request
         eid = payload["event_id"]
@@ -755,6 +802,8 @@ def claim_effects(session, plan):
                     prepared, spec = observed_request(current, fresh_plan.replay)
                     reconcile_post(current, prepared, spec)
                     return None
+                require(spec == initial[3] and body == initial[4],
+                        "stale-admission-plan", "claim request changed after preflight")
                 preflight(prepared)
                 first = guard.register_chatless(current.task, current.snapshot, (),
                     event_payload, spec, body=body, board=binding.board, sender=binding.sender)
@@ -768,24 +817,33 @@ def claim_effects(session, plan):
                         "custody-conflict", "chatless reservation remains unresolved")
                 return "reservation " + event.event_id if first else None
         effect = Effect("guarded chatless reservation", "post", lambda: preflight(initial[2]), apply)
-    return (effect, *projection_effects(session, "reserved", eid, note))
+    return (effect, *projection_effects(session, "reserved", eid, note, holder=plan.holder))
 
 
-def projection_effects(session, kind, eid, note=""):
+def projection_effects(session, kind, eid, note="", holder=None):
     if session.state is None or session.state.card is None:
         return ()
     registration = session.ports.manifest.bindings.get("projection")
     require(registration in session.ports.rules, "projection-unavailable", "workspace projection binding required")
     prepare = session.ports.rules[registration](session.invocation)
     require(callable(prepare), "projection-unavailable", "registered projection effect factory required")
-    text = ("notes before claim on reservation " + eid) if kind == "reserved" and note else ""
+    text = ("notes before claim on reservation " + eid + "; holder: " + holder.ref
+            if kind == "reserved" and note else "")
     if kind == "released":
         text = "notes on release " + eid
     planned = prepare(session.invocation, session.task, kind, eid, text)
     def apply():
         current, event = visible_event(session, eid, kind)
-        # Projection cannot claim an effect that was not authoritatively
-        # observed. The workspace owns the exact row/coordinate effect.
+        # A replay of an old event must not overwrite a later holder's
+        # generated record. The workspace owns the exact row effect.
+        if current.state is None or current.state.card is None:
+            return None
+        if kind == "reserved" and current.state.attempt != event.attempt:
+            return None
+        if kind == "released" and (current.state.holder is not None or current.state.lifecycle == "done"):
+            return None
+        if kind == "merged" and current.state.lifecycle != "done":
+            return None
         return planned.apply()
     return (Effect("project confirmed " + kind, "change", lambda: preflight(planned), apply),)
 
