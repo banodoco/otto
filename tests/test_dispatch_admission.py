@@ -671,6 +671,313 @@ class CustodyIndexCases(unittest.TestCase):
         self.assertEqual(len(rig.sent), 1)
 
 
+class HeldCustodyGuardCases(unittest.TestCase):
+    """The public held-move boundary, with real reader, stores and HB effect."""
+
+    def history(self, *, removed=False, disjoint=False, indexed=False):
+        routes = ("web", "ember") if disjoint else ("web",)
+        rig = Rig(self, cards=[card(routes=routes), card(S, row_order=1)],
+                  raw=raw_manifest(disjoint=disjoint))
+        if indexed:
+            pack = rig.chatless("unknown-before-history")
+            with rig.store.guard(TASK) as guard:
+                self.assertTrue(rig.register_chatless(guard, pack))
+                with self.assertRaises(ValueError):
+                    pack[3].apply()
+            self.assertEqual(rig.store.safe_send.read(pack[4].operation_id).state, "attempted")
+        receipt = capacity_receipt(CASES["A08"]["input"]["cap_one_trace"]["durable_commit"],
+                                   outcome="unknown", attempt="reserve-a1")
+        rig.seed(receipt)
+        events = deepcopy(CASES["E01"]["input"]["events"][:3])
+        if removed:
+            # Remove the actual card, not the retained task's project/lane.
+            # E04's historical reservation and started event still reduce.
+            events = deepcopy(CASES["E04"]["input"]["events"][:2])
+            rig.world.cards = (rig.world.cards[1],)
+            graph = replace(rig.world.graph, project_tasks={"project:alpha": (S,)})
+            rig.world.graph = graph
+            rig.world.observation = replace(rig.world.observation, cards=rig.world.cards, scope=graph)
+        rig.set_events(events)
+        return rig, receipt, events
+
+    def request(self, rig, *, event=None, snapshot=None):
+        snapshot = snapshot or rig.snapshot()
+        event = deepcopy(event or CASES["E04"]["input"]["events"][-1])
+        payload = {k: v for k, v in event.items() if k != "observed_source"}
+        holder = actor_key(event["subject"])
+        binding = rig.post_binding(snapshot, holder)
+        effect, spec, body = checked_post_spec(binding, "RELEASE", payload, reply_to=event["causes"][0])
+        return snapshot, event, effect, dict(holder=holder, attempt=event["attempt"],
+                   payload=payload, spec=spec, body=body, board=binding.board, sender=binding.sender)
+
+    def verify(self, guard, rig, request, *, transfer=False, snapshot=None, pools=(),
+               ports=None, **changes):
+        old, _, _, args = request
+        method = guard.verify_transfer if transfer else guard.verify_release
+        # The registered reader must re-read the current board, not the
+        # transport captured when the preview/checked effect was prepared.
+        return method(TASK, snapshot or old, pools, **{**args, **changes},
+                      invocation=Invocation("fixture", rig.root, {}),
+                      ports=ports or rig.world.make_ports())
+
+    def refuses(self, rig, request, code, **changes):
+        before = {p: path.read_bytes() for p, path in rig.store.paths.items()}
+        sent = list(rig.sent)
+        with rig.store.guard(TASK) as guard:
+            with self.assertRaises(CapacityRefusal) as error:
+                self.verify(guard, rig, request, **changes)
+        self.assertEqual(error.exception.code, code, str(error.exception))
+        self.assertEqual(rig.sent, sent)
+        self.assertEqual({p: path.read_bytes() for p, path in rig.store.paths.items()}, before)
+
+    def visible_release(self, rig, request, *, transfer=False):
+        snapshot, event, effect, args = request
+        before = {p: path.read_bytes() for p, path in rig.store.paths.items()}
+        with rig.store.guard(TASK) as guard:
+            self.verify(guard, rig, request, transfer=transfer)
+            # No manufactured unheld state, reservation, start or send.
+            self.assertEqual(rig.snapshot().tasks[TASK], snapshot.tasks[TASK])
+            self.assertEqual({p: path.read_bytes() for p, path in rig.store.paths.items()}, before)
+            self.assertIsNone(rig.store.safe_send.read(args["spec"].operation_id))
+            with self.assertRaises(CapacityRefusal):
+                guard.verify(TASK, rig.snapshot(), ())
+            with self.assertRaises(CapacityRefusal):
+                guard.verify(TASK, rig.snapshot(), (), resume=True)
+            with self.assertRaises(ValueError):
+                effect.apply()
+            self.assertEqual(rig.store.safe_send.read(args["spec"].operation_id).state, "attempted")
+            self.assertEqual(rig.snapshot().tasks[TASK].attempt, args["attempt"])
+            # An unknown release operation cannot be verified for another first POST.
+            with self.assertRaises(CapacityRefusal) as error:
+                self.verify(guard, rig, request, transfer=transfer)
+            self.assertEqual(error.exception.code, "custody-conflict")
+            created = event["observed_source"]["created_at"]
+            rig.world.native.append({"id": max(c["id"] for c in rig.world.native) + 1,
+                "body": args["body"], "user": {"login": args["sender"].provider_author},
+                "created_at": created, "updated_at": created})
+            effect.apply()  # lookup of the identical native body, never a new POST
+            self.assertEqual(rig.store.safe_send.read(args["spec"].operation_id).state, "confirmed")
+        released = rig.snapshot().tasks[TASK]
+        self.assertEqual(released.phase, "released")
+        self.assertIsNone(released.holder)
+        self.assertIsNone(released.attempt)
+        self.assertEqual(released.writer_charge, 0)
+        self.assertEqual(released.notes, tuple(event["data"]["notes"]))
+        self.assertEqual(rig.sent.count(args["spec"].operation_id), 1)
+        return released
+
+    def test_stopped_held_release(self):
+        rig, _, _ = self.history()
+        request = self.request(rig)
+        self.assertEqual(request[0].tasks[TASK].phase, "blocked")
+        released = self.visible_release(rig, request)
+        self.assertEqual(released.lifecycle, "open")
+        self.assertEqual(released.next_mover, DISPATCHER)
+        self.assertIn(TASK, admitted(rig.plan()))
+
+    def test_removed_row_retained_reservation_release(self):
+        rig, _, _ = self.history(removed=True)
+        request = self.request(rig)
+        self.assertEqual(request[0].tasks[TASK].lifecycle, "removed")
+        self.assertIsNone(request[0].tasks[TASK].card)
+        self.assertEqual(request[0].tasks[TASK].reservation.event_id, "reserve-a1")
+        released = self.visible_release(rig, request)
+        self.assertEqual(released.lifecycle, "removed")
+        self.assertIsNone(released.card)
+        self.assertNotIn(TASK, admitted(rig.plan()))
+
+    def test_transfer_requires_visible_release_then_normal_other_route_claim(self):
+        rig, _, _ = self.history(disjoint=True)
+        release = deepcopy(CASES["E04"]["input"]["events"][-1])
+        release["event_id"] = "release-for-transfer"
+        release["data"]["reason"] = "authorized replacement of stopped holder"
+        release["data"]["stop_receipt"] = "fixture-authorized-transfer"
+        rig.world.proofs = FakeProofs(extra=[release])
+        request = self.request(rig, event=release)
+        self.visible_release(rig, request, transfer=True)
+        alternate = card(route="ember", routes=("web", "ember"), holder=WORKER2,
+                         binding="worker-2/g1")
+        rig.world.cards = (alternate, *rig.world.cards[1:])
+        rig.world.observation = replace(rig.world.observation, cards=rig.world.cards)
+        plan = rig.plan()
+        self.assertIn(TASK, admitted(plan))
+        ids = OperationIds("allocation-new-holder", "ticket-new-holder", "reserve-new-holder")
+        prepared = []
+        original_prepare = rig.prepare
+        def capture(board, msg, sender):
+            prepared.append((boards.format_message(msg, extra_types=EXTRA), sender.provider_author))
+            return original_prepare(board, msg, sender)
+        rig.prepare = capture
+        committed = rig.commit(plan, "transfer-successor", task=TASK, ids=ids)
+        self.assertEqual(committed.receipt.pool, OTHER_POOL)
+        self.assertEqual(committed.receipt.attempt, ids.event_id)
+        # Observe the exact body actually prepared by admission, not a
+        # fabricated successor state or a separately constructed comment.
+        self.assertEqual(len(prepared), 1)
+        body, poster = prepared[0]
+        created = "2026-12-10T10:01:00Z"
+        rig.world.native.append({"id": max(c["id"] for c in rig.world.native) + 1,
+            "body": body, "user": {"login": poster}, "created_at": created,
+            "updated_at": created})
+        state = rig.snapshot().tasks[TASK]
+        self.assertEqual(state.holder, actor_key(WORKER2))
+        self.assertEqual(state.attempt, ids.event_id)
+        self.assertEqual(state.phase, "unstarted")
+        self.assertEqual(rig.snapshot().allocations[OTHER_POOL].total_charge, 1)
+        self.assertEqual(rig.snapshot().allocations[POOL].total_charge, 0)
+
+    def test_confirmed_chatless_release(self):
+        rig = Rig(self)
+        pack = rig.chatless("held-role")
+        with rig.store.guard(TASK) as guard:
+            self.assertTrue(rig.register_chatless(guard, pack))
+            with self.assertRaises(ValueError):
+                pack[3].apply()
+            created = "2026-12-10T10:00:00Z"
+            rig.world.native = [{"id": 1001, "body": pack[5],
+                "user": {"login": pack[1].sender.provider_author}, "created_at": created,
+                "updated_at": created}]
+            pack[3].apply()
+            self.assertTrue(guard.observe_chatless(TASK, rig.snapshot())[0].resolved)
+        attempt = pack[2]["event_id"]
+        release = {"version": 1, "event_id": "release-held-role", "kind": "released",
+            "run": RUN, "task": TASK, "attempt": attempt, "actor": DISPATCHER.ref,
+            "subject": ORCH, "causes": [attempt], "data": {"holder": ORCH,
+                "reason": "role released", "branches": [{"repository": "fixture/one",
+                    "branch": None, "head": None}], "notes": ["role note"],
+                "stop_receipt": "fixture-held-role-stop"},
+            "observed_source": {"created_at": "2026-12-10T10:01:00Z"}}
+        rig.world.proofs = FakeProofs(extra=[release])
+        request = self.request(rig, event=release)
+        self.assertEqual(request[0].tasks[TASK].phase, "chatless")
+        self.visible_release(rig, request)
+
+    def test_wrong_expected_holder(self):
+        rig, _, _ = self.history()
+        self.refuses(rig, self.request(rig), "holder-mismatch", holder=actor_key(WORKER2))
+
+    def test_wrong_expected_attempt(self):
+        rig, _, _ = self.history()
+        self.refuses(rig, self.request(rig), "stale-attempt", attempt="another-attempt")
+
+    def test_wrong_payload_holder(self):
+        rig, _, _ = self.history()
+        release = deepcopy(CASES["E04"]["input"]["events"][-1])
+        release["data"]["holder"] = WORKER2
+        self.refuses(rig, self.request(rig, event=release), "holder-mismatch")
+
+    def test_stop_receipt_not_verified(self):
+        rig, _, _ = self.history()
+        release = deepcopy(CASES["E04"]["input"]["events"][-1])
+        release["data"]["stop_receipt"] = "not-registered"
+        self.refuses(rig, self.request(rig, event=release), "evidence-unverified")
+        self.refuses(rig, self.request(rig, event=release), "evidence-unverified", transfer=True)
+
+    def test_stale_relevant_store_revision(self):
+        rig, receipt, _ = self.history()
+        request = self.request(rig)
+        rig.seed(replace(receipt, task=S, operation_id="other-op", allocation_id="other-allocation",
+                         attempt="other-attempt", expected_event_id="other-attempt"))
+        self.refuses(rig, request, "stale-admission-plan")
+
+    def test_stale_board_even_if_old_observation_and_snapshot_agree(self):
+        rig, _, events = self.history()
+        request = self.request(rig)
+        other = deepcopy(rig.chatless("other-task", task=S)[2])
+        other["observed_source"] = {"created_at": "2026-12-10T10:01:00Z"}
+        rig.set_events(events + [other])
+        current = rig.snapshot()
+        self.assertEqual(current.tasks[TASK], request[0].tasks[TASK])
+        self.assertNotEqual(current.coverage[BOARD].frontier, request[0].coverage[BOARD].frontier)
+        self.refuses(rig, request, "stale-admission-plan")
+
+    def test_unknown_pool_coverage(self):
+        rig, _, _ = self.history(disjoint=True)
+        request = self.request(rig)
+        snap = request[0]
+        changed = replace(snap.capacity[OTHER_POOL], coverage="partial")
+        self.refuses(rig, request, "custody-coverage-unknown",
+                     snapshot=replace(snap, capacity={**snap.capacity, OTHER_POOL: changed}))
+
+    def test_missing_relevant_board_frontier(self):
+        rig, _, _ = self.history()
+        request = self.request(rig)
+        snap = request[0]
+        changed = replace(snap.capacity[POOL], board_frontiers={})
+        self.refuses(rig, request, "custody-coverage-unknown",
+                     snapshot=replace(snap, capacity={**snap.capacity, POOL: changed}))
+
+    def test_unknown_board_coverage(self):
+        rig, _, _ = self.history()
+        request = self.request(rig)
+        snap = request[0]
+        changed = replace(snap.coverage[BOARD], complete=False)
+        self.refuses(rig, request, "custody-coverage-unknown",
+                     snapshot=replace(snap, coverage={**snap.coverage, BOARD: changed}))
+
+    def test_unresolved_writer(self):
+        rig, _, events = self.history()
+        progress = {"version": 1, "event_id": "unadmitted-progress", "kind": "progress",
+            "run": RUN, "task": TASK, "attempt": "reserve-a1", "actor": HOLDER,
+            "subject": HOLDER, "causes": ["block-b1"], "data": {"evidence_refs": ["observed-writer"],
+                "resumes": "block-b1", "binding": "worker-1/g1"},
+            "observed_source": {"created_at": "2026-12-10T09:11:00Z"}}
+        rig.world.proofs = FakeProofs(extra=[progress])
+        rig.set_events(events + [progress])
+        request = self.request(rig)
+        self.assertTrue(request[0].tasks[TASK].possible_writer)
+        self.refuses(rig, request, "custody-coverage-unknown")
+
+    def test_unresolved_worker_intent_on_other_pool(self):
+        rig, receipt, _ = self.history(disjoint=True)
+        rig.seed(replace(receipt, pool=OTHER_POOL, route="ember", operation_id="unknown-other-op",
+                         allocation_id="unknown-other-allocation", attempt="unknown-other-attempt",
+                         expected_event_id="unknown-other-attempt"))
+        request = self.request(rig)
+        self.assertFalse(request[0].tasks[TASK].possible_writer)
+        self.refuses(rig, request, "custody-conflict")
+
+    def test_missing_current_worker_receipt_even_though_stopped(self):
+        rig = Rig(self)
+        rig.set_events(deepcopy(CASES["E01"]["input"]["events"][:3]))
+        request = self.request(rig)
+        self.assertEqual(request[0].tasks[TASK].phase, "blocked")
+        self.assertEqual(request[0].tasks[TASK].writer_charge, 0)
+        self.refuses(rig, request, "custody-coverage-unknown")
+
+    def test_unresolved_indexed_safe_send_intent(self):
+        rig, _, _ = self.history(indexed=True)
+        request = self.request(rig)
+        self.assertFalse(request[0].tasks[TASK].possible_writer)
+        self.refuses(rig, request, "custody-conflict")
+
+    def test_invalid_lifecycle_already_released(self):
+        rig, _, events = self.history()
+        rig.set_events(events + [deepcopy(CASES["E04"]["input"]["events"][-1])])
+        request = self.request(rig)
+        self.assertEqual(request[0].tasks[TASK].phase, "released")
+        self.refuses(rig, request, "custody-conflict")
+
+    def test_invalid_transfer_of_removed_row(self):
+        rig, _, _ = self.history(removed=True)
+        self.refuses(rig, self.request(rig), "custody-conflict", transfer=True)
+
+    def test_declared_move_guard_refuses_release(self):
+        rig, _, _ = self.history()
+        request = self.request(rig)
+        ports = rig.world.make_ports()
+        ports = replace(ports, rules={**ports.rules,
+            "dispatch.move-authorized": lambda old, new, event: event.kind != "released"})
+        self.refuses(rig, request, "move-refused", ports=ports)
+
+    def test_release_request_bytes_must_match_prepared_effect(self):
+        rig, _, _ = self.history()
+        request = self.request(rig)
+        changed = deepcopy(request[3]["payload"])
+        changed["data"]["reason"] = "different reason"
+        self.refuses(rig, request, "custody-identity", payload=changed)
+
+
 class ImportedBehaviorTests(unittest.TestCase):
     def test_task_ready_lane_and_free_read_the_deployer_line_end_to_end(self):
         rig = Rig(self, raw=raw_manifest(starts=1))
