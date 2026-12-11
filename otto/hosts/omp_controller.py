@@ -43,6 +43,10 @@ class ControllerError(Exception):
     pass
 
 
+class ControllerEvidenceError(ControllerError):
+    """The process identity is known but activity evidence is incomplete."""
+
+
 def _private_dir(path):
     path = Path(path)
     info = path.stat()
@@ -138,6 +142,20 @@ def _message_text(message):
     return None
 
 
+def _response_to(row, user_id, by_id):
+    """Follow native ancestry, without crossing another user turn."""
+    parent, visited = row.get("parentId"), set()
+    while isinstance(parent, str) and parent in by_id and parent not in visited:
+        if parent == user_id:
+            return True
+        visited.add(parent)
+        previous = by_id[parent]
+        if previous.get("type") == "message" and (previous.get("message") or {}).get("role") == "user":
+            break
+        parent = previous.get("parentId")
+    return False
+
+
 def _receipt(entries, entry):
     """Exact post-claim user entry and its own subsequent assistant response."""
     if not entry.get("attempt_id") or not isinstance(entry.get("pre_ids"), list):
@@ -152,15 +170,8 @@ def _receipt(entries, entry):
     for row in entries:
         if row["id"] in entry["pre_ids"] or row.get("type") != "message" or (row.get("message") or {}).get("role") != "assistant":
             continue
-        parent, visited = row.get("parentId"), set()
-        while isinstance(parent, str) and parent in by_id and parent not in visited:
-            if parent == user["id"]:
-                return user["id"], row["id"]
-            visited.add(parent)
-            previous = by_id[parent]
-            if previous.get("type") == "message" and (previous.get("message") or {}).get("role") == "user":
-                break
-            parent = previous.get("parentId")
+        if row["id"] and user["id"] and _response_to(row, user["id"], by_id):
+            return user["id"], row["id"]
     return user["id"], None
 
 
@@ -253,6 +264,8 @@ class RpcProcess:
                 or type(state.get("isStreaming")) is not bool or type(state.get("isCompacting")) is not bool
                 or type(state.get("queuedMessageCount")) is not int or state["queuedMessageCount"] < 0):
             raise ControllerError("RPC state does not establish exact native session and activity")
+        if type(state.get("messageCount")) is not int or state["messageCount"] < 0:
+            raise ControllerEvidenceError("native message count is missing or invalid")
         return state
 
     def stop(self):
@@ -321,11 +334,25 @@ class ControllerHost(HostAdapter):
                 or any(getattr(requested, k) and getattr(requested, k) != getattr(b, k)
                        for k in ("native_id", "native_url", "run", "actor", "governing_owner"))):
             raise ControllerError("wrong or stale exact controller binding/generation/session")
-        if b.custody == "retired" and not allow_retired:
-            raise ControllerError("controller writer retired")
-        if not BindingStore._verified(b.to_dict()) or BindingStore._unresolved(b.to_dict()) or not self._claim(b, b.relay_authority):
+        if b.custody == "retired":
+            if not allow_retired:
+                raise ControllerError("controller writer retired")
+            # Retirement preserves the exact prior custody receipt, but is no
+            # longer a live verified binding. Only observation of its own
+            # confirmed stop is allowed through this exception.
+            if not self._confirmed_stop(b, self._record(b)):
+                raise ControllerError("retired controller stop is not proven")
+        elif not BindingStore._verified(b.to_dict()):
+            raise ControllerError("controller native custody is not verified")
+        if BindingStore._unresolved(b.to_dict()) or not self._claim(b, b.relay_authority):
             raise ControllerError("controller native custody is not verified")
         return b
+
+    @staticmethod
+    def _confirmed_stop(b, record):
+        return bool(record and record.get("identity") == _identity(b)
+                    and record.get("phase") == "stopped" and record.get("exit_code") == 0
+                    and record.get("stop_receipt"))
 
     def _process(self, b):
         record = self._record(b)
@@ -405,12 +432,19 @@ class ControllerHost(HostAdapter):
                 if (confirmed_by != b.governing_owner or not all(isinstance(v, str) and v.strip() for v in
                         (retirement_evidence, changes_evidence, confirmation_evidence)) or not _pid_gone(predecessor_pid)):
                     raise ControllerError("trusted exact owner handoff and stopped predecessor PID required")
-                if old and old.custody == "retired" and old.session == b.session:
-                    previous = self._record(old)
-                    if (not previous or previous.get("identity") != _identity(old)
-                            or previous.get("phase") != "stopped" or previous.get("exit_code") != 0
-                            or not previous.get("stop_receipt") or previous.get("pid") != predecessor_pid
-                            or old.native_url != b.native_url):
+                predecessor_binding = old if old and old.custody == "retired" else None
+                if old and predecessor_binding is None and b.generation > 1:
+                    archived = self.store.transact(lambda d: d["retired_bindings"].get(
+                        self.store._transfer_key(b.binding_id, b.generation - 1)), save=False)
+                    if not archived:
+                        raise ControllerError("prepared successor lacks its exact retired predecessor")
+                    predecessor_binding = Binding.from_dict(archived)
+                if predecessor_binding and predecessor_binding.session == b.session:
+                    previous = self._record(predecessor_binding)
+                    if (predecessor_binding.custody != "retired"
+                            or not self._confirmed_stop(predecessor_binding, previous)
+                            or previous.get("pid") != predecessor_pid
+                            or predecessor_binding.native_url != b.native_url):
                         raise ControllerError("same-session successor requires the exact recorded stopped predecessor")
                 if self._record(b):
                     raise ControllerError("prior controller launch has unresolved custody; no replacement")
@@ -444,20 +478,70 @@ class ControllerHost(HostAdapter):
                 return self._result(DeliveryStatus.REFUSED if not self._record(b) else DeliveryStatus.UNKNOWN,
                                     b, str(exc))
 
+    def _entries(self, b):
+        return self.store.transact(lambda d: [e for e in d["journal"].values()
+            if e.get("binding_id") == b.binding_id and e.get("generation") == b.generation
+            and e.get("relay_version") == VERSION and e.get("attempt_id")], save=False)
+
+    def _prior_result(self, b, entry):
+        if not entry.get("receipt") or not entry.get("attempt_id"):
+            raise ControllerError("settled controller receipt is incomplete")
+        result = self._result(DeliveryStatus(entry["state"]), b, "durable exact prior receipt; no resend",
+                              message_id=entry["message_id"], digest=entry["digest"], receipt=entry["receipt"])
+        # Reconfirm persistence even if the earlier atomic replacement became
+        # visible but its final directory fsync raised. The store's monotonic
+        # settlement transaction leaves the original accepted receipt intact.
+        key = self.store.journal_entry_key(b.binding_id, b.generation, entry["message_id"], entry["digest"])
+        persisted = self.store.journal_result(key, result) if key is not None else None
+        if (not persisted or persisted.get("attempt_id") != entry["attempt_id"]
+                or persisted.get("state") != entry["state"] or persisted.get("receipt") != entry["receipt"]):
+            raise ControllerError("prior delivery receipt could not be durably reconfirmed")
+        return result
+
     def _journal_result(self, b, entry, status, reason, receipt=""):
         result = self._result(status, b, reason, message_id=entry["message_id"], digest=entry["digest"], receipt=receipt)
         key = self.store.journal_entry_key(b.binding_id, b.generation, entry["message_id"], entry["digest"])
-        if key is not None:
-            self.store.journal_result(key, result)
+        if key is None:
+            raise ControllerError("exact delivery claim disappeared; settlement uncertain")
+        persisted = self.store.journal_result(key, result)
+        if not persisted or persisted.get("attempt_id") != entry["attempt_id"]:
+            raise ControllerError("exact delivery settlement was not persisted")
+        if persisted.get("state") != status.value or persisted.get("receipt") != receipt:
+            # The journal's existing settled receipt is immutable. Return it
+            # only if it belongs to this very attempt, never the proposed one.
+            if persisted.get("state") in self.store.SETTLED_STATES and persisted.get("receipt"):
+                return self._prior_result(b, persisted)
+            raise ControllerError("delivery settlement not established in the journal")
         return result
 
+    def _late_wake(self, b, entry, user, reply):
+        """Record corroborating wake evidence, not a second settlement."""
+        prior = json.loads(entry["receipt"])
+        if (prior.get("session") != b.session or prior.get("generation") != b.generation
+                or prior.get("attempt") != entry["attempt_id"] or prior.get("user_entry") != user
+                or prior.get("assistant_entry") is not None):
+            return
+        receipt = json.dumps({**prior, "assistant_entry": reply}, sort_keys=True)
+        key = self.store.journal_key(b.binding_id, b.generation, entry["message_id"], entry["digest"])
+        def record(d):
+            current = d["journal"].get(key)
+            if (not current or current.get("attempt_id") != entry["attempt_id"]
+                    or current.get("state") != "accepted" or current.get("receipt") != entry["receipt"]):
+                raise ControllerError("accepted delivery changed before wake evidence was persisted")
+            current.setdefault("controller_wake_evidence", {"receipt": receipt, "at": time.time()})
+        self.store.transact(record)
+
     def _reconcile(self, b, entry, *, wait=0):
-        if entry["state"] in self.store.SETTLED_STATES:
-            return self._result(DeliveryStatus(entry["state"]), b, "durable exact prior receipt; no resend",
-                                message_id=entry["message_id"], digest=entry["digest"], receipt=entry["receipt"])
+        settled = entry["state"] in self.store.SETTLED_STATES
+        late = entry["state"] == "accepted" and not entry.get("controller_wake_evidence")
+        if settled and not late:
+            return self._prior_result(b, entry)
+        def unresolved(reason):
+            return self._prior_result(b, entry) if settled else self._journal_result(
+                b, entry, DeliveryStatus.UNKNOWN, reason)
         record = self._record(b)
         if not record or record.get("identity") != _identity(b) or not record.get("pid"):
-            return self._journal_result(b, entry, DeliveryStatus.UNKNOWN, "no exact controller process receipt")
+            return unresolved("no exact controller process receipt")
         try:
             child = self.children.get(_key(b))
             if child and child.child.poll() is None:
@@ -465,7 +549,7 @@ class ControllerHost(HostAdapter):
             elif not _pid_gone(record["pid"]):
                 raise ControllerError("prior controller custody remains live or uncertain")
         except (ControllerError, OSError, ValueError):
-            return self._journal_result(b, entry, DeliveryStatus.UNKNOWN, "controller identity/custody uncertain; no resend")
+            return unresolved("controller identity/custody uncertain; no resend")
         end, evidence = time.monotonic() + wait, None
         while True:
             try:
@@ -476,27 +560,39 @@ class ControllerHost(HostAdapter):
             if evidence and evidence[1] or time.monotonic() >= end:
                 break
             time.sleep(.1)
+        if settled:
+            if late and evidence and evidence[1]:
+                self._late_wake(b, entry, *evidence)
+            return self._prior_result(b, entry)
         if evidence:
             user, reply = evidence
             receipt = json.dumps({"session": b.session, "generation": b.generation, "attempt": entry["attempt_id"],
                                   "user_entry": user, "assistant_entry": reply}, sort_keys=True)
             return self._journal_result(b, entry, DeliveryStatus.WOKEN if reply else DeliveryStatus.ACCEPTED,
                                         "exact durable native user entry" + (" and correlated assistant response" if reply else ""), receipt)
-        return self._journal_result(b, entry, DeliveryStatus.UNKNOWN, "submission not resolved in exact durable history; no resend")
+        return unresolved("submission not resolved in exact durable history; no resend")
 
     def deliver(self, binding, message_id, digest, text, mode="wake"):
         if mode != "wake":
             return unsupported(binding.binding_id, "controller deliver " + mode, message_id, digest)
         with self.store.lifecycle_lock():
+            uncertain, journal_checked = False, False
             try:
                 b = self._current(binding)
                 if not message_id or not isinstance(text, str) or not text or hashlib.sha256(text.encode()).hexdigest() != digest:
                     raise ControllerError("nonempty exact message identity/payload digest required")
+                # Failure to read an existing attempt is not affirmative
+                # non-submission. Once a claim may exist, never say REFUSED
+                # merely because recording or reading its outcome failed.
+                uncertain = True
                 old = self.store.journal_find(b.binding_id, b.generation, message_id)
+                journal_checked = True
                 if old:
                     if old.get("digest") != digest or old.get("logical_payload") != text:
+                        uncertain = False
                         raise ControllerError("changed exact logical delivery payload")
                     return self._reconcile(b, old)
+                uncertain = False
                 child, state = self._process(b)
                 if not self._idle(state) or self.store.has_unresolved_delivery(b.binding_id, b.generation):
                     raise ControllerError("controller busy or previous delivery unresolved; no submission")
@@ -506,12 +602,14 @@ class ControllerHost(HostAdapter):
                 payload = marker + "\n" + text
                 if len(payload.encode()) > MAX_FRAME // 4:
                     raise ControllerError("controller payload exceeds bounded size")
+                uncertain = True  # includes a claim write with uncertain commit
                 claim = self.store.journal_claim(b.binding_id, b.generation, message_id, digest, marker,
                     payload=payload, logical_payload=text, pre_count=len(rows), pre_ids=[r["id"] for r in rows],
                     boundary_at=time.time(), attempt_id=attempt, relay_version=VERSION)
                 entry = claim["entry"]
                 if claim["outcome"] != "acquired":
                     if claim["outcome"] == "conflict":
+                        uncertain = False
                         raise ControllerError("logical message conflict")
                     return self._reconcile(b, entry)
                 try:
@@ -521,25 +619,65 @@ class ControllerHost(HostAdapter):
                     pass
                 return self._reconcile(b, entry, wait=DELIVERY_TIMEOUT)
             except (ControllerError, OSError, ValueError) as exc:
-                return self._result(DeliveryStatus.REFUSED, binding, str(exc), message_id=message_id, digest=digest)
+                status = (DeliveryStatus.UNKNOWN if uncertain or (not journal_checked
+                          and isinstance(exc, (OSError, ValueError))) else DeliveryStatus.REFUSED)
+                return self._result(status, binding, str(exc), message_id=message_id, digest=digest)
 
     def reconcile(self, binding, message_id, digest):
         with self.store.lifecycle_lock():
+            uncertain = False
             try:
                 b = self._current(binding)
+                uncertain = True
                 entry = self.store.journal_get(b.binding_id, message_id, digest, b.generation)
                 if not entry:
+                    uncertain = False
                     raise ControllerError("no exact delivery claim")
                 return self._reconcile(b, entry)
             except (ControllerError, OSError, ValueError) as exc:
-                return self._result(DeliveryStatus.REFUSED, binding, str(exc), message_id=message_id, digest=digest)
+                status = DeliveryStatus.UNKNOWN if uncertain or isinstance(exc, (OSError, ValueError)) else DeliveryStatus.REFUSED
+                return self._result(status, binding, str(exc), message_id=message_id, digest=digest)
+
+    def _current_outcome(self, b, entries, messages):
+        """Attribute a declaration only to the latest exact durable user turn.
+
+        RPC messages lack durable entry IDs. Cross-check their complete
+        ordered message view with stable native history, then prove the
+        latest user belongs to a settled claim in this binding generation
+        and that the final assistant is its descendant. Prior-generation
+        transcript text is not current-generation activity.
+        """
+        native = [r for r in entries if r.get("type") == "message"]
+        if (not isinstance(messages, list) or not native or len(native) != len(messages)
+                or any(not isinstance(m, dict) or not isinstance(r.get("message"), dict)
+                       or not r["id"] or m.get("role") != r["message"].get("role")
+                       or m.get("content") != r["message"].get("content")
+                       for r, m in zip(native, messages))):
+            return None
+        response = native[-1]
+        if response["message"].get("role") != "assistant":
+            return None
+        user = next((r for r in reversed(native[:-1]) if r["message"].get("role") == "user"), None)
+        if not user or not _response_to(response, user["id"], {r["id"]: r for r in entries}):
+            return None
+        for entry in self._entries(b):
+            if entry.get("state") not in ("accepted", "woken") or not entry.get("receipt"):
+                continue
+            receipt = json.loads(entry["receipt"])
+            if (receipt.get("session") == b.session and receipt.get("generation") == b.generation
+                    and receipt.get("attempt") == entry["attempt_id"] and receipt.get("user_entry") == user["id"]
+                    and _message_text(user["message"]) == entry["payload"]
+                    and isinstance(entry.get("pre_ids"), list) and user["id"] not in entry["pre_ids"]
+                    and response["id"] not in entry["pre_ids"]):
+                return final_status_line(_message_text(response["message"]) or "")
+        return None
 
     def observe(self, binding):
         with self.store.lifecycle_lock():
             try:
-                b = self._current(binding)
+                b = self._current(binding, allow_retired=True)
                 record = self._record(b)
-                if record and record.get("phase") == "stopped" and record.get("identity") == _identity(b):
+                if self._confirmed_stop(b, record):
                     return Observation(LivenessStatus.STOPPED, b.binding_id, reason="owned RPC child exited with confirmed stop receipt")
                 child, state = self._process(b)
                 if state["isStreaming"] or state["isCompacting"]:
@@ -547,28 +685,41 @@ class ControllerHost(HostAdapter):
                                        reason="exact native controller reports active work")
                 if self.store.has_unresolved_delivery(b.binding_id, b.generation):
                     return self._blocked(b, "exact delivery custody unresolved; reconcile without resubmitting")
-                messages = child.request("get_messages")
-                again = child.state(b)
-                if not self._idle(again) or again.get("messageCount") != state.get("messageCount"):
-                    return Observation(LivenessStatus.UNKNOWN, b.binding_id, reason="native activity changed during observation")
-                messages = messages.get("messages") if isinstance(messages, dict) else None
-                if isinstance(messages, list) and messages and isinstance(messages[-1], dict) and messages[-1].get("role") == "assistant":
-                    parsed = final_status_line(_message_text(messages[-1]) or "")
-                    if parsed:
-                        status, line = parsed
-                        return Observation(LivenessStatus(status.lower()), b.binding_id, controller_heartbeat_at=time.time(),
-                                           terminal_outcome=status, reason=line,
-                                           next_mover=NEXT if status == "BLOCKED" else "")
+                try:
+                    before = _snapshot(b)
+                    messages = child.request("get_messages")
+                    again = child.state(b)
+                    after = _snapshot(b)
+                    messages = messages.get("messages") if isinstance(messages, dict) else None
+                    if (not self._idle(state) or not self._idle(again) or before != after
+                            or not isinstance(messages, list)
+                            or len(messages) != state["messageCount"] or len(messages) != again["messageCount"]):
+                        raise ControllerEvidenceError("native activity changed or was incomplete during observation")
+                    parsed = self._current_outcome(b, after[1], messages)
+                except (ControllerError, OSError, ValueError, TypeError, AttributeError, KeyError) as exc:
+                    # No terminal assertion (or new heartbeat) from unstable
+                    # evidence. An exact process receipt alone isn't a turn.
+                    return Observation(LivenessStatus.UNKNOWN, b.binding_id, reason=str(exc), next_mover=NEXT)
+                if parsed:
+                    status, line = parsed
+                    return Observation(LivenessStatus(status.lower()), b.binding_id, controller_heartbeat_at=time.time(),
+                                       terminal_outcome=status, reason=line,
+                                       next_mover=NEXT if status == "BLOCKED" else "")
                 return Observation(LivenessStatus.UNKNOWN, b.binding_id, controller_heartbeat_at=time.time(),
                                    reason="exact controller is idle; no current declared outcome", next_mover=NEXT)
+            except ControllerEvidenceError as exc:
+                return Observation(LivenessStatus.UNKNOWN, binding.binding_id, reason=str(exc), next_mover=NEXT)
             except (ControllerError, OSError, ValueError) as exc:
                 return self._blocked(binding, str(exc))
 
     def heartbeat(self, binding, store):
-        obs = self.observe(binding)
-        if obs.controller_heartbeat_at is not None:
-            self.store.record_heartbeat(binding.binding_id, obs.controller_heartbeat_at)
-        return obs
+        # Hold the lifecycle lock across observation and heartbeat write so
+        # a stale generation cannot stamp its successor's activity.
+        with self.store.lifecycle_lock():
+            obs = self.observe(binding)
+            if obs.controller_heartbeat_at is not None:
+                self.store.record_heartbeat(binding.binding_id, obs.controller_heartbeat_at)
+            return obs
 
     def stop(self, binding):
         with self.store.lifecycle_lock():
@@ -646,6 +797,9 @@ class ControllerHost(HostAdapter):
                     caps[name].supported, caps[name].evidence = True, record["receipt"]
                     caps[name].evidence_at = record["observed_at"]
                 wake = self.store.delivery_evidence(b.binding_id, b.generation, "woken", VERSION)
+                if not wake:
+                    wake = next((e["controller_wake_evidence"] for e in reversed(self._entries(b))
+                                 if e.get("state") == "accepted" and e.get("controller_wake_evidence")), None)
                 if wake:
                     caps["wake"].supported, caps["wake"].evidence = True, wake["receipt"]
                     caps["wake"].evidence_at = wake["at"]
