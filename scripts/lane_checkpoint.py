@@ -13,8 +13,11 @@ import sqlite3
 import subprocess
 import sys
 
-import dispatcher_guard
-import review_budget
+if __package__:
+    from . import dispatcher_guard, review_budget
+else:
+    import dispatcher_guard
+    import review_budget
 
 
 LANES = {
