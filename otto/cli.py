@@ -971,18 +971,27 @@ def _dispatch(args, workspace) -> int:
         return checks.run_registry(context, entries, ordered=True)
     if args.command == "views":
         provider = workspace._declared_provider
-        # Validate before generation writes anything, then render the same
-        # accepted snapshot. Refused rows are absent even from refreshed
-        # outputs; the command still exits nonzero and reports their lines.
+        # Evaluate once before writes. The opted-in generator relocates that
+        # outcome snapshot across generated source regions before projections.
         findings = provider.findings() if provider is not None else []
-        for message in checks._ordered(findings):
-            print(f"ERROR declared-tables: {message}")
         declared, errors = views.load_views(workspace)
         if errors:
+            for message in checks._ordered(findings):
+                print(f"ERROR declared-tables: {message}")
             for message in errors:
                 print(message, file=sys.stderr)
             return 1
-        for target in views.sync(workspace.root, declared):
+        try:
+            changed = views.sync(workspace.root, declared, workspace=workspace)
+        except (OSError, ValueError):
+            for message in checks._ordered(findings):
+                print(f"ERROR declared-tables: {message}")
+            raise
+        if provider is not None:
+            findings = provider.findings()
+        for message in checks._ordered(findings):
+            print(f"ERROR declared-tables: {message}")
+        for target in changed:
             print(target)
         return int(bool(findings))
     if args.command == "skills":

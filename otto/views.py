@@ -202,31 +202,162 @@ def _safe_targets(root: Path, declared) -> list[Path]:
     return targets
 
 
-def sync(root: Path, declarations=()) -> list[str]:
-    root = root.resolve()
-    declared, errors = views_for(root, declarations)
-    if errors:
-        raise ValueError("shared blocks: " + "; ".join(errors))
-    targets = _safe_targets(root, declared)
-
+def _sync_targets(root, declared, targets, *, before_write=None):
+    """The ordinary target writer; optionally witness a generated region edit."""
     changed = []
     changed_targets = set()
     for view, target in zip(declared, targets):
         content = expected(view, root)
         target.parent.mkdir(parents=True, exist_ok=True)
         if view.require_owned_target and not target.exists():
+            if before_write is not None:
+                before_write(view, target, None, content)
             # Do not silently overwrite a file created after preflight.
             with target.open("x", encoding="utf-8") as stream:
                 stream.write(content)
         else:
             _require_owned_target(view, target)
-            if target.exists() and target.read_text(encoding="utf-8") == content:
+            previous = target.read_text(encoding="utf-8") if target.exists() else None
+            if previous == content:
                 continue
+            if before_write is not None:
+                before_write(view, target, previous, content)
             target.write_text(content, encoding="utf-8")
         if view.target not in changed_targets:
             changed.append(view.target)
             changed_targets.add(view.target)
     return changed
+
+
+def _region_relocation(view, path, before, after):
+    """Map unchanged authored lines by the exact generated-body replacement.
+
+    No fuzzy text matching: repeated row/header text is immaterial. The
+    prefix and suffix outside the one registered region must be unchanged,
+    and a tracked occurrence inside its replaced body cannot be relocated.
+    """
+    def body(text):
+        if view.region.startswith("block:"):
+            _, start, end, _ = _block_regions(text, path)[
+                ("block", view.region.removeprefix("block:"))]
+            return start, end
+        start = f"<!-- {view.region}:start -->"
+        end = f"<!-- {view.region}:end -->"
+        if text.count(start) != 1 or text.count(end) != 1:
+            raise ValueError(f"{path}: view {view.name} needs one generated region")
+        first = text.index(start) + len(start)
+        last = text.index(end)
+        if first > last:
+            raise ValueError(f"{path}: view {view.name} has reversed region markers")
+        return first, last
+
+    if before is None or view.region is None:
+        raise ValueError(f"{path}: view {view.name} cannot replace an authored source "
+                         "without a registered generated region")
+    try:
+        start, end = body(before)
+        new_start, new_end = body(after)
+    except KeyError as exc:
+        raise ValueError(f"{path}: view {view.name} lost its generated region") from exc
+    if before[:start] != after[:new_start] or before[end:] != after[new_end:]:
+        raise ValueError(f"{path}: view {view.name} changed bytes outside its generated region")
+
+    def lines(text):
+        offset = 0
+        for number, line in enumerate(text.splitlines(keepends=True), 1):
+            yield number, offset, line
+            offset += len(line)
+
+    final = {offset: (number, line) for number, offset, line in lines(after)}
+    mapped = {}
+    for number, offset, line in lines(before):
+        if offset + len(line) <= start:
+            new_offset = offset
+        elif offset >= end:
+            new_offset = offset + new_end - end
+        else:
+            continue
+        if new_offset in final and final[new_offset][1] == line:
+            mapped[number] = final[new_offset][0]
+
+    def relocate(line):
+        if line not in mapped:
+            raise ValueError(f"{path}:{line}: view {view.name} would change an authored "
+                             "occurrence inside its generated region")
+        return mapped[line]
+
+    return relocate
+
+
+def _sync_declared_sources(workspace, declared, targets, provider):
+    """Settle generated regions in authored sources before final projections.
+
+    A coordinate-only snapshot replacement preserves the one identity and
+    row evaluation. Rebind registered closures if coordinates moved so even
+    a renderer that captured the immutable batch at registration sees the
+    final source. Other output targets are rendered only after that phase.
+    """
+    root = workspace.root
+    provider.verified_batch()
+    sources = provider.authored_paths()
+    source_indices = [i for i, target in enumerate(targets)
+                      if target.relative_to(root).as_posix() in sources]
+    if not source_indices:
+        return _sync_targets(root, declared, targets)
+
+    def sync_sources(views, *, final=False):
+        edits = []
+
+        def before_write(view, target, previous, content):
+            path = target.relative_to(root).as_posix()
+            edits.append((path, _region_relocation(view, path, previous, content)))
+            # Prove relocation before touching a protected authored line.
+            moved = provider.relocation_moves(edits)
+            if final and moved:
+                raise ValueError(f"{path}: generated region {view.name} would move "
+                                 "authored locations again after final rebinding")
+
+        changed = _sync_targets(root, [views[i] for i in source_indices],
+                                [targets[i] for i in source_indices],
+                                before_write=before_write)
+        return changed, provider.apply_relocation(edits)
+
+    changed, moved = sync_sources(declared)
+    if moved:
+        rebound, errors = load_views(workspace)
+        if errors:
+            raise ValueError("shared blocks: " + "; ".join(errors))
+
+        def signature(view):
+            return view.name, view.target, view.region, view.require_owned_target
+
+        if [signature(v) for v in rebound] != [signature(v) for v in declared]:
+            raise ValueError("registered view targets changed during source relocation")
+        targets = _safe_targets(root, rebound)
+        declared = rebound
+        # A source-region renderer may itself display locations. Refresh its
+        # bytes with the final snapshot, but do not allow a second shift.
+        refreshed, _ = sync_sources(declared, final=True)
+        changed.extend(refreshed)
+
+    source_set = set(source_indices)
+    rest = [i for i in range(len(declared)) if i not in source_set]
+    changed.extend(_sync_targets(root, [declared[i] for i in rest],
+                                 [targets[i] for i in rest]))
+    # Preserve the ordinary declaration order of changed-target reporting.
+    return list(dict.fromkeys(view.target for view in declared if view.target in changed))
+
+
+def sync(root: Path, declarations=(), *, workspace=None) -> list[str]:
+    root = root.resolve()
+    declared, errors = views_for(root, declarations)
+    if errors:
+        raise ValueError("shared blocks: " + "; ".join(errors))
+    targets = _safe_targets(root, declared)
+    provider = getattr(workspace, "_declared_provider", None)
+    if provider is not None:
+        return _sync_declared_sources(workspace, declared, targets, provider)
+    return _sync_targets(root, declared, targets)
 
 
 def rebase_links(value: str, from_dir: Path, to_dir: Path) -> str:

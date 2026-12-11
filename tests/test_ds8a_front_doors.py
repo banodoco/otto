@@ -154,6 +154,56 @@ def register_views(workspace):
     ), []
 '''
 
+STATEFUL_GATE = '''
+from otto.ids import LocatedError, SourceLocation
+
+gate_calls = {}
+def allow_row(owner, row):
+    key = (owner.ref, row.key)
+    gate_calls[key] = gate_calls.get(key, 0) + 1
+    if gate_calls[key] > 1:
+        raise LocatedError(SourceLocation("workspace.py", 1), "second gate call")
+    if row.key == "local-gated":
+        raise LocatedError(row.source, "first-pass authored gate refusal")
+    if row.key == "outside-gated":
+        raise LocatedError(SourceLocation("workspace.py", 1), "first-pass outside gate refusal")
+    return True
+'''
+
+REGION_ADAPTER = '''
+_original_gate = allow_row
+region_gate_calls = {}
+def allow_row(owner, row):
+    key = (owner.ref, row.key)
+    region_gate_calls[key] = region_gate_calls.get(key, 0) + 1
+    if region_gate_calls[key] != 1:
+        raise AssertionError("source relocation revalidated a row")
+    return _original_gate(owner, row)
+
+_original_views = register_views
+def register_views(workspace):
+    registered, errors = _original_views(workspace)
+    batch = load_records(workspace)
+    def region(name, note):
+        def render(root):
+            assert load_records(workspace) is batch and loads == table_loads == 1
+            text = (root / "campaigns/tires.md").read_text(encoding="utf-8")
+            start = f"<!-- block:{name}:start -->"
+            end = f"<!-- block:{name}:end -->"
+            before, rest = text.split(start)
+            _, after = rest.split(end)
+            row = next(row for _, row in batch.accepted_rows if row.key == note)
+            # Even a renderer that captures the batch and displays a source
+            # coordinate in an authored file must see the final provenance.
+            return (before + start + f"\\nGenerated summary for {note}.\\n"
+                    f"Final authored line: {row.source.line}\\nAnother generated line.\\n"
+                    + end + after)
+        return View(name, ("campaigns/tires.md",), "campaigns/tires.md",
+                    render, region="block:" + name)
+    # Deliberately register the source regions AFTER all projection targets.
+    return registered + (region("overview", "valid"), region("dates-summary", "date-only")), errors
+'''
+
 HEADER = "| Issue | Channel | Date | State | Note |\n| --- | --- | --- | --- | --- |\n"
 VALID = (
     "# Tires\n**Status:** Active\n\n## Critiques\n\n" + HEADER
@@ -171,6 +221,9 @@ REFUSED = "| #8 (critique), #9 (idea) | scratch | 2026-01-08 | ready | refused |
 INVALID = VALID.replace("| #10 |", REFUSED + "| #10 |", 1)
 LEGACY = (VALID + "\n## Relationships\n\n| Relation | Target | Role |\n"
           "| --- | --- | --- |\n| raises | issue:owner/repo#77 | critique |\n")
+STATEFUL = VALID.replace("| #11 |", "| #13 | scratch | 2026-01-13 | ready | outside-gated |\n| #11 |", 1)
+REGION_SOURCE = VALID.replace("\n## Critiques", "\n<!-- block:overview:start -->\n<!-- block:overview:end -->\n\n## Critiques", 1).replace(
+    "\n## Dates", "\n<!-- block:dates-summary:start -->\n<!-- block:dates-summary:end -->\n\n## Dates", 1)
 TARGETS = ("edges.md", "accepted.md", "backlinks.md", "calendar.md")
 ROW_PATH = "campaigns/tires.md"
 
@@ -192,6 +245,19 @@ def configure(root, *, tables=True, grandfather=False):
     config = CONFIG.format(tables=keys)
     (root / "otto.toml").write_text(config, encoding="utf-8")
     return config
+
+
+def plant_stateful_gate(root):
+    (root / ROW_PATH).write_text(STATEFUL, encoding="utf-8")
+    (root / "workspace.py").write_text(ADAPTER + STATEFUL_GATE, encoding="utf-8")
+    inventory = {ROW_PATH: hashlib.sha256((root / ROW_PATH).read_bytes()).hexdigest()}
+    (root / "inventory.json").write_text(json.dumps(inventory), encoding="utf-8")
+    configure(root, grandfather=True)
+
+
+def plant_source_regions(root):
+    (root / ROW_PATH).write_text(REGION_SOURCE, encoding="utf-8")
+    (root / "workspace.py").write_text(ADAPTER + REGION_ADAPTER, encoding="utf-8")
 
 
 def read_targets(root):
@@ -309,6 +375,92 @@ class DeclaredFrontDoorTests(unittest.TestCase):
             self.assertNotIn("bad-date", content)
             self.assertNotIn("2026-02-31", content)
         self.assertEqual(workspace._module.loads, 1)
+
+    def test_grandfather_uses_the_authoritative_gate_outcomes(self):
+        plant_stateful_gate(self.root)
+        for exempt in (True, False):
+            with self.subTest(exempt=exempt):
+                if not exempt:
+                    (self.root / ROW_PATH).write_text(STATEFUL + "\n", encoding="utf-8")
+                workspace = load_workspace(self.root)
+                batch = load_records(workspace)
+                provider = workspace._declared_provider
+                self.assertEqual([r.key for _, r in batch.accepted_rows],
+                                 ["valid", "date-only", "validation-only"])
+                self.assertEqual([edge.target for edge in batch.relationships],
+                                 [RecordRef("issue", "owner/repo#7")])
+                self.assertEqual(batch.external_refs, (RecordRef("issue", "owner/repo#7"),))
+                expected = ["workspace.py:1: first-pass outside gate refusal"]
+                if not exempt:
+                    expected.append(f"{ROW_PATH}:{row_line(STATEFUL, '| local-gated |')}: "
+                                    "first-pass authored gate refusal")
+                self.assertEqual(provider.findings(), expected)
+                registered, errors = views.load_views(workspace)
+                self.assertEqual(errors, [])
+                for view in registered:
+                    content = views.expected(view, self.root)
+                    self.assertNotIn("outside-gated", content)
+                    self.assertNotIn("local-gated", content)
+                    self.assertNotIn("2026-01-13", content)
+                self.assertEqual(provider.findings(), expected)
+                self.assertIs(load_records(workspace), batch)
+                self.assertEqual(workspace._module.loads, 1)
+                self.assertEqual(sorted(workspace._module.gate_calls.values()), [1, 1, 1])
+
+    def test_source_regions_relocate_without_reloading_or_revalidating(self):
+        plant_source_regions(self.root)
+        workspace = load_workspace(self.root)
+        batch = load_records(workspace)
+        registered, errors = views.load_views(workspace)
+        self.assertEqual(errors, [])
+        changed = views.sync(self.root, registered, workspace=workspace)
+        self.assertEqual(changed, list(TARGETS) + [ROW_PATH])
+        final = (self.root / ROW_PATH).read_text(encoding="utf-8")
+        relocated = load_records(workspace)
+        self.assertEqual(workspace._module.loads, 1)
+        self.assertEqual(workspace._module.table_loads, 1)
+        self.assertEqual(sorted(workspace._module.region_gate_calls.values()), [1, 1])
+        self.assertEqual(batch.records, relocated.records)
+        self.assertEqual([r.key for _, r in batch.accepted_rows],
+                         [r.key for _, r in relocated.accepted_rows])
+        for _, row in relocated.accepted_rows:
+            self.assertEqual(row.source.line, row_line(final, "| " + row.key + " |"))
+        self.assertEqual(relocated.relationships[0].source_line, row_line(final, "| valid |"))
+        self.assertIn(f"Final authored line: {row_line(final, '| valid |')}\n", final)
+        self.assertIn(f"Final authored line: {row_line(final, '| date-only |')}\n", final)
+        fresh = load_workspace(self.root)
+        declarations, errors = views.load_views(fresh)
+        self.assertEqual(views.check_registered(fresh, declarations, errors), [])
+        before = workspace_bytes(self.root)
+        self.assertEqual(views.sync(self.root, declarations, workspace=fresh), [])
+        self.assertEqual(workspace_bytes(self.root), before)
+
+    def test_generated_source_change_reactivates_grandfathered_row_refusal(self):
+        plant_source_regions(self.root)
+        initial = REGION_SOURCE.replace("| #10 |", REFUSED + "| #10 |", 1)
+        (self.root / ROW_PATH).write_text(initial, encoding="utf-8")
+        (self.root / "inventory.json").write_text(json.dumps({
+            ROW_PATH: hashlib.sha256(initial.encode("utf-8")).hexdigest()}), encoding="utf-8")
+        configure(self.root, grandfather=True)
+        workspace = load_workspace(self.root)
+        provider = workspace._declared_provider
+        self.assertEqual(provider.findings(), [])
+        registered, errors = views.load_views(workspace)
+        self.assertEqual(errors, [])
+        self.assertEqual(views.sync(self.root, registered, workspace=workspace),
+                         list(TARGETS) + [ROW_PATH])
+        final = (self.root / ROW_PATH).read_text(encoding="utf-8")
+        expected = diagnostic(final).removeprefix("ERROR declared-tables: ")
+        self.assertEqual(provider.findings(), [expected])
+        self.assertEqual(sorted(workspace._module.region_gate_calls.values()), [1, 1, 1])
+        self.assertEqual(workspace._module.loads, 1)
+        fresh = load_workspace(self.root)
+        self.assertEqual(fresh._declared_provider.findings(), [expected])
+        registered, errors = views.load_views(fresh)
+        self.assertEqual(views.check_registered(fresh, registered, errors), [])
+        before = workspace_bytes(self.root)
+        self.assertEqual(views.sync(self.root, registered, workspace=fresh), [])
+        self.assertEqual(workspace_bytes(self.root), before)
 
     def test_no_declaration_retains_uncached_reader(self):
         configure(self.root, tables=False)
@@ -431,7 +583,8 @@ class InstalledFrontDoorTests(unittest.TestCase):
             for absent in ("refused", "row-gated", "local-gated", "owner-gated",
                            "issue:owner/repo#8", "issue:owner/repo#9",
                            "issue:owner/repo#10", "issue:owner/repo#11", "issue:owner/repo#12",
-                           "2026-01-08", "2026-01-10", "2026-01-11", "2026-01-12"):
+                           "2026-01-08", "2026-01-10", "2026-01-11", "2026-01-12",
+                           "outside-gated", "issue:owner/repo#13", "2026-01-13"):
                 self.assertNotIn(absent, output)
         return read_targets(root)
 
@@ -508,6 +661,56 @@ class InstalledFrontDoorTests(unittest.TestCase):
                 self.assertEqual(run("check"), (0, "", ""))
                 self.assertEqual(run("views", "generate"), (0, "", ""))
                 self.assertEqual(read_targets(root), regenerated)
+
+    def test_installed_stateful_grandfather_outcomes_root_and_nested(self):
+        for nested in (False, True):
+            with self.subTest(nested=nested):
+                repo, root = self.new(f"stateful-{nested}", nested)
+                plant_stateful_gate(root)
+                run = lambda *args: self.invoke(self.candidate, repo, root, *args)
+                outside = "ERROR declared-tables: workspace.py:1: first-pass outside gate refusal"
+                self.assertEqual(run("views", "generate"),
+                                 (1, outside + "\n" + "\n".join(TARGETS) + "\n", ""))
+                before = self.assert_outputs(root, STATEFUL)
+                self.assertEqual(run("check"), (1, outside + "\n", ""))
+                self.assertEqual(run("views", "generate"), (1, outside + "\n", ""))
+                self.assertEqual(read_targets(root), before)
+                (root / ROW_PATH).write_text(STATEFUL + "\n", encoding="utf-8")
+                authored = (f"ERROR declared-tables: {ROW_PATH}:"
+                            f"{row_line(STATEFUL, '| local-gated |')}: first-pass authored gate refusal")
+                self.assertEqual(run("check"), (1, authored + "\n" + outside + "\n", ""))
+                self.assertEqual(run("views", "generate"),
+                                 (1, authored + "\n" + outside + "\n", ""))
+                self.assertEqual(read_targets(root), before)
+
+    def test_installed_source_region_locations_root_and_nested(self):
+        for nested in (False, True):
+            with self.subTest(nested=nested):
+                repo, root = self.new(f"regions-{nested}", nested)
+                plant_source_regions(root)
+                run = lambda *args: self.invoke(self.candidate, repo, root, *args)
+                self.assertEqual(run("views", "generate"),
+                                 (0, "\n".join(TARGETS + (ROW_PATH,)) + "\n", ""))
+                final = (root / ROW_PATH).read_text(encoding="utf-8")
+                self.assertGreater(row_line(final, "| valid |"), row_line(REGION_SOURCE, "| valid |"))
+                self.assertGreater(row_line(final, "| date-only |"), row_line(REGION_SOURCE, "| date-only |"))
+                self.assert_outputs(root, final)
+                for note in ("valid", "date-only", "validation-only"):
+                    line = row_line(final, "| " + note + " |")
+                    self.assertIn(f"{note} at {ROW_PATH}:{line}",
+                                  (root / "accepted.md").read_text(encoding="utf-8"))
+                    self.assertIn(f"{ROW_PATH}:{line}",
+                                  (root / "calendar.md").read_text(encoding="utf-8"))
+                    if note != "date-only":
+                        self.assertIn(f"row {note} at {ROW_PATH}:{line}",
+                                      (root / "backlinks.md").read_text(encoding="utf-8"))
+                    if note != "validation-only":
+                        self.assertIn(f"Final authored line: {line}\n", final)
+                self.assertEqual(run("check"), (0, "", ""))
+                before = workspace_bytes(root)
+                self.assertEqual(run("views", "generate"), (0, "", ""))
+                self.assertEqual(workspace_bytes(root), before)
+                self.assertEqual(run("check"), (0, "", ""))
 
     def test_no_declaration_installed_base_parity_root_and_nested(self):
         for nested in (False, True):
