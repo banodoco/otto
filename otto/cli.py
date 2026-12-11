@@ -282,6 +282,7 @@ def _parser() -> argparse.ArgumentParser:
     transitions_show.add_argument("name", help="declared transition name")
 
     _task_views_parser(commands)
+    _task_admission_parser(commands)
     _task_queue_parser(commands)
 
     for group, description, children in (
@@ -318,6 +319,15 @@ def _task_views_parser(parser):
         sub.add_argument("--at", help="window end as an ISO UTC instant (default snapshot time)")
         sub.add_argument("--json", action="store_true", help="print structured JSON")
     return task
+
+
+def _task_admission_parser(commands):
+    """Add the TD-2b preview flag to TD-4's existing ready parser."""
+    task = commands.choices["task"]
+    children = next(action for action in task._actions
+                    if isinstance(action, argparse._SubParsersAction))
+    children.choices["ready"].add_argument(
+        "--free", action="store_true", help="preview admission under current slot and capacity limits")
 
 
 def _task_queue_parser(parser):
@@ -1146,6 +1156,47 @@ def _task_views_dispatch(args, workspace, *, snapshot_provider=None, health_prov
     return 0
 
 
+def _task_admission_dispatch(args, workspace, *, snapshot_provider=None, context_provider=None) -> int:
+    """Read one registered snapshot and verified slot context; never reserve."""
+    from .declarations import Invocation, load_rule_registry
+    from .dispatch_admission import evaluate_admission, plan_to_dict, render_admission
+    from .dispatch_types import canonical_scope, utc
+
+    if snapshot_provider is None and getattr(workspace.config, "dispatch", None) is None:
+        print("task admission requires a dispatch-opted workspace ([dispatch] in otto.toml)",
+              file=sys.stderr)
+        return 1
+    try:
+        invocation = Invocation("task-ready-free", workspace.root, {}, workspace=workspace)
+        registry = None if snapshot_provider is not None and context_provider is not None else load_rule_registry(workspace)
+        if snapshot_provider is not None:
+            snapshot = snapshot_provider(invocation)
+        else:
+            reader = registry.readers.get("dispatch.snapshot")
+            if reader is None:
+                raise ValueError("dispatch.snapshot reader is not registered")
+            snapshot = reader.func(invocation).values["snapshot"]
+        if context_provider is not None:
+            context = context_provider(invocation)
+        else:
+            reader = registry.readers.get("dispatch.admission-context")
+            if reader is None:
+                raise ValueError("verified dispatch.admission-context reader is not registered")
+            context = reader.func(invocation).values["context"]
+        scope = canonical_scope(args.scope or context.tick.scope)
+        if args.at is not None and utc(args.at) != snapshot.identity.observed_at:
+            raise ValueError("admission preview uses the observed current slot, not an arbitrary time")
+        plan = evaluate_admission(snapshot, context, scope)
+        if args.json:
+            print(json.dumps(plan_to_dict(plan), ensure_ascii=False, indent=2, sort_keys=True))
+        else:
+            print(render_admission(plan), end="")
+        return 1 if plan.slot_error else 0
+    except (ValueError, TypeError, KeyError, AttributeError, OSError) as exc:
+        print(f"task admission unavailable: {exc}", file=sys.stderr)
+        return 1
+
+
 def _task_queue_dispatch(args, workspace, *, snapshot_provider=None, health_provider=None,
                          obligations_provider=None) -> int:
     """`otto task queue`: one snapshot read, then TD-6b role queues."""
@@ -1623,6 +1674,8 @@ def main(argv: list[str] | None = None) -> int:
             workspace = load_workspace(args.root, validate_registrations=False)
             if args.task_command == "queue":
                 return _task_queue_dispatch(args, workspace)
+            if args.task_command == "ready" and args.free:
+                return _task_admission_dispatch(args, workspace)
             return _task_views_dispatch(args, workspace)
         if args.command == "host":
             return _host_command(args)
