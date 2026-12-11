@@ -460,7 +460,7 @@ class ContractFixtures(unittest.TestCase):
             snap = rig.snapshot()
             want = expected[label]
             self.assertEqual(charge_tuple(snap), tuple(want[k] for k in
-                             ("active", "reserved", "unknown", "total", "free")))
+                             ("active", "reserved", "unknown", "total_charge", "free")))
             self.assertEqual({c.allocation_id for c in snap.allocations[POOL].charges}, set(want["charge_ids"]))
             self.assertEqual(sum(snap.capacity[POOL].used_starts.values()), want["used_starts"])
             if want["over_cap"]:
