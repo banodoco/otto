@@ -13,18 +13,20 @@ import unittest
 
 from otto import boards, cli
 from otto.config import DeclarationSourceMap
-from otto.declarations import Invocation, RuleRegistry, RuleEntry
+from otto.declarations import Invocation, RuleRegistry, RuleEntry, ConfirmedResult
 from otto.dispatch_admission import (
     AdmissionContext, ServedTick, OperationIds, PostBinding, checked_post_spec,
     evaluate_admission, commit_admission,
 )
 from otto.dispatch_capacity import (
     CapacityStore, CoordinatorBinding, CapacityRefusal, chatless_event_id, release_event_id,
+    acceptance_event_id, PromotionTarget,
 )
 from otto.dispatch_config import parse_manifest
 from otto.dispatch_ports import SlotFact, bind_capacity_store, bind_dispatch_rules
 from otto.dispatch_state import read_dispatch
 from otto.dispatch_types import AllocationCharge, CapacityProjection, ScopeGraph, utc
+from otto.transitions import Effect
 from otto.send import Credentials, Destination, SendSpec, Confirmation, NotSent, safe_send, content_digest
 from test_dispatch_events import (
     CASES, FIXTURES, BOARD, RUN, SRC, TASK, EXTRA, World, actor_key, fixture_card,
@@ -1276,6 +1278,747 @@ class HeldCustodyGuardCases(unittest.TestCase):
         changed = deepcopy(request[3]["payload"])
         changed["data"]["reason"] = "different reason"
         self.refuses(rig, request, "custody-identity", payload=changed)
+
+
+class FakePromotionVenue:
+    """Trusted fixture ref effects/readbacks; no network or production ref."""
+
+    def __init__(self, targets):
+        self.targets = {t.repository: t for t in targets}
+        self.heads = {t.repository: t.expected_head for t in targets}
+        self.unknown = set()
+        self.applied = []
+
+    def readback(self, invocation, target, event_id):
+        if self.targets.get(target.repository) != target or target.repository in self.unknown:
+            return None
+        current = self.heads[target.repository]
+        if current == target.head:
+            outcome = "confirmed"
+        elif current == target.expected_head:
+            outcome = "no-effect"  # fixture proves no pending writer
+        else:
+            return None
+        return ConfirmedResult(target.operation_id(event_id), target.payload_digest(event_id),
+                               target.target_identity, target.result_values(outcome),
+                               "fixture-ref-readback:" + target.repository)
+
+    def effect(self, target, event_id, *, lose=False):
+        def needed():
+            return self.heads[target.repository] != target.head
+        def apply():
+            if self.heads[target.repository] != target.expected_head:
+                raise ValueError("fixture expected ref changed")
+            self.applied.append(target.operation_id(event_id))
+            if lose:
+                self.unknown.add(target.repository)
+                raise ValueError("fixture promotion outcome unknown")
+            self.heads[target.repository] = target.head
+            return target.target_identity
+        return Effect("fixture forward ref " + target.repository, "change", needed, apply)
+
+
+class AcceptanceGuardCases(unittest.TestCase):
+    """Additive held acceptance/closure proof with real custody and HB stores."""
+
+    ports_for = HeldCustodyGuardCases.ports_for
+
+    def setup_acceptance(self, *, multi=False):
+        repos = ("fixture/one", "fixture/two") if multi else ("fixture/one",)
+        rig = Rig(self, cards=[card(repos=repos), card(S, row_order=1)],
+                  raw=raw_manifest(multi=multi))
+        events = deepcopy(CASES["E03"]["input"]["events"][:3])
+        if multi:
+            second = deepcopy(events[-1]["data"]["repositories"][0])
+            second.update(repository="fixture/two", head="d" * 40, base="e" * 40, run="two-run")
+            events[-1]["data"]["repositories"].append(second)
+        receipt = capacity_receipt(CASES["A08"]["input"]["cap_one_trace"]["durable_commit"],
+                                   outcome="unknown", attempt="reserve-a1")
+        rig.seed(receipt)
+        rig.world.proofs = FakeProofs(extra=events)
+        rig.set_events(events)
+        snapshot = rig.snapshot()
+        self.assertEqual(snapshot.tasks[TASK].phase, "proof")
+        self.assertEqual(snapshot.tasks[TASK].attempt, "reserve-a1")
+        targets = [PromotionTarget("fixture/one", "project/alpha", BASE, "c" * 40)]
+        if multi:
+            targets.append(PromotionTarget("fixture/two", "project/alpha", "e" * 40, "f" * 40))
+        venue = FakePromotionVenue(targets)
+        event = deepcopy(CASES["E03"]["input"]["events"][-1])
+        event["event_id"] = acceptance_event_id(snapshot.scope.workspace, RUN, TASK, event["attempt"])
+        event["data"]["head"] = targets[0].head
+        event["data"]["repositories"] = [{"repository": t.repository, "branch": t.branch, "head": t.head}
+                                          for t in targets]
+        request = self.request(rig, event, venue, tuple(targets), snapshot=snapshot)
+        return rig, request, venue, receipt, events
+
+    def request(self, rig, event, venue, targets, *, snapshot=None):
+        snapshot = snapshot or rig.snapshot()
+        event = deepcopy(event)
+        payload = {k: v for k, v in event.items() if k != "observed_source"}
+        binding = rig.post_binding(snapshot, actor_key(event["subject"]))
+        effect, spec, body = checked_post_spec(binding, "MERGED", payload, reply_to="proof-p2")
+        args = dict(holder=actor_key(event["subject"]), attempt=event["attempt"],
+                    payload=payload, spec=spec, body=body, board=binding.board, sender=binding.sender,
+                    promotions=targets, readback=venue.readback)
+        return snapshot, event, effect, args
+
+    def verify(self, guard, rig, request, *, snapshot=None, pools=(), ports=None,
+               invocation=None, **changes):
+        old, _, _, args = request
+        invocation = invocation if invocation is not None else Invocation("fixture", rig.root, {})
+        ports = ports if ports is not None else self.ports_for(rig, invocation)
+        return guard.verify_acceptance(TASK, snapshot or old, pools, **{**args, **changes},
+                                       invocation=invocation, ports=ports)
+
+    def refuses(self, rig, request, code, **changes):
+        before = {p: path.read_bytes() for p, path in rig.store.paths.items()}
+        sent = list(rig.sent)
+        with rig.store.guard(TASK) as guard:
+            with self.assertRaises(CapacityRefusal) as error:
+                self.verify(guard, rig, request, **changes)
+        self.assertEqual(error.exception.code, code, str(error.exception))
+        self.assertEqual(rig.sent, sent)
+        self.assertEqual({p: path.read_bytes() for p, path in rig.store.paths.items()}, before)
+
+    def observe(self, guard, rig, snapshot=None):
+        inv = Invocation("fixture", rig.root, {})
+        return guard.observe_acceptances(TASK, snapshot or rig.snapshot(), invocation=inv,
+                                         ports=self.ports_for(rig, inv))
+
+    def assert_held(self, rig):
+        state = rig.snapshot().tasks[TASK]
+        self.assertEqual(state.lifecycle, "open")
+        self.assertEqual(state.phase, "proof")
+        self.assertEqual(state.holder, actor_key(HOLDER))
+        self.assertEqual(state.attempt, "reserve-a1")
+
+    def assert_release_refused(self, rig):
+        request = HeldCustodyGuardCases.request(self, rig)
+        inv = Invocation("fixture", rig.root, {})
+        with rig.store.guard(TASK) as guard:
+            for method in (guard.verify_release, guard.verify_transfer):
+                with self.assertRaises(CapacityRefusal) as error:
+                    method(TASK, request[0], (), **request[3], invocation=inv,
+                           ports=self.ports_for(rig, inv))
+                self.assertEqual(error.exception.code, "custody-conflict")
+                self.assertIn("prior acceptance/closure intent", str(error.exception))
+
+    def apply_promotion(self, guard, rig, request, venue, repo, *, lose=False):
+        intent = self.verify(guard, rig, request, promote=repo)
+        target = venue.targets[repo]
+        self.assertEqual(intent.promotion_to_apply, target)
+        self.assertFalse(intent.closure_to_post)
+        self.assertIn(repo, intent.record["started"])
+        # The workspace owns all-effect preflight and the idempotent exact
+        # expected-ref effect. The shared guard does not implement Git writes.
+        effect = venue.effect(target, request[1]["event_id"], lose=lose)
+        self.assertTrue(effect.needed())
+        if lose:
+            with self.assertRaises(ValueError):
+                effect.apply()
+        else:
+            effect.apply()
+
+    def visible_merged(self, rig, request):
+        _, event, _, args = request
+        created = event["observed_source"]["created_at"]
+        rig.world.native.append({"id": max(c["id"] for c in rig.world.native) + 1,
+            "body": args["body"], "user": {"login": args["sender"].provider_author},
+            "created_at": created, "updated_at": created})
+
+    def test_exact_held_proof_acceptance_registers_intent_without_ending_custody(self):
+        rig, request, venue, _, _ = self.setup_acceptance()
+        before = {p: path.read_bytes() for p, path in rig.store.paths.items()}
+        with rig.store.guard(TASK) as guard:
+            intent = self.verify(guard, rig, request)
+            self.assertEqual(intent.operation_id, request[3]["spec"].operation_id)
+            self.assertEqual(intent.record["holder"], actor_key(HOLDER).ref)
+            self.assertEqual(intent.record["attempt"], "reserve-a1")
+            self.assertEqual(intent.record["proof"]["event_id"], "proof-p2")
+            self.assertFalse(intent.resolved)
+            self.assertFalse(intent.closure_to_post)
+            self.assertIsNone(intent.promotion_to_apply)
+            self.assertFalse(intent.record["closing"])
+            self.assertIsNone(intent.receipt)
+            self.assertEqual(self.observe(guard, rig), (intent,))
+        self.assert_held(rig)
+        self.assertEqual(rig.sent, [])
+        self.assertEqual(venue.applied, [])
+        self.assertEqual({p: path.read_bytes() for p, path in rig.store.paths.items()}, before)
+        self.assert_release_refused(rig)
+
+    def test_acceptance_wrong_holder(self):
+        rig, request, _, _, _ = self.setup_acceptance()
+        self.refuses(rig, request, "holder-mismatch", holder=actor_key(WORKER2))
+
+    def test_acceptance_wrong_attempt(self):
+        rig, request, _, _, _ = self.setup_acceptance()
+        self.refuses(rig, request, "stale-attempt", attempt="wrong-attempt")
+
+    def test_acceptance_stale_store_revision(self):
+        rig, request, _, receipt, _ = self.setup_acceptance()
+        rig.seed(replace(receipt, task=S, operation_id="other-acceptance-op",
+                         allocation_id="other-acceptance-allocation", attempt="other-attempt",
+                         expected_event_id="other-attempt"))
+        self.refuses(rig, request, "stale-admission-plan")
+
+    def test_acceptance_unknown_pool_coverage(self):
+        rig, request, _, _, _ = self.setup_acceptance()
+        snap = request[0]
+        changed = replace(snap.capacity[POOL], coverage="partial")
+        self.refuses(rig, request, "custody-coverage-unknown",
+                     snapshot=replace(snap, capacity={**snap.capacity, POOL: changed}))
+
+    def test_acceptance_unknown_board_coverage(self):
+        rig, request, _, _, _ = self.setup_acceptance()
+        snap = request[0]
+        changed = replace(snap.coverage[BOARD], complete=False)
+        self.refuses(rig, request, "custody-coverage-unknown",
+                     snapshot=replace(snap, coverage={**snap.coverage, BOARD: changed}))
+
+    def test_acceptance_revalidates_previously_used_ports_under_guard(self):
+        rig, request, _, _, events = self.setup_acceptance()
+        inv = Invocation("fixture", rig.root, {})
+        ports = self.ports_for(rig, inv)
+        preview = read_dispatch(inv, ports)
+        self.assertEqual(preview, request[0])
+        other = deepcopy(rig.chatless("later-acceptance-board-event", task=S)[2])
+        other["observed_source"] = {"created_at": "2026-12-10T09:30:00Z"}
+        rig.set_events(events + [other])
+        # These exact old ports really still see their old memoized board.
+        self.assertEqual(read_dispatch(inv, ports).coverage[BOARD].frontier,
+                         preview.coverage[BOARD].frontier)
+        self.assertNotEqual(rig.snapshot().coverage[BOARD].frontier, preview.coverage[BOARD].frontier)
+        self.refuses(rig, request, "stale-admission-plan", ports=ports, invocation=inv)
+
+    def test_acceptance_unresolved_worker_receipt(self):
+        rig, request, _, receipt, _ = self.setup_acceptance()
+        rig.seed(replace(receipt, operation_id="unknown-accept-op", allocation_id="unknown-accept-allocation",
+                         attempt="unknown-accept-attempt", expected_event_id="unknown-accept-attempt"))
+        self.refuses(rig, request, "custody-conflict", snapshot=rig.snapshot())
+        self.assert_held(rig)
+
+    def test_acceptance_refuses_an_unverified_promotion_readback(self):
+        rig, request, venue, _, _ = self.setup_acceptance()
+        def wrong(inv, target, event_id):
+            receipt = venue.readback(inv, target, event_id)
+            return replace(receipt, payload_digest="different-payload")
+        self.refuses(rig, request, "custody-coverage-unknown", readback=wrong)
+        self.refuses(rig, request, "custody-conflict", readback=lambda *args: None)
+        with rig.store.guard(TASK) as guard:
+            self.assertEqual(self.observe(guard, rig), ())
+        self.assert_held(rig)
+
+    def test_acceptance_merging_post_unknown_survives_restart_and_reconciles_exactly_once(self):
+        rig, request, venue, _, _ = self.setup_acceptance()
+        _, event, effect, args = request
+        marker = args["spec"].operation_id
+        before = {p: path.read_bytes() for p, path in rig.store.paths.items()}
+        with rig.store.guard(TASK) as guard:
+            self.verify(guard, rig, request)
+            self.apply_promotion(guard, rig, request, venue, "fixture/one")
+            closure = self.verify(guard, rig, request, close=True)
+            self.assertTrue(closure.closure_to_post)
+            self.assertFalse(closure.resolved)
+            self.assertEqual(set(closure.record["confirmed"]), {"fixture/one"})
+            self.assertTrue(closure.record["closing"])
+            self.assertIsNone(self.observe(guard, rig)[0].receipt)
+            self.assert_held(rig)
+            # Even the gap before the journal's first POST is exclusive.
+            with self.assertRaises(CapacityRefusal) as error:
+                self.verify(guard, rig, request, close=True)
+            self.assertEqual(error.exception.code, "custody-conflict")
+            with self.assertRaises(ValueError):
+                effect.apply()
+        self.assertEqual(rig.store.safe_send.read(marker).state, "attempted")
+        self.assertEqual(rig.sent, [marker])
+        rig.restart()
+        self.assert_held(rig)
+        with rig.store.guard(TASK) as guard:
+            observed = self.observe(guard, rig)[0]
+            self.assertFalse(observed.resolved)
+            self.assertTrue(observed.record["closing"])
+            self.assertEqual(observed.receipt.state, "attempted")
+        self.refuses(rig, request, "custody-conflict", close=True)
+        changed = deepcopy(event)
+        changed["event_id"] = "unrelated-merged-marker"
+        self.refuses(rig, self.request(rig, changed, venue, args["promotions"]), "custody-identity", close=True)
+        self.assert_release_refused(rig)
+        self.assertEqual(rig.sent, [marker])
+        self.assertEqual(len(venue.applied), 1)
+        self.assertEqual({p: path.read_bytes() for p, path in rig.store.paths.items()}, before)
+
+        # Real shared reader observes the original exact event; even if its
+        # terminal projection is visible, the guard's acceptance fence is
+        # unresolved until HB confirms the original native receipt.
+        old_held = rig.snapshot()
+        self.visible_merged(rig, request)
+        with rig.store.guard(TASK) as guard:
+            with self.assertRaises(CapacityRefusal) as stale:
+                self.observe(guard, rig, old_held)
+            self.assertEqual(stale.exception.code, "stale-admission-plan")
+            visible = rig.snapshot()
+            self.assertEqual(visible.tasks[TASK].lifecycle, "done")
+            self.assertFalse(self.observe(guard, rig, visible)[0].resolved)
+            with self.assertRaises(CapacityRefusal):
+                guard.verify(TASK, visible, ())
+            effect.apply()  # exact readback, not a second first POST
+            confirmed = self.observe(guard, rig)[0]
+            self.assertTrue(confirmed.resolved)
+            self.assertEqual(confirmed.receipt.state, "confirmed")
+        self.assertEqual(rig.sent, [marker])
+        self.assertEqual(rig.snapshot().tasks[TASK].lifecycle, "done")
+        self.assertIsNone(rig.snapshot().tasks[TASK].holder)
+        self.assertEqual({p: path.read_bytes() for p, path in rig.store.paths.items()}, before)
+
+    def test_partial_multi_repo_promotion_keeps_custody_until_last_exact_result(self):
+        rig, request, venue, _, events = self.setup_acceptance(multi=True)
+        _, event, effect, args = request
+        marker = args["spec"].operation_id
+        targets = args["promotions"]
+        before = {p: path.read_bytes() for p, path in rig.store.paths.items()}
+        with rig.store.guard(TASK) as guard:
+            initial = self.verify(guard, rig, request)
+            self.assertEqual(len(initial.record["promotions"]), 2)
+            self.apply_promotion(guard, rig, request, venue, "fixture/one")
+            self.apply_promotion(guard, rig, request, venue, "fixture/two", lose=True)
+        self.assertEqual(venue.heads["fixture/one"], targets[0].head)
+        self.assertEqual(venue.heads["fixture/two"], targets[1].expected_head)
+        self.assertEqual(rig.sent, [])
+        rig.restart()
+        self.assert_held(rig)
+        with rig.store.guard(TASK) as guard:
+            partial = self.observe(guard, rig)[0]
+            self.assertEqual(set(partial.record["confirmed"]), {"fixture/one"})
+            self.assertEqual(set(partial.record["started"]), {"fixture/one", "fixture/two"})
+            self.assertFalse(partial.record["closing"])
+            self.assertFalse(partial.resolved)
+            self.assertIsNone(partial.receipt)
+        self.refuses(rig, request, "custody-conflict", close=True)
+        self.refuses(rig, request, "custody-conflict", promote="fixture/two")
+        self.assert_release_refused(rig)
+        # The fixture proves definitive no-effect for the second original
+        # operation; it is now safe to retry that same expected-head effect.
+        venue.unknown.remove("fixture/two")
+        self.refuses(rig, request, "custody-conflict", close=True)
+        changed = (targets[0], replace(targets[1], head="9" * 40))
+        changed_event = deepcopy(event)
+        changed_event["data"]["repositories"][1]["head"] = changed[1].head
+        self.refuses(rig, self.request(rig, changed_event, venue, changed), "custody-conflict")
+        with rig.store.guard(TASK) as guard:
+            # Previously confirmed repo is a no-op, not another ref update.
+            confirmed_first = self.verify(guard, rig, request, promote="fixture/one")
+            self.assertIsNone(confirmed_first.promotion_to_apply)
+            self.apply_promotion(guard, rig, request, venue, "fixture/two")
+            ready = self.verify(guard, rig, request, close=True)
+            self.assertEqual(set(ready.record["confirmed"]), {"fixture/one", "fixture/two"})
+            self.assertTrue(ready.closure_to_post)
+            self.assertFalse(ready.resolved)
+            self.assert_held(rig)
+            self.assertEqual(rig.sent, [])
+            with self.assertRaises(ValueError):
+                effect.apply()
+            self.visible_merged(rig, request)
+            effect.apply()
+            self.assertTrue(self.observe(guard, rig)[0].resolved)
+        self.assertEqual(venue.applied, [targets[0].operation_id(event["event_id"]),
+                                       targets[1].operation_id(event["event_id"]),
+                                       targets[1].operation_id(event["event_id"])])
+        self.assertEqual(rig.sent, [marker])
+        self.assertEqual(rig.snapshot().tasks[TASK].lifecycle, "done")
+        self.assertEqual({p: path.read_bytes() for p, path in rig.store.paths.items()}, before)
+
+    def test_acceptance_intent_blocks_resume_in_its_own_current_history(self):
+        rig, request, venue, _, events = self.setup_acceptance()
+        with rig.store.guard(TASK) as guard:
+            self.verify(guard, rig, request)
+            self.apply_promotion(guard, rig, request, venue, "fixture/one", lose=True)
+        rig.restart()
+        resume = deepcopy(CASES["E01"]["input"]["events"][3])
+        resume["causes"] = ["proof-p2"]
+        resume["data"]["stop_cause"] = "proof-p2"
+        resume["observed_source"]["created_at"] = "2026-12-10T09:25:00Z"
+        rig.set_events(events + [resume])
+        waiting = rig.snapshot()
+        self.assertEqual(waiting.tasks[TASK].phase, "resume-waiting")
+        with rig.store.guard(TASK) as guard:
+            with self.assertRaises(CapacityRefusal) as error:
+                guard.verify(TASK, waiting, (), resume=True)
+            self.assertEqual(error.exception.code, "custody-conflict")
+            self.assertIn("prior acceptance/closure intent", str(error.exception))
+        self.assertEqual(rig.sent, [])
+
+    def test_acceptance_missing_durable_link_is_unknown_not_free_custody(self):
+        import sqlite3
+        from contextlib import closing
+        rig, request, venue, _, _ = self.setup_acceptance()
+        with rig.store.guard(TASK) as guard:
+            self.verify(guard, rig, request)
+            self.apply_promotion(guard, rig, request, venue, "fixture/one", lose=True)
+        marker = request[3]["spec"].operation_id
+        # The index inode remains valid; only the inverse link is lost.
+        with closing(sqlite3.connect(rig.store.index)) as db:
+            with db:
+                db.execute("DELETE FROM task_operations WHERE operation_id=?", (marker,))
+        rig.restart()
+        self.assertIsNone(rig.store.safe_send.read(marker))
+        self.refuses(rig, request, "custody-coverage-unknown")
+        with rig.store.guard(TASK) as guard:
+            with self.assertRaises(CapacityRefusal) as error:
+                self.observe(guard, rig)
+            self.assertEqual(error.exception.code, "custody-coverage-unknown")
+        self.assert_held(rig)
+        self.assertEqual(rig.sent, [])
+
+    def test_acceptance_requires_registered_terminal_closure_evidence(self):
+        rig, request, venue, _, events = self.setup_acceptance()
+        _, event, _, args = request
+        changed = deepcopy(event)
+        changed["data"]["verified_closure_receipt"] = "unverified-closure"
+        request = self.request(rig, changed, venue, args["promotions"])
+        with rig.store.guard(TASK) as guard:
+            self.verify(guard, rig, request)
+            self.apply_promotion(guard, rig, request, venue, "fixture/one")
+            with self.assertRaises(CapacityRefusal) as error:
+                self.verify(guard, rig, request, close=True)
+            self.assertEqual(error.exception.code, "closure-unverified")
+            self.assertFalse(self.observe(guard, rig)[0].record["closing"])
+        self.assert_held(rig)
+        self.assertEqual(rig.sent, [])
+
+
+class RecoveryHBTransport(FakeHBTransport):
+    """External fixture provider: actual sent bytes survive loss of caller."""
+
+    def send(self, spec, attempt_id, payload, credentials, *, follow_redirects):
+        result = super().send(spec, attempt_id, payload, credentials,
+                              follow_redirects=follow_redirects)
+        if isinstance(result, NotSent):
+            return result
+        # The provider has accepted this actual request, but the response is
+        # lost and the comment is not yet visible to the board reader.
+        path = self.rig.root / "fixture-provider-pending.json"
+        if path.exists():
+            raise AssertionError("second first POST to fixture provider")
+        body = json.loads(payload)["body"]
+        if body != self.body or content_digest(payload) != spec.content_digest:
+            raise AssertionError("provider received different request bytes")
+        created = "2026-12-10T09:40:00Z"
+        native = {"id": max(c["id"] for c in self.rig.world.native) + 1,
+                  "body": body, "user": {"login": spec.destination.poster},
+                  "created_at": created, "updated_at": created}
+        path.write_text(json.dumps(native), encoding="utf-8")
+        return None
+
+
+class AcceptanceRequestRecoveryCases(unittest.TestCase):
+    """Recover from the durable plan, not a pre-restart request closure."""
+
+    setup_acceptance = AcceptanceGuardCases.setup_acceptance
+    request = AcceptanceGuardCases.request
+    ports_for = AcceptanceGuardCases.ports_for
+    verify = AcceptanceGuardCases.verify
+    apply_promotion = AcceptanceGuardCases.apply_promotion
+    assert_held = AcceptanceGuardCases.assert_held
+    assert_release_refused = AcceptanceGuardCases.assert_release_refused
+
+    def prepare_post(self, rig, board, msg, sender):
+        # The same public checked HB preparation shape as Rig.prepare.
+        # The external fake provider independently retains the bytes that
+        # were actually sent, not bytes reconstructed by the recovering caller.
+        body = boards.format_message(msg, extra_types=EXTRA)
+        marker = "message_id: " + msg.message_id
+        request = json.dumps({"body": body}, sort_keys=True, separators=(",", ":"),
+                             ensure_ascii=True).encode("ascii")
+        repo, poster = board.repository.lower(), sender.provider_author.lower()
+        spec = SendSpec(marker, repo, marker,
+                        Destination("github", f"/repos/{repo}/issues/{board.root_issue}/comments",
+                                    poster, poster), content_digest(request), marker)
+        return safe_send(spec, request, store=rig.store.safe_send,
+                         transport=RecoveryHBTransport(rig, body),
+                         authorize_send=lambda actual, data: actual == spec and data == request,
+                         authorize_lookup=lambda actual, _: actual == spec,
+                         credentials=lambda destination: Credentials(destination))
+
+    def recovery_ports(self, rig, invocation):
+        ports = self.ports_for(rig, invocation)
+        return replace(ports,
+                       prepare_board_post=lambda board, message, sender:
+                           self.prepare_post(rig, board, message, sender),
+                       fresh_factory=lambda inv: self.recovery_ports(rig, inv))
+
+    def stage(self, *, sent=False):
+        """End the original caller's lifetime; return no request/effect/args.
+
+        Keep only fake external provider/ref state and one-way hash oracles.
+        The fresh caller must recover the request from the guard's store.
+        """
+        rig, default, venue, _, _ = self.setup_acceptance(multi=True)
+        snapshot, event, _, default_args = default
+        invocation = Invocation("fixture-original", rig.root, {})
+        ports = self.recovery_ports(rig, invocation)
+        sender = next(a for a in snapshot.actors if a.key == DISPATCHER)
+        receiver = next(a for a in snapshot.actors if a.key == actor_key(ORCH))
+        proof = snapshot.tasks[TASK].proof
+        native = proof.evidence.native
+        # Non-default valid envelope: another bound recipient, native
+        # proof permalink as reply-to, and explicit typed causal references.
+        payload = deepcopy(default_args["payload"])
+        payload["causes"] = [{"repository": native.repository, "issue": native.issue,
+                              "comment": native.comment}, "reserve-a1"]
+        reply = f"https://github.com/{native.repository}/issues/{native.issue}#issuecomment-{native.comment}"
+        effect, spec, body = checked_post_spec(
+            PostBinding(ports, rig.world.binding, sender, receiver), "MERGED", payload,
+            reply_to=reply)
+        args = {**default_args, "payload": payload, "spec": spec, "body": body,
+                "sender": sender}
+        original = (snapshot, event, effect, args)
+        oracle = {"body_digest": content_digest(body.encode("utf-8")),
+                  "spec_digest": spec.binding_digest, "content_digest": spec.content_digest,
+                  "operation_id": spec.operation_id}
+        self.assertNotEqual(body, default_args["body"])
+        with rig.store.guard(TASK) as guard:
+            self.verify(guard, rig, original, ports=ports, invocation=invocation)
+            self.apply_promotion(guard, rig, original, venue, "fixture/one")
+            partial = self.verify(guard, rig, original)
+            self.assertEqual(set(partial.record["confirmed"]), {"fixture/one"})
+            self.assertIsNone(partial.receipt)
+            self.assertFalse(partial.closure_to_post)
+            if sent:
+                self.apply_promotion(guard, rig, original, venue, "fixture/two")
+                ready = self.verify(guard, rig, original, close=True)
+                self.assertTrue(ready.closure_to_post)
+                self.assertEqual(set(ready.record["confirmed"]), {"fixture/one", "fixture/two"})
+                with self.assertRaises(ValueError):
+                    effect.apply()
+                self.assertEqual(rig.store.safe_send.read(spec.operation_id).state, "attempted")
+            else:
+                self.assertIsNone(rig.store.safe_send.read(spec.operation_id))
+        self.assert_held(rig)
+        # No request/body, payload, effect, port or invocation escapes this
+        # frame. Even the old fixture's cached observer is discarded.
+        rig.world.capacity = None
+        rig.world.transport = None
+        return rig, venue, oracle
+
+    def new_caller(self, rig):
+        rig.restart()
+        invocation = Invocation("fixture-restarted", rig.root, {})
+        ports = self.recovery_ports(rig, invocation)
+        return invocation, ports, read_dispatch(invocation, ports)
+
+    def recover(self, guard, invocation, ports, snapshot):
+        # Attempt comes from the authoritative current reservation, not the
+        # old caller or an oracle containing a reconstruction recipe.
+        attempt = snapshot.tasks[TASK].reservation.attempt
+        return guard.recover_acceptance(TASK, snapshot, attempt=attempt,
+                                       invocation=invocation, ports=ports)
+
+    def assert_exact(self, recovered, oracle):
+        self.assertEqual(recovered.intent.operation_id, oracle["operation_id"])
+        self.assertEqual(content_digest(recovered.body.encode("utf-8")), oracle["body_digest"])
+        self.assertEqual(recovered.spec.binding_digest, oracle["spec_digest"])
+        self.assertEqual(recovered.spec.content_digest, oracle["content_digest"])
+        self.assertEqual(recovered.spec.operation_id, oracle["operation_id"])
+        self.assertEqual(boards.format_message(recovered.message, extra_types=EXTRA), recovered.body)
+        self.assertEqual(recovered.message.to_role, "orchestrator")
+        self.assertEqual(recovered.message.to_session, actor_key(ORCH).session_ref)
+        self.assertTrue(recovered.message.reply_to.endswith("#issuecomment-1003"))
+        self.assertEqual(recovered.payload["causes"][0]["comment"], 1003)
+        self.assertEqual(recovered.payload["causes"][1], "reserve-a1")
+        self.assertEqual(recovered.sender.key, DISPATCHER)
+        self.assertEqual(recovered.holder, actor_key(HOLDER))
+        self.assertIsNone(recovered.intent.promotion_to_apply)
+        self.assertFalse(recovered.intent.closure_to_post)
+
+    def recovered_args(self, recovered, venue):
+        # Build everything the verifier needs from the guarded request and
+        # fresh trusted ref readback; the old request is not an input.
+        return dict(holder=recovered.holder, attempt=recovered.payload["attempt"],
+                    payload=recovered.payload, spec=recovered.spec, body=recovered.body,
+                    board=recovered.board, sender=recovered.sender,
+                    promotions=recovered.promotions, readback=venue.readback)
+
+    def reveal_provider(self, rig):
+        path = rig.root / "fixture-provider-pending.json"
+        native = json.loads(path.read_text(encoding="utf-8"))
+        rig.world.native.append(native)
+        return native
+
+    def test_partial_promotion_recovers_nondefault_exact_request_without_caller_memory(self):
+        rig, venue, oracle = self.stage()
+        self.assertEqual(rig.sent, [])
+        self.assertEqual(len(venue.applied), 1)
+        invocation, ports, snapshot = self.new_caller(rig)
+        with rig.store.guard(TASK) as guard:
+            recovered = self.recover(guard, invocation, ports, snapshot)
+            self.assert_exact(recovered, oracle)
+            self.assertEqual(set(recovered.intent.record["confirmed"]), {"fixture/one"})
+            self.assertIsNone(recovered.intent.receipt)
+            self.assertFalse(recovered.intent.resolved)
+            args = self.recovered_args(recovered, venue)
+            effect = ports.prepare_board_post(recovered.board, recovered.message, recovered.sender)
+            self.assertTrue(effect.needed())
+            # The recovered request is not a permission; the exact shared
+            # guard must revalidate all readbacks before any next effect.
+            first = guard.verify_acceptance(TASK, snapshot, (), **args, invocation=invocation,
+                                            ports=ports, promote="fixture/one")
+            self.assertIsNone(first.promotion_to_apply)
+            self.assertEqual(len(venue.applied), 1)
+            with self.assertRaises(CapacityRefusal) as error:
+                guard.verify_acceptance(TASK, snapshot, (), **args, invocation=invocation,
+                                        ports=ports, close=True)
+            self.assertEqual(error.exception.code, "custody-conflict")
+            self.assert_held(rig)
+            self.assertEqual(rig.sent, [])
+            second = guard.verify_acceptance(TASK, snapshot, (), **args, invocation=invocation,
+                                             ports=ports, promote="fixture/two")
+            self.assertEqual(second.promotion_to_apply.repository, "fixture/two")
+            venue.effect(second.promotion_to_apply, recovered.payload["event_id"]).apply()
+            ready = guard.verify_acceptance(TASK, snapshot, (), **args, invocation=invocation,
+                                            ports=ports, close=True)
+            self.assertTrue(ready.closure_to_post)
+            self.assertEqual(set(ready.record["confirmed"]), {"fixture/one", "fixture/two"})
+            self.assert_held(rig)
+            with self.assertRaises(ValueError):
+                effect.apply()
+            self.assertEqual(rig.store.safe_send.read(recovered.spec.operation_id).spec, recovered.spec)
+            native = self.reveal_provider(rig)
+            self.assertEqual(native["body"], recovered.body)
+            effect.apply()
+            final = guard.observe_acceptances(TASK, rig.snapshot(), invocation=invocation, ports=ports)[0]
+            self.assertTrue(final.resolved)
+            self.assertEqual(final.receipt.confirmation.provider_id, str(native["id"]))
+        self.assertEqual(len(venue.applied), 2)
+        self.assertEqual(len(set(venue.applied)), 2)
+        self.assertEqual(rig.sent, [oracle["operation_id"]])
+        self.assertEqual(rig.snapshot().tasks[TASK].lifecycle, "done")
+
+    def test_lost_post_recovered_request_reconciles_original_provider_bytes_after_restart(self):
+        rig, venue, oracle = self.stage(sent=True)
+        self.assertEqual(rig.sent, [oracle["operation_id"]])
+        self.assertEqual(len(venue.applied), 2)
+        invocation, ports, snapshot = self.new_caller(rig)
+        with rig.store.guard(TASK) as guard:
+            recovered = self.recover(guard, invocation, ports, snapshot)
+            self.assert_exact(recovered, oracle)
+            self.assertTrue(recovered.intent.record["closing"])
+            self.assertFalse(recovered.intent.resolved)
+            self.assertEqual(recovered.intent.receipt.state, "attempted")
+            self.assertEqual(recovered.intent.receipt.spec, recovered.spec)
+            args = self.recovered_args(recovered, venue)
+            for effect_request in ({"close": True}, {"promote": "fixture/one"}):
+                with self.assertRaises(CapacityRefusal) as error:
+                    guard.verify_acceptance(TASK, snapshot, (), **args, invocation=invocation,
+                                            ports=ports, **effect_request)
+                self.assertEqual(error.exception.code, "custody-conflict")
+            # Rebuild an entirely new checked effect; existing attempted
+            # safe-send receipt permits lookup only, not a second first POST.
+            effect = ports.prepare_board_post(recovered.board, recovered.message, recovered.sender)
+            self.assertTrue(effect.needed())
+            with self.assertRaises(ValueError):
+                effect.apply()  # provider still has not exposed the comment
+            self.assertFalse(guard.observe_acceptances(
+                TASK, rig.snapshot(), invocation=invocation, ports=ports)[0].resolved)
+            self.assert_held(rig)
+            self.assertEqual(rig.sent, [oracle["operation_id"]])
+            native = self.reveal_provider(rig)
+            self.assertEqual(native["body"], recovered.body)
+            visible = rig.snapshot()
+            self.assertEqual(visible.tasks[TASK].lifecycle, "done")
+            original = guard.recover_acceptance(
+                TASK, visible, attempt=recovered.payload["attempt"], invocation=invocation, ports=ports)
+            self.assert_exact(original, oracle)
+            self.assertFalse(original.intent.resolved)
+            self.assertEqual(original.spec, recovered.spec)
+            # Even terminal observation is only recovery, not authority to
+            # report success before the original HB confirmation.
+            effect.apply()
+            confirmation = effect.confirmed_result()
+            self.assertEqual(confirmation["operation_id"], oracle["operation_id"])
+            self.assertEqual(confirmation["content_digest"], oracle["content_digest"])
+            self.assertEqual(confirmation["binding_digest"], oracle["spec_digest"])
+            self.assertEqual(confirmation["provider_id"], str(native["id"]))
+            final = guard.observe_acceptances(TASK, rig.snapshot(), invocation=invocation, ports=ports)[0]
+            self.assertTrue(final.resolved)
+            self.assertEqual(final.receipt.spec, recovered.spec)
+            self.assertEqual(final.receipt.confirmation.url,
+                             f"https://github.com/{recovered.spec.workspace}/issues/177#issuecomment-{native['id']}")
+            self.assertEqual(final.receipt.confirmation.attempt_id, recovered.intent.receipt.attempt_id)
+        self.assertEqual(rig.sent, [oracle["operation_id"]])
+        self.assertEqual(len(venue.applied), 2)
+        self.assertEqual(len(set(venue.applied)), 2)
+
+    def test_recovery_refuses_missing_record_or_request_and_changed_body_or_spec(self):
+        import sqlite3
+        from contextlib import closing
+        from hashlib import sha256
+        for defect in ("missing-record", "missing-request", "changed-body", "changed-spec"):
+            with self.subTest(defect=defect):
+                rig, venue, oracle = self.stage()
+                marker = oracle["operation_id"]
+                with closing(sqlite3.connect(rig.store.index)) as db:
+                    with db:
+                        if defect == "missing-record":
+                            db.execute("DELETE FROM task_acceptances WHERE operation_id=?", (marker,))
+                        else:
+                            raw = db.execute("SELECT record FROM task_acceptances WHERE operation_id=?",
+                                             (marker,)).fetchone()[0]
+                            record = json.loads(raw)
+                            if defect == "missing-request":
+                                del record["request"]
+                            elif defect == "changed-body":
+                                # A different valid recipient header still
+                                # fails the original body/spec digest checks.
+                                record["request"]["body"] = record["request"]["body"].replace(
+                                    "to: orchestrator\n", "to: dispatcher\n", 1)
+                            else:
+                                record["request"]["spec"]["destination"]["target"] = (
+                                    "/repos/fixture/workspace/issues/178/comments")
+                            if defect.startswith("changed-"):
+                                # Recompute the added request digest only:
+                                # both pre-existing immutable digests must
+                                # independently reject this modified request.
+                                record["request_digest"] = sha256(json.dumps(record["request"],
+                                    sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("ascii")).hexdigest()
+                            db.execute("UPDATE task_acceptances SET record=? WHERE operation_id=?",
+                                       (json.dumps(record, sort_keys=True, separators=(",", ":"),
+                                                   ensure_ascii=True), marker))
+                invocation, ports, snapshot = self.new_caller(rig)
+                before = {p: path.read_bytes() for p, path in rig.store.paths.items()}
+                with rig.store.guard(TASK) as guard:
+                    with self.assertRaises(CapacityRefusal) as error:
+                        self.recover(guard, invocation, ports, snapshot)
+                    self.assertEqual(error.exception.code, "custody-coverage-unknown", str(error.exception))
+                self.assertEqual(rig.sent, [])
+                self.assertEqual(len(venue.applied), 1)
+                self.assertEqual({p: path.read_bytes() for p, path in rig.store.paths.items()}, before)
+                self.assert_held(rig)
+
+    def test_recovered_request_changed_to_another_checked_envelope_is_refused(self):
+        rig, venue, oracle = self.stage()
+        invocation, ports, snapshot = self.new_caller(rig)
+        with rig.store.guard(TASK) as guard:
+            recovered = self.recover(guard, invocation, ports, snapshot)
+            self.assert_exact(recovered, oracle)
+            recipient = next(a for a in snapshot.actors if a.key == actor_key(HOLDER))
+            _, changed_spec, changed_body = checked_post_spec(
+                PostBinding(ports, recovered.board, recovered.sender, recipient),
+                recovered.message.message_type, recovered.payload,
+                reply_to=recovered.message.reply_to)
+            self.assertEqual(changed_spec.operation_id, recovered.spec.operation_id)
+            self.assertNotEqual(changed_spec.binding_digest, recovered.spec.binding_digest)
+            self.assertNotEqual(changed_body, recovered.body)
+            args = {**self.recovered_args(recovered, venue), "body": changed_body, "spec": changed_spec}
+            with self.assertRaises(CapacityRefusal) as error:
+                guard.verify_acceptance(TASK, snapshot, (), **args, invocation=invocation,
+                                        ports=ports, promote="fixture/two")
+            self.assertEqual(error.exception.code, "custody-conflict", str(error.exception))
+            self.assert_exact(self.recover(guard, invocation, ports, snapshot), oracle)
+        self.assertEqual(rig.sent, [])
+        self.assertEqual(len(venue.applied), 1)
+        self.assert_held(rig)
 
 
 class ImportedBehaviorTests(unittest.TestCase):

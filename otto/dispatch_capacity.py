@@ -212,6 +212,11 @@ def release_event_id(workspace, run, task, attempt):
     return "held-release-" + _hash([workspace, task]) + "-" + _hash([run, attempt])
 
 
+def _plain_event_identity(event):
+    return {"logical_board": event.ref.logical_board, "event_id": event.event_id,
+            "digest": event.evidence.digest}
+
+
 def _release_prefix(workspace, task):
     return "message_id: held-release-" + _hash([workspace, task]) + "-"
 
@@ -219,6 +224,123 @@ def _release_prefix(workspace, task):
 def _release_marker(workspace, task, marker):
     return (isinstance(marker, str) and
             re.fullmatch(re.escape(_release_prefix(workspace, task)) + r"[0-9a-f]{64}", marker) is not None)
+
+
+def acceptance_event_id(workspace, run, task, attempt):
+    """The one managed MERGED identity for a workspace/run/TaskRef/attempt."""
+    canonical_task(task)
+    _require(_token(run) and _token(attempt), "custody-identity",
+             "invalid acceptance run/attempt identity")
+    return "held-accept-" + _hash([workspace, task]) + "-" + _hash([run, attempt])
+
+
+def _acceptance_prefix(workspace, task):
+    return "message_id: held-accept-" + _hash([workspace, task]) + "-"
+
+
+def _acceptance_marker(workspace, task, marker):
+    return (isinstance(marker, str) and
+            re.fullmatch(re.escape(_acceptance_prefix(workspace, task)) + r"[0-9a-f]{64}", marker) is not None)
+
+
+@dataclass(frozen=True)
+class PromotionTarget:
+    """Exact selected ref move; the workspace owns the non-forced effect.
+
+    Identity helpers bind a trusted registered effect's ConfirmedResult to
+    this acceptance and target. They do not perform or authorize a ref move.
+    A target already at its selected head can be confirmed as a no-op.
+    """
+    repository: str
+    branch: str
+    expected_head: str
+    head: str
+
+    def __post_init__(self):
+        _require(isinstance(self.repository, str)
+                 and re.fullmatch(r"[a-z0-9_.-]+/[a-z0-9_.-]+", self.repository)
+                 and _token(self.branch) and not any(c.isspace() for c in self.branch)
+                 and all(isinstance(h, str) and re.fullmatch(r"[0-9a-f]{40}", h)
+                         for h in (self.expected_head, self.head)),
+                 "custody-identity", "invalid exact promotion target")
+
+    def operation_id(self, event_id):
+        return "promotion-" + _hash([event_id, self.repository, self.branch])
+
+    def payload_digest(self, event_id):
+        return _hash([event_id, self])
+
+    @property
+    def target_identity(self):
+        return self.repository + ":" + self.branch
+
+    def result_values(self, outcome):
+        """Shape of a trusted effect readback (not itself proof of a result)."""
+        _require(outcome in {"confirmed", "no-effect"}, "custody-identity",
+                 "unknown promotion outcome")
+        return {"repository": self.repository, "branch": self.branch,
+                "expected_head": self.expected_head, "head": self.head,
+                "observed_head": self.head if outcome == "confirmed" else self.expected_head,
+                "outcome": outcome}
+
+
+def _promotion_outcome(target, event_id, result):
+    from .declarations import ConfirmedResult
+    if result is None:
+        return None
+    _require(isinstance(result, ConfirmedResult) and isinstance(result.values, Mapping)
+             and result.operation_id == target.operation_id(event_id)
+             and result.payload_digest == target.payload_digest(event_id)
+             and result.target_identity == target.target_identity
+             and _token(result.evidence),
+             "custody-coverage-unknown", "unverified exact promotion readback")
+    outcome = result.values.get("outcome")
+    _require(outcome in {"confirmed", "no-effect"}
+             and dict(result.values) == target.result_values(outcome)
+             and (outcome != "no-effect" or target.expected_head != target.head),
+             "custody-coverage-unknown", "promotion readback differs from selected ref")
+    return outcome
+
+
+@dataclass(frozen=True)
+class AcceptanceIntent:
+    """Read-only custody fence and explicit permission for at most one effect.
+
+    The index stores the immutable acceptance plan, prepared request and
+    per-ref confirmations. HB's own journal remains authoritative for the post.
+    """
+    operation_id: str
+    record: Mapping
+    receipt: SendRecord | None
+    resolved: bool
+    promotion_to_apply: PromotionTarget | None = None
+    closure_to_post: bool = False
+
+    def __post_init__(self):
+        object.__setattr__(self, "record", frozen(self.record))
+
+
+@dataclass(frozen=True)
+class RecoveredAcceptanceRequest:
+    """Original checked request, resolved against fresh trusted bindings.
+
+    This is request data only, not permission to promote or send. Prepare
+    the existing HB effect with board, message and sender; continue through
+    verify_acceptance, or reconcile the original safe-send receipt.
+    """
+    intent: AcceptanceIntent
+    body: str
+    spec: SendSpec
+    payload: Mapping
+    message: object
+    board: object
+    sender: object
+    holder: object
+    promotions: tuple[PromotionTarget, ...]
+
+    def __post_init__(self):
+        object.__setattr__(self, "payload", frozen(self.payload))
+        object.__setattr__(self, "promotions", tuple(self.promotions))
 
 
 @dataclass(frozen=True)
@@ -251,6 +373,62 @@ class TaskGuard:
         """
         self.check(task)
         return self._store._observe_releases(task, snapshot)
+
+    def observe_acceptances(self, task, snapshot, *, invocation, ports, relevant_pools=()):
+        """Revalidate durable acceptance progress and HB closure receipt.
+
+        Renew the trusted board read under the guard, including when a
+        verified MERGED is already visible. The supplied snapshot is the
+        expected observation. This read-only result is never a first-effect
+        capability; only an exact confirmed original closure resolves it.
+        """
+        self.check(task)
+        return self._store._fresh_acceptance_status(
+            task, snapshot, relevant_pools, invocation=invocation, ports=ports)
+
+    def recover_acceptance(self, task, snapshot, *, attempt, invocation, ports,
+                           relevant_pools=()):
+        """Recover the exact original checked MERGED request under the guard.
+
+        Requires the durable attempt record and fresh covered observations;
+        never reconstruct a different envelope from the current card or
+        infer a send outcome from the presence/absence of request data.
+        This read-only result grants no first-effect permission.
+        """
+        self.check(task)
+        _require(_token(attempt), "custody-identity", "exact acceptance attempt required")
+        return self._store._fresh_acceptance_status(
+            task, snapshot, relevant_pools, invocation=invocation, ports=ports,
+            recover_attempt=attempt)
+
+    def verify_acceptance(self, task, snapshot, relevant_pools, *, holder, attempt,
+                          payload, spec, body, board, sender, invocation, ports,
+                          promotions, readback, promote=None, close=False):
+        """Verify and record a held-proof acceptance under this guard.
+
+        Supply the exact checked MERGED body/spec using acceptance_event_id,
+        all selected PromotionTargets, and the trusted workspace's existing
+        exact registered-effect readback callable (invocation, target, event_id).
+        It returns a ConfirmedResult for a confirmed selected head or a
+        definitively no-effect expected head; None means unresolved. Mere
+        absence or a failed lookup is NOT evidence of no-effect. TD-3 owns
+        proof gates, all-effect preflight, ref application and reconciliation.
+
+        With no requested effect, register/revalidate the immutable intent
+        and record readbacks. With promote=repository, return permission for
+        that one exact non-forced effect only if its current result is
+        definitive no-effect. With close=True, return permission for the
+        exact checked MERGED post only after every selected ref is confirmed
+        and the registered terminal-closure rule verifies. Hold this same
+        guard through the permitted effect. Reconcile unknown effects under
+        the original identities; never use observation as send permission.
+        """
+        self.check(task)
+        return self._store._verify_acceptance(
+            task, snapshot, relevant_pools, holder=holder, attempt=attempt,
+            payload=payload, spec=spec, body=body, board=board, sender=sender,
+            invocation=invocation, ports=ports, promotions=promotions,
+            readback=readback, promote=promote, close=close)
 
     def verify(self, task, snapshot, relevant_pools, *, resume=False):
         """Revalidate current task and relevant worker/non-worker intents.
@@ -476,15 +654,17 @@ class CapacityStore:
             with closing(self._index_open()) as db:
                 prefix = "message_id: " + chatless_event_id(self.binding.workspace, task, "x")[:-1]
                 release_prefix = _release_prefix(self.binding.workspace, task)
+                acceptance_prefix = _acceptance_prefix(self.binding.workspace, task)
                 rows = db.execute("SELECT workspace, task, operation_id FROM task_operations "
                                   "WHERE (workspace=? AND task=?) OR operation_id LIKE ? "
-                                  "OR operation_id LIKE ? ORDER BY operation_id",
-                                  (self.binding.workspace, task, prefix + "%", release_prefix + "%")).fetchall()
+                                  "OR operation_id LIKE ? OR operation_id LIKE ? ORDER BY operation_id",
+                                  (self.binding.workspace, task, prefix + "%", release_prefix + "%",
+                                   acceptance_prefix + "%")).fetchall()
                 ids = tuple(row[2] for row in rows)
                 _require(len(set(ids)) == len(ids) and all(
                     w == self.binding.workspace and t == task and
-                    (_chatless_marker(w, t, op) or _release_marker(w, t, op))
-                    for w, t, op in rows),
+                    (_chatless_marker(w, t, op) or _release_marker(w, t, op)
+                     or _acceptance_marker(w, t, op)) for w, t, op in rows),
                     "custody-coverage-unknown", "ambiguous or foreign TaskRef linkage")
                 return ids
         except (sqlite3.Error, OSError) as exc:
@@ -606,6 +786,222 @@ class CapacityStore:
             results.append(IndexedIntent(marker, row, resolved))
         return tuple(results)
 
+    def _acceptance_rows(self, task):
+        """Read the acceptance extension of the *existing* anchored index.
+
+        Old provisioned indices have no table until the first acceptance.
+        A missing table/row with a managed link is unknown, never empty
+        custody. Read operations do not provision or migrate anything.
+        """
+        workspace = self.binding.workspace
+        indexed = {m for m in self._operation_ids(task) if _acceptance_marker(workspace, task, m)}
+        try:
+            with closing(self._index_open()) as db:
+                exists = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
+                                    "AND name='task_acceptances'").fetchone()
+                rows = (db.execute("SELECT workspace, task, operation_id, record FROM task_acceptances "
+                                   "WHERE (workspace=? AND task=?) OR operation_id LIKE ? ORDER BY operation_id",
+                                   (workspace, task, _acceptance_prefix(workspace, task) + "%")).fetchall()
+                        if exists else ())
+                _require({m for _, _, m, _ in rows} == indexed and len(rows) == len(indexed)
+                         and all(w == workspace and t == task for w, t, _, _ in rows),
+                         "custody-coverage-unknown", "acceptance intent linkage missing or foreign")
+                return {m: json.loads(raw, object_pairs_hook=_unique_pairs) for _, _, m, raw in rows}
+        except CapacityRefusal:
+            raise
+        except (sqlite3.Error, OSError, ValueError, TypeError) as exc:
+            raise CapacityRefusal("custody-coverage-unknown", "cannot read acceptance intent") from exc
+
+    def _write_acceptance(self, task, marker, previous, record):
+        """One transaction in the original index; never create a send store.
+
+        The schema addition is lazy on the first *authorized* write, so an
+        existing index inode and all accepted chatless/release links remain
+        intact. The compare-and-set keeps the immutable attempt plan stable.
+        """
+        try:
+            with closing(self._index_open(write=True)) as db:
+                db.execute("PRAGMA synchronous=FULL")
+                with db:
+                    db.execute("BEGIN IMMEDIATE")
+                    db.execute("CREATE TABLE IF NOT EXISTS task_acceptances ("
+                               "workspace TEXT NOT NULL, task TEXT NOT NULL, "
+                               "operation_id TEXT PRIMARY KEY NOT NULL, record TEXT NOT NULL)")
+                    if previous is None:
+                        db.execute("INSERT INTO task_operations VALUES (?, ?, ?)",
+                                   (self.binding.workspace, task, marker))
+                        db.execute("INSERT INTO task_acceptances VALUES (?, ?, ?, ?)",
+                                   (self.binding.workspace, task, marker, _json(record)))
+                    else:
+                        count = db.execute("UPDATE task_acceptances SET record=? WHERE workspace=? "
+                                           "AND task=? AND operation_id=? AND record=?",
+                                           (_json(record), self.binding.workspace, task, marker,
+                                            _json(previous))).rowcount
+                        _require(count == 1, "custody-conflict", "acceptance intent changed")
+        except (sqlite3.Error, OSError) as exc:
+            raise CapacityRefusal("custody-coverage-unknown", "cannot persist acceptance intent") from exc
+
+    def _acceptance_request(self, marker, record):
+        """Decode and verify the original request retained with the plan.
+
+        HB serializes a BoardMessage with its canonical header and unchanged
+        message body. Retain the whole original string rather than rerender
+        typed JSON or invent recipient/reply routing. The two existing
+        digests and safe-send's exact content identity all still bind it.
+        """
+        from . import boards
+        from .dispatch_ports import read_wire_payload
+        from .send import Destination
+
+        request = record["request"]
+        _require(isinstance(request, Mapping)
+                 and set(request) == {"body", "spec", "sender"}
+                 and isinstance(request["body"], str) and _token(request["sender"])
+                 and _hash(request) == record["request_digest"],
+                 "custody-coverage-unknown", "missing or changed prepared acceptance request")
+        body = request["body"]
+        fields = dict(request["spec"])
+        fields["destination"] = Destination(**fields["destination"])
+        spec = SendSpec(**fields)
+        msg = boards.parse_message(body, extra_types=self.extra_types)
+        payload = read_wire_payload(self.manifest.forms, msg, self.extra_types)
+        _require(boards.format_message(msg, extra_types=self.extra_types) == body
+                 and sha256(body.encode("utf-8")).hexdigest() == record["body_digest"]
+                 and spec.binding_digest == record["spec_digest"]
+                 and spec.operation_id == spec.record == spec.approval_id == marker
+                 and spec.destination.provider == "github"
+                 and spec.destination.account == spec.destination.poster
+                 and re.fullmatch(r"/repos/" + re.escape(spec.workspace) +
+                                  r"/issues/[1-9][0-9]*/comments", spec.destination.target)
+                 and spec.governing_timezone is None and spec.window is None
+                 and spec.content_digest == content_digest(_json({"body": body}).encode("ascii"))
+                 and "message_id: " + msg.message_id == marker
+                 and msg.run == record["run"]
+                 and payload["kind"] == "merged" and payload["event_id"] == msg.message_id
+                 and (payload["run"], payload["task"], payload["attempt"]) ==
+                     (record["run"], record["task"], record["attempt"])
+                 and payload["data"]["verified_closure_receipt"] == record["closure_ref"],
+                 "custody-coverage-unknown", "prepared acceptance request differs from immutable identity")
+        return body, spec, msg, payload
+
+    def _observe_acceptances(self, task, snapshot):
+        """Resolve the plan/progress fence only against original HB evidence."""
+        from .declarations import ConfirmedResult
+        from .dispatch_ports import resolve_actor
+        _require(snapshot.scope.workspace == self.binding.workspace,
+                 "custody-coverage-unknown", "foreign workspace snapshot")
+        workspace, run = self.binding.workspace, snapshot.identity.run
+        records = self._acceptance_rows(task)
+        reservations = {}
+        for event in snapshot.events:
+            if event.task != task:
+                continue
+            if event.kind == "reserved":
+                marker = "message_id: " + acceptance_event_id(workspace, run, task, event.attempt)
+                _require(event.workspace == snapshot.identity.workspace and event.run == run
+                         and marker not in reservations,
+                         "custody-coverage-unknown", "ambiguous acceptance attempt history")
+                reservations[marker] = event
+            elif event.kind == "merged" and event.event_id.startswith("held-accept-"):
+                marker = "message_id: " + event.event_id
+                _require(marker == "message_id: " + acceptance_event_id(workspace, run, task, event.attempt)
+                         and marker in records,
+                         "custody-coverage-unknown", "managed MERGED lacks exact acceptance intent")
+        _require(set(records) <= set(reservations), "custody-coverage-unknown",
+                 "indexed acceptance attempt history unavailable")
+        results = []
+        for marker, reservation in sorted(reservations.items()):
+            row = self._safe_row(marker)
+            if marker not in records:
+                _require(row is None, "custody-coverage-unknown", "unindexed managed MERGED receipt")
+                continue
+            record = records[marker]
+            event_id = marker.removeprefix("message_id: ")
+            try:
+                _require(set(record) == {"workspace", "run", "task", "attempt", "holder",
+                         "reservation", "proof", "board", "spec_digest", "body_digest", "closure_ref",
+                         "request", "request_digest", "promotions", "started", "confirmed", "closing"}
+                         and (record["workspace"], record["run"], record["task"], record["attempt"]) ==
+                         (workspace, run, task, reservation.attempt)
+                         and record["reservation"] == _plain_event_identity(reservation)
+                         and resolve_actor(snapshot.actors, reservation.subject,
+                                           snapshot.scope.project_of(task)).ref == record["holder"]
+                         and all(_token(record[k]) for k in ("holder", "board", "closure_ref"))
+                         and all(isinstance(record[k], str) and re.fullmatch(r"[0-9a-f]{64}", record[k])
+                                 for k in ("spec_digest", "body_digest", "request_digest"))
+                         and type(record["closing"]) is bool,
+                         "custody-coverage-unknown", "malformed or foreign acceptance intent")
+                body, spec, msg, payload = self._acceptance_request(marker, record)
+                _require(resolve_actor(snapshot.actors, payload["subject"],
+                                       snapshot.scope.project_of(task)).ref == record["holder"],
+                         "custody-coverage-unknown", "prepared acceptance holder differs from intent")
+                proof = [e for e in snapshot.events if e.task == task and e.kind == "proof"
+                         and e.run == run and e.attempt == reservation.attempt
+                         and e.actor.ref == record["holder"]
+                         and _plain_event_identity(e) == record["proof"]]
+                _require(len(proof) == 1, "custody-coverage-unknown", "acceptance proof history unavailable")
+                targets = {p["repository"]: PromotionTarget(**p) for p in record["promotions"]}
+                _require(bool(targets) and len(targets) == len(record["promotions"])
+                         and set(targets) == {p["repository"].lower()
+                                              for p in proof[0].data["repositories"]}
+                         and reservation.data["repository"].lower() in targets
+                         and isinstance(record["started"], list)
+                         and len(set(record["started"])) == len(record["started"])
+                         and set(record["started"]) <= set(targets)
+                         and isinstance(record["confirmed"], dict)
+                         and set(record["confirmed"]) <= set(targets),
+                         "custody-coverage-unknown", "malformed acceptance promotion progress")
+                primary = reservation.data["repository"].lower()
+                listed = payload["data"].get("repositories")
+                _require(payload["data"]["head"] == targets[primary].head
+                         and ((listed is None and len(targets) == 1) or
+                              (listed is not None and
+                               {p["repository"].lower(): (p["branch"], p["head"]) for p in listed}
+                               == {repo: (p.branch, p.head) for repo, p in targets.items()})),
+                         "custody-coverage-unknown", "prepared acceptance refs differ from intent")
+                for repo, confirmation in record["confirmed"].items():
+                    _require(_promotion_outcome(targets[repo], event_id, ConfirmedResult(**confirmation))
+                             == "confirmed", "custody-coverage-unknown", "unverified stored promotion confirmation")
+                _require(not record["closing"] or set(record["confirmed"]) == set(targets),
+                         "custody-coverage-unknown", "closure intent without complete promotion confirmations")
+                for name in {record["board"], reservation.ref.logical_board, proof[0].ref.logical_board}:
+                    cov = snapshot.coverage.get(name)
+                    _require(cov is not None and cov.complete and not any(
+                             f.blocking and f.board == name and f.task in (None, task)
+                             for f in snapshot.findings),
+                             "custody-coverage-unknown", "acceptance history board coverage incomplete")
+                if row is not None:
+                    _require(record["closing"] and row.spec.binding_digest == record["spec_digest"]
+                             and row.spec == spec,
+                             "custody-coverage-unknown", "MERGED receipt differs from registered closure")
+                matching = [e for e in snapshot.events if e.event_id == event_id]
+                if matching:
+                    e = matching[0]
+                    state = snapshot.tasks.get(task)
+                    _require(len(matching) == 1 and record["closing"] and row is not None
+                             and e.task == task and e.kind == "merged" and e.run == run
+                             and e.workspace == snapshot.identity.workspace and e.attempt == reservation.attempt
+                             and e.ref.logical_board == record["board"] and proof[0].ref in e.causes
+                             and e.evidence.digest == record["body_digest"] and e.evidence.body == body
+                             and e.data["verified_closure_receipt"] == record["closure_ref"]
+                             and e.data["head"] == targets[reservation.data["repository"].lower()].head
+                             and ((e.data.get("repositories") is None and len(targets) == 1) or
+                                  (e.data.get("repositories") is not None and
+                                   {p["repository"].lower(): (p["branch"], p["head"])
+                                    for p in e.data["repositories"]} ==
+                                   {repo: (p.branch, p.head) for repo, p in targets.items()}))
+                             and _exact_board_receipt(row, e) and row.state != "ready"
+                             and state is not None and state.lifecycle == "done"
+                             and state.terminal_evidence == record["closure_ref"],
+                             "custody-coverage-unknown", "MERGED does not match exact acceptance closure")
+                resolved = bool(row is not None and row.state == "confirmed" and len(matching) == 1)
+                results.append(AcceptanceIntent(marker, record, row, resolved))
+            except CapacityRefusal:
+                raise
+            except (ValueError, TypeError, KeyError, AttributeError) as exc:
+                raise CapacityRefusal("custody-coverage-unknown", "invalid durable acceptance intent") from exc
+        return tuple(results)
+
     def _read(self, pool):
         try:
             value = _read_file(self.paths[pool])
@@ -692,7 +1088,8 @@ class CapacityStore:
                  "custody-conflict", "task does not have the requested custody state")
         self._verify_relevant_custody(task, snapshot, relevant_pools)
 
-    def _verify_relevant_custody(self, task, snapshot, relevant_pools, *, required_boards=()):
+    def _verify_relevant_custody(self, task, snapshot, relevant_pools, *, required_boards=(),
+                                 acceptance_marker=None):
         """Shared pool, revision, frontier and intent checks for every custody path."""
         from .dispatch_state import _receipt_matches
         state = snapshot.tasks[task]
@@ -760,6 +1157,11 @@ class CapacityStore:
                          "custody-coverage-unknown", "managed chatless reservation lacks exact registered receipt")
         for intent in self._observe_releases(task, snapshot):
             _require(intent.resolved, "custody-conflict", "prior release/transfer intent is unresolved")
+        for intent in self._observe_acceptances(task, snapshot):
+            # Only the acceptance entry point may revalidate its own exact
+            # plan. All other custody paths see the unresolved fence.
+            _require(intent.resolved or intent.operation_id == acceptance_marker,
+                     "custody-conflict", "prior acceptance/closure intent is unresolved")
         return relevant, matched_refs
 
     def _held_state(self, task, snapshot, holder, attempt, *, transfer):
@@ -793,7 +1195,7 @@ class CapacityStore:
                  "custody-coverage-unknown", "task custody or possible writer is unresolved")
         return state
 
-    def _held_coverage(self, task, snapshot, state, relevant_pools, board):
+    def _held_coverage(self, task, snapshot, state, relevant_pools, board, *, acceptance_marker=None):
         # The retained reservation (and any stop/instruction) may be on
         # a different authoritative board than the release destination.
         events = tuple(e for e in snapshot.events if e.task == task)
@@ -808,7 +1210,8 @@ class CapacityStore:
                 _require(sum(e.ref == ref and e.attempt == state.attempt for e in events) == 1,
                          "custody-coverage-unknown", "current custody evidence is absent or ambiguous")
         relevant, matched = self._verify_relevant_custody(
-            task, snapshot, relevant_pools, required_boards=boards)
+            task, snapshot, relevant_pools, required_boards=boards,
+            acceptance_marker=acceptance_marker)
         if state.reservation.data["binding"] is not None:
             _require(state.reservation.ref in matched and state.allocation_event in matched,
                      "custody-coverage-unknown", "held worker has no exact allocation receipt")
@@ -822,6 +1225,51 @@ class CapacityStore:
                      "custody-coverage-unknown", "incomplete or disputed custody board frontier")
         return relevant, boards, events
 
+    def _fresh_held(self, task, expected, relevant_pools, *, holder, attempt, board,
+                    sender, invocation, ports, transfer, acceptance_marker=None):
+        """The same locked fresh state/coverage comparison for held moves."""
+        from .dispatch_admission import _config_key
+        from .dispatch_ports import DispatchPorts
+        from .dispatch_state import read_dispatch
+        from .dispatch_types import BoardBinding, ActorBinding
+        _require(isinstance(ports, DispatchPorts) and
+                 _config_key(ports.manifest) == _config_key(self.manifest)
+                 and dict(ports.extra_types) == self.extra_types
+                 and isinstance(board, BoardBinding) and isinstance(sender, ActorBinding),
+                 "custody-coverage-unknown", "unverified release bindings")
+        state = self._held_state(task, expected, holder, attempt, transfer=transfer)
+        # Materialize the iterable once so both checks cover the same pools.
+        relevant_pools = tuple(relevant_pools)
+        pools, names, history = self._held_coverage(task, expected, state, relevant_pools, board, acceptance_marker=acceptance_marker)
+        # Fresh authoritative read under the exact TaskRef guard. Capture
+        # the trusted bindings once, using them for read and preflight.
+        ports = ports.fresh_for(invocation)
+        _require(_config_key(ports.manifest) == _config_key(self.manifest)
+                 and dict(ports.extra_types) == self.extra_types,
+                 "custody-coverage-unknown", "fresh dispatch configuration changed")
+        bindings = tuple(ports.read_boards(invocation))
+        authority = ports.read_authority(invocation)
+        proofs = ports.read_proofs(invocation)
+        _require(sum(b.logical_board == board.logical_board for b in bindings) == 1
+                 and board in bindings, "custody-coverage-unknown", "release board binding changed")
+        current_ports = replace(ports, read_boards=lambda _: bindings,
+                                read_authority=lambda _: authority, read_proofs=lambda _: proofs)
+        fresh = read_dispatch(invocation, current_ports)
+        current = self._held_state(task, fresh, holder, attempt, transfer=transfer)
+        new_pools, new_names, new_history = self._held_coverage(
+            task, fresh, current, relevant_pools, board, acceptance_marker=acceptance_marker)
+        a, b = expected.identity, fresh.identity
+        _require((a.workspace, a.repository, a.run, a.source_sha, a.digests) ==
+                 (b.workspace, b.repository, b.run, b.source_sha, b.digests)
+                 and current == state and history == new_history
+                 and pools == new_pools and names == new_names
+                 and all(expected.capacity[p] == fresh.capacity[p] for p in pools)
+                 and all((expected.coverage[n].segments, expected.coverage[n].frontier) ==
+                         (fresh.coverage[n].segments, fresh.coverage[n].frontier) for n in names),
+                 "stale-admission-plan", "held custody, source, store or board frontier changed")
+
+        return current_ports, fresh, current, authority, proofs
+
     def _verify_held_move(self, task, expected, relevant_pools, *, holder, attempt,
                           payload, spec, body, board, sender, invocation, ports, transfer):
         """Validate against the real held state, then dry-run the existing typed release.
@@ -831,48 +1279,16 @@ class CapacityStore:
         result is only a validation of the declared lifecycle move.
         """
         from . import boards
-        from .dispatch_admission import _config_key
-        from .dispatch_ports import DispatchPorts, read_wire_payload
-        from .dispatch_state import read_dispatch, _event, _task_event, Refusal
-        from .dispatch_types import BoardBinding, ActorBinding, EventEvidence, EventRef, NativeRef
+        from .dispatch_ports import read_wire_payload
+        from .dispatch_state import _event, _task_event, Refusal
+        from .dispatch_types import EventEvidence, EventRef, NativeRef
         from .dispatch_events import validate_payload
 
         try:
-            _require(isinstance(ports, DispatchPorts) and
-                     _config_key(ports.manifest) == _config_key(self.manifest)
-                     and dict(ports.extra_types) == self.extra_types
-                     and isinstance(board, BoardBinding) and isinstance(sender, ActorBinding),
-                     "custody-coverage-unknown", "unverified release bindings")
-            state = self._held_state(task, expected, holder, attempt, transfer=transfer)
-            # Materialize the iterable once so both checks cover the same pools.
-            relevant_pools = tuple(relevant_pools)
-            pools, names, history = self._held_coverage(task, expected, state, relevant_pools, board)
-            # Fresh authoritative read under the exact TaskRef guard. Capture
-            # the trusted bindings once, using them for read and preflight.
-            ports = ports.fresh_for(invocation)
-            _require(_config_key(ports.manifest) == _config_key(self.manifest)
-                     and dict(ports.extra_types) == self.extra_types,
-                     "custody-coverage-unknown", "fresh dispatch configuration changed")
-            bindings = tuple(ports.read_boards(invocation))
-            authority = ports.read_authority(invocation)
-            proofs = ports.read_proofs(invocation)
-            _require(sum(b.logical_board == board.logical_board for b in bindings) == 1
-                     and board in bindings, "custody-coverage-unknown", "release board binding changed")
-            current_ports = replace(ports, read_boards=lambda _: bindings,
-                                    read_authority=lambda _: authority, read_proofs=lambda _: proofs)
-            fresh = read_dispatch(invocation, current_ports)
-            current = self._held_state(task, fresh, holder, attempt, transfer=transfer)
-            new_pools, new_names, new_history = self._held_coverage(
-                task, fresh, current, relevant_pools, board)
-            a, b = expected.identity, fresh.identity
-            _require((a.workspace, a.repository, a.run, a.source_sha, a.digests) ==
-                     (b.workspace, b.repository, b.run, b.source_sha, b.digests)
-                     and current == state and history == new_history
-                     and pools == new_pools and names == new_names
-                     and all(expected.capacity[p] == fresh.capacity[p] for p in pools)
-                     and all((expected.coverage[n].segments, expected.coverage[n].frontier) ==
-                             (fresh.coverage[n].segments, fresh.coverage[n].frontier) for n in names),
-                     "stale-admission-plan", "held custody, source, store or board frontier changed")
+            current_ports, fresh, current, authority, proofs = self._fresh_held(
+                task, expected, relevant_pools, holder=holder, attempt=attempt, board=board,
+                sender=sender, invocation=invocation, ports=ports, transfer=transfer)
+            ports, b = current_ports, fresh.identity
 
             typed = validate_payload(payload)
             msg = boards.parse_message(body, extra_types=ports.extra_types)
@@ -938,6 +1354,276 @@ class CapacityStore:
             raise CapacityRefusal(exc.code, str(exc)) from exc
         except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
             raise CapacityRefusal("custody-coverage-unknown", "cannot verify exact held move") from exc
+
+    def _fresh_acceptance_status(self, task, expected, relevant_pools, *, invocation, ports,
+                                 recover_attempt=None):
+        """Use the registered reader for recovery, even after terminal projection."""
+        from .dispatch_admission import _config_key
+        from .dispatch_ports import DispatchPorts, resolve_actor, resolve_sender
+        from .dispatch_state import read_dispatch
+
+        try:
+            _require(isinstance(ports, DispatchPorts)
+                     and _config_key(ports.manifest) == _config_key(self.manifest)
+                     and dict(ports.extra_types) == self.extra_types,
+                     "custody-coverage-unknown", "unverified acceptance recovery bindings")
+            current_ports = ports.fresh_for(invocation)
+            _require(_config_key(current_ports.manifest) == _config_key(self.manifest)
+                     and dict(current_ports.extra_types) == self.extra_types,
+                     "custody-coverage-unknown", "fresh dispatch configuration changed")
+            # Capture the exact registered board bindings used by the same
+            # fresh reader, not a second board lookup or cached preview.
+            if recover_attempt is not None:
+                bindings = tuple(current_ports.read_boards(invocation))
+                current_ports = replace(current_ports, read_boards=lambda _: bindings)
+            fresh = read_dispatch(invocation, current_ports)
+            state = fresh.tasks.get(task)
+            a, b = expected.identity, fresh.identity
+            history = tuple(e for e in fresh.events if e.task == task)
+            _require((a.workspace, a.repository, a.run, a.source_sha, a.digests) ==
+                     (b.workspace, b.repository, b.run, b.source_sha, b.digests)
+                     and state == expected.tasks.get(task)
+                     and history == tuple(e for e in expected.events if e.task == task),
+                     "stale-admission-plan", "acceptance recovery observation changed")
+            intents = self._observe_acceptances(task, fresh)
+            if not intents:
+                _require(recover_attempt is None, "custody-coverage-unknown",
+                         "exact durable acceptance request unavailable")
+                return ()
+            _require(len(intents) == 1 and state is not None and not state.possible_writer
+                     and not any(f.blocking and f.task == task for f in fresh.findings),
+                     "custody-coverage-unknown", "acceptance recovery custody is unresolved")
+            # This is observation of the original fence, not authority to
+            # begin a new effect; permit only that fence during coverage.
+            names = {intents[0].record["board"], *(e.ref.logical_board for e in history)}
+            pools, matched = self._verify_relevant_custody(
+                task, fresh, relevant_pools, required_boards=names,
+                acceptance_marker=intents[0].operation_id)
+            if state.reservation is not None and state.reservation.data["binding"] is not None:
+                _require(state.reservation.ref in matched and state.allocation_event in matched,
+                         "custody-coverage-unknown", "acceptance recovery allocation receipt is missing")
+            for pool in pools:
+                names.update(fresh.capacity[pool].board_frontiers)
+            for name in names:
+                cov = fresh.coverage.get(name)
+                _require(cov is not None and cov.complete and not any(
+                         f.blocking and f.board == name and f.task in (None, task)
+                         for f in fresh.findings),
+                         "custody-coverage-unknown", "acceptance recovery board coverage incomplete")
+            _require(all(expected.capacity.get(p) == fresh.capacity[p] for p in pools)
+                     and all(expected.coverage.get(n) is not None
+                             and expected.coverage[n].complete
+                             and (expected.coverage[n].segments, expected.coverage[n].frontier) ==
+                                 (fresh.coverage[n].segments, fresh.coverage[n].frontier) for n in names),
+                     "stale-admission-plan", "acceptance recovery store or frontier changed")
+            if recover_attempt is None:
+                return intents
+            intent = intents[0]
+            record = intent.record
+            _require(record["attempt"] == recover_attempt
+                     and intent.operation_id == "message_id: " + acceptance_event_id(
+                         self.binding.workspace, fresh.identity.run, task, recover_attempt),
+                     "stale-attempt", "recovery does not name the original acceptance attempt")
+            body, spec, msg, payload = self._acceptance_request(intent.operation_id, record)
+            project = fresh.scope.project_of(task)
+            matches = [board for board in bindings if board.logical_board == record["board"]]
+            _require(len(matches) == 1, "custody-coverage-unknown",
+                     "original acceptance board binding unavailable")
+            board = matches[0]
+            # Resolve the original sender against current trusted actor
+            # bindings. Keep the recipient and reply-to exactly as encoded
+            # in the original message, even if current defaults differ.
+            senders = [sender for sender in fresh.actors
+                       if sender.key.ref == record["request"]["sender"]
+                       and sender.provider_author.lower() == spec.destination.poster
+                       and resolve_sender(fresh.actors, msg, sender.provider_author,
+                                          payload["actor"], project) == sender]
+            holder = resolve_actor(fresh.actors, record["holder"], project)
+            _require(len(senders) == 1 and holder is not None and holder.ref == record["holder"]
+                     and board.run == msg.run
+                     and project in (board.scope, *board.allowed_descendants)
+                     and senders[0].provider_author in board.trusted_authors
+                     and spec.workspace == board.repository.lower()
+                     and spec.destination.target ==
+                         f"/repos/{board.repository.lower()}/issues/{board.root_issue}/comments",
+                     "custody-coverage-unknown", "original acceptance sender or board binding changed")
+            return RecoveredAcceptanceRequest(intent, body, spec, payload, msg, board,
+                senders[0], holder, tuple(PromotionTarget(**p) for p in record["promotions"]))
+        except CapacityRefusal:
+            raise
+        except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+            raise CapacityRefusal("custody-coverage-unknown", "cannot observe exact acceptance recovery") from exc
+
+    def _verify_acceptance(self, task, expected, relevant_pools, *, holder, attempt,
+                           payload, spec, body, board, sender, invocation, ports,
+                           promotions, readback, promote, close):
+        from . import boards
+        from .dispatch_events import validate_payload
+        from .dispatch_ports import read_wire_payload, resolve_actor
+        from .dispatch_state import _event, _task_event, Refusal
+        from .dispatch_types import EventEvidence, EventRef, NativeRef
+
+        try:
+            event_id = acceptance_event_id(self.binding.workspace, expected.identity.run, task, attempt)
+            marker = "message_id: " + event_id
+            current_ports, fresh, current, authority, proofs = self._fresh_held(
+                task, expected, relevant_pools, holder=holder, attempt=attempt, board=board,
+                sender=sender, invocation=invocation, ports=ports, transfer=False,
+                acceptance_marker=marker)
+            proof = current.proof
+            _require(current.lifecycle == "open" and current.phase == "proof"
+                     and proof is not None and proof.ref == current.current_stop
+                     and proof.actor == holder and proof.attempt == attempt
+                     and sum(e == proof for e in fresh.events) == 1,
+                     "custody-conflict", "acceptance requires the exact current held proof")
+
+            targets = tuple(promotions)
+            _require(bool(targets) and all(isinstance(p, PromotionTarget) for p in targets)
+                     and callable(readback) and type(close) is bool
+                     and not (close and promote is not None),
+                     "custody-identity", "exact promotion plan and readback required")
+            by_repo = {p.repository: p for p in targets}
+            proof_repos = {p["repository"].lower() for p in proof.data["repositories"]}
+            admission = current.card.fields.get("admission", {})
+            required = admission.get("repositories", ()) if isinstance(admission, Mapping) else ()
+            _require(len(by_repo) == len(targets) and set(by_repo) == proof_repos
+                     and (not required or set(by_repo) == {r.lower() for r in required})
+                     and (promote is None or promote in by_repo),
+                     "custody-identity", "promotion must cover exactly the held proof's required repositories")
+            primary = current.reservation.data["repository"].lower()
+            _require(primary in by_repo, "custody-identity", "primary repository has no selected head")
+
+            typed = validate_payload(payload)
+            msg = boards.parse_message(body, extra_types=current_ports.extra_types)
+            data = typed["data"]
+            _require(typed["kind"] == "merged" and typed["task"] == task
+                     and typed["attempt"] == attempt and typed["run"] == fresh.identity.run
+                     and typed["event_id"] == event_id and msg.message_id == event_id
+                     and msg.run == typed["run"]
+                     and read_wire_payload(self.manifest.forms, msg, current_ports.extra_types) == typed
+                     # HB's checked preparation serializes a canonical header.
+                     # Its original message body is retained without rerendering.
+                     and boards.format_message(msg, extra_types=current_ports.extra_types) == body
+                     and data["head"] == by_repo[primary].head
+                     and resolve_actor(fresh.actors, typed["subject"], fresh.scope.project_of(task)) == holder
+                     and board.run == typed["run"] and sender in fresh.actors
+                     and sender.provider_author in board.trusted_authors
+                     and msg.from_role == sender.header_role and msg.from_session == sender.header_session
+                     and isinstance(spec, SendSpec)
+                     and spec.operation_id == spec.record == spec.approval_id == marker
+                     and spec.workspace == board.repository.lower()
+                     and spec.destination.provider == "github"
+                     and spec.destination.target == f"/repos/{board.repository.lower()}/issues/{board.root_issue}/comments"
+                     and spec.destination.poster == spec.destination.account == sender.provider_author.lower()
+                     and spec.content_digest == content_digest(_json({"body": body}).encode("ascii"))
+                     and spec.governing_timezone is None and spec.window is None,
+                     "custody-identity", "acceptance does not bind the exact checked MERGED effect")
+            selected = {p.repository: (p.branch, p.head) for p in targets}
+            listed = data.get("repositories")
+            _require((listed is None and len(selected) == 1) or
+                     (listed is not None and
+                      {p["repository"].lower(): (p["branch"], p["head"]) for p in listed} == selected),
+                     "custody-identity", "MERGED repository heads differ from selected promotion plan")
+
+            accepted = {e.ref: e for e in fresh.events}
+            aliases = {e.evidence.native: e.ref for e in fresh.events}
+            _require(len(accepted) == len(aliases) == len(fresh.events)
+                     and not any(e.event_id == event_id for e in fresh.events),
+                     "custody-conflict", "acceptance event already exists or history is ambiguous")
+            # Verify authority and exact typed causes before any promotion.
+            # The terminal-closure proof rule runs only at closure, after
+            # all exact promotion readbacks have been confirmed.
+            prospective = EventEvidence(EventRef(board.logical_board, event_id),
+                NativeRef(board.repository, board.root_issue, 0), fresh.identity.observed_at,
+                sender.provider_author, sha256(body.encode("utf-8")).hexdigest(),
+                body, "prospective", msg.reply_to)
+            event, scope, _ = _event((board, msg, prospective, typed), fresh.identity, fresh.scope,
+                fresh.actors, authority, invocation, accepted, aliases, set())
+            _require(event.actor == sender.key and proof.ref in event.causes,
+                     "custody-identity", "acceptance must bind the current proof and exact sender")
+            request = {"body": body, "spec": _plain(spec), "sender": sender.key.ref}
+            immutable = {"workspace": self.binding.workspace, "run": fresh.identity.run,
+                         "task": task, "attempt": attempt, "holder": holder.ref,
+                         "reservation": _plain_event_identity(current.reservation),
+                         "proof": _plain_event_identity(proof), "board": board.logical_board,
+                         "spec_digest": spec.binding_digest, "body_digest": prospective.digest,
+                         "request": request, "request_digest": _hash(request),
+                         "closure_ref": data["verified_closure_receipt"],
+                         "promotions": [_plain(p) for p in sorted(targets, key=lambda p: p.repository)]}
+            existing = next((i for i in self._observe_acceptances(task, fresh)
+                             if i.operation_id == marker), None)
+            previous = _plain(existing.record) if existing else None
+            receipt = existing.receipt if existing else self._safe_row(marker)
+            if previous is None:
+                _require(receipt is None, "custody-coverage-unknown", "unindexed MERGED receipt")
+                record = {**immutable, "started": [], "confirmed": {}, "closing": False}
+            else:
+                _require(all(previous[k] == v for k, v in immutable.items()),
+                         "custody-conflict", "acceptance already binds a different proof, ref plan or closure")
+                # Once the closure was authorized, only exact safe-send
+                # no-effect evidence permits a new first application.
+                _require(not previous["closing"] or
+                         (close and receipt is not None and receipt.state == "ready" and receipt.spec == spec),
+                         "custody-conflict", "closure intent exists; reconcile the original MERGED effect")
+                record = {**previous, "started": list(previous["started"]),
+                          "confirmed": dict(previous["confirmed"])}
+
+            # Read back every selected ref under the same guard. The
+            # registered workspace effect owns the actual expected-head
+            # preflight and reconciliation; neither a string head nor a
+            # missing result can stand in for its exact typed confirmation.
+            outcomes = {}
+            for repo, target in sorted(by_repo.items()):
+                try:
+                    observation = readback(invocation, target, event_id)
+                except (OSError, ValueError, TypeError, AttributeError):
+                    observation = None  # failed lookup is unknown, never no-effect
+                outcome = _promotion_outcome(target, event_id, observation)
+                outcomes[repo] = outcome
+                _require(repo not in record["confirmed"] or outcome == "confirmed",
+                         "custody-conflict", "previously confirmed promotion is not currently verified")
+                if outcome == "confirmed" and repo not in record["confirmed"]:
+                    record["confirmed"][repo] = _plain(observation)
+
+            # Keep exact partial progress even if a subsequent promotion
+            # or closure gate refuses. This write grants no new permission.
+            if previous is not None and record != previous:
+                self._write_acceptance(task, marker, previous, record)
+                previous = _plain(record)
+            # Do not authorize another first effect while any result is unknown.
+            if any(v is None for v in outcomes.values()):
+                raise CapacityRefusal("custody-conflict", "promotion outcome is unresolved")
+            selected_effect = None
+            closure_to_post = False
+            if close:
+                _require(set(record["confirmed"]) == set(by_repo),
+                         "custody-conflict", "not all selected promotions are confirmed")
+                result, refusal = _task_event(current_ports, current, event, scope,
+                    fresh.actors, proofs, invocation, accepted, aliases, fresh.scope, fresh.capacity)
+                _require(refusal is None and result.phase == "done" and result.lifecycle == "done"
+                         and result.holder is None and result.attempt is None
+                         and result.terminal_evidence == immutable["closure_ref"],
+                         "custody-conflict", "registered closure does not end this exact proof attempt")
+                record["closing"] = True
+                closure_to_post = True
+            elif promote is not None and outcomes[promote] == "no-effect":
+                selected_effect = by_repo[promote]
+                if promote not in record["started"]:
+                    record["started"].append(promote)
+                    record["started"].sort()
+
+            # Persist before returning any first-effect permission, in the
+            # same transaction as the canonical TaskRef link. A crash even
+            # before applying the effect therefore keeps custody fenced.
+            if previous is None or record != previous:
+                self._write_acceptance(task, marker, previous, record)
+            return AcceptanceIntent(marker, record, receipt, False, selected_effect, closure_to_post)
+        except CapacityRefusal:
+            raise
+        except Refusal as exc:
+            raise CapacityRefusal(exc.code, str(exc)) from exc
+        except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+            raise CapacityRefusal("custody-coverage-unknown", "cannot verify exact held acceptance") from exc
 
     def operation(self, guard, pool, task, operation_id):
         guard.check(task)
