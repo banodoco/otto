@@ -17,7 +17,7 @@ otto = "otto.cli:main"
 [tool.setuptools]
 # The authored resource tree stays at the checkout root. Install only the
 # listed data under the distribution's own namespace, not site-packages root.
-packages = ["otto", "otto.skills", "otto._assets"]
+packages = ["otto", "otto.skills", "otto.hosts", "otto._assets"]
 include-package-data = false
 
 [tool.setuptools.package-dir]
