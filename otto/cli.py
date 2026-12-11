@@ -216,7 +216,20 @@ def _parser() -> argparse.ArgumentParser:
     host_start.add_argument("--adopt", action="store_true",
                             help="explicitly adopt the unique exact-URL tab "
                                  "instead of creating a new tab under this binding")
+    host_start.add_argument("--predecessor-pid", type=int, help="omp-controller: exact stopped predecessor PID")
+    host_start.add_argument("--confirmed-by", default="", help="omp-controller: trusted governing owner")
+    host_start.add_argument("--retirement-evidence", default="")
+    host_start.add_argument("--changes-evidence", default="")
+    host_start.add_argument("--confirmation-evidence", default="")
     host_start.add_argument("--json", action="store_true")
+
+    controller_serve = host_commands.add_parser("controller-serve", help="run the private foreground OMP RPC supervisor")
+    controller_serve.add_argument("--state-dir", type=Path, required=True)
+    controller_serve.add_argument("--omp-executable", default="omp")
+    controller_serve.set_defaults(adapter="omp-controller", base_url=None)
+    controller_shutdown = host_commands.add_parser("controller-shutdown", help="stop an empty controller supervisor")
+    controller_shutdown.add_argument("--state-dir", type=Path, required=True)
+    controller_shutdown.set_defaults(adapter="omp-controller", base_url=None)
 
     host_deliver = host_commands.add_parser(
         "deliver", help="journal then deliver one message; mode wake|resume|queue")
@@ -1299,7 +1312,23 @@ def _host_command(args) -> int:
 
     if not args.state_dir and args.host_command != "capabilities":
         raise ValueError("--state-dir is required (durable bindings, journal and restart budget)")
+    if args.adapter == "omp-controller" and args.state_dir:
+        args.state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     store = BindingStore(args.state_dir) if args.state_dir else None
+    if args.host_command == "controller-serve":
+        from .hosts.omp_controller import ControllerError, serve_controller
+        try:
+            serve_controller(store, args.omp_executable)
+        except (ControllerError, OSError) as exc:
+            raise ValueError(str(exc)) from exc
+        return 0
+    if args.host_command == "controller-shutdown":
+        from .hosts.omp_controller import ControllerError, OmpControllerAdapter
+        try:
+            OmpControllerAdapter(store=store).shutdown()
+        except (ControllerError, OSError) as exc:
+            raise ValueError(str(exc)) from exc
+        return 0
     backend = None
     if args.base_url:
         from .hosts.omp_relay import CdpRelayBackend
@@ -1346,7 +1375,16 @@ def _host_command(args) -> int:
                     governing_owner=args.governing_owner, native_id=args.native_id,
                     native_url=args.url, generation=generation,
                     custody="adopted" if args.adopt or args.native_id else "")
-        result = adapter.start(b)
+        if args.adapter == "omp-controller":
+            if args.adopt:
+                raise ValueError("omp-controller does not adopt live interactive sessions")
+            b.custody = ""
+            b.native_id = args.native_id or args.session
+            result = adapter.start(b, predecessor_pid=args.predecessor_pid,
+                                   confirmed_by=args.confirmed_by, retirement_evidence=args.retirement_evidence,
+                                   changes_evidence=args.changes_evidence, confirmation_evidence=args.confirmation_evidence)
+        else:
+            result = adapter.start(b)
         return emit({**result.to_dict(), "native_id": b.native_id,
                      "url": b.native_url, "owned": b.owned}, delivery_code(result.status))
     if cmd == "deliver":
