@@ -54,6 +54,9 @@ class RelationshipRow:
     role: str
     source_path: str
     source_line: int
+    # Only the validated declared-row emission seam sets this marker.
+    # An authored header/relationship edge keeps its ordinary pair identity.
+    declared_membership: bool = field(default=False, kw_only=True)
 
 
 @dataclass(frozen=True)
@@ -346,6 +349,14 @@ def _adapter_records(workspace: Workspace) -> RecordBatch:
             invalid_batch()
         if not valid_location(SourceLocation(row.source_path, row.source_line), all_paths):
             invalid_location(row.source)
+        # The raw adapter boundary never grants the exceptional declared
+        # occurrence identity. Only validated table emission may set it,
+        # after this batch has been bound, whether or not tables are enabled.
+        if row.declared_membership is not False:
+            raise source_map.error(
+                key, f"adapter export {name!r} returned reserved declared_membership "
+                f"marker at {row.source_path}:{row.source_line}; "
+                "only validated declared-table emission may set it")
     return result
 
 
