@@ -1568,12 +1568,60 @@ def explicit_checks(workspace):
                         os.chdir(original_cwd)
 
     def test_unwitnessed_relative_os_open_refuses_provenance(self):
-        from otto.config import _capture_workspace_inputs, _InputReadProvenanceError
+        import fcntl
+        import sys
+        from unittest.mock import patch
+        from otto.config import (_capture_workspace_inputs, _directory_open_origin,
+                                 _InputReadProvenanceError)
         root = self.root
         (root / "summary.md").write_text("old\n", encoding="utf-8")
         saved_open = os.open
         directory = saved_open(root, os.O_RDONLY | os.O_DIRECTORY)
         try:
+            self.assertEqual(_directory_open_origin(directory), root.resolve())
+            with self.assertRaises(_InputReadProvenanceError):
+                _directory_open_origin(-1)
+            regular = saved_open(root / "summary.md", os.O_RDONLY)
+            try:
+                with self.assertRaises(_InputReadProvenanceError):
+                    _directory_open_origin(regular)
+            finally:
+                os.close(regular)
+
+            # Exercise the Darwin pathname result independently of the
+            # presence of descriptor symlinks on the test host. A correct
+            # kernel-reported path must match the open directory's identity.
+            wrong = root / "other-directory"
+            wrong.mkdir()
+            resolve = Path.resolve
+            descriptor_paths = {Path("/proc/self/fd") / str(directory),
+                                Path("/dev/fd") / str(directory)}
+
+            def without_fd_links(path, *args, **kwargs):
+                if path in descriptor_paths:
+                    raise FileNotFoundError(path)
+                return resolve(path, *args, **kwargs)
+
+            def path_reply(path):
+                return os.fsencode(path).ljust(1024, b"\0")
+
+            with patch.object(sys, "platform", "darwin"), \
+                    patch.object(fcntl, "F_GETPATH", 50, create=True), \
+                    patch.object(fcntl, "fcntl") as getpath, \
+                    patch.object(Path, "resolve", without_fd_links):
+                getpath.return_value = path_reply(root.resolve())
+                self.assertEqual(_directory_open_origin(directory), root.resolve())
+                getpath.assert_called_once_with(directory, fcntl.F_GETPATH, b"\0" * 1024)
+                for unproved in (path_reply(wrong.resolve()), b"relative\0",
+                                 b"\0" * 1024, b"x" * 1024):
+                    with self.subTest(unproved=unproved[:32]):
+                        getpath.return_value = unproved
+                        with self.assertRaises(_InputReadProvenanceError):
+                            _directory_open_origin(directory)
+                getpath.side_effect = OSError("descriptor path unavailable")
+                with self.assertRaises(_InputReadProvenanceError):
+                    _directory_open_origin(directory)
+
             with _capture_workspace_inputs(root):
                 # The pre-existing alias omits the companion origin. Its
                 # audit event must not silently guess the process cwd.

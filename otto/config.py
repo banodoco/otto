@@ -1456,12 +1456,32 @@ def _directory_open_origin(dir_fd):
         info = os.fstat(dir_fd)
         if not stat.S_ISDIR(info.st_mode):
             raise ValueError("not a directory descriptor")
-        for fd_root in ("/proc/self/fd", "/dev/fd"):
+        candidates = []
+        if sys.platform == "darwin":
+            # Darwin's /dev/fd entries are not pathname symlinks. Use the
+            # kernel's descriptor-path query with its MAXPATHLEN (1024)
+            # buffer; never treat an empty, relative or truncated result
+            # as a pathname witness.
             try:
-                directory = (Path(fd_root) / str(dir_fd)).resolve(strict=True)
+                import fcntl
+                raw = fcntl.fcntl(dir_fd, fcntl.F_GETPATH, b"\0" * 1024)
+                name, terminator, _ = raw.partition(b"\0")
+                if terminator and name:
+                    path = Path(os.fsdecode(name))
+                    if path.is_absolute():
+                        candidates.append(path)
+            except (ImportError, AttributeError, OSError, TypeError, ValueError):
+                pass
+        candidates.extend(Path(fd_root) / str(dir_fd)
+                          for fd_root in ("/proc/self/fd", "/dev/fd"))
+        for candidate in candidates:
+            try:
+                directory = candidate.resolve(strict=True)
                 named = directory.stat()
             except (OSError, RuntimeError, ValueError):
                 continue
+            # All pathname mechanisms, including F_GETPATH, must still
+            # prove that the name identifies the actual directory opened.
             if (stat.S_ISDIR(named.st_mode)
                     and (named.st_dev, named.st_ino) == (info.st_dev, info.st_ino)):
                 return directory
