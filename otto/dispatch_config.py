@@ -280,6 +280,21 @@ def parse_decision_kinds(raw, source):
     return frozen(result)
 
 
+def parse_command_decision_kinds(decisions, source):
+    """Validate only the command-owned declarations after the common parser."""
+    from .dispatch_decisions import GATE_PREFIX
+    p = Parser(source)
+    for kind, prefix in GATE_PREFIX.items():
+        if kind not in decisions:
+            continue
+        row = decisions[kind]
+        if row.resolver != "dispatch." + kind:
+            p.fail(("decision_kinds", kind, "resolver"), "expected dispatch." + kind)
+        if any(not gate.startswith(prefix) for gate in row.allowed_gate_ids):
+            p.fail(("decision_kinds", kind, "allowed_gate_ids"), "gate must belong to " + prefix)
+    return decisions
+
+
 def parse_known_red(raw, source):
     """The single known-red register binding and its steward fallback owner."""
     from .dispatch_known_red import valid_owner_ref
@@ -690,7 +705,7 @@ def parse_manifest(raw, source):
             signatures.add(signature)
         moves.append(Move(ident, row["source"], event, start, to, row["guard"]))
 
-    decisions = parse_decision_kinds(raw["decision_kinds"], source)
+    decisions = parse_command_decision_kinds(parse_decision_kinds(raw["decision_kinds"], source), source)
     readiness = p.table(raw["readiness"], ("readiness",), {"source", "rules", "condition_decision"})
     p.text(readiness["source"], ("readiness", "source"))
     p.strings(readiness["rules"], ("readiness", "rules"), nonempty=False, pattern=_RULE)
