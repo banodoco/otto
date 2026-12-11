@@ -528,6 +528,12 @@ def accept_plan(session, recovery=None):
         findings.append(gate("stale-attempt", "accept must name exact current attempt"))
     if state.card.progress_closed:
         findings.append(gate("task-closed", "record already closes this card"))
+    if state.card.gate_owner is not None:
+        owner = role(state.card.gate_owner) or "owner"
+        findings.append(ruling_gate("owner-permission" if owner == "owner" else "permission-unresolved",
+            "current task retains an unsatisfied permission gate", owner))
+    if state.card.location == "owner-computer" or state.card.fields.get("owner_held"):
+        findings.append(ruling_gate("owner-permission", "owner-held resource requires its own recorded authorization", "owner"))
     for dep in state.card.dependencies:
         dependency = session.snapshot.tasks.get(dep)
         if dependency is None:

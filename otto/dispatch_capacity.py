@@ -1562,7 +1562,9 @@ class CapacityStore:
             _require(current.phase == "proof" and current.card is not None and
                      current.proof is not None and _plain_event_identity(current.proof) == previous["proof"]
                      and current.card.dispatcher == dispatcher and request.holder == holder and
-                     current.card.location != "owner-computer" and not current.card.fields.get("owner_held"),
+                     current.card.location != "owner-computer" and not current.card.fields.get("owner_held") and
+                     not (current.card.gate_owner is not None and
+                          current.card.gate_owner.role_ref.rsplit("/", 1)[-1] == "owner"),
                      "authority-mismatch", "retirement requires the exact dispatcher and ordinary held proof")
             relevant, _, _ = self._held_coverage(task, fresh, current, pools, request.board,
                                                  acceptance_marker=marker)
