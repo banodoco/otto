@@ -1435,6 +1435,62 @@ def _discover_pattern(root: Path, directory: Path, pattern: str,
 # witness active during registration against a private candidate root.
 _input_read_capture = ContextVar("otto_input_read_capture", default=())
 _input_audit_installed = False
+_relative_open_origin = ContextVar("otto_relative_open_origin", default=None)
+_native_os_open = os.open
+
+
+class _InputReadProvenanceError(ValueError):
+    """The actual origin of an observed input cannot be certified."""
+
+
+def _directory_open_origin(dir_fd):
+    """Resolve the directory represented by a live descriptor, or refuse.
+
+    The open audit event does not include dir_fd. Never substitute cwd for
+    that descriptor. On systems without a usable descriptor path witness,
+    fail closed instead of certifying a guessed dependency.
+    """
+    try:
+        if dir_fd is None:
+            return Path.cwd()
+        info = os.fstat(dir_fd)
+        if not stat.S_ISDIR(info.st_mode):
+            raise ValueError("not a directory descriptor")
+        for fd_root in ("/proc/self/fd", "/dev/fd"):
+            try:
+                directory = (Path(fd_root) / str(dir_fd)).resolve(strict=True)
+                named = directory.stat()
+            except (OSError, RuntimeError, ValueError):
+                continue
+            if (stat.S_ISDIR(named.st_mode)
+                    and (named.st_dev, named.st_ino) == (info.st_dev, info.st_ino)):
+                return directory
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise _InputReadProvenanceError(
+            f"cannot establish directory-relative input read provenance: {exc}") from exc
+    raise _InputReadProvenanceError(
+        "cannot establish directory-relative input read provenance for directory descriptor")
+
+
+def _witnessed_os_open(path, flags, mode=0o777, *, dir_fd=None):
+    """Supply the origin omitted by Python's ordinary os.open audit event.
+
+    Preserve the actual open operation and its dir_fd; only carry its
+    proven relative base to the existing observer. An alias imported
+    during capture remains inert when there is no active observer.
+    """
+    origin = None
+    if (_input_read_capture.get()
+            and flags & os.O_ACCMODE != os.O_WRONLY
+            and isinstance(path, (str, bytes, os.PathLike))):
+        name = os.fsdecode(path)
+        if not Path(name).is_absolute():
+            origin = (name, _directory_open_origin(dir_fd))
+    token = _relative_open_origin.set(origin)
+    try:
+        return _native_os_open(path, flags, mode, dir_fd=dir_fd)
+    finally:
+        _relative_open_origin.reset(token)
 
 
 def _workspace_input_digest(path):
@@ -1464,17 +1520,29 @@ def _observe_input_read(event, args):
         return
     if event != "open":
         return
-    path, _mode, flags = args
+    path, mode, flags = args
     if (not isinstance(path, (str, bytes, os.PathLike))
             or isinstance(flags, int) and flags & os.O_ACCMODE == os.O_WRONLY):
         return
+    name = os.fsdecode(path)
+    candidate = Path(name)
+    if mode is None and not candidate.is_absolute():
+        # A low-level relative open without the companion origin may be
+        # through a pre-existing alias. The audit event alone cannot tell
+        # whether cwd or a directory descriptor was used.
+        origin = _relative_open_origin.get()
+        if origin is None or origin[0] != name:
+            raise _InputReadProvenanceError(
+                f"{name}: cannot establish directory-relative input read provenance")
+        candidate = origin[1] / candidate
     # Reading the digest must not recursively record its own open.
     token = _input_read_capture.set(())
     try:
         try:
-            resolved = Path(os.fsdecode(path)).resolve()
-        except (OSError, RuntimeError, ValueError):
-            return
+            resolved = candidate.resolve()
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise _InputReadProvenanceError(
+                f"{name}: cannot establish input read provenance: {exc}") from exc
         matches = [(capture, resolved.relative_to(capture.root).as_posix())
                    for capture in captures if resolved.is_relative_to(capture.root)]
         if matches:
@@ -1499,12 +1567,18 @@ def _capture_workspace_inputs(root):
         _input_audit_installed = True
     capture = _InputReadCapture(root.resolve())
     token = _input_read_capture.set((*_input_read_capture.get(), capture))
+    previous_open = os.open
+    # Only the ordinary os.open seam needs extra provenance. Nested
+    # capture restores the outer wrapper; undeclared/ordinary operations
+    # outside capture retain the native API and audit behavior.
+    os.open = _witnessed_os_open
     try:
         sys.audit("otto.input_read_witness")
         if not capture.observed:
             raise ValueError("cannot establish workspace input read witness")
         yield capture.reads
     finally:
+        os.open = previous_open
         _input_read_capture.reset(token)
 
 

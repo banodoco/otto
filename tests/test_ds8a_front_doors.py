@@ -320,7 +320,7 @@ def plant_source_regions(root):
 
 
 def plant_content_dependency(root, *, grow=False, reverse=False, other_shift=False,
-                             captured_path=False):
+                             captured_path=False, module_relative=False):
     # The stale and current bodies can have the same line count; a fix that
     # refreshes source renderers only when coordinates move misses this case.
     overview = ("<!-- block:overview:start -->\n"
@@ -338,12 +338,18 @@ def plant_content_dependency(root, *, grow=False, reverse=False, other_shift=Fal
     body = "current summary\n" + ("extra summary line\n" if grow else "")
     (root / "summary-source.md").write_text(body, encoding="utf-8")
     adapter = DEPENDENCY_ADAPTER
+    if module_relative:
+        adapter = "from pathlib import Path\n" + adapter
     if captured_path:
+        anchor = "Path(__file__).parent" if module_relative else "workspace.root"
         adapter = adapter.replace("    def overview(root):",
-                                  '    summary_path = workspace.root / "summary.md"\n'
+                                  f'    summary_path = {anchor} / "summary.md"\n'
                                   "    def overview(root):")
         adapter = adapter.replace('(root / "summary.md").read_text',
                                   'summary_path.read_text')
+    elif module_relative:
+        adapter = adapter.replace('(root / "summary.md").read_text',
+                                  '(Path(__file__).parent / "summary.md").read_text')
     if reverse:
         adapter = adapter.replace("(summary_view, overview_view)",
                                   "(overview_view, summary_view)")
@@ -498,8 +504,17 @@ def plant_occurrences(root, mode, outcomes, movement="none"):
 SEPARATE_DEPENDENCY = '''
 from pathlib import Path
 from functools import lru_cache
+import os
 @lru_cache(maxsize=None)
 def captured_summary(root):
+    if CACHED_DIR_FD:
+        directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            descriptor = os.open("summary.md", os.O_RDONLY, dir_fd=directory)
+            with os.fdopen(descriptor, encoding="utf-8") as stream:
+                return stream.read().split("\\n", 1)[1]
+        finally:
+            os.close(directory)
     return (root / "summary.md").read_text(encoding="utf-8").split("\\n", 1)[1]
 
 if MODULE_CAPTURE:
@@ -530,7 +545,7 @@ def register_views(workspace):
 
 def plant_separate_dependency(root, *, reverse=False, capture=False, missing=False,
                               grow=False, shift=False, module_capture=False,
-                              cached_capture=False):
+                              cached_capture=False, cached_dir_fd=False):
     if not missing:
         (root / "summary.md").write_text(
             "<!-- Generated view: summary; sources: summary-source.md. Do not edit. -->\n"
@@ -544,7 +559,7 @@ def plant_separate_dependency(root, *, reverse=False, capture=False, missing=Fal
     (root / "workspace.py").write_text(
         ADAPTER + REGION_HELPER
         + f"\nREVERSE={reverse!r}\nCAPTURE={capture!r}\nSHIFT={shift!r}\nMODULE_CAPTURE={module_capture!r}\n"
-        + f"CACHED_CAPTURE={cached_capture!r}\n"
+        + f"CACHED_CAPTURE={cached_capture!r}\nCACHED_DIR_FD={cached_dir_fd!r}\n"
         + SEPARATE_DEPENDENCY, encoding="utf-8")
 
 
@@ -670,9 +685,11 @@ def allow_row(owner, row):
         append_adapter(root, f"\nallow_row.otto_coordinate_independent = {marker!r}\n")
 
 
-def plant_gate_dependency(root, *, grow, grandfather=False, captured_path=False):
+def plant_gate_dependency(root, *, grow, grandfather=False, captured_path=False,
+                          module_relative=False):
     """The producer must run before the source-region consumer."""
-    initial, body = plant_content_dependency(root, grow=grow, captured_path=captured_path)
+    initial, body = plant_content_dependency(root, grow=grow, captured_path=captured_path,
+                                             module_relative=module_relative)
     append_coordinate_gate(root)
     # Include both an existing would-be overwrite and absent generated files.
     (root / "edges.md").write_text("stale edge output\n", encoding="utf-8")
@@ -707,8 +724,8 @@ allow_row.otto_coordinate_independent = True
 ''')
 
 
-def plant_cached_registration(root, *, changed):
-    plant_separate_dependency(root, cached_capture=True)
+def plant_cached_registration(root, *, changed, directory_relative=False):
+    plant_separate_dependency(root, cached_capture=True, cached_dir_fd=directory_relative)
     if not changed:
         (root / "summary-source.md").write_text("old summary\n", encoding="utf-8")
     append_adapter(root, '''
@@ -1491,6 +1508,130 @@ def explicit_checks(workspace):
                     self.assertEqual(module.table_loads, 1)
                     self.assertEqual(module.n1_gate_calls, {"valid": 1, "local-gated": 1})
 
+    def test_directory_relative_registration_cache_nested(self):
+        # The repository cwd also has a file with the same relative name;
+        # that decoy is not the selected workspace's descriptor-relative input.
+        for changed in (False, True):
+            with self.subTest(changed=changed):
+                with tempfile.TemporaryDirectory() as directory:
+                    repo = Path(directory).resolve()
+                    root = repo / "work" / "nested"
+                    make_workspace(root)
+                    plant_cached_registration(root, changed=changed, directory_relative=True)
+                    (repo / "summary.md").write_text("decoy\n", encoding="utf-8")
+                    original_digest = hashlib.sha256((root / "summary.md").read_bytes()).hexdigest()
+                    original_cwd = Path.cwd()
+                    native_open = os.open
+                    try:
+                        os.chdir(repo)
+                        workspace = load_workspace(root)
+                        module = workspace._module
+                        registry, errors = views.load_views(workspace)
+                        self.assertEqual(errors, [])
+                        batch = load_records(workspace)
+                        self.assertEqual(workspace._registration_input_reads["summary.md"],
+                                         frozenset({original_digest}))
+                        self.assertIs(os.open, native_open)
+                        self.assertEqual(module.captured_summary.cache_info().misses, 1)
+                        if changed:
+                            with self.assertRaisesRegex(views.ViewDependencyError,
+                                                        r"summary\.md: cannot settle .*registration inputs"):
+                                views.sync(root, registry)
+                            self.assertIn("current summary", (root / "summary.md").read_text())
+                            self.assertIn("old summary", (root / "overview.md").read_text())
+                            fresh = load_workspace(root)
+                            fresh_registry, errors = views.load_views(fresh)
+                            self.assertTrue(views.check_registered(fresh, fresh_registry, errors))
+                            # Fresh registration witnesses Current, repairs the
+                            # refused stale overview and then settles exactly.
+                            views.sync(root, fresh_registry)
+                            self.assertIn("current summary", (root / "overview.md").read_text())
+                        else:
+                            views.sync(root, registry)
+                            self.assertIs(load_records(workspace), batch)
+                            self.assertIn("old summary", (root / "overview.md").read_text())
+                        checked = load_workspace(root)
+                        checked_registry, errors = views.load_views(checked)
+                        self.assertEqual(views.check_registered(checked, checked_registry, errors), [])
+                        before = workspace_tree(root)
+                        self.assertEqual(views.sync(root, checked_registry), [])
+                        self.assertEqual(workspace_tree(root), before)
+                        self.assertEqual((repo / "summary.md").read_text(), "decoy\n")
+                        self.assertGreaterEqual(module.captured_summary.cache_info().hits, 1)
+                        self.assertEqual(module.captured_summary.cache_info().misses, 1)
+                        self.assertIs(workspace._module, module)
+                        self.assertEqual(module.loads, 1)
+                        self.assertEqual(module.table_loads, 1)
+                        self.assertEqual(module.n1_gate_calls, {"valid": 1, "local-gated": 1})
+                        self.assertIs(os.open, native_open)
+                    finally:
+                        os.chdir(original_cwd)
+
+    def test_unwitnessed_relative_os_open_refuses_provenance(self):
+        from otto.config import _capture_workspace_inputs, _InputReadProvenanceError
+        root = self.root
+        (root / "summary.md").write_text("old\n", encoding="utf-8")
+        saved_open = os.open
+        directory = saved_open(root, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            with _capture_workspace_inputs(root):
+                # The pre-existing alias omits the companion origin. Its
+                # audit event must not silently guess the process cwd.
+                with self.assertRaisesRegex(_InputReadProvenanceError,
+                                            "cannot establish directory-relative input read provenance"):
+                    saved_open("summary.md", os.O_RDONLY, dir_fd=directory)
+            self.assertIs(os.open, saved_open)
+        finally:
+            os.close(directory)
+
+    def test_private_layout_live_module_relative_path(self):
+        from otto.ids import LocatedError
+        for grandfather in (False, True):
+            for captured_path in (False, True):
+                for grow in (False, True):
+                    with self.subTest(grandfather=grandfather, captured_path=captured_path, grow=grow):
+                        with tempfile.TemporaryDirectory() as directory:
+                            root = Path(directory)
+                            make_workspace(root)
+                            initial, body = plant_gate_dependency(
+                                root, grow=grow, grandfather=grandfather,
+                                captured_path=captured_path, module_relative=True)
+                            before = workspace_tree(root)
+                            workspace = load_workspace(root)
+                            module = workspace._module
+                            original_file = module.__file__
+                            registry, errors = views.load_views(workspace)
+                            self.assertEqual(errors, [])
+                            batch = load_records(workspace)
+                            if grow:
+                                with self.assertRaisesRegex(LocatedError,
+                                                            "otto_coordinate_independent=True"):
+                                    views.sync(root, registry)
+                                self.assertEqual(workspace_tree(root), before)
+                            else:
+                                views.sync(root, registry)
+                                final = (root / ROW_PATH).read_text(encoding="utf-8")
+                                self.assertIn(body, final)
+                                self.assertIn(body, (root / "summary.md").read_text())
+                                self.assertNotIn("old summary", final)
+                                self.assertEqual(row_line(final, "| valid |"),
+                                                 row_line(initial, "| valid |"))
+                                self.assertIs(load_records(workspace), batch)
+                                self.assertEqual(workspace._declared_provider.findings(), [])
+                                fresh = load_workspace(root)
+                                fresh_registry, errors = views.load_views(fresh)
+                                self.assertEqual(views.check_registered(fresh, fresh_registry, errors), [])
+                                settled = workspace_tree(root)
+                                self.assertEqual(views.sync(root, fresh_registry), [])
+                                self.assertEqual(workspace_tree(root), settled)
+                            self.assertIs(workspace._module, module)
+                            self.assertEqual(module.__file__, original_file)
+                            self.assertEqual(workspace.root, root.resolve())
+                            self.assertEqual(module.loads, 1)
+                            self.assertEqual(module.table_loads, 1)
+                            self.assertEqual(module.coordinate_gate_calls,
+                                             {"valid": 1, "local-gated": 1})
+
     def test_private_layout_live_captured_path(self):
         from otto.ids import LocatedError
         for grandfather in (False, True):
@@ -2145,6 +2286,56 @@ class InstalledFrontDoorTests(unittest.TestCase):
                     else:
                         self.assert_installed_settled(run, root)
                         self.assertIn("old summary", (root / "overview.md").read_text())
+
+    def test_installed_directory_relative_cached_registration_nested(self):
+        for changed in (False, True):
+            with self.subTest(changed=changed):
+                repo, root = self.new(f"dir-fd-registration-nested-{changed}", True)
+                plant_cached_registration(root, changed=changed, directory_relative=True)
+                (repo / "summary.md").write_text("decoy\n", encoding="utf-8")
+                run = lambda *args: self.invoke(self.candidate, repo, root, *args)
+                if changed:
+                    result = run("views", "generate")
+                    self.assertNotEqual(result[0], 0, result)
+                    self.assertIn("summary.md: cannot settle", result[1] + result[2])
+                    self.assertIn("registration inputs", result[1] + result[2])
+                    self.assertIn("current summary", (root / "summary.md").read_text())
+                    self.assertIn("old summary", (root / "overview.md").read_text())
+                    self.assertNotEqual(run("check")[0], 0)
+                    # Current is now the actual retained input. A fresh
+                    # ordinary generation repairs and settles, not a loop
+                    # in the refused command.
+                    self.assert_installed_settled(run, root)
+                    self.assertIn("current summary", (root / "overview.md").read_text())
+                else:
+                    self.assert_installed_settled(run, root)
+                    self.assertIn("old summary", (root / "overview.md").read_text())
+                self.assertEqual((repo / "summary.md").read_text(), "decoy\n")
+
+    def test_installed_private_layout_live_module_relative_path(self):
+        for nested in (False, True):
+            for captured_path in (False, True):
+                for grow in (False, True):
+                    with self.subTest(nested=nested, captured_path=captured_path, grow=grow):
+                        repo, root = self.new(f"module-path-{nested}-{captured_path}-{grow}", nested)
+                        initial, body = plant_gate_dependency(
+                            root, grow=grow, grandfather=True,
+                            captured_path=captured_path, module_relative=True)
+                        run = lambda *args: self.invoke(self.candidate, repo, root, *args)
+                        if grow:
+                            before = workspace_tree(root)
+                            result = run("views", "generate")
+                            self.assertNotEqual(result[0], 0, result)
+                            self.assertIn("otto_coordinate_independent=True", result[1] + result[2])
+                            self.assertEqual(workspace_tree(root), before)
+                        else:
+                            self.assert_installed_settled(run, root)
+                            final = (root / ROW_PATH).read_text(encoding="utf-8")
+                            self.assertIn(body, final)
+                            self.assertIn(body, (root / "summary.md").read_text())
+                            self.assertNotIn("old summary", final)
+                            self.assertEqual(row_line(final, "| valid |"),
+                                             row_line(initial, "| valid |"))
 
     def test_installed_private_layout_live_captured_path(self):
         for nested in (False, True):

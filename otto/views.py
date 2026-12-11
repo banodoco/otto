@@ -504,14 +504,29 @@ def _candidate_workspace(workspace, provider, root):
     boundary_root = boundary.root if boundary is not None else None
     reader_root = reader.root if reader is not None else None
     real_findings = provider.certified_findings()
+    module = workspace._module
+    original_file = getattr(module, "__file__", None)
+    if original_file is None:
+        raise ViewDependencyError("cannot settle private layout without adapter file provenance")
+    try:
+        candidate_file = str(root / Path(original_file).resolve().relative_to(original))
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise ViewDependencyError(
+            "cannot settle private layout outside the loaded adapter's workspace") from exc
     object.__setattr__(workspace, "root", root)
     object.__setattr__(workspace, "config", candidate_config)
     try:
+        # The existing module's globals are also the live renderer globals.
+        # Rebind its file anchor during certification, including factory
+        # calls that capture a path and renderers that resolve it on demand.
+        # Never execute its initialization again or discard retained inputs.
+        module.__file__ = candidate_file
         if boundary is not None:
             object.__setattr__(boundary, "root", root)
             reader.root = root
         yield
     finally:
+        module.__file__ = original_file
         if boundary is not None:
             object.__setattr__(boundary, "root", boundary_root)
             reader.root = reader_root
@@ -1326,11 +1341,11 @@ def load_views(workspace) -> tuple[tuple[View, ...], list[str]]:
     declaration = ("views", "register")
     error = lambda message: workspace.source_map.error(declaration, message)
     factory = workspace.export(registration.register, declaration=declaration)
+    from .config import _InputReadProvenanceError, _capture_workspace_inputs
     try:
         if provider is None:
             result = factory(workspace)
         else:
-            from .config import _capture_workspace_inputs
             with _capture_workspace_inputs(workspace.root) as reads:
                 result = factory(workspace)
             # Accumulate, rather than replace: cache hits on a subsequent
@@ -1341,7 +1356,7 @@ def load_views(workspace) -> tuple[tuple[View, ...], list[str]]:
                 retained.setdefault(path, set()).update(versions)
             object.__setattr__(workspace, "_registration_input_reads", MappingProxyType({
                 path: frozenset(versions) for path, versions in retained.items()}))
-    except FileNotFoundError as exc:
+    except (FileNotFoundError, _InputReadProvenanceError) as exc:
         located = error(f"cannot load adapter {workspace.config.adapters.module}: {exc}")
         if provider is not None:
             raise ViewDependencyError(str(located)) from exc
