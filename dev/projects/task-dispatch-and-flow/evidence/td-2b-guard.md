@@ -505,3 +505,189 @@ cumulative review ACCEPT before merge. TD-3's actual registered
 proof gates, effect preflight/readback composition, and successful
 terminal reporting are its separate GO; R retains integrated join proof.
 TD-3 stays stopped meanwhile.
+
+## Round 3 continuation — exact prepared-request recovery (11 December 2026)
+
+Same author, holder transitions-dispatch-TD-2b-guard, conversation and
+reservation, route X (GPT-6.2, Extra High as assigned; picker not
+independently inspectable). Lead [7632815950](https://github.com/banodoco/otto/issues/177#issuecomment-7632815950),
+operative continuation GO [7632957153](https://github.com/banodoco/otto/issues/177#issuecomment-7632957153),
+author ACK 7633327842, independent HOLD report
+[bbb256dc](https://github.com/banodoco/otto/blob/bbb256dcc6cb14f860abef7d6ae55f76f4c0a341/dev/projects/task-dispatch-and-flow/evidence/td-2b-guard-review-3.md).
+Exact continuation base `4e1d5b4d1124ba0e545a4c9d4dab71e26e9e69f8` on the same
+`task/task-dispatch-and-flow/TD-2b-guard-acceptance` branch; original
+commit and prior release/transfer branch retained. Main at GO is
+4b569fd5c6adadea06e66164f805c4b4fd104973, for dispatcher merged-head
+proof. Prior exact and merged-head proof (70 admission, config 20,
+CLI 17, neighbouring modules, source/pinned checks) was green per
+dispatcher 7632571827, not a result of this continuation.
+
+### The only blocking finding
+
+The previously verified durable intent retained digests, but not the
+original prepared MERGED request. A partly confirmed promotion or a
+lost post response cannot rely on a caller retaining its original
+effect, arguments, or reconstructing current-default routing.
+
+The immutable acceptance plan in the existing anchored TaskRef index
+now includes `request`: original full checked board body (including
+its header and exact original message body), all public SendSpec
+fields (including Destination), and canonical original sender key.
+`request_digest` binds those retained fields; the original separate
+`body_digest` and `spec_digest`, canonical attempt marker and
+safe-send content digest checks are retained. The immutable comparison
+includes the stored request as well as the existing plan. Nothing in
+the index is a second send receipt. HB's original safe-send store
+alone establishes whether the post was attempted or confirmed.
+
+The accepted HB preparation serializes a canonical BoardMessage
+header, preserving its message body unchanged. Initial acceptance
+therefore verifies parse/format equality of the supplied original
+body before recording the request, in addition to the existing typed,
+authority, holder, plan and digest checks. On every subsequent
+acceptance observation the record is decoded via the existing HB
+parser and shared typed wire-form validator. The round-trip equality
+and original body, spec and content digests must still match. The
+record's run, task, attempt, marker, closure reference, held subject
+and selected heads must match that exact decoded request. An existing
+HB row must have the exact same SendSpec, and an observed MERGED
+must have the exact original body as well as the already required
+digest, native/event identity and receipt. Missing request/record
+or changed content fails closed; old digest-only intent records
+are not silently reconstructed or repaired.
+
+### Public recovery handoff to TD-3
+
+Under the existing active TaskRef guard, with a fresh expected
+snapshot and trusted invocation-local ports, a new caller may use:
+
+```python
+recovered = guard.recover_acceptance(
+    task, snapshot, attempt=expected_attempt, invocation=invocation,
+    ports=ports, relevant_pools=pools)
+effect = ports.prepare_board_post(
+    recovered.board, recovered.message, recovered.sender)
+```
+
+The recovery entry uses the same registered fresh reader and locked
+acceptance observation/coverage checks. It captures the current
+registered board bindings used by that reader once. It requires the
+exact original attempt, a unique current trusted board for the
+stored native target/run, and the original sender re-resolved by
+canonical key, original envelope and public poster identity. It
+does not reconstruct a new default recipient or reply-to from
+the current card. It returns an immutable RecoveredAcceptanceRequest:
+original `body`, `spec`, validated typed `payload`, parsed
+`message` with its exact original envelope/body, fresh `board` and
+`sender`, original canonical `holder`, `promotions` reconstructed
+from the durable selected plan, and the original `intent` status.
+HB's checked prepare port can build a new effect from the exact
+BoardMessage; it does not rerender typed JSON or reconstruct from
+a hash. No ports/reader factory change is needed.
+
+This is read-only request recovery, not an effect permission.
+The caller still supplies the existing trusted exact ref readback,
+preflight, and proof gates, and calls verify_acceptance with those
+recovered original fields and fresh snapshot/ports. Only its
+`promotion_to_apply` / `closure_to_post` authorizations permit a
+first effect, with the guard held through application. If an
+existing HB receipt is attempted/confirmed, reconciliation is
+of that same exact operation through the existing HB/safe-send
+effect. Mere absence of a journal row or visible board event is
+never permission for a first post after closure authorization.
+The existing fence and no-effect/partial-progress policies are
+unchanged. Recovery of an already visible original MERGED is
+still unresolved until the exact HB receipt confirms. No new
+send store, second reader, generated different event, direct
+provider bypass, resume overload, or TD-3 change.
+
+The review's non-blocking abandonment/disposition finding is
+explicitly outside this GO. No retirement, deletion or new
+no-effect escape path is implemented. An otherwise stranded
+intent still awaits the existing operator decision.
+
+### Focused fresh-caller proof
+
+All 70 prior tests and fixtures, including lost-post and partial
+promotion assertions, are **byte-identical**. New independent
+AcceptanceRequestRecoveryCases adds four methods (74 expected
+admission tests total), with actual local custody/index and
+safe-send stores and the existing fake external ref/board seams:
+
+- `test_partial_promotion_recovers_nondefault_exact_request_without_caller_memory`:
+  an original caller prepares a checked MERGED with a non-default
+  bound recipient, native proof permalink reply-to and explicit
+  native/logical causes. It confirms the first ref and persists
+  that confirmation while no HB receipt exists. Its helper frame
+  returns only the external fixture handles and one-way digest/
+  marker oracles, not the original body/request/effect/args,
+  snapshot, ports or invocation. Reopen the store with a new
+  invocation and registered ports, recover from the guarded
+  durable plan alone, assert both original digests plus content
+  digest and exact non-default envelope, prepare a new HB effect,
+  and revalidate the exact readbacks. Confirmed first ref is not
+  updated again; closure refused until last target confirms.
+  One actual checked send, original provider body and confirmed
+  native receipt resolve the same intent.
+- `test_lost_post_recovered_request_reconciles_original_provider_bytes_after_restart`:
+  first caller confirms both targets and sends the exact original
+  checked effect, losing the response. The fake external provider
+  independently persists the actual received body on send, initially
+  hidden from the board reader; this is disposable test-provider
+  state, not a production send store or recovery input. The original
+  caller frame exits. Fresh store/invocation/ports recover the exact
+  original from the index. First-effect requests remain refused;
+  the new checked effect's attempted-receipt lookup fails while
+  the post is hidden, no second first send. Reveal the provider's
+  already-retained original, assert byte equality, recover even
+  after visible terminal projection, reconcile original marker,
+  content/binding digests, native ID, URL and safe-send attempt.
+  No repeated confirmed-target update or extra first POST.
+- `test_recovery_refuses_missing_record_or_request_and_changed_body_or_spec`:
+  separate missing row, missing request, changed valid routing
+  body and changed spec subtests. For the changed variants even
+  recomputing the newly added request digest cannot bypass the
+  original separate digest checks. Restart and public recovery
+  refuse; no new effects, pool mutation or custody loss.
+- `test_recovered_request_changed_to_another_checked_envelope_is_refused`:
+  recover the exact original, prepare another valid recipient
+  envelope with the same marker and changed body/spec, refuse
+  immutable-plan revalidation and recover the original again.
+
+The test helper never supplies the original request to the
+recovering caller; even the fake provider's delayed post is not
+read by that caller to reconstruct the request. The digest
+oracles are assertions only. The original 70 test bodies and
+all earlier fixture definitions are unmodified. Connector
+comparison also verifies release/transfer public methods and
+release reducer/validation identical, and acceptance fence
+logic after immutable comparison byte-identical.
+
+### Author proof availability
+
+| Command / check | Result |
+| --- | --- |
+| `timeout 10 git ls-remote https://github.com/banodoco/otto.git HEAD` | actually attempted; exit 128 (Could not resolve host github.com) |
+| `python3 -m unittest discover -s tests -p test_dispatch_admission.py` | NOT RUN on this candidate; no reachable checkout (includes all four new and 70 previous tests) |
+| `python3 -m unittest discover -s tests -p test_dispatch_config.py` | NOT RUN |
+| `python3 -m unittest discover -s tests -p test_cli.py` | NOT RUN |
+| holder/state/event/view/queue/known-red modules and `otto check` in dev/ | NOT RUN |
+
+Connector get_repo; exact branch, base and main refs; Lead/GO,
+HOLD report, exact prior guard, HB/typed reader, public send
+and checked preparation source and fixture reads; static
+comparison (70 original methods/fixtures byte-identical, 74
+selectors total, unchanged release/transfer methods and
+acceptance fence), zero trailing whitespace in candidate Python
+files; exact parent and path-scope comparison and non-forced
+same-branch update/readback. No local or hosted green result
+claimed. No dispatch_ports.py change required; only capacity,
+admission tests and this evidence differ. No new branch, rewrite,
+PR, merge, tick, live effects, astrid-dev command or TD-3 edit.
+
+**Claims left:** dispatcher runs all four focused cases and all
+previous admission and neighbouring prescribed modules and
+source/pinned checks on exact and current-main-merged head,
+then one fresh independent cumulative review ACCEPT before
+merge. TD-3 remains stopped, with test-166 ruling 7631518079
+noted for its own separate resume GO; that work is not included.
