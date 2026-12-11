@@ -1,4 +1,4 @@
-"""Regression cases for the dispatch release's four live project records."""
+"""Regression cases for dispatch and templates project records."""
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 import unittest

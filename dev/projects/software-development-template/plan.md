@@ -9,13 +9,13 @@
 
 It needs no file from astrid-dev. A fresh development workspace started from the template alone runs a full cycle.
 
-**Status:** queued
+**Status:** active
 
-**Owner:** POM; manager not yet assigned
+**Owner:** `templates-dispatcher` under `templates-orchestrator` in the [templates lane](../../releases/organisations/briefs/templates.md).
 
 **Estimate:** not given. The largest piece of the route; size it at SW-1.
 
-**Waiting on:** the owner's go on the [templates lane brief](../../releases/organisations/briefs/templates.md), which says when each card starts. Cross-project waits are on specific cards landing on main, listed in the [release's joins](../../releases/organisations.md#joins-with-the-dispatch-mechanism).
+**Waiting on:** SW-1 can start alongside TM-1 on its own `GO`. The first assignment covers only the contract. Implementation waits for the dispatch mechanism’s D1 package and the [required slices on main](../../releases/organisations.md#joins-with-the-dispatch-mechanism).
 
 ## Outcome and scope
 
@@ -72,7 +72,7 @@ The template's content, each item only where Otto dev and astrid-dev both use it
    The product-test sorter, golden and sweep runners and paid-hardware conventions are deferred until a second organisation needs them.
 
 **Adoption is part of this project, in order:**
-1. **Otto dev:** it replaces `dev/delivery.py` and runs its releases and package publication through the template, which makes it the second witness.
+1. **Otto dev:** SW-8 stages the replacement of `dev/delivery.py` and rehearses release and publication on the candidate. The owner controls publication and the live switch to the exact T1 package.
 2. **astrid-dev,** in its own release. This includes astrid-dev adoption's AD-4, adopting the release and lane workflow (owner, 8 December 2026), so astrid-dev moves once. Commands already switched from the [dispatch mechanism](../../releases/dispatch-mechanism.md#adoption) stay as they are:
    - preserve `submit`, the `manager launch` alias and astrid-dev's other command names;
    - preserve Plan 38's in-flight tasks and their native proof reader;
@@ -119,12 +119,11 @@ Any step that needs astrid-dev is a failure.
 
 1. **SW-1** cuts the contract to what both witnesses use.
 2. **RS1** reviews it.
-3. **SW-2 to SW-7** build.
-4. **SW-8:** Otto dev adopts.
-5. **R** reviews, then a release.
-6. **SW-9:** astrid-dev adopts.
-7. **SW-10** runs the rehearsal.
-8. **SW-11:** the owner's next development workspace starts from the template.
+3. After D1, **SW-7** can use TM-1’s guidance placement. **SW-2** waits for TM-4, TM-5, declared workspace shapes R, DT-2, DT-3a/b/c and TD-3 on main. SW-3 to SW-6 follow their task dependencies.
+4. **SW-8** stages Otto dev’s adoption and proves the candidate.
+5. **R** evaluates it. T1 requires both projects’ final verdicts, qualification and the owner’s publication decision.
+6. After T1, record Otto dev’s live adoption. **SW-9** runs in astrid-dev’s own release and supplies HB-9’s handoff. **SW-10** can run independently on a supported HB-3 host.
+7. **SW-11** starts when the owner names the next development workspace after SW-10.
 
 Details are in [tasks.md](tasks.md). Recording this plan does not authorize implementation.
 
@@ -141,7 +140,7 @@ Details are in [tasks.md](tasks.md). Recording this plan does not authorize impl
 - the software development template;
 - the auto-merge effect;
 - the evidence readers;
-- an Otto release;
+- the software template for the shared T1 package;
 - adoption receipts for Otto dev and astrid-dev;
 - the rehearsal record.
 

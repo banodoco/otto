@@ -1,4 +1,4 @@
-"""Reserve one declared dispatch-mechanism review or bind its verdict.
+"""Reserve one declared lane review or bind its verdict.
 
 Run in the trusted dispatcher checkout after fetching origin/main and the
 project branch. Use the same checkout (or linked worktree) for every operation.
@@ -119,7 +119,7 @@ def record(db, action, request, evidence):
 
 def run(action, request, evidence):
     if request["project"] not in PROJECTS or request["row"] not in ("RS1", "R"):
-        raise ValueError("only a declared dispatch-mechanism review can be reserved")
+        raise ValueError("only a declared lane review can be reserved")
     if request["round"] != 1:
         raise ValueError("each declared stop allows only round 1")
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,159}", request["reviewer"]):

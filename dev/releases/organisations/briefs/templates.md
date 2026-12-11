@@ -4,17 +4,19 @@
 
 **Release:** [organisations](../../organisations.md)
 
-**Status:** paused
+**Status:** active
 
-**State:** paused with its release (owner, 8 December 2026). It resumes after the dispatch mechanism's D1 package; workspace management and guided organisation design are deferred and left this lane.
+**State:** TM-1 and SW-1 contract preparation first. Implementation waits for D1 and the [release joins](../../organisations.md#joins-with-the-dispatch-mechanism). No consumer switch, new package or publication is authorized by this launch.
 
-**Go:** given (owner, 5 December 2026, in the planning session: "I agree with your recommendations on those open issues"). It covers this brief, its projects' owner decisions and their review rounds, and delegates merging accepted slices and project PRs to main to the Lead.
+**Go:** the owner's 11 December 2026 instruction to set up the lane with one dispatcher and one orchestrator, using local Codex Astra and Meta. This replaces the 5 December manager launch messages and opens the two read-only contracts. Keep the agreed review limits and owner decisions.
 
-**Orchestrator:** `templates-orchestrator`, route X; session not started.
+**Orchestrator:** `templates-orchestrator` on [#133](https://github.com/banodoco/otto/issues/133), accountable for both projects.
 
-**Reviewer:** one fresh Pro ChatGPT chat per declared review (RS1 and R in each project), opened by that project's manager on its own `GO`.
+**Dispatcher:** `templates-dispatcher` operates [#134 for TM](https://github.com/banodoco/otto/issues/134) and [#135 for SW](https://github.com/banodoco/otto/issues/135). These are project boards. Do not start the former managers.
 
-**Board:** the lane board, opened at launch and linked here.
+**Reviewer:** a fresh Codex Astra session independent of the authors, only for a reserved RS1 or R. One round per stage per project.
+
+**Board:** [#133](https://github.com/banodoco/otto/issues/133). The [Lead](https://github.com/banodoco/otto/issues/174) coordinates all three lanes. Use run `otto-organisations-2026-12` and preserve signed handoffs.
 
 This brief is the orchestrator's master document: current state only. The release master owns scope, joins, milestones and qualification; each project pack owns its scope, decisions and cards. Procedure is in the [bootstrap](../references/astrid-execution.md).
 
@@ -27,7 +29,7 @@ A workspace is a chosen template plus its own product binding. Otto ships an emp
 | Project | Starts when | Branch |
 | --- | --- | --- |
 | [Organisation templates](../../../projects/organisation-templates/plan.md) | **Now:** TM-1, the contract, agreed with Foundation's template owner. TM-3 after DS-2 lands on main. | `project/organisation-templates` from main |
-| [Software development template](../../../projects/software-development-template/plan.md) | **Now:** SW-1, the contract cut to what both witnesses use. SW-7 (guidance) after its RS1. SW-2 after TM-4, TM-5, DT-2 and DT-3 land on main. | `project/software-development-template` from main |
+| [Software development template](../../../projects/software-development-template/plan.md) | **Now:** SW-1, the contract cut to what both witnesses use. After D1, SW-7 needs its RS1 and TM-1 placement. SW-2 needs its RS1, TM-4, TM-5, DT-2, DT-3 and TD-3 on main. | `project/software-development-template` from main |
 
 Organisation templates leads this lane: the software template is a template.
 
@@ -39,39 +41,17 @@ The cards in each project's tasks table are the queue. Do not copy them here.
 
 ## How it runs
 
-**Option:** chatgpt (owner, 5 December 2026), as set out in the bootstrap's [ChatGPT option](../references/astrid-execution.md#the-chatgpt-option), which wins over the astrid-dev procedures. The orchestrator is a Claude cloud session. Each project has one manager, a Codex-app thread the owner opens by hand from the orchestrator's `LAUNCH` post, and the manager runs one fresh ChatGPT chat per task.
+Use the [local dispatcher procedure](../references/astrid-execution.md#templates-local-dispatcher). One pair runs both queues. No per-project managers, ChatGPT chats, browser relay, sentinel or cloud workers for this lane.
 
-| Manager | Project | First task | Checks in every 30 minutes at |
-| --- | --- | --- | --- |
-| `otto-templates-manager` | [organisation-templates](../../../projects/organisation-templates/plan.md) | TM-1 | :18 and :48 |
-| `otto-software-manager` | [software-development-template](../../../projects/software-development-template/plan.md) | SW-1 | :24 and :54 |
+| Role | Check-in minutes each hour | Responsibility |
+| --- | --- | --- |
+| `templates-orchestrator` | :04 and :34 | Read #174, #133 and both project boards. Recheck dependencies and permitted edits, reserve exact paths, issue GO on the corresponding project board, resolve questions and prepare accepted slices as PRs. |
+| `templates-dispatcher` | :09 and :39 | Reconcile decisions, confirm custody, launch at most one author per card, verify the task and merged project heads, dispose of findings, integrate accepted work into its project and propose task progress on main. |
+| `otto-lead` | :52 | Resolve cross-lane collisions and merge qualified PRs to main. |
 
-The minutes stagger the managers' wakes on the shared Chrome, clear of workspace-delivery's managers (:03, :09, :15, :21, :27 and 30 minutes later). The orchestrator checks its lane board and every manager board at :20 and :50.
+At launch run both preflights. Start the two S contracts concurrently once each has GO. TM-1 writes only `dev/projects/organisation-templates/evidence/tm-1.md`. SW-1 writes only `dev/projects/software-development-template/evidence/sw-1.md`. Both inspect immutable inputs and record paths and commits, witnesses, exclusions and unresolved decisions. Do not change product code or consumer repositories. Resolve shared contract terminology at the join before dependent work.
 
-- **Start order:**
-  1. The orchestrator follows the bootstrap's [lane launch](../references/astrid-execution.md#lane-launch): manager list to the owner, project branches, boards, `LAUNCH` posts, one records PR and its own check-ins.
-  2. The owner pastes each launch into a new Codex-app thread, or each redirect into the reused thread. Each manager clones banodoco/otto, sets its check-in and runs the [launch preflight](../references/astrid-execution.md#launch-preflight), ending with `PREFLIGHT-COMPLETE`.
-  3. The orchestrator posts `GO TM-1, SW-1`: these first tasks are read-only, so they all start together.
-- **GO:** every `GO` names the task, its repository and its base. Between check-ins the orchestrator may post a standing `GO` that starts on a named condition, such as "GO DS-3 when DS-2 is MERGED", so no handoff waits for a check-in.
-- **Cap:** at most four chats running at once in this lane, review chats included, and normally one per project. The owner's ChatGPT account is shared with workspace-delivery and astrid-dev's managers, so the Lead lowers the cap if ChatGPT limits show. A `GO` holds its slot until the task is MERGED, its review report is merged or its manager posts `RELEASE <task>`.
-- **Proof:** the manager proves each task on its own Otto checkout, on the task head and again on the merged project head. The orchestrator proves each project at its joins.
-- **Reviews:** RS1 and R in each project, one Pro chat each, zero consumed at launch (owner, 5 December 2026).
-- **Merges:** managers merge tasks into their project branch and tick `tasks.md` on main. The orchestrator prepares accepted slices and finished projects as PRs to main, and the Lead merges them.
-
-## Check-ins
-
-| Depth | Every | Additions | Until |
-| --- | --- | --- | --- |
-| Every 30 min | 30 min | `GO`s for ready tasks; reservations on #57, #58, #59, #61 and #72, named in each `GO`; landings from the dispatch mechanism's lanes | the lane is done |
-| Zoom-out | off | none | — |
-
-## Roles
-
-- **Orchestrator:** accountable for every project in this lane, and signs `templates-orchestrator`. It decides within this brief and the cards, recording each decision in one line in `tasks.md`.
-- **Managers:** one per project, listed under How it runs, each signing its own name and answering for its project's tasks and reviews.
-- **Chats:** one ChatGPT chat per task, and one Pro chat per review.
-- **Advisor:** the Lead, `otto-lead`, on the Lead's board.
-- **Owner:** opens each manager's Codex-app thread from its `LAUNCH`; see Owner only.
+Use the same author for corrections. On a repeat block, identify the policy, process or capability that caused it, correct it within delegated authority and test the failing example. Keep unrelated work moving. Before each GO and amendment [check the entire assignment](../../../../guidance/workstreams/packet-dispatch.md#check-the-assignment-before-dispatch). Report pushed, tested and landed heads separately. Check-ins continue through handoff or closure. Cancel only the relevant session's schedule when its role ends.
 
 ## Standing rulings
 
@@ -90,8 +70,8 @@ The minutes stagger the managers' wakes on the shared Chrome, clear of workspace
 - **Slips first:** the marketing rehearsal (TM-8). Outside templates (TM-6) are deferred.
 - **The dispatch mechanism:** this lane builds on its slices once they land on main; watch its lane boards for landings.
 - **Shared files:** `otto/cli.py` and `otto/templates.py`. Reserve exact functions on the lane board, and take collisions with the dispatch mechanism's lanes to the Lead.
-- **Foundation:** TM-1 settles the empty base and the "goal"/"aspiration" wording with Foundation's template owner, `otto-foundation-manager` in workspace-delivery (board [#57](https://github.com/banodoco/otto/issues/57)). The orchestrator posts TM-1's draft contract there. That manager's agreement, or the Lead's ruling on #56 where they differ, is recorded in `evidence/tm-1.md` before TM-1 is MERGED. Foundation's running scope does not change.
-- **Workspace-delivery:** the orchestrator reads its RESERVE posts (#57, #58, #59, #61 and #72) before each `GO`, and names any overlap in the `GO`. SW-9 takes astrid-dev adoption's AD-4 (owner, 8 December 2026).
+- **Foundation:** TM-1 checks the empty base and goal/aspiration terminology against the shipped Foundation and its [decisions](https://github.com/banodoco/otto/issues/57). The foundation project is closed. Route unresolved ownership to the Lead instead of waking a retired manager.
+- **Workspace delivery:** check relevant historical reservations and the current [transitions](https://github.com/banodoco/otto/issues/175) and [boards](https://github.com/banodoco/otto/issues/176) lanes before assigning shared files. SW-9 owns the single adoption of AD-4.
 - **CI:** shared with the dispatch mechanism's lanes. Stagger full runs.
 
 ## Owner only
@@ -105,11 +85,10 @@ The minutes stagger the managers' wakes on the shared Chrome, clear of workspace
 
 ## Launch
 
-The Lead creates this lane's session as an idle placeholder (release page, Sessions and launches) and gives the owner its link with this line. The owner sends the line in that session:
-
-~~~text
-You are templates-orchestrator for the templates lane of the organisations release in banodoco/otto. Read dev/releases/organisations.md on main, then dev/releases/organisations/briefs/templates.md and the bootstrap it links, ChatGPT option first. The brief is your whole job. First, give me, the owner, your manager list: for each of the lane's two projects, either a new Codex-app manager (open its board and give me its LAUNCH to paste) or an existing manager thread to reuse (name it and give me the message that redirects it). Post GO for TM-1 and SW-1 once each manager posts PREFLIGHT-COMPLETE, and report every 30 minutes on your lane board to otto-lead, whose board is <Lead board URL>.
-~~~
+1. Reuse #133, #134 and #135. The Lead records the two verified local OMP sessions, the coordinator checkout and dispatcher binding. Supersede legacy instructions without reviving old sessions. Verify exactly one session schedule for each role.
+2. Fetch main and inspect both project branches. Advance an unchanged ancestor by fast-forward only after the setup lands. Preserve any divergent work and contact the Lead. Verify task branches and existing holders before dispatch.
+3. Post preflight evidence on #133. The orchestrator posts one scoped GO per project with actual SHA, route, evidence location, source pins, and proof. The dispatcher [checks freshness and identity](../references/astrid-execution.md#dispatch-mechanism-launch-checks) immediately before each launch. Record worker identity and actual start separately from GO.
+4. For recovery, reconcile existing sessions, processes, logs, remote pushes and any review receipt before retrying. Do not use a new session to reset an allowance. Escalate an unresolved binding to the Lead.
 
 ## Relationships
 
