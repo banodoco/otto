@@ -1156,10 +1156,12 @@ def check_grandfathered_tables(workspace, tables, boundary):
         if boundary == provider.boundary and provider._selection is not None:
             selection = provider._selection
         else:
-            selection = _grandfather_selection(
-                workspace, provider._raw, provider.tables, boundary,
-                provider.verify_current, ordinals=ordinals)
-            selection.verify(provider.verify_current)
+            from .config import _suspend_workspace_input_capture
+            with _suspend_workspace_input_capture():
+                selection = _grandfather_selection(
+                    workspace, provider._raw, provider.tables, boundary,
+                    provider.verify_current, ordinals=ordinals)
+                selection.verify(provider.verify_current)
         return selection.findings(provider._evaluation, ordinals=ordinals)
     records = _GrandfatherRecordReader(workspace, lambda: load_records(workspace))
     return _check_grandfathered_batch(workspace, records(), tables, boundary,
@@ -1247,6 +1249,7 @@ class _DeclaredBatchProvider:
         self._batch = None
         self._evaluation = None
         self._selection = None
+        self._certified_findings = None
         self._loading = False
         self._failure = None
 
@@ -1285,18 +1288,23 @@ class _DeclaredBatchProvider:
         if self._failure is not None:
             raise self._failure
         if self._batch is None:
+            from .config import _suspend_workspace_input_capture
             self._loading = True
             try:
-                self._raw = self._reader()
-                if self.boundary is not None:
-                    self._selection = _grandfather_selection(
-                        self.workspace, self._raw, self.tables, self.boundary,
-                        self._reader.verify_current)
-                self._evaluation = _evaluate_declared_tables(
-                    self.workspace, self._raw, self.tables)
-                if self._selection is not None:
-                    self._selection.verify(self._reader.verify_current)
-                self._batch = _emit_evaluated(self._raw, self._evaluation)
+                # The canonical record/evaluation read is not an adapter
+                # registration capture; its provenance is separately owned.
+                with _suspend_workspace_input_capture():
+                    self._raw = self._reader()
+                    if self.boundary is not None:
+                        self._selection = _grandfather_selection(
+                            self.workspace, self._raw, self.tables, self.boundary,
+                            self._reader.verify_current)
+                    self._evaluation = _evaluate_declared_tables(
+                        self.workspace, self._raw, self.tables)
+                    if self._selection is not None:
+                        self._selection.verify(self._reader.verify_current)
+                    self._batch = _emit_evaluated(self._raw, self._evaluation)
+                    self._remember_certified_findings(self._evaluation)
             except Exception as exc:
                 self._failure = exc
                 raise
@@ -1305,10 +1313,12 @@ class _DeclaredBatchProvider:
         return self._batch
 
     def verify_current(self):
-        if self._selection is not None:
-            self._selection.verify(self._reader.verify_current)
-        elif self.boundary is not None:
-            self._reader.verify_current()
+        from .config import _suspend_workspace_input_capture
+        with _suspend_workspace_input_capture():
+            if self._selection is not None:
+                self._selection.verify(self._reader.verify_current)
+            elif self.boundary is not None:
+                self._reader.verify_current()
 
     def verified_batch(self):
         batch = self.served()
@@ -1319,6 +1329,20 @@ class _DeclaredBatchProvider:
         self.verified_batch()
         return (self._evaluation.errors if self._selection is None
                 else self._selection.findings(self._evaluation))
+
+    def _remember_certified_findings(self, evaluation):
+        self._certified_findings = tuple(
+            evaluation.errors if self._selection is None
+            else self._selection.findings(evaluation))
+
+    def certified_findings(self):
+        """Last certified diagnostic provenance, even after settlement refusal.
+
+        This is a diagnostic-only snapshot, not permission to serve a failed
+        batch or to evaluate rows again. None means no snapshot was certified.
+        A private layout retains real-root diagnostics until publication.
+        """
+        return self._certified_findings
 
     def authored_paths(self):
         """Source targets which must settle before projections are rendered."""
@@ -1509,6 +1533,10 @@ class _DeclaredBatchProvider:
                 self.workspace, self._raw, self.tables, self.boundary,
                 self._reader.verify_current)
             self._selection.verify(self._reader.verify_current)
+        # The published source transition and its byte boundary are now
+        # certified, even if a later consistency witness refuses output.
+        # Report relocated provenance without serving a failed batch.
+        self._remember_certified_findings(evaluation)
         # All source transitions have passed the exact-byte and shape
         # witnesses. A read-only registration witness can now observe final
         # content (including the current byte boundary) while still serving

@@ -406,6 +406,7 @@ class Workspace:
     _module: ModuleType | None = field(default=None, repr=False, compare=False)
     _declared_provider: object = field(default=None, init=False, repr=False, compare=False)
     _adapter_input_reads: Mapping = field(default_factory=dict, init=False, repr=False, compare=False)
+    _registration_input_reads: Mapping = field(default_factory=dict, init=False, repr=False, compare=False)
     skill_config: SkillConfig = field(init=False, repr=False)
 
     def __post_init__(self):
@@ -1428,11 +1429,11 @@ def _discover_pattern(root: Path, directory: Path, pattern: str,
     yield from walk(directory, 0, {contained(directory)})
 
 
-# Observe ordinary file reads only while an opted-in adapter is initialized
-# (or a bounded layout candidate is rendered). The audit hook is inert outside
-# that context; unlike replacing open()/Path.read_text(), it also observes
-# ordinary pathlib and os.open reads without changing their behavior.
-_input_read_capture = ContextVar("otto_input_read_capture", default=None)
+# Observe ordinary file reads during opted-in adapter initialization,
+# view registration and bounded layout certification. The audit hook is
+# inert outside those contexts. Nested observers keep the real-root
+# witness active during registration against a private candidate root.
+_input_read_capture = ContextVar("otto_input_read_capture", default=())
 _input_audit_installed = False
 
 
@@ -1454,11 +1455,12 @@ class _InputReadCapture:
 
 
 def _observe_input_read(event, args):
-    capture = _input_read_capture.get()
-    if capture is None:
+    captures = _input_read_capture.get()
+    if not captures:
         return
     if event == "otto.input_read_witness":
-        capture.observed = True
+        for capture in captures:
+            capture.observed = True
         return
     if event != "open":
         return
@@ -1467,14 +1469,18 @@ def _observe_input_read(event, args):
             or isinstance(flags, int) and flags & os.O_ACCMODE == os.O_WRONLY):
         return
     # Reading the digest must not recursively record its own open.
-    token = _input_read_capture.set(None)
+    token = _input_read_capture.set(())
     try:
         try:
             resolved = Path(os.fsdecode(path)).resolve()
-            relative = resolved.relative_to(capture.root).as_posix()
         except (OSError, RuntimeError, ValueError):
             return
-        capture.reads.setdefault(relative, set()).add(_workspace_input_digest(resolved))
+        matches = [(capture, resolved.relative_to(capture.root).as_posix())
+                   for capture in captures if resolved.is_relative_to(capture.root)]
+        if matches:
+            digest = _workspace_input_digest(resolved)
+            for capture, relative in matches:
+                capture.reads.setdefault(relative, set()).add(digest)
     finally:
         _input_read_capture.reset(token)
 
@@ -1492,12 +1498,26 @@ def _capture_workspace_inputs(root):
         sys.addaudithook(_observe_input_read)
         _input_audit_installed = True
     capture = _InputReadCapture(root.resolve())
-    token = _input_read_capture.set(capture)
+    token = _input_read_capture.set((*_input_read_capture.get(), capture))
     try:
         sys.audit("otto.input_read_witness")
         if not capture.observed:
             raise ValueError("cannot establish workspace input read witness")
         yield capture.reads
+    finally:
+        _input_read_capture.reset(token)
+
+
+@contextmanager
+def _suspend_workspace_input_capture():
+    """Exclude independently certified provider-owned source/digest reads.
+
+    A factory's own file reads remain observed; the one identity/evaluation
+    batch and grandfather byte verification have their own provenance.
+    """
+    token = _input_read_capture.set(())
+    try:
+        yield
     finally:
         _input_read_capture.reset(token)
 

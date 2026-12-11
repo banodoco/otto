@@ -984,6 +984,12 @@ def _dispatch(args, workspace) -> int:
                 return 1
             changed = views.sync(workspace.root, declared, workspace=workspace)
         except (OSError, ValueError):
+            # A failed settlement invalidates serving the batch, but not
+            # the diagnostics certified against its latest published source
+            # transition. Do not retry validation or print obsolete locations.
+            latest = provider.certified_findings() if provider is not None else None
+            if latest is not None:
+                findings = latest
             for message in checks._ordered(findings):
                 print(f"ERROR declared-tables: {message}")
             raise

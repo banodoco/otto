@@ -398,6 +398,20 @@ def _require_target_transition(workspace, target, sources):
         raise ViewDependencyError(f"{path}: generated target would change authored source membership")
 
 
+def _rebind_registered_views(workspace, current):
+    """Recreate closures against this layout, not a new module or evaluation."""
+    try:
+        rebound, errors = load_views(workspace)
+        if errors:
+            raise ValueError("; ".join(errors))
+        if [_view_signature(v) for v in rebound] != [_view_signature(v) for v in current]:
+            raise ValueError("registered view targets changed during source settlement")
+        _safe_targets(workspace.root, rebound)
+    except (OSError, ValueError) as exc:
+        raise ViewDependencyError(f"cannot settle final view registration: {exc}") from exc
+    return rebound
+
+
 def _sync_declared_sources(workspace, declared, targets, provider):
     """Keep the ordinary content order, then settle source coordinates.
 
@@ -410,17 +424,9 @@ def _sync_declared_sources(workspace, declared, targets, provider):
     root = workspace.root
     provider.verified_batch()
     sources = provider.authored_paths()
+
     def fresh_registry(current):
-        try:
-            rebound, errors = load_views(workspace)
-            if errors:
-                raise ValueError("; ".join(errors))
-            if [_view_signature(v) for v in rebound] != [_view_signature(v) for v in current]:
-                raise ValueError("registered view targets changed during source settlement")
-            _safe_targets(root, rebound)
-        except (OSError, ValueError) as exc:
-            raise ViewDependencyError(f"cannot settle final view registration: {exc}") from exc
-        return rebound
+        return _rebind_registered_views(workspace, current)
 
     def witness(current, phase):
         # Re-registering an existing module cannot refresh values it captured
@@ -432,8 +438,13 @@ def _sync_declared_sources(workspace, declared, targets, provider):
         # Opted-in direct calls are subject to the same registered witness.
         # An arbitrary unregistered declaration set has no fresh registration
         # counterpart and is explicitly refused rather than silently settled.
-        _require_settled_views(root, fresh_registry(current),
-                               phase + " registration witness")
+        rebound = fresh_registry(current)
+        # Registration may retain inputs in module state (for example an
+        # lru_cache). A later factory invocation need not read them again.
+        # Keep all observed registration versions, not just the latest call.
+        _require_input_versions(root, workspace._registration_input_reads,
+                                phase + " registration inputs")
+        _require_settled_views(root, rebound, phase + " registration witness")
 
     def sync_ordered(current, *, final=False):
         edits = []
@@ -492,6 +503,7 @@ def _candidate_workspace(workspace, provider, root):
     reader = provider._reader if boundary is not None else None
     boundary_root = boundary.root if boundary is not None else None
     reader_root = reader.root if reader is not None else None
+    real_findings = provider.certified_findings()
     object.__setattr__(workspace, "root", root)
     object.__setattr__(workspace, "config", candidate_config)
     try:
@@ -505,6 +517,9 @@ def _candidate_workspace(workspace, provider, root):
             reader.root = reader_root
         object.__setattr__(workspace, "config", config)
         object.__setattr__(workspace, "root", original)
+        # Certification inside the private candidate is not publication.
+        # Keep the real-root diagnostic snapshot on every planning exit.
+        provider._certified_findings = real_findings
 
 
 def _sync_gate_sensitive_layout(workspace, declared, targets, provider):
@@ -543,9 +558,15 @@ def _sync_gate_sensitive_layout(workspace, declared, targets, provider):
         # actual reads and refuse before publication if their bytes differ.
         with _capture_workspace_inputs(root) as outside_reads:
             with _candidate_workspace(workspace, provider, candidate):
-                staged_targets = _safe_targets(candidate, declared)
+                # The initial closures may have captured paths under the
+                # real root. Bind live path readers before the ordered
+                # producer/consumer pass, using this same loaded adapter
+                # and batch; do not clear retained content-read evidence.
+                staged = _rebind_registered_views(workspace, declared)
+                staged_targets = _safe_targets(candidate, staged)
                 changed = _sync_declared_sources(
-                    workspace, declared, staged_targets, provider)
+                    workspace, staged, staged_targets, provider)
+                candidate_findings = provider.certified_findings()
         _require_input_versions(candidate, outside_reads, "candidate dependency")
         _require_input_versions(root, versions, "prepublication source snapshot")
         targets = _safe_targets(root, declared)
@@ -575,16 +596,14 @@ def _sync_gate_sensitive_layout(workspace, declared, targets, provider):
                 target.write_bytes(data)
         provider.verify_current()
         _require_source_membership(workspace)
+        # These are now the certified real target/source bytes. Later
+        # registration or content refusal must report their provenance.
+        provider._certified_findings = candidate_findings
         _require_input_versions(root, workspace._adapter_input_reads,
                                 "published adapter initialization")
-        try:
-            registered, errors = load_views(workspace)
-            if errors or [_view_signature(v) for v in registered] != [
-                    _view_signature(v) for v in declared]:
-                raise ValueError("; ".join(errors) or "registered view targets changed")
-            _safe_targets(root, registered)
-        except (OSError, ValueError) as exc:
-            raise ViewDependencyError(f"cannot settle final view registration: {exc}") from exc
+        registered = _rebind_registered_views(workspace, declared)
+        _require_input_versions(root, workspace._registration_input_reads,
+                                "published registration inputs")
         _require_settled_views(root, registered, "published layout")
         return list(dict.fromkeys(view.target for view, target in zip(declared, targets)
                                   if target in planned))
@@ -1308,7 +1327,20 @@ def load_views(workspace) -> tuple[tuple[View, ...], list[str]]:
     error = lambda message: workspace.source_map.error(declaration, message)
     factory = workspace.export(registration.register, declaration=declaration)
     try:
-        result = factory(workspace)
+        if provider is None:
+            result = factory(workspace)
+        else:
+            from .config import _capture_workspace_inputs
+            with _capture_workspace_inputs(workspace.root) as reads:
+                result = factory(workspace)
+            # Accumulate, rather than replace: cache hits on a subsequent
+            # registration do not establish that the earlier read is fresh.
+            retained = {path: set(versions) for path, versions in
+                        workspace._registration_input_reads.items()}
+            for path, versions in reads.items():
+                retained.setdefault(path, set()).update(versions)
+            object.__setattr__(workspace, "_registration_input_reads", MappingProxyType({
+                path: frozenset(versions) for path, versions in retained.items()}))
     except FileNotFoundError as exc:
         located = error(f"cannot load adapter {workspace.config.adapters.module}: {exc}")
         if provider is not None:

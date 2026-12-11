@@ -319,7 +319,8 @@ def plant_source_regions(root):
     (root / "workspace.py").write_text(ADAPTER + REGION_ADAPTER, encoding="utf-8")
 
 
-def plant_content_dependency(root, *, grow=False, reverse=False, other_shift=False):
+def plant_content_dependency(root, *, grow=False, reverse=False, other_shift=False,
+                             captured_path=False):
     # The stale and current bodies can have the same line count; a fix that
     # refreshes source renderers only when coordinates move misses this case.
     overview = ("<!-- block:overview:start -->\n"
@@ -337,6 +338,12 @@ def plant_content_dependency(root, *, grow=False, reverse=False, other_shift=Fal
     body = "current summary\n" + ("extra summary line\n" if grow else "")
     (root / "summary-source.md").write_text(body, encoding="utf-8")
     adapter = DEPENDENCY_ADAPTER
+    if captured_path:
+        adapter = adapter.replace("    def overview(root):",
+                                  '    summary_path = workspace.root / "summary.md"\n'
+                                  "    def overview(root):")
+        adapter = adapter.replace('(root / "summary.md").read_text',
+                                  'summary_path.read_text')
     if reverse:
         adapter = adapter.replace("(summary_view, overview_view)",
                                   "(overview_view, summary_view)")
@@ -490,6 +497,11 @@ def plant_occurrences(root, mode, outcomes, movement="none"):
 
 SEPARATE_DEPENDENCY = '''
 from pathlib import Path
+from functools import lru_cache
+@lru_cache(maxsize=None)
+def captured_summary(root):
+    return (root / "summary.md").read_text(encoding="utf-8").split("\\n", 1)[1]
+
 if MODULE_CAPTURE:
     MODULE_SUMMARY = (Path(__file__).parent / "summary.md").read_text(
         encoding="utf-8").split("\\n", 1)[1]
@@ -499,12 +511,14 @@ def register_views(workspace):
     registered, errors = _separate_views(workspace)
     def summary(root):
         return (root / "summary-source.md").read_text(encoding="utf-8")
-    if CAPTURE:
+    if CACHED_CAPTURE:
+        captured = captured_summary(workspace.root)
+    elif CAPTURE:
         captured = (workspace.root / "summary.md").read_text(encoding="utf-8").split("\\n", 1)[1]
     def overview(root):
         if MODULE_CAPTURE:
             return MODULE_SUMMARY
-        return captured if CAPTURE else (root / "summary.md").read_text(encoding="utf-8").split("\\n", 1)[1]
+        return captured if (CAPTURE or CACHED_CAPTURE) else (root / "summary.md").read_text(encoding="utf-8").split("\\n", 1)[1]
     summary_view = View("summary", ("summary-source.md",), "summary.md", summary)
     overview_view = View("overview", ("summary.md",), "overview.md", overview)
     extra = (overview_view, summary_view) if REVERSE else (summary_view, overview_view)
@@ -515,7 +529,8 @@ def register_views(workspace):
 
 
 def plant_separate_dependency(root, *, reverse=False, capture=False, missing=False,
-                              grow=False, shift=False, module_capture=False):
+                              grow=False, shift=False, module_capture=False,
+                              cached_capture=False):
     if not missing:
         (root / "summary.md").write_text(
             "<!-- Generated view: summary; sources: summary-source.md. Do not edit. -->\n"
@@ -529,6 +544,7 @@ def plant_separate_dependency(root, *, reverse=False, capture=False, missing=Fal
     (root / "workspace.py").write_text(
         ADAPTER + REGION_HELPER
         + f"\nREVERSE={reverse!r}\nCAPTURE={capture!r}\nSHIFT={shift!r}\nMODULE_CAPTURE={module_capture!r}\n"
+        + f"CACHED_CAPTURE={cached_capture!r}\n"
         + SEPARATE_DEPENDENCY, encoding="utf-8")
 
 
@@ -654,9 +670,9 @@ def allow_row(owner, row):
         append_adapter(root, f"\nallow_row.otto_coordinate_independent = {marker!r}\n")
 
 
-def plant_gate_dependency(root, *, grow, grandfather=False):
+def plant_gate_dependency(root, *, grow, grandfather=False, captured_path=False):
     """The producer must run before the source-region consumer."""
-    initial, body = plant_content_dependency(root, grow=grow)
+    initial, body = plant_content_dependency(root, grow=grow, captured_path=captured_path)
     append_coordinate_gate(root)
     # Include both an existing would-be overwrite and absent generated files.
     (root / "edges.md").write_text("stale edge output\n", encoding="utf-8")
@@ -689,6 +705,68 @@ def allow_row(owner, row):
     return _original_f3_gate(owner, row)
 allow_row.otto_coordinate_independent = True
 ''')
+
+
+def plant_cached_registration(root, *, changed):
+    plant_separate_dependency(root, cached_capture=True)
+    if not changed:
+        (root / "summary-source.md").write_text("old summary\n", encoding="utf-8")
+    append_adapter(root, '''
+_original_n1_gate = allow_row
+n1_gate_calls = {}
+def allow_row(owner, row):
+    n1_gate_calls[row.key] = n1_gate_calls.get(row.key, 0) + 1
+    assert n1_gate_calls[row.key] == 1
+    return _original_n1_gate(owner, row)
+allow_row.otto_coordinate_independent = True
+''')
+
+
+def plant_late_settlement_refusal(root, *, grandfather=False, provisional=False,
+                                  private=False):
+    if private:
+        # A nonmoving candidate can reach final-byte grandfather
+        # reconsideration, then fail a retained-input witness. Its
+        # diagnostics must not be published with the unchanged real tree.
+        assert grandfather
+        plant_gate_dependency(root, grow=False, captured_path=True)
+        append_adapter(root, '''
+from pathlib import Path
+_old_summary = (Path(__file__).parent / "summary.md").read_text(encoding="utf-8")
+''')
+    elif provisional:
+        plant_content_dependency(root, reverse=True, other_shift=True)
+        # Place the independent growing region before the refused critique,
+        # so the first pass certifies new diagnostic coordinates even
+        # though the forward content dependency cannot settle.
+        path = root / ROW_PATH
+        extra = "\n<!-- block:extra:start -->\n<!-- block:extra:end -->\n"
+        text = path.read_text(encoding="utf-8").replace(extra, "", 1)
+        path.write_text(text.replace("\n## Critiques", extra + "\n## Critiques", 1),
+                        encoding="utf-8")
+    else:
+        plant_coordinate_dependency(root, capture=False, unstable=True)
+    path = root / ROW_PATH
+    initial = path.read_text(encoding="utf-8").replace("| #10 |", REFUSED + "| #10 |", 1)
+    path.write_text(initial, encoding="utf-8")
+    append_adapter(root, '''
+_original_n3_gate = allow_row
+n3_gate_calls = {}
+def allow_row(owner, row):
+    n3_gate_calls[row.key] = n3_gate_calls.get(row.key, 0) + 1
+    assert n3_gate_calls[row.key] == 1
+    allowed = _original_n3_gate(owner, row)
+    # The invalid role is refused by the evaluator, not by this gate.
+    return allowed or row.key == "refused"
+if getattr(_original_n3_gate, "otto_coordinate_independent", False) is True:
+    allow_row.otto_coordinate_independent = True
+''')
+    if grandfather:
+        (root / "inventory.json").write_text(json.dumps({
+            ROW_PATH: hashlib.sha256(initial.encode("utf-8")).hexdigest()}),
+            encoding="utf-8")
+        configure(root, grandfather=True)
+    return initial
 
 
 class DeclaredFrontDoorTests(unittest.TestCase):
@@ -1366,6 +1444,155 @@ def explicit_checks(workspace):
                     self.assertEqual(module.loads, 1)
                     self.assertEqual(module.table_loads, 1)
 
+    def test_initial_registration_cached_input_witness(self):
+        for changed in (False, True):
+            with self.subTest(changed=changed):
+                with tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory)
+                    make_workspace(root)
+                    plant_cached_registration(root, changed=changed)
+                    workspace = load_workspace(root)
+                    module = workspace._module
+                    # The first registration performs the canonical identity
+                    # load AND caches the generated dependency's actual bytes.
+                    registry, errors = views.load_views(workspace)
+                    self.assertEqual(errors, [])
+                    batch = load_records(workspace)
+                    self.assertEqual(module.captured_summary.cache_info().misses, 1)
+                    self.assertEqual(module.captured_summary.cache_info().hits, 0)
+                    self.assertNotIn("summary.md", workspace._adapter_input_reads)
+                    self.assertIn("summary.md", workspace._registration_input_reads)
+                    self.assertNotIn(ROW_PATH, workspace._registration_input_reads)
+                    if changed:
+                        with self.assertRaisesRegex(views.ViewDependencyError,
+                                                    r"summary\.md: cannot settle .*registration inputs.*captured input changed"):
+                            views.sync(root, registry)
+                        self.assertIn("current summary", (root / "summary.md").read_text())
+                        self.assertIn("old summary", (root / "overview.md").read_text())
+                        fresh = load_workspace(root)
+                        fresh_registry, errors = views.load_views(fresh)
+                        self.assertTrue(views.check_registered(fresh, fresh_registry, errors))
+                    else:
+                        views.sync(root, registry)
+                        self.assertIn("old summary", (root / "overview.md").read_text())
+                        self.assertIs(load_records(workspace), batch)
+                        before = workspace_tree(root)
+                        self.assertEqual(views.sync(root, registry), [])
+                        self.assertEqual(workspace_tree(root), before)
+                        fresh = load_workspace(root)
+                        fresh_registry, errors = views.load_views(fresh)
+                        self.assertEqual(views.check_registered(fresh, fresh_registry, errors), [])
+                    # Re-registration actually hit the retained cache; no
+                    # per-registration module/identity reload masks this case.
+                    self.assertGreaterEqual(module.captured_summary.cache_info().hits, 1)
+                    self.assertEqual(module.captured_summary.cache_info().misses, 1)
+                    self.assertIs(workspace._module, module)
+                    self.assertEqual(module.loads, 1)
+                    self.assertEqual(module.table_loads, 1)
+                    self.assertEqual(module.n1_gate_calls, {"valid": 1, "local-gated": 1})
+
+    def test_private_layout_live_captured_path(self):
+        from otto.ids import LocatedError
+        for grandfather in (False, True):
+            for grow in (False, True):
+                with self.subTest(grandfather=grandfather, grow=grow):
+                    with tempfile.TemporaryDirectory() as directory:
+                        root = Path(directory)
+                        make_workspace(root)
+                        initial, body = plant_gate_dependency(
+                            root, grow=grow, grandfather=grandfather, captured_path=True)
+                        before = workspace_tree(root)
+                        workspace = load_workspace(root)
+                        module = workspace._module
+                        registry, errors = views.load_views(workspace)
+                        self.assertEqual(errors, [])
+                        batch = load_records(workspace)
+                        if grow:
+                            with self.assertRaisesRegex(LocatedError, "otto_coordinate_independent=True"):
+                                views.sync(root, registry)
+                            self.assertEqual(workspace_tree(root), before)
+                        else:
+                            views.sync(root, registry)
+                            final = (root / ROW_PATH).read_text(encoding="utf-8")
+                            self.assertIn(body, final)
+                            self.assertIn(body, (root / "summary.md").read_text(encoding="utf-8"))
+                            self.assertNotIn("old summary", final)
+                            self.assertEqual(row_line(final, "| valid |"),
+                                             row_line(initial, "| valid |"))
+                            self.assertIs(load_records(workspace), batch)
+                            self.assertEqual(workspace._declared_provider.findings(), [])
+                            fresh = load_workspace(root)
+                            fresh_registry, errors = views.load_views(fresh)
+                            self.assertEqual(views.check_registered(fresh, fresh_registry, errors), [])
+                            settled = workspace_tree(root)
+                            self.assertEqual(views.sync(root, fresh_registry), [])
+                            self.assertEqual(workspace_tree(root), settled)
+                        self.assertIs(workspace._module, module)
+                        self.assertEqual(workspace.root, root.resolve())
+                        self.assertEqual(module.loads, 1)
+                        self.assertEqual(module.table_loads, 1)
+                        self.assertEqual(module.coordinate_gate_calls,
+                                         {"valid": 1, "local-gated": 1})
+
+    def test_late_refusal_uses_latest_certified_diagnostics(self):
+        from argparse import Namespace
+        from otto.cli import _dispatch
+        for grandfather in (False, True):
+            for provisional in (False, True):
+                with self.subTest(grandfather=grandfather, provisional=provisional):
+                    with tempfile.TemporaryDirectory() as directory:
+                        root = Path(directory)
+                        make_workspace(root)
+                        initial = plant_late_settlement_refusal(
+                            root, grandfather=grandfather, provisional=provisional)
+                        workspace = load_workspace(root)
+                        provider = workspace._declared_provider
+                        initial_finding = diagnostic(initial).removeprefix("ERROR declared-tables: ")
+                        self.assertEqual(provider.findings(), [] if grandfather else [initial_finding])
+                        output = io.StringIO()
+                        with redirect_stdout(output):
+                            with self.assertRaises(views.ViewDependencyError):
+                                _dispatch(Namespace(command="views"), workspace)
+                        final = (root / ROW_PATH).read_text(encoding="utf-8")
+                        expected = diagnostic(final)
+                        self.assertNotEqual(expected, diagnostic(initial))
+                        self.assertEqual(output.getvalue().splitlines(), [expected])
+                        self.assertEqual(provider.certified_findings(),
+                                         (expected.removeprefix("ERROR declared-tables: "),))
+                        self.assertEqual(workspace._module.loads, 1)
+                        self.assertEqual(workspace._module.table_loads, 1)
+                        self.assertEqual(workspace._module.n3_gate_calls,
+                                         {"valid": 1, "refused": 1, "local-gated": 1})
+                        with self.assertRaises(views.ViewDependencyError):
+                            load_records(workspace)
+                        fresh = load_workspace(root)
+                        self.assertEqual(fresh._declared_provider.findings(),
+                                         [expected.removeprefix("ERROR declared-tables: ")])
+                        for name in TARGETS:
+                            if (root / name).exists():
+                                self.assertNotIn("refused", (root / name).read_text(encoding="utf-8"))
+
+    def test_private_refusal_does_not_publish_candidate_diagnostics(self):
+        from argparse import Namespace
+        from otto.cli import _dispatch
+        initial = plant_late_settlement_refusal(self.root, grandfather=True, private=True)
+        workspace = load_workspace(self.root)
+        provider = workspace._declared_provider
+        self.assertEqual(provider.findings(), [])
+        self.assertEqual(provider._evaluation.errors,
+                         [diagnostic(initial).removeprefix("ERROR declared-tables: ")])
+        before = workspace_tree(self.root)
+        output = io.StringIO()
+        with redirect_stdout(output):
+            with self.assertRaisesRegex(views.ViewDependencyError, "captured input changed"):
+                _dispatch(Namespace(command="views"), workspace)
+        self.assertEqual(output.getvalue(), "")
+        self.assertEqual(provider.certified_findings(), ())
+        self.assertEqual(workspace_tree(self.root), before)
+        self.assertEqual(workspace._module.loads, 1)
+        self.assertEqual(workspace._module.n3_gate_calls,
+                         {"valid": 1, "refused": 1, "local-gated": 1})
+
     def test_initial_registration_refusal_retains_authoritative_diagnostic(self):
         from argparse import Namespace
         from otto.cli import _dispatch
@@ -1901,6 +2128,76 @@ class InstalledFrontDoorTests(unittest.TestCase):
                         self.assert_installed_settled(run, root)
                         self.assertIn("current summary" if changed else "old summary",
                                       (root / "overview.md").read_text())
+
+    def test_installed_cached_registration_dependency(self):
+        for nested in (False, True):
+            for changed in (False, True):
+                with self.subTest(nested=nested, changed=changed):
+                    repo, root = self.new(f"cached-registration-{nested}-{changed}", nested)
+                    plant_cached_registration(root, changed=changed)
+                    run = lambda *args: self.invoke(self.candidate, repo, root, *args)
+                    if changed:
+                        result = run("views", "generate")
+                        self.assertNotEqual(result[0], 0, result)
+                        self.assertIn("summary.md: cannot settle", result[1] + result[2])
+                        self.assertIn("registration inputs", result[1] + result[2])
+                        self.assertNotEqual(run("check")[0], 0)
+                    else:
+                        self.assert_installed_settled(run, root)
+                        self.assertIn("old summary", (root / "overview.md").read_text())
+
+    def test_installed_private_layout_live_captured_path(self):
+        for nested in (False, True):
+            for grandfather in (False, True):
+                for grow in (False, True):
+                    with self.subTest(nested=nested, grandfather=grandfather, grow=grow):
+                        repo, root = self.new(f"live-path-{nested}-{grandfather}-{grow}", nested)
+                        initial, body = plant_gate_dependency(
+                            root, grow=grow, grandfather=grandfather, captured_path=True)
+                        run = lambda *args: self.invoke(self.candidate, repo, root, *args)
+                        if grow:
+                            before = workspace_tree(root)
+                            result = run("views", "generate")
+                            self.assertNotEqual(result[0], 0, result)
+                            self.assertIn("otto_coordinate_independent=True", result[1] + result[2])
+                            self.assertEqual(workspace_tree(root), before)
+                        else:
+                            self.assert_installed_settled(run, root)
+                            final = (root / ROW_PATH).read_text(encoding="utf-8")
+                            self.assertIn(body, final)
+                            self.assertNotIn("old summary", final)
+                            self.assertEqual(row_line(final, "| valid |"),
+                                             row_line(initial, "| valid |"))
+
+    def test_installed_late_settlement_diagnostic_provenance(self):
+        for nested in (False, True):
+            for grandfather in (False, True):
+                for provisional in (False, True):
+                    with self.subTest(nested=nested, grandfather=grandfather, provisional=provisional):
+                        repo, root = self.new(
+                            f"late-diagnostics-{nested}-{grandfather}-{provisional}", nested)
+                        initial = plant_late_settlement_refusal(
+                            root, grandfather=grandfather, provisional=provisional)
+                        run = lambda *args: self.invoke(self.candidate, repo, root, *args)
+                        result = run("views", "generate")
+                        self.assertNotEqual(result[0], 0, result)
+                        final = (root / ROW_PATH).read_text(encoding="utf-8")
+                        expected = diagnostic(final)
+                        self.assertNotEqual(expected, diagnostic(initial))
+                        self.assertEqual(result[1].splitlines(), [expected])
+                        checked = run("check")
+                        self.assertNotEqual(checked[0], 0, checked)
+                        self.assertIn(expected, checked[1].splitlines())
+                        self.assertNotIn(diagnostic(initial), checked[1].splitlines())
+            with self.subTest(nested=nested, private=True):
+                repo, root = self.new(f"private-diagnostics-{nested}", nested)
+                plant_late_settlement_refusal(root, grandfather=True, private=True)
+                before = workspace_tree(root)
+                result = self.invoke(self.candidate, repo, root, "views", "generate")
+                self.assertNotEqual(result[0], 0, result)
+                self.assertIn("captured input changed", result[1] + result[2])
+                self.assertEqual(result[1], "")
+                self.assertEqual(workspace_tree(root), before)
 
     def test_installed_initial_registration_refusal_retains_diagnostic(self):
         for nested in (False, True):
