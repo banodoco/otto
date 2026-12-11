@@ -100,6 +100,61 @@ class KnownRedDeclaration:
 
 
 @dataclass(frozen=True)
+class Route:
+    """One dispatchable route: host/account/model with its own limit and state (TD-2a)."""
+    id: str
+    source: str
+    host: str
+    account: str
+    model_binding: str
+    allowed_work: tuple[str, ...]
+    capabilities: tuple[str, ...]
+    limit: object
+    state: str
+    fallback: str
+    until: str | None = None
+
+    def __post_init__(self):
+        object.__setattr__(self, "allowed_work", tuple(self.allowed_work))
+        object.__setattr__(self, "capabilities", tuple(self.capabilities))
+
+    def __getitem__(self, key):
+        return getattr(self, key)
+
+
+@dataclass(frozen=True)
+class Pool:
+    """One serialized capacity pool carrying pool-local lane/start limits (TD-2a)."""
+    id: str
+    source: str
+    routes: tuple[str, ...]
+    limit: object
+    coordinator_binding: str
+    store: str
+    custody_lock_dir: str
+    lane_limits: Mapping
+    new_starts_per_slot: Mapping
+
+    def __post_init__(self):
+        object.__setattr__(self, "routes", tuple(self.routes))
+        object.__setattr__(self, "lane_limits", frozen(self.lane_limits))
+        object.__setattr__(self, "new_starts_per_slot", frozen(self.new_starts_per_slot))
+
+    def __getitem__(self, key):
+        return getattr(self, key)
+
+
+@dataclass(frozen=True)
+class CadenceReference:
+    """A reference to HB-3's one slot table; no copied minutes (TD-2a)."""
+    source: str
+    slot_table: str
+
+    def __getitem__(self, key):
+        return getattr(self, key)
+
+
+@dataclass(frozen=True)
 class DispatchManifest:
     path: str
     bindings: Mapping
@@ -245,6 +300,133 @@ def parse_health_thresholds(raw, source):
     p.text(row["source"], ("health", "source"))
     p.rule(row["thresholds"], ("health", "thresholds"))
     return frozen(row)
+
+
+def parse_cadence_reference(raw, source):
+    """The single HB-3 slot-table reference; cadence values stay in HB-3."""
+    p = Parser(source)
+    row = p.table(raw, ("cadence",), {"source", "slot_table"})
+    p.text(row["source"], ("cadence", "source"))
+    p.rule(row["slot_table"], ("cadence", "slot_table"))
+    return CadenceReference(row["source"], row["slot_table"])
+
+
+def _canonical_lane(name):
+    return name if name.startswith("lane:") else "lane:" + name
+
+
+def parse_routes(raw, source):
+    """Closed route declarations; a held-until route carries its UTC instant."""
+    p = Parser(source)
+    result = {}
+    for ident, (key, row) in p.named(raw, "routes",
+            {"host", "account", "model_binding", "allowed_work", "capabilities",
+             "limit", "state", "fallback"}, {"until"}).items():
+        for k in ("host", "account", "model_binding", "state", "fallback"):
+            p.text(row[k], (*key, k), _ID)
+        allowed = p.strings(row["allowed_work"], (*key, "allowed_work"))
+        capabilities = p.strings(row["capabilities"], (*key, "capabilities"), nonempty=False)
+        p.limit(row["limit"], (*key, "limit"))
+        if row["state"] not in {"available", "limited", "held-until"} \
+                or ("until" in row) != (row["state"] == "held-until"):
+            p.fail((*key, "state"), "invalid route state/until")
+        until = None
+        if "until" in row:
+            from .dispatch_types import utc
+            try:
+                until = utc(row["until"]).isoformat().replace("+00:00", "Z")
+            except (ValueError, TypeError) as exc:
+                p.fail((*key, "until"), str(exc))
+        result[ident] = Route(ident, row["source"], row["host"], row["account"],
+                              row["model_binding"], allowed, capabilities,
+                              row["limit"], row["state"], row["fallback"], until)
+    for ident, route in result.items():
+        if route.fallback not in result:
+            p.fail(("routes", ident, "fallback"),
+                   f"fallback route {route.fallback!r} is not declared")
+    return frozen(result)
+
+
+def parse_pools(raw, source, routes=None):
+    """Closed pool declarations plus the RS1.5 topology validator (TD-2a).
+
+    One pool per canonical route/account; pool-local lane and new-start
+    limits are explicit maps keyed by canonical lane; no limit is shared
+    across independent pools and no global limit declaration exists in
+    the closed schema. Every lane named in one pool-local map must be
+    named in the other, so a lane that can allocate in the pool has an
+    explicit entry in both. TD-2b revalidates the verified coordinator,
+    store and custody identities behind these declarations.
+    """
+    p = Parser(source)
+    result = {}
+    route_owner = {}
+    account_owner = {}
+    stores = {}
+    custody_dirs = {}
+    for ident, (key, row) in p.named(raw, "pools",
+            {"routes", "limit", "coordinator_binding", "store", "custody_lock_dir",
+             "lane_limits", "new_starts_per_slot"}).items():
+        members = p.strings(row["routes"], (*key, "routes"), pattern=_ID)
+        p.limit(row["limit"], (*key, "limit"))
+        for k in ("coordinator_binding", "store", "custody_lock_dir"):
+            p.text(row[k], (*key, k))
+        for k in ("store", "custody_lock_dir"):
+            path = Path(row[k])
+            if path.is_absolute() or ".." in path.parts or path == Path("."):
+                p.fail((*key, k), "expected contained durable path")
+        lane_maps = {}
+        for k in ("lane_limits", "new_starts_per_slot"):
+            if not isinstance(row[k], dict):
+                p.fail((*key, k), "expected pool-local map")
+            seen = {}
+            for lane, limit in row[k].items():
+                p.text(lane, (*key, k, lane), _ID)
+                p.limit(limit, (*key, k, lane))
+                canonical = _canonical_lane(lane)
+                if canonical in seen:
+                    p.fail((*key, k, lane),
+                           f"aliased duplicate lane {lane!r} in pool-local map")
+                seen[canonical] = lane
+            lane_maps[k] = seen
+        if set(lane_maps["lane_limits"]) != set(lane_maps["new_starts_per_slot"]):
+            p.fail(key, "each lane in a pool needs an explicit entry in both "
+                        "lane_limits and new_starts_per_slot")
+        for route_id in members:
+            if route_id in route_owner:
+                p.fail((*key, "routes"),
+                       f"overlapping-capacity-pools: route {route_id!r} is already "
+                       f"in pool {route_owner[route_id]!r}")
+            route_owner[route_id] = ident
+            if routes is not None and route_id in routes:
+                account = routes[route_id].account
+                if account in account_owner and account_owner[account] != ident:
+                    p.fail((*key, "routes"),
+                           f"overlapping-capacity-pools: account {account!r} is "
+                           f"already in pool {account_owner[account]!r}")
+                account_owner[account] = ident
+            if routes is not None and route_id not in routes:
+                p.fail((*key, "routes"), f"pool names undeclared route {route_id!r}")
+        if row["store"] in stores:
+            p.fail((*key, "store"),
+                   f"capacity store {row['store']!r} is already used by pool "
+                   f"{stores[row['store']]!r}")
+        stores[row["store"]] = ident
+        custody_dirs.setdefault(row["custody_lock_dir"], ident)
+        if len(custody_dirs) > 1:
+            p.fail((*key, "custody_lock_dir"),
+                   "all pools in a workspace share one custody_lock_dir")
+        result[ident] = Pool(ident, row["source"], members, row["limit"],
+                             row["coordinator_binding"], row["store"],
+                             row["custody_lock_dir"], frozen(row["lane_limits"]),
+                             frozen(row["new_starts_per_slot"]))
+    if routes:
+        for route_id in routes:
+            if route_id not in route_owner:
+                p.fail(("routes", route_id),
+                       f"route {route_id!r} belongs to no pool; every dispatchable "
+                       f"route belongs to exactly one pool")
+    return frozen(result)
 
 
 def parse_views(raw, source):
@@ -425,42 +607,8 @@ def parse_manifest(raw, source):
     if readiness["condition_decision"] != "condition-confirmed" or "condition-confirmed" not in decisions:
         p.fail(("readiness", "condition_decision"), "manual readiness must bind the declared condition-confirmed kind")
 
-    routes, pools = {}, {}
-    for ident, (key, row) in p.named(raw.get("routes", []), "routes",
-            {"host", "account", "model_binding", "allowed_work", "capabilities", "limit", "state", "fallback"},
-            {"until"}).items():
-        for k in ("host", "account", "model_binding", "state", "fallback"):
-            p.text(row[k], (*key, k), _ID)
-        p.strings(row["allowed_work"], (*key, "allowed_work"))
-        p.strings(row["capabilities"], (*key, "capabilities"), nonempty=False)
-        p.limit(row["limit"], (*key, "limit"))
-        if row["state"] not in {"available", "limited", "held-until"} or ("until" in row) != (row["state"] == "held-until"):
-            p.fail((*key, "state"), "invalid route state/until")
-        if "until" in row:
-            from .dispatch_types import utc
-            try:
-                utc(row["until"])
-            except (ValueError, TypeError) as exc:
-                p.fail((*key, "until"), str(exc))
-        routes[ident] = row
-    for ident, (key, row) in p.named(raw.get("pools", []), "pools",
-            {"routes", "limit", "coordinator_binding", "store", "custody_lock_dir",
-             "lane_limits", "new_starts_per_slot"}).items():
-        p.strings(row["routes"], (*key, "routes"), pattern=_ID)
-        p.limit(row["limit"], (*key, "limit"))
-        for k in ("coordinator_binding", "store", "custody_lock_dir"):
-            p.text(row[k], (*key, k))
-        for k in ("store", "custody_lock_dir"):
-            path = Path(row[k])
-            if path.is_absolute() or ".." in path.parts or path == Path("."):
-                p.fail((*key, k), "expected contained durable path")
-        for k in ("lane_limits", "new_starts_per_slot"):
-            if not isinstance(row[k], dict):
-                p.fail((*key, k), "expected pool-local map")
-            for lane, limit in row[k].items():
-                p.text(lane, (*key, k, lane), _ID)
-                p.limit(limit, (*key, k, lane))
-        pools[ident] = row
+    routes = parse_routes(raw.get("routes", []), source)
+    pools = parse_pools(raw.get("pools", []), source, routes)
 
     known_red = parse_known_red(raw["known_red"], source) if "known_red" in raw else None
     if known_red is not None and "known-red" in decisions:
@@ -469,10 +617,7 @@ def parse_manifest(raw, source):
                    "known-red matcher must bind the declared known-red resolver")
     other = {}
     if "cadence" in raw:
-        row = p.table(raw["cadence"], ("cadence",), {"source", "slot_table"})
-        for k, v in row.items():
-            p.text(v, ("cadence", k))
-        other["cadence"] = row
+        other["cadence"] = parse_cadence_reference(raw["cadence"], source)
     if "health" in raw:
         other["health"] = parse_health_thresholds(raw["health"], source)
     other["views"] = parse_views(raw.get("views", []), source)
