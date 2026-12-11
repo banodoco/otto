@@ -1,4 +1,4 @@
-"""Check the dispatch-mechanism dispatcher and three last-read board cursors.
+"""Check the lane dispatcher and three last-read board cursors.
 
 Run immediately before the named action, including after a long proof. Supply
 the last comment actually read on each board as NUMBER=ID. Never copy a tip
@@ -23,6 +23,7 @@ else:
 LANES = {
     "boards-hosts-manager": (176, {"agent-hosts-and-boards": 132, "declared-workspace-shapes": 130}),
     "transitions-dispatch-manager": (175, {"declared-transitions": 131, "task-dispatch-and-flow": 177}),
+    "templates-dispatcher": (133, {"organisation-templates": 134, "software-development-template": 135}),
 }
 
 

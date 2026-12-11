@@ -6,7 +6,7 @@ A release groups accepted project outcomes, their lanes, qualification and adopt
 | --- | --- | --- | --- |
 | [Workspace delivery](workspace-delivery.md) | [workspace-delivery](workspace-delivery/briefs/workspace-delivery.md), board [#56](https://github.com/banodoco/otto/issues/56) | Foundation, release/lane delivery, contribution automation and change-aware validation | Closed; M2 released as Otto v0.4.0 |
 | [Dispatch mechanism](dispatch-mechanism.md) | [transitions-and-dispatch](dispatch-mechanism/briefs/transitions-and-dispatch.md), board [#175](https://github.com/banodoco/otto/issues/175); [boards-and-hosts](dispatch-mechanism/briefs/boards-and-hosts.md), board [#176](https://github.com/banodoco/otto/issues/176) | Declared transitions, task dispatch and flow; agent hosts and boards, declared workspace shapes | Active, second; both lanes active, [Lead transferred 11 December](https://github.com/banodoco/otto/issues/174#issuecomment-7633564116) |
-| [Organisations from Otto](organisations.md) | [templates](organisations/briefs/templates.md) | Software development template and organisation templates | Paused, fourth; starts after the dispatch mechanism's D1 package |
+| [Organisations from Otto](organisations.md) | [templates](organisations/briefs/templates.md) | Software development template and organisation templates | Contract preparation active on [#133](https://github.com/banodoco/otto/issues/133). Implementation waits for D1 |
 
 ## Release order
 
@@ -18,7 +18,7 @@ The owner set this order on 8 December 2026, replacing the order of 6 December. 
    - the foundation and contribution-automation steps (AD-2a, AD-RC, AD-2b, AD-3 and AD-G) land as astrid-dev changes in its Release 18;
    - each dispatch command family switches from shadow as the dispatch mechanism lands it, one family at a time ([otto#168](https://github.com/banodoco/otto/issues/168));
    - AD-4, adopting the release and lane workflow, moved to the software development template, so astrid-dev moves once.
-4. **[Organisations from Otto](organisations.md): paused.** It now holds the templates lane only: the software development template, and organisation templates' core (inherit by pin, upgrade with a preview). It starts after the dispatch mechanism's D1 package.
+4. **[Organisations from Otto](organisations.md)** has one [templates lane](organisations/briefs/templates.md). On 11 December the owner requested the dispatcher setup and start. Open the two read-only contracts, TM-1 and SW-1, in parallel. Keep implementation behind D1 and each project's dependencies. The release order, publication and consumer permissions are otherwise unchanged.
 
 **Deferred, in no release** (owner, 8 December 2026): [workspace management](../projects/workspace-management/plan.md), [guided organisation design](../projects/guided-organisation-design/plan.md), and publishing outside templates (organisation templates' TM-6). They return when there are more than about three workspaces.
 

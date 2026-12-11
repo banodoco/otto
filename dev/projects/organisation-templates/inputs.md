@@ -33,7 +33,7 @@
 
 **Review rounds:** RS1 and R, one round each (owner, 5 December 2026, in the planning session: "I agree with your recommendations on those open issues").
 
-**Run start:** Prepared — [templates lane](../../releases/organisations/briefs/templates.md) of the [organisations release](../../releases/organisations.md); waiting for the owner's go on that brief. The brief says when each card starts.
+**Run start:** The owner opened the [templates lane](../../releases/organisations/briefs/templates.md) of the [organisations release](../../releases/organisations.md) on 11 December 2026 for contract work. `templates-orchestrator` coordinates on [#133](https://github.com/banodoco/otto/issues/133) and gives each task its own `GO`. `templates-dispatcher` runs this project on [#134](https://github.com/banodoco/otto/issues/134) from `project/organisation-templates`. The Lead coordinates on [#174](https://github.com/banodoco/otto/issues/174). The first assignment is TM-1. Worker custody starts with its actual reservation.
 
 ## Owner decisions
 
@@ -47,7 +47,7 @@
 - astrid-dev `01f781b`;
 - Astrid Marketing `d81275f`.
 
-Recheck every identity at dispatch.
+Before dispatch, pin the exact current sources and check dependencies and permitted edits against the code. Record the inputs used in the contract. The dispatcher uses Codex Astra for S and X tasks and the declared reviewers, and Meta Muse Ember only for N tasks. Only RS1 and R have review rounds. The lane brief governs reservations, recovery and owner decisions.
 
 ## References
 

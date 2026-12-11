@@ -1,4 +1,4 @@
-"""One coordinator, independent callers, actual dispatch-mechanism packs."""
+"""One coordinator, independent callers, actual dispatch and templates packs."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stdout
 import io
@@ -33,12 +33,20 @@ class ReviewBudgetTests(unittest.TestCase):
         path = ROOT / "dev" / "projects" / project
         self.inputs = (path / "inputs.md").read_text(encoding="utf-8")
         tasks = (path / "tasks.md").read_text(encoding="utf-8")
-        # Model the moment before R even after the canonical pack closes.
+        # Model the point just before R whether or not a pack has run RS1
+        # yet. Leave all post-release tasks at their original open state.
         self.inputs = re.sub(r"\bR is consumed,? 1 of 1", "R is unused, 0 of 1", self.inputs)
-        self.tasks = "\n".join(
-            line.rstrip("|").rsplit("|", 1)[0] + "| [ ] rounds used: 0 of 1 |"
-            if line.startswith("| R ") else line.replace("| [ ]", "| [x]")
-            for line in tasks.splitlines())
+        self.inputs = re.sub(r"\bRS1 is unused,? 0 of 1", "RS1 is consumed 1 of 1", self.inputs)
+        before, final, after = tasks.partition("\n| R ")
+        if "[ ] rounds used: 0 of 1" in before:
+            board = {"organisation-templates": 134, "software-development-template": 135}[project]
+            before = before.replace("[ ] rounds used: 0 of 1",
+                                    f"[x] [ACCEPT](https://github.com/banodoco/otto/issues/"
+                                    f"{board}#issuecomment-99) rounds used: 1 of 1")
+        definition, _, later = after.partition("\n")
+        self.tasks = (before.replace("| [ ]", "| [x]") + final
+                      + definition.rstrip("|").rsplit("|", 1)[0] + "| [ ] rounds used: 0 of 1 |\n"
+                      + later)
         self.project = project
 
     def git(self, command, *args):
@@ -66,6 +74,41 @@ class ReviewBudgetTests(unittest.TestCase):
                     self.start(project=project, row="RS1")
                 self.assertTrue(self.start(project=project, reviewer=project)["launch"])
 
+    def test_templates_dependencies_and_independent_one_round_stops(self):
+        for project, first, dependency, excluded in (
+                ("organisation-templates", "TM-1", "TM-7", ("TM-6", "TM-8")),
+                ("software-development-template", "SW-1", "SW-8", ("SW-9", "SW-10", "SW-11"))):
+            with self.subTest(project=project):
+                self.load_pack(project)
+                self.inputs = "**Review rounds:** RS1 and R, one round each (owner, recorded)."
+                self.tasks = "\n".join(
+                    line.rstrip("|").rsplit("|", 1)[0] + "| [ ] rounds used: 0 of 1 |"
+                    if line.startswith("| RS1 ") else line for line in self.tasks.splitlines())
+                pending = self.tasks.replace("[x]", "[ ]")
+                with self.assertRaisesRegex(ValueError, first):
+                    budget.require_ready(pending, "RS1")
+                reviewer = project + "-first"
+                self.assertTrue(self.start(project=project, row="RS1", reviewer=reviewer)["launch"])
+                self.assertFalse(self.start(project=project, row="RS1", reviewer=reviewer)["launch"])
+                with self.assertRaisesRegex(ValueError, "RS1"):
+                    self.start(project=project, reviewer=project)
+                self.load_pack(project)
+                blocked = "\n".join(
+                    line.replace("[x]", "[ ]") if line.startswith(f"| {dependency} ") else line
+                    for line in self.tasks.splitlines())
+                with self.assertRaisesRegex(ValueError, dependency):
+                    budget.require_ready(blocked, "R")
+                # Deferred and post-release tasks do not block R.
+                excluded_rows = tuple(f"| {task} " for task in excluded)
+                self.tasks = "\n".join(
+                    line.replace("[x]", "[ ]") if line.startswith(excluded_rows) else line
+                    for line in self.tasks.splitlines())
+                with self.assertRaisesRegex(ValueError, "fresh reviewer"):
+                    self.start(project=project, reviewer=reviewer)
+                self.assertTrue(self.start(project=project, reviewer=project)["launch"])
+                with self.assertRaises(ValueError):
+                    self.start(project=project, reviewer=project + "-extra", round=2)
+
     def test_reject_ordinary_cards_aliases_and_forged_limits(self):
         for row in ("HB-3", "RS1.1", "proof", "R2", "r"):
             with self.assertRaises(ValueError):
@@ -90,7 +133,7 @@ class ReviewBudgetTests(unittest.TestCase):
             self.start()
 
     def test_a_real_stop_then_a_distinct_final_reviewer(self):
-        # Exercise the initial state before RS1, which has already run in all four packs.
+        # Exercise the initial state before RS1.
         self.inputs = "**Review rounds:** RS1 and R, one round each (owner, recorded)."
         self.tasks = "\n".join(
             line.rstrip("|").rsplit("|", 1)[0] + "| [ ] rounds used: 0 of 1 |"

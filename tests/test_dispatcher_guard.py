@@ -91,6 +91,26 @@ class DispatcherGuardTests(unittest.TestCase):
         self.assertIn("stale generation", self.call("check", 1, new, new_session).stderr)
         self.assertEqual(moved, self.success("check", 2, new, new_session))
 
+    def test_third_lane_checks_every_incumbent_not_just_highest_generation(self):
+        old = self.start(self.session)
+        self.success("bind", 0, old)
+        self.stop(old)
+        replacement_id = str(uuid4())
+        replacement = self.start(replacement_id)
+        self.success("transfer", 1, replacement, replacement_id)
+        peer_id = str(uuid4())
+        peer = self.start(peer_id)
+        self.success("bind", 0, peer, peer_id, "transitions-dispatch-manager")
+        templates = "templates-dispatcher"
+        # Generation one on the second lane still owns this process.
+        self.assertIn("another role", self.call("bind", 0, peer, peer_id, templates).stderr)
+        # A retired session id with a new verified process is no longer bound.
+        incumbent = self.start(self.session)
+        self.success("bind", 0, incumbent, self.session, templates)
+        self.success("check", 1, incumbent, self.session, templates)
+        self.stop(incumbent)
+        self.assertIn("another role", self.call("transfer", 1, peer, peer_id, templates).stderr)
+
     def test_racing_bind_and_resume_each_choose_one_winner(self):
         incumbent = self.start(self.session)
         with ThreadPoolExecutor(max_workers=2) as pool:

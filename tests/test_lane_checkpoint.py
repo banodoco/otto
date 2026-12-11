@@ -78,6 +78,26 @@ class CheckpointTests(unittest.TestCase):
         self.read.return_value = {"b174": issue(174, 1), "b175": issue(175, 2), "b177": issue(177, 3)}
         self.invoke("resume", "TD-3", "task-dispatch-and-flow", expected=0)
 
+    def test_templates_lane_uses_only_its_project_lane_and_shared_lead(self):
+        self.assertEqual(set(gate.LANES), set(gate.dispatcher_guard.ROLES))
+        self.assertEqual({slug for _, projects in gate.LANES.values() for slug in projects},
+                         set(gate.review_budget.PROJECTS))
+        self.identity.role = "templates-dispatcher"
+        self.identity.session = str(uuid4())
+        self.processes.return_value = ({123: "new"}, {123: {self.identity.session}})
+        gate.dispatcher_guard.guard(self.identity)
+        for project, task, board in (("organisation-templates", "TM-1", 134),
+                                     ("software-development-template", "SW-1", 135)):
+            with self.subTest(project=project):
+                self.seen = ["174=1", "133=2", f"{board}=3"]
+                self.read.return_value = {"b174": issue(174, 1), "b133": issue(133, 2),
+                                          f"b{board}": issue(board, 3)}
+                self.invoke("launch", task, project, expected=0)
+                self.assertIn("no per-card", self.invoke("review", task, project)["error"])
+                self.seen[-1] = ("135=3" if board == 134 else "134=3")
+                self.assertIn("expected exactly", self.invoke("launch", task, project)["error"])
+        self.assertIn("outside", self.invoke()["error"])
+
     def test_stale_board_links_all_unread_even_across_pages(self):
         self.boards["b174"] = issue(174, 7000000174, 8000000174)
         self.boards["b130"] = issue(130, 8000000131, previous="earlier")

@@ -10,12 +10,36 @@ Read the [release master](../../organisations.md), then your lane brief. This pa
 
 **Which source wins, for this release:** the lane brief, then this page, then Otto's guidance on main, then the astrid-dev pages. Otto's [operating contract](../../../../guidance/operating-contract.md) still decides authority. Where this page and Otto's guidance differ on a procedure (for example Otto's `run.yaml` or its "fill Run start first"), this page wins.
 
+## Templates local dispatcher
+
+For the [Templates lane](../briefs/templates.md) only, this procedure replaces the role, routing and launch examples below. Use the same Lead #174, one lane board #133, and project boards #134 (organisation-templates) and #135 (software-development-template). The old board titles and manager invitations are historical. Run two local OMP controllers, one orchestrator and one dispatcher. No browser, ChatGPT, per-project manager or automatic model substitution. Neither controller is an independent reviewer.
+
+Use the [launch checks](#dispatch-mechanism-launch-checks) with role `templates-dispatcher`. Read all applicable owner decisions and both project queues. Reconcile #174, #133 and the relevant project immediately before acting. Record the current dispatcher binding in the Lead's shared registry. Use the sole Lead checkout for review reservations.
+
+| Route | Local worker | Scope |
+| --- | --- | --- |
+| X | Codex Astra, high reasoning | Very hard work |
+| S | Codex Astra, extra high reasoning | Super hard work, including TM-1, SW-1 and declared review stages |
+| N | Meta Muse Ember 1.1 in Standard mode | Ordinary implementation and proof |
+| Other or unavailable | Hold that assignment and notify the orchestrator | Never fall back to a browser or unapproved spending |
+
+Use one isolated clone per writer from the reserved commit. Pin inputs and name the allowed files and proof in the assignment. For a read-only contract use Codex in read-only mode and capture the final Markdown outside the checkout. The dispatcher checks the result, places only that document at the assigned path and commits it on the task branch. For later implementation choose workspace-write only for the assigned clone. Keep repository publishing with the dispatcher. Examples for the two worker families follow.
+
+~~~sh
+codex exec -m gpt-6.3-astra -c 'model_reasoning_effort="xhigh"' -s read-only -C "$CLONE" -o "$RESULT" - < "$PROMPT"
+muse exec --provider meta --model muse-ember-1.1 --contributor-mode off --workspace "$CLONE" --max-model-steps 80 --prompt-file "$PROMPT" --json
+~~~
+
+For X set the effort to `high`. Keep worker session IDs, PIDs, logs, exit codes and exact heads in local run records. Resume the same author on a correction. Apply the existing Meta rate and spending limits to this lane, including its controllers. Stop before the 15 December 2026 23:59 Pacific cutoff without renewed authority. Never put credentials or private logs on the boards.
+
+Declare a worker started only after observing the process and model. Report delivery uncertainty and reconcile the same attempt. Check the diff, evidence citations, source and pinned workspace checks on the actual task and project merge commits. For a declared review, demand the assigned GO and unique reservation first. A HOLD consumes its round. Publish the evidence and route unresolved findings without opening another review.
+
 ## Bindings
 
 | astrid-dev concept | Here |
 | --- | --- |
 | Repository | banodoco/otto; workspace at `dev/`, package, tests and guidance at the repository root |
-| Release brief | [organisations](../../organisations.md); release lead `organisations-lead` |
+| Release brief | [organisations](../../organisations.md); release lead `otto-lead` |
 | Lane brief | `dev/releases/organisations/briefs/<lane>.md`; each included project's Run start points to it |
 | Plan and tasks | `dev/projects/<slug>/plan.md`, `inputs.md` and `tasks.md`; project slugs and task IDs such as DS-1, not plan numbers |
 | Release branch `release/<N>/main` | Otto main. Task branches `task/<slug>/<id>` merge into `project/<slug>`; accepted slices and finished projects land on main by PR, merged by the Lead. The lane orchestrator pushes each `project/<slug>` from main before its manager's `LAUNCH`. Task branches stay until their project lands; the Lead then deletes the merged ones |
@@ -243,7 +267,7 @@ For every ChatGPT browser action and relay recovery, follow astrid-dev's [Drive 
 
 The dispatch mechanism uses these checks before the manual actions described earlier on this page. [Check the assignment](../../../../guidance/workstreams/packet-dispatch.md#check-the-assignment-before-dispatch) before a GO or amendment. In particular, check that a required behavior can be implemented without touching an excluded interface. Bundle all known gaps in one decision for the same author. [Catch up after long checks](../../../../guidance/workstreams/check-in.md#act-on-current-instructions).
 
-The [review rules](../../../../guidance/workstreams/review.md#select-review-stop) and the [Lead decision](https://github.com/banodoco/otto/issues/174#issuecomment-7633564116) govern both lane dispatchers, including recovery. These release-specific commands supplement the manual board records above. Run them in the **one Lead-designated coordinator checkout** on the shared host. Use its absolute registry directory across sessions. A different clone has a different journal. If the registry, checkout or current identity is uncertain, stop and ask the Lead to reconcile. Never reinitialize a lost journal to recover an allowance.
+The [review rules](../../../../guidance/workstreams/review.md#select-review-stop) and the [Lead decision](https://github.com/banodoco/otto/issues/174#issuecomment-7633564116) govern all three lane dispatchers, including recovery. These release-specific commands supplement the manual board records above. Run them in the **one Lead-designated coordinator checkout** on the shared host. Use its absolute registry directory across sessions. A different clone has a different journal. If the registry, checkout or current identity is uncertain, stop and ask the Lead to reconcile. Never reinitialize a lost journal to recover an allowance.
 
 1. Fetch origin. Immediately before a launch, resume, promotion or review request, run the checkpoint below in the shared checkout. It includes the dispatcher identity check. Use the actual role, generation and three comment IDs last read, including your own posts. For example, for DS-8 replace the values in capitals:
 
@@ -253,7 +277,7 @@ The [review rules](../../../../guidance/workstreams/review.md#select-review-stop
      --session UUID --pid PID --generation N --seen 174=LEAD 176=LANE 130=PROJECT
    ~~~
 
-   Select `launch`, `resume`, `promote` or `review`. Use #174 plus #176 and #130 (shapes) or #132 (hosts), or #174 plus #175 and #131 (transitions) or #177 (dispatch). On unread messages, read the returned links, reconcile superseding decisions, update the cursors and rerun. If GitHub cannot confirm freshness, hold that action and continue safe local checks. A successful result confirms only current cursors and binding. Check the actual GO, holds and reservations. It never authorizes a reviewer. Cite the checked cursors in the next normal STATUS.
+   Select `launch`, `resume`, `promote` or `review`. Use #174 plus #176 and #130 (shapes) or #132 (hosts), or #174 plus #175 and #131 (transitions) or #177 (dispatch). Templates uses #174 plus #133 and #134 (TM) or #135 (SW). On unread messages, read the returned links, reconcile superseding decisions, update the cursors and rerun. If GitHub cannot confirm freshness, hold that action and continue safe local checks. A successful result confirms only current cursors and binding. Check the actual GO, holds and reservations. It never authorizes a reviewer. Cite the checked cursors in the next normal STATUS.
 
    An initial `bind` uses generation 0 and a verified running process. Use `status ROLE --state-dir DIR` to inspect. A late check-in does not authorize recovery. After a confirmed stop and reconciled handover, only the Lead may use `resume` for the same session or `transfer` for a verified replacement, with the current generation and `--handoff REF`. Confirm the new binding before work.
 2. Ordinary cards get dispatcher diff inspection and the specified proof. For a declared review, confirm the orchestrator's GO and independence, then fetch the latest main and project branch from origin. Check that the selected project is in your lane. Use the same values through the verdict. The reviewer is a unique assigned name bound to the actual chat in its ACK.
