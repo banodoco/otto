@@ -137,10 +137,17 @@ def _parser() -> argparse.ArgumentParser:
     board_watch = board_commands.add_parser(
         "watch", help="perform one journalled watch poll; schedule subsequent polls at configured slots")
     _board_target(board_watch)
-    board_watch.add_argument("--state", type=Path, required=True,
-                             help="durable per-recipient delivery state file")
+    board_watch.add_argument("--state-dir", type=Path, required=True,
+                             help="existing omp-controller BindingStore directory")
+    board_watch.add_argument("--binding-id", required=True,
+                             help="exact existing controller binding")
+    board_watch.add_argument("--generation", type=int, required=True,
+                             help="expected binding generation; never follows a successor")
+    board_watch.add_argument("--watermark", action="append", default=[],
+                             metavar="ISSUE:COMMENT_ID",
+                             help="pre-launch watermark on first creation; repeatable")
     board_watch.add_argument("--capture-watermark", action="store_true",
-                             help="on first creation, save the pre-launch watermark in the state")
+                             help="on first creation, capture the watermark in BindingStore")
     board_watch.add_argument("--json", action="store_true")
 
     board_mark = board_commands.add_parser(
@@ -1210,9 +1217,7 @@ def _board_post(args) -> int:
 
 
 def _board_command(args) -> int:
-    """`otto board read|watch|watermark` (HB-2a). Read-only except watch's
-    own durable delivery-state file; no host adapter is configured here yet
-    (HB-3), so watch journals and reports pending instead of signalling."""
+    """Read-only observations, or watch through an exact controller binding."""
     from . import boards
 
     reader = boards.default_board_reader(cache_dir=args.cache_dir)
@@ -1275,16 +1280,34 @@ def _board_command(args) -> int:
                   f"misses={result.cache_stats['cache_misses']}")
         return 0
     # watch
+    from .hosts import Binding, BindingStore
+
+    if not args.to_session:
+        raise ValueError("board watch requires --to-session for the exact controller binding")
+    if not (args.state_dir / "hosts.json").is_file():
+        raise ValueError("board watch requires an existing --state-dir containing hosts.json")
+    if args.capture_watermark and args.watermark:
+        raise ValueError("use either --capture-watermark or --watermark")
+    binding = Binding(args.binding_id, "omp-controller", generation=args.generation,
+                      run=args.run, actor=args.recipient_role, session=args.to_session)
     state = boards.initial_delivery_state(
         repository=args.repo, root_issue=args.issue, run=args.run,
         recipient_role=args.recipient_role, recipient_session=args.to_session,
-        logical_board=args.board)
-    result = boards.watch_board_file(
-        reader, args.state, state, capture=args.capture_watermark, **policy)
+        logical_board=args.board, binding_generation=args.generation,
+        watermark=_board_marks(args.watermark))
+    result = boards.watch_board_binding(
+        reader, BindingStore(args.state_dir), binding, state,
+        capture=args.capture_watermark, **policy)
     if args.json:
         print(json.dumps({
             "outcome": result.outcome.status if result.outcome else None,
+            "binding": {"binding_id": binding.binding_id,
+                        "generation": binding.generation, "session": binding.session},
             "batch": [m.comment_id for m in result.batch],
+            "deliveries": [{"message_id": e.logical_id, "digest": e.digest,
+                            "state": e.state, "receipt": e.receipt}
+                           for e in result.state.journal
+                           if e.classification in (boards.ACTIONABLE, boards.DUPLICATE_LOGICAL)],
             "frontier": [result.state.frontier_segment,
                          result.state.frontier_comment_id],
             "scan": {str(k): v for k, v in result.state.scan.items()},
