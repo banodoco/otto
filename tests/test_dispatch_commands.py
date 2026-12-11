@@ -545,7 +545,7 @@ class CommandAssertions:
         p = {"version": 1, "event_id": "adopted-proof", "kind": "proof", "run": RUN,
              "task": TASK, "attempt": current.attempt, "actor": holder, "subject": holder,
              "causes": [], "data": data,
-             "observed_source": {"created_at": "2026-12-10T11:10:00Z"}}
+             "observed_source": {"created_at": "2026-12-10T11:00:00Z"}}
         native = f.rig.world.native_comments([p])[0]
         native["id"] = max(c["id"] for c in f.rig.world.native) + 1
         f.rig.world.native.append(native)

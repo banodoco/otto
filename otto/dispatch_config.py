@@ -289,9 +289,9 @@ def parse_command_decision_kinds(decisions, source):
             continue
         row = decisions[kind]
         if row.resolver != "dispatch." + kind:
-            p.fail(("decision_kinds", kind, "resolver"), "expected dispatch." + kind)
+            p.fail(("decision_kinds", kind, "resolver"), "resolver: expected dispatch." + kind)
         if any(not gate.startswith(prefix) for gate in row.allowed_gate_ids):
-            p.fail(("decision_kinds", kind, "allowed_gate_ids"), "gate must belong to " + prefix)
+            p.fail(("decision_kinds", kind, "allowed_gate_ids"), "allowed_gate_ids: gate must belong to " + prefix)
     return decisions
 
 

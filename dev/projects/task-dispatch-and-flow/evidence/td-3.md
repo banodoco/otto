@@ -113,3 +113,22 @@ The implementation following the completed 54-case map consumes the existing sha
 Implementation head before this evidence-only update: `ad13c915fe3aa3a75814a75ddf42f8c7d2d6dbd5`. The final pushed head is recorded on the project board; no runtime-tested head exists. The dispatcher must run all four exact checks on the final pushed head and merged head and resolve any test/implementation failures before treating this card as proved. Static inspection and selector presence alone are not runtime parity or acceptance proof.
 
 No live task operation was executed. No new branch, PR, rebase, force-push, or independent reviewer. Only the required main-record merge was made to the existing task branch.
+
+
+## Bounded dispatcher-RED correction
+
+Base: `9f806bba2df40bd68181fad94612b68f50950399`. [Lead reproduction and disposition 7637532027](https://github.com/banodoco/otto/issues/177#issuecomment-7637532027), replying to prior READY-PROOF 7637487007.
+
+Only the two specified causes are corrected: the adopted-proof fixture time is 11:00 UTC (equal to the generated-post fixture time; existing increasing native IDs retain causal order), and the two command decision-kind diagnostics explicitly name `resolver` and `allowed_gate_ids`. No production event timestamp, reducer, guard, reader, authority, send/retry behavior, or test assertion changed.
+
+| Exact command | Author rerun on correction | Dispatcher/Lead reproduction on base 9f806bb | Lead minimal disposable-copy check |
+| --- | --- | --- | --- |
+| `python3 -m unittest discover -s tests -p test_dispatch_commands.py` | NOT RUN; no exit/count | 67 run, 2 failures (65/67) | 67/67 passed |
+| `python3 -m unittest discover -s tests -p test_dispatch_decisions.py` | NOT RUN; no exit/count | 7 run, 1 failure (6/7) | 7/7 passed |
+| `python3 -m unittest discover -s tests -p test_dispatch_config.py` | NOT RUN; no exit/count | 21 run, 1 failure (20/21) | 21/21 passed |
+| `otto skills build` in `dev/` | NOT RUN; no exit | Not supplied for this correction | Not supplied |
+| `otto check` in `dev/` | NOT RUN; no exit | Not supplied for this correction | Not supplied |
+
+Author access preflight: `timeout 10 git ls-remote https://github.com/banodoco/otto.git HEAD` exit 128 (Could not resolve host github.com). No exact checkout available and no local `otto` executable. Connector listed no push workflow runs on the base, and the repository's two available Actions artifacts were SARIF reports for a different commit, not a checkout. The Lead's 95/95 is a separate disposable-copy result, not a runtime test of the pushed correction.
+
+Final pushed head is recorded in the accompanying board reply (the containing commit cannot name its own SHA). Author runtime-tested head: none. Verified main for dispatcher integration: `42a4293161c66803e691844b963faa609f83b8f6`; dispatcher must prove the exact corrected head and its merged-with-main head, retaining the existing branch merge. Integrated tested head: none as of this author handoff; no merge authorized before green. All prior proof claims remain subject to that proof.
