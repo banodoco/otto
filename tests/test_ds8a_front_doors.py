@@ -18,7 +18,7 @@ from otto.records import load_records
 from otto.tables import select_table
 
 SOURCE = Path(__file__).resolve().parents[1]
-BASE = "a98b7b7725422ff49a2c3c79fc426a319a395533"
+BASE = "4365cde1425bafee2ccabd50a6d9ba2b87a5b9dd"
 
 CONFIG = '''version = 1
 [workspace]
