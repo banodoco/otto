@@ -346,7 +346,7 @@ class ControllerHost(HostAdapter):
             raise ControllerError("OMP executable is unavailable")
         path = str(Path(path).resolve(strict=True))
         p = subprocess.run([path, "--version"], capture_output=True, timeout=5, check=False, text=True)
-        if p.returncode != 0 or not re.fullmatch(r"(?:omp\s+)?17\.4\.0", p.stdout.strip()):
+        if p.returncode != 0 or not re.fullmatch(r"(?:omp(?:/|\s+))?17\.4\.0", p.stdout.strip()):
             raise ControllerError("OMP version must be exactly 17.4.0")
         return path
 

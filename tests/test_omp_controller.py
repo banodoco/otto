@@ -28,7 +28,7 @@ RPC_FIXTURE = r'''
 import json, os, sys, time, uuid
 from pathlib import Path
 if sys.argv[1:] == ["--version"]:
-    print("17.4.0", flush=True)
+    print("omp/17.4.0", flush=True)
     sys.exit(0)
 assert sys.argv[1:4] == ["--mode", "rpc", "--resume"]
 path = Path(sys.argv[4])
@@ -87,7 +87,7 @@ class ControllerTransportTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix="otc-")
         self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name)
+        self.root = Path(self.tmp.name).resolve(strict=True)
         self.registry = self.root / "registry"
         self.registry.mkdir(mode=0o700)
         self.patch = patch.object(BindingStore, "_authority_dir", return_value=self.registry)
