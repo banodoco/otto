@@ -54,6 +54,9 @@ class RelationshipRow:
     role: str
     source_path: str
     source_line: int
+    # Only the validated declared-row emission seam sets this marker.
+    # An authored header/relationship edge keeps its ordinary pair identity.
+    declared_membership: bool = field(default=False, kw_only=True)
 
 
 @dataclass(frozen=True)

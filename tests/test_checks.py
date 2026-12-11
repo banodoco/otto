@@ -484,6 +484,68 @@ class DeclaredTableTests(unittest.TestCase):
                                   for declared, row in emitted.accepted_rows],
                                  [(table, "campaigns/tires.md", 8)])
 
+    def test_repeated_declared_memberships_preserve_roles_directions_and_locations(self):
+        from dataclasses import replace
+        from otto.relationships import RelationshipIndex, RelationshipSchema
+
+        # Outgoing critique/idea declarations and incoming frozen ledger
+        # declarations each repeat the same graph pair at distinct lines.
+        # The two issue spellings canonicalize to one endpoint, not one edge.
+        campaign_text = ("# Tires\n\n## Critiques\n\n"
+                         "| Issue | Note |\n| --- | --- |\n"
+                         "| #42 | first |\n"
+                         f"| {REPO}#42 | second |\n\n"
+                         "## Ideas\n\n| Issue | Note |\n| --- | --- |\n"
+                         "| #42 | different role |\n")
+        ledger_text = self.ledger_release("r1", "Frozen", [
+            "| #42 | Frozen on 2026-01-01 |\n",
+            f"| {REPO}#42 | Frozen on 2026-01-02 |\n",
+        ])
+        self.write("campaigns/tires.md", campaign_text)
+        workspace = self.workspace()
+        raw = load_records(workspace)
+        ideas = replace(CRITIQUES, name="ideas", heading="Ideas",
+                        relations=(checks.RowRelation("Issue", "raises", "idea"),))
+        tables = (CRITIQUES, ideas, LEDGER)
+        emitted = checks.emit_declared_tables(workspace, raw, tables)
+        campaign = RecordRef("campaign", "tires")
+        release = RecordRef("release", "r1")
+        issue = RecordRef("issue", f"{REPO}#42")
+        self.assertEqual(len(emitted.accepted_rows), 5)
+        self.assertEqual(len(emitted.relationships), 5)
+        self.assertTrue(all(r.declared_membership is True for r in emitted.relationships))
+        self.assertEqual(emitted.external_refs, (issue,))
+        self.assertEqual(emitted.records, raw.records)
+        expected = {
+            (campaign, "raises", issue, "critique", "campaigns/tires.md",
+             self.line_of(campaign_text, "| #42 | first |")),
+            (campaign, "raises", issue, "critique", "campaigns/tires.md",
+             self.line_of(campaign_text, f"| {REPO}#42 | second |")),
+            (campaign, "raises", issue, "idea", "campaigns/tires.md",
+             self.line_of(campaign_text, "| #42 | different role |")),
+            (issue, "listed-in", release, "frozen", "releases/r1.md",
+             self.line_of(ledger_text, "| #42 | Frozen on 2026-01-01 |")),
+            (issue, "listed-in", release, "frozen", "releases/r1.md",
+             self.line_of(ledger_text, f"| {REPO}#42 | Frozen on 2026-01-02 |")),
+        }
+        graph = RelationshipIndex.from_batch(
+            emitted, schema=RelationshipSchema.from_workspace(workspace))
+        self.assertEqual(len(graph.relationships), 5)
+        self.assertEqual({(e.source, e.kind, e.target, e.role, e.source_path,
+                           e.source_line) for e in graph.relationships}, expected)
+        self.assertTrue(all(e.declared_membership is True for e in graph.relationships))
+        self.assertEqual(len(graph.outgoing(campaign, "raises")), 3)
+        self.assertEqual(len(graph.incoming(issue, "raises")), 3)
+        self.assertEqual(len(graph.outgoing(issue, "listed-in")), 2)
+        self.assertEqual(len(graph.incoming(release, "listed-in")), 2)
+        self.assertEqual({r for r in graph.records if r.kind == "issue"}, {issue})
+        # The ordinary compatibility registry must use that same real graph,
+        # not just accept the unindexed emission list.
+        registry = checks.workspace_registry(workspace, declared_tables=tables)
+        for name in ("declared-tables", "relationship-validity"):
+            entry = next(e for e in registry if e.id == name)
+            self.assertEqual(entry.run(checks.Context(self.root)), [], name)
+
     def test_issue_to_release_direction_gates_and_no_materialization(self):
         frozen = self.ledger_release("r1", "Frozen", [
             "| #7 | Frozen on 2026-01-01 |\n",

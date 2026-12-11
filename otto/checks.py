@@ -718,7 +718,8 @@ def _evaluate_declared_tables(workspace, batch, tables):
                             source, dest = target, owner.ref
                         emitted_row = RelationshipRow(
                             source, relation.relation, dest, relation.role,
-                            row.source.path, row.source.line)
+                            row.source.path, row.source.line,
+                            declared_membership=True)
                         staged.append(emitted_row)
                         if target.kind == "issue":
                             staged_external.add(target)
@@ -783,12 +784,17 @@ def emit_declared_tables(workspace, batch, tables, *, _evaluated=None):
 def _emit_evaluated(batch, result):
     from .records import RecordBatch
     relationships = tuple(batch.relationships)
-    known = {(r.source, r.kind, r.target, r.role, r.source_path, r.source_line)
-             for r in relationships}
+    # Exact repeated emission of one located membership is idempotent.
+    # An ordinary authored edge is not that membership, even when its
+    # endpoints and role coincide. Preserve both provenance classes.
+    def occurrence_key(row):
+        return (row.source, row.kind, row.target, row.role,
+                row.source_path, row.source_line, row.declared_membership)
+
+    known = {occurrence_key(row) for row in relationships}
     merged = list(relationships)
     for row in result.emitted:
-        key = (row.source, row.kind, row.target, row.role,
-               row.source_path, row.source_line)
+        key = occurrence_key(row)
         if key not in known:
             known.add(key)
             merged.append(row)

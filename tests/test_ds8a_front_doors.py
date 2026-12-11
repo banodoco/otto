@@ -1911,6 +1911,471 @@ allow_row.otto_coordinate_independent = True
         self.assertEqual(workspace._module.loads, 2)
 
 
+# DS-8 graph prerequisite only. This is the exact full Marketing witness
+# data and candidate adapter from DS-8 task 01c9a6f67402cd0c9deb6d1489c72fa66d96f39b,
+# tests/test_ds8_installed_proof.py (blob b50e096e97485b9222c6dc249ecaba202796c4e8).
+# The candidate configuration permanently activates the two production
+# exports. Keep the repeated sample Posts and critiques, header links and
+# frozen ledger intact; do not substitute DS-8's unique-pair graph witness.
+# This proof does not qualify or repair the other seven DS-8 findings.
+_REPEATED_MARKETING_CONFIG = '''version = 1
+[otto]
+commit = "2c444949cf8a691431345c2199ca7df08ca8b65c"
+tag = "v0.3.0"
+[workspace]
+name = "ds8-witness"
+skill_namespace = "ds8-witness-"
+[paths]
+projects = "projects"
+pieces = "pieces"
+series = "series"
+channels = "channels"
+campaigns = "campaigns"
+shipments = "shipments"
+agent = "agent"
+skills_output = ".generated/skills"
+[ids.piece]
+policy = "slug"
+source = "parent"
+[ids.project]
+policy = "slug"
+source = "parent"
+[ids.series]
+policy = "slug"
+source = "parent"
+[ids.channel]
+policy = "slug"
+source = "stem"
+[ids.campaign]
+policy = "slug"
+source = "stem"
+[ids.shipment]
+policy = "slug"
+source = "stem"
+[[record_kinds]]
+name = "piece"
+root = "pieces"
+files = ["*/README.md"]
+reader = "headers"
+fields = {Status = {type = "lifecycle", required = true, categories = {active = "active", draft = "waiting", approved = "active", posted = "done"}}, Series = {type = "ref", ref = "series", required = true, relation = "in-series", role = "member"}, Channels = {type = "ref", ref = "channel", many = true, allow_empty = true, relation = "on-channel", role = "planned"}}
+
+[[record_kinds]]
+name = "project"
+root = "projects"
+files = ["*/plan.md"]
+reader = "headers"
+pack = true
+fields = {Status = {type = "lifecycle", required = true, categories = {active = "active", planned = "waiting", complete = "done"}}}
+
+[[record_kinds]]
+name = "series"
+root = "series"
+files = ["*/README.md"]
+reader = "headers"
+fields = {Format = {type = "text", required = true}, Length = {type = "text", required = true}, Voice = {type = "text", required = true}, Tone = {type = "text", required = true}, "Default channels" = {type = "ref", ref = "channel", many = true, allow_empty = true, relation = "defaults-to", role = "default"}}
+
+[[record_kinds]]
+name = "channel"
+root = "channels"
+files = ["*.md"]
+reader = "headers"
+fields = {Platform = {type = "text", required = true}, Owner = {type = "one_of", required = true, one_of = ["Astrid", "POM"]}, Handle = {type = "text", required = true}, "Aspect ratio" = {type = "text", required = true}, "Max length" = {type = "text", required = true}, "Who may post" = {type = "text", required = true}}
+
+[[record_kinds]]
+name = "campaign"
+root = "campaigns"
+files = ["*.md"]
+reader = "headers"
+fields = {Status = {type = "lifecycle", required = true, categories = {active = "active", draft = "waiting"}}, Dates = {type = "date-range", required = true}, Owner = {type = "text", required = true}}
+
+[[record_kinds]]
+name = "shipment"
+root = "shipments"
+files = ["*.md"]
+reader = "headers"
+fields = {Status = {type = "lifecycle", required = true, categories = {Frozen = "active", Pulled = "cancelled"}}}
+
+[[relation_kinds]]
+name = "in-series"
+sources = ["piece"]
+targets = ["series"]
+roles = ["member"]
+[[relation_kinds]]
+name = "on-channel"
+sources = ["piece"]
+targets = ["channel"]
+roles = ["planned"]
+[[relation_kinds]]
+name = "in-campaign"
+sources = ["piece", "project"]
+targets = ["campaign"]
+roles = ["included"]
+[[relation_kinds]]
+name = "defaults-to"
+sources = ["series"]
+targets = ["channel"]
+roles = ["default"]
+[[relation_kinds]]
+name = "listed-in"
+sources = ["issue"]
+targets = ["shipment"]
+roles = ["frozen"]
+[[relation_kinds]]
+name = "raises"
+sources = ["campaign"]
+targets = ["issue"]
+roles = ["critique", "idea"]
+
+[adapters]
+module = "local_policy.py"
+tables = "declared_tables"
+grandfather = "grandfather_boundary"
+
+[checks]
+register = "register_checks"
+[views]
+register = "register_views"
+[issues]
+repository = "owner/repo"
+'''
+
+def _repeated_marketing_piece(title, series, channels, header, rows, status="active"):
+    lines = [f"# {title}", "", f"**Status:** {status}", f"**Series:** {series}",
+             f"**Channels:** {channels}", "", "## Posts", "",
+             "| " + " | ".join(header) + " |",
+             "|" + " --- |" * len(header)]
+    lines += ["| " + " | ".join(row) + " |" for row in rows]
+    return "\n".join(lines) + "\n"
+
+
+_REPEATED_MARKETING_PKG = ["Deliverable", "Channel", "Planned", "Status", "Approved by", "Link"]
+_REPEATED_MARKETING_ORD = ["Channel", "Planned", "Status", "Approved by", "Link"]
+
+_REPEATED_MARKETING_FILES = {
+    "channels/pom-x.md": "# POM on X\n\n**Platform:** X\n**Owner:** POM\n**Handle:** @pom\n**Aspect ratio:** 16:9\n**Max length:** 280\n**Who may post:** POM\n\n## Pieces\n\n<!-- block:pieces:start -->\nOld\n<!-- block:pieces:end -->\n",
+    "channels/pom-instagram.md": "# POM on Instagram\n\n**Platform:** Instagram\n**Owner:** POM\n**Handle:** @pomig\n**Aspect ratio:** 4:5\n**Max length:** 2205\n**Who may post:** POM\n\n## Pieces\n\n<!-- block:pieces:start -->\nOld\n<!-- block:pieces:end -->\n",
+    "series/made-with-astrid/README.md": "# Made with Astrid\n\n**Format:** package\n**Length:** 1\n**Voice:** plain\n**Tone:** warm\n**Default channels:** pom-x\n\n## Pieces\n\n<!-- block:pieces:start -->\nOld\n<!-- block:pieces:end -->\n",
+    "series/astrid-explainers/README.md": "# Astrid Explainers\n\n**Format:** explainer\n**Length:** 3\n**Voice:** plain\n**Tone:** warm\n**Default channels:** pom-x\n\n## Pieces\n\n<!-- block:pieces:start -->\nOld\n<!-- block:pieces:end -->\n",
+    "series/creative-journey/README.md": "# Creative Journey\n\n**Format:** journey\n**Length:** 4\n**Voice:** plain\n**Tone:** warm\n**Default channels:** pom-x\n\n## Pieces\n\n<!-- block:pieces:start -->\nOld\n<!-- block:pieces:end -->\n",
+    "pieces/sample/README.md": _repeated_marketing_piece("Sample", "made-with-astrid", "pom-x", _REPEATED_MARKETING_PKG, [
+        ["creative-work", "pom-x", "2026-12-07", "approved", "POM", "—"],
+        ["making-of", "pom-x", "2026-12-07", "draft", "—", "—"],
+        ["combined", "pom-x", "TBD", "draft", "—", "—"]]),
+    "pieces/ordinary/README.md": _repeated_marketing_piece("Ordinary", "astrid-explainers", "pom-x", _REPEATED_MARKETING_ORD, [
+        ["pom-x", "2026-12-07", "draft", "—", "—"]]),
+    "pieces/creative/README.md": _repeated_marketing_piece("Creative", "creative-journey", "pom-x", _REPEATED_MARKETING_ORD, [
+        ["pom-x", "TBD", "draft", "—", "—"]]),
+    "pieces/quiet/README.md": _repeated_marketing_piece("Quiet", "astrid-explainers", "", _REPEATED_MARKETING_ORD, []),
+    "pieces/paused/README.md": _repeated_marketing_piece("Paused", "astrid-explainers", "pom-x", _REPEATED_MARKETING_ORD, [
+        ["pom-x", "TBD", "draft", "—", "—"]], status="draft"),
+    "campaigns/tires.md": "# Tires\n\n**Status:** active\n**Dates:** 2026-12-01..2026-12-31\n**Owner:** POM\n\n## Critiques\n\n| Issue | Note |\n| --- | --- |\n| #42 | first |\n| owner/repo#42 | qualified |\n| other/repo#42 | distinct |\n\n## Work\n\n<!-- block:work:start -->\nOld\n<!-- block:work:end -->\n",
+    "campaigns/quiet.md": "# Quiet Campaign\n\n**Status:** draft\n**Dates:** 2027-01-01..2027-01-31\n**Owner:** POM\n\n## Critiques\n\n| Issue | Note |\n| --- | --- |\n\n## Work\n\n<!-- block:work:start -->\nOld\n<!-- block:work:end -->\n",
+    "shipments/r1.md": "# R1\n\n**Status:** Frozen\n\n## Issues\n\n| Issue | Stamp |\n| --- | --- |\n| #7 | Frozen on 2026-01-01 |\n| #8 | Draft |\n",
+    "shipments/r2.md": "# R2\n\n**Status:** Pulled\n\n## Issues\n\n| Issue | Stamp |\n| --- | --- |\n| #9 | Frozen on 2026-01-01 |\n",
+    "projects/alpha/plan.md": "# Alpha\n\n**Status:** active\n",
+    "projects/alpha/inputs.md": "# Alpha inputs\n\n## Owner decisions\n\n- [ ] Approve the launch.\n",
+    "projects/alpha/tasks.md": "# Tasks\n\n## Milestones\n\n| Milestone | Outcome | Type | State | Due | Prerequisites | Evidence |\n| --- | --- | --- | --- | --- | --- | --- |\n| design | Design it | delivery | complete | 2026-12-01 |  |  |\n| build | Build it | delivery | active | 2026-12-05 | design |  |\n| launch | Launch it | delivery | planned | TBD | build |  |\n",
+    "projects/beta/plan.md": "# Beta\n\n**Status:** planned\n",
+    "projects/beta/inputs.md": "# Beta inputs\n\n## Owner decisions\n",
+    "projects/beta/tasks.md": "# Tasks\n\n## Milestones\n\n| Milestone | Outcome | Type | State | Due | Prerequisites | Evidence |\n| --- | --- | --- | --- | --- | --- | --- |\n",
+    "README.md": "# Witness\n\n<!-- block:now:start -->\nOld now\n<!-- block:now:end -->\n\n<!-- block:pieces:start -->\nOld\n<!-- block:pieces:end -->\n",
+    "agent/start.md": "---\ndescription: Witness front door.\nskill: true\n---\n\n# Start\n\nRead the vision and the project.\n",
+    "views/calendar.md": "# Posts calendar\n\nOld calendar.\n",
+}
+
+_REPEATED_MARKETING_README_EXTRA = ("\n<!-- block:now-lifecycle:start -->\nOld lifecycle now\n"
+                     "<!-- block:now-lifecycle:end -->\n")
+
+_REPEATED_MARKETING_ADAPTER = r'''
+import re
+from otto.checks import Check, DeclaredTable, RowRelation, check_declared_tables, check_grandfathered_tables, GrandfatherBoundary
+from otto.config import FieldBinding
+from otto.ids import RecordRef
+from otto.records import load_records
+from otto.tables import select_table
+from otto.views import View, list_view, backlinks_view
+from otto.milestones import MilestoneTable, milestone_view
+
+NONE = {"", "—", "-", "none"}
+URL = re.compile(r"https?://\S+|\[[^\]]+\]\(https?://[^)]+\)")
+LABELS = {"creative-work": "Creative work", "making-of": "Making-of", "combined": "Creative work + making-of"}
+
+def ledger_frozen(owner, row):
+    return row.cells.get("Stamp", "").startswith("Frozen on ")
+
+STATUS = FieldBinding("Status", type="lifecycle", categories={"draft": "waiting", "approved": "active", "posted": "done"})
+
+def _posts_columns(package):
+    cols = []
+    if package:
+        cols.append(FieldBinding("Deliverable", type="one_of", required=True, one_of=("creative-work", "making-of", "combined")))
+    cols += [
+        FieldBinding("Channel", type="ref", required=True, ref="channel"),
+        FieldBinding("Planned", type="date", required=True, date_role="happens"),
+        STATUS,
+        FieldBinding("Approved by", allow_empty=True),
+        FieldBinding("Link", allow_empty=True),
+    ]
+    return tuple(cols)
+
+def _posts_table(package, series_values):
+    header = (("Deliverable",) if package else ()) + ("Channel", "Planned", "Status", "Approved by", "Link")
+    return tuple(DeclaredTable(name="posts", header=header, owner_kind="piece", heading="Posts",
+        key_column=None, columns=_posts_columns(package),
+        relations=(RowRelation("Channel", "on-channel", "planned"),),
+        unset="TBD", owner_when=(("Series", s),)) for s in series_values)
+
+POSTS = _posts_table(True, ("made-with-astrid",)) + _posts_table(False, ("astrid-explainers", "creative-journey"))
+
+CRITIQUES = DeclaredTable(name="critiques", header=("Issue", "Note"), owner_kind="campaign", heading="Critiques",
+    columns=(FieldBinding("Issue", type="ref", required=True, ref="issue"), FieldBinding("Note", allow_empty=True)),
+    relations=(RowRelation("Issue", "raises", "critique"),))
+
+LEDGER = DeclaredTable(name="ledger", header=("Issue", "Stamp"), owner_kind="shipment", heading="Issues",
+    columns=(FieldBinding("Issue", type="ref", required=True, ref="issue"), FieldBinding("Stamp", required=True)),
+    relations=(RowRelation("Issue", "listed-in", "frozen", direction="in"),),
+    owner_emit_states=("Frozen",), gate="local:ledger_frozen")
+
+TABLES = POSTS + (CRITIQUES, LEDGER)
+
+MILESTONES = MilestoneTable(name="milestones", owner_kind="project",
+    header=("Milestone", "Outcome", "Type", "State", "Due", "Prerequisites", "Evidence"),
+    categories={"planned": "waiting", "active": "active", "complete": "done"},
+    types=("delivery",), unset="TBD", document="tasks.md", heading="Milestones")
+
+def _empty(v): return v.strip().lower() in NONE
+
+def exact_approval(workspace):
+    """Named local policy: listed channel, approval and public-link rules."""
+    errors = []
+    batch = load_records(workspace)
+    tables = {t.header: t for t in POSTS}
+    for record in batch.records:
+        if record.ref.kind != "piece" or _exempt(workspace, record): continue
+        table = next((t for t in POSTS if t.applies_to(record)), None)
+        if table is None: continue
+        text = (workspace.root / record.source.path).read_text(encoding="utf-8")
+        try:
+            located = select_table(text, owner=record, table="posts", header=table.header, heading="Posts")
+        except Exception:
+            continue
+        listed = {r.target.id for r in batch.relationships if r.source == record.ref and r.kind == "on-channel"}
+        # Header Channels occurrence is authoritative for listing.
+        listed = set()
+        raw = record.fields.get("Channels", "")
+        if raw.strip().lower() not in NONE:
+            listed = {p.strip() for p in raw.split(",") if p.strip()}
+        for row in located.rows:
+            post = row.cells; where = f"{row.source.path}:{row.source.line}:"
+            if post.get("Channel", "") not in listed:
+                errors.append(f"{where} post channel {post.get('Channel')!r} is not listed in this piece's **Channels:**")
+            status = post.get("Status", "")
+            if status == "draft" and not _empty(post.get("Approved by", "")):
+                errors.append(f"{where} a draft post has no approval; write — in Approved by")
+            elif status in ("approved", "posted") and (_empty(post.get("Approved by", "")) or post.get("Approved by") == "TBD"):
+                errors.append(f"{where} an {status} post must name who approved this exact post")
+            if status == "posted" and not URL.fullmatch(post.get("Link", "")):
+                errors.append(f"{where} a posted post must link to the public post")
+    return errors
+
+def _inventory(workspace):
+    import json
+    from pathlib import Path
+    path = Path(workspace.root) / "grandfathering.json"
+    if not path.is_file(): return None
+    return {k: v for k, v in json.loads(path.read_text(encoding="utf-8")).items()}
+
+def _grandfathered(workspace):
+    inventory = _inventory(workspace)
+    if inventory is None: return []
+    return check_grandfathered_tables(workspace, TABLES, GrandfatherBoundary(workspace.root, inventory))
+
+def _exempt(workspace, record):
+    import hashlib
+    from pathlib import Path
+    inventory = _inventory(workspace)
+    if not inventory: return False
+    digest = inventory.get(record.source.path)
+    if digest is None: return False
+    data = (Path(workspace.root) / record.source.path).read_bytes()
+    return hashlib.sha256(data).hexdigest() == digest
+
+def register_checks(workspace):
+    def declared(context):
+        if _inventory(workspace) is not None:
+            return _grandfathered(workspace)
+        return check_declared_tables(workspace, load_records(workspace), TABLES)
+    def local_policy(context):
+        return exact_approval(workspace)
+    return (
+        Check("ds8-declared-tables", "always", "Check declared tables", declared),
+        Check("ds8-exact-approval", "always", "Check named exact-approval policy", local_policy),
+    )
+
+def _cell(v): return v.replace("|", "&#124;")
+def _link(title, source, target):
+    import os
+    from pathlib import PurePosixPath
+    rel = os.path.relpath(source, PurePosixPath(target).parent.as_posix() or ".")
+    return f"[{_cell(title)}]({PurePosixPath(rel).as_posix()})"
+def _names(ids): return ", ".join(ids) if ids else "—"
+def _replace_block(root, target, name, body):
+    from otto.views import _block_regions
+    text = (root / target).read_text(encoding="utf-8")
+    regions = _block_regions(text, target)
+    _, start, end, _ = regions[("block", name)]
+    return text[:start] + "\n" + body.rstrip("\n") + "\n" + text[end:]
+def _table(header, rows, empty):
+    if not rows: return empty
+    lines = ["| " + " | ".join(header) + " |", "|" + " --- |" * len(header)]
+    lines += ["| " + " | ".join(r) + " |" for r in rows]
+    return "\n".join(lines)
+
+PLANNED_OK = re.compile(r"\d{4}-\d{2}-\d{2}")
+POST_STATUSES = ("draft", "approved", "posted")
+
+def _posts_rows(workspace, record):
+    """Located Posts rows that reach projections.
+
+    Invalid rows reach no projection: a row without an actual listed
+    channel, an unknown deliverable, a malformed Planned value or an
+    undeclared status is excluded here, matching the declared checks
+    (the custom renderer must not bypass validation).
+    """
+    table = next((t for t in POSTS if t.applies_to(record)), None)
+    if table is None: return []
+    text = (workspace.root / record.source.path).read_text(encoding="utf-8")
+    try:
+        located = select_table(text, owner=record, table="posts", header=table.header, heading="Posts")
+    except Exception:
+        return []
+    raw = record.fields.get("Channels", "")
+    listed = set() if raw.strip().lower() in NONE else {p.strip() for p in raw.split(",") if p.strip()}
+    rows = []
+    for row in located.rows:
+        post = row.cells
+        if post.get("Channel", "").strip().lower() in NONE: continue
+        if post.get("Channel", "") not in listed: continue
+        if "Deliverable" in post and post.get("Deliverable") not in LABELS: continue
+        planned = post.get("Planned", "")
+        if not (PLANNED_OK.fullmatch(planned) or planned == "TBD"): continue
+        if post.get("Status", "") not in POST_STATUSES: continue
+        rows.append((row.source.line, post))
+    return rows
+
+def register_views(workspace):
+    sources = ("projects/*/README.md", "projects/*/plan.md", "series/*/README.md", "channels/*.md", "campaigns/*.md")
+    def graph_links(batch):
+        links = {}
+        for r in batch.relationships: links.setdefault((r.source, r.kind), []).append(r.target.id)
+        return links
+    def readme(root):
+        batch = load_records(workspace); links = graph_links(batch)
+        work = sorted([r for r in batch.records if r.ref.kind in ("piece", "project")], key=lambda r: (r.ref.kind, r.ref.id))
+        # old ordering: pieces sorted by id within _records(piece); projects appended, readme filters pieces
+        pieces = sorted([r for r in batch.records if r.ref.kind == "piece"], key=lambda r: r.ref.id)
+        rows = [[_link(r.title, r.source.path, "README.md"), r.fields.get("Status", "") or "—", _names(links.get((r.ref, "in-series"), [])), _names(links.get((r.ref, "on-channel"), [])), _names(links.get((r.ref, "in-campaign"), []))] for r in pieces]
+        return _replace_block(root, "README.md", "pieces", _table(["Piece", "Status", "Series", "Channels", "Campaign"], rows, "No pieces yet."))
+    def series_page(record):
+        def render(root):
+            batch = load_records(workspace); links = graph_links(batch)
+            work = sorted([r for r in batch.records if r.ref.kind == "piece"], key=lambda r: r.ref.id) + sorted([r for r in batch.records if r.ref.kind == "project"], key=lambda r: r.ref.id)
+            rows = [[_link(r.title, r.source.path, record.source.path), r.fields.get("Status", "") or "—", _names(links.get((r.ref, "on-channel"), [])), _names(links.get((r.ref, "in-campaign"), []))] for r in work if record.ref.id in links.get((r.ref, "in-series"), [])]
+            return _replace_block(root, record.source.path, "pieces", _table(["Piece", "Status", "Channels", "Campaign"], rows, "No pieces name this series yet."))
+        return render
+    def campaign_page(record):
+        def render(root):
+            batch = load_records(workspace); links = graph_links(batch)
+            work = sorted([r for r in batch.records if r.ref.kind == "piece"], key=lambda r: r.ref.id) + sorted([r for r in batch.records if r.ref.kind == "project"], key=lambda r: r.ref.id)
+            rows = [[_link(r.title, r.source.path, record.source.path), r.ref.kind, r.fields.get("Status", "") or "—"] for r in work if record.ref.id in links.get((r.ref, "in-campaign"), [])]
+            return _replace_block(root, record.source.path, "work", _table(["Work", "Kind", "Status"], rows, "No piece or project names this campaign yet."))
+        return render
+    def channel_page(record):
+        def render(root):
+            batch = load_records(workspace); links = graph_links(batch)
+            rows = []
+            for r in sorted([x for x in batch.records if x.ref.kind in ("piece", "project")], key=lambda x: x.ref.id):
+                if record.ref.id not in links.get((r.ref, "on-channel"), []): continue
+                posts = []
+                for _, p in _posts_rows(workspace, r):
+                    if p.get("Channel") != record.ref.id: continue
+                    label = LABELS.get(p.get("Deliverable"))
+                    summary = f"{p['Planned']} {p['Status']}"
+                    posts.append(f"{summary} — {label}" if label else summary)
+                rows.append([_link(r.title, r.source.path, record.source.path), r.fields.get("Status", "") or "—", _names(links.get((r.ref, "in-series"), [])), "; ".join(posts) or "none planned"])
+            return _replace_block(root, record.source.path, "pieces", _table(["Piece", "Status", "Series", "Posts here"], rows, "No pieces name this channel yet."))
+        return render
+    def calendar(root):
+        batch = load_records(workspace)
+        rows = []
+        for record in sorted([r for r in batch.records if r.ref.kind == "piece"], key=lambda r: r.ref.id):
+            for _, post in _posts_rows(workspace, record):
+                label = LABELS.get(post.get("Deliverable"))
+                title = f"{record.title} — {label}" if label else record.title
+                rows.append(((post["Planned"] == "TBD", post["Planned"], post["Channel"], record.ref.id), [post["Planned"], post["Channel"], _link(title, record.source.path, "views/calendar.md"), post["Status"], post["Approved by"] or "—", post["Link"] or "—"]))
+        rows.sort(key=lambda i: i[0])
+        return "\n".join(["# Posts calendar", "", "Every row of every piece's Posts table, across all channels, by planned date (TBD last). Edit the piece's README, then run `otto views generate`. A row here is a plan, not permission to post: each post needs the owner's approval of that exact post first.", "", _table(["Planned", "Channel", "Piece", "Status", "Approved by", "Link"], [r for _, r in rows], "No posts planned yet."), ""])
+    def _backlink_rows():
+        from otto.views import RowReference
+        rows = []
+        batch_now = load_records(workspace)
+        for record in batch_now.records:
+            if record.ref.kind != "piece": continue
+            table = next((t for t in POSTS if t.applies_to(record)), None)
+            if table is None: continue
+            text = (workspace.root / record.source.path).read_text(encoding="utf-8")
+            try:
+                located = select_table(text, owner=record, table="posts", header=table.header, heading="Posts")
+            except Exception:
+                continue
+            rows.extend(located.rows)
+        refs = (RowReference("Channel", "channel", relation="on-channel", role="planned"),)
+        return backlinks_view(workspace, "channel-pom-x-backlinks", "backlinks-pom-x.md",
+                              RecordRef("channel", "pom-x"), rows=tuple(rows),
+                              row_references=refs)
+    views = [View("pieces", sources, "README.md", readme, region="block:pieces"),
+             View("calendar", ("projects/*/README.md",), "views/calendar.md", calendar),
+             # Frozen as-of in the past: due/overdue flags differ from
+             # any wall clock at run time (December 2026), so a renderer
+             # reading the clock instead of as_of fails this fixture.
+             milestone_view(workspace, "milestones", "views/milestones.md", (MILESTONES,), as_of="2020-06-01"),
+             list_view(workspace, "pieces-list", "pieces-list.md", "piece", columns=("Series",)),
+             _backlink_rows()]
+    batch = load_records(workspace)
+    for record in sorted([r for r in batch.records if r.ref.kind == "channel"], key=lambda r: r.ref.id):
+        views.append(View(f"channel-{record.ref.id}", sources, record.source.path, channel_page(record), region="block:pieces"))
+    for record in sorted([r for r in batch.records if r.ref.kind == "series"], key=lambda r: r.ref.id):
+        views.append(View(f"series-{record.ref.id}", sources, record.source.path, series_page(record), region="block:pieces"))
+    for record in sorted([r for r in batch.records if r.ref.kind == "campaign"], key=lambda r: r.ref.id):
+        views.append(View(f"campaign-{record.ref.id}", sources, record.source.path, campaign_page(record), region="block:work"))
+    return tuple(views), []
+
+# Production DS-8a declarations: the activation used by the dispatcher
+# reproduction is permanent in this witness, not a temporary test edit.
+def declared_tables(workspace):
+    return TABLES
+
+def grandfather_boundary(workspace):
+    return GrandfatherBoundary(workspace.root, _inventory(workspace) or {})
+'''
+
+
+def plant_repeated_marketing(root, head, version):
+    for name, body in _REPEATED_MARKETING_FILES.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(body, encoding="utf-8")
+    (root / "README.md").write_text(
+        _REPEATED_MARKETING_FILES["README.md"] + _REPEATED_MARKETING_README_EXTRA,
+        encoding="utf-8")
+    config = _REPEATED_MARKETING_CONFIG.replace(
+        'commit = "2c444949cf8a691431345c2199ca7df08ca8b65c"',
+        f'commit = "{head}"').replace('tag = "v0.3.0"', f'tag = "v{version}"')
+    (root / "otto.toml").write_text(config, encoding="utf-8")
+    (root / "local_policy.py").write_text(_REPEATED_MARKETING_ADAPTER,
+                                          encoding="utf-8")
+
+
 class InstalledFrontDoorTests(unittest.TestCase):
     """Build and install actual base and candidate wheels outside the checkout."""
 
@@ -1940,6 +2405,7 @@ class InstalledFrontDoorTests(unittest.TestCase):
             ["git", "-C", str(SOURCE), "archive", "--format=zip", head, "--", *package_paths])
         with zipfile.ZipFile(io.BytesIO(candidate_archive)) as source:
             source.extractall(candidate)
+        cls.candidate_head = head
         print("DS-8a installed candidate HEAD:", head)
         baseline = cls.scratch / "baseline-source"
         baseline.mkdir()
@@ -1984,7 +2450,7 @@ class InstalledFrontDoorTests(unittest.TestCase):
         # the exact source copy, not a package cache or a checkout import.
         with zipfile.ZipFile(wheel) as archive:
             for path in ("otto/config.py", "otto/records.py", "otto/checks.py",
-                         "otto/views.py", "otto/cli.py"):
+                         "otto/views.py", "otto/cli.py", "otto/relationships.py"):
                 if archive.read(path) != (source / path).read_bytes():
                     raise AssertionError(f"wheel source mismatch: {path}")
         return otto
@@ -2026,6 +2492,148 @@ class InstalledFrontDoorTests(unittest.TestCase):
                            "outside-gated", "issue:owner/repo#13", "2026-01-13"):
                 self.assertNotIn(absent, output)
         return read_targets(root)
+
+    def test_installed_activated_marketing_repeated_membership_integrated_gate(self):
+        # Permanent reproduction of the failing DS-8 integrated gate's
+        # exact _prepare sequence, on the full repeated-listing witness.
+        # Neither the production registry nor the witness is narrowed to
+        # unique relationship pairs. No injected compatibility registry.
+        for nested in (False, True):
+            with self.subTest(nested=nested):
+                repo = self.scratch / f"marketing-repeated-{nested}"
+                repo.mkdir()
+                subprocess.run(["git", "init", "-q", str(repo)], check=True,
+                               capture_output=True)
+                root = repo / "work" / "nested" if nested else repo
+                python = self.candidate.with_name(
+                    "python.exe" if os.name == "nt" else "python")
+                version = subprocess.check_output(
+                    [str(python), "-I", "-c", "from otto import __version__; print(__version__)"],
+                    cwd=repo, env=self.env, text=True).strip()
+                plant_repeated_marketing(root, self.candidate_head, version)
+                run = lambda *args: self.invoke(self.candidate, repo, root, *args)
+
+                def prepare():
+                    for args in (("views", "generate"), ("skills", "build"), ("check",)):
+                        result = run(*args)
+                        self.assertEqual(result[0], 0, (args, result))
+
+                # This exact sequence previously failed in check before
+                # reaching any of the integrated gate's own assertions.
+                prepare()
+                probe = """
+import json, sys
+from pathlib import Path
+from unittest.mock import patch
+from otto.config import load_workspace
+from otto.checks import Context, workspace_registry
+from otto.records import load_records
+from otto.relationships import RelationshipIndex
+
+ws = load_workspace(Path(sys.argv[1]))
+assert ws.config.adapters.tables == "declared_tables"
+assert ws.config.adapters.grandfather == "grandfather_boundary"
+provider = ws._declared_provider
+assert provider is not None and provider.boundary is not None
+batch = load_records(ws)
+assert batch.accepted_rows is not None
+captured = []
+real = RelationshipIndex.from_batch
+
+def capture(served, *, schema, enablers=()):
+    assert served is batch
+    graph = real(served, schema=schema, enablers=enablers)
+    captured.append(graph)
+    return graph
+
+with patch.object(RelationshipIndex, "from_batch", side_effect=capture):
+    registry = workspace_registry(ws)
+    findings = {entry.id: entry.run(Context(ws.root)) for entry in registry
+                if entry.id in ("declared-tables", "relationship-validity")}
+assert set(findings) == {"declared-tables", "relationship-validity"}
+assert findings["relationship-validity"] == []
+assert len(captured) == 1
+graph = captured[0]
+def edges(rows):
+    return [[str(r.source), r.kind, str(r.target), r.role,
+             r.source_path, r.source_line, r.declared_membership] for r in rows]
+print(json.dumps({
+    "findings": findings,
+    "batch_edges": edges(batch.relationships),
+    "index_edges": edges(graph.relationships),
+    "external": [str(r) for r in batch.external_refs],
+    "batch_records": [str(r.ref) for r in batch.records],
+    "index_records": sorted(str(r) for r in graph.records),
+}))
+"""
+
+                def actual_graph():
+                    result = subprocess.run(
+                        [str(python), "-I", "-c", probe, str(root)], cwd=repo,
+                        env=self.env, capture_output=True, text=True, timeout=120)
+                    self.assertEqual(result.returncode, 0,
+                                     (result.stdout, result.stderr))
+                    observed = json.loads(result.stdout)
+                    self.assertCountEqual(observed["batch_edges"], observed["index_edges"])
+                    return observed
+
+                sample_path = "pieces/sample/README.md"
+                sample = (root / sample_path).read_text(encoding="utf-8")
+                header = ["piece:sample", "on-channel", "channel:pom-x", "planned",
+                          sample_path, row_line(sample, "**Channels:**"), False]
+                listings = [
+                    ["piece:sample", "on-channel", "channel:pom-x", "planned",
+                     sample_path, line, True] for line in (11, 12, 13)]
+                critiques = [
+                    ["campaign:tires", "raises", target, "critique",
+                     "campaigns/tires.md", line, True]
+                    for line, target in ((11, "issue:owner/repo#42"),
+                                         (12, "issue:owner/repo#42"),
+                                         (13, "issue:other/repo#42"))]
+                frozen = ["issue:owner/repo#7", "listed-in", "shipment:r1",
+                          "frozen", "shipments/r1.md", 9, True]
+
+                def assert_memberships(observed, refused=False):
+                    self.assertCountEqual(
+                        [e for e in observed["index_edges"]
+                         if e[:3] == header[:3]],
+                        [header, *[e for e in listings if not refused or e[5] != 12]])
+                    for edge in critiques + [frozen]:
+                        self.assertEqual(observed["index_edges"].count(edge), 1)
+                    self.assertEqual(observed["external"].count("issue:owner/repo#42"), 1)
+                    self.assertEqual(observed["index_records"].count("issue:owner/repo#42"), 1)
+                    self.assertFalse(any(r.startswith("issue:") for r in observed["batch_records"]))
+                    for issue in ("issue:owner/repo#8", "issue:owner/repo#9"):
+                        self.assertNotIn(issue, observed["external"])
+                        self.assertNotIn(issue, observed["index_records"])
+                        self.assertFalse(any(issue in (e[0], e[2])
+                                             for e in observed["index_edges"]))
+
+                observed = actual_graph()
+                self.assertEqual(observed["findings"]["declared-tables"], [])
+                assert_memberships(observed)
+                # Reach the first planted case of the original integrated
+                # gate with the real production provider and a live index.
+                path = root / sample_path
+                saved = path.read_bytes()
+                self.assertEqual(sample.count("| making-of | pom-x |"), 1)
+                path.write_text(sample.replace("| making-of | pom-x |",
+                                               "| making-of |  |"), encoding="utf-8")
+                rejected = run("check")
+                self.assertNotEqual(rejected[0], 0, rejected)
+                self.assertIn(f"ERROR declared-tables: {sample_path}:12:",
+                              rejected[1] + rejected[2])
+                self.assertIn("required and empty", rejected[1] + rejected[2])
+                refused = actual_graph()
+                self.assertTrue(refused["findings"]["declared-tables"])
+                assert_memberships(refused, refused=True)
+                path.write_bytes(saved)
+                prepare()
+                self.assertEqual(actual_graph(), observed)
+                before = workspace_bytes(root)
+                self.assertEqual(run("views", "generate"), (0, "", ""))
+                self.assertEqual(workspace_bytes(root), before)
+                self.assertEqual(run("check")[0], 0)
 
     def test_real_installed_commands_root_and_nested(self):
         for nested in (False, True):
