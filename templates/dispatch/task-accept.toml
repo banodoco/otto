@@ -1,0 +1,26 @@
+version = 1
+name = "task-accept"
+description = "Guarded dispatch accept using exact typed evidence"
+arguments = [
+  { name = "task", type = "string", position = 1, required = true },
+  { name = "session", type = "string", flags = ["--session"], required = true },
+  { name = "attempt", type = "string", flags = ["--attempt"], required = true },
+  { name = "decision", type = "string", flags = ["--decision"], repeat = true },
+  { name = "request", type = "string", flags = ["--request"], required = true },
+]
+[state]
+reader = "dispatch.command"
+[authority]
+actor = { state = "actor" }
+allowed = { state = "allowed" }
+roles = ["dispatcher", "orchestrator", "manager"]
+source = "dispatch.command"
+[[guards]]
+id = "command-gates"
+rule = "dispatch.command-gates"
+source = "dispatch.command"
+inputs = {}
+[[effects]]
+id = "guarded-effects"
+rule = "dispatch.command-effects"
+inputs = {}
