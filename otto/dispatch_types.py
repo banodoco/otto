@@ -387,6 +387,7 @@ class TaskState:
     allocation_unknown_reason: str | None = None
     allocation_event: EventRef | None = None
     terminal_evidence: object = None
+    writer_correction: DispatchEvent | None = None
 
     def __post_init__(self):
         for name in ("delivery", "notes", "terminal_evidence"):

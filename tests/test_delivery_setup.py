@@ -1,6 +1,7 @@
 """RD-2: compose delivery with the actual F-3/F-4 interfaces, including a wheel."""
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import chdir, redirect_stderr, redirect_stdout
 import io
+import json
 import os
 from pathlib import Path
 import shutil
@@ -106,6 +107,41 @@ class DeliverySetupTests(unittest.TestCase):
         after = self.snapshot(repo)
         self.assertEqual({p: after[p] for p in before if p not in exceptions},
                          {p: v for p, v in before.items() if p not in exceptions})
+
+    def test_fresh_clone_inherits_dispatch_preview(self):
+        from otto.dispatch_preview import main
+
+        repo, root = self.workspace("preview-sample")
+        opts = self.options(repo, root, create=True)
+        opts["reviewed_updates"] = self.review(repo, root)
+        preview = delivery_setup(repo, root, **opts)
+        self.assertFalse(preview["refusals"])
+        result = delivery_setup(repo, root, preview_id=preview["preview_id"], **opts)
+        self.assertEqual(result["status"], "applied", result)
+        for project in (*PROJECTS, "backlog"):
+            (root / "projects" / project / "tasks.md").write_text(
+                "| Task / outcome | Route | Depends on | Scope | Focused proof | Progress |\n"
+                "|---|---|---|---|---|---|\n"
+                "| A-1 Check import | X | — | parser | Run the import fixture | [ ] |\n",
+                encoding="utf-8")
+        self.commit(repo)
+        clone = self.outer / "clone"
+        self.git(repo, "clone", "--no-local", str(repo), str(clone))
+        before = self.snapshot(clone)
+        self.assertIn("python3 -m otto.dispatch_preview --guide",
+                      (clone / "releases/README.md").read_text(encoding="utf-8"))
+        with chdir(clone), redirect_stdout(io.StringIO()) as guide:
+            main(["--guide"])
+        for args, members in ((["--project", "project:first"], ("first",)),
+                              (["--lane", "lane:continuing", "--release", "release:current"], PROJECTS)):
+            self.assertIn(" ".join(args), guide.getvalue())
+            with chdir(clone), redirect_stdout(io.StringIO()) as output:
+                main(args)
+            report = json.loads(output.getvalue())
+            self.assertEqual(report["mode"], "preview")
+            self.assertCountEqual([row["task"] for row in report["tasks"]],
+                                  [f"task:{member}/A-1" for member in members])
+        self.assertEqual(self.snapshot(clone), before)
 
     def test_new_root_nested_and_differently_named(self):
         for name, nested in (("root-workspace", False), ("nested-workspace", True),

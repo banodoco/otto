@@ -47,6 +47,10 @@ Membership is authored in each lane brief's Relationships table.
 
 **One dispatcher per lane** (owner, 8 December 2026): each lane has one dispatcher that runs both of its projects' cards, as astrid-dev's deployer does ([astrid-dev Plan 127](https://github.com/banodoco/astrid-dev/tree/main/plans/127-task-deployer)). It sends `N` cards to Muse Ember workers and `X` and `S` cards and every review to ChatGPT, by the bootstrap's [dispatcher option](organisations/references/astrid-execution.md#the-dispatcher-option). Otto can't use the deployer's commands until task dispatch and flow ships them, so the dispatcher works by board posts, as the bootstrap says. It signs with its lane's manager name (`transitions-dispatch-manager`, `boards-hosts-manager`), so every reference to "the manager" in this release means it.
 
+### Isolated development lane
+
+[Programmatic dispatch](dispatch-mechanism/briefs/programmatic-dispatch.md) develops a reusable worker handoff against disposable projects. It has no production queue or package gate.
+
 ## Joins between lanes
 
 A consumer builds from Otto main once the slice it needs has landed there.
@@ -160,3 +164,4 @@ Routing, capacity and holds are in this page's Schedule and capacity and Rulings
 | --- | --- | --- |
 | has-lane | lane:transitions-and-dispatch | delivery |
 | has-lane | lane:boards-and-hosts | delivery |
+| has-lane | lane:programmatic-dispatch | delivery |

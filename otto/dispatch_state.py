@@ -16,6 +16,7 @@ from .dispatch_ports import (
     resolve_addressee, read_wire_payload, observe_board, original_evidence,
     read_retained_evidence,
 )
+from .dispatch_selection import selection_wait
 from .dispatch_types import (
     ActorKey, ActorBinding, AllocationCharge, BoardBinding, CapacityObservation,
     CapacityProjection, DispatchEvent, DispatchSnapshot, EventRef, NativeRef,
@@ -413,7 +414,7 @@ def _terminal(ports, state, event, proofs, invocation, scope):
             and grant.task == state.task and grant.event_ref == (event.ref if event else None)
             and grant.payload_digest == (event.evidence.digest if event else None),
             "closure-unverified", "registered closure rule did not verify exact task/evidence")
-    new = replace(state, lifecycle="done", phase="done", holder=None, attempt=None,
+    new = replace(state, lifecycle="done", phase="done", holder=None, attempt=None, writer_correction=None,
                   current_stop=None, instruction=None, admission=None, proof=None,
                   possible_writer=False, allocation_unknown_reason=None, terminal_evidence=grant.ref)
     if event is None:
@@ -438,7 +439,7 @@ def _task_event(ports, state, event, scope, actors, proofs, invocation, accepted
         subject = resolve_actor(actors, event.subject, scope)
         require(holder is not None and holder == subject, "holder-mismatch", "holder or subject not exactly bound")
         new = replace(state, phase="unstarted" if data["binding"] is not None else "chatless",
-                      holder=holder, attempt=event.attempt, reservation=event, started=None,
+                      holder=holder, attempt=event.attempt, reservation=event, started=None, writer_correction=None,
                       proof=None, current_stop=None, instruction=None, admission=None,
                       possible_writer=False, allocation_unknown_reason=None, allocation_event=event.ref)
         return _status(ports, state, new, event), None
@@ -454,6 +455,21 @@ def _task_event(ports, state, event, scope, actors, proofs, invocation, accepted
     if kind == "started":
         require(event.actor == state.holder or (state.card and event.actor == state.card.dispatcher),
                 "authority-mismatch", "start must be holder or dispatcher")
+        if "corrects" in data:
+            # An authenticated annotation, never a transition or another launch.
+            # The reported base cannot change the reservation or original proof.
+            original = accepted.get(state.started)
+            require(state.lifecycle == "open" and original is not None
+                    and event.actor == original.actor
+                    and event.ref.logical_board == original.ref.logical_board
+                    and data["corrects"] == original.event_id
+                    and event.causes == (original.ref,)
+                    and _reply_ref(event.evidence.reply_to, event, aliases) == original.ref
+                    and original.causes == (state.reservation.ref,)
+                    and data["binding"] == original.data["binding"]
+                    and data["launch_receipt"] == original.data["launch_receipt"],
+                    "start-mismatch", "correction must identify the same writer and exact verified start")
+            return replace(state, writer_correction=event), None
         require(state.started is None and state.phase == "unstarted", "start-conflict", "attempt already started")
         require(event.causes == (state.reservation.ref,) and data["binding"] == state.reservation.data["binding"]
                 and data["base"] == state.reservation.data["base"], "start-mismatch", "start does not match reservation")
@@ -544,7 +560,7 @@ def _task_event(ports, state, event, scope, actors, proofs, invocation, accepted
                 and _reply_ref(event.evidence.reply_to, event, aliases) == state.reservation.ref,
                 "cause-unresolved", "release must reference the exact reservation")
         _evidence(proofs, invocation, event, scope, (data["stop_receipt"],))
-        new = replace(state, phase="released", holder=None, attempt=None,
+        new = replace(state, phase="released", holder=None, attempt=None, writer_correction=None,
                       current_stop=None, instruction=None, admission=None, proof=None,
                       possible_writer=False, allocation_unknown_reason=None,
                       notes=state.notes + tuple(data["notes"]))
@@ -811,11 +827,17 @@ def _readiness(ports, invocation, observation, states, actors, authority, findin
         board_names = {b.logical_board for b in relevant}
         blocked = any(f.blocking and (f.task == task or (f.task is None and f.board in board_names))
                       for f in findings)
+        wait = None
+        if not blocked and state.holder is None:
+            wait = selection_wait(card, observation.identity.observed_at)
+            if wait:
+                findings.append(Finding("selection-wait", card.source, wait,
+                                        "dispatcher", "wait", task, blocking=False))
         if blocked:
             readiness = "CHECK"
         elif state.holder is not None:
             readiness = "HELD"
-        elif card.gate_owner is not None or any(states[d].lifecycle != "done" for d in card.dependencies):
+        elif wait or card.gate_owner is not None or any(states[d].lifecycle != "done" for d in card.dependencies):
             readiness = "WAITING"
         else:
             readiness = "READY"
@@ -890,6 +912,12 @@ def read_dispatch(invocation, ports):
                         "event-identity-conflict", "current reservation has disputed identity")
                 result, refusal = _task_event(ports, state, event, scope, actors, proofs,
                                               invocation, accepted, aliases, graph, capacity)
+                if result.writer_correction is event:
+                    # Keep verified bytes in retained_evidence, outside the action
+                    # stream. A correction cannot be counted or cited as a start.
+                    require(event.ref not in disputed, "event-identity-conflict", "disputed writer correction")
+                    states[event.task] = result
+                    continue
                 states[event.task] = result
                 if refusal:
                     findings.append(_finding(refusal.code, refusal, binding, event.event_id, event.task,
