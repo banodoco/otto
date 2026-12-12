@@ -10,7 +10,7 @@
 
 | Task / outcome | Route | Depends on | Scope | Focused proof | Progress |
 | --- | --- | --- | --- | --- | --- |
-| PD-1 Confirm a worker reservation under the existing custody guard | X | — | Admission and binding modules | test_dispatch_binding.py with a real coordinator and fake board | [ ] |
-| PD-2 Isolate an exact Git base and prove only the worker commit | X | — | Git workspace adapter | test_dispatch_workspace.py with moving refs and failing tests | [ ] |
-| PD-3 Claim a handoff once and reconcile outcomes across parents | X | PD-1, PD-2 | Worker execution, review and recovery | test_dispatch_workers.py including concurrency, interruption and findings | [ ] |
-| PD-4 Document staged consumer adoption | N | PD-3 | Usage and migration guide | Verify examples, routes and package imports against the candidate | [ ] |
+| PD-1 Confirm a worker reservation under the existing custody guard | X | — | Admission and binding modules | test_dispatch_binding.py with a real coordinator and fake board | [x] [Local evidence](evidence.md#pd-1) |
+| PD-2 Isolate an exact Git base and prove only the worker commit | X | — | Git workspace adapter | test_dispatch_workspace.py with moving refs and failing tests | [x] [Local evidence](evidence.md#pd-2) |
+| PD-3 Claim a handoff once and reconcile outcomes across parents | X | PD-1, PD-2 | Worker execution, review and recovery | test_dispatch_workers.py including concurrency, interruption and findings | [x] [Local evidence](evidence.md#pd-3) |
+| PD-4 Document staged consumer adoption | N | PD-3 | Usage and migration guide | Verify examples, routes and package imports against the candidate | [x] [Local evidence](evidence.md#pd-4) |
