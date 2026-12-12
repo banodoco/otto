@@ -21,3 +21,9 @@ A repeated two-project run exposed a macOS SQLite lock error. Serializing writes
 The [adoption guide](https://github.com/banodoco/otto/blob/d427efbe7764f786b8224f6eb7f159d77389af95/docs/programmatic-dispatch.md) records the adapter boundaries and how to migrate one project at a time. The development workspace passed source and pinned checks. A local wheel rehearsal imported all four modules. The 35 focused tests passed together before the admission replay refactor, then all 17 affected tests passed again on the refactor.
 
 These are isolated development results. They establish neither a live rollout nor authorization to change consumer pins. Track hosted results on the draft PR.
+
+## PD-5
+
+The [runnable pass](../../../scripts/dispatch_demo.py) uses the simulated board, real shared coordinator, local Git and independent CLI processes. Run `python3 scripts/dispatch_demo.py` from the checkout. The default lane pass admitted both projects, two workers reached a shared barrier and both commits passed detached proof. The observed head prefixes were `e0cb69c` for beta and `1d11126` for alpha on base `f548fe2`. Reopening and serving the same queue produced zero additional reservations. These are transient test objects. Project scope selected just the named worker in each of two separate runs.
+
+Pass tests exercise a lost reservation reply, restart, the host limit, priority, stale source, competing paths, independent pools, immediate failure notification and refusal of substituted results. The command test uses an isolated Python subprocess in an unrelated directory because an ambient package named `scripts` can otherwise shadow the checkout. This exercise cannot validate a live provider or authorize consumer changes.

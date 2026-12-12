@@ -22,7 +22,7 @@ Reuse the [task dispatch and flow](../task-dispatch-and-flow/plan.md) snapshot, 
 
 ## Sequence and readiness
 
-[Tasks](tasks.md) separate the authority check from the Git adapter. Their join must prove exclusive handoff and recovery before consumer use. A preview or unknown reservation is insufficient. Work uses disposable fixtures only.
+[Tasks](tasks.md) separate the authority check from the Git adapter. Their join must prove exclusive handoff and recovery before consumer use. The owner requested a working pass on 12 December. PD-5 starts at the ready queue and exercises it end to end in disposable projects. A preview or unknown reservation is insufficient. Work uses disposable fixtures only.
 
 ## Interfaces and handoff
 

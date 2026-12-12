@@ -20,7 +20,7 @@ def reserved(test, cards=None, *, scope="lane:alpha"):
     return rig, plan, _confirmed(rig, plan)
 
 
-def _confirmed(rig, plan, operation="fixture-claim"):
+def _confirmed(rig, plan, operation="fixture-claim", *, task=None):
     prepare = rig.prepare
     posts = []
 
@@ -29,8 +29,10 @@ def _confirmed(rig, plan, operation="fixture-claim"):
         return prepare(board, message, sender)
 
     rig.prepare = capture
-    result = rig.commit(plan, operation)
-    rig.prepare = prepare
+    try:
+        result = rig.commit(plan, operation, task=task)
+    finally:
+        rig.prepare = prepare
     ((body, poster),) = posts
     created = "2026-12-10T10:23:00Z"
     rig.world.native.append({"id": 1001 + len(rig.world.native), "body": body, "user": {"login": poster},

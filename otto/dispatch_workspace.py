@@ -163,17 +163,24 @@ class Workspace:
         shutil.rmtree(self.path)
 
 
-def prepare_workspace(source: Path, destination: Path, *, base_branch: str,
-                      base_sha: str, task_branch: str) -> Workspace:
-    """Create a fresh task branch. Never reuse or reset an existing destination."""
-    source = source.resolve()
+def check_source(source: Path, parent: Path, *, base_branch: str,
+                 base_sha: str, task_branch: str) -> None:
+    """Preflight before claiming. Repeat when actually creating the checkout."""
     for branch in (base_branch, task_branch):
         if not branch or branch.startswith("-") or branch == "HEAD":
             raise WorkspaceError("invalid branch name")
         _git(source, "check-ref-format", f"refs/heads/{branch}")
-    if destination.resolve().is_relative_to(source):
+    if parent.resolve().is_relative_to(source.resolve()):
         raise WorkspaceError("destination must be outside source")
     _current(source, base_branch, base_sha, task_branch)
+
+
+def prepare_workspace(source: Path, destination: Path, *, base_branch: str,
+                      base_sha: str, task_branch: str) -> Workspace:
+    """Create a fresh task branch. Never reuse or reset an existing destination."""
+    source = source.resolve()
+    check_source(source, destination, base_branch=base_branch, base_sha=base_sha,
+                 task_branch=task_branch)
     try:
         destination.mkdir(mode=0o700)
     except OSError as exc:

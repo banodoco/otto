@@ -2,6 +2,20 @@
 
 Otto can hand one confirmed task to a local command or to a live parent with native subagent tools. This is an opt-in Python interface. Importing the package starts nothing. A parent can run one project or several projects in a lane on one trusted host.
 
+## Run the isolated dispatcher
+
+From a source checkout with Git and Python 3.11 or later, run one of these commands.
+
+```sh
+python3 scripts/dispatch_demo.py
+python3 scripts/dispatch_demo.py --scope project:alpha
+python3 scripts/dispatch_demo.py --scope project:beta
+```
+
+The default lane has two ready tasks in separate projects. Each local Python process must see the other start before it can commit. Otto checks both artifacts in separate detached clones, reopens the coordinator and serves the same queue again. The JSON shows both PIDs, exact commit IDs, completion order and zero additional reservations. Project scope starts only that project's process. The command exits nonzero on any failed check and removes the disposable repositories. Save stdout if you want to keep the summary.
+
+This checkout example supplies simulated board, identity, clock and launch evidence through the test fixtures. It uses real admission, shared capacity, Git, workers and proof. It cannot contact a production queue or start a model. The importable dispatcher does not depend on these fixtures.
+
 ## Ownership
 
 | Concern | Owner |
@@ -25,8 +39,29 @@ Keep one shared coordinator per authority domain. Separate state directories on 
 The [offline walkthrough](../tests/test_dispatch_workers.py) uses a real capacity store, synthetic board, two temporary projects and a worker subprocess. Run from the repository root with Python 3.11 or later.
 
 ```sh
-PYTHONPATH=tests python3 -m unittest test_dispatch_workers test_dispatch_workspace test_dispatch_binding test_dispatch_review
+PYTHONPATH=tests python3 -m unittest test_dispatch_workers test_dispatch_workspace test_dispatch_binding test_dispatch_review test_dispatch_pass
 ```
+
+## Run a pass in a consumer
+
+A live parent with an approved adapter calls `serve_pass` once for a bounded wave. There is no worker list to prepare. The following sketch names the consumer callbacks.
+
+```python
+from otto.dispatch_workers import serve_pass
+
+outcomes = serve_pass(
+    scope, store, refresh=read_current, claim=reserve_and_read_back,
+    authorize=permit_for, scratch=private_host_scratch,
+    routes=route_bindings(native, cli), parallelism=host_limit,
+    on_result=parent_receive,
+)
+```
+
+- `read_current()` supplies Otto's fresh dispatch snapshot and current admission context. A new wave reads the queue again. Keep the existing scheduler, scope and served tick. An empty wave means no new starts. Check held attempts and admission refusals separately.
+- `reserve_and_read_back(plan, choice)` keeps the original trusted plan and stable operation identity, commits exactly `choice.task` through the existing admission API and returns the reconciled capacity receipt. Reuse the consumer's checked board transport. If delivery is uncertain, reconcile that operation. Never manufacture a confirmed receipt or issue a second claim.
+- `permit_for(choice)` must be safe to call before and after a claim. A missing route, stale source, unsupported resume or overlapping grant stops that pool before another reservation. After each claim the pass recomputes admission. Each pool keeps its own ordering. A failure in one pool still lets a disjoint pool proceed.
+- Route callbacks receive a `Dispatch` and return a durable `Take` or `Proof`. For native work retain the job with the parent to call `activate` and `prove`. For CLI work use `run_cli`. The parent receives failed preflights as soon as the other workers are submitted, then receives completions as they arrive. Forward `outcome.attention` to supervision and reconcile any charge before trying again.
+- A proof leaves the assignment held. Consumer acceptance, review limits and release still apply. Reopen the coordinator and reconcile after interruption. Never repeat an uncertain launch.
 
 ## Route a confirmed reservation
 

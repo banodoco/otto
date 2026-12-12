@@ -5,7 +5,7 @@ catalog, scheduler, provider, remote push or acceptance transition lives here.
 """
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import closing, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import json
 import math
 import os
@@ -16,9 +16,10 @@ import sqlite3
 import subprocess
 import sys
 
+from .dispatch_admission import evaluate_admission, _config_key
 from .dispatch_binding import confirmed_worker
 from .dispatch_capacity import _hash, _token
-from .dispatch_workspace import Workspace, prepare_workspace
+from .dispatch_workspace import Workspace, check_source, prepare_workspace
 
 
 class HandoffError(ValueError):
@@ -102,6 +103,23 @@ def _overlap(left, right):
                for a in left for b in right)
 
 
+def _available(db, choice, grant):
+    if db.execute("SELECT 1 FROM worker_handoffs WHERE task=? AND phase!='closed'",
+                  (choice.task,)).fetchone():
+        raise HandoffError("already taken, reconcile the original holder")
+    for branch, paths in db.execute("""SELECT branch, paths FROM worker_handoffs
+            WHERE repo=? AND phase!='closed'""", (choice.repositories[0],)):
+        if branch == grant.task_branch or _overlap(grant.paths, json.loads(paths)):
+            raise HandoffError("another unresolved worker owns this branch or path")
+
+
+def _scratch(store, scratch):
+    root = Path(scratch).resolve(strict=True)
+    if not root.is_dir() or root.is_relative_to(store.binding.custody_dir):
+        raise HandoffError("expected separate host scratch directory")
+    return root
+
+
 class Dispatch:
     """A trusted parent reconstructs this from the original claim and live ports.
 
@@ -119,9 +137,7 @@ class Dispatch:
         self.repo, = self.choice.repositories
         self.base = self.choice.bases[self.repo]
         self.operation = receipt.operation_id
-        root = Path(scratch).resolve(strict=True)
-        if not root.is_dir() or root.is_relative_to(store.binding.custody_dir):
-            raise HandoffError("expected separate host scratch directory")
+        root = _scratch(store, scratch)
         self.path = root / ("worker-" + _hash(self.operation))
 
     def _permit(self):
@@ -161,13 +177,10 @@ class Dispatch:
             grant = self._permit()
             with _write(self.store) as db:
                 if db.execute("""SELECT 1 FROM worker_handoffs WHERE
-                        operation=? OR allocation=? OR agent=? OR (task=? AND phase!='closed')""",
-                        (self.operation, self.receipt.allocation_id, agent, self.choice.task)).fetchone():
+                        operation=? OR allocation=? OR agent=?""",
+                        (self.operation, self.receipt.allocation_id, agent)).fetchone():
                     raise HandoffError("already taken, reconcile the original holder")
-                for branch, paths in db.execute("""SELECT branch, paths FROM worker_handoffs
-                        WHERE repo=? AND phase!='closed'""", (self.repo,)):
-                    if branch == grant.task_branch or _overlap(grant.paths, json.loads(paths)):
-                        raise HandoffError("another unresolved worker owns this branch or path")
+                _available(db, self.choice, grant)
                 db.execute("""INSERT INTO worker_handoffs
                     (operation,allocation,task,agent,binding,repo,branch,paths,path,phase)
                     VALUES (?,?,?,?,?,?,?,?,?,'preparing')""",
@@ -231,6 +244,9 @@ class Dispatch:
                     raise HandoffError("reply changed during testing")
                 db.execute("UPDATE worker_handoffs SET phase='proved' WHERE operation=?",
                            (self.operation,))
+        return self._proof(grant, head, reply)
+
+    def _proof(self, grant, head, reply):
         return Proof(self.choice.task, self.receipt.attempt, self.receipt.allocation_id,
                      self.repo, self.base, head, _hash(grant.proof), reply)
 
@@ -337,15 +353,124 @@ def dispatch_pass(scope, jobs, *, routes, parallelism, on_result=None):
                 job.choice.task not in job.plan.snapshot.scope.tasks_for(scope)):
             raise HandoffError("foreign coordinator, run or scope")
 
+    return _run(jobs, lambda job: routes[job.choice.route](job), parallelism, on_result)
+
+
+def _run(jobs, route, parallelism, on_result, failures=()):
     def serve(job):
         try:
-            return Outcome(job.choice.task, routes[job.choice.route](job))
+            return Outcome(job.choice.task, route(job))
         except Exception as exc:
             return Outcome(job.choice.task, attention=exc)
 
     with ThreadPoolExecutor(max_workers=parallelism) as pool:
         futures = [pool.submit(serve, job) for job in jobs]
         if on_result is not None:
+            # Even a failed notification cannot prevent confirmed siblings
+            # from being submitted. Never queue alerts behind a slow worker.
+            for failure in failures:
+                on_result(failure)
             for future in as_completed(futures):
                 on_result(future.result())
-        return tuple(f.result() for f in futures)
+        return tuple(f.result() for f in futures) + tuple(failures)
+
+
+def serve_pass(scope, store, *, refresh, claim, authorize, scratch, routes,
+               parallelism, on_result=None):
+    """Admit and dispatch one bounded wave on the currently served tick.
+
+    The host's claim(plan, choice) persists the original operation, performs
+    checked admission and returns the reconciled CapacityReceipt. Never retry
+    a failed claim here. Serialize reservations, then route confirmed workers
+    concurrently. Later waves get a fresh view of the canonical queue.
+    """
+    if not isinstance(scope, str) or not scope.startswith(("project:", "lane:")):
+        raise HandoffError("expected a project or lane")
+    if type(parallelism) is not int or parallelism < 1:
+        raise HandoffError("expected a positive host concurrency limit")
+    if not all(map(callable, (refresh, claim, authorize))) or (
+            on_result is not None and not callable(on_result)):
+        raise HandoffError("invalid dispatch adapter")
+    root = _scratch(store, scratch)
+    routes = dict(routes)
+    snapshot, context = refresh()
+    anchor = snapshot.identity
+    config = _config_key(store.manifest)
+    jobs, failures, blocked, grants = [], [], set(), {}
+
+    def pinned(choice):
+        grant = authorize(choice)
+        if grant != grants[choice.task]:
+            raise HandoffError("worker permit changed after preflight")
+        return grant
+
+    # Bound even a broken reader that repeatedly offers the same assignment.
+    while len(jobs) < parallelism:
+        task = scope
+        try:
+            live, slot = refresh() if jobs or failures else (snapshot, context)
+            if (replace(live.identity, observed_at=anchor.observed_at) != anchor
+                    or live.scope.workspace != store.binding.workspace
+                    or live.identity.observed_at < anchor.observed_at
+                    or slot.tick != context.tick or slot.slot != context.slot
+                    or _config_key(slot.manifest) != config):
+                raise HandoffError("dispatch run, authority or served slot changed")
+            anchor = live.identity
+            plan = evaluate_admission(live, slot, scope)
+            if plan.slot_error:
+                raise HandoffError(plan.slot_error)
+            choice = next((c for c in plan.admitted if c.pool not in blocked), None)
+            if choice is None:
+                break
+            task = choice.task
+            if (task in grants or choice.kind != "start" or len(choice.repositories) != 1
+                    or not callable(routes.get(choice.route))):
+                raise HandoffError("not a fresh routable single-repository start")
+            grant = authorize(choice)
+            if not isinstance(grant, Permit):
+                raise HandoffError("worker permit unavailable")
+            repo, = choice.repositories
+            check_source(grant.source, root, base_branch=grant.base_branch,
+                         base_sha=choice.bases[repo], task_branch=grant.task_branch)
+            with closing(store._index_open()) as db:
+                _available(db, choice, grant)
+            for job in jobs:
+                other = grants[job.choice.task]
+                if job.repo == repo and (grant.task_branch == other.task_branch
+                                         or _overlap(grant.paths, other.paths)):
+                    raise HandoffError("conflict with an earlier reservation in this wave")
+            grants[task] = grant
+            receipt = claim(plan, choice)
+            if receipt.task != task or receipt.outcome != "confirmed":
+                raise HandoffError("unconfirmed or mismatched claim, reconcile before launch")
+            job = Dispatch(store, plan, receipt, refresh=refresh, authorize=pinned, scratch=root)
+            with job._current():
+                job._permit()
+            jobs.append(job)
+        except Exception as exc:
+            failures.append(Outcome(task, attention=exc))
+            if task == scope:
+                break
+            # A blocked pool head must not be bypassed. Disjoint pools can proceed.
+            blocked.add(choice.pool)
+
+    def route(job):
+        result = routes[job.choice.route](job)
+        with closing(store._index_open()) as db:
+            if isinstance(result, Take):
+                row = job._row(db, result.agent, "taken")
+                expected = Take(job.operation, result.agent, job.choice.task,
+                                job._workspace(row, grants[job.choice.task]))
+            elif isinstance(result, Proof):
+                row = db.execute("""SELECT head, reply FROM worker_handoffs
+                    WHERE operation=? AND phase='proved'""", (job.operation,)).fetchone()
+                if not row:
+                    raise HandoffError("missing durable proof")
+                expected = job._proof(grants[job.choice.task], *row)
+            else:
+                raise HandoffError("route must return a native take or CLI proof")
+        if result != expected:
+            raise HandoffError("route result differs from the durable handoff")
+        return result
+
+    return _run(jobs, route, parallelism, on_result, failures)
