@@ -138,6 +138,12 @@ def project_holder(state, *, route=None, now=None, quiet=None):
             recorded_repositories=quiet.get("recorded_repositories", ())):
         shown = "stale"
 
+    if state.possible_writer:
+        mover = state.next_mover or gate_owner or dispatcher or state.holder
+        return HolderProjection(state.task, shown, lifecycle, state.holder, state.attempt,
+                                mover, 1, "unknown", False, False,
+                                route_held_until=held_until,
+                                allocation_unknown_reason=state.allocation_unknown_reason)
     if owner_only:
         mover = gate_owner or state.next_mover
         return HolderProjection(state.task, shown, lifecycle, state.holder, state.attempt,
@@ -145,7 +151,7 @@ def project_holder(state, *, route=None, now=None, quiet=None):
                                 route_held_until=held_until)
     if chatless:
         return HolderProjection(state.task, shown, lifecycle, state.holder, state.attempt,
-                                state.holder, 0, None, False, False,
+                                state.next_mover or state.holder, 0, None, False, False,
                                 route_held_until=held_until)
     if phase in ("unheld", "released", "resume-waiting"):
         mover = gate_owner or dispatcher or state.next_mover

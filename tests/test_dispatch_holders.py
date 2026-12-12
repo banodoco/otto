@@ -83,6 +83,50 @@ class HolderProjectionCases(unittest.TestCase):
                           p.permitted_worker_action, p.allocation_unknown_reason),
                          (ORCH, 1, "unknown", False, "missing-ticket"))
 
+    def test_resume_waiting_possible_writer_keeps_custody_unknown_charge(self):
+        # R.2 state 1 (direct): resume-waiting after activity without a
+        # current admission keeps custody and an unknown charge of 1.
+        # On main the resume-waiting branch ran first and returned
+        # charge 0, no component/reason, and startable True.
+        waiting = state("resume-waiting", next_mover=DISPATCHER,
+                        possible_writer=True,
+                        allocation_unknown_reason="missing-ticket",
+                        writer_charge=1, charge_component="unknown")
+        p = project_holder(waiting)
+        self.assertEqual((p.holder, p.attempt, p.next_mover, p.writer_charge,
+                          p.charge_component, p.allocation_unknown_reason,
+                          p.startable, p.worker_eligible,
+                          p.permitted_worker_action),
+                         (WORKER, "reserve-a1", DISPATCHER, 1, "unknown",
+                          "missing-ticket", False, False, False))
+        # Ordinary resume-waiting / admitted resume unchanged exactly.
+        ordinary = project_holder(state("resume-waiting", next_mover=DISPATCHER))
+        self.assertEqual((ordinary.holder, ordinary.next_mover,
+                          ordinary.writer_charge, ordinary.startable),
+                         (WORKER, DISPATCHER, 0, True))
+        admitted = project_holder(state("resume-admitted"))
+        self.assertEqual((admitted.holder, admitted.next_mover,
+                          admitted.writer_charge, admitted.charge_component),
+                         (WORKER, WORKER, 1, "reserved"))
+
+    def test_chatless_proof_keeps_configured_decider_as_mover(self):
+        # R.2 state 2 (direct): a chatless proof names the configured
+        # decider, not the holder, as next mover. On main the chatless
+        # branch returned the holder (ORCH) instead of DISPATCHER.
+        proof_state = state("proof", card=card(proof_decider=DISPATCHER),
+                            holder=ORCH, next_mover=DISPATCHER,
+                            reservation=reservation(binding=None))
+        p = project_holder(proof_state)
+        self.assertEqual((p.state, p.holder, p.attempt, p.next_mover,
+                          p.writer_charge, p.charge_component, p.startable),
+                         ("proof", ORCH, "reserve-a1", DISPATCHER, 0, None, False))
+        # Ordinary chatless claim unchanged exactly.
+        ordinary = project_holder(state("chatless", holder=ORCH,
+                                        reservation=reservation(binding=None)))
+        self.assertEqual((ordinary.state, ordinary.holder, ordinary.next_mover,
+                          ordinary.writer_charge, ordinary.worker_eligible),
+                         ("chatless", ORCH, ORCH, 0, False))
+
     def test_released_open_task_keeps_dispatcher_mover(self):
         released = state("released", holder=None, attempt="reserve-a1", reservation=None)
         p = project_holder(released)

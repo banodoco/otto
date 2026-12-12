@@ -182,6 +182,116 @@ class ContractFixtures(unittest.TestCase):
         self.assertEqual(pulse.capacity_by_scope["lane:alpha"].total, 1)
         self.assertEqual({f.identity[3] for f in pulse.flags},
                          {"NO CLOSE", "READINESS CHECK"})
+        # R.2 missing J01 comparison: one real Rig fixture per fault
+        # state, comparing snapshot, holder view (real projection),
+        # admission refusal, flow and pulse against fixed values.
+        # State 1 old fault on main: holder charge 0 / startable True
+        # (this block's holder-charge assertion fails there).
+        # State 2 old fault on main: holder mover = holder ORCH_REF
+        # (this block's holder-mover assertion fails there).
+        r1_events = deepcopy(CASES["E01"]["input"]["events"][:4])
+        r1_progress = {
+            "version": 1, "event_id": "r2-unadmitted-progress",
+            "kind": "progress", "run": "fixture-run", "task": TASK,
+            "attempt": "reserve-a1", "actor": WORKER_REF,
+            "subject": WORKER_REF, "causes": ["block-b1"],
+            "data": {"evidence_refs": ["observed-writer"],
+                     "resumes": "block-b1", "binding": "worker-1/g1"},
+            "observed_source": {"created_at": "2026-12-10T09:11:00Z"},
+        }
+        r1 = Rig(self, raw=raw_manifest())
+        r1.world.proofs = FakeProofs(extra=r1_events + [r1_progress])
+        r1.set_events(r1_events + [r1_progress])
+        r1_snap = r1.snapshot()
+        r1_state = r1_snap.tasks[TASK]
+        self.assertEqual((r1_state.phase, r1_state.holder.ref,
+                          r1_state.next_mover.ref, r1_state.writer_charge,
+                          r1_state.charge_component, r1_state.possible_writer,
+                          r1_state.allocation_unknown_reason),
+                         ("resume-waiting", WORKER_REF, DISPATCHER_REF, 1,
+                          "unknown", True, "missing-ticket"))
+        r1_holder = project_holder(r1_state, now=r1_snap.identity.observed_at)
+        self.assertEqual((r1_holder.state, r1_holder.holder.ref,
+                          r1_holder.next_mover.ref, r1_holder.writer_charge,
+                          r1_holder.charge_component,
+                          r1_holder.allocation_unknown_reason,
+                          r1_holder.startable, r1_holder.worker_eligible),
+                         ("resume-waiting", WORKER_REF, DISPATCHER_REF, 1,
+                          "unknown", "missing-ticket", False, False))
+        r1_plan = r1.plan(snapshot=r1_snap)
+        self.assertNotIn(TASK, [c.task for c in r1_plan.admitted])
+        self.assertEqual(r1_plan.refusals[TASK], ("custody-coverage-unknown",))
+        r1_window = Window.ending_at(r1_snap.identity.observed_at)
+        r1_flow = flow_view(r1_snap, "lane:alpha", r1_window, health=HEALTHY)
+        self.assertEqual((r1_flow.capacity.active, r1_flow.capacity.reserved,
+                          r1_flow.capacity.unknown, r1_flow.capacity.total),
+                         (0, 0, 1, 1))
+        r1_pulse = pulse_view(r1_snap, r1_window, health=HEALTHY)
+        self.assertEqual({row.task: (row.phase, row.writer_charge, row.next_mover)
+                          for row in r1_pulse.levels["lane:alpha"].held},
+                         {TASK: ("resume-waiting", 1, DISPATCHER_REF)})
+        self.assertEqual((r1_pulse.capacity_by_scope["lane:alpha"].unknown,
+                          r1_pulse.capacity_by_scope["lane:alpha"].total),
+                         (1, 1))
+        # State 2: chatless proof whose configured decider is another
+        # actor (dispatcher) than the holder (orchestrator).
+        r2_task = "task:alpha/C-1"
+        r2_card = replace(card(r2_task, row_order=1),
+                          proof_decider=actor_key(DISPATCHER_REF))
+        r2_chatless = {
+            "version": 1, "event_id": "r2-reserve-chat", "kind": "reserved",
+            "run": "fixture-run", "actor": DISPATCHER_REF,
+            "subject": ORCH_REF, "task": r2_task,
+            "attempt": "r2-reserve-chat", "causes": [],
+            "data": {"holder": ORCH_REF, "base": "b" * 40,
+                     "repository": "fixture/one", "route": "web",
+                     "binding": None, "operation_id": "r2-reserve-chat",
+                     "chatless_role": "role:alpha/orchestrator"},
+            "observed_source": {"created_at": "2026-12-10T10:05:00Z"},
+        }
+        r2_proof = {
+            "version": 1, "event_id": "r2-proof-chat", "kind": "proof",
+            "run": "fixture-run", "actor": ORCH_REF, "subject": ORCH_REF,
+            "task": r2_task, "attempt": "r2-reserve-chat",
+            "causes": ["r2-reserve-chat"],
+            "data": {"repositories": [{
+                "repository": "fixture/one", "head": "a" * 40,
+                "base": "b" * 40, "branch": "task/alpha/C-1", "run": "c7",
+                "attempt": 1, "conclusion": "success"}], "claims_left": []},
+            "observed_source": {"created_at": "2026-12-10T10:06:00Z"},
+        }
+        r2 = Rig(self, cards=[card(row_order=0), r2_card],
+                raw=raw_manifest())
+        r2.world.proofs = FakeProofs(extra=[r2_chatless, r2_proof])
+        r2.set_events([r2_chatless, r2_proof])
+        r2_snap = r2.snapshot()
+        r2_state = r2_snap.tasks[r2_task]
+        self.assertEqual((r2_state.phase, r2_state.holder.ref,
+                          r2_state.next_mover.ref,
+                          r2_state.card.proof_decider.ref,
+                          r2_state.writer_charge,
+                          r2_state.reservation.data["binding"]),
+                         ("proof", ORCH_REF, DISPATCHER_REF, DISPATCHER_REF,
+                          0, None))
+        r2_holder = project_holder(r2_state, now=r2_snap.identity.observed_at)
+        self.assertEqual((r2_holder.state, r2_holder.holder.ref,
+                          r2_holder.next_mover.ref, r2_holder.writer_charge,
+                          r2_holder.charge_component, r2_holder.startable),
+                         ("proof", ORCH_REF, DISPATCHER_REF, 0, None, False))
+        r2_plan = r2.plan(snapshot=r2_snap)
+        self.assertNotIn(r2_task, [c.task for c in r2_plan.admitted])
+        self.assertEqual(r2_plan.refusals[r2_task], ("task-not-ready",))
+        r2_window = Window.ending_at(r2_snap.identity.observed_at)
+        r2_flow = flow_view(r2_snap, "lane:alpha", r2_window, health=HEALTHY)
+        self.assertEqual((r2_flow.capacity.active, r2_flow.capacity.reserved,
+                          r2_flow.capacity.unknown, r2_flow.capacity.total,
+                          r2_flow.capacity.free),
+                         (0, 0, 0, 0, 3))
+        r2_pulse = pulse_view(r2_snap, r2_window, health=HEALTHY)
+        self.assertEqual({row.task: (row.phase, row.writer_charge, row.next_mover)
+                          for row in r2_pulse.levels["lane:alpha"].held},
+                         {r2_task: ("proof", 0, DISPATCHER_REF)})
+        self.assertEqual(r2_pulse.capacity_by_scope["lane:alpha"].total, 0)
         self._j01_cap_one_trace()
 
     def _j01_cap_one_trace(self):
