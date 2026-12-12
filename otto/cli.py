@@ -1232,19 +1232,38 @@ def _task_queue_dispatch(args, workspace, *, snapshot_provider=None, health_prov
     inv_value = Invocation("task-queue", workspace.root, {}, workspace=workspace)
     try:
         obligations = obligations_provider(workspace) if obligations_provider else None
+        known_red_declaration, known_red_rules = None, {}
         if snapshot_provider is not None:
             snapshot, health = snapshot_provider(workspace), None
+            if getattr(workspace.config, "dispatch", None) is not None:
+                from .declarations import load_rule_registry
+                from .dispatch_config import load_manifest
+                manifest = load_manifest(
+                    workspace.root / workspace.config.dispatch.manifest)
+                known_red_declaration = manifest.known_red
+                if known_red_declaration is not None:
+                    registry = load_rule_registry(workspace)
+                    for collection in (registry.readers, registry.predicates,
+                                       registry.effects, registry.decisions):
+                        known_red_rules.update(
+                            {name: entry.func for name, entry in collection.items()})
         else:
             from .declarations import load_rule_registry
             from .dispatch_config import load_manifest
             manifest_path = workspace.root / workspace.config.dispatch.manifest
             manifest = load_manifest(manifest_path)
             obligations = manifest.other.get("obligations") or {}
+            known_red_declaration = manifest.known_red
             registry = load_rule_registry(workspace)
             reader = registry.readers.get("dispatch.snapshot")
             if reader is None:
                 raise ValueError("dispatch.snapshot reader is not registered")
-            snapshot = reader.func(inv_value).values["snapshot"]
+            read = reader.func(inv_value)
+            snapshot = read.values["snapshot"]
+            # Acceptance reads the register through the snapshot ports'
+            # registered rules; the queue reads the same binding here.
+            known_red_rules = getattr(read.values.get("dispatch_ports"),
+                                      "rules", None) or {}
             health_reader = registry.readers.get("dispatch.health")
             health = health_reader.func(inv_value) if health_reader is not None else None
         if health_provider is not None:
@@ -1252,8 +1271,37 @@ def _task_queue_dispatch(args, workspace, *, snapshot_provider=None, health_prov
         scope = canonical_scope(args.scope or snapshot.scope.workspace)
         end = utc(args.at) if args.at else snapshot.identity.observed_at
         window = Window.ending_at(end, args.window_seconds)
+        known_red_entries, known_red_steward, known_red_deciders = (), None, None
+        if known_red_declaration is not None:
+            from collections.abc import Mapping
+            register_rule = known_red_rules.get(
+                known_red_declaration.record_binding)
+            if not callable(register_rule):
+                raise ValueError(
+                    f"known-red register reader "
+                    f"{known_red_declaration.record_binding!r} is not registered; "
+                    "register unknown, queue refused")
+            register = register_rule(inv_value)
+            entries = register.get("entries") if isinstance(register, Mapping) else None
+            deciders = (register.get("authorized_deciders")
+                        if isinstance(register, Mapping) else None)
+            if (not isinstance(entries, (tuple, list))
+                    or deciders is None
+                    or any(not all(hasattr(entry, field) for field in
+                                   ("id", "expires_at", "created_at",
+                                    "repair_owner", "bindings"))
+                           for entry in entries)):
+                raise ValueError(
+                    "known-red register reader returned an invalid register; "
+                    "queue refused")
+            known_red_entries = tuple(entries)
+            known_red_steward = known_red_declaration.steward
+            known_red_deciders = deciders
         view = build_queue(snapshot, obligations, now=end, health=health,
-                           window=window, invocation=inv_value)
+                           window=window, invocation=inv_value,
+                           known_red_entries=known_red_entries,
+                           known_red_steward=known_red_steward,
+                           authorized_deciders=known_red_deciders)
     except (ValueError, TypeError, KeyError, AttributeError, OSError) as exc:
         print(f"task queue unavailable: {exc}", file=sys.stderr)
         return 1
