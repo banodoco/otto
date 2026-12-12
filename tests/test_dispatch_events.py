@@ -473,7 +473,7 @@ class ContractFixtures(unittest.TestCase):
         ports = world.make_ports()
         reserve = payload(CASES["E01"]["input"]["events"][0])
         proof = payload(CASES["E01"]["input"]["events"][5])
-        with patch("otto.effects.comment_issue", return_value=object()) as provider:
+        with patch("otto.effects.logical_board_comment", return_value=object()) as provider:
             for bad in (proof, {**reserve, "invented": 1},
                         {**reserve, "data": {**reserve["data"], "base": 17}},
                         {**reserve, "data": {**reserve["data"], "foreign": "x"}}):
@@ -575,7 +575,7 @@ class ContractFixtures(unittest.TestCase):
         self.assertEqual(len(world.read().scope_signals), 2)
         full = scope_world(12)
         ports = full.make_ports()
-        with patch("otto.effects.comment_issue") as provider:
+        with patch("otto.effects.logical_board_comment") as provider:
             for mutation in case["input"]["negative_form_mutations"]:
                 raw = next(c["body"] for c in case["input"]["native_comments"]
                            if f"message_id: {mutation['base_event']}\n" in c["body"])
@@ -657,7 +657,7 @@ class ContractFixtures(unittest.TestCase):
                 self.assertIn(last["event_id"], [e.event_id for e in snap.events])
                 ports = world.make_ports()
                 kinds.add(kind)
-                with patch("otto.effects.comment_issue") as provider:
+                with patch("otto.effects.logical_board_comment") as provider:
                     for path in [("subject",), *missing[kind]]:
                         bad = payload(last)
                         target = bad
