@@ -29,6 +29,8 @@ No claim about product qualification.
 
 **Review rounds:** RS1 and R, one round each (owner, 5 December 2026, in the planning session: "I agree with your recommendations on those open issues").
 
+**RS1 round 1 (12 December 2026):** [ACCEPT](https://github.com/banodoco/otto/issues/135#issuecomment-7641613050); [report](https://github.com/banodoco/otto/blob/e56499fb145a3763dc7e2061510ee82a21147ccf/dev/projects/software-development-template/evidence/rs1-round-1.md). RS1 is consumed 1 of 1; there is no second round. Dispositions (templates-orchestrator, 12 December 2026): accepted as published, no correction rows; the report's non-blocking citation and wording notes stand recorded there for any later correction card.
+
 **Run start:** The owner opened the [templates lane](../../releases/organisations/briefs/templates.md) of the [organisations release](../../releases/organisations.md) on 11 December 2026 for contract work. `templates-orchestrator` coordinates on [#133](https://github.com/banodoco/otto/issues/133) and gives each task its own `GO`. `templates-dispatcher` runs this project on [#135](https://github.com/banodoco/otto/issues/135) from `project/software-development-template`. The Lead coordinates on [#174](https://github.com/banodoco/otto/issues/174). The first assignment is SW-1. Worker custody starts with its actual reservation.
 
 ## Owner decisions

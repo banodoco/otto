@@ -71,6 +71,17 @@ The template's content, each item only where Otto dev and astrid-dev both use it
 
    The product-test sorter, golden and sweep runners and paid-hardware conventions are deferred until a second organisation needs them.
 
+### What a fresh clone inherits
+
+A development workspace must explain how to use the shared [programmatic dispatcher](https://github.com/banodoco/otto/pull/304) from its installed Otto pin. This is a selectable workflow. A new clone starts with read-only inspection and no authority to launch. The package supplies the guide, reader and execution interface. Keep one canonical project table, one holder and proof history, and one dispatcher per lane working with its orchestrator.
+
+1. From the generated start page, follow the release, lane and project links to the installed guide. Show how to inspect a project and a lane outside the default release. A new actor must find the tasks, routes, dependencies, proof and unresolved local bindings without accessing either source repository.
+2. Select the installed reader and existing custody commands. Explain the minimum local inputs for a launch, the owner of each missing input and a safe stop. Local policy supplies repository and branch bindings, allowed paths, proof venue, host routes, account limits, credentials, calendar, review authority and supervision. Keep credentials, account names, schedules and receipts out of inherited examples.
+3. Exercise an authorized disposable pass with independent projects sharing a lane. A held path or unresolved decision stays visible. Recover the exact reservation after interruption. Show how a corrected receipt preserves activity and review limits, and how an authorized clean refresh needs proof on the combined head. Leave acceptance and release with their existing authorities.
+4. Rehearse a second clone and a pin upgrade. Preserve declared overrides. Prove the two clones cannot launch the same assignment through separate local journals. They must use the same authority or the second clone stays read-only. No copied dispatcher scripts, test fixtures or live state may be necessary.
+
+SW-2 and SW-3 bind the existing interfaces. SW-7 places the shared procedure in generated guidance. SW-8, SW-9 and SW-10 prove the handoff in Otto dev, Astrid and a new workspace respectively. SW-11 records the first owner workspace. Before binding, verify the approved package actually contains the selected capabilities. Record a missing prerequisite explicitly. The draft is a design reference and grants no live authority. Preserve the D1, T1, TD-5a, TD-5b and HB-9 boundaries.
+
 **Adoption is part of this project, in order:**
 1. **Otto dev:** SW-8 stages the replacement of `dev/delivery.py` and rehearses release and publication on the candidate. The owner controls publication and the live switch to the exact T1 package.
 2. **astrid-dev,** in its own release. This includes astrid-dev adoption's AD-4, adopting the release and lane workflow (owner, 8 December 2026), so astrid-dev moves once. Commands already switched from the [dispatch mechanism](../../releases/dispatch-mechanism.md#adoption) stay as they are:
@@ -142,7 +153,7 @@ Details are in [tasks.md](tasks.md). Recording this plan does not authorize impl
 - the evidence readers;
 - the software template for the shared T1 package;
 - adoption receipts for Otto dev and astrid-dev;
-- the rehearsal record.
+- the rehearsal record, including the [fresh-clone dispatcher checks](#what-a-fresh-clone-inherits).
 
 ## Completion
 

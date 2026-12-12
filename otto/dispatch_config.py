@@ -280,6 +280,21 @@ def parse_decision_kinds(raw, source):
     return frozen(result)
 
 
+def parse_command_decision_kinds(decisions, source):
+    """Validate only the command-owned declarations after the common parser."""
+    from .dispatch_decisions import GATE_PREFIX
+    p = Parser(source)
+    for kind, prefix in GATE_PREFIX.items():
+        if kind not in decisions:
+            continue
+        row = decisions[kind]
+        if row.resolver != "dispatch." + kind:
+            p.fail(("decision_kinds", kind, "resolver"), "resolver: expected dispatch." + kind)
+        if any(not gate.startswith(prefix) for gate in row.allowed_gate_ids):
+            p.fail(("decision_kinds", kind, "allowed_gate_ids"), "allowed_gate_ids: gate must belong to " + prefix)
+    return decisions
+
+
 def parse_known_red(raw, source):
     """The single known-red register binding and its steward fallback owner."""
     from .dispatch_known_red import valid_owner_ref
@@ -629,9 +644,17 @@ def parse_manifest(raw, source):
         p.fail(("version",), "unsupported dispatch version; expected integer 1")
 
     bindings = p.table(raw["bindings"], ("bindings",), {"source", "cards", "actors", "authority", "boards", "proofs"},
-                       {"capacity_observer"})
+                       {"capacity_observer", "promotion", "decision_authority", "command_store",
+                        "command_inputs", "projection"})
     p.text(bindings["source"], ("bindings", "source"))
     p.rules(bindings, ("bindings",), set(bindings) - {"source"})
+    command_bindings = {"command_store", "command_inputs", "projection", "promotion", "decision_authority"}
+    if {"command_store", "command_inputs"} & set(bindings):
+        missing = command_bindings - set(bindings)
+        if missing:
+            p.fail(("bindings",), "missing command binding " + sorted(missing)[0])
+        if len({bindings[key] for key in command_bindings}) != len(command_bindings):
+            p.fail(("bindings",), "command ports require distinct named bindings")
     scope = p.table(raw["scope"], ("scope",), {"source", "workspace", "release_lane_relation",
                     "lane_project_relation", "task_owner_binding"})
     p.text(scope["source"], ("scope", "source"))
@@ -689,7 +712,7 @@ def parse_manifest(raw, source):
             signatures.add(signature)
         moves.append(Move(ident, row["source"], event, start, to, row["guard"]))
 
-    decisions = parse_decision_kinds(raw["decision_kinds"], source)
+    decisions = parse_command_decision_kinds(parse_decision_kinds(raw["decision_kinds"], source), source)
     readiness = p.table(raw["readiness"], ("readiness",), {"source", "rules", "condition_decision"})
     p.text(readiness["source"], ("readiness", "source"))
     p.strings(readiness["rules"], ("readiness", "rules"), nonempty=False, pattern=_RULE)
