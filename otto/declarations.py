@@ -20,7 +20,7 @@ from typing import Mapping
 from .config import DeclarationSourceMap, Workspace, _path_reason, read_declaration
 from .ids import LocatedError, SourceLocation
 from .records import _live_lines, load_records
-from .templates import _cells, _separator, _tables, _task_cell
+from .templates import _tables, _task_cell
 from .transitions import Decision, Effect, Gate, Guard, Receipt
 
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
@@ -256,6 +256,24 @@ def _validate_valueref(v, key, fail, *, args, bindings, effects=(), allow_result
     fail(key, f"unknown value reference kind {kind!r}")
 
 
+def _validate_input_value(value, key, fail, **ctx):
+    # Nested inputs/row-update maps are field-name-to-ValueRef maps (§3.2);
+    # only a one-key map naming a reference kind is itself a ValueRef.
+    if isinstance(value, dict):
+        if len(value) == 1 and next(iter(value)) in (
+                "literal", "arg", "binding", "state", "result"):
+            _validate_valueref(value, key, fail, **ctx)
+            return
+        for name, item in value.items():
+            _validate_input_value(item, key + (name,), fail, **ctx)
+        return
+    if isinstance(value, list):
+        for index, item in enumerate(value):
+            _validate_input_value(item, key + (index,), fail, **ctx)
+        return
+    _validate_valueref(value, key, fail, **ctx)
+
+
 def _validate_inputs(inputs, key, fail, **ctx):
     if inputs is None:
         return {}
@@ -263,7 +281,7 @@ def _validate_inputs(inputs, key, fail, **ctx):
         fail(key, "inputs must be a table")
         return {}
     for name, value in inputs.items():
-        _validate_valueref(value, key + (name,), fail, **ctx)
+        _validate_input_value(value, key + (name,), fail, **ctx)
     return inputs
 
 
@@ -1177,255 +1195,15 @@ def _field_value(handle, field):
     return _MISSING
 
 
-def _row_transform_effect(root, handle: RowHandle, updates: dict, description: str):
-    from .effects import _file_effect
-    header = handle.header
-    key_idx = [header.index(c) for c in handle.key_columns]
-    def transform(old):
-        if old is None:
-            raise ValueError("table file does not exist")
-        text = old.decode("utf-8")
-        lines = text.splitlines(keepends=True)
-        found = _find_tables(text, header, handle.section)
-        if not found or len(found) != 1:
-            raise ValueError("expected exactly one matching table")
-        _hline, rows = found[0]
-        if handle.key_mode == "task-id":
-            matches = [(ln, cells) for ln, cells in rows
-                       if len(cells) == len(header)
-                       and _task_cell(cells[0])[0] == handle.key[0]]
-        else:
-            matches = [(ln, cells) for ln, cells in rows
-                       if len(cells) == len(header)
-                       and all(cells[key_idx[j]] == handle.key[j] for j in range(len(key_idx)))]
-        if len(matches) != 1:
-            raise ValueError("expected exactly one matching row")
-        line_no, cells = matches[0]
-        body = lines[line_no - 1].rstrip("\r\n")
-        ending = lines[line_no - 1][len(body):]
-        parts = body.split("|")
-        offset = int(body.lstrip().startswith("|"))
-        for col, val in updates.items():
-            raw = parts[offset + header.index(col)]
-            if raw.strip() == val:
-                continue
-            if raw.strip():
-                left = raw[:len(raw) - len(raw.lstrip())]
-                right = raw[len(raw.rstrip()):]
-            else:
-                left, right = raw[:1], raw[1:]
-            parts[offset + header.index(col)] = left + val + right
-        lines[line_no - 1] = "|".join(parts) + ending
-        return "".join(lines).encode("utf-8")
-    return _file_effect(root, handle.path, description, transform)
-
-
-def _set_record_field(root, handle: RecordHandle, field: str, value: str):
-    from .effects import _file_effect
-    def transform(old):
-        if old is None:
-            raise ValueError("record file does not exist")
-        text = old.decode("utf-8")
-        lines = text.splitlines(keepends=True)
-        # Frontmatter block
-        if lines and lines[0].strip() == "---":
-            for idx in range(1, len(lines)):
-                if lines[idx].strip() == "---":
-                    break
-                m = re.match(r"^([^:\n]+):([ \t].*)?$", lines[idx].rstrip("\r\n"))
-                if m and m.group(1).strip().lower() == field.lower():
-                    ending = "\n" if lines[idx].endswith("\n") else ""
-                    lines[idx] = f"{m.group(1)}: {value}{ending}"
-                    return "".join(lines).encode("utf-8")
-            raise ValueError(f"field {field!r} does not exist in {handle.source_path}")
-        for idx, line in enumerate(lines):
-            if re.match(r"^##\s", line):
-                break
-            m = re.match(r"^(\s*\*\*)(.+?)(:\*\*[ \t]*)(.*)$", line.rstrip("\r\n"))
-            if m and m.group(2).strip().lower() == field.lower():
-                ending = "\n" if line.endswith("\n") else ""
-                lines[idx] = f"{m.group(1)}{m.group(2)}{m.group(3)}{value}{ending}"
-                return "".join(lines).encode("utf-8")
-            # Plain "Field: value" header lines before first heading.
-            m2 = re.match(r"^([^:\n#][^:\n]*):[ \t]+(.*)$", line.rstrip("\r\n"))
-            if m2 and m2.group(1).strip().lower() == field.lower():
-                ending = "\n" if line.endswith("\n") else ""
-                lines[idx] = f"{m2.group(1)}: {value}{ending}"
-                return "".join(lines).encode("utf-8")
-        raise ValueError(f"field {field!r} does not exist in {handle.source_path}")
-    return _file_effect(root, handle.source_path, f"set-field {field} on", transform)
-
-
-def _append_resolve(root, owner: RecordHandle, inputs: dict, source: str):
-    rel_file = inputs.get("file")
-    if rel_file:
-        base = Path(owner.source_path).parent
-        rel = (base / rel_file).as_posix()
-        parts = [p for p in rel.split("/") if p not in ("", ".")]
-        rel = "/".join(parts)
-    else:
-        rel = owner.source_path
-    target = Path(root) / rel
-    if _contained_file(root, rel) is None or target.is_symlink() or not target.is_file():
-        raise _GateFailure(Gate("append-target-missing",
-                                f"append-row file {rel!r} does not exist", source))
-    try:
-        text = target.read_text(encoding="utf-8")
-    except (OSError, UnicodeError) as exc:
-        raise _GateFailure(Gate("append-target-missing",
-                                f"append-row file cannot be read: {exc}", source))
-    header = tuple(inputs["header"])
-    found = _find_tables(text, header, inputs.get("section"))
-    if found is None:
-        raise _GateFailure(Gate("append-target-missing",
-                                f"append-row section {inputs.get('section')!r} not found", source))
-    if len(found) != 1:
-        raise _GateFailure(Gate("append-duplicate-table",
-                                f"append-row matched {len(found)} tables", source))
-    _hline, rows = found[0]
-    return rel, target, text, rows
-
-
-def _append_effect(root, owner: RecordHandle, inputs: dict, source: str):
-    from .effects import _file_effect
-    rel, _target, _text, rows0 = _append_resolve(root, owner, inputs, source)
-    header = tuple(inputs["header"])
-    key_columns = tuple(inputs["key_columns"])
-    key_idx = [header.index(c) for c in key_columns]
-    row = inputs["row"]
-    if set(row) != set(header):
-        raise _GateFailure(Gate("append-row-shape",
-                                "append-row row must supply every header column exactly", source))
-    for col in key_columns:
-        if col not in header:
-            raise _GateFailure(Gate("append-row-shape",
-                                    f"append-row key column {col!r} not in header", source))
-    key_tuple = tuple(str(row[c]) for c in key_columns)
-    snapshot_rows = tuple(tuple(c) for _ln, c in rows0)
-    matches = [cells for _ln, cells in rows0
-               if len(cells) == len(header)
-               and tuple(cells[j] for j in key_idx) == key_tuple]
-    if len(matches) > 1:
-        raise _GateFailure(Gate("append-duplicate-key",
-                                "append-row key matches multiple rows", source))
-    if len(matches) == 1:
-        existing = dict(zip(header, matches[0]))
-        if any(str(existing[c]) != str(row[c]) for c in header):
-            raise _GateFailure(Gate("append-conflict",
-                                    "append-row key already exists with different content", source))
-    def transform(old):
-        if old is None:
-            raise ValueError("append-row file does not exist")
-        text = old.decode("utf-8")
-        found = _find_tables(text, header, inputs.get("section"))
-        if not found or len(found) != 1:
-            raise ValueError("append-row table changed; inspect before retry")
-        _hline, rows = found[0]
-        if tuple(tuple(c) for _ln, c in rows) != snapshot_rows:
-            raise ValueError("append-row target changed during application; inspect before retry")
-        current = [cells for _ln, cells in rows
-                   if len(cells) == len(header)
-                   and tuple(cells[j] for j in key_idx) == key_tuple]
-        if current:
-            return old
-        lines = text.splitlines(keepends=True)
-        if rows:
-            insert_at = rows[-1][0]  # 1-based last row line; insert after it
-        else:
-            insert_at = _hline + 1  # after separator line (header line +1 in 1-based)
-        ending = "\n"
-        probe = lines[insert_at - 1] if 1 <= insert_at <= len(lines) else ""
-        if probe.endswith("\r\n"):
-            ending = "\r\n"
-        new_line = "| " + " | ".join(str(row[c]) for c in header) + " |" + ending
-        lines.insert(insert_at, new_line)
-        return "".join(lines).encode("utf-8")
-    return _file_effect(root, rel, "append-row", transform)
-
-
 def _builtin_effects(workspace, decl, entry, bound, env, source):
-    from . import effects as fx
-    root = workspace.root
-    name = entry["builtin"]
-    if name == "set-field":
-        target = bound.get("target")
-        fld = bound.get("field")
-        val = bound.get("value")
-        if target is _MISSING or fld is _MISSING or val is _MISSING:
-            raise ValueError("set-field requires target, field and value")
-        if isinstance(target, RowHandle):
-            if fld in target.key_columns:
-                raise _GateFailure(Gate("set-field-key",
-                                        f"set-field cannot update key column {fld!r}", source))
-            return [_row_transform_effect(root, target, {str(fld): str(val)}, "set-field")], True
-        return [_set_record_field(root, target, str(fld), str(val))], True
-    if name == "update-row":
-        target = bound.get("target")
-        values = bound.get("values")
-        if not isinstance(target, RowHandle) or not isinstance(values, Mapping) or not values:
-            raise ValueError("update-row requires a row target and values")
-        for col in values:
-            if col in target.key_columns:
-                raise _GateFailure(Gate("update-row-key",
-                                        f"update-row cannot update key column {col!r}", source))
-        return [_row_transform_effect(root, target,
-                                      {str(k): str(v) for k, v in values.items()},
-                                      "update-row")], True
-    if name == "tick-row":
-        target = bound.get("target")
-        if not isinstance(target, RowHandle):
-            raise ValueError("tick-row requires a row target")
-        spec = next((b for b in decl.bindings if b.get("name") == target.name), {})
-        return [fx.tick_table_row(root, target.path, target.header, target.key[0],
-                                  column=str(bound.get("column", "Progress")),
-                                  suffix=(None if bound.get("suffix") is _MISSING
-                                          else str(bound.get("suffix"))),
-                                  key_column=target.key_columns[0],
-                                  task_id=spec.get("key_mode") == "task-id")], True
-    if name == "append-row":
-        owner = bound.get("owner")
-        if not isinstance(owner, RecordHandle):
-            raise ValueError("append-row requires an owner record binding")
-        inputs = {"file": bound.get("file"), "section": bound.get("section"),
-                  "header": bound.get("header"), "key_columns": bound.get("key_columns"),
-                  "row": bound.get("row")}
-        if inputs["file"] is _MISSING:
-            inputs["file"] = None
-        if inputs["section"] is _MISSING:
-            inputs["section"] = None
-        return [_append_effect(root, owner, inputs, source)], True
-    if name == "record-template":
-        path = bound.get("path")
-        template = bound.get("template")
-        if path is _MISSING or template is _MISSING:
-            raise ValueError("record-template requires path and template")
-        repl = bound.get("replacements") or {}
-        return [fx.record_from_template(root, str(path), str(template),
-                                        {str(k): str(v) for k, v in repl.items()},
-                                        previous=bound.get("previous"))], True
-    if name == "board-issue":
-        return [fx.create_issue(str(bound["repo"]), str(bound["title"]),
-                                str(bound["body"]), str(bound["marker"]),
-                                labels=tuple(bound.get("labels") or ()))], True
-    if name == "board-comment":
-        return [fx.comment_issue(str(bound["repo"]), int(bound["number"]),
-                                 str(bound["body"]), str(bound["marker"]))], True
-    if name == "refresh-views":
-        from . import views as _views
-        declared, errors = _views.load_views(workspace)
-        if errors:
-            raise ValueError("; ".join(errors))
-        wanted = bound.get("views", "all")
-        if isinstance(wanted, (list, tuple)):
-            declared = tuple(v for v in declared if v.id in wanted)
-        def needed(_d=declared):
-            return bool(_views.check(root, _d))
-        def apply(_d=declared):
-            targets = _views.sync(root, _d)
-            return "refreshed views" if targets else None
-        eff = Effect("refresh views", "change", needed, apply)
-        return [eff], True
-    raise ValueError(f"unknown builtin {name!r}")
+    from . import builtins as _builtins
+    try:
+        effects = _builtins.effect_for(
+            entry["builtin"], root=workspace.root, workspace=workspace,
+            bound=bound, source=source)
+    except _builtins.Refusal as exc:
+        raise _GateFailure(exc.gate) from exc
+    return effects, True
 
 
 def _confirmed_values(effect, result_fields, applied_item=None):
@@ -1847,51 +1625,13 @@ def invoke_declared(workspace: Workspace, decl: Declaration, argv=(), *,
 
 
 def _record_effects(workspace, target, values, description):
-    if isinstance(target, RowHandle):
-        for col in values:
-            if col in target.key_columns:
-                raise ValueError(f"record field {col!r} is a key column")
-            if col not in target.header:
-                raise ValueError(f"record field {col!r} is not in the row header")
-        return [_row_transform_effect(workspace.root, target,
-                                      {str(k): str(v) for k, v in values.items()}, description)]
-    if isinstance(target, RecordHandle):
-        return [_set_record_field(workspace.root, target, str(k), str(v))
-                for k, v in values.items()]
-    raise ValueError("record target binding is unresolved")
+    from . import builtins as _builtins
+    try:
+        return _builtins.record_result(workspace.root, target, values, description)
+    except _builtins.Refusal as exc:
+        raise ValueError(exc.gate.message) from exc
 
 
-def _builtin_guard(name, bound, source, actor):
-    if name == "field-in":
-        handle = bound.get("record")
-        field = bound.get("field")
-        values = bound.get("values")
-        if handle is _MISSING or field is _MISSING or values is _MISSING:
-            return [Gate("field-in-unresolved", "field-in inputs could not be resolved", source)]
-        actual = _field_value(handle, str(field))
-        if actual is _MISSING or actual is None:
-            return [Gate("field-missing", f"field {field!r} is missing", source)]
-        if str(actual) not in [str(v) for v in values]:
-            return [Gate("field-in-denied",
-                         f"field {field!r} value {actual!r} is not allowed", source)]
-        return []
-    if name == "field-present":
-        handle = bound.get("record")
-        field = bound.get("field")
-        if handle is _MISSING or field is _MISSING:
-            return [Gate("field-present-unresolved",
-                         "field-present inputs could not be resolved", source)]
-        actual = _field_value(handle, str(field))
-        if actual is _MISSING or actual is None or str(actual).strip() == "":
-            return [Gate("field-missing", f"field {field!r} is missing", source)]
-        return []
-    if name == "actor-allowed":
-        a = _actor(bound.get("actor"))
-        allowed = _allowed(bound.get("allowed"), a)
-        roles = bound.get("roles")
-        if a is None or allowed is None:
-            return [Gate("authority-unresolved", "actor could not be resolved", source)]
-        if a not in allowed or (roles and a[0] not in roles):
-            return [Gate("authority-denied", f"actor {a[0]} is not permitted", source)]
-        return []
-    return [Gate("guard-unknown", f"unknown builtin guard {name!r}", source)]
+def _builtin_guard(name, bound, source, actor=None):
+    from . import builtins as _builtins
+    return _builtins.guard(name, bound, source, actor)
