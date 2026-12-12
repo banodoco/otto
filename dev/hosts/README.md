@@ -1,105 +1,248 @@
 # Hosts, slots and health — Otto dev
 
-This workspace's own declaration of how its lanes are hosted and scheduled.
-It uses only the delivered adapters and commands; it adds no new
-configuration convention. The workspace declaration in `dev/otto.toml` is a
-closed schema with no host, slot or health table, and board health takes
-settings only from an explicit settings file, so the declarations live in
-the two JSON files in this folder and are pointed to from `dev/otto.toml`.
+These declarations cover the five continuing roles of the dispatch-mechanism
+release. Their board envelope run is `otto-organisations-2026-12`, not the
+release slug. The workspace schema has no host, slot or health table; the two
+JSON files are linked from `dev/otto.toml` and use the delivered schemas.
 
-## Files
+## Declarations and identity
 
-- `slots.json` — the normalized declared slot table consumed by
-  `otto host schedule --slot-table`. One row per continuing scheduled
-  session: role, run, binding ID, generation, assigned session, timezone,
-  hourly due minutes, active scope, one-line check-in pointer and resource
-  policy. This is the only cadence source; launch prompts are generated
-  from it, never hand-written separately.
-- `health.json` — workspace settings for `otto board health --settings`:
-  the quiet threshold (two missed slots) and one roster member per
-  continuing role, on host `omp-relay`, with the same binding ID and
-  generation as its slot row and its due minutes expanded to
-  minute-of-day values.
+- `slots.json` is the normalized cadence table for `otto host schedule
+  --slot-table`: exact role, envelope run, binding ID, generation, native
+  session UUID, timezone, due minutes, scope, check-in pointer and resource
+  policy. Generate cadence and launch text from this one source.
+- `health.json` is the explicit settings file for `otto board health
+  --settings`: two missed slots, exact (role, session) identities, the same
+  binding ID and generation, and the declared schedule version (the digest
+  of the corresponding semantic slot row). Its minute-of-day slots expand
+  the hourly due minutes. No digest asserts installation or observed ticks.
+- The four standing OMP roles use `omp-controller`, the delivered private
+  OMP RPC controller adapter. `omp-relay` is a different adapter for exact
+  ChatGPT browser targets; a dispatcher using the relay does not make its
+  own OMP session a relay target. Bounded workers and review chats do not
+  have continuing slot rows.
+- The Lead is a local Codex session, with host `codex` in health, not OMP.
+  Neither delivered adapter supports that host. Its slot is retained as
+  the declared cadence, its health coverage remains unknown, and it must
+  not be passed to the OMP controller or board-watch wake path. A Codex
+  adapter is a separate owner decision.
+- The binding IDs and generation 1 in these files are intended first
+  assignments, not evidence that the running sessions have been adopted.
+  The exact native UUIDs are the future board `from_session` and
+  `to_session` values for these roles. Role aliases and display strings
+  are not equivalent UUIDs; historical posts remain unchanged. Other
+  recipients retain their own exact session identities.
+- Times are in `Europe/Berlin`; verify the host timezone before use.
+  Health slots are UTC minute-of-day values; the declared hourly patterns
+  are invariant under the whole-hour Berlin offset. Unknown coverage is
+  retained until the applicable scheduler evidence is recorded.
 
-## Hosts and adapters
+## Custody and scope
 
-- The only evidenced host adapter registered in Otto is `omp-relay` (the
-  OMP browser relay), and it is the CLI default. A host without an adapter
-  is unknown, not healthy. Capabilities are advertised per binding and
-  only with evidence: run `otto host capabilities` before claiming
-  start, wake, resume, observe or stop for a binding.
-- The adapter generates and diagnoses schedules from `slots.json`; native
-  scheduler installation is unsupported by the adapter and is never
-  claimed by a generated plan. Continuing OMP sessions install their own
-  schedule from the generated representation (the six-field cron form,
-  per the OMP host reference in Otto's guidance) and prove the wake on
-  the actual host.
-- Lane dispatchers run in OMP sessions on the owner's computer and drive
-  ChatGPT chats through the OMP browser relay in their own tabs under
-  their lane's sentinel. Orchestrators open no chats and run no browser.
-  One writer per tab.
-- Bounded task workers (Muse Ember workers and ChatGPT card chats)
-  are not standing slot rows. The dispatcher starts their bindings per
-  task with the declared binding, generation and session for that task;
-  a successor session is a new generation, never a retargeted row.
-- The paused `templates` lane and the closed `workspace-delivery` lane
-  have no slot rows and no health members. Add a row only when the lane
-  relaunches with a named session.
-- Slot times are wall-clock minutes in `Europe/Berlin`, the timezone of
-  the owner's computer where the OMP sessions run. The dispatcher
-  verifies the host timezone at preflight and updates this declaration
-  before use if it differs.
+The dispatcher verifies the exact native session UUID and canonical local
+session JSONL file URI on the host. The adapter owns only its private RPC
+child. It does not attach to an interactive live process. Start requires
+the trusted governing owner's confirmed handoff, the exact absent
+predecessor PID, retirement, local-changes and confirmation evidence.
+A proof must use a disposable session after its predecessor has stopped or
+released custody; never attach to a live owner, orchestrator or dispatcher.
+Do not start a parallel writer or infer release from silence.
 
-## Sessions, bindings and runs
+Keep the one authoritative private BindingStore directory and its receipts
+on the host; do not commit paths, PIDs, native file URIs or custody evidence.
+For a successor, account for the previous writer, pending delivery custody
+and the native schedule before retirement and consecutive generation
+activation. Preserve receipts and pending work; a stale generation never
+follows a successor. Update both declarations together only after the
+authorized binding is established; do not retarget existing generation
+rows or create an independent delivery journal. A crash restart of the
+same exact controller uses its persisted budget and is not a new
+assignment or a substitute for an authorized handoff.
 
-- `boards-hosts-orchestrator` uses its recorded actual session,
-  `omp-local-boards-hosts-orchestrator-20261210`. For the other roles the
-  session named in `slots.json` is the assigned session the binding must
-  be started with; the dispatcher records the actual session in its first
-  board STATUS and, if it differs, updates the row (with a generation
-  bump) before relying on it. The table is changed to match the binding,
-  never the other way round.
-- Every row declares run `dispatch-mechanism`. Board commands are passed
-  the run the board's envelopes actually carry; if a board carries a
-  different run, the dispatcher uses that value for read, watch and
-  health and updates the rows to match.
+## Commands on the exact checkout
 
-## Commands the dispatcher runs
+Run from the repository root with Otto installed from that checkout.
+`--root dev` selects Otto dev's vocabulary. The examples below are shell
+templates, not a launch authorization or a proof receipt. Set the
+following variables locally from the approved assignment and actual host
+evidence; do not substitute a role alias for SESSION:
 
-All commands run from a checkout of this repository at the declared head,
-with Otto from that checkout. `--state-dir` is the dispatcher's own
-durable controller state; it is never committed to this workspace.
+```sh
+RUN=otto-organisations-2026-12
+STATE_DIR='<private-authoritative-state-dir>'
+ROLE='<exact-recipient-role>'
+BINDING_ID='<exact-binding-id>'
+GENERATION='<exact-generation>'
+SESSION='<exact-native-session-uuid>'
+ISSUE='<authorized-disposable-board-issue>'
+TRUSTED_LOGIN='<authorized-GitHub-login>'
+ACTIONABLE_TYPE='<authorized-actionable-board-type>'
+```
 
-- Start and wake a session binding:
-  `otto host start --adapter omp-relay --state-dir <dir> --binding-id <id> --generation <n> --session <session> --run dispatch-mechanism --actor <role> --url <native URL>`
-  then `otto host schedule --slot-table dev/hosts/slots.json --binding-id <id> --generation <n> --session <session>` to generate its
-  cadence and launch text, and `otto host deliver --mode wake` /
-  `otto host reconcile` for addressed messages (journal first, never
-  resend on unknown).
-- Read and watch a lane board: `otto board read` and `otto board watch`
-  with `--repo banodoco/otto`, the board issue, the envelope run, the
-  recipient `--to` role and `--to-session`, trusted authors and the
-  actionable types the recipient declares. Boards declare their message
-  types in `dev/otto.toml` under `[boards.types]`; posts go through
-  `otto board post`, which refuses a body that does not match its type.
-- Health: `otto board health --repo banodoco/otto --issue <lane board>
-  --run <envelope run> --settings dev/hosts/health.json`. Lane boards are
-  #175 (transitions-and-dispatch) and #176 (boards-and-hosts); the Lead
-  board is #174, and each project keeps its own board as its lane brief
-  records.
-- Readiness before a lane starts new work: `otto run check-start` with
-  the release, lane and project selection, kept separate from owner
-  decisions.
+For standing roles, select ROLE, BINDING_ID, GENERATION and SESSION from
+the same slots row (and verify the actual store matches). For live proof,
+select the separately authorized disposable binding, not a standing row.
+Start the foreground private supervisor in its own local terminal, only
+for that authoritative store:
 
-## Health coverage, honestly stated
+```sh
+otto --root dev host controller-serve --state-dir "$STATE_DIR"
+```
 
-No member declares scheduler coverage as measured, a slot lateness bound,
-or a schedule-applicable-from instant, because none is yet evidenced for
-these sessions: Otto records that no numerical OMP lateness distribution
-can yet be computed, and a historical Antigravity delay is not an OMP
-bound. Health therefore reports quiet coverage as unknown for these
-members, never as healthy and never as conclusively quiet. After paired
-`scheduled_for` and `tick_started_at` samples on the actual hosts, the
-dispatcher records the evidenced lateness bound and the instant the
-binding, schedule and bound jointly took effect, and only then may
-quiet be measured in missed slots.
+Capture the board watermark **before** the authorized launch and save
+every returned segment/comment ID. This is read-only:
+
+```sh
+otto --root dev board watermark --repo banodoco/otto --issue "$ISSUE" \
+  --run "$RUN" --json
+```
+
+With a confirmed stopped predecessor and all required local evidence,
+start the exact OMP controller (replace the angle-bracket placeholders
+locally; none is a real receipt):
+
+```sh
+otto --root dev host start --adapter omp-controller --state-dir "$STATE_DIR" \
+  --binding-id "$BINDING_ID" --generation "$GENERATION" --session "$SESSION" \
+  --native-id "$SESSION" --url '<private-canonical-session-file-uri>' \
+  --run "$RUN" --actor "$ROLE" --governing-owner '<trusted-owner>' \
+  --predecessor-pid '<private-predecessor-pid>' --confirmed-by '<same-trusted-owner>' \
+  --retirement-evidence '<private-retirement-receipt>' \
+  --changes-evidence '<private-local-changes-receipt>' \
+  --confirmation-evidence '<private-owner-confirmation-receipt>' --json
+```
+
+Inspect capabilities and the exact slot schedule on an established
+controller binding; never use the default relay adapter by accident:
+
+```sh
+otto --root dev host capabilities --adapter omp-controller --state-dir "$STATE_DIR" \
+  --binding-id "$BINDING_ID" --generation "$GENERATION" --session "$SESSION" --json
+otto --root dev host schedule --adapter omp-controller --state-dir "$STATE_DIR" \
+  --binding-id "$BINDING_ID" --generation "$GENERATION" --session "$SESSION" \
+  --slot-table dev/hosts/slots.json --json
+```
+
+The schedule command generates and diagnoses a plan, not native
+installation. Use the generated cadence and launch text for authorized
+native scheduling; supply `--readback '<private-native-scheduler-readback-json>'`
+to the same schedule command for diagnosis and durable accounting of an
+actual installation. Do not copy a scheduler to a successor or claim it
+installed from a generated plan. A disposable session not in the standing
+table needs its own locally authorized exact slot declaration if testing
+schedule diagnosis, not a fabricated standing assignment.
+
+Read the board without waking; watch the same board with the actual
+controller store, exact session and generation. Repeat trusted-author
+and actionable-type options for the approved allowlists. On the first
+watch, pass the saved pre-launch watermark as `ISSUE:COMMENT_ID` for
+each segment. Do not capture a fresh watermark after launch; on later
+polls reuse the same store and binding, with no reset. Use the same
+logical board ID with `--board` on all commands if a continuation chain
+declares one.
+
+```sh
+otto --root dev board read --repo banodoco/otto --issue "$ISSUE" --run "$RUN" \
+  --to "$ROLE" --to-session "$SESSION" --trusted-author "$TRUSTED_LOGIN" \
+  --actionable-type "$ACTIONABLE_TYPE" --json
+
+# First poll; supply every saved watermark with a separate --watermark.
+otto --root dev board watch --repo banodoco/otto --issue "$ISSUE" --run "$RUN" \
+  --to "$ROLE" --to-session "$SESSION" --state-dir "$STATE_DIR" \
+  --binding-id "$BINDING_ID" --generation "$GENERATION" \
+  --trusted-author "$TRUSTED_LOGIN" --actionable-type "$ACTIONABLE_TYPE" \
+  --watermark '<issue:pre-launch-comment-id>' --json
+
+# Subsequent polls on the same binding and board.
+otto --root dev board watch --repo banodoco/otto --issue "$ISSUE" --run "$RUN" \
+  --to "$ROLE" --to-session "$SESSION" --state-dir "$STATE_DIR" \
+  --binding-id "$BINDING_ID" --generation "$GENERATION" \
+  --trusted-author "$TRUSTED_LOGIN" --actionable-type "$ACTIONABLE_TYPE" --json
+```
+
+Each watch is one poll; arrange the approved polls without starting
+duplicate writers. It resolves the exact existing `omp-controller`
+binding and uses its durable pending/acceptance journal and reconciliation
+path. Never manually forward the message or resend when its outcome is
+unknown. Exit 3 with pending work requires reconciliation on the same
+binding. For a separate, directly journalled host operation, reconcile
+only its exact recorded host message ID and digest, not a guessed board
+comment ID:
+
+```sh
+otto --root dev host reconcile --adapter omp-controller --state-dir "$STATE_DIR" \
+  --binding-id "$BINDING_ID" --generation "$GENERATION" --session "$SESSION" \
+  --message-id '<recorded-host-message-id>' --digest '<recorded-exact-digest>' --json
+otto --root dev host observe --adapter omp-controller --state-dir "$STATE_DIR" \
+  --binding-id "$BINDING_ID" --generation "$GENERATION" --session "$SESSION" --json
+```
+
+Post the authorized proof message with the actual sender's exact envelope
+and the disposable recipient's exact session UUID. Use the same stable
+message ID on reconciliation. The shared authoritative
+`OTTO_BOARD_SEND_STORE` and permitted `OTTO_BOARD_POSTER` must be set on
+the host; they are not workspace files.
+
+```sh
+otto --root dev board post --repo banodoco/otto --issue "$ISSUE" --run "$RUN" \
+  --actor '<authorized-sender-role>' --actor-session '<exact-sender-session>' \
+  --message-file '<private-complete-message-file>' --json
+```
+
+Use a new post only when authorized; `--reconcile` on the same command
+is readback-only after uncertain posting. For readiness, use
+`otto --root dev run check-start --record '<private-run-record-json>' --json`;
+it refuses a mismatch without launching.
+
+## Health and live proof
+
+Run the read-only health command for the Lead board (#174) and the two
+lane boards (#175 and #176), and for the relevant project board when
+needed. The settings file is shared; each report evaluates only its
+requested board/run, not aggregate activity on all boards. For example:
+
+```sh
+otto --root dev board health --repo banodoco/otto --issue 176 \
+  --run otto-organisations-2026-12 --settings dev/hosts/health.json \
+  --trusted-author "$TRUSTED_LOGIN" --json
+```
+
+A declared member with no exact-session evidence remains visible.
+Historical aliases may appear as separate observed actors; they do not
+prove the current binding. No member declares supported scheduler
+coverage, a lateness bound or a schedule-applicable-from instant:
+none is established by this declaration. Record paired scheduled-for
+and tick-start evidence on the actual host, then the justified bound and
+the instant the binding, schedule and bound jointly apply. Until then,
+quiet coverage is unknown, not healthy or conclusively quiet. A health
+exit 1 can report findings or unevaluable coverage; retain that report.
+
+The dispatcher runs the live qualification on the exact candidate:
+post a real addressed message on the authorized disposable board, wake
+the released/stopped disposable session through the production watch,
+inspect the exact controller record and its wake receipt, and explain
+the observed post-wake state. In particular an idle controller without
+a current declared outcome may report unknown; neither that status nor
+a heartbeat alone proves a wake. Confirm the wake from the actual
+record, not from an assumed idle state. Exercise the restart and BLOCKED
+cases only on that disposable binding after confirming the prior
+process exit and resolving delivery custody. The production commands are:
+
+```sh
+otto --root dev host restart --adapter omp-controller --state-dir "$STATE_DIR" \
+  --binding-id "$BINDING_ID" --generation "$GENERATION" --session "$SESSION" \
+  --kind crash --cap '<approved-restart-cap>' --json
+otto --root dev host observe --adapter omp-controller --state-dir "$STATE_DIR" \
+  --binding-id "$BINDING_ID" --generation "$GENERATION" --session "$SESSION" --json
+otto --root dev host stop --adapter omp-controller --state-dir "$STATE_DIR" \
+  --binding-id "$BINDING_ID" --generation "$GENERATION" --session "$SESSION" --json
+otto --root dev host controller-shutdown --state-dir "$STATE_DIR"
+```
+
+A refused/unconfirmed restart or an exhausted persisted cap reports
+BLOCKED; do not reset the cap or stop an active writer to simulate a
+crash. Stop only the owned idle disposable child with resolved delivery
+custody, account for its schedule and retirement, and shut down only an
+empty disposable supervisor. Preserve the exact receipts and command
+exits. None of these live operations is established by JSON validity or
+a generated schedule.

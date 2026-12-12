@@ -102,3 +102,5 @@ planning_ref = "refs/heads/main"
 # slot or health table, so this workspace declares them beside it in
 # hosts/slots.json (otto host schedule --slot-table) and
 # hosts/health.json (otto board health --settings); see hosts/README.md.
+# Board run: otto-organisations-2026-12. Standing OMP roles use
+# omp-controller; the local Codex Lead has no supported Otto adapter.

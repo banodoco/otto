@@ -3,7 +3,7 @@
   "members": [
     {
       "role": "otto-lead",
-      "host": "omp-relay",
+      "host": "codex",
       "binding_id": "otto-lead-binding",
       "binding_generation": 1,
       "slots": [
@@ -32,11 +32,13 @@
         1372,
         1432
       ],
-      "scheduler_coverage": "unknown"
+      "scheduler_coverage": "unknown",
+      "session": "01a266a8-eb22-7473-9da7-e8481d46a161",
+      "schedule_version": "0395a3436e0d8276d36de92e067d7bffb644620e41c0aa530c5e6e83868e319f"
     },
     {
       "role": "transitions-dispatch-orchestrator",
-      "host": "omp-relay",
+      "host": "omp-controller",
       "binding_id": "transitions-dispatch-orchestrator-binding",
       "binding_generation": 1,
       "slots": [
@@ -89,11 +91,13 @@
         1382,
         1412
       ],
-      "scheduler_coverage": "unknown"
+      "scheduler_coverage": "unknown",
+      "session": "01a25cfd-cf2a-7000-be7e-5353971b4a59",
+      "schedule_version": "7ba9b02927ec817ba1f657e52be12ef5ec8b92eb04baf83100589859c421a44b"
     },
     {
       "role": "transitions-dispatch-manager",
-      "host": "omp-relay",
+      "host": "omp-controller",
       "binding_id": "transitions-dispatch-manager-binding",
       "binding_generation": 1,
       "slots": [
@@ -146,11 +150,13 @@
         1392,
         1422
       ],
-      "scheduler_coverage": "unknown"
+      "scheduler_coverage": "unknown",
+      "session": "01a25d8e-2a5b-7000-9e9e-8a880398d6b4",
+      "schedule_version": "04ebd066bb5a05239873a8c99ac697420550bc89b5ea29eca7d37a1579b8541f"
     },
     {
       "role": "boards-hosts-orchestrator",
-      "host": "omp-relay",
+      "host": "omp-controller",
       "binding_id": "boards-hosts-orchestrator-binding",
       "binding_generation": 1,
       "slots": [
@@ -204,11 +210,12 @@
         1427
       ],
       "scheduler_coverage": "unknown",
-      "session": "omp-local-boards-hosts-orchestrator-20261210"
+      "session": "01a25cfd-ed6c-7000-a818-81eec1cb2184",
+      "schedule_version": "d58024ed264601b79ea458f4f8784df7790f9f2f03abb370c9350ddfda23d4c8"
     },
     {
       "role": "boards-hosts-manager",
-      "host": "omp-relay",
+      "host": "omp-controller",
       "binding_id": "boards-hosts-manager-binding",
       "binding_generation": 1,
       "slots": [
@@ -261,7 +268,9 @@
         1407,
         1437
       ],
-      "scheduler_coverage": "unknown"
+      "scheduler_coverage": "unknown",
+      "session": "01a2659a-9f2c-7000-8b6b-467477da6470",
+      "schedule_version": "c1d6ba5efef7698eb08e73753df54c89f8583bd57576402cdbfca001430de03f"
     }
   ]
 }

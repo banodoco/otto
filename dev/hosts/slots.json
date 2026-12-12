@@ -2,10 +2,10 @@
   "slots": [
     {
       "role": "otto-lead",
-      "run": "dispatch-mechanism",
+      "run": "otto-organisations-2026-12",
       "binding_id": "otto-lead-binding",
       "generation": 1,
-      "session": "otto-lead",
+      "session": "01a266a8-eb22-7473-9da7-e8481d46a161",
       "timezone": "Europe/Berlin",
       "recurrence": "hourly",
       "due_minutes": [
@@ -13,14 +13,14 @@
       ],
       "scope": "Dispatch-mechanism release lead (board #174)",
       "check_in": "Read dev/releases/dispatch-mechanism.md Check-ins and serve due cross-lane items",
-      "resource_policy": "One writer per tab"
+      "resource_policy": "Local Codex session; unsupported host (no Otto adapter); no automatic wake"
     },
     {
       "role": "transitions-dispatch-orchestrator",
-      "run": "dispatch-mechanism",
+      "run": "otto-organisations-2026-12",
       "binding_id": "transitions-dispatch-orchestrator-binding",
       "generation": 1,
-      "session": "transitions-dispatch-orchestrator",
+      "session": "01a25cfd-cf2a-7000-be7e-5353971b4a59",
       "timezone": "Europe/Berlin",
       "recurrence": "hourly",
       "due_minutes": [
@@ -33,10 +33,10 @@
     },
     {
       "role": "transitions-dispatch-manager",
-      "run": "dispatch-mechanism",
+      "run": "otto-organisations-2026-12",
       "binding_id": "transitions-dispatch-manager-binding",
       "generation": 1,
-      "session": "transitions-dispatch-manager",
+      "session": "01a25d8e-2a5b-7000-9e9e-8a880398d6b4",
       "timezone": "Europe/Berlin",
       "recurrence": "hourly",
       "due_minutes": [
@@ -49,10 +49,10 @@
     },
     {
       "role": "boards-hosts-orchestrator",
-      "run": "dispatch-mechanism",
+      "run": "otto-organisations-2026-12",
       "binding_id": "boards-hosts-orchestrator-binding",
       "generation": 1,
-      "session": "omp-local-boards-hosts-orchestrator-20261210",
+      "session": "01a25cfd-ed6c-7000-a818-81eec1cb2184",
       "timezone": "Europe/Berlin",
       "recurrence": "hourly",
       "due_minutes": [
@@ -65,10 +65,10 @@
     },
     {
       "role": "boards-hosts-manager",
-      "run": "dispatch-mechanism",
+      "run": "otto-organisations-2026-12",
       "binding_id": "boards-hosts-manager-binding",
       "generation": 1,
-      "session": "boards-hosts-manager",
+      "session": "01a2659a-9f2c-7000-8b6b-467477da6470",
       "timezone": "Europe/Berlin",
       "recurrence": "hourly",
       "due_minutes": [
