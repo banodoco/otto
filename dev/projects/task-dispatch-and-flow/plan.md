@@ -87,6 +87,18 @@ astrid-dev runs lanes on a *deployer*: one session per lane that claims cards, a
 
 Out of scope: opening worker chats (a host adapter's job), reviews, and the worker's own procedure.
 
+### Proposed TD-5b consumer cases
+
+Use the [Release 17 handover](https://github.com/banodoco/astrid-dev/issues/2696#issuecomment-7630765706) as historical test input for the [views family](cards.md#td-5b--astrid-dev-migration). During adoption, compare `task queue --owed-by` against independently assigned expected actions. The old workspace has no equivalent command. Astrid declares who owns each step and what proves it. Otto routes those declarations. These cases propose no change to the current build, review stops or landing authority.
+
+| Replay | Evidence to look for |
+| --- | --- |
+| Zero ready tasks, Plan 122 Dev records merged, Agent landing missing | A fresh dispatcher sees no new start. The orchestrator sees the missing landing PR. Once a PR needs the Lead's decision, the Lead sees that decision. A reply alone clears neither action. |
+| Plan 38 work accepted, dependent lane still waiting | Trace one accountable role per outstanding action from release branch ancestry through the matching downstream pin to installed qualification. A merged upstream PR cannot prove a consumer updated its pin. Missing evidence stays visible without commissioning another writer. |
+| Replace the orchestrator with a proof overdue | From the current records and referenced evidence, the successor identifies the same item, due time, decision and clearing condition. The Lead sees the same overdue item without acquiring decision authority. Replaying a late acknowledgement leaves the item open. |
+
+Record expected and observed owners, actions and evidence in the existing shadow report. If the reader cannot represent a case, record the missing input and ask the Lead to separate generic gaps from Astrid policy. Pair the handoff with the [HB-9 cases](../agent-hosts-and-boards/plan.md#proposed-hb-9-consumer-cases).
+
 ## Approach
 
 TD-1b's [mechanism contract](contract.md) fixes one immutable dispatch snapshot for events, actors, status, dependencies, readiness and source coverage. Typed write forms are shared with HB; DT supplies invocation, guards, decisions and ordered effects. Delivery facts, custody and task progress remain distinct. Admission commits under a shared pool's serialized coordinator, and views consume the same state and writer-charge projection. The [final card specifications](cards.md) fill every later row's scope, named interfaces, focused proof and estimate without changing its progress or dependency cells.
@@ -111,7 +123,7 @@ The owner decided both open questions on 7 December 2026 ([inputs](inputs.md#own
 1. **TD-1a, inventory.** Read-only at launch. TD-1b then sets the mechanism contract, final cards and test inventory; RS1 reviews them.
 2. **TD-7** waits for RS1 plus main-landed DT-2 and HB-2a/HB-2b, then builds the event stream, declared statuses and scope tree.
 3. **TD-2a/2b** add holder states, cadence and admission after TD-7 and HB-3. **TD-4** builds views independently after TD-7 and HB-4. **TD-6a** owns the known-red register; TD-3 consumes it with admission, and TD-6b consumes it with TD-4's flags.
-4. **R** proves the integrated reader contracts before adoption. **TD-5a** runs one Otto-dev lane; **TD-5b** then moves astrid-dev one command family at a time, shadow then switch ([release page](../../releases/dispatch-mechanism.md#adoption), [otto#168](https://github.com/banodoco/otto/issues/168)): `task ready --held/--free`, `task claim/accept/release`, and `task pulse/flow`.
+4. **R** proves the integrated reader contracts before adoption. **TD-5a** runs one Otto-dev lane; **TD-5b** then moves astrid-dev one command family at a time, shadow then switch ([release page](../../releases/dispatch-mechanism.md#adoption), [otto#168](https://github.com/banodoco/otto/issues/168)): `task ready --held/--free`, `task claim/accept/release`, and `task pulse/flow` with the new `task queue` views.
 
 The placement is the owner's D2; the [transitions-and-dispatch lane brief](../../releases/dispatch-mechanism/briefs/transitions-and-dispatch.md) says when each card starts, and [tasks](tasks.md) holds the cards.
 

@@ -85,6 +85,16 @@ All of this works without astrid-dev's scripts.
 
 **Rule for growth:** an adapter or signal enters Otto only when two workspaces use it.
 
+### Proposed HB-9 consumer cases
+
+Use the [Release 17 handover](https://github.com/banodoco/astrid-dev/issues/2696#issuecomment-7630765706) to test whether a replacement can safely take over [outstanding decisions](../task-dispatch-and-flow/plan.md#proposed-td-5b-consumer-cases). These are proposed examples for the existing adoption proof. They grant no launch, switch or new adapter scope.
+
+- **Scheduled but unconsumed.** Replay a timer firing with only a queue receipt. Match the slot, run and current binding generation to a target turn and its completed tick, including the action or reason for waiting. A controller heartbeat or old session's tick cannot fill the slot. Apply the declared missed-slot threshold where coverage is complete. Report unknown coverage separately.
+- **Replacement with a pending delivery.** Reconcile the original delivery and confirm transfer of custody before enabling the successor. Verify the successor can recover the outstanding decision once. A lost acknowledgement must not cause a duplicate send or a second writer.
+- **Stop followed by a late wake.** In an isolated replay, deliver a queued prompt after an owner stop, then replace the session. Both bindings must respect the stop. Only an explicit authorized restart permits work, and the retired binding remains inactive.
+
+Keep replay results distinct from HB-9's required real handoff. Record the observed generation, slot, delivery outcome and tick evidence in the handoff receipt. Flag any unsupported observation for the Lead before claiming coverage.
+
 ## Existing work and decision
 
 - **Design:** the [Otto-only organisation design](../../proposals/otto-only-organisation/design.md#38-running-agents), section 3.8.
