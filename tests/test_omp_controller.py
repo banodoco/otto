@@ -127,20 +127,31 @@ class ControllerTransportTest(unittest.TestCase):
         self.assertEqual(predecessor.wait(timeout=5), 0)
 
     def serve(self, store):
+        # bind() publishes the path before chmod() and listen(). Wait for
+        # this supervisor's real listener, including on a same-path restart.
+        path = store.state_dir / "controller.sock"
+        ready = threading.Event()
+        listen = socket.socket.listen
+
+        def listen_and_signal(server, *args, **kwargs):
+            listen(server, *args, **kwargs)
+            if threading.current_thread() is t and server.getsockname() == str(path):
+                ready.set()
+
         def serve():
             try:
                 controller.serve_controller(store, str(self.exe))
             except BaseException as exc:
                 self.errors.append(exc)
+
         t = threading.Thread(target=serve, daemon=True)
-        t.start()
         adapter = get_adapter("omp-controller", store=store)
         self.servers.append((t, adapter))
-        end = time.monotonic() + 4
-        while not (store.state_dir / "controller.sock").exists() and time.monotonic() < end:
-            time.sleep(.01)
+        with patch.object(socket.socket, "listen", listen_and_signal):
+            t.start()
+            self.assertTrue(ready.wait(4), self.errors or "fixture did not listen")
         self.assertTrue(t.is_alive(), self.errors)
-        self.assertTrue((store.state_dir / "controller.sock").exists())
+        self.assertTrue(path.exists())
         return adapter
 
     def shutdown_servers(self):
