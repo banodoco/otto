@@ -137,10 +137,17 @@ def _parser() -> argparse.ArgumentParser:
     board_watch = board_commands.add_parser(
         "watch", help="perform one journalled watch poll; schedule subsequent polls at configured slots")
     _board_target(board_watch)
-    board_watch.add_argument("--state", type=Path, required=True,
-                             help="durable per-recipient delivery state file")
+    board_watch.add_argument("--state-dir", type=Path, required=True,
+                             help="existing omp-controller BindingStore directory")
+    board_watch.add_argument("--binding-id", required=True,
+                             help="exact existing controller binding")
+    board_watch.add_argument("--generation", type=int, required=True,
+                             help="expected binding generation; never follows a successor")
+    board_watch.add_argument("--watermark", action="append", default=[],
+                             metavar="ISSUE:COMMENT_ID",
+                             help="pre-launch watermark on first creation; repeatable")
     board_watch.add_argument("--capture-watermark", action="store_true",
-                             help="on first creation, save the pre-launch watermark in the state")
+                             help="on first creation, capture the watermark in BindingStore")
     board_watch.add_argument("--json", action="store_true")
 
     board_mark = board_commands.add_parser(
@@ -168,10 +175,115 @@ def _parser() -> argparse.ArgumentParser:
                             help="read back only; never start a new send")
     board_post.add_argument("--json", action="store_true", help="print verified provider result")
 
+    board_health = board_commands.add_parser(
+        "health", help="board roster and health signals with workspace settings (HB-4, read-only)")
+    from .health import add_arguments as add_health_arguments
+    add_health_arguments(board_health)
+
     usage = commands.add_parser(
         "usage", help="record private model usage and summarise it publicly (HB-5)")
     from .usage import add_arguments as add_usage_arguments
     add_usage_arguments(usage)
+
+    host = commands.add_parser(
+        "host", help="host adapter operations (HB-3); exit 0 accepted, 1 refused/unsupported, 3 unknown/blocked")
+    host_commands = host.add_subparsers(dest="host_command", required=True)
+
+    def _host_adapter(parser):
+        parser.add_argument("--adapter", default="omp-relay",
+                            help="host adapter id (only evidenced adapters are registered)")
+        parser.add_argument("--base-url", help="local relay base URL (must match the recorded controller/relay authority)")
+        parser.add_argument("--state-dir", type=Path,
+                            help="authoritative durable relay state; another directory cannot claim the same relay")
+
+    def _host_binding(parser, required=True):
+        parser.add_argument("--binding-id", required=required)
+        parser.add_argument("--generation", type=int,
+                            help="expected binding generation (default 1; never implicitly retargets a successor)")
+        parser.add_argument("--session", default="", help="expected assigned writer session")
+
+    host_cap = host_commands.add_parser(
+        "capabilities", help="advertise only evidenced capabilities for a binding")
+    _host_adapter(host_cap)
+    _host_binding(host_cap, required=False)
+    host_cap.add_argument("--url")
+    host_cap.add_argument("--native-id")
+    host_cap.add_argument("--json", action="store_true")
+
+    host_start = host_commands.add_parser("start", help="start or exactly adopt a session tab")
+    _host_adapter(host_start)
+    _host_binding(host_start)
+    host_start.add_argument("--url", required=True)
+    host_start.add_argument("--run", default="")
+    host_start.add_argument("--actor", default="")
+    host_start.add_argument("--governing-owner", default="",
+                            help="governing custody owner from the trusted assignment")
+    host_start.add_argument("--native-id", default="",
+                            help="explicit native target identity for adoption or verification")
+    host_start.add_argument("--adopt", action="store_true",
+                            help="explicitly adopt the unique exact-URL tab "
+                                 "instead of creating a new tab under this binding")
+    host_start.add_argument("--predecessor-pid", type=int, help="omp-controller: exact stopped predecessor PID")
+    host_start.add_argument("--confirmed-by", default="", help="omp-controller: trusted governing owner")
+    host_start.add_argument("--retirement-evidence", default="")
+    host_start.add_argument("--changes-evidence", default="")
+    host_start.add_argument("--confirmation-evidence", default="")
+    host_start.add_argument("--json", action="store_true")
+
+    controller_serve = host_commands.add_parser("controller-serve", help="run the private foreground OMP RPC supervisor")
+    controller_serve.add_argument("--state-dir", type=Path, required=True)
+    controller_serve.add_argument("--omp-executable", default="omp")
+    controller_serve.set_defaults(adapter="omp-controller", base_url=None)
+    controller_shutdown = host_commands.add_parser("controller-shutdown", help="stop an empty controller supervisor")
+    controller_shutdown.add_argument("--state-dir", type=Path, required=True)
+    controller_shutdown.set_defaults(adapter="omp-controller", base_url=None)
+
+    host_deliver = host_commands.add_parser(
+        "deliver", help="journal then deliver one message; mode wake|resume|queue")
+    _host_adapter(host_deliver)
+    _host_binding(host_deliver)
+    host_deliver.add_argument("--message-id", required=True)
+    host_deliver.add_argument("--digest")
+    host_deliver.add_argument("--text")
+    host_deliver.add_argument("--text-file", type=Path)
+    host_deliver.add_argument("--mode", default="wake", choices=("wake", "resume", "queue"))
+    host_deliver.add_argument("--json", action="store_true")
+
+    host_rec = host_commands.add_parser("reconcile", help="reconcile by marker; never resends")
+    _host_adapter(host_rec)
+    _host_binding(host_rec)
+    host_rec.add_argument("--message-id", required=True)
+    host_rec.add_argument("--digest", required=True)
+    host_rec.add_argument("--json", action="store_true")
+
+    for name, help_text in (("observe", "liveness observation for a binding"),
+                            ("heartbeat", "record a controller heartbeat and observe"),
+                            ("stop", "close a verified owned tab; writer retirement requires separate owner evidence"),
+                            ("artifacts", "retrieve artifacts; absent evidence is unknown")):
+        sub = host_commands.add_parser(name, help=help_text)
+        _host_adapter(sub)
+        _host_binding(sub)
+        sub.add_argument("--json", action="store_true")
+
+    host_restart = host_commands.add_parser(
+        "restart", help="bounded recovery diagnostic; a probe is not a native restart")
+    _host_adapter(host_restart)
+    _host_binding(host_restart)
+    host_restart.add_argument("--kind", default="crash",
+                              choices=("crash", "waiting-resume", "deliberate-resume"))
+    host_restart.add_argument("--cap", type=int, default=3,
+                              help="automatic recovery-attempt cap recorded with the binding (default 3)")
+    host_restart.add_argument("--json", action="store_true")
+
+    host_schedule = host_commands.add_parser(
+        "schedule", help="generate declared slot cadence and launch text; diagnose native readback without installing")
+    _host_adapter(host_schedule)
+    _host_binding(host_schedule)
+    host_schedule.add_argument("--slot-table", type=Path, required=True,
+                               help="normalized declared slot table JSON")
+    host_schedule.add_argument("--readback", type=Path,
+                               help="optional actual native scheduler readback JSON")
+    host_schedule.add_argument("--json", action="store_true")
 
     transition = commands.add_parser("transition", help="validate and apply a named transition")
     transition.add_argument("--dry-run", action="store_true", help="show edits and posts without applying")
@@ -1105,9 +1217,7 @@ def _board_post(args) -> int:
 
 
 def _board_command(args) -> int:
-    """`otto board read|watch|watermark` (HB-2a). Read-only except watch's
-    own durable delivery-state file; no host adapter is configured here yet
-    (HB-3), so watch journals and reports pending instead of signalling."""
+    """Read-only observations, or watch through an exact controller binding."""
     from . import boards
 
     reader = boards.default_board_reader(cache_dir=args.cache_dir)
@@ -1149,6 +1259,7 @@ def _board_command(args) -> int:
                     "author": m.author, "url": m.url,
                     "classification": m.classification, "reason": m.reason,
                     "body": m.body,
+                    "provenance": m.provenance.to_dict() if m.provenance else None,
                     "logical_id": m.logical_id,
                     "type": m.message.message_type if m.message else None,
                 } for m in result.messages]}, sort_keys=True))
@@ -1157,6 +1268,10 @@ def _board_command(args) -> int:
                 kind = m.message.message_type if m.message else "unparsed"
                 print(f"#{m.comment_id} issue {m.segment_issue} {m.classification} "
                       f"{kind} {m.logical_id or '-'}: {m.reason}")
+                if m.provenance is not None:
+                    print(f"original: {m.provenance.status}; "
+                          f"created_at={m.provenance.created_at}; updated_at={m.provenance.updated_at}; "
+                          f"sha256={m.provenance.digest}")
                 print(m.body, end="\n" if not m.body.endswith("\n") else "")
             scan = " ".join(f"{k}:{v}" for k, v in sorted(result.proposed_scan.items()))
             print(f"proposed scan: {scan or '(none)'}")
@@ -1165,16 +1280,34 @@ def _board_command(args) -> int:
                   f"misses={result.cache_stats['cache_misses']}")
         return 0
     # watch
+    from .hosts import Binding, BindingStore
+
+    if not args.to_session:
+        raise ValueError("board watch requires --to-session for the exact controller binding")
+    if not (args.state_dir / "hosts.json").is_file():
+        raise ValueError("board watch requires an existing --state-dir containing hosts.json")
+    if args.capture_watermark and args.watermark:
+        raise ValueError("use either --capture-watermark or --watermark")
+    binding = Binding(args.binding_id, "omp-controller", generation=args.generation,
+                      run=args.run, actor=args.recipient_role, session=args.to_session)
     state = boards.initial_delivery_state(
         repository=args.repo, root_issue=args.issue, run=args.run,
         recipient_role=args.recipient_role, recipient_session=args.to_session,
-        logical_board=args.board)
-    result = boards.watch_board_file(
-        reader, args.state, state, capture=args.capture_watermark, **policy)
+        logical_board=args.board, binding_generation=args.generation,
+        watermark=_board_marks(args.watermark))
+    result = boards.watch_board_binding(
+        reader, BindingStore(args.state_dir), binding, state,
+        capture=args.capture_watermark, **policy)
     if args.json:
         print(json.dumps({
             "outcome": result.outcome.status if result.outcome else None,
+            "binding": {"binding_id": binding.binding_id,
+                        "generation": binding.generation, "session": binding.session},
             "batch": [m.comment_id for m in result.batch],
+            "deliveries": [{"message_id": e.logical_id, "digest": e.digest,
+                            "state": e.state, "receipt": e.receipt}
+                           for e in result.state.journal
+                           if e.classification in (boards.ACTIONABLE, boards.DUPLICATE_LOGICAL)],
             "frontier": [result.state.frontier_segment,
                          result.state.frontier_comment_id],
             "scan": {str(k): v for k, v in result.state.scan.items()},
@@ -1192,6 +1325,150 @@ def _board_command(args) -> int:
         if result.next_mover:
             print(f"next mover: {result.next_mover}")
     return 3 if result.pending else 0
+
+
+def _host_command(args) -> int:
+    """`otto host ...` (HB-3). Exit 0 accepted, 1 refused/unsupported, 3 unknown/blocked."""
+    from hashlib import sha256
+    from .hosts import Binding, BindingStore, get_adapter
+    from .hosts.base import DeliveryResult, DeliveryStatus, LivenessStatus
+
+    if not args.state_dir and args.host_command != "capabilities":
+        raise ValueError("--state-dir is required (durable bindings, journal and restart budget)")
+    if args.adapter == "omp-controller" and args.state_dir:
+        args.state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    store = BindingStore(args.state_dir) if args.state_dir else None
+    if args.host_command == "controller-serve":
+        from .hosts.omp_controller import ControllerError, serve_controller
+        try:
+            serve_controller(store, args.omp_executable)
+        except (ControllerError, OSError) as exc:
+            raise ValueError(str(exc)) from exc
+        return 0
+    if args.host_command == "controller-shutdown":
+        from .hosts.omp_controller import ControllerError, OmpControllerAdapter
+        try:
+            OmpControllerAdapter(store=store).shutdown()
+        except (ControllerError, OSError) as exc:
+            raise ValueError(str(exc)) from exc
+        return 0
+    backend = None
+    if args.base_url:
+        from .hosts.omp_relay import CdpRelayBackend
+        backend = CdpRelayBackend(args.base_url)
+    adapter = get_adapter(args.adapter, store=store, backend=backend)
+
+    def binding(required=True):
+        if required and (store is None or store.get_binding(args.binding_id) is None):
+            raise ValueError(f"unknown binding: {args.binding_id} (start it first)")
+        # Never construct a successor identity from the current store head.
+        # The adapter verifies the caller's expected generation/session under
+        # the same lock as the operation; an old invocation cannot retarget.
+        return Binding(args.binding_id or "", args.adapter,
+                       native_id=getattr(args, "native_id", "") or "",
+                       native_url=getattr(args, "url", "") or "",
+                       generation=args.generation if args.generation is not None else 1,
+                       session=args.session)
+
+    def emit(payload, code):
+        if args.json:
+            print(json.dumps(payload, sort_keys=True))
+        else:
+            for key, value in payload.items():
+                print(f"{key}: {value}")
+        return code
+
+    def delivery_code(status):
+        return {DeliveryStatus.ACCEPTED: 0, DeliveryStatus.WOKEN: 0,
+                DeliveryStatus.RESUMED: 0, DeliveryStatus.QUEUED: 0,
+                DeliveryStatus.READ: 0, DeliveryStatus.UNKNOWN: 3}.get(status, 1)
+
+    cmd = args.host_command
+    if cmd == "capabilities":
+        caps = adapter.capabilities(binding(required=False))
+        return emit({"adapter": args.adapter,
+                     "capabilities": {k: v.to_dict() for k, v in caps.items()}}, 0)
+    if cmd == "start":
+        # Pass the caller's actual identity to the adapter; it compares against
+        # the authoritative record under the lifecycle lock. Never mutate the
+        # recorded snapshot or silently substitute conflicting assignment fields.
+        generation = args.generation if args.generation is not None else 1
+        b = Binding(args.binding_id, args.adapter, run=args.run,
+                    actor=args.actor, session=args.session,
+                    governing_owner=args.governing_owner, native_id=args.native_id,
+                    native_url=args.url, generation=generation,
+                    custody="adopted" if args.adopt or args.native_id else "")
+        if args.adapter == "omp-controller":
+            if args.adopt:
+                raise ValueError("omp-controller does not adopt live interactive sessions")
+            b.custody = ""
+            b.native_id = args.native_id or args.session
+            result = adapter.start(b, predecessor_pid=args.predecessor_pid,
+                                   confirmed_by=args.confirmed_by, retirement_evidence=args.retirement_evidence,
+                                   changes_evidence=args.changes_evidence, confirmation_evidence=args.confirmation_evidence)
+        else:
+            result = adapter.start(b)
+        return emit({**result.to_dict(), "native_id": b.native_id,
+                     "url": b.native_url, "owned": b.owned}, delivery_code(result.status))
+    if cmd == "deliver":
+        text = (args.text_file.read_text() if args.text_file
+                else args.text or "")
+        computed = sha256(text.encode()).hexdigest()
+        if args.digest and args.digest != computed:
+            result = DeliveryResult(
+                DeliveryStatus.REFUSED, args.binding_id,
+                message_id=args.message_id, digest=args.digest,
+                reason="supplied digest does not match the submitted text; "
+                       "refusing to deliver under a tampered digest",
+                next_mover="the caller: resend with the digest of the exact "
+                           "text, or omit --digest")
+            return emit(result.to_dict(), 1)
+        digest = args.digest or computed
+        result = adapter.deliver(binding(), args.message_id, digest, text, mode=args.mode)
+        return emit(result.to_dict(), delivery_code(result.status))
+    if cmd == "reconcile":
+        result = adapter.reconcile(binding(), args.message_id, args.digest)
+        return emit(result.to_dict(), delivery_code(result.status))
+    if cmd == "observe":
+        obs = adapter.observe(binding())
+        code = 3 if obs.status in (LivenessStatus.BLOCKED, LivenessStatus.UNKNOWN) else 0
+        return emit(obs.to_dict(), code)
+    if cmd == "heartbeat":
+        obs = adapter.heartbeat(binding(), store)
+        code = 3 if obs.status in (LivenessStatus.BLOCKED, LivenessStatus.UNKNOWN) else 0
+        return emit(obs.to_dict(), code)
+    if cmd == "stop":
+        result = adapter.stop(binding())
+        return emit(result.to_dict(), delivery_code(result.status))
+    if cmd == "artifacts":
+        result = adapter.artifacts(binding())
+        code = 0 if result.status == "retrieved" else 1
+        return emit(result.to_dict(), code)
+    if cmd == "schedule":
+        table = json.loads(args.slot_table.read_text())
+        readback = json.loads(args.readback.read_text()) if args.readback else None
+        payload = adapter.schedule(binding(), table, installed=readback)
+        # A generated plan is successful planning, never native installation.
+        status = payload["installation"]["status"]
+        code = 1 if status == "drift" else (3 if args.readback and status == "unknown" else 0)
+        return emit(payload, code)
+    if cmd == "restart":
+        # The persisted budget gates the actual recovery path: crash
+        # (automatic) recovery is refused before any host operation once
+        # exhausted; deliberate/waiting resumes are not gated or counted.
+        obs, result = adapter.recover(binding(), kind=args.kind, cap=args.cap)
+        payload = obs.to_dict()
+        if result is not None:
+            payload["recovery"] = result.to_dict()
+        if obs.status == LivenessStatus.BLOCKED or \
+                (result is not None and result.status == DeliveryStatus.UNKNOWN):
+            code = 3
+        elif result is not None and result.status == DeliveryStatus.REFUSED:
+            code = 1
+        else:
+            code = 0
+        return emit(payload, code)
+    raise ValueError(f"unknown host command: {cmd}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1242,10 +1519,17 @@ def main(argv: list[str] | None = None) -> int:
             workspace = load_workspace(args.root, validate_registrations=False)
             return run_command(workspace, args)
         if args.command == "board":
-            return _board_post(args) if args.board_command == "post" else _board_command(args)
+            if args.board_command == "post":
+                return _board_post(args)
+            if args.board_command == "health":
+                from .health import run_health_command
+                return run_health_command(args)
+            return _board_command(args)
         if args.command == "usage":
             from .usage import run_usage_command
             return run_usage_command(args)
+        if args.command == "host":
+            return _host_command(args)
         workspace = load_workspace(args.root, validate_registrations=False)
         return _dispatch(args, workspace)
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as exc:

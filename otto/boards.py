@@ -6,6 +6,7 @@ permission to act, deduplicate messages, or implement a mailbox transport.
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
+from datetime import datetime
 import hashlib
 import json
 import os
@@ -58,7 +59,78 @@ def issue_types(extra_types: Mapping[str, str] | None = None) -> dict[str, str]:
 
 def board_types(extra_types: Mapping[str, str] | None = None) -> dict[str, str]:
     """Return the built-in message types plus additive workspace declarations."""
-    return _extend_types(DEFAULT_BOARD_TYPES, extra_types, _BOARD_NAME, "board")
+    result = _extend_types(DEFAULT_BOARD_TYPES, extra_types, _BOARD_NAME, "board")
+    for name, declaration in result.items():
+        _declared_body_form(name, declaration)
+    return result
+
+
+# A reserved line in the existing description string keeps the declaration
+# readable by older workspace loaders. No field names or prose are built in.
+_FORM_MARKER = "@body-fields"
+_FIELD_NAME = re.compile(r"[a-z][a-z0-9]*(?:[-_ ][a-z0-9]+)*")
+
+
+@dataclass(frozen=True)
+class BodyForm:
+    required_fields: tuple[str, ...]
+
+    def render(self) -> str:
+        return "\n".join(f"{name}: <value>" for name in self.required_fields)
+
+
+def _declared_body_form(name: str, declaration: str) -> BodyForm | None:
+    lines = declaration.splitlines()
+    markers = [line for line in lines if line.lstrip().startswith(_FORM_MARKER)]
+    if not markers:
+        return None
+    if (len(markers) != 1 or not markers[0].startswith(_FORM_MARKER + ": ")
+            or lines[-1] != markers[0] or not "\n".join(lines[:-1]).strip()):
+        raise ValueError(f"board type {name!r} needs one final '@body-fields: field, field' line")
+    fields = tuple(field.strip() for field in markers[0].split(": ", 1)[1].split(","))
+    if (any(not _FIELD_NAME.fullmatch(field) for field in fields)
+            or len(fields) != len(set(fields))):
+        raise ValueError(f"board type {name!r} has invalid or duplicate required body fields")
+    return BodyForm(fields)
+
+
+def body_form_registry(extra_types: Mapping[str, str] | None = None) -> Mapping[str, BodyForm]:
+    """The declared forms, shared by writers and readers; undeclared types stay unchecked."""
+    return MappingProxyType({name: form for name, declaration in board_types(extra_types).items()
+                             if (form := _declared_body_form(name, declaration)) is not None})
+
+
+def validate_body_form(message: "BoardMessage", *,
+                       extra_types: Mapping[str, str] | None = None) -> dict[str, str] | None:
+    """Check a canonical field block, followed optionally by a blank line and prose.
+
+    Required fields must be nonempty and occur exactly once. Optional named
+    fields are allowed. Notes, quotes and code after the blank line cannot
+    satisfy the form. Values are opaque; policy belongs to the workspace.
+    """
+    form = body_form_registry(extra_types).get(message.message_type)
+    if form is None:
+        return None
+    fields, errors, seen = {}, [], set()
+    for number, line in enumerate(message.body.splitlines(), 1):
+        if not line.strip():
+            break
+        name, sep, value = line.partition(":")
+        if not sep or not _FIELD_NAME.fullmatch(name):
+            errors.append(f"line {number} (expected field: value)")
+            continue
+        if name in seen:
+            errors.append(f"duplicate field {name!r}")
+        seen.add(name)
+        if not value.strip():
+            errors.append(f"empty field {name!r}")
+        else:
+            fields[name] = value.strip()
+    errors.extend(f"missing field {name!r}" for name in form.required_fields if name not in seen)
+    if errors:
+        raise BoardFormatError(f"{message.message_type} body mismatch: {'; '.join(errors)}"
+                               f"\nRequired form:\n{form.render()}")
+    return fields
 
 
 # One header layout for both serialization and parsing. The session fields
@@ -180,6 +252,7 @@ def post_message(repository: str, issue: int, message: BoardMessage, *,
     _validate_header_value("expected actor", actor)
     _validate_header_value("expected actor session", actor_session)
     body = format_message(message, extra_types=extra_types)
+    validate_body_form(message, extra_types=extra_types)
     if message.run != run:
         raise BoardFormatError("board post run must match the authorized run")
     if message.from_role != actor or message.from_session != actor_session:
@@ -212,6 +285,18 @@ FILTERED_UNBOUND_SESSION = "filtered_unbound_session"
 FILTERED_UNTRUSTED_AUTHOR = "filtered_untrusted_author"
 FILTERED_BROADCAST = "filtered_broadcast"
 FILTERED_UNKNOWN_TYPE = "filtered_unknown_type"
+EDIT_CONFLICT = "edit_conflict"
+UNVERIFIED_ORIGINAL = "unverified_original"
+LOGICAL_CONFLICT = "logical_conflict"
+DUPLICATE_LOGICAL = "duplicate_logical"
+FILTERED_EDIT = "filtered_edit"
+# Explicit non-authoritative classifications, not delivery conflicts. A
+# native edit which stays in one of these classes is only a diagnostic if
+# its original observation was also filtered.
+_NON_AUTHORITATIVE = frozenset({FILTERED_WRONG_RECIPIENT, FILTERED_WRONG_RUN,
+                                FILTERED_MALFORMED, FILTERED_UNBOUND_SESSION,
+                                FILTERED_UNTRUSTED_AUTHOR, FILTERED_BROADCAST,
+                                FILTERED_UNKNOWN_TYPE})
 
 
 class BoardReadError(ValueError):
@@ -419,10 +504,56 @@ class ClassifiedComment:
     digest: str
     body: str
     message: BoardMessage | None = None
+    provenance: "OriginalProvenance | None" = None
 
     @property
     def logical_id(self) -> str | None:
         return self.message.message_id if self.message else None
+
+
+@dataclass(frozen=True)
+class OriginalProvenance:
+    """Provider observation, not an authorization or delivery receipt.
+
+    GitHub REST comments report creation and last update. Only a valid
+    equal pair establishes an unedited provider observation. Missing or
+    contradictory evidence never establishes an original.
+    """
+    status: str
+    repository: str
+    segment_issue: int
+    comment_id: int
+    author: str | None
+    digest: str
+    created_at: str | None
+    updated_at: str | None
+    reason: str
+
+    def to_dict(self) -> dict:
+        return {name: getattr(self, name) for name in self.__dataclass_fields__}
+
+
+def _provider_time(value):
+    if not isinstance(value, str) or not re.fullmatch(
+            r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z", value):
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def _original_provenance(repository, segment, comment_id, author, digest, created, updated):
+    first, last = _provider_time(created), _provider_time(updated)
+    if first is None or last is None or last < first or not author:
+        status, reason = "unverified", "missing or invalid original-comment metadata"
+    elif last > first:
+        status, reason = "edited", "GitHub updated_at is later than created_at"
+    else:
+        status, reason = "verified_original", "GitHub created_at equals updated_at"
+    return OriginalProvenance(status, repository, segment, comment_id, author, digest,
+                              created if isinstance(created, str) else None,
+                              updated if isinstance(updated, str) else None, reason)
 
 
 def _payload_digest(body: str) -> str:
@@ -592,7 +723,7 @@ def _comment_fields(item, endpoint: str):
     if author is not None and not isinstance(author, str):
         raise BoardReadError(f"board comments page {endpoint} carries a malformed author")
     url = item.get("html_url") if isinstance(item.get("html_url"), str) else None
-    return item["id"], body or "", author, url
+    return item["id"], body or "", author, url, item.get("created_at"), item.get("updated_at")
 
 
 _MAX_PAGES_PER_SEGMENT = COMMENTS_CAP // _PAGE_SIZE + 1
@@ -636,7 +767,8 @@ def read_board(reader: ConditionalBoardReader, *, repository: str, root_issue: i
                watermark: Mapping[int, int] | None = None,
                extra_types: Mapping[str, str] | None = None,
                actionable_types=None, informational_types=None,
-               trusted_authors=None, known_comments=None) -> BoardRead:
+               trusted_authors=None, known_comments=None, known_conflicts=None,
+               known_logical=None, known_unrelated=None, known_filtered_edits=None) -> BoardRead:
     """Read-only transport (section 5.2): classify every comment after the
     scan/watermark floor, in chain order, and propose a new scan position.
 
@@ -658,27 +790,93 @@ def read_board(reader: ConditionalBoardReader, *, repository: str, root_issue: i
     if (set(scan) | set(watermark)) - {n for n, _ in segments}:
         raise BoardReadError("board cursor names an issue outside the verified continuation chain")
     messages, proposed, seen = [], {}, 0
+    # Include earlier observations (even below a scan cursor) when checking
+    # identity. A native original receipt is not a second logical event.
+    # None denotes a disputed identity with no verified original digest.
+    logical = dict(known_logical or {})
     pages_by_segment: dict[int, int] = {}
     for segment, _issue in segments:
         floor = _scan_floor(scan, watermark, segment)
         highest = proposed.get(segment, floor)
-        for (comment_id, body, author, url), _page_count in _iter_segment_comments(
+        for (comment_id, body, author, url, created, updated), _page_count in _iter_segment_comments(
                 reader, repository, segment, expected_count=_issue["comments"],
                 coverage=pages_by_segment):
             seen += 1
             highest = max(highest, comment_id)
             digest = _payload_digest(body)
-            prior = (known_comments or {}).get((segment, comment_id))
-            if comment_id <= floor and (not prior or digest in prior):
+            native = (segment, comment_id)
+            prior = (known_comments or {}).get(native)
+            provenance = _original_provenance(repository, segment, comment_id, author,
+                                              digest, created, updated)
+            recorded_conflict = (segment, comment_id, digest) in (known_conflicts or ())
+            already_scanned = comment_id <= floor and (not prior or (digest in prior and
+                (provenance.status == "verified_original" or recorded_conflict)))
+            # A journalled disputed observation cannot become a verified
+            # logical identity merely because its digest is now known and
+            # the provider still reports equal timestamps.
+            if recorded_conflict and already_scanned:
                 continue
             classification, reason, message = _classify(
                 body, run=run, recipient_role=recipient_role,
                 recipient_session=recipient_session, author=author,
                 trusted_authors=trusted_authors, extra_types=extra_types,
                 actionable_types=actionable, informational_types=informational)
-            messages.append(ClassifiedComment(
-                comment_id, segment, author, url, classification, reason,
-                digest, body, message))
+            # A malformed form is non-authoritative independently of the
+            # timestamp evidence; an earlier authoritative native still
+            # retains its edit-conflict protection below.
+            if classification in (ACTIONABLE, INFORMATIONAL):
+                try:
+                    validate_body_form(message, extra_types=extra_types)
+                except BoardFormatError as exc:
+                    classification, reason = FILTERED_MALFORMED, str(exc)
+            was_filtered = native in (known_unrelated or ())
+            still_filtered = was_filtered and classification in _NON_AUTHORITATIVE
+            recorded_filtered_edit = (segment, comment_id, digest) in (known_filtered_edits or ())
+            if recorded_conflict:
+                classification, reason = LOGICAL_CONFLICT, "native observation already recorded as disputed"
+            elif prior and digest not in prior:
+                provenance = replace(provenance, status="edited",
+                                     reason="native comment payload changed after observation")
+                if not still_filtered:
+                    classification, reason = EDIT_CONFLICT, provenance.reason
+            elif still_filtered:
+                # Missing metadata on the same filtered bytes is not edit
+                # evidence. Suppress repeated diagnostics, not authority
+                # checks if the observation later crosses into scope.
+                if comment_id <= floor and (provenance.status != "edited" or recorded_filtered_edit):
+                    continue
+            elif classification in (ACTIONABLE, INFORMATIONAL):
+                if recorded_filtered_edit:
+                    classification, reason = EDIT_CONFLICT, "previously recorded filtered edit entered authoritative scope"
+                    already_scanned = False
+                elif provenance.status == "edited":
+                    classification, reason = EDIT_CONFLICT, provenance.reason
+                elif provenance.status != "verified_original":
+                    classification, reason = UNVERIFIED_ORIGINAL, provenance.reason
+                elif was_filtered and already_scanned:
+                    # No new native observation/receipt for this binding.
+                    # Do not let a previously filtered ID seed the map.
+                    continue
+            elif prior and not was_filtered and provenance.status == "edited":
+                classification, reason = EDIT_CONFLICT, provenance.reason
+            if classification in (ACTIONABLE, INFORMATIONAL):
+                identity = message.message_id
+                if identity in logical:
+                    if logical[identity] == digest:
+                        classification, reason = DUPLICATE_LOGICAL, "logical message already observed with this payload"
+                    else:
+                        classification, reason = LOGICAL_CONFLICT, "logical message id reused without a matching verified original"
+                else:
+                    logical[identity] = digest
+            elif (classification in (EDIT_CONFLICT, UNVERIFIED_ORIGINAL)
+                  and message is not None and not prior):
+                # A fresh reader must not let a later native comment claim
+                # an identity whose earlier original is unverifiable.
+                logical.setdefault(message.message_id, None)
+            if not already_scanned:
+                messages.append(ClassifiedComment(
+                    comment_id, segment, author, url, classification, reason,
+                    digest, body, message, provenance))
         proposed[segment] = highest
     return BoardRead(tuple(messages), proposed, tuple(n for n, _ in segments), True,
                      {"segments": len(segments), "comments_seen": seen,
@@ -697,7 +895,7 @@ def capture_watermark(reader: ConditionalBoardReader, *, repository: str,
     watermark = {}
     for segment, _issue in segments:
         highest = 0
-        for (comment_id, _b, _a, _u), _p in _iter_segment_comments(
+        for (comment_id, _b, _a, _u, _created, _updated), _p in _iter_segment_comments(
                 reader, repository, segment, expected_count=_issue["comments"]):
             highest = max(highest, comment_id)
         watermark[segment] = highest
@@ -706,7 +904,8 @@ def capture_watermark(reader: ConditionalBoardReader, *, repository: str,
 
 # --- Journal, cursors, and watch ------------------------------------------
 
-_RESOLVED_STATES = frozenset({"accepted", "queued", "filtered", "informational",
+_DELIVERED_STATES = frozenset({"accepted", "woken", "resumed", "queued"})
+_RESOLVED_STATES = _DELIVERED_STATES | frozenset({"filtered", "informational",
                               "duplicate"})
 _UNRESOLVED_STATES = frozenset({"ready", "pending", "unknown", "conflict", "unsupported",
                                 "refused"})
@@ -752,7 +951,7 @@ class JournalEntry:
         for value in (entry.logical_id, entry.message_type, entry.receipt, entry.reason):
             if value is not None and not isinstance(value, str):
                 raise BoardReadError("delivery journal entry is malformed")
-        if entry.state in ("accepted", "queued") and not (entry.receipt or "").strip():
+        if entry.state in _DELIVERED_STATES and not (entry.receipt or "").strip():
             raise BoardReadError("delivery acceptance has no receipt")
         return entry
 
@@ -863,7 +1062,15 @@ def _validate_delivery_state(state: BoardDeliveryState) -> None:
         JournalEntry.from_dict(entry.to_dict())
         expected_key = (f"g{state.binding_generation}:{entry.segment_issue}:"
                         f"{entry.comment_id}:{entry.logical_id or '-'}:{entry.digest[:16]}")
-        if (entry.key != expected_key or entry.key in keys
+        # Conflict observations have their own key, even when the edited
+        # bytes equal the original delivery bytes. Old conflict-only journal
+        # entries remain readable; never reinterpret them as deliveries.
+        valid_keys = {expected_key}
+        if entry.state == "conflict":
+            valid_keys.add(expected_key + ":conflict")
+        elif entry.state == "filtered" and entry.classification == FILTERED_EDIT:
+            valid_keys.add(expected_key + ":filtered-edit")
+        if (entry.key not in valid_keys or entry.key in keys
                 or entry.comment_id > state.scan.get(entry.segment_issue, -1)
                 or entry.segment_issue not in state.segments):
             raise BoardReadError("delivery journal does not match its binding and scan")
@@ -1004,7 +1211,7 @@ def load_delivery_state(path) -> BoardDeliveryState:
 class DeliveryOutcome:
     """An adapter's evidenced result for one call (section 6.2 vocabulary,
     reduced here to the delivery facts watch may act on)."""
-    status: str  # accepted | queued | refused | unknown | unsupported
+    status: str  # accepted | woken | resumed | queued | refused | unknown | unsupported
     receipt: str | None = None
     reason: str | None = None
 
@@ -1012,11 +1219,11 @@ class DeliveryOutcome:
 def _delivery_outcome(outcome) -> DeliveryOutcome:
     if (not isinstance(outcome, DeliveryOutcome)
             or not isinstance(outcome.status, str)
-            or outcome.status not in ("accepted", "queued", "refused", "unknown", "unsupported")
+            or outcome.status not in _DELIVERED_STATES | {"refused", "unknown", "unsupported"}
             or (outcome.reason is not None and not isinstance(outcome.reason, str))
             or (outcome.receipt is not None and not isinstance(outcome.receipt, str))):
         return DeliveryOutcome("unknown", reason="adapter returned no usable outcome")
-    if outcome.status in ("accepted", "queued") and not (outcome.receipt or "").strip():
+    if outcome.status in _DELIVERED_STATES and not (outcome.receipt or "").strip():
         return DeliveryOutcome("unknown", reason="adapter acceptance has no native receipt")
     return outcome
 
@@ -1041,13 +1248,18 @@ class WatchResult:
 
 
 def _entry_for(state: BoardDeliveryState, comment: ClassifiedComment,
-               entry_state: str, reason: str | None = None) -> JournalEntry:
-    logical = comment.logical_id or "-"
+               entry_state: str, reason: str | None = None, *,
+               original: JournalEntry | None = None) -> JournalEntry:
+    logical_id = original.logical_id if original is not None else comment.logical_id
+    logical = logical_id or "-"
+    suffix = ":conflict" if entry_state == "conflict" else ""
+    if entry_state == "filtered" and comment.classification == FILTERED_EDIT:
+        suffix = ":filtered-edit"
     return JournalEntry(
         key=f"g{state.binding_generation}:{comment.segment_issue}:"
-            f"{comment.comment_id}:{logical}:{comment.digest[:16]}",
+            f"{comment.comment_id}:{logical}:{comment.digest[:16]}{suffix}",
         segment_issue=comment.segment_issue, comment_id=comment.comment_id,
-        logical_id=comment.logical_id, digest=comment.digest,
+        logical_id=logical_id, digest=comment.digest,
         message_type=comment.message.message_type if comment.message else None,
         classification=comment.classification, state=entry_state,
         body=comment.body, reason=reason or comment.reason)
@@ -1103,9 +1315,25 @@ def watch_board(reader: ConditionalBoardReader, state: BoardDeliveryState, *,
     """
     _validate_delivery_state(state)
     adapter = adapter or NoBoardAdapter()
-    known_native = {}
+    known_native, known_conflicts, original_native, known_logical = {}, set(), {}, {}
+    known_filtered_edits = set()
     for entry in state.journal:
-        known_native.setdefault((entry.segment_issue, entry.comment_id), set()).add(entry.digest)
+        native = (entry.segment_issue, entry.comment_id)
+        known_native.setdefault(native, set()).add(entry.digest)
+        # The earliest journalled native identity survives subsequent edits,
+        # including edits that change or erase the envelope.
+        original_native.setdefault(native, entry)
+        if entry.state == "conflict":
+            known_conflicts.add((*native, entry.digest))
+        elif entry.classification == FILTERED_EDIT:
+            known_filtered_edits.add((*native, entry.digest))
+        elif entry.logical_id and entry.classification in (ACTIONABLE, INFORMATIONAL):
+            known_logical.setdefault(entry.logical_id, entry.digest)
+    for entry in state.journal:
+        if entry.state == "conflict" and entry.logical_id:
+            known_logical.setdefault(entry.logical_id, None)
+    known_unrelated = {native for native, entry in original_native.items()
+                       if entry.state == "filtered" and entry.classification in _NON_AUTHORITATIVE}
     read = read_board(reader, repository=state.repository, root_issue=state.root_issue,
                       run=state.run, logical_board=state.logical_board,
                       recipient_role=state.recipient_role,
@@ -1113,7 +1341,9 @@ def watch_board(reader: ConditionalBoardReader, state: BoardDeliveryState, *,
                       scan=state.scan, watermark=state.watermark,
                       extra_types=extra_types, actionable_types=actionable_types,
                       informational_types=informational_types,
-                      trusted_authors=trusted_authors, known_comments=known_native)
+                      trusted_authors=trusted_authors, known_comments=known_native,
+                      known_conflicts=known_conflicts, known_logical=known_logical,
+                      known_unrelated=known_unrelated, known_filtered_edits=known_filtered_edits)
     if state.segments and read.segments[:len(state.segments)] != state.segments:
         raise BoardReadError("verified board continuation chain changed under the delivery binding")
     journal = list(state.journal)
@@ -1124,6 +1354,7 @@ def watch_board(reader: ConditionalBoardReader, state: BoardDeliveryState, *,
                 journal[index] = replace(current, **changes)
                 return
 
+    reconciled_outcome = None
     reconcile = getattr(adapter, "reconcile", None)
     if callable(reconcile):
         for entry in list(journal):
@@ -1137,6 +1368,7 @@ def watch_board(reader: ConditionalBoardReader, state: BoardDeliveryState, *,
                 outcome = DeliveryOutcome("unknown", reason="adapter cannot reconcile prior submission")
             replace_entry(entry, state=outcome.status, receipt=outcome.receipt,
                           reason=outcome.reason)
+            reconciled_outcome = outcome
 
     # Ambiguity carried over from an earlier poll pauses this recipient;
     # a conflict discovered in this poll halts the frontier at its position
@@ -1145,27 +1377,38 @@ def watch_board(reader: ConditionalBoardReader, state: BoardDeliveryState, *,
     # rather than blocking, like `refused`.
     blocking = [e for e in journal if e.state in ("pending", "unknown")]
 
-    known_logical = {}
-    for entry in journal:
-        if entry.logical_id and entry.classification in (ACTIONABLE, INFORMATIONAL):
-            known_logical.setdefault(entry.logical_id, set()).add(entry.digest)
-
     for comment in read.messages:
-        if (comment.segment_issue, comment.comment_id) in known_native:
-            journal.append(_entry_for(state, comment, "conflict",
-                                      "native comment was edited after observation"))
+        native = (comment.segment_issue, comment.comment_id)
+        if native in known_unrelated and comment.classification in _NON_AUTHORITATIVE:
+            # Keep actual edit evidence without assigning a non-authoritative
+            # observation's conflict to this delivery binding. Unchanged
+            # unverified metadata alone cannot create a new obligation.
+            proof = comment.provenance
+            if proof.status != "edited":
+                continue
+            reason = (f"{comment.reason}; {proof.reason}; "
+                      f"created_at={proof.created_at}; updated_at={proof.updated_at}")
+            diagnostic = _entry_for(state, replace(comment, classification=FILTERED_EDIT),
+                                    "filtered", reason, original=original_native[native])
+            if not any(e.key == diagnostic.key for e in journal):
+                journal.append(diagnostic)
             continue
-        if comment.classification in (ACTIONABLE, INFORMATIONAL) and comment.logical_id:
-            digests = known_logical.get(comment.logical_id, set())
-            if comment.digest in digests:
-                journal.append(_entry_for(state, comment, "duplicate",
-                                          "logical message already journalled with this payload"))
-                continue
-            if digests:
-                journal.append(_entry_for(state, comment, "conflict",
-                                          "logical message id reused with a changed payload"))
-                continue
-            known_logical[comment.logical_id] = {comment.digest}
+        if (comment.classification in (EDIT_CONFLICT, UNVERIFIED_ORIGINAL, LOGICAL_CONFLICT)
+                or native in known_native):
+            original = original_native.get(native)
+            reason = comment.reason
+            if original is not None and original.logical_id != comment.logical_id:
+                reason += (f"; original logical id {original.logical_id!r}, "
+                           f"observed logical id {comment.logical_id!r}")
+            conflict = _entry_for(state, comment, "conflict", reason, original=original)
+            # Never replace a delivery entry, including a pending/unknown
+            # submission or an accepted original with the same digest.
+            if not any(e.key == conflict.key for e in journal):
+                journal.append(conflict)
+            continue
+        if comment.classification == DUPLICATE_LOGICAL:
+            journal.append(_entry_for(state, comment, "duplicate"))
+        elif comment.classification in (ACTIONABLE, INFORMATIONAL):
             journal.append(_entry_for(state, comment,
                                       "ready" if comment.classification == ACTIONABLE
                                       else "informational"))
@@ -1174,7 +1417,7 @@ def watch_board(reader: ConditionalBoardReader, state: BoardDeliveryState, *,
 
     ready = [e for e in journal if e.state in ("ready", "refused", "unsupported")]
     batch: tuple[ClassifiedComment, ...] = ()
-    outcome: DeliveryOutcome | None = None
+    outcome: DeliveryOutcome | None = reconciled_outcome
     next_mover = None
     if blocking:
         next_mover = ("manager/manual receiver must reconcile the pending journal "
@@ -1184,12 +1427,29 @@ def watch_board(reader: ConditionalBoardReader, state: BoardDeliveryState, *,
         conflict_at = [(order.get(e.segment_issue, len(order)), e.comment_id)
                        for e in journal if e.state == "conflict"]
         cutoff = min(conflict_at) if conflict_at else None
+        conflict_ids = {e.logical_id for e in journal
+                        if e.state == "conflict" and e.logical_id}
+        conflict_natives = {(e.segment_issue, e.comment_id) for e in journal
+                            if e.state == "conflict"}
+        # A new, explicitly linked correction is a separate logical message.
+        # It may be delivered without treating the disputed event as accepted
+        # or advancing the contiguous frontier through that conflict.
+        def correction(entry):
+            try:
+                message = parse_message(entry.body, extra_types=extra_types)
+            except BoardFormatError:
+                return False
+            return (message.reply_to in conflict_ids and
+                    message.message_id not in conflict_ids)
+
         retryable = [e for e in ready
-                     if cutoff is None
-                     or (order.get(e.segment_issue, len(order)), e.comment_id) < cutoff]
+                     if (e.segment_issue, e.comment_id) not in conflict_natives
+                     and (cutoff is None
+                          or (order.get(e.segment_issue, len(order)), e.comment_id) < cutoff
+                          or correction(e))]
         retryable.sort(key=lambda e: (order[e.segment_issue], e.comment_id))
-        fresh = {(m.segment_issue, m.comment_id): m for m in read.messages}
-        batch = tuple(fresh.get((e.segment_issue, e.comment_id))
+        fresh = {(m.segment_issue, m.comment_id, m.digest): m for m in read.messages}
+        batch = tuple(fresh.get((e.segment_issue, e.comment_id, e.digest))
                       or _retry_comment(e, extra_types) for e in retryable)
         # Every attempt, including a retry after affirmative non-submission,
         # is ambiguous if the controller dies during the adapter call.
@@ -1200,20 +1460,43 @@ def watch_board(reader: ConditionalBoardReader, state: BoardDeliveryState, *,
     if batch:
         if persist is not None:
             persist(working)  # journal before signalling
-        try:
-            outcome = _delivery_outcome(adapter.deliver(batch))
-        except Exception as exc:
-            outcome = DeliveryOutcome("unknown", reason=f"adapter failed: {type(exc).__name__}")
-        batch_keys = {_entry_for(state, c, "pending").key for c in batch}
-        for entry in list(journal):
-            if entry.state == "pending" and entry.key in batch_keys:
+        deliver_one = getattr(adapter, "deliver_one", None)
+        if callable(deliver_one):
+            # Host adapters admit and receipt one logical identity at a time.
+            # A partial batch must never lend one message's receipt to another.
+            attempted = []
+            paused = False
+            for comment in batch:
+                entry = _entry_for(state, comment, "pending")
+                if paused:
+                    replace_entry(entry, state="ready", receipt=None)
+                    continue
+                attempted.append(comment)
+                try:
+                    outcome = _delivery_outcome(deliver_one(comment))
+                except Exception as exc:
+                    outcome = DeliveryOutcome("unknown", reason=f"adapter failed: {type(exc).__name__}")
                 replace_entry(entry, state=outcome.status, receipt=outcome.receipt,
                               reason=outcome.reason or entry.reason)
+                paused = outcome.status not in _DELIVERED_STATES
+            batch = tuple(attempted)
+        else:
+            try:
+                outcome = _delivery_outcome(adapter.deliver(batch))
+            except Exception as exc:
+                outcome = DeliveryOutcome("unknown", reason=f"adapter failed: {type(exc).__name__}")
+            batch_keys = {_entry_for(state, c, "pending").key for c in batch}
+            for entry in list(journal):
+                if entry.state == "pending" and entry.key in batch_keys:
+                    replace_entry(entry, state=outcome.status, receipt=outcome.receipt,
+                                  reason=outcome.reason or entry.reason)
     receipts = {(e.logical_id, e.digest): e.receipt for e in journal
-                if e.state in ("accepted", "queued")}
+                if e.state in _DELIVERED_STATES}
     for entry in list(journal):
         if entry.state == "duplicate":
-            replace_entry(entry, receipt=receipts.get((entry.logical_id, entry.digest)))
+            receipt = receipts.get((entry.logical_id, entry.digest))
+            if receipt is not None:
+                replace_entry(entry, receipt=receipt)
     working = replace(working, journal=tuple(journal))
     frontier_segment, frontier_id = _advance_frontier(working, read.segments)
     final = replace(working, frontier_segment=frontier_segment,
@@ -1226,3 +1509,198 @@ def watch_board(reader: ConditionalBoardReader, state: BoardDeliveryState, *,
         next_mover = ("manager/manual receiver must reconcile the pending journal "
                       "entries before this recipient is signalled again")
     return WatchResult(final, read, batch, outcome, pending, conflicts, next_mover)
+
+
+def watch_board_binding(reader: ConditionalBoardReader, store, binding,
+                        initial: BoardDeliveryState, *, capture: bool = False,
+                        extra_types=None, actionable_types=None,
+                        informational_types=None, trusted_authors=None) -> WatchResult:
+    """Poll an exact binding through the production OMP controller adapter.
+
+    BindingStore's host journal is the ONLY delivery ledger. The controller
+    owns claim-before-prompt, native receipts and reconciliation. The adjacent
+    ``board_watches`` records contain observation cursors, classifications and
+    original bytes, never pending/accepted states or delivery receipts. The
+    returned BoardDeliveryState is a projection of those observations and the
+    host journal, not another persisted delivery journal.
+
+    Callers supply the expected generation/session/run/actor; none is inferred
+    from a newer binding. The watch guard serializes observations. The host
+    lifecycle lock is held only for local transactions, NEVER across an RPC
+    to the supervisor, which takes that same lock itself.
+    """
+    import fcntl
+    from .hosts import BindingStore, get_adapter
+
+    _validate_delivery_state(initial)
+    if not isinstance(store, BindingStore):
+        raise BoardReadError("board watch requires the existing BindingStore")
+    if (binding.adapter_id != "omp-controller" or not binding.binding_id
+            or type(binding.generation) is not int or binding.generation < 1
+            or not binding.session or not binding.run or not binding.actor
+            or (binding.run, binding.actor, binding.session, binding.generation) !=
+            (initial.run, initial.recipient_role, initial.recipient_session,
+             initial.binding_generation)):
+        raise BoardReadError("board watch requires the exact controller binding, generation, run, actor and session")
+    if initial.journal or dict(initial.scan) != dict(initial.watermark):
+        raise BoardReadError("initial board watch state may supply only a pre-launch watermark")
+
+    identity_fields = ("binding_id", "adapter_id", "generation", "run", "actor",
+                       "session", "native_id", "native_url", "governing_owner")
+    board_fields = ("repository", "root_issue", "logical_board", "run",
+                    "recipient_role", "recipient_session", "binding_generation")
+
+    def exact_binding():
+        current = store.get_binding(binding.binding_id)
+        if (current is None or any(getattr(current, k) != getattr(binding, k)
+                                  for k in identity_fields[:6])
+                or any(getattr(binding, k) and getattr(binding, k) != getattr(current, k)
+                       for k in identity_fields[6:])):
+            raise BoardReadError("wrong or stale exact controller binding/generation/session")
+        if (not BindingStore._verified(current.to_dict())
+                or BindingStore._unresolved(current.to_dict())):
+            raise BoardReadError("board watch requires verified, unretired controller custody")
+        return current
+
+    # Snapshot all native identity fields once; later checks may only confirm
+    # them, never substitute a current target for the caller's expected one.
+    binding = exact_binding()
+    identity = {k: getattr(binding, k) for k in identity_fields}
+    key = json.dumps([binding.binding_id, binding.generation], separators=(",", ":"))
+    guard = store.state_dir / ("board-watch-" + hashlib.sha256(key.encode()).hexdigest() + ".lock")
+    with guard.open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise BoardReadError("board watch is already running for this exact binding") from exc
+
+        with store.lifecycle_lock():
+            exact_binding()
+            saved, deliveries = store.transact(lambda d: (
+                d.get("board_watches", {}).get(key),
+                {e["message_id"]: e for e in d["journal"].values()
+                 if e.get("binding_id") == binding.binding_id
+                 and e.get("generation") == binding.generation}), save=False)
+        if saved is not None:
+            if (not isinstance(saved, dict) or saved.get("version") != 1
+                    or saved.get("binding") != identity
+                    or not isinstance(saved.get("board"), dict)
+                    or not isinstance(saved.get("observations"), list)
+                    or "journal" in saved["board"]
+                    or any(saved["board"].get(k) != getattr(initial, k) for k in board_fields)):
+                raise BoardReadError("board watch arguments do not match the saved binding/observations")
+            if capture:
+                raise BoardReadError("--capture-watermark is only for creating new watch observations")
+            entries = []
+            for observation in saved["observations"]:
+                if (not isinstance(observation, dict) or "state" in observation
+                        or "receipt" in observation):
+                    raise BoardReadError("board watch observations contain a second delivery ledger")
+                fields = dict(observation)
+                disposition = fields.pop("disposition", None)
+                if disposition not in ("eligible", "duplicate", "conflict", "filtered", "informational"):
+                    raise BoardReadError("board watch observation is malformed")
+                entry = JournalEntry.from_dict({**fields,
+                    "state": "ready" if disposition == "eligible" else disposition})
+                host = deliveries.get(entry.logical_id)
+                if disposition == "eligible" and host:
+                    if host.get("digest") != entry.digest or host.get("logical_payload") != entry.body:
+                        entry = replace(entry, state="conflict", reason="host journal has a different logical payload")
+                    else:
+                        status, receipt = host.get("state"), host.get("receipt")
+                        if status in _DELIVERED_STATES and (not receipt or not host.get("attempt_id")):
+                            status, receipt = "unknown", None
+                        if status not in _DELIVERED_STATES | {"pending", "unknown", "refused", "unsupported"}:
+                            status, receipt = "unknown", None
+                        entry = replace(entry, state=status, receipt=receipt, reason=host.get("reason"))
+                entries.append(entry.to_dict())
+            state = BoardDeliveryState.from_dict({**saved["board"], "journal": entries})
+            if initial.watermark and dict(initial.watermark) != dict(state.watermark):
+                raise BoardReadError("pre-launch watermark differs from the saved watch")
+        else:
+            state = initial
+            if capture:
+                marks = capture_watermark(reader, repository=state.repository,
+                                          root_issue=state.root_issue, run=state.run,
+                                          logical_board=state.logical_board)
+                state = initial_delivery_state(
+                    repository=state.repository, root_issue=state.root_issue,
+                    logical_board=state.logical_board, run=state.run,
+                    recipient_role=state.recipient_role, recipient_session=state.recipient_session,
+                    binding_generation=state.binding_generation, watermark=marks)
+
+        def persist(view):
+            """Persist read evidence, attaching native observations to ONE journal."""
+            _validate_delivery_state(view)
+            board = view.to_dict()
+            entries = board.pop("journal")
+            with store.lifecycle_lock():
+                exact_binding()
+
+                def save(data):
+                    watches = data.setdefault("board_watches", {})
+                    previous = watches.get(key, {}).get("observations", [])
+                    reasons = {e["key"]: e.get("reason") for e in previous}
+                    observations = []
+                    host_entries = {e["message_id"]: e for e in data["journal"].values()
+                                    if e.get("binding_id") == binding.binding_id
+                                    and e.get("generation") == binding.generation}
+                    for entry in entries:
+                        fact = dict(entry)
+                        status = fact.pop("state")
+                        fact.pop("receipt")
+                        fact["disposition"] = (status if status in
+                            ("duplicate", "conflict", "filtered", "informational") else "eligible")
+                        # Native read reasons survive; adapter outcomes live
+                        # only in the controller's journal.
+                        fact["reason"] = reasons.get(fact["key"], fact.get("reason"))
+                        observations.append(fact)
+                        host = host_entries.get(fact["logical_id"])
+                        if host is not None:
+                            native = {"repository": view.repository, "root_issue": view.root_issue,
+                                      **{k: fact[k] for k in ("segment_issue", "comment_id", "digest", "classification")}}
+                            if native not in host.setdefault("observations", []):
+                                host["observations"].append(native)
+                    watches[key] = {"version": 1, "binding": identity,
+                                    "board": board, "observations": observations}
+
+                store.transact(save)
+
+        adapter = get_adapter("omp-controller", store=store)
+
+        class ControllerDelivery:
+            """Translate watch identities; do not claim or settle host deliveries."""
+
+            def result(self, result, logical_id, digest, body):
+                status = result.status.value
+                if (result.binding_id, result.message_id, result.digest) != (binding.binding_id, logical_id, digest):
+                    return DeliveryOutcome("unknown", reason="controller returned another delivery identity")
+                if status in _DELIVERED_STATES:
+                    exact_binding()
+                    entry = store.journal_get(binding.binding_id, logical_id, digest, binding.generation)
+                    if (result.target != binding.native_id or not entry or not entry.get("attempt_id")
+                            or entry.get("logical_payload") != body or entry.get("state") != status
+                            or not result.receipt or entry.get("receipt") != result.receipt):
+                        return DeliveryOutcome("unknown", reason="controller acceptance lacks its exact durable receipt")
+                return _delivery_outcome(DeliveryOutcome(status, result.receipt or None, result.reason))
+
+            def deliver_one(self, comment):
+                exact_binding()
+                result = adapter.deliver(binding, comment.logical_id, comment.digest, comment.body, mode="wake")
+                return self.result(result, comment.logical_id, comment.digest, comment.body)
+
+            def reconcile(self, entry):
+                exact_binding()
+                result = adapter.reconcile(binding, entry.logical_id, entry.digest)
+                return self.result(result, entry.logical_id, entry.digest, entry.body)
+
+        if saved is None:
+            persist(state)  # the launch watermark precedes observation/effects
+        result = watch_board(reader, state, adapter=ControllerDelivery(), persist=persist,
+                             extra_types=extra_types, actionable_types=actionable_types,
+                             informational_types=informational_types, trusted_authors=trusted_authors)
+        if result.pending:
+            result = replace(result, next_mover=(
+                f"governing owner {binding.governing_owner}: reconcile binding "
+                f"{binding.binding_id} generation {binding.generation} and its controller journal"))
+        return result

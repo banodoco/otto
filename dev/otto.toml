@@ -80,13 +80,15 @@ register = "register_views"
 register = "register_transitions"
 
 [boards.types]
-READY-PROOF = "A bounded candidate is ready for its manager to inspect and prove; not a completion claim."
+# Optional final @body-fields line declares a canonical field: value block.
+# Types without this line retain the unchecked body contract.
+READY-PROOF = "A bounded candidate is ready for its manager to inspect and prove; not a completion claim.\n@body-fields: repository, branch, head, base, tests run, claims left"
 READY-REVIEW = "An exact candidate and its proof are ready for a declared independent review."
-MERGED = "An accepted task was integrated and proved on the named project head."
-GO = "The orchestrator's go for one named task, with its repository and base."
+MERGED = "An accepted task was integrated and proved on the named project head.\n@body-fields: task, head, proof, closed"
+GO = "The orchestrator's go for one named task, with its repository and base.\n@body-fields: task, repository, base"
 LAUNCH = "A session's launch message, for the owner to paste into a new thread."
-RESERVE = "A manager reserves a card for a named holder before its start message."
-RELEASE = "A manager frees a task's slot without a merge."
+RESERVE = "A manager reserves a card for a named holder before its start message.\n@body-fields: task, holder, base"
+RELEASE = "A manager frees a task's slot without a merge.\n@body-fields: task, reason, branch, head"
 REVIEW = "A manager starts a declared review round, naming base, head and reviewer."
 READY-REPORT = "A report-only chat pushed its report and stopped."
 PREFLIGHT-COMPLETE = "A manager's launch preflight finished, including the board round trip."
@@ -95,3 +97,10 @@ PREFLIGHT-COMPLETE = "A manager's launch preflight finished, including the board
 [delivery]
 planning_origins = ["https://github.com/banodoco/otto.git", "https://github.com/banodoco/otto"]
 planning_ref = "refs/heads/main"
+
+# Hosts, slots and health (HB-8): this declaration schema has no host,
+# slot or health table, so this workspace declares them beside it in
+# hosts/slots.json (otto host schedule --slot-table) and
+# hosts/health.json (otto board health --settings); see hosts/README.md.
+# Board run: otto-organisations-2026-12. Standing OMP roles use
+# omp-controller; the local Codex Lead has no supported Otto adapter.
