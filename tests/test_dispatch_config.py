@@ -120,6 +120,34 @@ class ConfigFixtures(unittest.TestCase):
         with self.assertRaises(LocatedError):
             load_rule_registry(self.workspace())
 
+    def test_command_decision_kinds_are_located_and_command_bindings_complete(self):
+        from otto.dispatch_decisions import GATE_PREFIX
+        from otto.dispatch_config import parse_command_decision_kinds
+        raw = manifest_raw()
+        source = DeclarationSourceMap(SRC, {})
+        for kind, prefix in GATE_PREFIX.items():
+            raw["decision_kinds"].append({"id": kind, "source": SRC,
+                "resolver": "dispatch." + kind, "allowed_gate_ids": [prefix + "fixture/one"],
+                "authority": "fixture.command-authority"})
+        parsed = parse_command_decision_kinds(parse_decision_kinds(raw["decision_kinds"], source), source)
+        self.assertEqual(set(GATE_PREFIX) - set(parsed), set())
+        for field, value in (("resolver", "fixture.other"), ("allowed_gate_ids", ["unrelated/gate"])):
+            changed = __import__("copy").deepcopy(raw)
+            changed["decision_kinds"][1][field] = value
+            with self.assertRaises(LocatedError) as err:
+                parse_manifest(changed, source)
+            self.assertIn(field, str(err.exception))
+        raw["bindings"]["command_inputs"] = "fixture.command-inputs"
+        with self.assertRaises(LocatedError) as err:
+            parse_manifest(raw, source)
+        self.assertIn("missing command binding", str(err.exception))
+        raw["bindings"].update({key: "fixture." + key for key in
+            ("command_store", "projection", "promotion", "decision_authority")})
+        self.assertEqual(parse_manifest(raw, source).bindings["promotion"], "fixture.promotion")
+        raw["bindings"]["projection"] = raw["bindings"]["promotion"]
+        with self.assertRaises(LocatedError):
+            parse_manifest(raw, source)
+
     def test_known_red_binding_and_steward(self):
         source = DeclarationSourceMap(SRC, {})
         raw = {"source": SRC, "record_binding": "fixture.known-red",

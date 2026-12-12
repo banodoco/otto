@@ -1305,6 +1305,112 @@ thresholds via `threshold_ref`, validated against the manifest `health`
 reference. TD-6b routes the emitted signals into role queues; admission
 equality with TD-2b/TD-3 holders is proven at R, not here.
 
+### Commands
+
+TD-3's package-owned declarations `task-claim.toml`, `task-accept.toml`,
+and `task-release.toml` are installed as ordinary DT declarations by the
+workspace. There is no separate runner. The workspace registers the command
+decision adapters before `bind_dispatch_rules`, then calls
+`bind_command_rules` on that registry. Its manifest names distinct trusted
+`command_inputs`, `command_store`, `projection`, `promotion`, and
+`decision_authority` bindings. The command reader composes the existing
+`dispatch.snapshot`; fresh reads under the shared guard use the same
+invocation-local factory. Command arguments name the exact task, session,
+operation or attempt, and a workspace request reference. Arguments do not
+authenticate a sender or grant a proof exception.
+
+Claim uses the shared readiness and admission result, and commits a worker
+reservation only through `commit_admission`. The chatless path uses the
+same task guard and durable HB receipt: the card's dispatcher may register
+a bound non-worker holder, and its current scoped orchestrator may register
+only itself. The latter requires the canonical sender, actor, subject and
+holder to agree, the actual card proof-decider binding, and the same exact
+board, scope, task and receipt checks; no worker can use this exception.
+A competing operation cannot consume a second start, charge or send.
+A same-operation retry reconciles the original request; an unknown outcome
+is not a new claim.
+
+The Card adapter supplies any full pre-claim note as opaque
+`fields.claim_note` text. The checked reservation renders its canonical typed
+payload, followed by a blank line and the entire note, before hashing and
+preparing the HB request. A reservation without a note is byte-identical.
+The shared reader strictly validates the typed portion and does not
+interpret the prose as policy. The generated progress projection may
+reference the exact reservation rather than copying the note into the cell.
+All note bytes remain on the verified original board post.
+
+Release names the exact held actor, generation and attempt, verified stop
+or authorized-transfer evidence, all repository branch/head facts (or
+explicit no branch), reason, and complete current holder notes. The
+existing public held guard authorizes the checked RELEASE; transfer uses
+the same release identity and requires a later ordinary claim. A removed
+row can release its retained board reservation without creating or changing
+a nonexistent row. Projection is a registered workspace effect prepared
+before writes, executed only after the exact event is observed, and
+must not overwrite a later holder's projection.
+
+Accept requires the current held proof, exact original receipt per
+repository, current authority and review requirements, verified base,
+candidate, run and selected ref identities, and the decisions below.
+PromotionPort supplies exact selected forward refs and non-forced effects;
+no generic merge or Git effect is implemented here. All effects preflight
+before a first effect. The shared guard records the immutable acceptance
+plan, grants one exact promotion at a time and authorizes MERGED only after
+every ref is confirmed. A partial result retains custody. Reconciliation
+recovers the exact stored original request (including the original
+recipient/reply identity) and reads the exact effect receipt. A missing
+or unknown outcome is not permission for another first POST. A proof or
+release on an earlier attempt is not automatically authority for a new one.
+
+Stranded acceptance retirement is a single guarded no-effect operation,
+not force or abandonment. The ordinary task's bound current orchestrator
+records the decision and the dispatcher executes it, under the same
+TaskRef guard. It names the exact task, canonical holder with binding
+generation, attempt, operation identity, original acceptance record digest,
+current relevant store identity/generation/revisions, authority and validity
+interval, and positive no-effect evidence for every selected ref and the
+unpermitted post. The guard renews the authoritative coverage, reads back
+each exact effect through the trusted registered ports, and retains the
+immutable request, original record and audit decision. A retired record
+resolves the acceptance fence without a MERGED event; it does not itself
+release the reservation. An ordinary guarded release still requires its
+own evidence. A stale ruling, unknown coverage/outcome, partly confirmed
+or confirmed promotion, or an already authorized closure stays fenced.
+Never clear the record manually or retry a send under another identity.
+
+### Recorded decisions
+
+The common declaration parser remains TD-7's. Command-specific kinds add
+closed subjects and exact gate families: `no-new-failures` for
+`proof-result/<repository>`, `forward-proof` for
+`proof-binding/<repository>`, `holder-chain` for
+`proof-author/<repository>`, and `claims-carried` for
+`claims/<repository>`. The manifest must name the corresponding
+`dispatch.<kind>` resolver and the exact allowed gate IDs. The trusted
+DecisionAuthorityPort resolves the recorded original evidence and current
+scoped authority; the consumer additionally checks the full subject,
+kind/version, decision identity, validity, conditions and revocation.
+Different task, repository, attempt, workflow, run, candidate or gate
+never shares a ruling. Conflicting active decisions refuse.
+
+Inherited red compares the complete observed failing-test IDs against a
+named completed base run, and needs the orchestrator's exact recorded
+ruling; a missing run or a new ID is not a waived test. A forward proof
+binds the selected head, exact current plan parent, proven task parent,
+run/attempt/workflow and original proof; a separate ruling is required
+for each repository. A proof-only child requires an exact verified source
+equality and direct parent observation. Earlier-holder proof retains the
+original receipt and must be adopted by a current valid held proof with
+verified explicit transfer and a scoped holder-chain decision. Released
+attempts never revive. Independent repository receipts retain their
+original references. Residual claims are empty, expressly allowed by
+trusted workspace policy, or carried by a decision binding exact claims
+digest and IDs, receiving owner and later responsibility; they are not
+reported as passed. TD-6a's existing known-red adapter remains responsible
+for owned unexpired exact register entries. Preclaim condition confirmation
+stays TD-7's shared readiness decision. Identity, permission, missing
+source and uncertain effects are never satisfied by proof exceptions.
+
 ### Known-red register
 
 `otto/dispatch_known_red.py` owns the canonical known-red entry schema, the
