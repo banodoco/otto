@@ -8,6 +8,7 @@ From a source checkout with Git and Python 3.11 or later, run one of these comma
 
 ```sh
 python3 scripts/dispatch_demo.py
+python3 scripts/dispatch_demo.py --mixed
 python3 scripts/dispatch_demo.py --scope project:alpha
 python3 scripts/dispatch_demo.py --scope project:beta
 ```
@@ -15,6 +16,78 @@ python3 scripts/dispatch_demo.py --scope project:beta
 The default lane has two ready tasks in separate projects. Each local Python process must see the other start before it can commit. Otto checks both artifacts in separate detached clones, reopens the coordinator and serves the same queue again. The JSON shows both PIDs, exact commit IDs, completion order and zero additional reservations. Project scope starts only that project's process. The command exits nonzero on any failed check and removes the disposable repositories. Save stdout if you want to keep the summary.
 
 This checkout example supplies simulated board, identity, clock and launch evidence through the test fixtures. It uses real admission, shared capacity, Git, workers and proof. It cannot contact a production queue or start a model. The importable dispatcher does not depend on these fixtures.
+
+## Plug in a project list or a time criterion
+
+The demo commits ordinary six-column `tasks.md` files in a disposable repository. Both projects can use the local ID `A-1`. With `--mixed`, beta supplies a calendar occurrence instead. The demo checks that it waits before the due instant, wins its configured rank at that instant and runs alongside alpha. Both sources use the same pass, custody and proof.
+
+For an existing workspace, keep the release, lane membership, project records and task table. No new front matter, column or parallel queue is required. In the trusted reader named by `bindings.cards`, map each project using its existing task header.
+
+```python
+from otto.dispatch_project import project_cards
+from otto.templates import common_shape
+
+cards = project_cards(
+    str(project.ref), tasks_text,
+    task_header=common_shape(workspace).task_header,
+    bind=bind_project_row,
+)
+```
+
+The workspace supplies `bind_project_row(task, row, order) -> Card`. Use the source revision, row and project records for the exact digests, actors, location, permitted route, repositories, base SHAs and row order. Resolve domain conditions and any external dependencies explicitly. The standard reader requires one contiguous task table, checks the pack contract, qualifies IDs by project and adds the authored local dependencies. Checked rows still require verified closure. If the consumer annotates progress with holders, reconcile them against authoritative custody or set a readiness error before enabling starts. A different schema can keep its own reader and emit the same cards.
+
+### Dependencies across projects
+
+The default contract accepts local IDs. For mixed or prose clauses supply `resolve_dependencies` to `project_cards`. This callback receives the bound card and the original row. It must account for the entire clause, including qualifiers. Return a tuple of canonical external task IDs and condition objects bound to this task and source. The reader retains the local edges. Return `None` if any part is unknown. That task becomes CHECK and siblings remain visible. A condition still needs an independently verified current confirmation.
+
+```python
+def resolve_dependencies(card, row):
+    if row.depends_on == "AOT-4, AOT-5, Plan 102 R":
+        return ("task:102/R",)  # AOT-4 and AOT-5 remain required.
+    if row.depends_on == "Plan 129 OCD-12; exact product baseline":
+        return ("task:129/OCD-12", baseline_condition_for(card))
+    return None
+```
+
+These examples assume numeric project IDs in the adapter. Use the actual registered IDs and exact evidence for your workspace. Include referenced projects in the graph even when their tasks cannot be selected in this run.
+
+### New starts
+
+Return a complete `CardObservation` with the original identity, decision stamps and scope graph covering those task IDs. To restrict new starts, wrap that reader **before** registering it. Here the host supplies a frozen list of enabled project IDs and an ordered preference for beta.
+
+```python
+from otto.dispatch_selection import selection_reader
+
+enabled = frozenset({"alpha", "beta"})
+
+def project_id(card):
+    return card.task.split("/", 1)[0].removeprefix("task:")
+
+read_cards = selection_reader(
+    read_all_cards,
+    version="projects-v1",
+    eligibility={"enabled-project": lambda c: project_id(c) in enabled},
+    priority=lambda c: 0 if project_id(c) == "beta" else 1,
+)
+```
+
+Predicates return booleans. A failed rule produces a named `selection-wait` and leaves the task visible without taking a slot. Lower integers win within the same admission priority. Existing resume order, authorized repair priorities, dependencies, holds and capacity remain in force. Use pure functions of observed facts. Change the version with policy or configuration changes. Otto refreshes before claiming and before handing off. Replan on drift and preserve existing custody. Omit the wrapper for default ordering.
+
+Use this layer for known deferrals backed by current source facts. A sibling in the same pool can then use the free slot. An unexpected permit failure or an uncertain claim stops that pool for the pass. Reconcile and refresh before retrying. Other pools may continue.
+
+For a one-off time gate set `card.fields["dispatch_not_before"]` when constructing the card. Supply an explicit UTC string. For recurring work use the host's existing calendar as the source.
+
+```python
+from otto.dispatch_schedule import scheduled_cards
+
+daily = scheduled_cards(
+    "task:beta/DAILY", due_instants_utc, bind=bind_occurrence,
+)
+```
+
+The host supplies `bind_occurrence(task, due, previous_task) -> Card`. Include the preceding task in dependencies when present. Include these cards and IDs in the same observation and project graph. Supply an append-only sequence of occurrences, retaining prior and held work. Each UTC instant gets a stable ID. A late pass sees the same ID again. Release at the due instant uses the snapshot clock. Calendar expansion, skipped runs, time zones and wake-up cadence stay with the host. The existing `HB3SchedulePort` and `SlotFact` still govern which dispatch tick was served. A repeating tick alone never creates another task.
+
+Use the [Astrid adoption prompt](astrid-dev-dispatch-adoption.md) for a read-only comparison before routing real work.
 
 ## Ownership
 

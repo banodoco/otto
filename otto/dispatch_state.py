@@ -16,6 +16,7 @@ from .dispatch_ports import (
     resolve_addressee, read_wire_payload, observe_board, original_evidence,
     read_retained_evidence,
 )
+from .dispatch_selection import selection_wait
 from .dispatch_types import (
     ActorKey, ActorBinding, AllocationCharge, BoardBinding, CapacityObservation,
     CapacityProjection, DispatchEvent, DispatchSnapshot, EventRef, NativeRef,
@@ -811,11 +812,17 @@ def _readiness(ports, invocation, observation, states, actors, authority, findin
         board_names = {b.logical_board for b in relevant}
         blocked = any(f.blocking and (f.task == task or (f.task is None and f.board in board_names))
                       for f in findings)
+        wait = None
+        if not blocked and state.holder is None:
+            wait = selection_wait(card, observation.identity.observed_at)
+            if wait:
+                findings.append(Finding("selection-wait", card.source, wait,
+                                        "dispatcher", "wait", task, blocking=False))
         if blocked:
             readiness = "CHECK"
         elif state.holder is not None:
             readiness = "HELD"
-        elif card.gate_owner is not None or any(states[d].lifecycle != "done" for d in card.dependencies):
+        elif wait or card.gate_owner is not None or any(states[d].lifecycle != "done" for d in card.dependencies):
             readiness = "WAITING"
         else:
             readiness = "READY"

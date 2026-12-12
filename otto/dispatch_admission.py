@@ -12,6 +12,7 @@ from .dispatch_capacity import (CapacityRefusal, CapacityStore, _require, _hash,
                                 _lane, _token)
 from .dispatch_holders import OWNER_LOCATION, project_holder, route_admits_start
 from .dispatch_ports import SlotFact, prepare_dispatch_post, resolve_actor
+from .dispatch_selection import selection_wait
 from .dispatch_types import CapacityReceipt, ActorKey, canonical_scope, frozen, utc
 from .send import SendSpec, Destination, content_digest
 
@@ -189,6 +190,14 @@ def _candidate(snapshot, context, task):
              "custody-coverage-unknown", "task has unresolved evidence")
     _require(not any(c.task == task for p in snapshot.allocations.values() for c in p.charges),
              "custody-conflict", "task has a retained allocation charge")
+    source_digest = card.source_digest
+    if not resume and state.holder is None and ("dispatch_not_before" in card.fields or "dispatch_selection" in card.fields):
+        wait = selection_wait(card, snapshot.identity.observed_at)
+        _require(wait is None, "selection-wait", wait)
+        # Bind the policy to exact replay without changing legacy fingerprints
+        # or the source evidence used by condition confirmations.
+        source_digest = _hash([source_digest, card.fields.get("dispatch_not_before"),
+                               card.fields.get("dispatch_selection")])
     # A released chatless reservation is historical, not a current
     # chatless holder. For a new start the shared READY/unheld facts decide;
     # for resumption use the holder interface's worker eligibility.
@@ -233,7 +242,7 @@ def _candidate(snapshot, context, task):
     return AdmissionChoice(task, "resume" if resume else "start", lane, route_id, pool, holder,
                            worker_binding, board, facts.repositories, facts.bases,
                            state.attempt if resume else None, state.instruction if resume else None,
-                           card.card_digest, card.source_digest, facts.priority, facts.row_order, relevant)
+                           card.card_digest, source_digest, facts.priority, facts.row_order, relevant)
 
 
 def _order(snapshot, choice):
@@ -243,7 +252,8 @@ def _order(snapshot, choice):
                  "custody-coverage-unknown", "current instruction not in verified event stream")
         return (0, event.evidence.created_at, event.evidence.native.repository,
                 event.evidence.native.issue, event.evidence.native.comment, choice.task)
-    return (1, choice.priority, choice.row_order, choice.task)
+    policy = snapshot.tasks[choice.task].card.fields.get("dispatch_selection")
+    return (1, choice.priority, policy.rank if policy is not None else 0, choice.row_order, choice.task)
 
 
 def _usage(snapshot, context):

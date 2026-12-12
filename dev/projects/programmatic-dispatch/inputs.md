@@ -22,6 +22,10 @@
 
 None.
 
+## Selection scope
+
+On 12 December the owner requested project-list and time criteria with an Astrid adoption prompt. Three Astra subagents examined project parsing, recurrence and admission safety. Keep the existing task table and the registered cards reader. A host supplies exact UTC occurrences and trusted predicates. Preserve all holders, dependencies, approved priorities and review budgets.
+
 ## Source identities
 
 Otto base `6b6f151e4650d03031e0e865499d22f76e6a65a5`. Astrid's [original instructions](https://github.com/banodoco/astrid-dev/blob/d2c372aa921f19d5f4414b33388ac9a72d3ff42b/agent/roles/deployer/native-astra.md) and [implementation examined](https://github.com/banodoco/astrid-dev/tree/b556b3f8df4d0b3fad05681b7c6d2e941ed160b8) are separate revisions. The target is an isolated Otto development branch.

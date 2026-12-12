@@ -110,6 +110,8 @@ class FakeHBTransport:
 
 
 class Rig:
+    decorate_cards = None
+
     def __init__(self, test, cards=None, *, raw=None, revision=0,
                  now="2026-12-10T11:59:00Z", scheduled="2026-12-10T10:12:00Z",
                  served="2026-12-10T10:22:00Z", slot_id="fixture-slot-1"):
@@ -157,7 +159,10 @@ class Rig:
                                        context_for=lambda _: self.context())
         self.world.capacity = registry.readers["fixture.capacity"].func(inv)
         self.world.counts = {}
-        return read_dispatch(inv, self.world.make_ports())
+        ports = self.world.make_ports()
+        if self.decorate_cards:
+            ports = replace(ports, read_cards=self.decorate_cards(ports.read_cards))
+        return read_dispatch(inv, ports)
 
     def plan(self, *, scope="lane:alpha", snapshot=None, context=None):
         return evaluate_admission(snapshot or self.snapshot(), context or self.context(), scope)

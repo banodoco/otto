@@ -2,6 +2,7 @@
 import argparse
 from contextlib import ExitStack
 from dataclasses import replace
+from functools import partial
 import json
 import os
 from pathlib import Path
@@ -13,8 +14,11 @@ from threading import Lock
 # admission, custody, Git, subprocess and detached proof implementations.
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
+from otto.dispatch_project import project_cards
+from otto.dispatch_schedule import scheduled_cards
+from otto.dispatch_selection import selection_reader
 from otto.dispatch_workers import Permit, enable_handoffs, inspect_handoffs, run_cli, serve_pass
-from test_dispatch_admission import Rig, TASK, WORKER2, card
+from test_dispatch_admission import Rig, WORKER2, card
 from test_dispatch_binding import _confirmed, record_started
 from test_dispatch_workspace import commit, git
 
@@ -49,21 +53,47 @@ class Cleanup(ExitStack):
     addCleanup = ExitStack.callback  # Rig registers its temporary coordinator here.
 
 
-def demo(scope):
+TABLE = """| Task / outcome | Route | Depends on | Scope | Focused proof | Progress |
+|---|---|---|---|---|---|
+| A-1 Write project artifact | X | — | {name} | verify artifact contents | [ ] |
+"""
+
+
+def demo(scope, *, mixed=False):
     with Cleanup() as stack:
         root = Path(stack.enter_context(TemporaryDirectory())).resolve()
         source, gate = root / "source", root / "barrier"
         gate.mkdir()
         git(root, "init", "-q", "-b", "main", str(source))
-        base = commit(source, "base", "initial")
+        projects = ("alpha",) if mixed else ("alpha", "beta")
+        for project in projects:
+            base = commit(source, f"projects/{project}/tasks.md", TABLE.format(name=project))
 
-        def bound(item):
+        def bound(task, row, order):
+            worker = dict(holder=WORKER2, binding="worker-2/g1") if task.startswith("task:beta/") else {}
+            item = card(task, row_order=order, **worker)
             admission = dict(item.fields["admission"], bases={"fixture/one": base})
             return replace(item, fields={"admission": admission})
 
-        beta = card(TASK.replace("alpha/", "beta/"), holder=WORKER2,
-                    binding="worker-2/g1", row_order=1)
-        rig = Rig(stack, [bound(card()), bound(beta)])
+        cards = []
+        for project in projects:
+            path = source / "projects" / project / "tasks.md"
+            cards.extend(project_cards("project:" + project, path.read_text(), bind=bound))
+        if mixed:
+            cards.extend(scheduled_cards("task:beta/DAILY", ["2026-12-10T10:22:30Z"],
+                                         bind=lambda task, due, previous: bound(task, None, 0)))
+        rig = Rig(stack, cards)
+        if mixed:
+            rig.decorate_cards = partial(selection_reader, version="demo-v1",
+                                         priority=lambda c: 0 if c.task.startswith("task:beta/") else 1)
+            rig.at("2026-12-10T10:22:00Z")
+            early = rig.plan()
+            if early.refusals.get(cards[-1].task) != ("selection-wait",):
+                raise RuntimeError("future occurrence was not deferred")
+            rig.at("2026-12-10T10:22:30Z")
+            if rig.plan().choice().task != cards[-1].task:
+                raise RuntimeError("due occurrence did not receive configured priority")
+            rig.at("2026-12-10T11:59:00Z")
         enable_handoffs(rig.store)
         expected = set(rig.snapshot().scope.tasks_for(scope))
         if len(expected) != (2 if scope == "lane:alpha" else 1):
@@ -145,4 +175,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--scope", choices=("lane:alpha", "project:alpha", "project:beta"),
                         default="lane:alpha")
-    print(json.dumps(demo(parser.parse_args().scope), indent=2))
+    parser.add_argument("--mixed", action="store_true", help="use a scheduled occurrence for beta")
+    args = parser.parse_args()
+    print(json.dumps(demo(args.scope, mixed=args.mixed), indent=2))
