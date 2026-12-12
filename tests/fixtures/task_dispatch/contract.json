@@ -6962,7 +6962,7 @@
           },
           {
             "id": "owner-only",
-            "readiness": "CHECK",
+            "readiness": "WAITING",
             "state": "unheld",
             "charge": 0,
             "eligible": false
@@ -7249,7 +7249,7 @@
             "attempt": null,
             "next_mover": "actor:workspace/owner/session-owner/g1",
             "writer_charge": 0,
-            "readiness": "CHECK",
+            "readiness": "WAITING",
             "eligible_for_admission": false,
             "startable": false,
             "queue_owner": "actor:workspace/owner/session-owner/g1"

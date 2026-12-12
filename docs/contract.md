@@ -1291,7 +1291,9 @@ healthy-emptiness flags are suppressed, and the view never renders healthy
 on unknown coverage.
 
 Readiness is the card check over the snapshot's one readiness value: an
-unconfirmed prose condition reads `CHECK` with its fix (confirm or repair),
+explicit owner gate with a known next mover and no earlier blocker reads
+`WAITING`, while a prose condition with no confirmed evidence reads
+`CHECK` with its fix (confirm or repair),
 a valid TD-7 condition stamp reads `READY` only through TD-7's own reader,
 a done card with a stale projection stays `DONE` plus `projection-stale`,
 and no row reads ready-but-check. `otto task ready|flow|pulse` registers
