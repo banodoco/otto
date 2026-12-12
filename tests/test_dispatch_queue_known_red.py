@@ -106,6 +106,26 @@ clear = "dispatch.projection-regenerated"
 action = "regenerate-projection"
 [signals.due]
 seconds = 3600
+[[signals]]
+id = "task-start"
+source = "transitions/dispatch/manifest.toml"
+predicate = "dispatch.task-start-predicate"
+subject_key = "dispatch.task-subject"
+owner = "dispatcher"
+clear = "dispatch.task-started"
+action = "admit-ready-work"
+[signals.due]
+seconds = 3600
+[[signals]]
+id = "owner-task-start"
+source = "transitions/dispatch/manifest.toml"
+predicate = "dispatch.owner-task-start-predicate"
+subject_key = "dispatch.task-subject"
+owner = "owner"
+clear = "dispatch.owner-task-started"
+action = "start-owner-task"
+[signals.due]
+seconds = 3600
 [[obligations]]
 id = "known-red-expiry-duty"
 source = "transitions/dispatch/manifest.toml"
@@ -123,6 +143,26 @@ signal = "projection-stale"
 owner = "records-owner"
 clear = "dispatch.projection-regenerated"
 action = "regenerate-projection"
+escalation = []
+[obligations.due]
+seconds = 3600
+[[obligations]]
+id = "task-start-duty"
+source = "transitions/dispatch/manifest.toml"
+signal = "task-start"
+owner = "dispatcher"
+clear = "dispatch.task-started"
+action = "admit-ready-work"
+escalation = []
+[obligations.due]
+seconds = 3600
+[[obligations]]
+id = "owner-task-start-duty"
+source = "transitions/dispatch/manifest.toml"
+signal = "owner-task-start"
+owner = "owner"
+clear = "dispatch.owner-task-started"
+action = "start-owner-task"
 escalation = []
 [obligations.due]
 seconds = 3600

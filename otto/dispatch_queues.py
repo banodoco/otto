@@ -326,6 +326,7 @@ def build_queue(snapshot, obligations=None, *, flags=None, now=None,
                _elapsed_for(elapsed_opportunities, finding.task))
 
     # TD-4 flags (computed from this snapshot unless supplied).
+    caller_flags = flags
     if flags is None:
         effective_window = window or Window.ending_at(moment)
         flags = pulse_view(snapshot, effective_window, health=health,
@@ -353,6 +354,54 @@ def build_queue(snapshot, obligations=None, *, flags=None, now=None,
                opened, signal_candidates(flag_id), flag_id, flag.owner_role,
                flag.required_transition, flag.opening_evidence, "unknown",
                elapsed, served)
+
+    # Basic start duty from each card's substantive mover: exactly one
+    # obligation per open unheld/released card. A READY card's start
+    # belongs to its dispatcher; an explicit gate owner's owner-only
+    # card (WAITING while no earlier blocker stands) belongs to that
+    # owner, never to a generic orchestrator flag. Terminal cards have
+    # no mover and no duty. Card-less states given an explicit flag set
+    # keep that set exact: their mover has no card to derive from.
+    for task in sorted(snapshot.tasks):
+        state = snapshot.tasks[task]
+        if state.lifecycle == "done" \
+                or state.phase not in ("unheld", "released"):
+            continue
+        card = state.card
+        if card is None and caller_flags:
+            continue
+        gate_owner = getattr(card, "gate_owner", None) if card else None
+        dispatcher = getattr(card, "dispatcher", None) if card else None
+        location = getattr(card, "location", None) if card else None
+        if card is not None and not location:
+            location = (card.fields or {}).get("execution_location")
+        owner_only = gate_owner is not None or location == "owner-computer"
+        mover = (gate_owner or state.next_mover) if owner_only else (
+            dispatcher or state.next_mover)
+        if mover is None:
+            continue
+        if owner_only:
+            if state.readiness not in ("WAITING", "READY"):
+                continue
+            prefix, candidates, label, action = (
+                "owner-task-start", ("owner-task-start", "task-start-owner"),
+                "OWNER TASK START", "start-owner-task")
+        else:
+            if state.readiness != "READY":
+                continue
+            prefix, candidates, label, action = (
+                "task-start", ("task-start", "start-task"),
+                "TASK START", "admit-ready-work")
+        root = state.proof or state.reservation
+        root_id = root.event_id if root else (
+            state.current_stop.event_id if state.current_stop else task)
+        opened = root.evidence.created_at if root else moment
+        owner_role = mover.role_ref.rsplit("/", 1)[-1] \
+            if hasattr(mover, "role_ref") else str(mover)
+        mover_ref = mover.ref if hasattr(mover, "ref") else str(mover)
+        finish((prefix, task, root_id), state, _scope_of(snapshot, task),
+               task, opened, candidates, label, owner_role, action,
+               (root_id, mover_ref), "unknown")
 
     # Orchestrator next mover for two elapsed opportunities (Q05). The
     # deadline counts elapsed schedule opportunities alone; served ticks
