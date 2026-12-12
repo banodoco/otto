@@ -134,12 +134,14 @@ class PassTests(unittest.TestCase):
     def test_project_and_due_occurrence_share_a_wave(self):
         script = Path(__file__).resolve().parents[1] / "scripts" / "dispatch_demo.py"
         result = json.loads(subprocess.check_output(
-            [sys.executable, "-I", str(script), "--mixed"], cwd=self.root, timeout=180))
+            [sys.executable, "-I", str(script), "--mixed", "--refresh"], cwd=self.root, timeout=180))
         self.assertEqual(result["reservations"], 2)
         self.assertEqual(result["new_reservations_after_restart"], 0)
         rows = result["recovered_after_reopen"]
         self.assertEqual({row["task"] for row in rows}, {TASK, "task:beta/DAILY-20261210T102230000000Z"})
         self.assertEqual({row["phase"] for row in rows}, {"proved"})
+        self.assertNotEqual(result["source"], result["destination"])
+        self.assertTrue(all(row["worker_head"] != row["head"] for row in rows))
 
     def test_known_deferral_can_free_sibling_slot_but_failed_permit_cannot(self):
         from otto.dispatch_selection import selection_reader

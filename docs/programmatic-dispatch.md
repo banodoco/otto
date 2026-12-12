@@ -2,6 +2,17 @@
 
 Otto can hand one confirmed task to a local command or to a live parent with native subagent tools. This is an opt-in Python interface. Importing the package starts nothing. A parent can run one project or several projects in a lane on one trusted host.
 
+## Start in a cloned workspace
+
+With this version of Otto installed, run `python3 -m otto.dispatch_preview --guide`. The [installed guide](../templates/delivery/dispatch.md) is linked from the release navigation created by delivery setup. Existing navigation stays under its owner's control. From the directory containing `otto.toml`, substitute your IDs in these examples.
+
+```sh
+python3 -m otto.dispatch_preview --project project:first
+python3 -m otto.dispatch_preview --lane lane:continuing --release release:current
+```
+
+This reads the original rows and reports their sources, routes, dependencies, proof requirements and unresolved conditions. It needs no provider or running coordinator. Preview cannot authorize work. The rest of this guide is for the host maintainer.
+
 ## Run the isolated dispatcher
 
 From a source checkout with Git and Python 3.11 or later, run one of these commands.
@@ -9,6 +20,7 @@ From a source checkout with Git and Python 3.11 or later, run one of these comma
 ```sh
 python3 scripts/dispatch_demo.py
 python3 scripts/dispatch_demo.py --mixed
+python3 scripts/dispatch_demo.py --mixed --refresh
 python3 scripts/dispatch_demo.py --scope project:alpha
 python3 scripts/dispatch_demo.py --scope project:beta
 ```
@@ -88,6 +100,27 @@ daily = scheduled_cards(
 The host supplies `bind_occurrence(task, due, previous_task) -> Card`. Include the preceding task in dependencies when present. Include these cards and IDs in the same observation and project graph. Supply an append-only sequence of occurrences, retaining prior and held work. Each UTC instant gets a stable ID. A late pass sees the same ID again. Release at the due instant uses the snapshot clock. Calendar expansion, skipped runs, time zones and wake-up cadence stay with the host. The existing `HB3SchedulePort` and `SlotFact` still govern which dispatch tick was served. A repeating tick alone never creates another task.
 
 Use the [Astrid adoption prompt](astrid-dev-dispatch-adoption.md) for a read-only comparison before routing real work.
+
+## Selecting lanes across releases
+
+Use the declared graph to resolve the requested lane before applying the default release. A consumer that reads brief paths from its workspace records can supply those exact workspace-relative paths as aliases.
+
+```python
+from otto.dispatch_views import resolve_lane, pulse_view, flow_view
+
+selected = resolve_lane(snapshot.scope, lane="portable-generation",
+                        default_release="release:r17", briefs=brief_paths)
+pulse = pulse_view(snapshot, window, scope=selected.scope)
+flow = flow_view(snapshot, selected.scope, window)
+```
+
+A unique R18 lane wins over an R17 default. An explicit `release="release:r17"` restricts the search to R17. Ambiguous names need a canonical lane ref or exact path. For a lane listed in multiple releases, supply an explicit release if the default is outside its membership. Use `selected.release` when binding release-specific limits. Keep the whole snapshot for shared capacity. A scoped view never grants extra capacity or permission to launch.
+
+## Correcting a writer receipt
+
+Use the original authenticated STARTED message as the sole cause and reply target of a new STARTED message. Include `data.corrects` equal to the original event ID. Preserve the actor, board, run, task, holder, attempt, binding and launch receipt. Only the displayed chat and reported base may change.
+
+Read `writer_receipt` on each row from `otto.dispatch_holders.project_snapshot(snapshot)`. It exposes the original start, last real activity, chat, reported base and any correction reference. The correction stays in retained evidence outside the launch stream. It cannot change the execution base, prove a missing start, advance activity, clear a nudge, replace proof, reopen a reservation or launch another worker. A worker who actually used a different base needs normal reconciliation.
 
 ## Ownership
 
@@ -170,6 +203,44 @@ The host limit bounds concurrent callbacks. Otto admission controls actual worke
 A native take is durable before the parent receives it. Only the live parent can start a subagent. Bind a fresh agent label to the actual session in the host adapter. Have the worker wait, with no edit instructions. Record its launch in the authoritative event stream, including its binding, base, reservation cause and proof reference. After readback call `job.activate(take.agent, launch_reference)`. Only then send the assignment, checkout and permitted paths to that same worker. A CLI worker waits on a pipe until the corresponding acknowledgment succeeds. Configure its command to use arguments or a prompt file, since stdin closes after admission.
 
 On an authenticated reply, run `job.prove(agent, head, reply_reference)`. The reference identifies the saved response. The runner verifies ancestry, clean state and paths across history, runs the authorized command on a detached clone, then rechecks the head, base and grant. A successful local proof records the checked commit. It never pushes or merges. Before using it, recheck the current destination and task refs, any external checks, remaining claims and integration result. A new merge requires the workspace's normal merged-head proof.
+
+### One clean refresh
+
+By default any destination movement stops proof. To opt in on a particular card, pass a trusted callback to `job.prove` or `run_cli`. This callback rechecks the exact permission, source brief, allowed repositories and files, actual worker head and current destination. Return a stable, non-secret receipt identifying that grant. Refuse on drift. The regular permit and reservation still have to match.
+
+```python
+def allow_refresh(choice, worker_head, destination):
+    grant = current_authority.require_clean_refresh(
+        choice.task, job.receipt.attempt, worker_head, destination)
+    return grant.receipt
+
+proof = job.prove(agent, worker_head, reply_reference,
+                  authorize_refresh=allow_refresh)
+```
+
+A destination change before or during a successful proof can trigger one refresh. An already proved worker reply can use this same interface while custody remains current, even with no new author slots. The parent must still check unrelated claims before landing. The callback never gets authority from the worker or from the Markdown table.
+
+Otto checks every worker commit and the exact merge base, then compares the full Git blob and mode delta before and after the merge. A textual merge that changes the worker delta is refused. Otto creates a separate private clone and commit whose parents are the new destination and the original worker head, in that order. It runs the original proof command on the exact combined commit. The source and author refs stay untouched. A conflict, red proof, lost authority or second move requires reconciliation.
+
+For a refreshed reply, `proof.worker_head` is the author commit and `proof.head` is the tested candidate on `proof.base`. The journal keeps the original head and reply. Its `integration` JSON records the new base, grant receipt, candidate head and private path once assembled. Preserve both clones until the exact artifacts are saved. An interrupted assembly with a partial directory needs inspection before recovery. Never guess a new target or overwrite that directory. Fresh coordinators support this field. Legacy coordinators can continue ordinary work but cannot opt into refresh. Drain existing work before changing coordinators.
+
+Run `python3 scripts/dispatch_demo.py --mixed --refresh` to simulate a sibling landing after both workers have started. The demo checks the exact parents, tests each worker artifact alongside the sibling file and reopens the coordinator.
+
+### Read back a refreshed draft
+
+The consumer owns any remote update. Require the exact authorized old task head and fresh destination, compare-and-swap only the task ref and verify the resulting Git refs independently. A verified Git destination and the provider’s observed draft base can differ. Keep both identities.
+
+```python
+from time import monotonic
+
+draft = proof.confirm_draft(
+    before, read=read_same_draft,
+    deadline=min(proof_deadline, monotonic() + 45),
+    delays=(5,) * 6,
+)
+```
+
+Here `before` is the checked pre-push `otto.dispatch_draft.Draft`. The read-only adapter verifies both refs belong to the same repository and returns every matching observation in a list or tuple. It receives the absolute monotonic deadline. The example allows six extra reads, only while the same open draft still shows the exact old head. A different number, branch, head, observed base or status, missing or ambiguous results, or a timeout stops the check. No read triggers a write. Omit delays for a strict final recheck. The lower-level `wait_for_draft` works independently of worker dispatch. Hosted proof on the exact pushed commit and consumer acceptance remain separate.
 
 ### Recovery and review
 

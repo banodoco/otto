@@ -10,6 +10,7 @@ clearing action each; TD-6b routes them into role queues later.
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from pathlib import PurePosixPath
 from statistics import median
 
 from .dispatch_ports import HealthObservation, health_observation_from_report
@@ -23,6 +24,59 @@ PROOF_WAITING_SECONDS = 3600
 _ACCEPT_KINDS = {"merged", "terminal-record-confirmed"}
 _ANSWER_KINDS = {"answered", "resume-requested"}
 _SPECIFICITY = {"project": 0, "lane": 1, "release": 2, "workspace": 3}
+
+
+@dataclass(frozen=True)
+class LaneSelection:
+    """Canonical view scope and release for the caller's capacity adapter."""
+    scope: str
+    release: str | None
+
+
+def resolve_lane(graph, *, lane=None, release=None, default_release=None, briefs=None):
+    """Resolve a lane across releases, narrowing only for an explicit release.
+
+    The adapter can provide {lane_ref: workspace_relative_path} from its
+    records. Paths are exact aliases, never opened. Only the graph determines
+    membership. Pass the resulting scope to flow_view or pulse_view.
+    """
+    if release is not None and release not in graph.release_lanes:
+        raise ValueError(f"unknown release {release!r}")
+    if lane is None:
+        selected = release if release is not None else default_release
+        if selected is None:
+            return LaneSelection(graph.workspace, None)
+        if not graph.release_lanes.get(selected):
+            raise ValueError(f"no lanes for release {selected!r}")
+        return LaneSelection(selected, selected)
+
+    briefs = briefs or {}
+    matches = {}
+    for ref in graph.lane_projects:
+        name = ref.removeprefix("lane:")
+        path = briefs.get(ref)
+        if path is not None:
+            brief = PurePosixPath(path)
+            if brief.is_absolute() or ".." in brief.parts or not brief.name or str(brief) != path:
+                raise ValueError(f"expected a workspace-relative brief path for {ref}")
+            name = brief.stem
+        if lane not in (ref, name, path):
+            continue
+        listed = {r for r, lanes in graph.release_lanes.items() if ref in lanes}
+        if listed and (release is None or release in listed):
+            matches[ref] = listed
+    if not matches:
+        guard = f" for release {release}" if release is not None else ""
+        raise ValueError(f"lane {lane!r} not found{guard}")
+    if len(matches) > 1:
+        raise ValueError(f"ambiguous lane {lane!r}, use an exact brief path or lane ref")
+    ref, listed = next(iter(matches.items()))
+    selected = release if release is not None else default_release
+    if selected not in listed:
+        if len(listed) != 1:
+            raise ValueError(f"ambiguous release for {ref}, specify a release")
+        selected, = listed
+    return LaneSelection(ref, selected)
 
 
 @dataclass(frozen=True)
@@ -271,20 +325,28 @@ def _pool_lanes(observation):
             for lane in observation.lanes}
 
 
-def capacity_for_scope(snapshot, scope):
+def capacity_for_scope(snapshot, scope, *, visible_scopes=None):
     """The snapshot's single allocation projection, summed for one scope."""
     graph = snapshot.scope
     if scope not in graph.scopes:
         raise ValueError(f"unknown scope {scope}")
-    if scope.startswith(("workspace:", "release:")):
+    if scope == graph.workspace:
         relevant = list(snapshot.allocations.items())
     else:
-        lane = scope if scope.startswith("lane:") else next(
-            (lane for lane, projects in graph.lane_projects.items() if scope in projects), None)
+        if scope in graph.release_lanes:
+            lanes = set(graph.release_lanes[scope])
+        elif scope in graph.lane_projects:
+            lanes = {scope}
+        else:
+            # A project may also appear in a lane outside the selected release.
+            lane = next((lane for lane, projects in graph.lane_projects.items()
+                         if scope in projects and (visible_scopes is None or lane in visible_scopes)),
+                        None)
+            lanes = {lane} if lane else set()
         relevant = [(pool, proj) for pool, proj in snapshot.allocations.items()
-                    if lane is None or pool not in snapshot.capacity
+                    if not lanes or pool not in snapshot.capacity
                     or not _pool_lanes(snapshot.capacity[pool])
-                    or lane in _pool_lanes(snapshot.capacity[pool])]
+                    or lanes & _pool_lanes(snapshot.capacity[pool])]
     if not relevant:
         return CapacitySummary(0, 0, 0, 0, None, None, "unknown")
     active = sum(p.active for _, p in relevant)
@@ -494,29 +556,25 @@ def flow_view(snapshot, scope, window, *, health=None, invocation=None, threshol
                     _coverage_findings(snapshot, health_obs))
 
 
-def _level_scopes(snapshot):
-    graph = snapshot.scope
-    scopes = [graph.workspace, *graph.release_lanes, *graph.lane_projects, *graph.project_tasks]
-    return sorted(set(scopes), key=lambda s: (_SPECIFICITY[s.split(":", 1)[0]], s))
-
-
 def pulse_view(snapshot, window, *, health=None, invocation=None, thresholds=None,
-               queued_projects=(), next_mover_opportunities=None):
+               queued_projects=(), next_mover_opportunities=None, scope=None):
     """Window counts, held states, per-project timelines and flags per level.
 
-    Levels are the workspace (including unassigned projects), each
-    release, lane and project. A task-subject flag appears once, at its
-    most specific level; scope-aggregate flags stay per scope.
+    Levels are the requested scope and its descendants. By default this
+    includes the whole workspace and unassigned projects. A task flag appears
+    once at its most specific level. Aggregate flags stay per scope.
     """
+    root = snapshot.scope.workspace if scope is None else canonical_scope(scope)
+    scopes = snapshot.scope.descendants(root)
     thresholds = thresholds or ViewThresholds()
     health_obs = observe_health(health, invocation)
     counts_unknown = bool(_incomplete_boards(snapshot))
     levels, capacities, candidates = {}, {}, []
-    for scope in _level_scopes(snapshot):
+    for scope in sorted(scopes, key=lambda s: (_SPECIFICITY[s.split(":", 1)[0]], s)):
         tasks = _scope_tasks(snapshot, scope)
         events = _events_for(snapshot, tasks)
         counts = count_events(events, window)
-        capacity = capacity_for_scope(snapshot, scope)
+        capacity = capacity_for_scope(snapshot, scope, visible_scopes=scopes if scope != root else None)
         capacities[scope] = capacity
         timeline = {}
         for project in sorted(graph_projects(snapshot, scope)):
@@ -532,12 +590,14 @@ def pulse_view(snapshot, window, *, health=None, invocation=None, thresholds=Non
                                      counts_unknown=counts_unknown))
     flags = _dedupe_flags(candidates)
     coverage_findings = _coverage_findings(snapshot, health_obs)
-    workspace_capacity = capacities.get(snapshot.scope.workspace)
     healthy = not counts_unknown and health_obs.coverage == "complete" \
         and not health_obs.quiet_unknown \
-        and workspace_capacity is not None and workspace_capacity.coverage == "complete"
-    findings = tuple(snapshot.findings) + coverage_findings
-    return PulseView(window, levels, flags, findings, healthy, counts_unknown, capacities)
+        and capacities[root].coverage == "complete"
+    findings = snapshot.findings
+    if root != snapshot.scope.workspace:
+        visible = snapshot.scope.tasks_for(root)
+        findings = tuple(f for f in findings if f.task is None or f.task in visible)
+    return PulseView(window, levels, flags, findings + coverage_findings, healthy, counts_unknown, capacities)
 
 
 def graph_projects(snapshot, scope):

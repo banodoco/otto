@@ -15,11 +15,13 @@ import signal
 import sqlite3
 import subprocess
 import sys
+import time
 
 from .dispatch_admission import evaluate_admission, _config_key
 from .dispatch_binding import confirmed_worker
+from .dispatch_draft import Draft, DraftError, wait_for_draft
 from .dispatch_capacity import _hash, _token
-from .dispatch_workspace import Workspace, check_source, prepare_workspace
+from .dispatch_workspace import DestinationMoved, Workspace, check_source, prepare_workspace
 
 
 class HandoffError(ValueError):
@@ -65,6 +67,18 @@ class Proof:
     head: str
     command_digest: str
     reply: str
+    worker_head: str | None = None
+    refresh_receipt: str | None = None
+    task_branch: str | None = None
+    base_branch: str | None = None
+
+    def confirm_draft(self, before, **read_options):
+        """Read only, after the host independently verified the pushed refs."""
+        if (not isinstance(before, Draft) or not self.refresh_receipt or
+                (before.repo, before.branch, before.base_branch, before.head_sha) !=
+                (self.repository, self.task_branch, self.base_branch, self.worker_head)):
+            raise DraftError("draft does not identify this refreshed worker")
+        return wait_for_draft(before, self.head, **read_options)
 
 
 @contextmanager
@@ -87,7 +101,7 @@ def enable_handoffs(store):
             task TEXT NOT NULL, agent TEXT UNIQUE NOT NULL, binding TEXT NOT NULL,
             repo TEXT NOT NULL, branch TEXT NOT NULL, paths TEXT NOT NULL,
             path TEXT UNIQUE NOT NULL, identity TEXT, phase TEXT NOT NULL,
-            launch TEXT UNIQUE, head TEXT, reply TEXT, recovery TEXT)""")
+            launch TEXT UNIQUE, head TEXT, reply TEXT, recovery TEXT, integration TEXT)""")
 
 
 def inspect_handoffs(store):
@@ -216,39 +230,117 @@ class Dispatch:
                            (launch, self.operation))
         return workspace
 
-    def prove(self, agent, head, reply, *, timeout=300):
-        """Submit once. A duplicate exact reply can retrieve a completed proof."""
+    def prove(self, agent, head, reply, *, timeout=300, authorize_refresh=None):
+        """Prove the original reply, optionally on one explicitly granted newer base.
+
+        authorize_refresh(choice, worker_head, destination) must recheck the
+        exact grant and return its stable receipt. It never writes a ref.
+        """
         if not isinstance(head, str) or not re.fullmatch("[0-9a-f]{40}", head) or not _token(reply):
             raise HandoffError("expected an exact head and a durable reply reference")
         with closing(self.store._index_open()) as db:
-            launch = self._row(db, agent, "active", "testing", "proved")["launch"]
+            prior = self._row(db, agent, "active", "proved")
+        launch = prior["launch"]
+        saved = dict(prior).get("integration")
+        integration = json.loads(saved) if saved else None
         with self._current(launch):
             grant = self._permit()
+            worker = self._workspace(prior, grant)
+            if prior["head"] and (head, reply) != (prior["head"], prior["reply"]):
+                raise HandoffError("conflicting reply")
+            if integration:
+                self._check_refresh(authorize_refresh, head, integration)
+            elif authorize_refresh is not None:
+                target = worker.destination()
+                if target != self.base:
+                    integration = self._allow_refresh(prior, authorize_refresh, head, target)
+            replay = prior["phase"] == "proved" and (not integration or saved is not None)
             with _write(self.store) as db:
-                row = self._row(db, agent, "active", "proved")
-                workspace = self._workspace(row, grant)
-                if row["head"] and (head, reply) != (row["head"], row["reply"]):
-                    raise HandoffError("conflicting reply")
-                replay = row["phase"] == "proved"
+                row = self._row(db, agent, prior["phase"])
+                if dict(row) != dict(prior):
+                    raise HandoffError("handoff changed during proof preparation")
                 if not replay:
                     db.execute("""UPDATE worker_handoffs SET phase='testing',head=?,reply=?
                                   WHERE operation=?""", (head, reply, self.operation))
-        if not replay:
-            workspace.prove(head, grant.paths, grant.proof, timeout=timeout)
+                    if integration:
+                        db.execute("UPDATE worker_handoffs SET integration=? WHERE operation=?",
+                                   (json.dumps(integration), self.operation))
+
+        workspace, candidate = worker, head
+        if not replay and not integration:
+            started = time.monotonic()
+            try:
+                worker.prove(head, grant.paths, grant.proof, timeout=timeout)
+            except DestinationMoved:
+                # A red command, conflict or changed reply never enters this path.
+                timeout -= time.monotonic() - started
+                if authorize_refresh is None or timeout <= 0:
+                    raise
+                with self._current(launch):
+                    if self._permit() != grant:
+                        raise HandoffError("permit changed during proof")
+                    integration = self._allow_refresh(prior, authorize_refresh, head, worker.destination())
+                    self._save_refresh(agent, integration)
+
+        if integration:
+            target = integration["base"]
+            path = self.path.with_name(self.path.name + "-combined")
+            if "head" in integration:
+                workspace = replace(worker, path=path, base_sha=target,
+                                    _identity=tuple(integration["identity"]))
+                candidate = integration["head"]
+            else:
+                workspace, candidate = worker.combine(head, target, grant.paths, path)
+                integration.update(head=candidate, identity=workspace._identity, path=str(path))
+                self._save_refresh(agent, integration)
+            if not replay:
+                with self._current(launch):
+                    if self._permit() != grant:
+                        raise HandoffError("permit changed during refresh")
+                    self._check_refresh(authorize_refresh, head, integration)
+                    worker.check_refresh(head, target, grant.paths)
+                workspace.prove(candidate, grant.paths, grant.proof, timeout=timeout)
         with self._current(launch):
-            if self._permit() != grant or workspace.verify(grant.paths) != head:
+            if integration:
+                self._check_refresh(authorize_refresh, head, integration)
+                worker.check_refresh(head, target, grant.paths)
+            if self._permit() != grant or workspace.verify(grant.paths) != candidate:
                 raise HandoffError("stale proof, reconcile before reporting")
             with _write(self.store) as db:
                 row = self._row(db, agent, "proved" if replay else "testing")
-                if (head, reply) != (row["head"], row["reply"]):
+                if ((head, reply) != (row["head"], row["reply"]) or
+                        dict(row).get("integration") != (json.dumps(integration) if integration else None)):
                     raise HandoffError("reply changed during testing")
                 db.execute("UPDATE worker_handoffs SET phase='proved' WHERE operation=?",
                            (self.operation,))
-        return self._proof(grant, head, reply)
+        return self._proof(grant, head, reply, integration)
 
-    def _proof(self, grant, head, reply):
-        return Proof(self.choice.task, self.receipt.attempt, self.receipt.allocation_id,
-                     self.repo, self.base, head, _hash(grant.proof), reply)
+    def _allow_refresh(self, row, authorize, head, target):
+        if "integration" not in row.keys() or target == self.base:
+            raise HandoffError("refresh requires a compatible coordinator and a newer base")
+        receipt = authorize(self.choice, head, target) if callable(authorize) else None
+        if not _token(receipt):
+            raise HandoffError("missing explicit refresh authorization")
+        return {"base": target, "receipt": receipt}
+
+    def _check_refresh(self, authorize, head, integration):
+        if not callable(authorize) or authorize(self.choice, head, integration["base"]) != integration["receipt"]:
+            raise HandoffError("refresh authorization changed")
+
+    def _save_refresh(self, agent, integration):
+        with _write(self.store) as db:
+            self._row(db, agent, "testing")
+            db.execute("UPDATE worker_handoffs SET integration=? WHERE operation=?",
+                       (json.dumps(integration), self.operation))
+
+    def _proof(self, grant, head, reply, integration=None):
+        original = Proof(self.choice.task, self.receipt.attempt, self.receipt.allocation_id,
+                         self.repo, self.base, head, _hash(grant.proof), reply)
+        if not integration:
+            return original
+        return replace(original, base=integration["base"], head=integration["head"],
+                       worker_head=head, refresh_receipt=integration["receipt"],
+                       task_branch=grant.task_branch, base_branch=grant.base_branch)
 
     def reconcile(self, agent, *, observe_stopped, close=False):
         """Never replace a writer. An independent host adapter must attest that
@@ -298,7 +390,7 @@ os.execvp(sys.argv[1], sys.argv[1:])
 """
 
 
-def run_cli(job, agent, argv, *, started, env, timeout, reply):
+def run_cli(job, agent, argv, *, started, env, timeout, reply, authorize_refresh=None):
     """Run a trusted CLI adapter. 'started' observes the gated process and
     records a checked start. 'reply' extracts (exact commit, evidence ref)
     from the host, never an arbitrary test command from the author.
@@ -322,7 +414,7 @@ def run_cli(job, agent, argv, *, started, env, timeout, reply):
             except ProcessLookupError:
                 pass
             raise
-    return job.prove(agent, *reply(take))
+    return job.prove(agent, *reply(take), authorize_refresh=authorize_refresh)
 
 
 @dataclass(frozen=True)
@@ -462,11 +554,14 @@ def serve_pass(scope, store, *, refresh, claim, authorize, scratch, routes,
                 expected = Take(job.operation, result.agent, job.choice.task,
                                 job._workspace(row, grants[job.choice.task]))
             elif isinstance(result, Proof):
-                row = db.execute("""SELECT head, reply FROM worker_handoffs
+                db.row_factory = sqlite3.Row
+                row = db.execute("""SELECT * FROM worker_handoffs
                     WHERE operation=? AND phase='proved'""", (job.operation,)).fetchone()
                 if not row:
                     raise HandoffError("missing durable proof")
-                expected = job._proof(grants[job.choice.task], *row)
+                saved = dict(row).get("integration")
+                expected = job._proof(grants[job.choice.task], row["head"], row["reply"],
+                                      json.loads(saved) if saved else None)
             else:
                 raise HandoffError("route must return a native take or CLI proof")
         if result != expected:

@@ -2,9 +2,9 @@
 
 [Plan](plan.md) · [Inputs](inputs.md)
 
-**Task ids:** PD-1 through PD-6.
+**Task ids:** PD-1 through PD-11.
 
-**Critical path:** PD-1 and PD-2 in parallel, then PD-3 and PD-4. PD-5 connects admission and execution for a supervised pass. PD-6 connects project and time selection to the same pass.
+**Critical path:** PD-1 and PD-2 in parallel, then PD-3 and PD-4. PD-5 connects admission and execution for a supervised pass. PD-6 connects project and time selection to the same pass. PD-7, PD-8 and PD-9 can proceed together. PD-10 checks the resulting head against provider observations. PD-11 lets a new user inspect the same work from a clone.
 
 **Test inventory:** Existing admission, holder, queue and review suites plus the focused tests below.
 
@@ -16,3 +16,8 @@
 | PD-4 Document staged consumer adoption | N | PD-3 | Usage and migration guide | Verify examples, routes and package imports against the candidate | [x] [Local evidence](evidence.md#pd-4) |
 | PD-5 Run a project or lane from admission to tested commits | X | PD-3, PD-4 | Pass orchestration, simulated board and CLI exercise | Two actual concurrent processes, exact verified artifacts, restart with no duplicate claims, scope and failed pool isolation | [x] [Local evidence](evidence.md#pd-5) |
 | PD-6 Select project rows and due occurrences under one admission policy | X | PD-5 | Cards reader, admission, demo and adoption guide | Existing project pack, time boundary, repair order, stale claim, simultaneous mixed pass and safe restart | [x] [Local evidence](evidence.md#pd-6) |
+| PD-7 Select a lane outside the default release | X | PD-6 | Scope resolution, pulse and capacity views | test_dispatch_lanes.py with real release records, ambiguity and shared pools | [x] [Local evidence](evidence.md#pd-7) |
+| PD-8 Correct a writer receipt without restarting the task | X | PD-6 | Event validation, state and holder readback | test_dispatch_receipts.py with original start, proof, nudges and custody | [x] [Local evidence](evidence.md#pd-8) |
+| PD-9 Prove one authorized clean refresh on a newer destination | X | PD-6 | Private Git candidate, worker proof and replay | test_dispatch_refresh.py and concurrent mixed demo with a moving destination | [x] [Local evidence](evidence.md#pd-9) |
+| PD-10 Bound readback of a stale draft after refresh | X | PD-9 | Draft observation adapter and proof identity | test_dispatch_draft.py with stale, wrong, missing, changed and late observations | [x] [Local evidence](evidence.md#pd-10) |
+| PD-11 Provide an installed guide and task preview in cloned delivery workspaces | X | PD-7, PD-8, PD-10 | Package resources, delivery navigation and preview reader | Installed wheel in a fresh clone, scoped task identities and no workspace changes | [x] [Local evidence](evidence.md#pd-11) |

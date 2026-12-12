@@ -18,6 +18,10 @@ class WorkspaceError(ValueError):
     """Stop the attempt and retain the author's clone for reconciliation."""
 
 
+class DestinationMoved(WorkspaceError):
+    """The destination changed before or after a successful proof command."""
+
+
 def _environment(extra=None):
     # A parent running in a Git hook can otherwise redirect another clone's
     # index and object store. Keep the controller's Python source out of proof.
@@ -41,7 +45,7 @@ def _git(root, *args):
 
 def _current(source, base_branch, base_sha, task_branch):
     if _git(source, "rev-parse", "--verify", f"refs/heads/{base_branch}") != base_sha:
-        raise WorkspaceError("source base moved or does not match the pinned commit")
+        raise DestinationMoved("source base moved or does not match the pinned commit")
     if _git(source, "for-each-ref", "--format=%(refname)",
             f"refs/heads/{task_branch}", f"refs/remotes/origin/{task_branch}"):
         raise WorkspaceError("task branch already exists in the source")
@@ -94,6 +98,11 @@ class Workspace:
 
     def verify(self, allowed_paths: tuple[str, ...]) -> str:
         """Return the exact worker commit after checking the whole outgoing history."""
+        head = self._verify_delta(allowed_paths)
+        _current(self.source, self.base_branch, self.base_sha, self.task_branch)
+        return head
+
+    def _verify_delta(self, allowed_paths):
         if (not allowed_paths or isinstance(allowed_paths, str)
                 or any(not isinstance(p, str) or "\0" in p or
                        any(c in {"", ".", "..", ".git"} for c in p.split("/"))
@@ -112,8 +121,43 @@ class Workspace:
         for name in changed.removesuffix("\0").split("\0"):
             if not any(name == p or name.startswith(p + "/") for p in allowed_paths):
                 raise WorkspaceError("worker changed a path outside the allowed scope")
-        _current(self.source, self.base_branch, self.base_sha, self.task_branch)
         return head
+
+    def destination(self):
+        return _git(self.source, "rev-parse", "--verify", f"refs/heads/{self.base_branch}")
+
+    def check_refresh(self, worker, target, paths):
+        if self._verify_delta(paths) != worker:
+            raise WorkspaceError("worker head moved during refresh")
+        _current(self.source, self.base_branch, target, self.task_branch)
+
+    def combine(self, worker, target, paths, destination):
+        """Construct one private candidate without moving either input branch."""
+        self.check_refresh(worker, target, paths)
+        if target == self.base_sha:
+            raise WorkspaceError("refresh requires a new destination")
+        candidate = prepare_workspace(self.source, destination, base_branch=self.base_branch,
+                                      base_sha=target, task_branch=self.task_branch)
+        root = candidate.path
+        _git(root, "fetch", "--no-tags", "--no-write-fetch-head", "--", str(self.path),
+             f"refs/heads/{self.task_branch}")
+        if _git(root, "merge-base", "--all", target, worker) != self.base_sha:
+            raise WorkspaceError("rewritten destination or unexpected shared history")
+        tree = _git(root, "merge-tree", "--write-tree", target, worker)
+        diff = ("diff", "--raw", "--no-abbrev", "--no-renames", "-z")
+        delta = _git(root, *diff, self.base_sha, worker)
+        if not delta or delta != _git(root, *diff, target, tree):
+            raise WorkspaceError("refresh changes the worker delta")
+        head = _git(root, "-c", "user.name=Otto", "-c", "user.email=dispatch@example.invalid",
+                    "commit-tree", tree, "-p", target, "-p", worker, "-m", "Combine authorized work")
+        self.check_refresh(worker, target, paths)
+        # Compare-and-swap only the fresh clone's private task ref.
+        _git(root, "checkout", "--detach", head)
+        _git(root, "update-ref", f"refs/heads/{self.task_branch}", head, target)
+        _git(root, "checkout", self.task_branch)
+        if candidate.verify(paths) != head:
+            raise WorkspaceError("combined head changed")
+        return candidate, head
 
     def prove(self, head_sha: str, allowed_paths: tuple[str, ...], argv: tuple[str, ...],
               *, timeout: float = 300, env: Mapping[str, str] | None = None) -> None:

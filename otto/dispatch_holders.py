@@ -9,9 +9,10 @@ admission ordering or commit (TD-2b) and no schedule installation
 (HB-3); it only projects already-reduced task states and refuses to
 invent cadence facts HB-3 has not measured.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import datetime
 
-from .dispatch_types import utc
+from .dispatch_types import EventRef, utc
 
 OWNER_LOCATION = "owner-computer"
 
@@ -29,6 +30,17 @@ def _instant(value):
 
 
 @dataclass(frozen=True)
+class WriterReceipt:
+    """Display metadata only. Execution binds to the original reservation."""
+    started: EventRef
+    started_at: datetime
+    last_activity_at: datetime
+    chat: str
+    reported_base: str
+    corrected_by: EventRef | None = None
+
+
+@dataclass(frozen=True)
 class HolderProjection:
     task: str
     state: str
@@ -43,6 +55,7 @@ class HolderProjection:
     permitted_worker_action: bool = False
     route_held_until: object | None = None
     allocation_unknown_reason: str | None = None
+    writer_receipt: WriterReceipt | None = None
 
 
 def route_admits_start(route, now):
@@ -181,18 +194,44 @@ def project_holder(state, *, route=None, now=None, quiet=None):
                             allocation_unknown_reason=state.allocation_unknown_reason)
 
 
+def _writer_receipts(snapshot):
+    """Use only the first verified start and accepted progress for activity."""
+    receipts = {}
+    for event in snapshot.events:
+        state = snapshot.tasks.get(event.task)
+        if (state is None or state.lifecycle != "open" or state.holder is None
+                or state.attempt != event.attempt):
+            continue
+        if event.kind == "started" and event.ref == state.started:
+            correction = state.writer_correction
+            display = correction or event
+            receipts[event.task] = WriterReceipt(
+                event.ref, event.evidence.created_at, event.evidence.created_at,
+                display.data["chat"], display.data["base"], correction.ref if correction else None)
+        elif event.kind == "progress" and event.task in receipts:
+            receipts[event.task] = replace(receipts[event.task], last_activity_at=event.evidence.created_at)
+    return receipts
+
+
 def project_snapshot(snapshot, *, routes=None, now=None, quiet_by_task=None):
     """Project every snapshot task; consumers share this one charge read."""
     routes = routes or {}
     quiet_by_task = quiet_by_task or {}
     projections = []
+    receipts = _writer_receipts(snapshot)
     for task in sorted(snapshot.tasks):
         state = snapshot.tasks[task]
         route = None
         if state.reservation is not None:
             route = routes.get(state.reservation.data.get("route"))
-        projections.append(project_holder(state, route=route, now=now,
-                                          quiet=quiet_by_task.get(task)))
+        receipt = receipts.get(task)
+        quiet = quiet_by_task.get(task)
+        if quiet and receipt:
+            prior = _instant(quiet.get("last_activity_at"))
+            if prior is None or prior < receipt.last_activity_at:
+                quiet = {**quiet, "last_activity_at": receipt.last_activity_at}
+        projection = project_holder(state, route=route, now=now, quiet=quiet)
+        projections.append(replace(projection, writer_receipt=receipt))
     return tuple(projections)
 
 

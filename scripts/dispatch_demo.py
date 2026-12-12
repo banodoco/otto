@@ -46,6 +46,8 @@ from pathlib import Path
 import sys
 if Path(sys.argv[1]).read_text() != sys.argv[2]:
     raise SystemExit("wrong project artifact")
+if sys.argv[3] == "True" and Path("sibling").read_text() != "landed":
+    raise SystemExit("missing new destination content")
 """
 
 
@@ -59,7 +61,7 @@ TABLE = """| Task / outcome | Route | Depends on | Scope | Focused proof | Progr
 """
 
 
-def demo(scope, *, mixed=False):
+def demo(scope, *, mixed=False, refresh=False):
     with Cleanup() as stack:
         root = Path(stack.enter_context(TemporaryDirectory())).resolve()
         source, gate = root / "source", root / "barrier"
@@ -99,6 +101,8 @@ def demo(scope, *, mixed=False):
         if len(expected) != (2 if scope == "lane:alpha" else 1):
             raise RuntimeError("unexpected project scope")
         board_lock = Lock()
+        destination = base
+        replies = {}
 
         def name(task):
             return task.split("/")[0].removeprefix("task:")
@@ -111,7 +115,7 @@ def demo(scope, *, mixed=False):
         def authorize(choice):
             project = name(choice.task)
             return Permit(source, "main", "task/" + project, (project,),
-                          (sys.executable, "-I", "-c", CHECK, project, choice.task), "offline-v1")
+                          (sys.executable, "-I", "-c", CHECK, project, choice.task, str(refresh)), "offline-v1")
 
         def worker(job):
             task = job.choice.task
@@ -125,12 +129,24 @@ def demo(scope, *, mixed=False):
                 return launch
 
             def reply(take):
-                return git(take.workspace.path, "rev-parse", "HEAD"), "result-" + project
+                nonlocal destination
+                head = git(take.workspace.path, "rev-parse", "HEAD")
+                with board_lock:
+                    # Both workers crossed the barrier on the original base.
+                    if refresh and destination == base:
+                        destination = commit(source, "sibling", "landed")
+                    replies[task] = head
+                return head, "result-" + project
+
+            def approve(choice, head, target):
+                if choice == job.choice and replies[task] == head and target == destination:
+                    return "offline-grant-" + project
 
             return run_cli(job, "cli-" + project,
                            (sys.executable, "-I", "-c", WORKER, str(gate),
                             str(len(expected)), project, task),
                            started=started, reply=reply, timeout=60,
+                           authorize_refresh=approve if refresh else None,
                            env={"HOME": str(root), "PATH": os.environ["PATH"]})
 
         completed = []
@@ -154,19 +170,25 @@ def demo(scope, *, mixed=False):
         if (set(heads) != expected or sorted(completed) != sorted(expected)
                 or {r["task"] for r in rows} != expected or len(rows) != len(rig.sent)
                 or len(rows) != len(expected) or len(set(heads.values())) != len(expected)
-                or git(source, "rev-parse", "HEAD") != base):
+                or git(source, "rev-parse", "HEAD") != destination):
             raise RuntimeError("unexpected tasks, launches, commits or source movement")
 
         results = []
         for row in rows:
-            task, head = row["task"], row["head"]
+            task = row["task"]
+            artifact = json.loads(row["integration"]) if refresh else row
+            head = artifact["head"]
+            if refresh:
+                parents = git(artifact["path"], "show", "-s", "--format=%P", head)
+                if parents.split() != [destination, replies[task]] or row["head"] != replies[task]:
+                    raise RuntimeError("incorrect integration parents")
             project = name(task)
             pid = int((gate / project).read_text())
             if (row["phase"] != "proved" or row["launch"] != f"pid-{pid}"
-                    or heads[task] != head or git(row["path"], "show", head + ":" + project) != task):
+                    or heads[task] != head or git(artifact["path"], "show", head + ":" + project) != task):
                 raise RuntimeError(f"{task}: saved proof does not match worker or artifact")
-            results.append(dict(task=task, pid=pid, head=head, phase=row["phase"]))
-        return dict(scope=scope, source=base, barrier=len(results), reservations=len(rig.sent),
+            results.append(dict(task=task, pid=pid, head=head, worker_head=row["head"], phase=row["phase"]))
+        return dict(scope=scope, source=base, destination=destination, barrier=len(results), reservations=len(rig.sent),
                     completion_order=completed, recovered_after_reopen=results,
                     new_reservations_after_restart=len(rig.sent) - before)
 
@@ -176,5 +198,6 @@ if __name__ == "__main__":
     parser.add_argument("--scope", choices=("lane:alpha", "project:alpha", "project:beta"),
                         default="lane:alpha")
     parser.add_argument("--mixed", action="store_true", help="use a scheduled occurrence for beta")
+    parser.add_argument("--refresh", action="store_true", help="advance the destination after launch")
     args = parser.parse_args()
-    print(json.dumps(demo(args.scope, mixed=args.mixed), indent=2))
+    print(json.dumps(demo(args.scope, mixed=args.mixed, refresh=args.refresh), indent=2))

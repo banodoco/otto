@@ -33,3 +33,23 @@ Pass tests exercise a lost reservation reply, restart, the host limit, priority,
 The [reader guide](../../../docs/programmatic-dispatch.md) and [Astrid comparison prompt](../../../docs/astrid-dev-dispatch-adoption.md) describe the adapter boundary. The project tests read this actual pack through its workspace records and header. The schedule and selection cases exercised duplicate instants, exact time boundaries, dependencies, repair precedence, retained holders, invalid inputs and changed policy before claim and launch. The mixed CLI exercise made two reservations, proved both artifacts and made zero additional reservations after reopening. The board and calendar were simulated. No live adoption was attempted.
 
 A read-only mapping exercise at Astrid `94b9ef2` retained all 31 [Plan 129 rows](https://github.com/banodoco/astrid-dev/blob/94b9ef2eb3c9218903e870f56256154596bf413e/plans/129-open-creative-documents/tasks.md) and 18 [Plan 130 rows](https://github.com/banodoco/astrid-dev/blob/94b9ef2eb3c9218903e870f56256154596bf413e/plans/130-adopt-open-timeline-format/tasks.md). Fixture bindings retained the unresolved holder annotation and manual gate, both local review IDs, the cross-plan edges and a separate baseline condition. This tested parsing and identity only. Live custody, permit and admission parity remain consumer work.
+
+## PD-7
+
+The release tests read Otto’s current release relationships, select a non-default lane and compare per-lane pulse and flow counts. Explicit release mismatches, ambiguous names and unknown paths are refused. Pool membership follows the selected scope and shared charges remain visible.
+
+## PD-8
+
+Receipt fixtures exercise a first verified start on an older reservation, later progress, a nudge and proof. Correcting chat and reported base preserves the original activity and single launch. A mismatched attempt, stale holder or unverified start fails. The real confirmation guard still uses the original base and launch receipt.
+
+## PD-9
+
+In a disposable run of `python3 scripts/dispatch_demo.py --mixed --refresh`, two CLI processes crossed the barrier on `38bf548`. A sibling advanced the destination to `237706e`. Original worker commits `c7e9078` and `d234e9d` produced tested private commits `723571e` and `a008c87`. Each proof required the sibling file and the task’s artifact. The demo verified both parents and reopened without further reservations. These are transient test objects. No remote branch moved.
+
+## PD-10
+
+Draft tests use a fake clock and read-only observations. An exact old head can converge to the expected head on the same draft while its observed base differs from the Git destination. A changed identity, base, draft status, unexpected head, ambiguous result or deadline stops the read. The worker integration fixture binds this observation to its original reply and combined commit. No live provider was used.
+
+## PD-11
+
+`test_delivery_setup.DeliverySetupTests.test_fresh_clone_inherits_dispatch_preview` creates a delivery workspace, commits its records and clones it through Git. The installed guide gives the commands used to preview one project and three enrolled projects in a lane. The fourth project stays outside the lane. All four use the same local ID. The test compares workspace files before and after the preview. The installed wheel runs the same fixture outside the producer checkout. `test_dispatch_preview` covers ambiguous scope, unresolved conditions, checked progress, custom paths and refusal to read a task file outside its project.
