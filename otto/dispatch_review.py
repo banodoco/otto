@@ -58,8 +58,10 @@ def _record(record, action, request, evidence):
     if (not isinstance(row, dict) or type(row.get("launch")) is not bool
             or not isinstance(row.get("receipt"), str) or not row["receipt"].strip()
             or any(row.get(k) != v for k, v in {**asdict(request), **evidence}.items())
-            or (row["launch"] and (action != "start" or row.get("result") is not None
-                                   or row.get("report") is not None))):
+            or (row["launch"] and action != "start")
+            or (action == "reserved" and not {"result", "report"} <= row.keys())
+            or ((row["launch"] or action == "reserved")
+                and (row.get("result") is not None or row.get("report") is not None))):
         raise ValueError("review ledger response mismatch, reconcile the original round")
     return row
 
@@ -70,6 +72,9 @@ def start_review(request, *, authorize, record, launch):
     row = _record(record, "start", request, {})
     if row["launch"]:
         _authorize(request, authorize)
+        # A board acknowledgement is not proof of a committed round. Reopen
+        # the same ledger after the last external wait, without reserving again.
+        _record(record, "reserved", request, {"receipt": row["receipt"]})
         launch(request)
     return row["receipt"]
 

@@ -5,6 +5,8 @@ project branch. Use the same checkout (or linked worktree) for every operation.
 Only a successful start with launch=true allows opening the named reviewer,
 and the lane GO is still required. Reconcile a lost response with the Lead.
 This command never opens a chat, fetches a report or edits the project pack.
+The programmatic adapter also uses a read-only reserved action to check
+the committed receipt just before transport. It never grants a launch.
 """
 import argparse
 from contextlib import closing
@@ -105,7 +107,11 @@ def record(db, action, request, evidence):
     if action != "start":
         if evidence["receipt"] != receipt:
             raise ValueError("receipt does not match the reservation")
-        if result is None and action == "verdict":
+        if action == "reserved":
+            if result is not None or report is not None:
+                raise ValueError("review round already closed")
+            authority(request)
+        elif result is None and action == "verdict":
             # Never accept a stale head or an allowance already closed on main.
             authority(request)
             result, report = evidence["result"], evidence["report"]
@@ -126,7 +132,7 @@ def run(action, request, evidence):
         raise ValueError("expected a single reviewer session identifier")
     if not all(re.fullmatch("[0-9a-f]{40}", request[key]) for key in ("base", "head")):
         raise ValueError("expected full base and head commit SHAs")
-    if action != "start":
+    if action in ("verdict", "verify"):
         if evidence["result"] not in ("ACCEPT", "HOLD"):
             raise ValueError("expected ACCEPT or HOLD")
         report = urlsplit(evidence["report"])
@@ -135,10 +141,10 @@ def run(action, request, evidence):
             raise ValueError("expected an HTTPS report URL")
     common = git("rev-parse", "--path-format=absolute", "--git-common-dir")
     journal = Path(common) / "otto-review-budget.sqlite3"
-    mode = {"start": "rwc", "verdict": "rw", "verify": "ro"}[action]
+    mode = {"start": "rwc", "verdict": "rw", "verify": "ro", "reserved": "ro"}[action]
     with closing(sqlite3.connect(f"{journal.as_uri()}?mode={mode}", uri=True)) as db:
         with db:
-            if action != "verify":
+            if mode != "ro":
                 db.execute("BEGIN IMMEDIATE")
             return record(db, action, request, evidence)
 

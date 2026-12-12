@@ -254,6 +254,15 @@ Here `before` is the checked pre-push `otto.dispatch_draft.Draft`. The read-only
 
 `otto.dispatch_review` delegates each exact range to the consumer's existing round ledger. Its `start_review` launch callback gets only a read-only request. The authorization adapter verifies the current GO, range, capacity and identities and returns the author sessions. The existing ledger, such as Otto dev's `scripts/review_budget.py`, reserves a round and prevents double launch. Keep the receipt with the parent. Authenticate the report before `record_verdict`. On HOLD the existing verdict workflow writes numbered findings to the canonical project. Bind the report reference to each authorized repair card's `review_report` field. Give urgent work a lower admission priority number and record actual dependencies. `admitted_repairs` previews eligible, linked cards in normal admission order. It cannot launch or bypass a stop. A correction does not itself authorize a new review.
 
+### Review transport
+
+Route every review send through `start_review`. A board reservation alone cannot start a reviewer. The parent calls the trusted ledger adapter twice for a fresh round.
+
+1. `record("start", request, {})` commits the reservation. Only a fresh `launch=True` allows the parent to continue. Retries return the original receipt without sending.
+2. After checking authority again, the parent calls `record("reserved", request, {"receipt": receipt})`. Read the committed reservation from the same ledger. Check the exact identity, current range and allowance. Return the matching request fields and receipt with `launch=False`, `result=None` and `report=None`. An unavailable ledger, changed head, closed round or ambiguous result stops the send.
+
+Keep the receipt in the parent. Connect only the guarded callback to the provider. A direct browser send outside this adapter bypasses the check. If a parent stops between reservation and transport, reconcile the original reservation. Never clear it to obtain a second launch.
+
 ## Incremental adoption
 
 1. Compare existing decisions with read-only Otto previews on identical inputs. Include sibling capacity, unresolved attempts, repair order and proof gaps. Resolve differences before dispatch.

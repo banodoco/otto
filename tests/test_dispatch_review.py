@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, replace
 from pathlib import Path
+import sqlite3
 import sys
 from tempfile import TemporaryDirectory
 import unittest
@@ -112,6 +113,68 @@ class DispatchReviewTests(unittest.TestCase):
             self.start(authorize=lambda _: next(grants))
         self.assertTrue(self.start())
         self.assertEqual(self.launched, [])
+
+    def test_board_ack_without_durable_reservation_cannot_launch(self):
+        actions = []
+
+        def board_only(action, request, evidence):
+            actions.append(action)
+            if action == "start":
+                return dict(request, launch=True, receipt="board-ack")
+            return review_budget.run(action, request, evidence)
+
+        with self.assertRaises((ValueError, sqlite3.Error)):
+            self.start(record=board_only)
+        self.assertEqual(actions, ["start", "reserved"])
+        self.assertEqual(self.launched, [])
+
+    def test_recheck_pending_round_after_last_authorization(self):
+        calls = []
+
+        def advance(request):
+            calls.append(request)
+            if len(calls) == 2:
+                self.git("update-ref", self.ref, self.commit("changed before transport"))
+            return {"author"}
+
+        with self.assertRaisesRegex(ValueError, "head"):
+            self.start(authorize=advance)
+        self.assertTrue(self.start())
+        self.assertEqual(self.launched, [])
+
+    def test_closed_round_and_mismatched_readback_prevent_send(self):
+        def close(action, request, evidence):
+            if action == "reserved":
+                self.verdict(evidence["receipt"], self.report)
+            return review_budget.run(action, request, evidence)
+
+        with self.assertRaisesRegex(ValueError, "closed"):
+            self.start(record=close)
+        self.assertTrue(self.start())
+        self.assertEqual(self.launched, [])
+
+    def test_bad_readback_cannot_authorize_or_reopen(self):
+        for change in (dict(receipt="wrong"), dict(launch=True), dict(result="HOLD"),
+                       dict(report=REPORT), dict(head=self.base)):
+            def stale(action, request, evidence):
+                row = dict(request, launch=action == "start", receipt="original",
+                           result=None, report=None)
+                return row if action == "start" else row | change
+            with self.assertRaises(ValueError):
+                self.start(record=stale)
+        self.assertEqual(self.launched, [])
+
+    def test_partial_readback_after_reservation_stays_spent(self):
+        def partial(action, request, evidence):
+            row = review_budget.run(action, request, evidence)
+            if action == "reserved":
+                del row["result"]
+            return row
+
+        with self.assertRaisesRegex(ValueError, "ledger response"):
+            self.start(record=partial)
+        self.assertTrue(self.start())
+        self.assertFalse(self.launched)
 
     def test_revocation_during_report_read_prevents_verdict(self):
         receipt = self.start()

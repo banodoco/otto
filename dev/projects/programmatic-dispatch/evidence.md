@@ -53,3 +53,9 @@ Draft tests use a fake clock and read-only observations. An exact old head can c
 ## PD-11
 
 `test_delivery_setup.DeliverySetupTests.test_fresh_clone_inherits_dispatch_preview` creates a delivery workspace, commits its records and clones it through Git. The installed guide gives the commands used to preview one project and three enrolled projects in a lane. The fourth project stays outside the lane. All four use the same local ID. The test compares workspace files before and after the preview. The installed wheel runs the same fixture outside the producer checkout. `test_dispatch_preview` covers ambiguous scope, unresolved conditions, checked progress, custom paths and refusal to read a task file outside its project.
+
+## PD-12
+
+The [dispatcher's incident account](https://github.com/banodoco/otto/issues/175#issuecomment-7648953558) describes an unjournaled launch through a separate relay. In a disposable repository the former programmatic boundary accepted a simulated board-only acknowledgement, a range that moved during reauthorization, a closed round and conflicting ledger readback. All four tests reproduced the gap before the change.
+
+`PYTHONPATH=tests python3 -m unittest test_dispatch_review test_review_budget` passed 20 tests. The adapter now checks the committed round through a separate read-only connection before calling the provider. The tests cover incomplete readback, concurrent parents, lost replies and replay without a second send. The callback recorded requests locally. No live review ran. A host that sends directly outside Otto still needs to route its transport through this boundary.

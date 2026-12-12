@@ -2,9 +2,11 @@
 
 [Plan](plan.md) · [Inputs](inputs.md)
 
-**Task ids:** PD-1 through PD-11.
+**Task ids:** PD-1 through PD-12.
 
 **Critical path:** PD-1 and PD-2 in parallel, then PD-3 and PD-4. PD-5 connects admission and execution for a supervised pass. PD-6 connects project and time selection to the same pass. PD-7, PD-8 and PD-9 can proceed together. PD-10 checks the resulting head against provider observations. PD-11 lets a new user inspect the same work from a clone.
+
+PD-12 checks the committed review receipt after the last authority check and before a provider can receive a request.
 
 **Test inventory:** Existing admission, holder, queue and review suites plus the focused tests below.
 
@@ -21,3 +23,4 @@
 | PD-9 Prove one authorized clean refresh on a newer destination | X | PD-6 | Private Git candidate, worker proof and replay | test_dispatch_refresh.py and concurrent mixed demo with a moving destination | [x] [Local evidence](evidence.md#pd-9) |
 | PD-10 Bound readback of a stale draft after refresh | X | PD-9 | Draft observation adapter and proof identity | test_dispatch_draft.py with stale, wrong, missing, changed and late observations | [x] [Local evidence](evidence.md#pd-10) |
 | PD-11 Provide an installed guide and task preview in cloned delivery workspaces | X | PD-7, PD-8, PD-10 | Package resources, delivery navigation and preview reader | Installed wheel in a fresh clone, scoped task identities and no workspace changes | [x] [Local evidence](evidence.md#pd-11) |
+| PD-12 Verify a committed review reservation immediately before transport | X | PD-3 | Review adapter and coordinator ledger readback | Reject board-only receipts, changed heads, closed rounds and conflicting readback. Prove no duplicate send after interruption | [x] [Local evidence](evidence.md#pd-12) |
