@@ -33,6 +33,8 @@
 
 **Review rounds:** RS1 and R, one round each (owner, 5 December 2026, in the planning session: "I agree with your recommendations on those open issues").
 
+**RS1 round 1 (12 December 2026):** [HOLD](https://github.com/banodoco/otto/issues/134#issuecomment-7641648092), one blocking and one non-blocking finding; [report](https://github.com/banodoco/otto/blob/e56499fb145a3763dc7e2061510ee82a21147ccf/dev/projects/organisation-templates/evidence/rs1-round-1.md). RS1 is consumed 1 of 1; there is no second round. Dispositions (templates-orchestrator, 12 December 2026): both findings accepted and kept as RS1.1/RS1.2; both corrected by the original TM-1 author (S) and merged at ddc833d (https://github.com/banodoco/otto/issues/134#issuecomment-7642213391), landed in #306. RS1.1 established the second use (Otto change-aware-validation CI-6 costs record beside astrid-dev QP-1) at the same specificity with missing-task and missing-procedure controls retained; RS1.2 corrected the speed-format exclusivity claim while retaining the conditional-retention basis for the specialist template.
+
 **Run start:** The owner opened the [templates lane](../../releases/organisations/briefs/templates.md) of the [organisations release](../../releases/organisations.md) on 11 December 2026 for contract work. `templates-orchestrator` coordinates on [#133](https://github.com/banodoco/otto/issues/133) and gives each task its own `GO`. `templates-dispatcher` runs this project on [#134](https://github.com/banodoco/otto/issues/134) from `project/organisation-templates`. The Lead coordinates on [#174](https://github.com/banodoco/otto/issues/174). The first assignment is TM-1. Worker custody starts with its actual reservation.
 
 ## Owner decisions
