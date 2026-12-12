@@ -721,7 +721,8 @@ class BindingStore:
             return False
         def mutate(d):
             old = d["bindings"].get(binding_id)
-            if (not old or old.get("generation", 1) != from_generation
+            if (not old or old.get("adapter_id") == "omp-controller"
+                    or old.get("generation", 1) != from_generation
                     or old.get("governing_owner") != governing_owner
                     or old.get("session") != old_writer or not self._verified(old)
                     or self._unresolved(old) or (old.get("watermark") or {}).get("tab_closed")
@@ -777,6 +778,15 @@ class BindingStore:
                     or self._unresolved_delivery_in(d, binding_id, generation)):
                 return False
             key = self._transfer_key(binding_id, generation)
+            if old.get("adapter_id") == "omp-controller":
+                process = d.get("controller_processes", {}).get(key) or {}
+                identity = process.get("identity") or {}
+                if (process.get("phase") != "stopped" or process.get("exit_code") != 0
+                        or not process.get("stop_receipt")
+                        or any(identity.get(k) != old.get(k) for k in (
+                            "binding_id", "adapter_id", "generation", "run", "actor", "session",
+                            "governing_owner", "native_id", "native_url"))):
+                    return False
             if key in d["writer_retirements"] or key in d["custody_transfers"]:
                 return False
             d["writer_retirements"][key] = {
