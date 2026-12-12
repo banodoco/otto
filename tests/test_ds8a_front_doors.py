@@ -2516,6 +2516,17 @@ class InstalledFrontDoorTests(unittest.TestCase):
         print("DS-8a installed candidate HEAD:", head)
         baseline = cls.scratch / "baseline-source"
         baseline.mkdir()
+        # A shallow Actions merge checkout names but does not contain the
+        # baseline object. Fetch only that exact commit in that case; normal
+        # development checkouts build the baseline without network access.
+        if subprocess.run(
+            ["git", "-C", str(SOURCE), "cat-file", "-e", f"{BASE}^{{commit}}"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        ).returncode:
+            subprocess.run(
+                ["git", "-C", str(SOURCE), "fetch", "--depth=1", "origin", BASE],
+                check=True,
+            )
         archive = subprocess.check_output(
             ["git", "-C", str(SOURCE), "archive", "--format=zip", BASE, "--",
              "pyproject.toml", "README.md", "LICENSE", "otto", "templates", "guidance", "docs"])
