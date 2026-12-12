@@ -1392,7 +1392,7 @@ class BoardReadWatchTests(unittest.TestCase):
                 ("subject: \nresult: good", ("empty field 'subject'",)),
                 ("subject: x\nsubject: y\nresult: ok", ("duplicate field 'subject'",)),
                 ("subject: demo\n\nresult: quoted", ("missing field 'result'",))):
-            with self.subTest(body=body), patch("otto.effects.comment_issue") as effect:
+            with self.subTest(body=body), patch("otto.effects.logical_board_comment") as effect:
                 with self.assertRaises(BoardFormatError) as raised:
                     boards.post_message("example/board-repo", 1, replace(original, body=body),
                                         run="run-1", actor="author", actor_session="auth-1",
@@ -1403,13 +1403,14 @@ class BoardReadWatchTests(unittest.TestCase):
                               str(raised.exception))
                 effect.assert_not_called()
         valid = replace(original, body="subject: demo\nresult: ok\n\nOptional note.")
-        with patch("otto.effects.comment_issue") as effect:
+        with patch("otto.effects.logical_board_comment") as effect:
             self.assertIs(boards.post_message("example/board-repo", 1, valid,
                                              run="run-1", actor="author", actor_session="auth-1",
                                              extra_types=types), effect.return_value)
             effect.assert_called_once_with("example/board-repo", 1,
                                            format_message(valid, extra_types=types),
-                                           "message_id: m-1", reconcile=False)
+                                           "message_id: m-1", run="run-1",
+                                           logical_board=None, reconcile=False)
 
     def test_hb2c_cli_post_refuses_wrong_declared_form_without_network(self):
         from otto.cli import main
@@ -1421,7 +1422,7 @@ class BoardReadWatchTests(unittest.TestCase):
         raw = board_text(body="subject: demo").replace("type: REQUEST", "type: REPORT")
         path = root / "message.txt"
         path.write_text(raw, encoding="utf-8")
-        with patch("otto.effects.comment_issue") as effect, redirect_stderr(io.StringIO()) as err:
+        with patch("otto.effects.logical_board_comment") as effect, redirect_stderr(io.StringIO()) as err:
             code = main(["--root", str(root), "board", "post", "--repo", "example/board-repo",
                          "--issue", "1", "--run", "run-1", "--actor", "author",
                          "--actor-session", "auth-1", "--message-file", str(path)])

@@ -165,7 +165,8 @@ def _parser() -> argparse.ArgumentParser:
                 "shared by all callers/clones) and OTTO_BOARD_POSTER (permitted GitHub login). "
                 "Never change message_id to retry an unknown outcome."))
     board_post.add_argument("--repo", required=True, help="authorized owner/name")
-    board_post.add_argument("--issue", type=int, required=True, help="authorized native board issue")
+    board_post.add_argument("--issue", type=int, required=True, help="authorized logical board root issue")
+    board_post.add_argument("--board", help="logical board id; defaults to the registered chain/root")
     board_post.add_argument("--run", required=True, help="authorized run in the envelope")
     board_post.add_argument("--actor", required=True, help="authorized sender role")
     board_post.add_argument("--actor-session", required=True, help="authorized sender session")
@@ -1203,7 +1204,8 @@ def _board_post(args) -> int:
     message = parse_message(raw, extra_types=extra_types)
     effect = post_message(args.repo, args.issue, message, run=args.run,
                           actor=args.actor, actor_session=args.actor_session,
-                          extra_types=extra_types, reconcile=args.reconcile)
+                          extra_types=extra_types, reconcile=args.reconcile,
+                          logical_board=args.board)
     effect.needed()
     created = effect.apply()
     result = effect.confirmed_result()

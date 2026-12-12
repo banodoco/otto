@@ -238,15 +238,15 @@ def format_message(message: BoardMessage, *, extra_types: Mapping[str, str] | No
 def post_message(repository: str, issue: int, message: BoardMessage, *,
                  run: str, actor: str, actor_session: str,
                  extra_types: Mapping[str, str] | None = None,
-                 reconcile: bool = False):
-    """Prepare a checked board comment with the envelope's stable message ID.
+                 reconcile: bool = False, logical_board: str | None = None):
+    """Prepare a checked logical board comment with a stable message ID.
 
     The caller supplies its authorized exact board/run and actor binding;
     the envelope does not itself confer that authority. GitHub account and
     shared operation-store custody are checked by the board effect. No read
     or watch operation imports the write/transition implementation.
     """
-    from .effects import comment_issue
+    from .effects import logical_board_comment
 
     _validate_header_value("expected run", run)
     _validate_header_value("expected actor", actor)
@@ -258,8 +258,8 @@ def post_message(repository: str, issue: int, message: BoardMessage, *,
     if message.from_role != actor or message.from_session != actor_session:
         raise BoardFormatError("board post from/from_session must match the authorized actor binding")
     # The canonical envelope already contains this exact marker line.
-    return comment_issue(repository, issue, body, "message_id: " + message.message_id,
-                         reconcile=reconcile)
+    return logical_board_comment(repository, issue, body, "message_id: " + message.message_id,
+                                 run=run, logical_board=logical_board, reconcile=reconcile)
 
 
 
