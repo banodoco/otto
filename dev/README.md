@@ -16,6 +16,7 @@ The [vision](vision.md) records where we are going. Use [gaps](gaps/templates/ga
 - [Declared transitions](projects/declared-transitions/plan.md)
 - [Declared workspace shapes](projects/declared-workspace-shapes/plan.md)
 - [Organisation templates](projects/organisation-templates/plan.md)
+- [Programmatic dispatch](projects/programmatic-dispatch/plan.md)
 - [Software development template](projects/software-development-template/plan.md)
 - [Task dispatch and flow](projects/task-dispatch-and-flow/plan.md)
 

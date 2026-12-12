@@ -1,0 +1,351 @@
+"""One supervised worker handoff per confirmed Otto allocation.
+
+Trusted adapters supply fresh authority and a local source mirror. No task
+catalog, scheduler, provider, remote push or acceptance transition lives here.
+"""
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import closing, contextmanager
+from dataclasses import dataclass
+import json
+import math
+import os
+from pathlib import Path
+import re
+import signal
+import sqlite3
+import subprocess
+import sys
+
+from .dispatch_binding import confirmed_worker
+from .dispatch_capacity import _hash, _token
+from .dispatch_workspace import Workspace, prepare_workspace
+
+
+class HandoffError(ValueError):
+    """The orchestrator must reconcile this attempt before taking further action."""
+
+
+@dataclass(frozen=True)
+class Permit:
+    """Trusted, non-secret execution settings for a single repository."""
+    source: Path
+    base_branch: str
+    task_branch: str
+    paths: tuple[str, ...]
+    proof: tuple[str, ...]
+    policy: str  # immutable adapter revision, including transport and model
+
+    def __post_init__(self):
+        if (not self.source.is_absolute() or self.source.resolve() != self.source
+                or not all(map(_token, (self.base_branch, self.task_branch, self.policy)))
+                or not isinstance(self.paths, tuple) or not self.paths
+                or any(not _token(p) or any(c in {"", ".", "..", ".git"}
+                                             for c in p.split("/")) for p in self.paths)
+                or not isinstance(self.proof, tuple) or not self.proof
+                or not all(isinstance(arg, str) and arg and "\0" not in arg for arg in self.proof)):
+            raise HandoffError("expected exact source, branches, allowed paths and proof argv")
+
+
+@dataclass(frozen=True)
+class Take:
+    operation: str
+    agent: str
+    task: str
+    workspace: Workspace
+
+
+@dataclass(frozen=True)
+class Proof:
+    task: str
+    attempt: str
+    allocation: str
+    repository: str
+    base: str
+    head: str
+    command_digest: str
+    reply: str
+
+
+@contextmanager
+def _write(store):
+    with closing(store._index_open(write=True)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        yield db
+
+
+def enable_handoffs(store):
+    """One explicit coordinator upgrade, never run on read or during a take."""
+    # The coordinator is local. WAL separates simultaneous snapshot reads
+    # and journal writes, avoiding read-to-write file lock upgrades on macOS.
+    with closing(store._index_open(write=True)) as db:
+        if db.execute("PRAGMA journal_mode=WAL").fetchone()[0] != "wal":
+            raise HandoffError("expected a local WAL-capable coordinator")
+    with _write(store) as db:
+        db.execute("""CREATE TABLE worker_handoffs (
+            operation TEXT PRIMARY KEY, allocation TEXT UNIQUE NOT NULL,
+            task TEXT NOT NULL, agent TEXT UNIQUE NOT NULL, binding TEXT NOT NULL,
+            repo TEXT NOT NULL, branch TEXT NOT NULL, paths TEXT NOT NULL,
+            path TEXT UNIQUE NOT NULL, identity TEXT, phase TEXT NOT NULL,
+            launch TEXT UNIQUE, head TEXT, reply TEXT, recovery TEXT)""")
+
+
+def inspect_handoffs(store):
+    """Read durable evidence even when the board or provider is unavailable."""
+    with closing(store._index_open()) as db:
+        db.row_factory = sqlite3.Row
+        return tuple(dict(r) for r in db.execute(
+            "SELECT * FROM worker_handoffs ORDER BY rowid"))
+
+
+def _overlap(left, right):
+    return any(a == b or a.startswith(b + "/") or b.startswith(a + "/")
+               for a in left for b in right)
+
+
+class Dispatch:
+    """A trusted parent reconstructs this from the original claim and live ports.
+
+    authorize(choice) rechecks the grant, host, current base, provider policy
+    and prerequisites each time. It returns a Permit or refuses. No serialized
+    worker response can grant permission or choose its own proof.
+    """
+
+    def __init__(self, store, plan, receipt, *, refresh, authorize, scratch):
+        self.store, self.plan, self.receipt = store, plan, receipt
+        self.refresh, self.authorize = refresh, authorize
+        self.choice = plan.choice(receipt.task)
+        if len(self.choice.repositories) != 1:
+            raise HandoffError("split work into single-repository assignments")
+        self.repo, = self.choice.repositories
+        self.base = self.choice.bases[self.repo]
+        self.operation = receipt.operation_id
+        root = Path(scratch).resolve(strict=True)
+        if not root.is_dir() or root.is_relative_to(store.binding.custody_dir):
+            raise HandoffError("expected separate host scratch directory")
+        self.path = root / ("worker-" + _hash(self.operation))
+
+    def _permit(self):
+        grant = self.authorize(self.choice)
+        if not isinstance(grant, Permit):
+            raise HandoffError("worker permit unavailable")
+        return grant
+
+    def _digest(self, grant):
+        return _hash([self.plan.snapshot.identity.run, self.choice, self.receipt,
+                      str(grant.source), grant.base_branch, grant.task_branch,
+                      grant.paths, grant.proof, grant.policy])
+
+    def _current(self, launch=None):
+        return confirmed_worker(self.store, self.plan, self.receipt, refresh=self.refresh,
+                                started=launch is not None, launch_receipt=launch)
+
+    def _row(self, db, agent, *phases):
+        db.row_factory = sqlite3.Row
+        row = db.execute("SELECT * FROM worker_handoffs WHERE operation=? AND agent=?",
+                         (self.operation, agent)).fetchone()
+        if row is None or row["phase"] not in phases:
+            raise HandoffError("wrong agent or handoff state, inspect the existing attempt")
+        return row
+
+    def _workspace(self, row, grant):
+        if row["binding"] != self._digest(grant) or row["path"] != str(self.path):
+            raise HandoffError("permit, reservation or coordinator changed")
+        return Workspace(grant.source, self.path, grant.base_branch, self.base,
+                         grant.task_branch, tuple(json.loads(row["identity"])))
+
+    def take(self, agent):
+        """One parent takes the assignment. A take is not permission to edit."""
+        if not _token(agent):
+            raise HandoffError("a fresh worker session label is required")
+        with self._current():
+            grant = self._permit()
+            with _write(self.store) as db:
+                if db.execute("""SELECT 1 FROM worker_handoffs WHERE
+                        operation=? OR allocation=? OR agent=? OR (task=? AND phase!='closed')""",
+                        (self.operation, self.receipt.allocation_id, agent, self.choice.task)).fetchone():
+                    raise HandoffError("already taken, reconcile the original holder")
+                for branch, paths in db.execute("""SELECT branch, paths FROM worker_handoffs
+                        WHERE repo=? AND phase!='closed'""", (self.repo,)):
+                    if branch == grant.task_branch or _overlap(grant.paths, json.loads(paths)):
+                        raise HandoffError("another unresolved worker owns this branch or path")
+                db.execute("""INSERT INTO worker_handoffs
+                    (operation,allocation,task,agent,binding,repo,branch,paths,path,phase)
+                    VALUES (?,?,?,?,?,?,?,?,?,'preparing')""",
+                    (self.operation, self.receipt.allocation_id, self.choice.task, agent,
+                     self._digest(grant), self.repo, grant.task_branch, json.dumps(grant.paths),
+                     str(self.path)))
+        # Slow work never holds the coordinator or pool lock. An interruption
+        # leaves an inspectable preparing row, never an invitation to relaunch.
+        workspace = prepare_workspace(grant.source, self.path, base_branch=grant.base_branch,
+                                      base_sha=self.base, task_branch=grant.task_branch)
+        with self._current():
+            current = self._permit()
+            if current != grant:
+                raise HandoffError("permit changed")
+            with _write(self.store) as db:
+                self._row(db, agent, "preparing")
+                db.execute("UPDATE worker_handoffs SET phase='taken',identity=? WHERE operation=?",
+                           (json.dumps(workspace._identity), self.operation))
+        return Take(self.operation, agent, self.choice.task, workspace)
+
+    def activate(self, agent, launch):
+        """Release instructions only once, after observing the actual launch."""
+        if not _token(launch):
+            raise HandoffError("missing launch evidence")
+        with self._current(launch):
+            grant = self._permit()
+            with closing(self.store._index_open()) as db:
+                workspace = self._workspace(self._row(db, agent, "taken"), grant)
+            workspace.check_start()
+            with _write(self.store) as db:
+                self._row(db, agent, "taken")
+                db.execute("UPDATE worker_handoffs SET phase='active',launch=? WHERE operation=?",
+                           (launch, self.operation))
+        return workspace
+
+    def prove(self, agent, head, reply, *, timeout=300):
+        """Submit once. A duplicate exact reply can retrieve a completed proof."""
+        if not isinstance(head, str) or not re.fullmatch("[0-9a-f]{40}", head) or not _token(reply):
+            raise HandoffError("expected an exact head and a durable reply reference")
+        with closing(self.store._index_open()) as db:
+            launch = self._row(db, agent, "active", "testing", "proved")["launch"]
+        with self._current(launch):
+            grant = self._permit()
+            with _write(self.store) as db:
+                row = self._row(db, agent, "active", "proved")
+                workspace = self._workspace(row, grant)
+                if row["head"] and (head, reply) != (row["head"], row["reply"]):
+                    raise HandoffError("conflicting reply")
+                replay = row["phase"] == "proved"
+                if not replay:
+                    db.execute("""UPDATE worker_handoffs SET phase='testing',head=?,reply=?
+                                  WHERE operation=?""", (head, reply, self.operation))
+        if not replay:
+            workspace.prove(head, grant.paths, grant.proof, timeout=timeout)
+        with self._current(launch):
+            if self._permit() != grant or workspace.verify(grant.paths) != head:
+                raise HandoffError("stale proof, reconcile before reporting")
+            with _write(self.store) as db:
+                row = self._row(db, agent, "proved" if replay else "testing")
+                if (head, reply) != (row["head"], row["reply"]):
+                    raise HandoffError("reply changed during testing")
+                db.execute("UPDATE worker_handoffs SET phase='proved' WHERE operation=?",
+                           (self.operation,))
+        return Proof(self.choice.task, self.receipt.attempt, self.receipt.allocation_id,
+                     self.repo, self.base, head, _hash(grant.proof), reply)
+
+    def reconcile(self, agent, *, observe_stopped, close=False):
+        """Never replace a writer. An independent host adapter must attest that
+        the parent, writer and proof are stopped. Retry only an identical proof,
+        or settle the local fence after canonical release/closure.
+        """
+        with self.store.guard(self.choice.task):
+            with closing(self.store._index_open()) as db:
+                row = dict(self._row(db, agent, "preparing", "taken", "active", "testing", "proved"))
+            if row["allocation"] != self.receipt.allocation_id or row["task"] != self.choice.task:
+                raise HandoffError("wrong allocation")
+            evidence = observe_stopped(dict(row))
+            if not _token(evidence):
+                raise HandoffError("unverified stop, retain the attempt")
+            if close:
+                snapshot, _ = self.refresh()
+                state = snapshot.tasks[self.choice.task]
+                if (snapshot.scope.workspace != self.store.binding.workspace
+                        or snapshot.identity.workspace != self.plan.snapshot.identity.workspace
+                        or snapshot.identity.run != self.plan.snapshot.identity.run
+                        or state.holder is not None or state.possible_writer
+                        or any(p not in snapshot.allocations or
+                               snapshot.allocations[p].coverage != "complete"
+                               for p in self.choice.relevant_pools)
+                        or snapshot.coverage.get(self.choice.board) is None
+                        or not snapshot.coverage[self.choice.board].complete
+                        or not (state.lifecycle == "done" or state.phase == "released")
+                        or any(f.blocking and f.task in (None, self.choice.task)
+                               for f in snapshot.findings)
+                        or any(c.task == self.choice.task for p in snapshot.allocations.values()
+                               for c in p.charges)):
+                    raise HandoffError("reconcile canonical custody before closing")
+            elif row["phase"] != "testing":
+                raise HandoffError("no interrupted proof to retry")
+            with _write(self.store) as db:
+                self._row(db, agent, row["phase"])
+                db.execute("UPDATE worker_handoffs SET phase=?,recovery=? WHERE operation=?",
+                           ("closed" if close else "active", evidence, self.operation))
+
+
+# Start a waiting process, attest its PID through the host adapter, and only
+# then replace it with the configured CLI. Parent death closes the pipe.
+_GATE = """import os, sys
+if os.read(0, 1) != b'1':
+    sys.exit(125)
+os.execvp(sys.argv[1], sys.argv[1:])
+"""
+
+
+def run_cli(job, agent, argv, *, started, env, timeout, reply):
+    """Run a trusted CLI adapter. 'started' observes the gated process and
+    records a checked start. 'reply' extracts (exact commit, evidence ref)
+    from the host, never an arbitrary test command from the author.
+    """
+    if (not isinstance(env, dict) or not isinstance(argv, tuple) or not argv or not all(isinstance(s, str) for s in argv)
+            or not math.isfinite(timeout) or timeout <= 0):
+        raise HandoffError("invalid worker command or timeout")
+    take = job.take(agent)
+    with subprocess.Popen([sys.executable, "-I", "-c", _GATE, *argv],
+                          cwd=take.workspace.path, env=env, stdin=subprocess.PIPE,
+                          start_new_session=True) as child:
+        try:
+            job.activate(agent, started(take, child.pid))
+            child.stdin.write(b"1")
+            child.stdin.close()
+            if child.wait(timeout):
+                raise HandoffError(f"worker exit {child.returncode}, inspect retained work")
+        except BaseException:
+            try:
+                os.killpg(child.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            raise
+    return job.prove(agent, *reply(take))
+
+
+@dataclass(frozen=True)
+class Outcome:
+    task: str
+    result: object = None
+    attention: Exception | None = None
+
+
+def dispatch_pass(scope, jobs, *, routes, parallelism, on_result=None):
+    """Serve already reserved work only. Never infer capacity from this batch.
+
+    routes maps each configured route to a trusted callable. Native routes
+    can return a Take to the live parent while CLI routes run through proof.
+    on_result receives each result on the parent thread as soon as it arrives.
+    A failed attempt remains charged and visible to supervision.
+    """
+    jobs = tuple(jobs)
+    if not isinstance(scope, str) or not scope.startswith(("project:", "lane:")):
+        raise HandoffError("expected a project or lane")
+    if type(parallelism) is not int or parallelism < 1:
+        raise HandoffError("expected a positive host concurrency limit")
+    if len({job.choice.task for job in jobs}) != len(jobs):
+        raise HandoffError("repeated task")
+    for job in jobs:
+        if (job.store.binding != jobs[0].store.binding or
+                job.plan.snapshot.identity.run != jobs[0].plan.snapshot.identity.run or
+                job.choice.task not in job.plan.snapshot.scope.tasks_for(scope)):
+            raise HandoffError("foreign coordinator, run or scope")
+
+    def serve(job):
+        try:
+            return Outcome(job.choice.task, routes[job.choice.route](job))
+        except Exception as exc:
+            return Outcome(job.choice.task, attention=exc)
+
+    with ThreadPoolExecutor(max_workers=parallelism) as pool:
+        futures = [pool.submit(serve, job) for job in jobs]
+        if on_result is not None:
+            for future in as_completed(futures):
+                on_result(future.result())
+        return tuple(f.result() for f in futures)
