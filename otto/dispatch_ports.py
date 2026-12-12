@@ -80,6 +80,49 @@ class ProofPort(Protocol):
     def closure(self, invocation, card, event) -> EvidenceGrant | None: ...
 
 
+@dataclass(frozen=True)
+class ProofPortAdapter:
+    """Consumer of the workspace's verified proof and closure evidence."""
+    evidence: Callable
+    closure: Callable
+    run: Callable
+    proof: Callable
+
+
+@dataclass(frozen=True)
+class PromotionPort:
+    """Exact registered workspace ref effects and readbacks; never a Git implementation."""
+    select: Callable
+    prepare: Callable
+    readback: Callable
+    post_no_effect: Callable
+
+
+@dataclass(frozen=True)
+class DecisionAuthorityPort:
+    """Trusted, invocation-local recorded decision and authority adapters.
+
+    The workspace verifies original board provenance and the current scoped
+    deciding role. It returns no record on incomplete, disputed or stale
+    evidence. The consumer additionally matches the closed exact subject.
+    """
+    lookup: Callable
+    authorize: Callable
+    evidence: Callable
+    conditions: Callable
+
+
+def command_port(ports, invocation, name, expected):
+    binding = ports.manifest.bindings.get(name)
+    factory = ports.rules.get(binding)
+    if not callable(factory):
+        raise ValueError(f"unbound dispatch command port: {name}")
+    value = factory(invocation)
+    if not isinstance(value, expected):
+        raise ValueError(f"unverified dispatch command port: {name}")
+    return value
+
+
 class CapacityObservationPort(Protocol):
     def observe_capacity(self, invocation, pool_ref: str,
                          board_frontiers: Mapping) -> CapacityObservation: ...
@@ -378,18 +421,41 @@ def read_wire_payload(forms, message, extra_types):
         body = fields["payload"]
     else:
         body = message.body
+        # Direct JSON reservations may carry an exact canonical JSON line
+        # followed by a blank line and opaque prose. Preserve the existing
+        # strict whole-body parser for all other messages and old wire forms.
+        try:
+            return forms.validate(message.message_type, parse_payload(body))
+        except FormError:
+            typed, sep, note = body.partition("\n\n")
+            if not sep or not note:
+                raise
+            checked = forms.validate(message.message_type, parse_payload(typed))
+            if checked["kind"] != "reserved" or forms.render(message.message_type, checked) != typed:
+                raise
+            return checked
     return forms.validate(message.message_type, parse_payload(body))
 
 
+def render_dispatch_body(ports, message_type, payload, *, note=""):
+    """One exact wire body for preparation and safe-send identity."""
+    body = ports.manifest.forms.render(message_type, payload)
+    if not isinstance(note, str) or (note and payload["kind"] != "reserved"):
+        raise FormError("/note", "only reservations may append opaque note text")
+    if message_type in boards.body_form_registry(ports.extra_types):
+        body = "payload: " + body
+    return body + ("\n\n" + note if note else "")
+
+
 def prepare_dispatch_post(ports, binding, message_type, payload, sender, *,
-                          to_role, to_session, reply_to=None):
+                          to_role, to_session, reply_to=None, note=""):
     """Check all closed fields and envelope identity BEFORE board port call.
 
     The return is HB's prepared effect; only the owning DT transition may
     apply it. No provider or board invocation is used to validate malformed
     typed input.
     """
-    body = ports.manifest.forms.render(message_type, payload)
+    body = render_dispatch_body(ports, message_type, payload, note=note)
     if payload["run"] != binding.run:
         raise FormError("/run", "does not match the authorized board run")
     if payload["actor"] not in (sender.key.ref, *sender.aliases):
@@ -401,8 +467,6 @@ def prepare_dispatch_post(ports, binding, message_type, payload, sender, *,
         scope = "project:" + payload["task"].split("/", 1)[0][5:]
     if scope not in (binding.scope, *binding.allowed_descendants) or scope not in sender.scopes:
         raise FormError("/scope" if "scope" in payload else "/task", "outside board or actor authority scope")
-    if message_type in boards.body_form_registry(ports.extra_types):
-        body = "payload: " + body
     message = boards.BoardMessage(
         run=binding.run, message_id=payload["event_id"], from_role=sender.header_role,
         from_session=sender.header_session, to_role=to_role, to_session=to_session,

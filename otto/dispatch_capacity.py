@@ -430,6 +430,20 @@ class TaskGuard:
             invocation=invocation, ports=ports, promotions=promotions,
             readback=readback, promote=promote, close=close)
 
+    def retire_acceptance(self, task, snapshot, relevant_pools, *, holder, attempt,
+                          dispatcher, decision_ref, invocation, ports):
+        """Retire only a positively proven no-effect acceptance, under this guard.
+
+        This does not release the reservation or confer new effect permission.
+        The original record and authorized decision are kept for audit. The
+        ordinary held RELEASE path may now resolve that reservation.
+        """
+        self.check(task)
+        return self._store._retire_acceptance(
+            task, snapshot, relevant_pools, holder=holder, attempt=attempt,
+            dispatcher=dispatcher, decision_ref=decision_ref, invocation=invocation,
+            ports=ports)
+
     def verify(self, task, snapshot, relevant_pools, *, resume=False):
         """Revalidate current task and relevant worker/non-worker intents.
 
@@ -485,6 +499,24 @@ class TaskGuard:
         self.check(task)
         event = validate_payload(payload)
         marker = "message_id: " + event["event_id"]
+        from .dispatch_ports import resolve_actor
+        project = snapshot.scope.project_of(task)
+        state = snapshot.tasks.get(task)
+        card = state.card if state is not None else None
+        # Case 114: the ordinary dispatcher path is unchanged. The only
+        # additional sender is this card's currently bound orchestrator,
+        # claiming itself (never an arbitrary role label or another holder).
+        own_orchestrator = (
+            card is not None and project is not None and
+            card.proof_decider == sender.key and
+            sender.key.role_ref.rsplit("/", 1)[-1] == "orchestrator" and
+            sender in snapshot.actors and project in sender.scopes and
+            resolve_actor(snapshot.actors, sender.key.ref, project) == sender.key and
+            resolve_actor(snapshot.actors, event["actor"], project) ==
+            resolve_actor(snapshot.actors, event["subject"], project) ==
+            resolve_actor(snapshot.actors, event["data"].get("holder"), project) == sender.key and
+            sender.provider_author in board.trusted_authors and
+            project in (board.scope, *board.allowed_descendants))
         _require(isinstance(spec, SendSpec) and event["kind"] == "reserved" and
                  event["task"] == task and event["run"] == snapshot.identity.run and
                  event["data"]["binding"] is None and
@@ -496,21 +528,25 @@ class TaskGuard:
                  spec.destination.poster == spec.destination.account == sender.provider_author.lower() and
                  board.run == snapshot.identity.run and board.logical_board in snapshot.coverage and
                  snapshot.coverage[board.logical_board].complete and
-                 snapshot.tasks[task].card is not None and
-                 sender.key == snapshot.tasks[task].card.dispatcher and event["actor"] == sender.key.ref,
+                 card is not None and
+                 (sender.key == card.dispatcher or own_orchestrator) and
+                 event["actor"] == sender.key.ref,
                  "custody-identity", "non-worker intent does not bind the exact checked event")
         # Validate the body through the existing HB form reader, not a local
         # wire parser. The exact immutable request is the one TD-3 will send.
         from . import boards
-        from .dispatch_events import parse_payload
+        from .dispatch_ports import read_wire_payload, render_dispatch_body
+        from .dispatch_admission import reservation_note
+        from types import SimpleNamespace
         msg = boards.parse_message(body, extra_types=self._store.extra_types)
-        raw = msg.body
-        if msg.message_type in boards.body_form_registry(self._store.extra_types):
-            raw = raw.removeprefix("payload: ")
+        expected_body = render_dispatch_body(
+            SimpleNamespace(manifest=self._store.manifest, extra_types=self._store.extra_types),
+            msg.message_type, event, note=reservation_note(snapshot.tasks[task].card))
         _require(msg.message_id == event["event_id"] and msg.run == event["run"] and
                  msg.from_role == sender.header_role and msg.from_session == sender.header_session and
-                 self._store.manifest.forms.validate(msg.message_type, parse_payload(raw)) == event,
-                 "custody-identity", "HB envelope does not bind the registered event")
+                 msg.body == expected_body and
+                 read_wire_payload(self._store.manifest.forms, msg, self._store.extra_types) == event,
+                 "custody-identity", "HB envelope does not bind the registered event and note")
         existing = self._store._operation_ids(task)
         if marker in existing:
             indexed = self.observe_chatless(task, snapshot)
@@ -884,6 +920,51 @@ class CapacityStore:
                  "custody-coverage-unknown", "prepared acceptance request differs from immutable identity")
         return body, spec, msg, payload
 
+    def _retirement_audit(self, record, marker, targets, spec):
+        """Validate retained terminal disposition without re-authorizing history."""
+        from .declarations import ConfirmedResult
+        retirement = record.get("retirement")
+        if retirement is None:
+            return False
+        _require(isinstance(retirement, Mapping) and
+                 set(retirement) == {"decision", "promotions", "post"} and
+                 not record["confirmed"] and not record["closing"],
+                 "custody-coverage-unknown", "malformed no-effect retirement")
+        original = {k: v for k, v in record.items() if k != "retirement"}
+        decision = retirement["decision"]
+        _require(isinstance(decision, Mapping) and
+                 decision.get("record_digest") == _hash(original) and
+                 (decision.get("task"), decision.get("holder"), decision.get("attempt"),
+                  decision.get("operation_id")) ==
+                 (record["task"], record["holder"], record["attempt"], marker) and
+                 decision.get("kind") == "acceptance-retired" and
+                 _token(decision.get("id")) and _token(decision.get("authority_source")) and
+                 isinstance(retirement["promotions"], Mapping) and
+                 set(retirement["promotions"]) == set(targets),
+                 "custody-coverage-unknown", "retirement audit differs from the original intent")
+        event_id = marker.removeprefix("message_id: ")
+        results = [ConfirmedResult(**retirement["promotions"][repo]) for repo in sorted(targets)]
+        _require(all(_promotion_outcome(targets[repo], event_id, result) == "no-effect"
+                     for repo, result in zip(sorted(targets), results)),
+                 "custody-coverage-unknown", "retired promotion was not positively refused")
+        post = ConfirmedResult(**retirement["post"])
+        self._check_no_post(spec, post)
+        _require(set(decision.get("evidence_refs", ())) ==
+                 {r.evidence for r in results} | {post.evidence},
+                 "custody-coverage-unknown", "retirement evidence does not bind every effect")
+        return True
+
+    @staticmethod
+    def _check_no_post(spec, result):
+        from .declarations import ConfirmedResult
+        _require(isinstance(result, ConfirmedResult) and
+                 result.operation_id == spec.operation_id and
+                 result.payload_digest == spec.content_digest and
+                 result.target_identity == spec.destination.target and
+                 dict(result.values) == {"outcome": "no-effect", "binding_digest": spec.binding_digest,
+                                         "closure_permitted": False} and _token(result.evidence),
+                 "custody-coverage-unknown", "no exact positive post no-effect evidence")
+
     def _observe_acceptances(self, task, snapshot):
         """Resolve the plan/progress fence only against original HB evidence."""
         from .declarations import ConfirmedResult
@@ -918,9 +999,10 @@ class CapacityStore:
             record = records[marker]
             event_id = marker.removeprefix("message_id: ")
             try:
-                _require(set(record) == {"workspace", "run", "task", "attempt", "holder",
-                         "reservation", "proof", "board", "spec_digest", "body_digest", "closure_ref",
-                         "request", "request_digest", "promotions", "started", "confirmed", "closing"}
+                required = {"workspace", "run", "task", "attempt", "holder",
+                            "reservation", "proof", "board", "spec_digest", "body_digest", "closure_ref",
+                            "request", "request_digest", "promotions", "started", "confirmed", "closing"}
+                _require(set(record) in (required, required | {"retirement"})
                          and (record["workspace"], record["run"], record["task"], record["attempt"]) ==
                          (workspace, run, task, reservation.attempt)
                          and record["reservation"] == _plain_event_identity(reservation)
@@ -994,7 +1076,10 @@ class CapacityStore:
                              and state is not None and state.lifecycle == "done"
                              and state.terminal_evidence == record["closure_ref"],
                              "custody-coverage-unknown", "MERGED does not match exact acceptance closure")
-                resolved = bool(row is not None and row.state == "confirmed" and len(matching) == 1)
+                retired = self._retirement_audit(record, marker, targets, spec)
+                _require(not retired or (row is None and not matching),
+                         "custody-coverage-unknown", "retired acceptance conflicts with a post")
+                resolved = retired or bool(row is not None and row.state == "confirmed" and len(matching) == 1)
                 results.append(AcceptanceIntent(marker, record, row, resolved))
             except CapacityRefusal:
                 raise
@@ -1390,15 +1475,19 @@ class CapacityStore:
                 _require(recover_attempt is None, "custody-coverage-unknown",
                          "exact durable acceptance request unavailable")
                 return ()
-            _require(len(intents) == 1 and state is not None and not state.possible_writer
+            unresolved = tuple(i for i in intents if not i.resolved)
+            chosen = (tuple(i for i in intents if i.record["attempt"] == recover_attempt)
+                      if recover_attempt is not None else unresolved)
+            _require(len(unresolved) <= 1 and (recover_attempt is None or len(chosen) == 1)
+                     and state is not None and not state.possible_writer
                      and not any(f.blocking and f.task == task for f in fresh.findings),
                      "custody-coverage-unknown", "acceptance recovery custody is unresolved")
             # This is observation of the original fence, not authority to
             # begin a new effect; permit only that fence during coverage.
-            names = {intents[0].record["board"], *(e.ref.logical_board for e in history)}
+            names = {*(i.record["board"] for i in intents), *(e.ref.logical_board for e in history)}
             pools, matched = self._verify_relevant_custody(
                 task, fresh, relevant_pools, required_boards=names,
-                acceptance_marker=intents[0].operation_id)
+                acceptance_marker=unresolved[0].operation_id if unresolved else None)
             if state.reservation is not None and state.reservation.data["binding"] is not None:
                 _require(state.reservation.ref in matched and state.allocation_event in matched,
                          "custody-coverage-unknown", "acceptance recovery allocation receipt is missing")
@@ -1418,7 +1507,7 @@ class CapacityStore:
                      "stale-admission-plan", "acceptance recovery store or frontier changed")
             if recover_attempt is None:
                 return intents
-            intent = intents[0]
+            intent = chosen[0]
             record = intent.record
             _require(record["attempt"] == recover_attempt
                      and intent.operation_id == "message_id: " + acceptance_event_id(
@@ -1453,6 +1542,84 @@ class CapacityStore:
             raise
         except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
             raise CapacityRefusal("custody-coverage-unknown", "cannot observe exact acceptance recovery") from exc
+
+    def _retire_acceptance(self, task, expected, relevant_pools, *, holder, attempt,
+                           dispatcher, decision_ref, invocation, ports):
+        from .dispatch_ports import command_port, DecisionAuthorityPort, PromotionPort, resolve_actor
+        from .dispatch_types import utc
+        try:
+            pools = tuple(relevant_pools)
+            request = self._fresh_acceptance_status(
+                task, expected, pools, invocation=invocation, ports=ports, recover_attempt=attempt)
+            marker = request.intent.operation_id
+            previous = _plain(request.intent.record)
+            _require(not request.intent.resolved and "retirement" not in previous and
+                     not previous["confirmed"] and not previous["closing"] and request.intent.receipt is None,
+                     "custody-conflict", "confirmed, unknown-post or retired acceptance cannot be retired")
+            current_ports, fresh, current, _, _ = self._fresh_held(
+                task, expected, pools, holder=holder, attempt=attempt, board=request.board,
+                sender=request.sender, invocation=invocation, ports=ports,
+                transfer=False, acceptance_marker=marker)
+            _require(current.phase == "proof" and current.card is not None and
+                     current.proof is not None and _plain_event_identity(current.proof) == previous["proof"]
+                     and current.card.dispatcher == dispatcher and request.holder == holder and
+                     current.card.location != "owner-computer" and not current.card.fields.get("owner_held") and
+                     not (current.card.gate_owner is not None and
+                          current.card.gate_owner.role_ref.rsplit("/", 1)[-1] == "owner"),
+                     "authority-mismatch", "retirement requires the exact dispatcher and ordinary held proof")
+            relevant, _, _ = self._held_coverage(task, fresh, current, pools, request.board,
+                                                 acceptance_marker=marker)
+            revisions = {pool: {"store": fresh.capacity[pool].store_identity,
+                                "coordinator": fresh.capacity[pool].coordinator,
+                                "generation": fresh.capacity[pool].binding_generation,
+                                "revision": fresh.capacity[pool].revision} for pool in sorted(relevant)}
+            decisions = command_port(current_ports, invocation, "decision_authority", DecisionAuthorityPort)
+            promotions = command_port(current_ports, invocation, "promotion", PromotionPort)
+            ruling = decisions.lookup(invocation, decision_ref, fresh)
+            required = {"id", "kind", "task", "holder", "attempt", "operation_id", "record_digest",
+                        "revisions", "decider", "authority_source", "issued_at", "expires_at",
+                        "evidence_refs", "revoked", "supersedes"}
+            _require(isinstance(ruling, Mapping) and set(ruling) == required and
+                     ruling["id"] == decision_ref and ruling["kind"] == "acceptance-retired" and
+                     (ruling["task"], ruling["holder"], ruling["attempt"], ruling["operation_id"],
+                      ruling["record_digest"]) == (task, holder.ref, attempt, marker, _hash(previous)) and
+                     _plain(ruling["revisions"]) == revisions and ruling["revoked"] is False and
+                     ruling["supersedes"] is None and _token(ruling["authority_source"]) and
+                     utc(ruling["issued_at"]) <= fresh.identity.observed_at < utc(ruling["expires_at"]),
+                     "authority-mismatch", "no current recorded retirement decision for exact attempt and revision")
+            decider = resolve_actor(fresh.actors, ruling["decider"], fresh.scope.project_of(task))
+            _require(decider is not None and decider.ref == ruling["decider"] and
+                     current.card.proof_decider == decider and
+                     decider.role_ref.rsplit("/", 1)[-1] == "orchestrator" and
+                     decisions.authorize(invocation, ruling, fresh, decider) is True,
+                     "authority-mismatch", "retirement requires verified current lane orchestrator")
+            observations = {}
+            event_id = marker.removeprefix("message_id: ")
+            for target in request.promotions:
+                result = promotions.readback(invocation, target, event_id)
+                _require(_promotion_outcome(target, event_id, result) == "no-effect",
+                         "custody-conflict", "retirement requires positive no-effect for every selected ref")
+                observations[target.repository] = result
+            post = promotions.post_no_effect(invocation, request, fresh)
+            self._check_no_post(request.spec, post)
+            refs = ruling["evidence_refs"]
+            _require(isinstance(refs, (list, tuple)) and len(refs) == len(set(refs)) and
+                     set(refs) == {r.evidence for r in observations.values()} | {post.evidence} and
+                     all(decisions.evidence(invocation, ref, ruling, fresh) is True for ref in refs),
+                     "authority-mismatch", "no-effect evidence is not the exact recorded verified comparison")
+            # No permission for another first effect or post was issued by
+            # this operation. Persist one disposition via the existing CAS.
+            _require(self._safe_row(marker) is None, "custody-conflict", "post outcome changed during retirement")
+            retired = {**previous, "retirement": {"decision": _plain(ruling),
+                         "promotions": {repo: _plain(r) for repo, r in observations.items()},
+                         "post": _plain(post)}}
+            self._retirement_audit(retired, marker, {t.repository: t for t in request.promotions}, request.spec)
+            self._write_acceptance(task, marker, previous, retired)
+            return AcceptanceIntent(marker, retired, None, True)
+        except CapacityRefusal:
+            raise
+        except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+            raise CapacityRefusal("custody-coverage-unknown", "cannot verify exact no-effect retirement") from exc
 
     def _verify_acceptance(self, task, expected, relevant_pools, *, holder, attempt,
                            payload, spec, body, board, sender, invocation, ports,
@@ -1558,6 +1725,8 @@ class CapacityStore:
                 _require(receipt is None, "custody-coverage-unknown", "unindexed MERGED receipt")
                 record = {**immutable, "started": [], "confirmed": {}, "closing": False}
             else:
+                _require("retirement" not in previous, "custody-conflict",
+                         "retired acceptance cannot authorize another effect")
                 _require(all(previous[k] == v for k, v in immutable.items()),
                          "custody-conflict", "acceptance already binds a different proof, ref plan or closure")
                 # Once the closure was authorized, only exact safe-send
