@@ -641,6 +641,8 @@ class RestEffectsTests(unittest.TestCase):
                                from_session="worker-session", to_role="manager",
                                to_session="manager-session", message_type="STATUS",
                                reply_to=None, body="checked message")
+        self.seed(issues=[{"number": 7, "body": "board", "comments": 0,
+                           "repository_url": "https://api.github.com/repos/" + REPO}])
         source = self.root / "message.txt"
         source.write_text(format_message(message), encoding="utf-8")
         command = ["--root", str(self.root), "board", "post", "--repo", REPO,
@@ -670,6 +672,374 @@ class RestEffectsTests(unittest.TestCase):
             with self.subTest(repo=repo, number=number, marker=marker), self.assertRaises(ValueError):
                 self.effects.comment_issue(repo, number, "message", marker)
         self.assertEqual(self.load()["calls"], [])
+
+
+
+class ContinuationEffectsTests(unittest.TestCase):
+    """Real board routing/store/safe-send against a capacity-enforcing HTTPS fake."""
+
+    def setUp(self):
+        from otto import boards, effects
+        from threading import RLock
+
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name)
+        self.store_path = self.root / "shared-send.sqlite"
+        self.effects, self.boards = effects, boards
+        self.cap = 3
+        self.lock = RLock()
+        self.issues = {7: self.issue(7, "Original board")}
+        self.comments = {7: []}
+        self.calls = []
+        self.next_comment = 100
+        self.lose_issue = self.lose_patch = self.lose_comment = self.missing_comment = False
+        self.missing_patch = False
+        self.stale_counts = {}
+        for p in (patch.dict(os.environ, {"OTTO_BOARD_SEND_STORE": str(self.store_path),
+                                           "OTTO_BOARD_POSTER": "fixture-poster",
+                                           "GH_TOKEN": "fake-board-token"}),
+                  patch.object(boards, "COMMENTS_CAP", self.cap),
+                  patch.object(effects.http.client, "HTTPSConnection", side_effect=self.connection)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def issue(self, number, body, title="Board", labels=()):
+        return {"number": number, "id": 10000 + number, "body": body, "title": title,
+                "labels": [{"name": label} for label in labels],
+                "repository_url": "https://api.github.com/repos/" + REPO,
+                "html_url": f"https://github.com/{REPO}/issues/{number}",
+                "user": {"login": "fixture-poster"}}
+
+    def observed_issue(self, number):
+        return dict(self.issues[number], comments=self.stale_counts.get(
+            number, len(self.comments[number])))
+
+    def add_comment(self, number, body):
+        item = {"id": self.next_comment, "body": body, "user": {"login": "fixture-poster"},
+                "html_url": f"https://github.com/{REPO}/issues/{number}#issuecomment-{self.next_comment}",
+                "issue_url": f"https://api.github.com/repos/{REPO}/issues/{number}",
+                "created_at": "2026-12-10T12:30:02Z", "updated_at": "2026-12-10T12:30:02Z"}
+        self.next_comment += 1
+        self.comments[number].append(item)
+        return item
+
+    def connection(self, host, timeout):
+        test = self
+        self.assertEqual(host, "api.github.com")
+        self.assertEqual(timeout, 60)
+
+        class HTTPS:
+            def request(self, method, endpoint, body=None, headers=None):
+                test.assertEqual(headers["Authorization"], "Bearer fake-board-token")
+                with test.lock:
+                    status, item = test.respond(method, endpoint, json.loads(body) if body is not None else None)
+                    self.response = FakeResponse(status, item)
+
+            def getresponse(self):
+                return self.response
+
+            def close(self):
+                pass
+
+        return HTTPS()
+
+    def respond(self, method, endpoint, payload):
+        import re
+        from urllib.parse import parse_qs, urlsplit
+
+        url = urlsplit(endpoint)
+        self.assertFalse(url.scheme or url.netloc)
+        self.calls.append((method, endpoint, payload))
+        if method == "GET":
+            if endpoint == "/user":
+                return 200, {"login": "fixture-poster"}
+            if url.path == ISSUES:
+                query = parse_qs(url.query)
+                self.assertEqual(query["state"], ["all"])
+                self.assertEqual(query["per_page"], ["100"])
+                page = int(query["page"][0])
+                items = [self.observed_issue(n) for n in sorted(self.issues)]
+                return 200, items[100*(page-1):100*page]
+            direct = re.fullmatch(ISSUES + r"/comments/([0-9]+)", url.path)
+            if direct:
+                native = int(direct.group(1))
+                for items in self.comments.values():
+                    for item in items:
+                        if item["id"] == native:
+                            return 200, dict(item)
+                return 404, {}
+            collection = re.fullmatch(ISSUES + r"/([0-9]+)/comments", url.path)
+            if collection:
+                number = int(collection.group(1))
+                query = parse_qs(url.query)
+                self.assertEqual(query["per_page"], ["100"])
+                page = int(query["page"][0])
+                return 200, self.comments[number][100*(page-1):100*page]
+            issue = re.fullmatch(ISSUES + r"/([0-9]+)", url.path)
+            if issue:
+                return 200, self.observed_issue(int(issue.group(1)))
+            self.fail(f"unexpected GET {endpoint}")
+
+        self.assertFalse(url.query)
+        if method == "POST" and url.path == ISSUES:
+            self.assertEqual(set(payload), {"title", "body", "labels"})
+            number = max(self.issues) + 1
+            item = self.issue(number, payload["body"], payload["title"], payload["labels"])
+            self.issues[number], self.comments[number] = item, []
+            if self.lose_issue:
+                self.lose_issue = False
+                return 201, {}
+            return 201, dict(item)
+        if method == "PATCH":
+            predecessor = int(url.path.rsplit("/", 1)[-1])
+            self.assertEqual(set(payload), {"body"})
+            store = self.effects._BoardRoutingStore(self.store_path)
+            link = store.metadata("segment", f"{REPO}#{predecessor}")["link"]
+            self.assertEqual(link["state"], "attempted")
+            receipt = store.read(self.effects._successor_marker(REPO, predecessor))
+            self.assertEqual(receipt.state, "confirmed")
+            self.assertEqual(receipt.confirmation.provider_id, str(link["successor"]))
+            self.assertEqual(link["receipt"]["provider_id"], str(link["successor"]))
+            if self.missing_patch:
+                self.missing_patch = False
+                return 503, {}
+            self.issues[predecessor]["body"] = payload["body"]
+            if self.lose_patch:
+                self.lose_patch = False
+                return 503, {}
+            return 200, self.observed_issue(predecessor)
+
+        self.assertEqual(method, "POST")
+        number = int(url.path.split("/")[-2])
+        self.assertEqual(url.path, ISSUES + f"/{number}/comments")
+        self.assertEqual(set(payload), {"body"})
+        self.assertLess(len(self.comments[number]), self.cap)
+        message = self.boards.parse_message(payload["body"])
+        store = self.effects._BoardRoutingStore(self.store_path)
+        route = store.metadata("message", "message_id: " + message.message_id)
+        self.assertEqual(route["issue"], number)
+        if number != 7:
+            back = self.boards._continuation_link(self.issues[number]["body"], "predecessor")
+            link = store.metadata("segment", f"{REPO}#{back['issue']}")["link"]
+            self.assertEqual(link["state"], "linked")
+            self.assertEqual(link["successor"], number)
+        if self.missing_comment:
+            self.missing_comment = False
+            return 503, {}
+        item = self.add_comment(number, payload["body"])
+        if self.lose_comment:
+            self.lose_comment = False
+            return 201, {}
+        return 201, dict(item)
+
+    def message(self, identity, body="Act", run="run-1"):
+        return self.boards.BoardMessage(run, identity, "worker", "manager", "REQUEST",
+                                        None, body, from_session="worker-session",
+                                        to_session="manager-session")
+
+    def effect(self, identity, body="Act", *, reconcile=False, board="logical-1"):
+        return self.boards.post_message(REPO, 7, self.message(identity, body),
+                                        run="run-1", actor="worker", actor_session="worker-session",
+                                        logical_board=board, reconcile=reconcile)
+
+    def post(self, identity, body="Act", **kwargs):
+        effect = self.effect(identity, body, **kwargs)
+        self.assertTrue(effect.needed())
+        result = effect.apply()
+        self.assertIsNotNone(effect.confirmed_result())
+        return result, effect.confirmed_result()
+
+    def counts(self):
+        return (sum(method == "POST" and endpoint == ISSUES for method, endpoint, _ in self.calls),
+                sum(method == "POST" and endpoint.endswith("/comments") for method, endpoint, _ in self.calls),
+                sum(method == "PATCH" for method, _, _ in self.calls))
+
+    def reader(self):
+        # New credential/reader instance through the same provider boundary.
+        creds = self.effects._board_credentials(self.effects.Destination(
+            "github", ISSUES + "/7", "fixture-poster", "fixture-poster"))
+        return self.boards.ConditionalBoardReader(
+            lambda endpoint, etag: self.boards.FetchResult(
+                200, None, self.effects._api("GET", endpoint, credentials=creds)),
+            scope="fixture", cache_dir=None)
+
+    def test_capacity_successor_readback_restart_and_old_message_replay(self):
+        for identity in ("one", "two", "three", "four"):
+            self.post(identity)
+        self.assertEqual(self.counts(), (1, 4, 1))
+        self.assertEqual([len(self.comments[n]) for n in (7, 8)], [3, 1])
+        self.assertIn("Original board", self.issues[7]["body"])
+        self.assertIn(f"successor={REPO}#8 board=logical-1 run=run-1", self.issues[7]["body"])
+        self.assertIn(f"predecessor={REPO}#7 board=logical-1 run=run-1", self.issues[8]["body"])
+        result = self.boards.read_board(self.reader(), repository=REPO, root_issue=7,
+                                        run="run-1", logical_board="logical-1",
+                                        recipient_role="manager", recipient_session="manager-session",
+                                        trusted_authors=("fixture-poster",))
+        self.assertEqual(result.segments, (7, 8))
+        self.assertEqual([(m.message.message_id, m.segment_issue, m.classification)
+                          for m in result.messages],
+                         [(identity, number, self.boards.ACTIONABLE)
+                          for identity, number in (("one", 7), ("two", 7), ("three", 7), ("four", 8))])
+        restarted = self.effects._BoardRoutingStore(self.store_path)
+        self.assertEqual(restarted.metadata("segment", f"{REPO}#7")["link"]["successor"], 8)
+        replay, confirmed = self.post("one", reconcile=True)
+        self.assertIsNone(replay)
+        self.assertIn("/issues/7#issuecomment-", confirmed["url"])
+        self.assertEqual(self.counts(), (1, 4, 1))
+        with self.assertRaisesRegex(ValueError, "managed board segment"):
+            self.effects.comment_issue(REPO, 7, "raw", "raw-new").apply()
+        self.assertEqual(self.counts(), (1, 4, 1))
+
+    def test_concurrent_rollover_and_duplicate_message_single_winner(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+
+        self.post("one")
+        self.post("two")
+        barrier = Barrier(3)
+
+        def writer(identity):
+            effect = self.effect(identity)
+            self.assertTrue(effect.needed())
+            barrier.wait(timeout=10)
+            return effect.apply(), effect.confirmed_result()["url"]
+
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            outcomes = list(pool.map(writer, ("race", "race", "other")))
+        self.assertEqual(self.counts(), (1, 4, 1))
+        self.assertEqual(outcomes[0][1], outcomes[1][1])
+        self.assertEqual(sum(item[0] is None for item in outcomes), 1)
+        self.assertEqual([len(self.comments[n]) for n in (7, 8)], [3, 1])
+
+    def test_full_old_board_and_lost_successor_create_reply(self):
+        for identity in ("existing-1", "existing-2", "existing-3"):
+            self.add_comment(7, self.boards.format_message(self.message(identity)))
+        self.lose_issue = True
+        first = self.effect("cross")
+        with self.assertRaises(ValueError):
+            first.apply()
+        self.assertIsNone(first.confirmed_result())
+        self.assertEqual(self.counts(), (1, 0, 0))
+        self.assertIsNone(self.boards._continuation_link(self.issues[7]["body"], "successor"))
+        self.lose_patch = True  # remote assignment succeeds; reply is lost
+        result, confirmed = self.post("cross")
+        self.assertIn("/issues/8#issuecomment-", result)
+        self.assertEqual(result, confirmed["url"])
+        self.assertEqual(self.counts(), (1, 1, 1))
+        self.assertEqual(tuple(n for n, _ in self.boards.resolve_segments(
+            self.reader(), repository=REPO, root_issue=7, run="run-1", logical_board="logical-1")),
+                         (7, 8))
+
+    def test_lost_comment_ack_after_rollover_reconciles_after_another_rollover(self):
+        for identity in ("one", "two", "three"):
+            self.post(identity)
+        self.lose_comment = True
+        first = self.effect("lost")
+        with self.assertRaises(ValueError):
+            first.apply()
+        self.assertIsNone(first.confirmed_result())
+        for identity in ("five", "six", "seven"):
+            self.post(identity)
+        self.assertEqual(self.counts(), (2, 7, 2))
+        replay, confirmed = self.post("lost", reconcile=True)
+        self.assertIsNone(replay)
+        self.assertIn("/issues/8#issuecomment-", confirmed["url"])
+        self.assertEqual(self.counts(), (2, 7, 2))
+        self.assertEqual([len(self.comments[n]) for n in (7, 8, 9)], [3, 3, 1])
+        before = list(self.calls)
+        with self.assertRaisesRegex(ValueError, "operation-collision"):
+            self.effect("lost", "changed").apply()
+        self.assertEqual(self.calls, before)
+
+    def test_unknown_message_and_unknown_forward_link_do_not_repeat(self):
+        for identity in ("one", "two", "three"):
+            self.post(identity)
+        self.missing_comment = True
+        with self.assertRaises(ValueError):
+            self.effect("unknown").apply()
+        for reconcile in (False, True):
+            with self.assertRaisesRegex(ValueError, "unknown"):
+                self.effect("unknown", reconcile=reconcile).apply()
+        self.assertEqual(self.counts(), (1, 4, 1))
+        self.post("five")
+        self.missing_patch = True
+        # The unresolved message reserved one slot; another successor must
+        # be prepared before the last available reservation.
+        with self.assertRaisesRegex(ValueError, "link outcome unknown"):
+            self.effect("six").apply()
+        self.assertEqual(self.counts(), (2, 5, 2))
+        with self.assertRaisesRegex(ValueError, "link outcome unknown"):
+            self.effect("six").apply()
+        self.assertEqual(self.counts(), (2, 5, 2))
+
+    def test_reservation_survives_crash_before_native_send_and_next_rollover_write(self):
+        self.post("one")
+        self.post("two")
+        with patch.object(self.effects, "_native_comment_issue",
+                          side_effect=RuntimeError("crash after durable route")):
+            with self.assertRaisesRegex(RuntimeError, "durable route"):
+                self.effect("interrupted").apply()
+        store = self.effects._BoardRoutingStore(self.store_path)
+        self.assertEqual(store.metadata("message", "message_id: interrupted")["issue"], 7)
+        self.assertIsNone(store.read("message_id: interrupted"))
+        self.assertEqual(self.counts(), (1, 2, 1))
+        self.assertIn("/issues/8#issuecomment-", self.post("next")[0])
+        self.assertIn("/issues/7#issuecomment-", self.post("interrupted")[0])
+        self.assertIsNone(self.post("interrupted")[0])
+        self.assertEqual(self.counts(), (1, 4, 1))
+
+    def test_cli_routing_and_registered_board_discovery_without_flag(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        from otto.cli import main
+
+        source = self.root / "message.txt"
+        command = ["--root", str(self.root), "board", "post", "--repo", REPO,
+                   "--issue", "7", "--run", "run-1", "--actor", "worker",
+                   "--actor-session", "worker-session", "--message-file", str(source), "--json"]
+        for index, identity in enumerate(("one", "two", "three", "four")):
+            source.write_text(self.boards.format_message(self.message(identity)), encoding="utf-8")
+            output = StringIO()
+            args = command + (["--board", "logical-1"] if index < 3 else [])
+            with redirect_stdout(output):
+                self.assertEqual(main(args), 0)
+            result = json.loads(output.getvalue())
+            self.assertTrue(result["created"])
+            self.assertIn(f"/issues/{7 if index < 3 else 8}#issuecomment-", result["url"])
+        self.assertEqual(self.counts(), (1, 4, 1))
+
+    def test_concurrent_lost_successor_reply_recovers_one_create_and_one_message(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+
+        self.post("one")
+        self.post("two")
+        self.lose_issue = True
+        barrier = Barrier(2)
+
+        def writer():
+            effect = self.effect("race-lost")
+            self.assertTrue(effect.needed())
+            barrier.wait(timeout=10)
+            try:
+                return effect.apply()
+            except ValueError:
+                return "unconfirmed"
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            outcomes = [future.result() for future in (pool.submit(writer), pool.submit(writer))]
+        self.assertEqual(outcomes.count("unconfirmed"), 1)
+        self.assertEqual(self.counts(), (1, 3, 1))
+        self.assertIsNone(self.post("race-lost", reconcile=True)[0])
+        self.assertEqual(self.counts(), (1, 3, 1))
+
+    def test_capacity_reservations_survive_stale_provider_count(self):
+        self.stale_counts[7] = 0
+        for identity in ("one", "two", "three", "four"):
+            self.post(identity)
+        self.assertEqual([len(self.comments[n]) for n in (7, 8)], [3, 1])
+        self.assertEqual(self.counts(), (1, 4, 1))
 
 
 if __name__ == "__main__":
