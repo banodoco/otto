@@ -64,3 +64,7 @@ Recheck every identity, active run and pin at dispatch.
 - [Superseded: milestones and calendar](../milestones-calendar/plan.md), [board #100](https://github.com/banodoco/otto/issues/100).
 - Consumers: [declared transitions](../declared-transitions/plan.md) and [guided organisation design](../guided-organisation-design/plan.md).
 - [astrid-dev adoption](../astrid-dev-adoption/plan.md).
+
+## Astrid discovery check
+
+14 December 2026. The owner asked whether native Otto records were covered. DS-10 and DS-11 already own these readers. The [consumer comparison](../task-dispatch-and-flow/inputs.md#astrid-dispatch-comparison) exposed an untested gap between parsing tables and discovering a lane through the public records API. Extend the existing proofs and retain every previous fixture, estimate, hold, historical exception and review disposition. Check both the old and new paths against the same source revision.

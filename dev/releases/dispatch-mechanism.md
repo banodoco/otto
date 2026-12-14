@@ -90,6 +90,12 @@ astrid-dev moves onto this release's commands **one command family at a time** (
 
 The switches are astrid-dev changes. They land in astrid-dev's own releases, from Release 18, through its own PRs ([astrid-dev adoption](../projects/astrid-dev-adoption/plan.md)).
 
+### Worker execution and records
+
+The 14 December planning amendment adds [consumer parity and retirement](../projects/task-dispatch-and-flow/cards.md#astrid-worker-retirement) after the command migration. [DS-10 and DS-11](../projects/declared-workspace-shapes/plan.md#astrid-records-for-dispatch) own the native records. The existing Astrid dispatcher remains the sole writer until an authorized handoff. The consumer may use existing readers for offline comparison while the declarations are prepared. Keep D1, D2, the original family order, the SW-9 workflow handoff and HB-9's separate conditions unchanged.
+
+At the next planning check after landing, the Lead reconciles the accepted revision with both lane orchestrators. Check changed DS-10/11 proofs and new TD-8a through TD-8d against the execution branches, joins and holders. Record what can proceed and who clears each wait. Preserve previous approvals, consumed rounds and current assignments. No worker, timer, spend, publication or cutover is authorized by this amendment.
+
 ## Cut line
 
 - **Never slips:**

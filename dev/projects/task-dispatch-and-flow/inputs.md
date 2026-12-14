@@ -121,3 +121,10 @@ Before each later GO, the dispatcher records the exact current project base and 
 - [Declared transitions](../declared-transitions/plan.md)
 - [Agent hosts and boards](../agent-hosts-and-boards/plan.md), HB-4
 
+## Astrid dispatch comparison
+
+14 December 2026. The owner requested a plan for full adoption while Astrid retains its working dispatcher. The [worker amendment](https://github.com/banodoco/otto/pull/388) builds on [the draft runtime](https://github.com/banodoco/otto/pull/304). [Independent candidate verification](https://github.com/banodoco/otto/pull/336) can supply additional evidence. Require supported behavior in the installed package before live use.
+
+At Otto `44aa131` and the Astrid planning snapshot `b91dae6`, project previews read four projects and 50 distinct rows. The workspace record batch exposed zero lanes. The lane preview failed. A read-only adapter using the existing brief and task tables recovered all four projects and ten cross-project references, retaining 15 rows with evidence conditions. These counts describe the fixture only. No live parity, acceptance or migration was demonstrated. Keep the source rows and actual evidence inside the consumer. Use an anonymized equivalent for upstream tests.
+
+The independent design check favored one authoritative graph, a shared admission pass and profile-bound grants. Retaining separate provider subprocess loops would leave two recovery owners. Replacing the whole consumer at once would lose the per-family rollback boundary. Keep current assignments, grants, reviews and all existing switch conditions. The [release handoff](../../releases/dispatch-mechanism.md#worker-execution-and-records) owns reconciliation.

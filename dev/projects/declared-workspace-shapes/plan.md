@@ -95,6 +95,15 @@ The second supported header bindings, after five bindings reproduced all 22 Mark
 
 [Declared transitions](../declared-transitions/plan.md) and [guided organisation design](../guided-organisation-design/plan.md) remain separate. They consume this project's bindings, tables and row addresses.
 
+## Astrid records for dispatch
+
+Read the existing release pages, lane briefs, plan packs and task tables in place. Shared declarations replace the common parsing. Keep domain checks for release eligibility, repository pins, evidence and approvals. A consumer should be able to ask Otto for a lane and receive the same projects and tasks as the original tables, including the unresolved conditions. No new hand-maintained membership list or parallel status database.
+
+- **DS-10** exposes canonical release, lane and project records with source paths and lines. Emit `has-lane` and `includes-project` from the existing owning declarations. Preserve the release's direct `includes` relation and frozen issue ledger. Check consistency without assigning every included project to a lane. Resolve continuing lanes by their canonical identity and explicit release. Reject ambiguous aliases or conflicting ownership with both locations.
+- **DS-11** exposes live task rows through the keyed table reader as `task:<project>/<local-id>`. Keep the original file, row, route, order, progress and dependencies. Same local ids in different projects are distinct. Read cross-project links from the declared references. Carry unresolved prose, approvals, donor revisions and proof requirements as unsatisfied conditions. A checked box alone cannot prove a landing. Preserve the historical reader for grandfathered records.
+
+[TD-8a](../task-dispatch-and-flow/cards.md#astrid-worker-retirement) supplies the compatibility fixture. Return one canonical record batch and one task observation per snapshot. Validate cold installed reads and a second no-op generation after disabling each replaced common reader. Changing a membership or reference must update every projection together or produce a located refusal. Changing the release workflow itself remains [SW-9](../software-development-template/plan.md).
+
 ## Sequence and readiness
 
 1. **DS-1 builds a working prototype rather than another paper design.** It covers the whole Marketing workspace in a disposable copy, plus one astrid-dev slice: plan headers and gap links through `[[record_kinds]]`, Plan 107's tasks, the HP-1 references and the issue ledger.
