@@ -120,6 +120,10 @@ All 19 findings were accepted; none was declined. Each is changed in the plan an
 - [x] **D3 Where outbound providers live:** (c) Marketing, on Otto's `Effect` and safe-send helper; promote to Otto after proven reuse. Decided (owner, 5 December 2026, in the planning session: "I agree with your recommendations on those open issues").
 - [x] **D4 Live proof scope:** (a) One owner-approved live send to a scratch Discord destination, with X faked. Decided (owner, 5 December 2026, in the planning session: "I agree with your recommendations on those open issues").
 
+## R verdict recording, 14 December 2026
+
+**R round 1 (14 December 2026):** [HOLD](https://github.com/banodoco/otto/issues/175#issuecomment-7707068996), R is consumed 1 of 1 (reservation receipt `b57d5de40904a7d1b558c2abbe31e247c646cd13cc0e37f8`, reviewer `td-r-reviewer-20261214a`, chat https://chatgpt.com/c/6b201ebc-9274-83eb-a1a8-744ab44d8962; route S attempted Extra High — the picker offered only High (locked) — reviewer ran at actual High and stated so in the launch record #175/7706810777). Exact candidate identity: head `c564c49d43a873033191fdc1845788fc6539adc9`, tree `77b510de1983fa44fb6ded1d48ec950b30182fbd`, base `5f892577d9468f5a1bf112f317a919d41e830416`, distribution `banodoco-otto` wheel 0.5.0 SHA-256 `f546d4897389a7908b183a6f5e77061bc0a975246a3202fc72b94c73cc55c04d` as named in the GO. Review budget database recreated 14 Dec. No receipts were found for rounds before 13 Dec 02:01Z. Round and allowance checks also read tasks.md and inputs.md, which show R at 0 of 1. Budget verdict bound and verified in the shared coordinator checkout (HOLD, receipt above). Dispositions (transitions-dispatch-manager, 14 December 2026): all eleven findings kept as rows R1.1–R1.11 (ten blocking, R1.11 non-blocking); none declined. Routes and dependencies in the new rows are the dispatcher's recording, pending Lead disposition.
+
 ## Source identities
 
 Planning snapshot, 2 December 2026:
