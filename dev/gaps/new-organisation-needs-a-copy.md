@@ -30,8 +30,9 @@ Otto's primitives exist, but an organisation's way of working is not something O
 
 ## Projects
 
-- [Complete workspace foundation](../projects/complete-workspace-foundation/plan.md), running: common roles, workstreams and the vision structure in the starter.
-- [Release-lane delivery](../projects/release-lane-delivery/plan.md), running: the release and lane workflow without an Astrid checkout.
+- [Independent organisation templates](../projects/independent-organisation-templates/plan.md), queued: prove local authorship and a fork that works independently of its donor.
+- [Complete workspace foundation](../projects/complete-workspace-foundation/plan.md), delivered: common roles, workstreams and the vision structure in the starter.
+- [Release-lane delivery](../projects/release-lane-delivery/plan.md), delivered: the release and lane workflow without an Astrid checkout.
 - [Organisation templates](../projects/organisation-templates/plan.md): the empty base, the template model, `otto new --template` and the catalogue.
 - [Software development template](../projects/software-development-template/plan.md): the astrid-dev way of working as a template, and the clean-room rehearsal.
 - [Guided organisation design](../projects/guided-organisation-design/plan.md): discovering the smallest useful organisation at stand-up.

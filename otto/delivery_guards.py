@@ -392,9 +392,50 @@ def _run_start(workspace, project, args):
     return [f"{path}: Run start does not bind {key}" for key in missing]
 
 
+def _dispatch_task_readiness(workspace, project, task):
+    """Snapshot readiness for a dispatch-opted workspace (TD-4 provider hook).
+
+    Returns ``None`` when the workspace has not opted in, so the caller
+    keeps its existing non-dispatch policy unchanged. For an opted-in
+    workspace the return is the snapshot's own verdict: ``[]`` when the
+    exact task reads READY, otherwise located errors naming the readiness
+    and each finding's fix. No Progress/Depends parsing happens on this
+    path, and an unavailable snapshot fails closed rather than falling
+    back to the legacy row parser.
+    """
+    if getattr(workspace.config, "dispatch", None) is None:
+        return None
+    label = f"{project.ref}: task {task}"
+    try:
+        from .declarations import Invocation, load_rule_registry
+        registry = load_rule_registry(workspace)
+        reader = registry.readers.get("dispatch.snapshot")
+        if reader is None:
+            return [f"{label} has no registered dispatch snapshot reader"]
+        invocation = Invocation("delivery-ready", workspace.root, {}, workspace=workspace)
+        snapshot = reader.func(invocation).values["snapshot"]
+    except Exception as exc:
+        return [f"{label} dispatch snapshot unavailable: {exc}"]
+    name = str(project.ref)
+    segment = name.split(":", 1)[1] if ":" in name else name
+    state = snapshot.tasks.get(f"task:{segment}/{task}")
+    if state is None:
+        return [f"{project.ref}: unknown or ambiguous task {task}"]
+    if state.readiness == "READY":
+        return []
+    errors = [f"{label} is {state.readiness}"]
+    for finding in snapshot.findings:
+        if finding.task == state.task and finding.action:
+            errors.append(f"{label} {finding.code}: {finding.action}")
+    return errors
+
+
 def _task_ready(workspace, project, task):
-    rows = _tasks(workspace, project)
     errors = check_pack_shape(workspace, (project,))
+    dispatched = _dispatch_task_readiness(workspace, project, task)
+    if dispatched is not None:
+        return errors + dispatched
+    rows = _tasks(workspace, project)
     matches = [row for row in rows if row.task_id == task and row.well_formed]
     if len(matches) != 1:
         return errors + [f"{project.ref}: unknown or ambiguous task {task}"]

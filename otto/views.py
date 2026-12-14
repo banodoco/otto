@@ -1,8 +1,13 @@
 """Declared generated views, their sources, and stale-view diagnostics."""
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
+from contextlib import contextmanager
 from pathlib import Path
+from types import MappingProxyType
+from fnmatch import fnmatchcase
 import subprocess
 import os
+import shutil
+import tempfile
 import re
 import html
 from urllib.parse import quote
@@ -23,6 +28,8 @@ class View:
     # Opt-in for automatically registered whole-file views, where the view
     # declaration itself does not establish custody of an existing destination.
     require_owned_target: bool = False
+    # An opted-in registry carries its already-loaded provider into direct sync.
+    _workspace: object = field(default=None, repr=False, compare=False)
 
     @property
     def _marker_prefix(self) -> str:
@@ -202,31 +209,452 @@ def _safe_targets(root: Path, declared) -> list[Path]:
     return targets
 
 
-def sync(root: Path, declarations=()) -> list[str]:
-    root = root.resolve()
-    declared, errors = views_for(root, declarations)
-    if errors:
-        raise ValueError("shared blocks: " + "; ".join(errors))
-    targets = _safe_targets(root, declared)
-
+def _sync_targets(root, declared, targets, *, before_write=None):
+    """The ordinary target writer; optionally witness a generated region edit."""
     changed = []
     changed_targets = set()
     for view, target in zip(declared, targets):
-        content = expected(view, root)
+        try:
+            content = expected(view, root)
+        except FileNotFoundError as exc:
+            if before_write is None:
+                raise
+            raise ViewDependencyError(
+                f"view {view.name}: cannot settle {view.target} in declaration order "
+                f"(missing dependency: {exc})") from exc
         target.parent.mkdir(parents=True, exist_ok=True)
         if view.require_owned_target and not target.exists():
+            if before_write is not None:
+                before_write(view, target, None, content)
             # Do not silently overwrite a file created after preflight.
             with target.open("x", encoding="utf-8") as stream:
                 stream.write(content)
         else:
             _require_owned_target(view, target)
-            if target.exists() and target.read_text(encoding="utf-8") == content:
+            previous = target.read_text(encoding="utf-8") if target.exists() else None
+            if previous == content:
                 continue
-            target.write_text(content, encoding="utf-8")
+            if before_write is not None:
+                before_write(view, target, previous, content)
+            if before_write is None:
+                target.write_text(content, encoding="utf-8")
+            else:
+                # The opted-in source guard proved exact encoded bytes.
+                target.write_bytes(content.encode("utf-8"))
         if view.target not in changed_targets:
             changed.append(view.target)
             changed_targets.add(view.target)
     return changed
+
+
+def _region_relocation(view, path, before, after):
+    """Map unchanged authored lines by the exact generated-body replacement.
+
+    No fuzzy text matching: repeated row/header text is immaterial. The
+    prefix and suffix outside the one registered region must be unchanged,
+    and a tracked occurrence inside its replaced body cannot be relocated.
+    """
+    def body(text):
+        if view.region.startswith("block:"):
+            _, start, end, _ = _block_regions(text, path)[
+                ("block", view.region.removeprefix("block:"))]
+            return start, end
+        start = f"<!-- {view.region}:start -->"
+        end = f"<!-- {view.region}:end -->"
+        if text.count(start) != 1 or text.count(end) != 1:
+            raise ValueError(f"{path}: view {view.name} needs one generated region")
+        first = text.index(start) + len(start)
+        last = text.index(end)
+        if first > last:
+            raise ValueError(f"{path}: view {view.name} has reversed region markers")
+        return first, last
+
+    if before is None or view.region is None:
+        raise ValueError(f"{path}: view {view.name} cannot replace an authored source "
+                         "without a registered generated region")
+    try:
+        start, end = body(before)
+        new_start, new_end = body(after)
+    except KeyError as exc:
+        raise ValueError(f"{path}: view {view.name} lost its generated region") from exc
+    if before[:start] != after[:new_start] or before[end:] != after[new_end:]:
+        raise ValueError(f"{path}: view {view.name} changed bytes outside its generated region")
+
+    def lines(text):
+        offset = 0
+        for number, line in enumerate(text.splitlines(keepends=True), 1):
+            yield number, offset, line
+            offset += len(line)
+
+    final = {offset: (number, line) for number, offset, line in lines(after)}
+    mapped = {}
+    for number, offset, line in lines(before):
+        if offset + len(line) <= start:
+            new_offset = offset
+        elif offset >= end:
+            new_offset = offset + new_end - end
+        else:
+            continue
+        if new_offset in final and final[new_offset][1] == line:
+            mapped[number] = final[new_offset][0]
+
+    def relocate(line):
+        if line not in mapped:
+            raise ValueError(f"{path}:{line}: view {view.name} would change an authored "
+                             "occurrence inside its generated region")
+        return mapped[line]
+
+    return relocate
+
+
+class ViewDependencyError(ValueError):
+    """Ordinary render order cannot settle this generated layout/content."""
+
+
+def _require_settled_views(root, declared, phase):
+    """Read-only consistency guard; do not silently repair a dependency cycle.
+
+    Compare against the same snapshot used for the pass. A non-coordinate
+    dependency that is stale even with that snapshot is not a justification
+    for an extra generation pass.
+    """
+    for view in declared:
+        errors = check_view(view, root, generic=True)
+        if errors:
+            raise ViewDependencyError(
+                f"view {view.name}: cannot settle {view.target} in declaration order "
+                f"({phase}): {'; '.join(errors)}")
+
+
+def _matches_source_pattern(parts, pattern):
+    """Conservative path-only preflight; actual membership uses discovery."""
+    if not pattern:
+        return not parts
+    if pattern[0] == "**":
+        return (_matches_source_pattern(parts, pattern[1:])
+                or bool(parts) and _matches_source_pattern(parts[1:], pattern))
+    return (bool(parts) and fnmatchcase(parts[0], pattern[0])
+            and _matches_source_pattern(parts[1:], pattern[1:]))
+
+
+def _could_be_source(workspace, target):
+    for kind in workspace.record_kinds:
+        directory = workspace.paths[kind.root]
+        if not target.is_relative_to(directory):
+            continue
+        parts = target.relative_to(directory).parts
+        for pattern in kind.files:
+            components = tuple(p for p in pattern.split("/") if p not in {"", "."})
+            if _matches_source_pattern(parts, components):
+                return True
+    return False
+
+
+def _require_source_membership(workspace):
+    # Reuse the frozen discovery rules, not the record loader, module importer
+    # or field/table evaluator. This catches newly admitted physical aliases
+    # as well as ordinary lexical matches.
+    from .config import _read_validator
+    try:
+        validator = _read_validator(workspace.root)
+        _, authored, _ = validator.declaration()
+        actual = validator.discover(workspace.record_kinds, authored)
+    except (OSError, ValueError) as exc:
+        raise ViewDependencyError(f"cannot settle final authored source membership: {exc}") from exc
+    if actual != workspace.sources:
+        raise ViewDependencyError("generated targets changed authored source membership")
+
+
+def _require_input_versions(root, reads, phase):
+    """Refuse a witness whose captured file bytes do not describe this root."""
+    from .config import _workspace_input_digest
+    for path, versions in sorted(reads.items()):
+        if versions != {_workspace_input_digest(root / path)}:
+            raise ViewDependencyError(
+                f"{path}: cannot settle {phase}: captured input changed since it was read")
+
+
+def _view_signature(view):
+    return (view.name, view.sources, view.target, view.region,
+            view.marker_prefix, view.require_owned_target)
+
+
+def _paths_alias(target, other):
+    if target.resolve() == other.resolve():
+        return True
+    return target.exists() and other.exists() and target.samefile(other)
+
+
+def _require_target_transition(workspace, target, sources):
+    """Retain the real authored/generated ownership and physical-alias guards."""
+    root = workspace.root
+    path = target.relative_to(root).as_posix()
+    protected = (root / "otto.toml", root / workspace.config.adapters.module)
+    if any(_paths_alias(target, other) for other in protected):
+        raise ViewDependencyError(f"{path}: cannot rewrite the bound workspace declaration or adapter")
+    if any(path != name and _paths_alias(target, root / name) for name in sources):
+        raise ViewDependencyError(f"{path}: generated target aliases an authored source")
+    if path not in sources and _could_be_source(workspace, target):
+        raise ViewDependencyError(f"{path}: generated target would change authored source membership")
+
+
+def _rebind_registered_views(workspace, current):
+    """Recreate closures against this layout, not a new module or evaluation."""
+    try:
+        rebound, errors = load_views(workspace)
+        if errors:
+            raise ValueError("; ".join(errors))
+        if [_view_signature(v) for v in rebound] != [_view_signature(v) for v in current]:
+            raise ValueError("registered view targets changed during source settlement")
+        _safe_targets(workspace.root, rebound)
+    except (OSError, ValueError) as exc:
+        raise ViewDependencyError(f"cannot settle final view registration: {exc}") from exc
+    return rebound
+
+
+def _sync_declared_sources(workspace, declared, targets, provider):
+    """Keep the ordinary content order, then settle source coordinates.
+
+    The first pass is the existing ordered writer, also witnessing exact
+    source-region changes. Its coordinates are provisional until the layout
+    settles. If they moved, rebind to one coordinate-rebased immutable
+    snapshot and refresh in the SAME order, not source-first order. Refuse
+    unsettled dependencies/layout instead of iterating arbitrary renderers.
+    """
+    root = workspace.root
+    provider.verified_batch()
+    sources = provider.authored_paths()
+
+    def fresh_registry(current):
+        return _rebind_registered_views(workspace, current)
+
+    def witness(current, phase):
+        # Re-registering an existing module cannot refresh values it captured
+        # at initialization. Compare the observed byte versions themselves;
+        # never reload that module (or its declarations/gates) to mask drift.
+        _require_input_versions(root, workspace._adapter_input_reads,
+                                phase + " adapter initialization")
+        _require_settled_views(root, current, phase)
+        # Opted-in direct calls are subject to the same registered witness.
+        # An arbitrary unregistered declaration set has no fresh registration
+        # counterpart and is explicitly refused rather than silently settled.
+        rebound = fresh_registry(current)
+        # Registration may retain inputs in module state (for example an
+        # lru_cache). A later factory invocation need not read them again.
+        # Keep all observed registration versions, not just the latest call.
+        _require_input_versions(root, workspace._registration_input_reads,
+                                phase + " registration inputs")
+        _require_settled_views(root, rebound, phase + " registration witness")
+
+    def sync_ordered(current, *, final=False):
+        edits = []
+
+        def before_write(view, target, previous, content):
+            path = target.relative_to(root).as_posix()
+            _require_target_transition(workspace, target, sources)
+            if path not in sources:
+                return
+            # read_text normalizes CRLF (and bare CR). Never certify those
+            # normalized characters as the actual unchanged outside bytes.
+            if (previous is not None
+                    and target.read_bytes() != previous.encode("utf-8")) or "\r" in content:
+                raise ViewDependencyError(f"{path}: cannot prove exact outside-region bytes")
+            edits.append((path, _region_relocation(view, path, previous, content)))
+            moved = provider.validate_source_edit(path, previous, content, edits)
+            if final and moved:
+                raise ViewDependencyError(
+                    f"{path}: generated region {view.name} would move authored "
+                    "locations again after final rebinding")
+
+        changed = _sync_targets(root, current, targets, before_write=before_write)
+        _require_source_membership(workspace)
+        # Re-register against the provisional coordinates after the ordered
+        # writes, but before authorizing a coordinate refresh. A captured
+        # content dependency cannot be accidentally repaired by rebinding.
+        provisional = (None if final else
+                       lambda: witness(current, "provisional layout"))
+        return changed, provider.apply_relocation(edits, provisional_witness=provisional)
+
+    changed, moved = sync_ordered(declared)
+    if moved:
+        declared = fresh_registry(declared)
+        targets = _safe_targets(root, declared)
+        refreshed, _ = sync_ordered(declared, final=True)
+        changed.extend(refreshed)
+
+    provider.verify_current()
+    witness(declared, "final layout")
+    return list(dict.fromkeys(view.target for view in declared if view.target in changed))
+
+
+@contextmanager
+def _candidate_workspace(workspace, provider, root):
+    """Temporarily bind the already evaluated workspace to a private layout.
+
+    No adapter/module/declaration/identity reload and no gate evaluation.
+    Existing closures retain the very same workspace and canonical batch.
+    Only the filesystem roots of that snapshot are rebound for planning.
+    """
+    original, config = workspace.root, workspace.config
+    paths = MappingProxyType({
+        name: root / path.relative_to(original) for name, path in config.paths.items()})
+    candidate_config = replace(config, paths=paths)
+    boundary = provider.boundary
+    reader = provider._reader if boundary is not None else None
+    boundary_root = boundary.root if boundary is not None else None
+    reader_root = reader.root if reader is not None else None
+    real_findings = provider.certified_findings()
+    module = workspace._module
+    original_file = getattr(module, "__file__", None)
+    if original_file is None:
+        raise ViewDependencyError("cannot settle private layout without adapter file provenance")
+    try:
+        candidate_file = str(root / Path(original_file).resolve().relative_to(original))
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise ViewDependencyError(
+            "cannot settle private layout outside the loaded adapter's workspace") from exc
+    object.__setattr__(workspace, "root", root)
+    object.__setattr__(workspace, "config", candidate_config)
+    try:
+        # The existing module's globals are also the live renderer globals.
+        # Rebind its file anchor during certification, including factory
+        # calls that capture a path and renderers that resolve it on demand.
+        # Never execute its initialization again or discard retained inputs.
+        module.__file__ = candidate_file
+        if boundary is not None:
+            object.__setattr__(boundary, "root", root)
+            reader.root = root
+        yield
+    finally:
+        module.__file__ = original_file
+        if boundary is not None:
+            object.__setattr__(boundary, "root", boundary_root)
+            reader.root = reader_root
+        object.__setattr__(workspace, "config", config)
+        object.__setattr__(workspace, "root", original)
+        # Certification inside the private candidate is not publication.
+        # Keep the real-root diagnostic snapshot on every planning exit.
+        provider._certified_findings = real_findings
+
+
+def _sync_gate_sensitive_layout(workspace, declared, targets, provider):
+    """Plan a C12-sensitive layout before publishing *any* workspace output.
+
+    Only generation that may move an uncertified governed occurrence uses
+    this private candidate. Run the existing ordered writer and bounded
+    coordinate refresh there; a located gate refusal leaves the real
+    workspace entirely untouched. Publish only the already certified target
+    bytes, not a copied tree, and never roll back real files. Unrelated
+    dependency/I/O refusals on the ordinary path retain their old semantics.
+    """
+    from .config import _capture_workspace_inputs, _workspace_input_digest
+    root = workspace.root
+    sources = provider.authored_paths()
+    # Protect the real source/target snapshot as well as the candidate's.
+    watched = sources | {target.relative_to(root).as_posix() for target in targets}
+    versions = {path: {_workspace_input_digest(root / path)} for path in watched}
+    if Path(tempfile.gettempdir()).resolve().is_relative_to(root):
+        raise ViewDependencyError("cannot settle gate-sensitive layout outside the workspace")
+    with tempfile.TemporaryDirectory(prefix="otto-view-layout-") as directory:
+        candidate = Path(directory).resolve() / "workspace"
+        # Keep all ordinary renderer inputs and relative paths available.
+        # Symlinks are copied as links, never followed into another tree.
+        shutil.copytree(root, candidate, symlinks=True)
+        for link in candidate.rglob("*"):
+            if not link.is_symlink():
+                continue
+            destination = Path(os.readlink(link))
+            if destination.is_absolute() and destination.is_relative_to(root):
+                link.unlink()
+                link.symlink_to(candidate / destination.relative_to(root))
+        _require_input_versions(candidate, versions, "candidate source snapshot")
+        # A renderer that uses a captured absolute original path instead of
+        # the bound root may read an older generated dependency. Record those
+        # actual reads and refuse before publication if their bytes differ.
+        with _capture_workspace_inputs(root) as outside_reads:
+            with _candidate_workspace(workspace, provider, candidate):
+                # The initial closures may have captured paths under the
+                # real root. Bind live path readers before the ordered
+                # producer/consumer pass, using this same loaded adapter
+                # and batch; do not clear retained content-read evidence.
+                staged = _rebind_registered_views(workspace, declared)
+                staged_targets = _safe_targets(candidate, staged)
+                changed = _sync_declared_sources(
+                    workspace, staged, staged_targets, provider)
+                candidate_findings = provider.certified_findings()
+        _require_input_versions(candidate, outside_reads, "candidate dependency")
+        _require_input_versions(root, versions, "prepublication source snapshot")
+        targets = _safe_targets(root, declared)
+        planned = {}
+        for view, target in zip(declared, targets):
+            if view.target not in changed or target in planned:
+                continue
+            # Recheck real aliases (including hardlinks that the copy does
+            # not retain), source membership and ownership before ANY write.
+            _require_target_transition(workspace, target, sources)
+            data = (candidate / target.relative_to(root)).read_bytes()
+            if str(candidate).encode("utf-8") in data:
+                raise ViewDependencyError(
+                    f"{view.target}: cannot settle a renderer that publishes the private layout root")
+            if target.is_file() and target.read_bytes() == data:
+                continue
+            planned[target] = (view, data)
+        # All C12 source transitions in both ordered passes have now been
+        # checked. Do not rerender/revalidate a source while publishing.
+        for target, (view, data) in planned.items():
+            _require_owned_target(view, target)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if view.require_owned_target and not target.exists():
+                with target.open("xb") as stream:
+                    stream.write(data)
+            else:
+                target.write_bytes(data)
+        provider.verify_current()
+        _require_source_membership(workspace)
+        # These are now the certified real target/source bytes. Later
+        # registration or content refusal must report their provenance.
+        provider._certified_findings = candidate_findings
+        _require_input_versions(root, workspace._adapter_input_reads,
+                                "published adapter initialization")
+        registered = _rebind_registered_views(workspace, declared)
+        _require_input_versions(root, workspace._registration_input_reads,
+                                "published registration inputs")
+        _require_settled_views(root, registered, "published layout")
+        return list(dict.fromkeys(view.target for view, target in zip(declared, targets)
+                                  if target in planned))
+
+
+def sync(root: Path, declarations=(), *, workspace=None) -> list[str]:
+    root = root.resolve()
+    declared, errors = views_for(root, declarations)
+    if errors:
+        raise ValueError("shared blocks: " + "; ".join(errors))
+    targets = _safe_targets(root, declared)
+    bound = [view._workspace for view in declared if view._workspace is not None]
+    if bound:
+        if workspace is None:
+            workspace = bound[0]
+        if any(other is not workspace for other in bound):
+            raise ViewDependencyError("registered views belong to a different workspace snapshot")
+    provider = getattr(workspace, "_declared_provider", None)
+    if provider is not None:
+        if workspace.root != root:
+            raise ViewDependencyError("registered views belong to a different workspace root")
+        try:
+            # The stronger prepublication obligation belongs to C12, not
+            # general generation. If a target can change an uncertified
+            # row/owner coordinate, certify the entire layout before writes.
+            guarded = provider.uncertified_coordinate_paths()
+            if any(_paths_alias(target, root / path)
+                   for target in targets for path in guarded):
+                return _sync_gate_sensitive_layout(workspace, declared, targets, provider)
+            return _sync_declared_sources(workspace, declared, targets, provider)
+        except (OSError, ValueError) as exc:
+            # Earlier writes need not roll back, but a failed settlement
+            # must not subsequently serve the now-unsettled old snapshot.
+            provider._failure = exc
+            raise
+    return _sync_targets(root, declared, targets)
 
 
 def rebase_links(value: str, from_dir: Path, to_dir: Path) -> str:
@@ -480,35 +908,459 @@ def _render_now(workspace, root: Path) -> str:
     return text[:body_start] + generated + text[body_end:]
 
 
+# --- Declared projections and opt-in Now (DS-5) --------------------------------
+# Projections match subjects and targets by canonical typed RecordRef (kind
+# plus canonical ID), never by a bare ID string. Row backlinks stand alone at
+# the row's own located source and group by owning record. Chronological
+# order uses one normalized axis (RS1.4): zoned values by absolute instant,
+# date-only values anchored at 00:00 UTC for mixed comparison only, and valid
+# unset values after every set value. Raw authored values stay displayed.
+# DS-2 owns the date/lifecycle declarations and DS-3 the located rows; this
+# section only reads them. The default Now above is unchanged.
+
+def chronological_key(raw, *, unset=None, allow_empty_unset=False, location=None):
+    """Return the one normalized ordering key for one authored date value.
+
+    Zoned values compare by absolute instant; date-only values anchor to
+    00:00 UTC on the ordering axis only. A valid unset value (the declared
+    unset word, or an empty value where empty is permitted) sorts after
+    every set value. A blank or otherwise invalid required date is a located
+    refusal at ``location`` when one is given, never an unset entry. Lexical
+    string order and the host timezone are never used.
+    """
+    import datetime as _dt
+
+    from .ids import LocatedError
+    from .lifecycle import parse_declared_date
+
+    unset_key = (1, _dt.datetime.max.replace(tzinfo=_dt.timezone.utc))
+    text = raw.strip() if isinstance(raw, str) else raw
+    if isinstance(text, str) and unset is not None and text == unset:
+        return unset_key
+    if isinstance(text, str) and text == "" and allow_empty_unset:
+        return unset_key
+    try:
+        declared = parse_declared_date(text, roles=("happens",), unset=unset)
+    except (ValueError, TypeError) as exc:
+        if location is not None:
+            raise LocatedError(location, str(exc)) from exc
+        raise ValueError(str(exc)) from exc
+    if declared.unset:
+        return unset_key
+    start = declared.start
+    if isinstance(start, _dt.datetime):
+        instant = start.astimezone(_dt.timezone.utc)
+    else:  # a calendar date: start-of-date anchor, ordering only
+        instant = _dt.datetime(start.year, start.month, start.day,
+                               tzinfo=_dt.timezone.utc)
+    return (0, instant)
+
+
+def _declared_date_key(declared):
+    """Chronological key for an already validated DS-2 ``DeclaredDate``."""
+    import datetime as _dt
+
+    if declared is None or declared.unset:
+        return (1, _dt.datetime.max.replace(tzinfo=_dt.timezone.utc))
+    start = declared.start
+    if isinstance(start, _dt.datetime):
+        return (0, start.astimezone(_dt.timezone.utc))
+    return (0, _dt.datetime(start.year, start.month, start.day,
+                            tzinfo=_dt.timezone.utc))
+
+
+def list_records(batch, kind, *, order=(), date_field=None, unset=None,
+                 allow_empty_unset=False):
+    """Records of one kind in declared order, ties stable, none dropped.
+
+    ``order`` is the declared order source: a sequence of typed RecordRefs
+    (or records). Listed entries follow it exactly and are never re-sorted
+    by ID or raw date string; unlisted entries keep their underlying located
+    sequence after the listed ones. With ``date_field``, entries instead
+    order by the single normalized chronological key of that field (the
+    bound batch's validated date when present, else the raw authored value
+    parsed here), with tied entries retaining the underlying sequence.
+    """
+    rank = {}
+    for index, item in enumerate(order):
+        ref = item.ref if hasattr(item, "ref") else item
+        rank.setdefault(ref, index)
+    if date_field is not None and rank:
+        raise ValueError("declare either an order source or a date field, not both")
+    entries = [record for record in batch.records if record.ref.kind == kind]
+    if date_field is not None:
+        def date_key(record):
+            declared = batch.dates.get(record.ref, {}).get(date_field)
+            if declared is not None:
+                return _declared_date_key(declared)
+            raw = record.fields.get(date_field, "")
+            if raw == "" and date_field in record.empty_occurrences:
+                return chronological_key(raw, unset=unset, allow_empty_unset=True)
+            location = record.field_locations.get(date_field, record.source)
+            return chronological_key(raw, unset=unset,
+                                     allow_empty_unset=allow_empty_unset,
+                                     location=location)
+        entries.sort(key=date_key)  # stable: ties keep the located sequence
+    elif rank:
+        listed = len(rank)
+        entries.sort(key=lambda record: rank.get(record.ref, listed))
+    return tuple(entries)
+
+
+@dataclass(frozen=True)
+class RowReference:
+    """One declared typed row reference: a column naming ``target_kind``."""
+
+    column: str
+    target_kind: str
+    relation: str | None = None
+    role: str | None = None
+
+
+@dataclass(frozen=True)
+class BacklinkEntry:
+    """One record-edge or row backlink at its own canonical source location."""
+
+    owner: object  # the referring RecordRef (the row's owner for row entries)
+    source: object  # SourceLocation: full path and exact line of the referrer
+    relation: str | None = None
+    role: str | None = None
+    record: object = None  # referring Record for owner-level edges
+    row: object = None  # referring LocatedRow for row-only entries
+
+
+_EMPTY_CELL = frozenset({"", "—", "–", "-", "none"})
+_LINK_CELL = re.compile(r"^\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)$")
+
+
+def _row_target(raw, declaration):
+    """Resolve one row cell to a typed RecordRef, or None when it names none.
+
+    A typed ``kind:id`` cell resolves to exactly that kind plus ID. A bare
+    ID resolves only within the declared target kind; it can never match a
+    different kind sharing the same ID. Blank/empty spellings name nothing.
+    """
+    from .ids import RecordRef
+
+    text = raw.strip() if isinstance(raw, str) else ""
+    if text.casefold() in _EMPTY_CELL:
+        return None
+    link = _LINK_CELL.match(text)
+    if link:
+        text = link.group(1).split("#", 1)[0]
+    if ":" in text:
+        prefix, _, _identity = text.partition(":")
+        if re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", prefix):
+            try:
+                return RecordRef.parse(text)
+            except ValueError:
+                return None
+    if not text or any(char.isspace() for char in text):
+        return None
+    return RecordRef(declaration.target_kind, text)
+
+
+def _accepted_projection_rows(batch, rows, *, other_items=False):
+    """Only possession of the canonical row object identifies an occurrence.
+
+    Equal cells, physical location, owner or table name cannot transfer
+    eligibility between separate evaluations or declaration ordinals.
+    """
+    pairs = getattr(batch, "accepted_rows", None)
+    if pairs is None:
+        return rows
+    from .tables import LocatedRow
+    remaining = {id(row): row for _, row in pairs}
+    selected = []
+    for row in rows:
+        if other_items and not isinstance(row, LocatedRow):
+            selected.append(row)
+        elif id(row) in remaining:
+            selected.append(remaining.pop(id(row)))
+    return tuple(selected)
+
+
+def grouped_backlinks(batch, target, *, rows=(), row_references=()):
+    """Backlinks to one typed target, grouped by owning record.
+
+    Owner-level edges and row references stand independently: a row-only
+    reference yields its own entry at the row's full canonical path and line
+    through DS-3's located row, even with no owner-level edge. Multiple rows
+    under one owner stay separate entries and are never collapsed. Groups
+    appear in first-seen owner order; entries keep their input sequence.
+    Matching is by canonical typed RecordRef, so another kind sharing the
+    target's ID never cross-matches.
+    """
+    from .ids import SourceLocation
+
+    by_ref = {record.ref: record for record in batch.records}
+    groups: dict = {}
+
+    def add(entry):
+        groups.setdefault(entry.owner, []).append(entry)
+
+    for edge in batch.relationships:
+        if edge.target == target:
+            add(BacklinkEntry(edge.source,
+                              SourceLocation(edge.source_path, edge.source_line),
+                              edge.kind, edge.role,
+                              record=by_ref.get(edge.source)))
+    for row in _accepted_projection_rows(batch, rows):
+        for declaration in row_references:
+            if declaration.column not in row.cells:
+                continue
+            if _row_target(row.cells[declaration.column], declaration) == target:
+                add(BacklinkEntry(row.owner, row.source, declaration.relation,
+                                  declaration.role, row=row))
+    return {owner: tuple(entries) for owner, entries in groups.items()}
+
+
+@dataclass(frozen=True)
+class CalendarEntry:
+    """One calendar/list entry on the shared chronological axis."""
+
+    raw: str
+    key: tuple
+    record: object = None
+    row: object = None
+
+
+def calendar_entries(items, *, date_of, unset=None, allow_empty_unset=False,
+                     location_of=None, batch=None):
+    """Order records or located rows by the one chronological key.
+
+    ``date_of(item)`` returns the raw authored value. Every entry is kept,
+    tied entries retain their input (located) sequence, valid unset values
+    sort after every set value, and an invalid required date is a located
+    refusal at the record field or row line. Registered row projections
+    supply the canonical batch; the context-free chronology primitive
+    remains available without it.
+    """
+    from .records import Record
+    from .tables import LocatedRow
+
+    entries = []
+    for item in _accepted_projection_rows(batch, items, other_items=True):
+        raw = date_of(item)
+        if isinstance(item, LocatedRow):
+            location, record, row = item.source, None, item
+        elif isinstance(item, Record):
+            location, record, row = item.source, item, None
+        else:
+            location, record, row = None, item, None
+        if location_of is not None:
+            location = location_of(item)
+        key = chronological_key(raw, unset=unset,
+                                allow_empty_unset=allow_empty_unset,
+                                location=location)
+        entries.append(CalendarEntry(raw, key, record=record, row=row))
+    entries.sort(key=lambda entry: entry.key)  # stable: ties retained in order
+    return tuple(entries)
+
+
+def _projection_link(record):
+    label = _now_label(record.title or record.ref.id)
+    return f"[{label}]({quote(record.source.path, safe='/')})"
+
+
+def list_view(workspace, name, target, kind, *, columns=(), order=(),
+              date_field=None, unset=None, allow_empty_unset=False, region=None):
+    """A ``View`` rendering ``list_records`` with raw authored column values."""
+    from .records import load_records
+
+    def render(root):
+        batch = load_records(workspace)
+        lines = []
+        for record in list_records(batch, kind, order=order, date_field=date_field,
+                                   unset=unset, allow_empty_unset=allow_empty_unset):
+            extra = "".join(f"; {column}: {record.fields[column]}"
+                            for column in columns if column in record.fields)
+            lines.append(f"- {_projection_link(record)}{extra}")
+        return "\n".join(lines) + ("\n" if lines else "")
+    return View(name, ("otto.toml",), target, render, region=region)
+
+
+def backlinks_view(workspace, name, target, subject, *, rows=(),
+                   row_references=(), region=None):
+    """A ``View`` rendering grouped backlinks to one typed subject."""
+    from .records import load_records
+
+    def render(root):
+        batch = load_records(workspace)
+        groups = grouped_backlinks(batch, subject, rows=rows,
+                                   row_references=row_references)
+        by_ref = {record.ref: record for record in batch.records}
+        lines = []
+        for owner, entries in groups.items():
+            owner_record = by_ref.get(owner)
+            heading = _projection_link(owner_record) if owner_record else str(owner)
+            lines.append(f"### {heading}")
+            for entry in entries:
+                where = f"{entry.source.path}:{entry.source.line}"
+                if entry.row is not None:
+                    lines.append(f"- row {entry.row.key or ''} at {where}".replace("  ", " "))
+                else:
+                    detail = f" via {entry.relation}" if entry.relation else ""
+                    lines.append(f"- {where}{detail}")
+        return "\n".join(lines) + ("\n" if lines else "")
+    return View(name, ("otto.toml",), target, render, region=region)
+
+
+def calendar_view(workspace, name, target, *, kind=None, date_field=None, rows=(),
+                  date_column=None, unset=None, allow_empty_unset=False, region=None):
+    """A ``View`` rendering calendar entries in normalized chronological order."""
+    from .records import load_records
+
+    def render(root):
+        batch = load_records(workspace)
+        if kind is not None:
+            items = [record for record in batch.records if record.ref.kind == kind]
+            entries = calendar_entries(
+                items, date_of=lambda record: record.fields.get(date_field, ""),
+                unset=unset, allow_empty_unset=allow_empty_unset,
+                location_of=lambda record: record.field_locations.get(
+                    date_field, record.source))
+            lines = [f"- {entry.raw} — {_projection_link(entry.record)}"
+                     for entry in entries]
+        else:
+            entries = calendar_entries(
+                rows, batch=batch,
+                date_of=lambda row: row.cells.get(date_column, ""),
+                unset=unset, allow_empty_unset=allow_empty_unset)
+            lines = [f"- {entry.raw} — {entry.row.owner} "
+                     f"{entry.row.source.path}:{entry.row.source.line}"
+                     for entry in entries]
+        return "\n".join(lines) + ("\n" if lines else "")
+    return View(name, ("otto.toml",), target, render, region=region)
+
+
+def _lifecycle_kinds(workspace):
+    """Kinds declaring lifecycle categories, in declared kind order."""
+    return [kind for kind in workspace.record_kinds
+            if any(binding.type == "lifecycle" and binding.categories
+                   for binding in kind.fields)]
+
+
+def render_now_lifecycle(workspace, root: Path, batch=None) -> str:
+    """Render the opt-in lifecycle Now over every declared lifecycle kind.
+
+    Records whose declared lifecycle category is ``active`` are listed,
+    whatever their kind. The default Now rendering is separate and unchanged.
+    """
+    from .records import _read_source, load_records
+
+    if root.resolve() != workspace.root:
+        raise ValueError("now view must render in its declared workspace")
+    text = (root / "README.md").read_text(encoding="utf-8")
+    regions = _block_regions(text, "README.md")
+    if ("block", "now-lifecycle") not in regions:
+        raise ValueError("README.md: restore the now-lifecycle block marker pair")
+    _, body_start, body_end, _ = regions[("block", "now-lifecycle")]
+    if batch is None:
+        batch = load_records(workspace)
+    kind_order = {kind.name: index for index, kind in enumerate(workspace.record_kinds)}
+    lifecycle_fields = {kind.name: [binding.name for binding in kind.fields
+                                    if binding.type == "lifecycle" and binding.categories]
+                        for kind in _lifecycle_kinds(workspace)}
+    records = sorted(batch.records,
+                     key=lambda record: (kind_order.get(record.ref.kind, 0),
+                                         record.source.path))
+    active, decisions = [], []
+    for record in records:
+        fields = lifecycle_fields.get(record.ref.kind)
+        if not fields:
+            continue
+        if not any(batch.category(record.ref, field) == "active" for field in fields):
+            continue
+        label = _now_label(record.title or record.source.path)
+        active.append(f"- [{label}]({quote(record.source.path, safe='/')})")
+    for record in records:
+        if record.ref.kind != "project":
+            continue
+        label = _now_label(record.title or record.source.path)
+        inputs = (Path(record.source.path).parent / "inputs.md").as_posix()
+        try:
+            open_items = _open_decisions(_read_source(workspace, inputs))
+        except ValueError as exc:
+            raise ValueError(f"{inputs}: {exc}") from exc
+        for decision in open_items:
+            link = f"[{label}]({quote(inputs, safe='/')}#owner-decisions)"
+            decisions.append(f"- {link}: {_now_label(decision)}")
+    generated = (
+        "\n### Active\n\n"
+        + ("\n".join(active) if active else "None.")
+        + "\n\n### Open decisions\n\n"
+        + ("\n".join(decisions) if decisions else "None.")
+        + "\n"
+    )
+    return text[:body_start] + generated + text[body_end:]
+
+
 def _builtin_views(workspace) -> tuple[View, ...]:
-    """A README now marker opts in; existing workspaces need no config change."""
+    """A README now marker opts in; existing workspaces need no config change.
+
+    The default ``now`` block keeps its exact historical rendering. A
+    workspace opts in to the lifecycle Now (DS-5) by carrying a separate
+    ``now-lifecycle`` block marker pair instead of, or beside, it; either
+    block alone leaves the other's bytes unchanged.
+    """
     readme = workspace.root / "README.md"
     if readme.is_symlink() or not readme.is_file():
         return ()
     live = _blank_fences(readme.read_text(encoding="utf-8"))
-    if not any(hit.group(1, 2) == ("block", "now")
-               for hit in BLOCK_MARKER.finditer(live)):
-        return ()
-    return (View("now", ("otto.toml", "project plan.md and inputs.md files"),
-                 "README.md", lambda root: _render_now(workspace, root),
-                 region="block:now"),)
+    blocks = {hit.group(1, 2) for hit in BLOCK_MARKER.finditer(live)}
+    views = []
+    if ("block", "now") in blocks:
+        views.append(View("now", ("otto.toml", "project plan.md and inputs.md files"),
+                          "README.md", lambda root: _render_now(workspace, root),
+                          region="block:now"))
+    if ("block", "now-lifecycle") in blocks:
+        views.append(View("now-lifecycle", ("otto.toml",),
+                          "README.md",
+                          lambda root: render_now_lifecycle(workspace, root),
+                          region="block:now-lifecycle"))
+    return tuple(views)
 
 
 def load_views(workspace) -> tuple[tuple[View, ...], list[str]]:
     """Resolve built-in views and the declared trusted adapter factory."""
     registration = workspace.config.views
+    provider = getattr(workspace, "_declared_provider", None)
+
+    def bind(views):
+        return (tuple(replace(view, _workspace=workspace) for view in views)
+                if provider is not None else tuple(views))
+
     indexes, index_errors = workstream_index_views(
         workspace.root, workspace.skill_config,
         marker_prefix=registration.marker_prefix if registration else None)
     from .templates import vision_summary_view
     builtins = _builtin_views(workspace) + indexes + vision_summary_view(workspace)
     if registration is None:
-        return builtins, index_errors
+        return bind(builtins), index_errors
     declaration = ("views", "register")
     error = lambda message: workspace.source_map.error(declaration, message)
     factory = workspace.export(registration.register, declaration=declaration)
+    from .config import _InputReadProvenanceError, _capture_workspace_inputs
     try:
-        result = factory(workspace)
+        if provider is None:
+            result = factory(workspace)
+        else:
+            with _capture_workspace_inputs(workspace.root) as reads:
+                result = factory(workspace)
+            # Accumulate, rather than replace: cache hits on a subsequent
+            # registration do not establish that the earlier read is fresh.
+            retained = {path: set(versions) for path, versions in
+                        workspace._registration_input_reads.items()}
+            for path, versions in reads.items():
+                retained.setdefault(path, set()).update(versions)
+            object.__setattr__(workspace, "_registration_input_reads", MappingProxyType({
+                path: frozenset(versions) for path, versions in retained.items()}))
+    except (FileNotFoundError, _InputReadProvenanceError) as exc:
+        located = error(f"cannot load adapter {workspace.config.adapters.module}: {exc}")
+        if provider is not None:
+            raise ViewDependencyError(str(located)) from exc
+        raise located from exc
     except Exception as exc:
         raise error(f"cannot load adapter {workspace.config.adapters.module}: {exc}") from exc
     invalid = f"adapter export {registration.register!r} returned an invalid view registry"
@@ -533,7 +1385,7 @@ def load_views(workspace) -> tuple[tuple[View, ...], list[str]]:
             raise error(f"duplicate view name {view.name!r}")
         names.add(view.name)
         configured.append(replace(view, marker_prefix=registration.marker_prefix))
-    return tuple(configured), [*index_errors, *errors]
+    return bind(configured), [*index_errors, *errors]
 
 
 def check_registered(workspace, declared, errors) -> list[str]:

@@ -5,7 +5,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from otto.boards import BoardFormatError, board_types, format_message, issue_types, parse_message
+from otto.boards import (BoardFormatError, board_types, body_form_registry,
+                         format_message, issue_types, parse_message, validate_body_form)
 from otto.config import load_skill_config, load_workspace, read_declaration
 from otto.ids import LocatedError
 
@@ -86,6 +87,43 @@ class BoardConfigTests(unittest.TestCase):
         with self.assertRaisesRegex(BoardFormatError, "unknown board message type 'SURPRISE'"):
             parse_message(MESSAGE.replace("READY-PROOF", "SURPRISE"),
                           extra_types=config.board_type_extensions)
+
+    def test_hb2c_workspace_declarations_supply_forms_without_changing_other_types(self):
+        config = self.load(
+            '[boards.types]\n'
+            'REPORT = "Report.\\n@body-fields: subject, result"\n'
+            'ACK = "Acknowledge."\n').config
+        forms = body_form_registry(config.board_type_extensions)
+        self.assertEqual(set(forms), {"REPORT"})
+        self.assertEqual(forms["REPORT"].required_fields, ("subject", "result"))
+        self.assertEqual(forms["REPORT"].render(), "subject: <value>\nresult: <value>")
+        self.assertEqual(config.board_types["ACK"], "Acknowledge.")
+        message = parse_message(MESSAGE.replace("READY-PROOF", "REPORT")
+                                .replace("Candidate evidence.", "subject: demo\nresult: ok"),
+                                extra_types=config.board_type_extensions)
+        self.assertEqual(validate_body_form(message, extra_types=config.board_type_extensions),
+                         {"subject": "demo", "result": "ok"})
+        with self.assertRaises(TypeError):
+            forms["OTHER"] = forms["REPORT"]
+        self.assertEqual(body_form_registry(self.load().config.board_type_extensions), {})
+
+    def test_hb2c_invalid_required_fields_have_authored_locations(self):
+        for fields in ("", "subject, subject", "Subject", "subject,"):
+            with self.subTest(fields=fields):
+                self.refuse(
+                    f'[boards.types]\nREPORT = "Report.\\n@body-fields: {fields}"',
+                    "REPORT =", "board type 'REPORT' has invalid or duplicate required body fields")
+
+    def test_hb2c_dev_declares_only_selected_message_forms(self):
+        root = Path(__file__).resolve().parents[1] / "dev"
+        forms = body_form_registry(load_workspace(root).config.board_type_extensions)
+        self.assertEqual(set(forms), {"GO", "RESERVE", "READY-PROOF", "MERGED", "RELEASE"})
+        self.assertEqual(forms["GO"].required_fields, ("task", "repository", "base"))
+        self.assertEqual(forms["RESERVE"].required_fields, ("task", "holder", "base"))
+        self.assertEqual(forms["READY-PROOF"].required_fields,
+                         ("repository", "branch", "head", "base", "tests run", "claims left"))
+        self.assertEqual(forms["MERGED"].required_fields, ("task", "head", "proof", "closed"))
+        self.assertEqual(forms["RELEASE"].required_fields, ("task", "reason", "branch", "head"))
 
     def test_loaded_maps_are_immutable(self):
         config = self.load(EXTENSIONS).config

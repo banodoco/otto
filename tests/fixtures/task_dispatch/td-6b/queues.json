@@ -1,0 +1,18 @@
+{
+  "known_red_expired": {
+    "signal": "known-red-expired",
+    "owner": "role:build-owner",
+    "clear": "dispatch.known-red-repaired",
+    "action": "repair-known-red",
+    "due": {"seconds": 1800},
+    "escalation": ["role:build-owner", "orchestrator", "lead", "owner"]
+  },
+  "orchestrator_next_mover": {
+    "signal": "orchestrator-next-mover",
+    "owner": "orchestrator",
+    "clear": "dispatch.next-mover-moved",
+    "action": "finish-named-transition",
+    "due": {"elapsed_opportunities": 2, "role": "orchestrator"},
+    "escalation": ["orchestrator", "lead"]
+  }
+}

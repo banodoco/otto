@@ -24,7 +24,7 @@ def _parser() -> argparse.ArgumentParser:
         epilog=(
             "Commands: new, list, check, views generate, skills build, "
             "skills check, skills install, pipeline list, pipeline show, guidance list, guidance show, "
-            "workstreams, agent-test, transition."
+            "workstreams, agent-test, transition, gh read, gh checks."
         ),
     )
     parser.add_argument("--version", action="store_true", help="show Otto's version")
@@ -84,6 +84,211 @@ def _parser() -> argparse.ArgumentParser:
     from .impact import add_arguments
     add_arguments(impact)
 
+    gh = commands.add_parser("gh", help="read GitHub on the shared token without exhausting it")
+    gh_commands = gh.add_subparsers(dest="gh_command", required=True)
+    gh_read = gh_commands.add_parser("read", help="cached REST read; an unchanged read is free")
+    gh_read.add_argument("endpoint", help="slash-prefixed REST path, e.g. /repos/owner/name/pulls/1")
+    gh_checks = gh_commands.add_parser(
+        "checks", help="one batched rollup of a pull request's checks, not one call per check")
+    gh_checks.add_argument("repository", help="owner/name")
+    gh_checks.add_argument("number", type=int, help="pull request number")
+    gh_checks.add_argument("--watch", action="store_true",
+                           help="poll until the checks finish or --timeout elapses")
+    gh_checks.add_argument("--interval", type=float, default=60.0, metavar="SECONDS",
+                           help="minimum gap between polls while pending (default 60)")
+    gh_checks.add_argument("--timeout", type=float, default=1800.0, metavar="SECONDS",
+                           help="stop watching after this long (default 1800)")
+    gh_checks.add_argument("--json", action="store_true", help="print the rollup as JSON")
+    run = commands.add_parser("run", help="read-only run preparation and start checks")
+    run_commands = run.add_subparsers(dest="run_command", required=True)
+    from .runs import add_arguments as add_run_arguments
+    prepare = run_commands.add_parser("prepare", help="explain a candidate run and its blockers")
+    add_run_arguments(prepare, require_record=False)
+    check_start = run_commands.add_parser("check-start", help="refuse a run whose record mismatches the pinned source")
+    add_run_arguments(check_start, require_record=True)
+    board = commands.add_parser("board", help="read, watch and post to a GitHub issue board")
+    board_commands = board.add_subparsers(dest="board_command", required=True)
+
+    def _board_target(parser):
+        parser.add_argument("--repo", required=True, help="owner/name of the board repository")
+        parser.add_argument("--issue", type=int, required=True, help="root board issue number")
+        parser.add_argument("--run", required=True, help="expected run in the board envelope")
+        parser.add_argument("--board", help="logical board id, when the chain declares one")
+        parser.add_argument("--to", required=True, dest="recipient_role",
+                            help="recipient role to classify messages for")
+        parser.add_argument("--to-session", help="exact recipient session, when bound")
+        parser.add_argument("--cache-dir", type=Path,
+                            help="conditional-request cache directory")
+        parser.add_argument("--trusted-author", action="append",
+                            help="allowlisted GitHub login; repeat for each trusted author")
+        parser.add_argument("--actionable-type", action="append",
+                            help="declared type that may wake this recipient; repeat as needed")
+
+    board_read = board_commands.add_parser(
+        "read", help="read board comments classified for a recipient (read-only)")
+    _board_target(board_read)
+    board_read.add_argument("--scan", action="append", default=[], metavar="ISSUE:COMMENT_ID",
+                            help="observation cursor for one segment; repeatable")
+    board_read.add_argument("--watermark", action="append", default=[],
+                            metavar="ISSUE:COMMENT_ID",
+                            help="pre-launch watermark for one segment; repeatable")
+    board_read.add_argument("--json", action="store_true")
+
+    board_watch = board_commands.add_parser(
+        "watch", help="perform one journalled watch poll; schedule subsequent polls at configured slots")
+    _board_target(board_watch)
+    board_watch.add_argument("--state-dir", type=Path, required=True,
+                             help="existing omp-controller BindingStore directory")
+    board_watch.add_argument("--binding-id", required=True,
+                             help="exact existing controller binding")
+    board_watch.add_argument("--generation", type=int, required=True,
+                             help="expected binding generation; never follows a successor")
+    board_watch.add_argument("--watermark", action="append", default=[],
+                             metavar="ISSUE:COMMENT_ID",
+                             help="pre-launch watermark on first creation; repeatable")
+    board_watch.add_argument("--capture-watermark", action="store_true",
+                             help="on first creation, capture the watermark in BindingStore")
+    board_watch.add_argument("--json", action="store_true")
+
+    board_mark = board_commands.add_parser(
+        "watermark", help="print the per-segment watermark to save before launch (read-only)")
+    board_mark.add_argument("--repo", required=True)
+    board_mark.add_argument("--issue", type=int, required=True)
+    board_mark.add_argument("--run", required=True)
+    board_mark.add_argument("--board")
+    board_mark.add_argument("--cache-dir", type=Path)
+    board_mark.add_argument("--json", action="store_true")
+
+    board_post = board_commands.add_parser(
+        "post", help="post or reconcile one checked message by its stable message_id",
+        epilog=("Requires OTTO_BOARD_SEND_STORE (one absolute authoritative SQLite database "
+                "shared by all callers/clones) and OTTO_BOARD_POSTER (permitted GitHub login). "
+                "Never change message_id to retry an unknown outcome."))
+    board_post.add_argument("--repo", required=True, help="authorized owner/name")
+    board_post.add_argument("--issue", type=int, required=True, help="authorized logical board root issue")
+    board_post.add_argument("--board", help="logical board id; defaults to the registered chain/root")
+    board_post.add_argument("--project",
+                            help="named project whose tasks.md rows a GO/RESERVE/RELEASE task must name; "
+                                 "default is every project in the workspace")
+    board_post.add_argument("--run", required=True, help="authorized run in the envelope")
+    board_post.add_argument("--actor", required=True, help="authorized sender role")
+    board_post.add_argument("--actor-session", required=True, help="authorized sender session")
+    board_post.add_argument("--message-file", required=True, type=Path,
+                            help="complete board envelope and body; '-' reads stdin")
+    board_post.add_argument("--reconcile", action="store_true",
+                            help="read back only; never start a new send")
+    board_post.add_argument("--json", action="store_true", help="print verified provider result")
+
+    board_health = board_commands.add_parser(
+        "health", help="board roster and health signals with workspace settings (HB-4, read-only)")
+    from .health import add_arguments as add_health_arguments
+    add_health_arguments(board_health)
+
+    usage = commands.add_parser(
+        "usage", help="record private model usage and summarise it publicly (HB-5)")
+    from .usage import add_arguments as add_usage_arguments
+    add_usage_arguments(usage)
+
+    host = commands.add_parser(
+        "host", help="host adapter operations (HB-3); exit 0 accepted, 1 refused/unsupported, 3 unknown/blocked")
+    host_commands = host.add_subparsers(dest="host_command", required=True)
+
+    def _host_adapter(parser):
+        parser.add_argument("--adapter", default="omp-relay",
+                            help="host adapter id (only evidenced adapters are registered)")
+        parser.add_argument("--base-url", help="local relay base URL (must match the recorded controller/relay authority)")
+        parser.add_argument("--state-dir", type=Path,
+                            help="authoritative durable relay state; another directory cannot claim the same relay")
+
+    def _host_binding(parser, required=True):
+        parser.add_argument("--binding-id", required=required)
+        parser.add_argument("--generation", type=int,
+                            help="expected binding generation (default 1; never implicitly retargets a successor)")
+        parser.add_argument("--session", default="", help="expected assigned writer session")
+
+    host_cap = host_commands.add_parser(
+        "capabilities", help="advertise only evidenced capabilities for a binding")
+    _host_adapter(host_cap)
+    _host_binding(host_cap, required=False)
+    host_cap.add_argument("--url")
+    host_cap.add_argument("--native-id")
+    host_cap.add_argument("--json", action="store_true")
+
+    host_start = host_commands.add_parser("start", help="start or exactly adopt a session tab")
+    _host_adapter(host_start)
+    _host_binding(host_start)
+    host_start.add_argument("--url", required=True)
+    host_start.add_argument("--run", default="")
+    host_start.add_argument("--actor", default="")
+    host_start.add_argument("--governing-owner", default="",
+                            help="governing custody owner from the trusted assignment")
+    host_start.add_argument("--native-id", default="",
+                            help="explicit native target identity for adoption or verification")
+    host_start.add_argument("--adopt", action="store_true",
+                            help="explicitly adopt the unique exact-URL tab "
+                                 "instead of creating a new tab under this binding")
+    host_start.add_argument("--predecessor-pid", type=int, help="omp-controller: exact stopped predecessor PID")
+    host_start.add_argument("--confirmed-by", default="", help="omp-controller: trusted governing owner")
+    host_start.add_argument("--retirement-evidence", default="")
+    host_start.add_argument("--changes-evidence", default="")
+    host_start.add_argument("--confirmation-evidence", default="")
+    host_start.add_argument("--json", action="store_true")
+
+    controller_serve = host_commands.add_parser("controller-serve", help="run the private foreground OMP RPC supervisor")
+    controller_serve.add_argument("--state-dir", type=Path, required=True)
+    controller_serve.add_argument("--omp-executable", default="omp")
+    controller_serve.set_defaults(adapter="omp-controller", base_url=None)
+    controller_shutdown = host_commands.add_parser("controller-shutdown", help="stop an empty controller supervisor")
+    controller_shutdown.add_argument("--state-dir", type=Path, required=True)
+    controller_shutdown.set_defaults(adapter="omp-controller", base_url=None)
+
+    host_deliver = host_commands.add_parser(
+        "deliver", help="journal then deliver one message; mode wake|resume|queue")
+    _host_adapter(host_deliver)
+    _host_binding(host_deliver)
+    host_deliver.add_argument("--message-id", required=True)
+    host_deliver.add_argument("--digest")
+    host_deliver.add_argument("--text")
+    host_deliver.add_argument("--text-file", type=Path)
+    host_deliver.add_argument("--mode", default="wake", choices=("wake", "resume", "queue"))
+    host_deliver.add_argument("--json", action="store_true")
+
+    host_rec = host_commands.add_parser("reconcile", help="reconcile by marker; never resends")
+    _host_adapter(host_rec)
+    _host_binding(host_rec)
+    host_rec.add_argument("--message-id", required=True)
+    host_rec.add_argument("--digest", required=True)
+    host_rec.add_argument("--json", action="store_true")
+
+    for name, help_text in (("observe", "liveness observation for a binding"),
+                            ("heartbeat", "record a controller heartbeat and observe"),
+                            ("stop", "close a verified owned tab; writer retirement requires separate owner evidence"),
+                            ("artifacts", "retrieve artifacts; absent evidence is unknown")):
+        sub = host_commands.add_parser(name, help=help_text)
+        _host_adapter(sub)
+        _host_binding(sub)
+        sub.add_argument("--json", action="store_true")
+
+    host_restart = host_commands.add_parser(
+        "restart", help="bounded recovery diagnostic; a probe is not a native restart")
+    _host_adapter(host_restart)
+    _host_binding(host_restart)
+    host_restart.add_argument("--kind", default="crash",
+                              choices=("crash", "waiting-resume", "deliberate-resume"))
+    host_restart.add_argument("--cap", type=int, default=3,
+                              help="automatic recovery-attempt cap recorded with the binding (default 3)")
+    host_restart.add_argument("--json", action="store_true")
+
+    host_schedule = host_commands.add_parser(
+        "schedule", help="generate declared slot cadence and launch text; diagnose native readback without installing")
+    _host_adapter(host_schedule)
+    _host_binding(host_schedule)
+    host_schedule.add_argument("--slot-table", type=Path, required=True,
+                               help="normalized declared slot table JSON")
+    host_schedule.add_argument("--readback", type=Path,
+                               help="optional actual native scheduler readback JSON")
+    host_schedule.add_argument("--json", action="store_true")
+
     transition = commands.add_parser("transition", help="validate and apply a named transition")
     transition.add_argument("--dry-run", action="store_true", help="show edits and posts without applying")
     transition.add_argument("name", help="registered transition name")
@@ -99,6 +304,10 @@ def _parser() -> argparse.ArgumentParser:
     transitions_show = transitions_subcommands.add_parser(
         "show", help="show one declared transition source")
     transitions_show.add_argument("name", help="declared transition name")
+
+    _task_views_parser(commands)
+    _task_admission_parser(commands)
+    _task_queue_parser(commands)
 
     for group, description, children in (
         ("views", "manage views", ("generate",)),
@@ -117,6 +326,59 @@ def _parser() -> argparse.ArgumentParser:
                 command.add_argument("record")
 
     return parser
+
+
+def _task_views_parser(parser):
+    """Register `otto task ready|flow|pulse` (TD-4 dispatch views)."""
+    task = parser.add_parser("task", help="dispatch task views over the one snapshot")
+    subcommands = task.add_subparsers(dest="task_command", required=True)
+    for name, help_text in (("ready", "card-check readiness rows with a fix per failing row"),
+                            ("flow", "held by state, capacity and accepted durations"),
+                            ("pulse", "window counts, held states, timelines and flags")):
+        sub = subcommands.add_parser(name, help=help_text)
+        sub.add_argument("scope", nargs="?",
+                         help="canonical scope (workspace:, release:, lane: or project:)")
+        sub.add_argument("--window-seconds", type=int, default=3 * 3600,
+                         help="pulse/flow window length (default 10800)")
+        sub.add_argument("--at", help="window end as an ISO UTC instant (default snapshot time)")
+        sub.add_argument("--json", action="store_true", help="print structured JSON")
+    return task
+
+
+def _task_admission_parser(commands):
+    """Add the TD-2b preview flag to TD-4's existing ready parser."""
+    task = commands.choices["task"]
+    children = next(action for action in task._actions
+                    if isinstance(action, argparse._SubParsersAction))
+    children.choices["ready"].add_argument(
+        "--free", action="store_true", help="preview admission under current slot and capacity limits")
+
+
+def _task_queue_parser(parser):
+    """Register `otto task queue` beside TD-4's read commands (TD-6b).
+
+    Accepts the top-level parser or its command subparsers action (the
+    form `_parser` passes, matching `_task_views_parser`'s call site).
+    """
+    if isinstance(parser, argparse._SubParsersAction):
+        task = parser.choices["task"]
+    else:
+        subparsers = next(action for action in parser._actions
+                          if isinstance(action, argparse._SubParsersAction))
+        task = subparsers.choices["task"]
+    task_subparsers = next(action for action in task._actions
+                           if isinstance(action, argparse._SubParsersAction))
+    queue = task_subparsers.add_parser(
+        "queue", help="role queues: one owning role per open obligation, escalations labelled")
+    queue.add_argument("scope", nargs="?",
+                       help="canonical scope (workspace:, release:, lane: or project:)")
+    queue.add_argument("--owed-by", dest="owed_by",
+                       help="narrow to this owning role (its escalations included)")
+    queue.add_argument("--window-seconds", type=int, default=3 * 3600,
+                       help="pulse window length behind the flags (default 10800)")
+    queue.add_argument("--at", help="observation instant as ISO UTC (default snapshot time)")
+    queue.add_argument("--json", action="store_true", help="print structured JSON")
+    return queue
 
 
 # Setup owns only local file effects. It deliberately does not resolve a
@@ -869,6 +1131,218 @@ def _transitions_inspect(args) -> int:
     return 1
 
 
+def _task_views_dispatch(args, workspace, *, snapshot_provider=None, health_provider=None) -> int:
+    """`otto task ready|flow|pulse`: one snapshot read, then a TD-4 view."""
+    from .dispatch_types import canonical_scope, utc
+    from .dispatch_views import (Window, flow_view, pulse_view, readiness_view,
+                                  render_flow, render_pulse, render_readiness, view_to_dict)
+
+    if snapshot_provider is None and getattr(workspace.config, "dispatch", None) is None:
+        print("task views require a dispatch-opted workspace ([dispatch] in otto.toml)",
+              file=sys.stderr)
+        return 1
+    from .declarations import Invocation
+    arguments = {"at": args.at} if args.task_command == "pulse" and args.at else {}
+    inv_value = Invocation(f"task-{args.task_command}", workspace.root, arguments, workspace=workspace)
+    next_mover_opportunities = None
+    try:
+        if snapshot_provider is not None:
+            snapshot, health = snapshot_provider(workspace), None
+        else:
+            from .declarations import load_rule_registry
+            registry = load_rule_registry(workspace)
+            reader = registry.readers.get("dispatch.snapshot")
+            if reader is None:
+                raise ValueError("dispatch.snapshot reader is not registered")
+            snapshot = reader.func(inv_value).values["snapshot"]
+            health_reader = registry.readers.get("dispatch.health")
+            health = health_reader.func(inv_value) if health_reader is not None else None
+        if health_provider is not None:
+            health = health_provider(workspace)
+        scope = canonical_scope(args.scope or snapshot.scope.workspace)
+        end = utc(args.at) if args.at else snapshot.identity.observed_at
+        window = Window.ending_at(end, args.window_seconds)
+        if snapshot_provider is None and args.task_command == "pulse":
+            from .dispatch_config import load_manifest
+            from .dispatch_ports import read_command_schedule
+            manifest = load_manifest(workspace.root / workspace.config.dispatch.manifest)
+            schedule = read_command_schedule(registry, manifest, inv_value, snapshot, window)
+            next_mover_opportunities = schedule.next_mover_counts()
+    except (ValueError, TypeError, KeyError, AttributeError, OSError) as exc:
+        print(f"task view unavailable: {exc}", file=sys.stderr)
+        return 1
+    health_value = health
+    if args.task_command == "ready":
+        result = readiness_view(snapshot, scope)
+        text = render_readiness(result)
+    elif args.task_command == "flow":
+        result = flow_view(snapshot, scope, window, health=health_value, invocation=inv_value)
+        text = render_flow(result)
+    else:
+        result = pulse_view(snapshot, window, health=health_value, invocation=inv_value,
+                            next_mover_opportunities=next_mover_opportunities)
+        text = render_pulse(result)
+    if args.json:
+        print(json.dumps(view_to_dict(result), ensure_ascii=False, indent=2, sort_keys=True))
+    else:
+        print(text, end="")
+    return 0
+
+
+def _task_admission_dispatch(args, workspace, *, snapshot_provider=None, context_provider=None) -> int:
+    """Read one registered snapshot and verified slot context; never reserve."""
+    from .declarations import Invocation, load_rule_registry
+    from .dispatch_admission import evaluate_admission, plan_to_dict, render_admission
+    from .dispatch_types import canonical_scope, utc
+
+    if snapshot_provider is None and getattr(workspace.config, "dispatch", None) is None:
+        print("task admission requires a dispatch-opted workspace ([dispatch] in otto.toml)",
+              file=sys.stderr)
+        return 1
+    try:
+        invocation = Invocation("task-ready-free", workspace.root, {}, workspace=workspace)
+        registry = None if snapshot_provider is not None and context_provider is not None else load_rule_registry(workspace)
+        if snapshot_provider is not None:
+            snapshot = snapshot_provider(invocation)
+        else:
+            reader = registry.readers.get("dispatch.snapshot")
+            if reader is None:
+                raise ValueError("dispatch.snapshot reader is not registered")
+            snapshot = reader.func(invocation).values["snapshot"]
+        if context_provider is not None:
+            context = context_provider(invocation)
+        else:
+            reader = registry.readers.get("dispatch.admission-context")
+            if reader is None:
+                raise ValueError("verified dispatch.admission-context reader is not registered")
+            context = reader.func(invocation).values["context"]
+        scope = canonical_scope(args.scope or context.tick.scope)
+        if args.at is not None and utc(args.at) != snapshot.identity.observed_at:
+            raise ValueError("admission preview uses the observed current slot, not an arbitrary time")
+        plan = evaluate_admission(snapshot, context, scope)
+        if args.json:
+            print(json.dumps(plan_to_dict(plan), ensure_ascii=False, indent=2, sort_keys=True))
+        else:
+            print(render_admission(plan), end="")
+        return 1 if plan.slot_error else 0
+    except (ValueError, TypeError, KeyError, AttributeError, OSError) as exc:
+        print(f"task admission unavailable: {exc}", file=sys.stderr)
+        return 1
+
+
+def _task_queue_dispatch(args, workspace, *, snapshot_provider=None, health_provider=None,
+                         obligations_provider=None) -> int:
+    """`otto task queue`: one snapshot read, then TD-6b role queues."""
+    from .dispatch_queues import build_queue, entry_to_dict, queue_to_dict, render_queue
+    from .dispatch_types import canonical_scope, utc
+    from .dispatch_views import Window
+
+    if snapshot_provider is None and getattr(workspace.config, "dispatch", None) is None:
+        print("task queue requires a dispatch-opted workspace ([dispatch] in otto.toml)",
+              file=sys.stderr)
+        return 1
+    from .declarations import Invocation
+    arguments = {"at": args.at} if args.at else {}
+    inv_value = Invocation("task-queue", workspace.root, arguments, workspace=workspace)
+    try:
+        obligations = obligations_provider(workspace) if obligations_provider else None
+        known_red_declaration, known_red_rules = None, {}
+        if snapshot_provider is not None:
+            snapshot, health = snapshot_provider(workspace), None
+            if getattr(workspace.config, "dispatch", None) is not None:
+                from .declarations import load_rule_registry
+                from .dispatch_config import load_manifest
+                manifest = load_manifest(
+                    workspace.root / workspace.config.dispatch.manifest)
+                known_red_declaration = manifest.known_red
+                if known_red_declaration is not None:
+                    registry = load_rule_registry(workspace)
+                    for collection in (registry.readers, registry.predicates,
+                                       registry.effects, registry.decisions):
+                        known_red_rules.update(
+                            {name: entry.func for name, entry in collection.items()})
+        else:
+            from .declarations import load_rule_registry
+            from .dispatch_config import load_manifest
+            manifest_path = workspace.root / workspace.config.dispatch.manifest
+            manifest = load_manifest(manifest_path)
+            obligations = manifest.other.get("obligations") or {}
+            known_red_declaration = manifest.known_red
+            registry = load_rule_registry(workspace)
+            reader = registry.readers.get("dispatch.snapshot")
+            if reader is None:
+                raise ValueError("dispatch.snapshot reader is not registered")
+            read = reader.func(inv_value)
+            snapshot = read.values["snapshot"]
+            # Acceptance reads the register through the snapshot ports'
+            # registered rules; the queue reads the same binding here.
+            known_red_rules = getattr(read.values.get("dispatch_ports"),
+                                      "rules", None) or {}
+            health_reader = registry.readers.get("dispatch.health")
+            health = health_reader.func(inv_value) if health_reader is not None else None
+        if health_provider is not None:
+            health = health_provider(workspace)
+        scope = canonical_scope(args.scope or snapshot.scope.workspace)
+        end = utc(args.at) if args.at else snapshot.identity.observed_at
+        window = Window.ending_at(end, args.window_seconds)
+        known_red_entries, known_red_steward, known_red_deciders = (), None, None
+        if known_red_declaration is not None:
+            from collections.abc import Mapping
+            register_rule = known_red_rules.get(
+                known_red_declaration.record_binding)
+            if not callable(register_rule):
+                raise ValueError(
+                    f"known-red register reader "
+                    f"{known_red_declaration.record_binding!r} is not registered; "
+                    "register unknown, queue refused")
+            register = register_rule(inv_value)
+            entries = register.get("entries") if isinstance(register, Mapping) else None
+            deciders = (register.get("authorized_deciders")
+                        if isinstance(register, Mapping) else None)
+            if (not isinstance(entries, (tuple, list))
+                    or deciders is None
+                    or any(not all(hasattr(entry, field) for field in
+                                   ("id", "expires_at", "created_at",
+                                    "repair_owner", "bindings"))
+                           for entry in entries)):
+                raise ValueError(
+                    "known-red register reader returned an invalid register; "
+                    "queue refused")
+            known_red_entries = tuple(entries)
+            known_red_steward = known_red_declaration.steward
+            known_red_deciders = deciders
+        schedule = None
+        if snapshot_provider is None:
+            from .dispatch_ports import read_command_schedule
+            schedule = read_command_schedule(registry, manifest, inv_value, snapshot, window)
+        view = build_queue(snapshot, obligations, now=end, health=health,
+                           window=window, invocation=inv_value,
+                           next_mover_opportunities=(schedule.next_mover_counts() if schedule else None),
+                           elapsed_opportunities=(schedule.deadline_count if schedule else None),
+                           known_red_entries=known_red_entries,
+                           known_red_steward=known_red_steward,
+                           authorized_deciders=known_red_deciders)
+    except (ValueError, TypeError, KeyError, AttributeError, OSError) as exc:
+        print(f"task queue unavailable: {exc}", file=sys.stderr)
+        return 1
+    owed_by = getattr(args, "owed_by", None)
+    if owed_by:
+        entries = view.for_role(owed_by, scope)
+    else:
+        entries = view.for_scope(scope)
+    if args.json:
+        payload = queue_to_dict(view)
+        payload["entries"] = [entry_to_dict(e) for e in entries]
+        payload["scope"] = scope
+        payload["owed_by"] = owed_by
+        print(json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True))
+    else:
+        if not view.complete:
+            print("coverage=unknown")
+        print(render_queue(entries), end="")
+    return 0
+
+
 def _dispatch(args, workspace) -> int:
     if args.command == "transition":
         receipt = transitions.invoke(workspace, args.name, args.arguments, dry_run=args.dry_run)
@@ -881,14 +1355,36 @@ def _dispatch(args, workspace) -> int:
         context = checks.Context(workspace.root, args.base, args.event, args.body_file)
         return checks.run_registry(context, entries, ordered=True)
     if args.command == "views":
-        declared, errors = views.load_views(workspace)
-        if errors:
-            for message in errors:
-                print(message, file=sys.stderr)
-            return 1
-        for target in views.sync(workspace.root, declared):
+        provider = workspace._declared_provider
+        # Evaluate once before writes. The opted-in generator relocates that
+        # outcome snapshot across generated source regions before projections.
+        findings = provider.findings() if provider is not None else []
+        try:
+            declared, errors = views.load_views(workspace)
+            if errors:
+                for message in checks._ordered(findings):
+                    print(f"ERROR declared-tables: {message}")
+                for message in errors:
+                    print(message, file=sys.stderr)
+                return 1
+            changed = views.sync(workspace.root, declared, workspace=workspace)
+        except (OSError, ValueError):
+            # A failed settlement invalidates serving the batch, but not
+            # the diagnostics certified against its latest published source
+            # transition. Do not retry validation or print obsolete locations.
+            latest = provider.certified_findings() if provider is not None else None
+            if latest is not None:
+                findings = latest
+            for message in checks._ordered(findings):
+                print(f"ERROR declared-tables: {message}")
+            raise
+        if provider is not None:
+            findings = provider.findings()
+        for message in checks._ordered(findings):
+            print(f"ERROR declared-tables: {message}")
+        for target in changed:
             print(target)
-        return 0
+        return int(bool(findings))
     if args.command == "skills":
         config = checks.skill_config(workspace)
         if args.subcommand == "check":
@@ -969,6 +1465,326 @@ def _guidance(args) -> int:
     return 0
 
 
+def _gh(args) -> int:
+    from . import gh
+    if args.gh_command == "read":
+        print(json.dumps(gh.read(args.endpoint), ensure_ascii=False, indent=2))
+        return 0
+    rollup = (gh.watch(args.repository, args.number, interval=args.interval, timeout=args.timeout)
+              if args.watch else gh.checks(args.repository, args.number))
+    print(json.dumps(rollup, ensure_ascii=False, indent=2) if args.json
+          else gh.format_rollup(rollup))
+    return gh.STATES[rollup["state"]]
+def _board_marks(values) -> dict:
+    marks = {}
+    for value in values or ():
+        issue, sep, comment = value.partition(":")
+        if (not sep or not issue.isascii() or not issue.isdigit() or int(issue) < 1
+                or not comment.isascii() or not comment.isdigit()):
+            raise ValueError(f"board mark must be ISSUE:COMMENT_ID, got {value!r}")
+        if int(issue) in marks:
+            raise ValueError(f"duplicate board mark for issue {issue}")
+        marks[int(issue)] = int(comment)
+    return marks
+
+
+def _board_post(args) -> int:
+    from . import boards
+    from .boards import parse_message, post_message
+
+    workspace = (load_workspace(args.root, validate_registrations=False)
+                 if (args.root / "otto.toml").is_file() else None)
+    extra_types = workspace.config.board_type_extensions if workspace else {}
+    # HB-2d: read the named project's task rows at write time so a
+    # GO/RESERVE/RELEASE task: naming no existing row is refused before posting.
+    if workspace is not None:
+        projects_dir = workspace.paths.get("kinds.project", args.root / "projects")
+    elif (args.root / "dev" / "projects").is_dir():
+        projects_dir = args.root / "dev" / "projects"
+    else:
+        projects_dir = args.root / "projects"
+    if getattr(args, "project", None):
+        tasks_file = projects_dir / args.project / "tasks.md"
+        if not tasks_file.is_file():
+            raise ValueError(f"unknown project {args.project!r}: no tasks.md at {tasks_file}")
+        task_files = [tasks_file]
+    else:
+        task_files = sorted(projects_dir.glob("*/tasks.md")) if projects_dir.is_dir() else []
+    raw = (sys.stdin.read() if args.message_file == Path("-")
+           else args.message_file.read_text(encoding="utf-8"))
+    message = parse_message(raw, extra_types=extra_types)
+    effect = post_message(args.repo, args.issue, message, run=args.run,
+                          actor=args.actor, actor_session=args.actor_session,
+                          extra_types=extra_types, reconcile=args.reconcile,
+                          logical_board=args.board,
+                          task_row_ids=boards.collect_task_row_ids(task_files))
+    effect.needed()
+    created = effect.apply()
+    result = effect.confirmed_result()
+    if not result:
+        raise ValueError("board operation has no verified provider result; reconcile before retry")
+    if args.json:
+        print(json.dumps(dict(result, created=created is not None), sort_keys=True))
+    else:
+        print(("created: " if created is not None else "confirmed: ") + result["url"])
+    return 0
+
+
+def _board_command(args) -> int:
+    """Read-only observations, or watch through an exact controller binding."""
+    from . import boards
+
+    reader = boards.default_board_reader(cache_dir=args.cache_dir)
+    if args.board_command == "watermark":
+        marks = boards.capture_watermark(
+            reader, repository=args.repo, root_issue=args.issue, run=args.run,
+            logical_board=args.board)
+        if args.json:
+            print(json.dumps({"watermark": {str(k): v for k, v in marks.items()},
+                              "cache": reader.stats}, sort_keys=True))
+        else:
+            for segment, comment_id in marks.items():
+                print(f"issue {segment}: {comment_id}")
+            print(f"cache: requests={reader.stats['requests']} "
+                  f"hits={reader.stats['cache_hits']} misses={reader.stats['cache_misses']}")
+        return 0
+    extra_types = (load_workspace(args.root, validate_registrations=False)
+                   .config.board_type_extensions if (args.root / "otto.toml").is_file() else {})
+    if args.actionable_type:
+        unknown = set(args.actionable_type) - set(boards.board_types(extra_types))
+        if unknown:
+            raise ValueError(f"unknown actionable board types: {', '.join(sorted(unknown))}")
+    policy = {"extra_types": extra_types, "actionable_types": args.actionable_type,
+              "trusted_authors": args.trusted_author}
+    if args.board_command == "read":
+        result = boards.read_board(
+            reader, repository=args.repo, root_issue=args.issue, run=args.run,
+            logical_board=args.board, recipient_role=args.recipient_role,
+            recipient_session=args.to_session,
+            scan=_board_marks(args.scan), watermark=_board_marks(args.watermark), **policy)
+        if args.json:
+            print(json.dumps({
+                "segments": list(result.segments),
+                "proposed_scan": {str(k): v for k, v in result.proposed_scan.items()},
+                "complete": result.complete, "coverage": result.coverage,
+                "cache": result.cache_stats,
+                "messages": [{
+                    "comment_id": m.comment_id, "segment_issue": m.segment_issue,
+                    "author": m.author, "url": m.url,
+                    "classification": m.classification, "reason": m.reason,
+                    "body": m.body,
+                    "provenance": m.provenance.to_dict() if m.provenance else None,
+                    "logical_id": m.logical_id,
+                    "type": m.message.message_type if m.message else None,
+                } for m in result.messages]}, sort_keys=True))
+        else:
+            for m in result.messages:
+                kind = m.message.message_type if m.message else "unparsed"
+                print(f"#{m.comment_id} issue {m.segment_issue} {m.classification} "
+                      f"{kind} {m.logical_id or '-'}: {m.reason}")
+                if m.provenance is not None:
+                    print(f"original: {m.provenance.status}; "
+                          f"created_at={m.provenance.created_at}; updated_at={m.provenance.updated_at}; "
+                          f"sha256={m.provenance.digest}")
+                print(m.body, end="\n" if not m.body.endswith("\n") else "")
+            scan = " ".join(f"{k}:{v}" for k, v in sorted(result.proposed_scan.items()))
+            print(f"proposed scan: {scan or '(none)'}")
+            print(f"cache: requests={result.cache_stats['requests']} "
+                  f"hits={result.cache_stats['cache_hits']} "
+                  f"misses={result.cache_stats['cache_misses']}")
+        return 0
+    # watch
+    from .hosts import Binding, BindingStore
+
+    if not args.to_session:
+        raise ValueError("board watch requires --to-session for the exact controller binding")
+    if not (args.state_dir / "hosts.json").is_file():
+        raise ValueError("board watch requires an existing --state-dir containing hosts.json")
+    if args.capture_watermark and args.watermark:
+        raise ValueError("use either --capture-watermark or --watermark")
+    binding = Binding(args.binding_id, "omp-controller", generation=args.generation,
+                      run=args.run, actor=args.recipient_role, session=args.to_session)
+    state = boards.initial_delivery_state(
+        repository=args.repo, root_issue=args.issue, run=args.run,
+        recipient_role=args.recipient_role, recipient_session=args.to_session,
+        logical_board=args.board, binding_generation=args.generation,
+        watermark=_board_marks(args.watermark))
+    result = boards.watch_board_binding(
+        reader, BindingStore(args.state_dir), binding, state,
+        capture=args.capture_watermark, **policy)
+    if args.json:
+        print(json.dumps({
+            "outcome": result.outcome.status if result.outcome else None,
+            "binding": {"binding_id": binding.binding_id,
+                        "generation": binding.generation, "session": binding.session},
+            "batch": [m.comment_id for m in result.batch],
+            "deliveries": [{"message_id": e.logical_id, "digest": e.digest,
+                            "state": e.state, "receipt": e.receipt}
+                           for e in result.state.journal
+                           if e.classification in (boards.ACTIONABLE, boards.DUPLICATE_LOGICAL)],
+            "frontier": [result.state.frontier_segment,
+                         result.state.frontier_comment_id],
+            "scan": {str(k): v for k, v in result.state.scan.items()},
+            "pending": [e.key for e in result.pending],
+            "conflicts": [e.key for e in result.conflicts],
+            "next_mover": result.next_mover,
+            "cache": result.read.cache_stats}, sort_keys=True))
+    else:
+        for m in result.read.messages:
+            print(f"#{m.comment_id} issue {m.segment_issue} {m.classification}: {m.reason}")
+        print(f"outcome: {result.outcome.status if result.outcome else '(no batch)'}")
+        print(f"frontier: issue {result.state.frontier_segment} "
+              f"comment {result.state.frontier_comment_id}")
+        print(f"pending: {len(result.pending)}")
+        if result.next_mover:
+            print(f"next mover: {result.next_mover}")
+    return 3 if result.pending else 0
+
+
+def _host_command(args) -> int:
+    """`otto host ...` (HB-3). Exit 0 accepted, 1 refused/unsupported, 3 unknown/blocked."""
+    from hashlib import sha256
+    from .hosts import Binding, BindingStore, get_adapter
+    from .hosts.base import DeliveryResult, DeliveryStatus, LivenessStatus
+
+    if not args.state_dir and args.host_command != "capabilities":
+        raise ValueError("--state-dir is required (durable bindings, journal and restart budget)")
+    if args.adapter == "omp-controller" and args.state_dir:
+        args.state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    store = BindingStore(args.state_dir) if args.state_dir else None
+    if args.host_command == "controller-serve":
+        from .hosts.omp_controller import ControllerError, serve_controller
+        try:
+            serve_controller(store, args.omp_executable)
+        except (ControllerError, OSError) as exc:
+            raise ValueError(str(exc)) from exc
+        return 0
+    if args.host_command == "controller-shutdown":
+        from .hosts.omp_controller import ControllerError, OmpControllerAdapter
+        try:
+            OmpControllerAdapter(store=store).shutdown()
+        except (ControllerError, OSError) as exc:
+            raise ValueError(str(exc)) from exc
+        return 0
+    backend = None
+    if args.base_url:
+        from .hosts.omp_relay import CdpRelayBackend
+        backend = CdpRelayBackend(args.base_url)
+    adapter = get_adapter(args.adapter, store=store, backend=backend)
+
+    def binding(required=True):
+        if required and (store is None or store.get_binding(args.binding_id) is None):
+            raise ValueError(f"unknown binding: {args.binding_id} (start it first)")
+        # Never construct a successor identity from the current store head.
+        # The adapter verifies the caller's expected generation/session under
+        # the same lock as the operation; an old invocation cannot retarget.
+        return Binding(args.binding_id or "", args.adapter,
+                       native_id=getattr(args, "native_id", "") or "",
+                       native_url=getattr(args, "url", "") or "",
+                       generation=args.generation if args.generation is not None else 1,
+                       session=args.session)
+
+    def emit(payload, code):
+        if args.json:
+            print(json.dumps(payload, sort_keys=True))
+        else:
+            for key, value in payload.items():
+                print(f"{key}: {value}")
+        return code
+
+    def delivery_code(status):
+        return {DeliveryStatus.ACCEPTED: 0, DeliveryStatus.WOKEN: 0,
+                DeliveryStatus.RESUMED: 0, DeliveryStatus.QUEUED: 0,
+                DeliveryStatus.READ: 0, DeliveryStatus.UNKNOWN: 3}.get(status, 1)
+
+    cmd = args.host_command
+    if cmd == "capabilities":
+        caps = adapter.capabilities(binding(required=False))
+        return emit({"adapter": args.adapter,
+                     "capabilities": {k: v.to_dict() for k, v in caps.items()}}, 0)
+    if cmd == "start":
+        # Pass the caller's actual identity to the adapter; it compares against
+        # the authoritative record under the lifecycle lock. Never mutate the
+        # recorded snapshot or silently substitute conflicting assignment fields.
+        generation = args.generation if args.generation is not None else 1
+        b = Binding(args.binding_id, args.adapter, run=args.run,
+                    actor=args.actor, session=args.session,
+                    governing_owner=args.governing_owner, native_id=args.native_id,
+                    native_url=args.url, generation=generation,
+                    custody="adopted" if args.adopt or args.native_id else "")
+        if args.adapter == "omp-controller":
+            if args.adopt:
+                raise ValueError("omp-controller does not adopt live interactive sessions")
+            b.custody = ""
+            b.native_id = args.native_id or args.session
+            result = adapter.start(b, predecessor_pid=args.predecessor_pid,
+                                   confirmed_by=args.confirmed_by, retirement_evidence=args.retirement_evidence,
+                                   changes_evidence=args.changes_evidence, confirmation_evidence=args.confirmation_evidence)
+        else:
+            result = adapter.start(b)
+        return emit({**result.to_dict(), "native_id": b.native_id,
+                     "url": b.native_url, "owned": b.owned}, delivery_code(result.status))
+    if cmd == "deliver":
+        text = (args.text_file.read_text() if args.text_file
+                else args.text or "")
+        computed = sha256(text.encode()).hexdigest()
+        if args.digest and args.digest != computed:
+            result = DeliveryResult(
+                DeliveryStatus.REFUSED, args.binding_id,
+                message_id=args.message_id, digest=args.digest,
+                reason="supplied digest does not match the submitted text; "
+                       "refusing to deliver under a tampered digest",
+                next_mover="the caller: resend with the digest of the exact "
+                           "text, or omit --digest")
+            return emit(result.to_dict(), 1)
+        digest = args.digest or computed
+        result = adapter.deliver(binding(), args.message_id, digest, text, mode=args.mode)
+        return emit(result.to_dict(), delivery_code(result.status))
+    if cmd == "reconcile":
+        result = adapter.reconcile(binding(), args.message_id, args.digest)
+        return emit(result.to_dict(), delivery_code(result.status))
+    if cmd == "observe":
+        obs = adapter.observe(binding())
+        code = 3 if obs.status in (LivenessStatus.BLOCKED, LivenessStatus.UNKNOWN) else 0
+        return emit(obs.to_dict(), code)
+    if cmd == "heartbeat":
+        obs = adapter.heartbeat(binding(), store)
+        code = 3 if obs.status in (LivenessStatus.BLOCKED, LivenessStatus.UNKNOWN) else 0
+        return emit(obs.to_dict(), code)
+    if cmd == "stop":
+        result = adapter.stop(binding())
+        return emit(result.to_dict(), delivery_code(result.status))
+    if cmd == "artifacts":
+        result = adapter.artifacts(binding())
+        code = 0 if result.status == "retrieved" else 1
+        return emit(result.to_dict(), code)
+    if cmd == "schedule":
+        table = json.loads(args.slot_table.read_text())
+        readback = json.loads(args.readback.read_text()) if args.readback else None
+        payload = adapter.schedule(binding(), table, installed=readback)
+        # A generated plan is successful planning, never native installation.
+        status = payload["installation"]["status"]
+        code = 1 if status == "drift" else (3 if args.readback and status == "unknown" else 0)
+        return emit(payload, code)
+    if cmd == "restart":
+        # The persisted budget gates the actual recovery path: crash
+        # (automatic) recovery is refused before any host operation once
+        # exhausted; deliberate/waiting resumes are not gated or counted.
+        obs, result = adapter.recover(binding(), kind=args.kind, cap=args.cap)
+        payload = obs.to_dict()
+        if result is not None:
+            payload["recovery"] = result.to_dict()
+        if obs.status == LivenessStatus.BLOCKED or \
+                (result is not None and result.status == DeliveryStatus.UNKNOWN):
+            code = 3
+        elif result is not None and result.status == DeliveryStatus.REFUSED:
+            code = 1
+        else:
+            code = 0
+        return emit(payload, code)
+    raise ValueError(f"unknown host command: {cmd}")
+
+
 def main(argv: list[str] | None = None) -> int:
     """Dispatch an Otto command and return its exit status."""
     parser = _parser()
@@ -1008,8 +1824,33 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "impact":
             from .impact import run
             return run(args.root, args, registry_factory=_workspace_registry)
+        if args.command == "gh":
+            return _gh(args)
         if args.command == "transitions":
             return _transitions_inspect(args)
+        if args.command == "run":
+            from .runs import run_command
+            workspace = load_workspace(args.root, validate_registrations=False)
+            return run_command(workspace, args)
+        if args.command == "board":
+            if args.board_command == "post":
+                return _board_post(args)
+            if args.board_command == "health":
+                from .health import run_health_command
+                return run_health_command(args)
+            return _board_command(args)
+        if args.command == "usage":
+            from .usage import run_usage_command
+            return run_usage_command(args)
+        if args.command == "task":
+            workspace = load_workspace(args.root, validate_registrations=False)
+            if args.task_command == "queue":
+                return _task_queue_dispatch(args, workspace)
+            if args.task_command == "ready" and args.free:
+                return _task_admission_dispatch(args, workspace)
+            return _task_views_dispatch(args, workspace)
+        if args.command == "host":
+            return _host_command(args)
         workspace = load_workspace(args.root, validate_registrations=False)
         return _dispatch(args, workspace)
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as exc:

@@ -98,6 +98,12 @@ Use when a fresh ChatGPT session receives **one** accepted packet from the [Orch
 
 **Do not merge task PRs, update `tasks.md` or claim the plan is finished:** those are the Lead's. A row the plan lacks goes in STATUS as a proposal.
 
+## Check the assignment before dispatch
+
+When one task joins several interfaces, group the required examples by operation. Check each group against the actual callable interface at the named base, its permitted edits, conflicts with other writers and a proof that can run on the chosen host. For each allowed and refused case, check the starting state, actor, evidence, rule that admits or rejects it and expected result. If a required result needs an excluded change, resolve the conflict before sending the assignment. Reuse this check when amending it.
+
+The author should preserve pushed progress, collect the related conflicts into one decision request and propose the narrowest fix. Continue independent work within the existing assignment when safe and permitted. Stop any disputed effect. The orchestrator resolves questions inside the delegated scope and sends back a single coherent amendment with proof expectations. A fresh reviewer is not needed to interpret an existing assignment.
+
 ## Dependencies and shared writers
 
 - Scopes overlap when they change the same function, class or contract, not merely the same file. Never run overlapping tasks at once; start the later from what the earlier landed.

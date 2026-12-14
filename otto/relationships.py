@@ -10,9 +10,23 @@ from dataclasses import InitVar, dataclass, field
 from types import MappingProxyType
 from typing import Iterable, Mapping
 
+import re
+
 from .config import DeclarationSourceMap, Workspace
 from .ids import LocatedError, RecordRef, SourceLocation
 from .records import Record, RecordBatch, RelationshipRow
+
+# The built-in external kind (DS-2): an issue identity with no owned file,
+# anchor document or effect target. Its canonical id is the qualified
+# `owner/repo#number` form (a legacy bare decimal number keeps its meaning).
+EXTERNAL_ISSUE_KIND = "issue"
+_EXTERNAL_ISSUE_ID = re.compile(
+    r"^(?:[A-Za-z0-9_.\-]+/[A-Za-z0-9_.\-]+#\d+|\d+)$")
+
+
+def is_external_issue_ref(ref: RecordRef) -> bool:
+    """True for a canonical external issue identity (kind `issue`)."""
+    return ref.kind == EXTERNAL_ISSUE_KIND and _EXTERNAL_ISSUE_ID.fullmatch(ref.id) is not None
 
 
 class RelationshipError(LocatedError):
@@ -101,7 +115,7 @@ class RelationshipSchema:
         The configuration reader owns the closed structural/type checks.
         This boundary owns semantic checks, using its exact declaration map.
         """
-        known = frozenset(record_kinds)
+        known = frozenset(record_kinds) | {EXTERNAL_ISSUE_KIND}
         relations = {}
 
         def refuse(key, message):
@@ -167,7 +181,7 @@ class RelationshipSchema:
         return cls(known, relations, enablers)
 
     def _check_kind(self, kind: str, source: SourceLocation | None = None) -> None:
-        if kind not in self.record_kinds:
+        if kind not in self.record_kinds and kind != EXTERNAL_ISSUE_KIND:
             raise RelationshipError(f"unknown record kind: {kind!r}", source)
 
     def ref(self, kind: str, id: str, *,
@@ -189,6 +203,7 @@ class Relationship:
     source_path: str
     source_line: int | None = None
     schema: InitVar[RelationshipSchema] = field(kw_only=True)
+    declared_membership: bool = field(default=False, kw_only=True)
 
     def __post_init__(self, schema: RelationshipSchema) -> None:
         self._validate(schema)
@@ -222,14 +237,19 @@ class Relationship:
                                     location)
         if self.source_line is not None and self.source_location is None:
             raise RelationshipError(f"{self.kind}: invalid source line {self.source_line!r}")
+        if type(self.declared_membership) is not bool:
+            raise RelationshipError(f"{self.kind}: invalid declared membership marker", location)
+        if self.declared_membership and location is None:
+            raise RelationshipError(f"{self.kind}: declared membership requires a referring source line")
 
     @classmethod
     def from_row(cls, row: RelationshipRow, *, schema: RelationshipSchema) -> Relationship:
         return cls(row.source, row.kind, row.target, row.role, row.source_path,
-                   row.source_line, schema=schema)
+                   row.source_line, schema=schema,
+                   declared_membership=row.declared_membership)
 
     def identity(self) -> tuple[RecordRef, str, RecordRef]:
-        """Role is intentionally excluded: primary+supporting is a conflict."""
+        """Ordinary authored pair identity; role is intentionally excluded."""
         return self.source, self.kind, self.target
 
 
@@ -283,6 +303,16 @@ class RelationshipIndex:
             if ref in locations:
                 raise RelationshipError("duplicate record identity", source)
             locations[ref] = source
+        # A canonical external issue target/source needs no Record: it is
+        # accepted from the edges themselves, with provenance staying on the
+        # referring occurrence. A non-canonical issue ref with no Record is
+        # still an unknown endpoint below.
+        links = tuple(relationships)
+        for link in links:
+            for ref in (link.source, link.target):
+                if ref.kind == EXTERNAL_ISSUE_KIND and ref not in locations \
+                        and is_external_issue_ref(ref):
+                    locations[ref] = None
         object.__setattr__(self, "records", frozenset(locations))
         accepted_enablers = frozenset(enablers)
         policy = schema.enablers
@@ -294,8 +324,8 @@ class RelationshipIndex:
                     raise RelationshipError(policy.invalid_enabler_message, locations.get(ref))
         object.__setattr__(self, "enablers", accepted_enablers)
 
-        links = tuple(relationships)
         identities: set[tuple[RecordRef, str, RecordRef]] = set()
+        memberships = set()
         for link in links:
             link._validate(schema)
             # The adapter decides which records qualify; never infer an
@@ -310,16 +340,28 @@ class RelationshipIndex:
                 raise RelationshipError(
                     f"{link.source_path}: {link.kind} names unknown {missing}",
                     link.source_location)
-            if link.identity() in identities:
+            # Declared rows carry their own located membership identity.
+            # A header edge and several validated listings may coexist;
+            # ordinary duplicate/conflicting authored edges remain illegal
+            # even if a declared membership occurs between them. The
+            # exception is only for explicitly marked located memberships,
+            # never inferred from line differences on ordinary edges.
+            if link.declared_membership:
+                seen = memberships
+                key = (*link.identity(), link.role, link.source_path, link.source_line)
+            else:
+                seen = identities
+                key = link.identity()
+            if key in seen:
                 raise RelationshipError(
                     f"{link.source_path}: duplicate or contradictory {link.kind} "
                     f"{link.source} -> {link.target}", link.source_location)
-            identities.add(link.identity())
+            seen.add(key)
         object.__setattr__(self, "relationships", tuple(sorted(
             links,
             key=lambda e: (e.source.kind, e.source.id, e.kind,
                            e.target.kind, e.target.id, e.role, e.source_path,
-                           e.source_line or 0))))
+                           e.source_line or 0, e.declared_membership))))
 
         for rule in schema.relation_kinds.values():
             for direction, kinds, token in (

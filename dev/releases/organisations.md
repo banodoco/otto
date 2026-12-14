@@ -2,13 +2,13 @@
 
 **Release:** organisations
 
-**Status:** paused
+**Status:** active
 
-**State:** paused. On 8 December 2026 the owner moved its mechanism lane into its own release, [dispatch mechanism](dispatch-mechanism.md), and deferred workspace management and guided organisation design. This release keeps the templates lane and starts after the dispatch mechanism's D1 package, fourth in the [release order](README.md#release-order).
+**State:** Templates is active under the [dispatcher launch](organisations/briefs/templates.md#launch). The project queues record contract reviews and corrections. Prepare SW-7 independently and TM-2 after Shapes R. Integration waits for D1 and the applicable [joins](#joins-with-the-dispatch-mechanism).
 
 **Owner:** POM
 
-**Release lead:** the Otto Lead, `otto-lead` ([session_011EzfW4eY7PeQqSsUYDUeEM](https://claude.ai/code/session_011EzfW4eY7PeQqSsUYDUeEM)), which also leads the [dispatch mechanism](dispatch-mechanism.md).
+**Release lead:** `otto-lead`, the same Lead as [dispatch mechanism](dispatch-mechanism.md), on [#174](https://github.com/banodoco/otto/issues/174).
 
 **Board:** the Lead's board, linked from the [dispatch mechanism](dispatch-mechanism.md) page. The earlier organisations Lead board, [#127](https://github.com/banodoco/otto/issues/127), is history.
 
@@ -18,11 +18,13 @@ This page is the release's master document and the Lead's brief. It holds curren
 
 ## Highlight
 
-Anyone can start a development organisation from Otto alone by choosing a template, and inherit it by pin rather than copying it.
+Choose the software development template, use its defaults and change the settings your workspace needs. Preview upgrades before applying them and keep your declared choices.
 
 ## Intent
 
-An astrid-dev-like organisation runs from Otto alone: a chosen template plus its own product binding, with nothing copied from astrid-dev. astrid-dev's way of working becomes Otto's software development template, inherited by pin and upgraded with a preview. It builds on the [dispatch mechanism](dispatch-mechanism.md)'s commands.
+As the [strategy](../strategy.md) sets out, a team can start with the empty base and choose an operating model later. This release offers one shared software development template alongside Marketing. It builds on the [dispatch mechanism](dispatch-mechanism.md) and packages the practices Otto dev and astrid-dev share. A new workspace can run from the installed pin without either source checkout.
+
+Workspaces own their records, product bindings, local policies and permitted overrides. The template identifies which defaults can change. A check-in recommendation belongs in guidance. Changing the actual cadence requires a host schedule. A workspace setting for earlier board rollover would need the board writer to honor it within the platform limit. An upgrade shows what changed, what stays local and which choices conflict.
 
 The [Otto-only organisation design](../proposals/otto-only-organisation/design.md) holds the reasoning and its independent review. The [vision's gaps](../vision.md#gaps) are what this release bridges. Listing a project here authorizes no run: each lane starts on the owner's go on its brief.
 
@@ -30,8 +32,10 @@ The [Otto-only organisation design](../proposals/otto-only-organisation/design.m
 
 Membership is authored in the lane brief's Relationships table.
 
-- [Software development template](../projects/software-development-template/plan.md): astrid-dev's way of working as a template, with custody from task dispatch and flow. Otto dev, astrid-dev and the next development workspace run on it. It also takes astrid-dev adoption's AD-4, adopting the release and lane workflow, so astrid-dev moves once.
-- [Organisation templates](../projects/organisation-templates/plan.md): its core only: the empty base, `otto new --template`, inheritance by pin and upgrade with a preview, and the marketing template. Publishing outside templates (TM-6) is deferred.
+- [Software development template](../projects/software-development-template/plan.md) supplies shared engineering defaults and uses task dispatch and flow for custody. Otto dev goes first (SW-8). The downstream astrid-dev adoption (SW-9) includes AD-4 so the release and lane workflow moves once. SW-10 tests a fresh workspace and SW-11 starts the next workspace the owner names.
+- The [organisation templates project](../projects/organisation-templates/plan.md) supplies the empty base, `otto new --template`, inheritance by pin, declared overrides, upgrade previews and the marketing template.
+
+The later [independent organisation templates project](../projects/independent-organisation-templates/plan.md) lets a team demonstrate a standalone custom template or fork. That optional proof sits outside T1. Distribution from external repositories (TM-6) remains deferred.
 
 Deferred, in no release (owner, 8 December 2026): [workspace management](../projects/workspace-management/plan.md) and [guided organisation design](../projects/guided-organisation-design/plan.md).
 
@@ -39,21 +43,26 @@ Deferred, in no release (owner, 8 December 2026): [workspace management](../proj
 
 | Lane | Projects, in order | Brief | Board | Orchestrator |
 | --- | --- | --- | --- | --- |
-| templates | organisation templates → software development template | [briefs/templates.md](organisations/briefs/templates.md) | opened at launch | `templates-orchestrator`, the placeholder session [session_011EzfW4goHrw646kS9JkUGY](https://claude.ai/code/session_011EzfW4goHrw646kS9JkUGY); it starts on the owner's launch message |
-| Lead | — | this page | [#127](https://github.com/banodoco/otto/issues/127) | `otto-lead`: the Otto Lead session |
+| templates | organisation templates and software development template | [briefs/templates.md](organisations/briefs/templates.md) | [#133](https://github.com/banodoco/otto/issues/133) | `templates-orchestrator` with `templates-dispatcher` |
+| Lead | — | this page | [#174](https://github.com/banodoco/otto/issues/174) | `otto-lead` |
 
 **One lane:** the two projects build on each other: the software template is a template. The mechanism they build on is the [dispatch mechanism](dispatch-mechanism.md) release.
 
 ## Joins with the dispatch mechanism
 
-This lane builds from Otto main once the slice it needs has landed there.
+The [13 December sequencing decision](https://github.com/banodoco/otto/issues/174#issuecomment-7662586765) permits two isolated candidates before D1. SW-7 needs the SW-1 contract, TM-1 placement and both RS1 dispositions with all repairs closed. M2 already supplied the delivery templates. TM-2 needs the corrected TM-1 contract, resolved RS1, DS-8 and resolved Shapes R on main. A checked HOLD consumes a round. Close its findings, including R1.3, before proceeding.
 
-| Producer slice, landed on main | Consumer | What it unblocks |
+Use the [lane boundaries](organisations/briefs/templates.md#projects-and-order) and separate grants. Keep both cards open and both candidates out of main until D1. Then refresh each against current main, check path ownership again and prove the full card on the exact head before integration. Keep qualification, publication and adoption in their existing order. All other implementation waits for D1 and its own joins. SW-2 also requires TM-4 and TM-5. D2 is the separate dispatch publication for TD-5b. Templates can progress alongside it. Verify the capabilities in each installed pin before relying on them.
+
+| Required slice on main or consumer adoption | Consumer | What it unblocks |
 | --- | --- | --- |
 | Declared workspace shapes DS-2 | Organisation templates TM-3 | Record templates for any kind, on DS's field bindings |
-| Declared transitions DT-2 and DT-3 | Software development template SW-2 | Lifecycle commands as declared transitions |
+| Marketing shapes adoption DS-9 | Organisation templates TM-7 | Rehearse the Marketing template on the adopted shapes |
+| Declared transitions DT-2 and DT-3a/b/c | Software development template SW-2 | Lifecycle commands as declared transitions |
 | Task dispatch and flow TD-3 | Software development template SW-2 | Custody: claim, accept and release |
 | Agent hosts and boards HB-3 | Software development template SW-10 | The clean-room rehearsal on a supported host |
+
+The [Templates lane](organisations/briefs/templates.md#changing-a-plan) rehearses plan changes without widening a grant. TM-5 supplies direct navigation. SW-7 prepares the role guidance independently. SW-8 proves the combined behaviour in Otto dev before T1 and SW-10 checks installed discovery after T1. The [strategy](../strategy.md#keep-plans-usable-as-work-changes) explains the division of responsibility.
 
 ## Cut line
 
@@ -75,14 +84,17 @@ Package numbers are chosen at publication. Each publication is the owner's go on
 
 | Milestone | What must exist first | What it enables |
 | --- | --- | --- |
-| T1: templates | Organisation templates R and software development template R | Otto dev runs on the template (SW-8); Marketing moves onto its template (TM-7); astrid-dev adopts the release and lane workflow (SW-9, once AD-4); the clean-room rehearsal (SW-10) |
+| T1: templates | D1, both template project R verdicts, including candidate rehearsals for TM-7 and SW-8, and owner publication | Owner-authorized switches to the released pin for Otto dev and Marketing, downstream SW-9 and the independent SW-10 rehearsal |
+
+After T1, record Otto dev's live SW-8 switch. SW-10 can run on a supported HB-3 host in parallel with astrid-dev's SW-9. SW-9 supplies the handoff receipt for HB-9, which also requires D1 and its owner's landing ruling. SW-11 follows SW-10 when the owner names the workspace.
 
 ## Qualification
 
 | Promise | Receiver and evidence |
 | --- | --- |
 | A new organisation starts from Otto alone | SW-10: a fresh actor, the shipped front door only, one project through to a published release and a carried item; TM-8: a fresh marketing workspace runs one production and survives an upgrade |
-| Workspaces keep only what is their own | SW-9 receipt: astrid-dev's release and lane workflow comes from the template, and its remaining code is its product binding, each item with a reason |
+| A workspace can keep its own choices through upgrades | TM-4 compares two workspaces across two versions. Preview the changed default, preserve the declared override and authored records, and show that repeating the upgrade changes nothing. |
+| Real workspaces adopt the shared workflow | SW-8 records Otto dev's candidate rehearsal and live pin. SW-9 shows astrid-dev adopting the release and lane workflow once, retaining named local rules and bindings with reasons, and proving rollback. |
 
 Each project's remaining claims come to the Lead, who maps each to a promise, a named remaining check or an explicit limitation.
 
@@ -91,7 +103,7 @@ Each project's remaining claims come to the Lead, who maps each to a promise, a 
 - **Hierarchy:** release → lane brief → project pack → task card; one home per fact, linked upward, and a lower rung may narrow a ruling but never widen it (owner, 5 December 2026).
 - **Slice landing:** a project lands an accepted slice on Otto main (its contract, or merged cards with their focused proof and green CI) so the other lane builds from main. The Lead approves and merges each slice and project PR (owner's go on each brief delegates this; package tags stay with the owner).
 - **Planning on main:** planning is merged to main before it is handed over (owner, 5 December 2026).
-- **Sessions and launches:** the Otto Lead creates the lane orchestrator's Claude cloud session as an idle placeholder when this release resumes, and gives the owner its link with the brief's launch message. A message from the Lead is never a launch or a go (Otto's [operating contract](../../guidance/operating-contract.md#who-decides-what)).
+- **Sessions and launches:** one local orchestrator and one local dispatcher serve both projects. The [lane brief](organisations/briefs/templates.md) supersedes the earlier manager launches. The orchestrator issues each GO. The dispatcher alone launches workers. The Lead verifies custody and merges accepted slices.
 - **astrid-dev:** this release changes nothing in astrid-dev. SW-9 is astrid-dev's change, landed by its owner in one of its releases.
 - **Procedure source:** the [bootstrap](organisations/references/astrid-execution.md) until Otto's release and lane delivery and the Lead and lane procedures (software development template SW-7) are released. This release is their second witness.
 

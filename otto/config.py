@@ -8,7 +8,10 @@ from __future__ import annotations
 
 from bisect import bisect_right
 from dataclasses import dataclass, field, replace
+from contextlib import contextmanager
+from contextvars import ContextVar
 import errno
+import hashlib
 from fnmatch import fnmatchcase
 import importlib.util
 import keyword
@@ -25,6 +28,7 @@ from typing import Callable, Mapping
 
 from .boards import DEFAULT_BOARD_TYPES, DEFAULT_ISSUE_TYPES, board_types, issue_types
 from .checks import CheckPolicy
+from .lifecycle import CATEGORIES, DATE_ROLES
 from .ids import ID_PRESETS, ID_SOURCES, IdPolicy, LocatedError, SourceLocation
 from .skills import (
     SkillConfig, _checkout_relative_path, _legacy_path, _single_name,
@@ -249,6 +253,33 @@ def read_declaration(path: Path, *, display_path: str | None = None
 
 
 @dataclass(frozen=True)
+class FieldBinding:
+    """One declared header field of a record kind (DS-2, both config forms).
+
+    `type` is one of text, one_of, date, date-range, url, ref or lifecycle.
+    A `ref` binding without `relation` is validation-only. A `lifecycle`
+    binding maps authored state words onto the shared categories. Dates
+    declare their role; a range provides starts and ends.
+    """
+
+    name: str
+    type: str = "text"
+    required: bool = False
+    allow_empty: bool = False
+    one_of: tuple[str, ...] = ()
+    ref: str | None = None
+    relation: str | None = None
+    role: str | None = None
+    many: bool = False
+    date_role: str | None = None
+    categories: Mapping[str, str] = field(default_factory=dict)
+
+    def __post_init__(self):
+        object.__setattr__(self, "one_of", tuple(self.one_of))
+        object.__setattr__(self, "categories", MappingProxyType(dict(self.categories)))
+
+
+@dataclass(frozen=True)
 class RecordKind:
     name: str
     root: str
@@ -256,12 +287,19 @@ class RecordKind:
     reader: str = "headers"
     pack: bool = False
     label: str | None = None
+    fields: tuple[FieldBinding, ...] = ()
+    unset: str | None = None
 
     def __post_init__(self):
         # Graph identities keep their stable kind name when a workspace
         # chooses another word for people and agents to use.
         if self.label is None:
             object.__setattr__(self, "label", self.name)
+        object.__setattr__(self, "fields", tuple(self.fields))
+
+    @property
+    def field_bindings(self) -> Mapping[str, FieldBinding]:
+        return MappingProxyType({binding.name: binding for binding in self.fields})
 
 
 @dataclass(frozen=True)
@@ -274,6 +312,8 @@ class Pin:
 class AdapterRegistration:
     module: str
     records: str | None = None
+    tables: str | None = None
+    grandfather: str | None = None
 
 
 @dataclass(frozen=True)
@@ -296,6 +336,11 @@ class TransitionRegistration:
 
 
 @dataclass(frozen=True)
+class DispatchRegistration:
+    manifest: str
+
+
+@dataclass(frozen=True)
 class WorkspaceConfig:
     name: str
     skill_namespace: str
@@ -313,6 +358,16 @@ class WorkspaceConfig:
     board_types: Mapping[str, str] = field(default_factory=lambda: DEFAULT_BOARD_TYPES)
     check_policies: Mapping[str, CheckPolicy] = field(default_factory=lambda: MappingProxyType({}))
     transitions: TransitionRegistration | None = None
+    # External issue endpoint (DS-2): the configured default repository
+    # qualifies unqualified references, and a supplied inventory selects
+    # closed mode. None inventory means open syntactic mode (no live fetch).
+    issue_repository: str | None = None
+    issue_inventory: tuple[str, ...] | None = None
+    dispatch: DispatchRegistration | None = None
+
+    def __post_init__(self):
+        if self.issue_inventory is not None:
+            object.__setattr__(self, "issue_inventory", tuple(self.issue_inventory))
 
     @property
     def issue_type_extensions(self) -> Mapping[str, str]:
@@ -323,6 +378,23 @@ class WorkspaceConfig:
     def board_type_extensions(self) -> Mapping[str, str]:
         return MappingProxyType({name: description for name, description in self.board_types.items()
                                  if name not in DEFAULT_BOARD_TYPES})
+
+
+def parse_local_hook(value: str) -> str:
+    """Return the bare export name named by a `local:<name>` declaration.
+
+    The value is only inspected, never evaluated: anything other than the
+    `local:` prefix followed by one bare identifier (not a keyword) is
+    refused, including qualified names and expression-shaped strings.
+    """
+    if not isinstance(value, str) or not value.startswith("local:"):
+        raise ValueError(f"local hook {value!r} must have the form 'local:<name>'")
+    name = value[len("local:"):]
+    if not name.isidentifier() or keyword.iskeyword(name):
+        raise ValueError(
+            f"local hook {value!r} must name one bare callable export; "
+            "qualified names and expressions are not evaluated")
+    return name
 
 
 @dataclass(frozen=True)
@@ -338,6 +410,9 @@ class Workspace:
     source_map: DeclarationSourceMap
     sources: Mapping[str, tuple[str, ...]]
     _module: ModuleType | None = field(default=None, repr=False, compare=False)
+    _declared_provider: object = field(default=None, init=False, repr=False, compare=False)
+    _adapter_input_reads: Mapping = field(default_factory=dict, init=False, repr=False, compare=False)
+    _registration_input_reads: Mapping = field(default_factory=dict, init=False, repr=False, compare=False)
     skill_config: SkillConfig = field(init=False, repr=False)
 
     def __post_init__(self):
@@ -379,6 +454,14 @@ class Workspace:
     def relation_kinds(self) -> tuple[Mapping, ...]:
         return self.config.relation_kinds
 
+    @property
+    def issue_repository(self) -> str | None:
+        return self.config.issue_repository
+
+    @property
+    def issue_inventory(self) -> tuple[str, ...] | None:
+        return self.config.issue_inventory
+
     def export(self, name: str, *, declaration: KeyPath) -> Callable:
         """Resolve a callable in the already loaded, explicitly named module."""
         try:
@@ -390,6 +473,33 @@ class Workspace:
             raise self.source_map.error(declaration,
                                         f"adapter export {name!r} is missing or not callable")
         return value
+
+    def local_hook(self, value: str, *, declaration: KeyPath) -> Callable:
+        """Resolve a `local:<name>` hook to a callable of the loaded module.
+
+        Only the named bare export of the already-loaded workspace module is
+        resolved; the declaration value is never evaluated and no module is
+        imported from it. An invalid, missing or non-callable name fails
+        closed with a located refusal at the declaration, never a pass.
+        """
+        try:
+            name = parse_local_hook(value)
+        except ValueError as exc:
+            raise self.source_map.error(declaration, str(exc)) from exc
+        if self._module is None:
+            raise self.source_map.error(
+                declaration,
+                f"local hook {value!r} cannot resolve: no workspace module is loaded")
+        try:
+            hook = getattr(self._module, name, None)
+        except Exception as exc:
+            raise self.source_map.error(
+                declaration, f"local hook {value!r} cannot resolve: {exc}") from exc
+        if not callable(hook):
+            raise self.source_map.error(
+                declaration,
+                f"local hook {value!r} does not name a callable export of the workspace module")
+        return hook
 
 
 def _freeze(value):
@@ -576,7 +686,7 @@ class _Validator:
             key = ("kinds", name)
             if not _NAME.fullmatch(name):
                 self.fail(key, f"invalid record kind name {name!r}; expected lowercase kebab-case")
-            self.table(value, key, {"name", "folder", "files", "reader", "pack", "id"}, ("name",))
+            self.table(value, key, {"name", "folder", "files", "reader", "pack", "id", "fields", "unset"}, ("name",))
             label = self.string(value["name"], key + ("name",))
             if label != label.strip() or _CONTROL.search(label):
                 self.fail(key + ("name",), f"{self.label(key)}.name must be a trimmed single-line name")
@@ -598,14 +708,23 @@ class _Validator:
                          "source": "adapter" if reader == "adapter" else "parent" if folder else "stem",
                          **policy}
             record_key = ("record_kinds", len(records))
-            records.append({"name": name, "root": root,
-                            "files": ["*/plan.md"] if folder else value["files"],
-                            "reader": reader, "pack": value.get("pack", folder)})
+            normalized = {"name": name, "root": root,
+                          "files": ["*/plan.md"] if folder else value["files"],
+                          "reader": reader, "pack": value.get("pack", folder)}
+            if "fields" in value:
+                normalized["fields"] = value["fields"]
+            if "unset" in value:
+                normalized["unset"] = value["unset"]
+            records.append(normalized)
             self._kind_labels[name] = label
             alias(record_key, key)
             alias(record_key + ("name",), key)
             alias(record_key + ("root",), location)
             alias(record_key + ("files",), location)
+            if "fields" in value:
+                alias(record_key + ("fields",), key + ("fields",))
+            if "unset" in value:
+                alias(record_key + ("unset",), key + ("unset",))
             alias(("paths", root), location)
             alias(("ids", name), key + ("id",))
         self.source = DeclarationSourceMap(self.source.path, MappingProxyType(locations))
@@ -613,12 +732,110 @@ class _Validator:
         del self.data["kinds"]
         return self.data
 
+    def field_bindings(self, raw, key: KeyPath) -> tuple[FieldBinding, ...]:
+        """Parse one kind's declared header fields (DS-2, both config forms)."""
+        table = self.table(raw, key)
+        result = []
+        for name, value in table.items():
+            where = key + (name,)
+            if (not isinstance(name, str) or not name.strip() or name != name.strip()
+                    or "\n" in name or "\r" in name or _CONTROL.search(name)
+                    or "*" in name or ":" in name):
+                self.fail(where, f"invalid declared field name {name!r}")
+            binding_table = self.table(value, where, {
+                "type", "required", "allow_empty", "one_of", "ref", "relation",
+                "role", "many", "date_role", "categories"})
+            declared_type = None
+            if "type" in binding_table:
+                declared_type = self.string(binding_table["type"], where + ("type",), nonempty=False)
+                if declared_type not in ("text", "one_of", "date", "date-range", "url", "ref", "lifecycle"):
+                    self.fail(where + ("type",),
+                              f"unknown field type {declared_type!r} for field {name!r}")
+            required = self.boolean(binding_table.get("required", False), where + ("required",)) \
+                if "required" in binding_table else False
+            allow_empty = self.boolean(binding_table.get("allow_empty", False), where + ("allow_empty",)) \
+                if "allow_empty" in binding_table else False
+            many = self.boolean(binding_table.get("many", False), where + ("many",)) \
+                if "many" in binding_table else False
+            one_of = ()
+            if "one_of" in binding_table:
+                one_of = self.strings(binding_table["one_of"], where + ("one_of",))
+                if not one_of:
+                    self.fail(where + ("one_of",), f"field {name!r} one_of must be nonempty")
+                if len(set(one_of)) != len(one_of):
+                    self.fail(where + ("one_of",), f"field {name!r} one_of repeats a value")
+            ref = self.string(binding_table["ref"], where + ("ref",), nonempty=False) \
+                if "ref" in binding_table else None
+            relation = self.string(binding_table["relation"], where + ("relation",), nonempty=False) \
+                if "relation" in binding_table else None
+            role = self.string(binding_table["role"], where + ("role",), nonempty=False) \
+                if "role" in binding_table else None
+            date_role = self.string(binding_table["date_role"], where + ("date_role",), nonempty=False) \
+                if "date_role" in binding_table else None
+            categories = {}
+            if "categories" in binding_table:
+                raw_categories = self.table(binding_table["categories"], where + ("categories",))
+                for word, category in raw_categories.items():
+                    cat_where = where + ("categories", word)
+                    if not isinstance(word, str) or not word.strip():
+                        self.fail(cat_where, f"field {name!r} categories need nonempty state words")
+                    category = self.string(category, cat_where, nonempty=False)
+                    if category not in CATEGORIES:
+                        self.fail(cat_where,
+                                  f"field {name!r} category {category!r} is not one of {', '.join(CATEGORIES)}")
+                    categories[word] = category
+            if declared_type is None:
+                if ref is not None:
+                    declared_type = "ref"
+                elif "one_of" in binding_table:
+                    declared_type = "one_of"
+                elif categories:
+                    declared_type = "lifecycle"
+                elif date_role is not None:
+                    declared_type = "date"
+                else:
+                    declared_type = "text"
+            # Closed per-type key discipline.
+            if declared_type != "one_of" and one_of:
+                self.fail(where + ("one_of",), f"one_of is only valid for one_of field {name!r}")
+            if declared_type == "one_of" and not one_of:
+                self.fail(where, f"one_of field {name!r} requires one_of values")
+            if declared_type == "ref":
+                if not ref:
+                    self.fail(where, f"ref field {name!r} requires ref (the target kind, or 'issue')")
+            elif ref is not None or relation is not None or role is not None or many:
+                self.fail(where, f"ref/relation/role/many are only valid for ref field {name!r}")
+            if relation is not None and declared_type != "ref":
+                self.fail(where + ("relation",), f"relation is only valid for ref field {name!r}")
+            if declared_type == "lifecycle":
+                if not categories:
+                    self.fail(where, f"lifecycle field {name!r} requires a nonempty categories map")
+            elif categories:
+                self.fail(where + ("categories",), f"categories is only valid for lifecycle field {name!r}")
+            if declared_type == "date":
+                if date_role is None:
+                    self.fail(where, f"date field {name!r} requires date_role ({', '.join(DATE_ROLES)})")
+                if date_role not in DATE_ROLES:
+                    self.fail(where + ("date_role",),
+                              f"date field {name!r} date_role {date_role!r} is not one of {', '.join(DATE_ROLES)}")
+            elif declared_type == "date-range":
+                if date_role is not None:
+                    self.fail(where + ("date_role",),
+                              f"date-range field {name!r} provides starts and ends; date_role is not declared")
+            elif date_role is not None:
+                self.fail(where + ("date_role",), f"date_role is only valid for date field {name!r}")
+            if many and declared_type != "ref":
+                self.fail(where + ("many",), f"many is only valid for ref field {name!r}")
+            result.append(FieldBinding(name, declared_type, required, allow_empty, one_of,
+                                       ref, relation, role, many, date_role, categories))
+        return tuple(result)
+
     def records(self, raw) -> tuple[RecordKind, ...]:
         result = []
         seen = set()
         for i, value in enumerate(self.tables(raw, ("record_kinds",))):
             key = ("record_kinds", i)
-            self.table(value, key, {"name", "root", "files", "reader", "pack"},
+            self.table(value, key, {"name", "root", "files", "reader", "pack", "fields", "unset"},
                        ("name", "root", "files", "reader"))
             name = self.string(value["name"], key + ("name",))
             if not _NAME.fullmatch(name):
@@ -642,9 +859,43 @@ class _Validator:
                 self.fail(key + ("reader",),
                           f"unknown reader {reader!r}; expected headers, frontmatter or adapter")
             pack = self.boolean(value.get("pack", False), key + ("pack",))
+            bindings = self.field_bindings(value.get("fields", {}), key + ("fields",))
+            unset = self.string(value["unset"], key + ("unset",)) if "unset" in value else None
+            if unset is not None and ("\n" in unset or "\r" in unset):
+                self.fail(key + ("unset",), f"record kind {name} unset word must be one line")
             result.append(RecordKind(name, root, tuple(dict.fromkeys(files)), reader, pack,
-                                     self._kind_labels.get(name)))
+                                     self._kind_labels.get(name), bindings, unset))
         return tuple(result)
+
+    def bind_field_references(self, kinds, relations) -> None:
+        """Cross-check declared refs/relations against kinds and relation kinds."""
+        known = {kind.name for kind in kinds} | {"issue"}
+        declared = {}
+        for i, raw in enumerate(relations):
+            declared[raw["name"]] = (i, raw)
+        for kind in kinds:
+            for binding in kind.fields:
+                where = ("record_kinds", [k.name for k in kinds].index(kind.name), "fields", binding.name)
+                if binding.type != "ref":
+                    continue
+                if binding.ref not in known:
+                    self.fail(where + ("ref",),
+                              f"field {binding.name!r} of kind {kind.name!r} references unknown kind {binding.ref!r}")
+                if binding.relation is None:
+                    if binding.role is not None:
+                        self.fail(where + ("role",),
+                                  f"field {binding.name!r} declares a role without a relation")
+                    continue
+                if binding.relation not in declared:
+                    self.fail(where + ("relation",),
+                              f"field {binding.name!r} names unknown relation kind {binding.relation!r}")
+                _, raw = declared[binding.relation]
+                if kind.name not in raw.get("sources", ()) or binding.ref not in raw.get("targets", ()):
+                    self.fail(where + ("relation",),
+                              f"relation {binding.relation!r} does not run from {kind.name!r} to {binding.ref!r}")
+                if binding.role is not None and binding.role not in raw.get("roles", ()):
+                    self.fail(where + ("role",),
+                              f"relation {binding.relation!r} has no role {binding.role!r}")
 
     def ids(self, raw, kinds: tuple[RecordKind, ...]) -> Mapping[str, IdPolicy]:
         self.table(raw, ("ids",))
@@ -741,14 +992,17 @@ class _Validator:
         adapter_path = None
         if "adapters" in data:
             key = ("adapters",)
-            raw = self.table(data["adapters"], key, {"module", "records"})
+            raw = self.table(data["adapters"], key, {"module", "records", "tables", "grandfather"})
+            if "grandfather" in raw and "tables" not in raw:
+                self.fail(key + ("grandfather",), "adapters.grandfather requires adapters.tables")
             if "module" not in raw:
                 if any(kind.reader == "adapter" for kind in kinds):
                     self.fail(key, "adapter record kinds require adapters.module and adapters.records")
                 transition_raw = data.get("transitions") if isinstance(data.get("transitions"), dict) else {}
                 needs_adapter = (isinstance(transition_raw, dict)
                                  and any(name in transition_raw for name in ("register", "rules")))
-                if "records" in raw or "checks" in data or "views" in data or needs_adapter:
+                if (any(name in raw for name in ("records", "tables", "grandfather"))
+                        or "checks" in data or "views" in data or needs_adapter):
                     self.fail(key, "registrations require adapters.module")
                 self.table(raw, key, required=("module",))
             module = self.string(raw["module"], key + ("module",))
@@ -757,7 +1011,11 @@ class _Validator:
                 self.fail(key + ("module",), "adapters.module must name a .py file inside the workspace")
             records = (self.export_name(raw["records"], key + ("records",))
                        if "records" in raw else None)
-            adapters = AdapterRegistration(module, records)
+            tables = (self.export_name(raw["tables"], key + ("tables",))
+                      if "tables" in raw else None)
+            grandfather = (self.export_name(raw["grandfather"], key + ("grandfather",))
+                           if "grandfather" in raw else None)
+            adapters = AdapterRegistration(module, records, tables, grandfather)
         if any(kind.reader == "adapter" for kind in kinds) and (not adapters or not adapters.records):
             self.fail(("adapters",), "adapter record kinds require adapters.module and adapters.records")
         if "checks" in data:
@@ -986,15 +1244,20 @@ class _Validator:
             result[id] = CheckPolicy(**policy)
         return MappingProxyType(result)
 
-    def vocabulary(self, section: str, resolve: Callable) -> Mapping[str, str]:
+    def vocabulary(self, section: str, resolve: Callable, extra=()) -> Mapping[str, str]:
         key = (section,)
-        table = self.table(self.data.get(section, {}), key, {"types"})
+        table = self.table(self.data.get(section, {}), key, {"types", *extra})
         key += ("types",)
         extensions = self.table(table.get("types", {}), key)
         resolved = resolve()
         for name, description in extensions.items():
             try:
                 resolved[name] = resolve({name: description})[name]
+                if section == "boards":
+                    # Validate the optional field declaration at its authored
+                    # type location, using the same registry as post/read.
+                    from .boards import body_form_registry
+                    body_form_registry({name: description})
             except ValueError as exc:
                 self.fail(key + (name,), str(exc))
         return MappingProxyType(resolved)
@@ -1004,7 +1267,7 @@ class _Validator:
         data = self.table(self.data, (), {
             "version", "otto", "workspace", "paths", "ids", "record_kinds", "kinds",
             "relation_kinds", "adapters", "checks", "views", "transitions", "skills", "link_anchors",
-            "issues", "boards", "check_policies", "guidance", "delivery"},
+            "issues", "boards", "check_policies", "guidance", "delivery", "dispatch"},
             ("version", "workspace"))
         if type(data["version"]) is not int:
             self.fail(("version",), "version must be an integer")
@@ -1036,23 +1299,99 @@ class _Validator:
         skills = replace(skills, workspace_name=name, replacements=pairs,
                          declared_pin=(pin.commit, pin.tag) if pin else None)
         pattern = self.link_anchor_target_pattern()
+        self.bind_field_references(kinds, relations)
+        issue_repository, issue_inventory = self.issue_endpoint()
         config = WorkspaceConfig(name, namespace, paths, ids, kinds, relations,
                                  pin, adapters, checks, views, skills,
                                  link_anchor_target_pattern=pattern,
-                                 issue_types=self.vocabulary("issues", issue_types),
+                                 issue_types=self.vocabulary("issues", issue_types,
+                                                             ("repository", "inventory")),
                                  board_types=self.vocabulary("boards", board_types),
-                                 check_policies=self.check_policies(), transitions=transitions)
+                                 check_policies=self.check_policies(), transitions=transitions,
+                                 issue_repository=issue_repository,
+                                 issue_inventory=issue_inventory,
+                                 dispatch=self.dispatch_registration(data["dispatch"], transitions)
+                                 if "dispatch" in data else None)
         return config, authored, adapter_path
+
+    def dispatch_registration(self, raw, transitions):
+        key = ("dispatch",)
+        table = self.table(raw, key, {"manifest"}, ("manifest",))
+        authored = self.string(table["manifest"], key + ("manifest",))
+        path = self.path(authored, key + ("manifest",), allow_dot=False)
+        if transitions is None or transitions.directory is None or transitions.rules is None:
+            self.fail(key, "dispatch requires a declared transitions directory and rules registration")
+        directory = (self.root / transitions.directory).resolve()
+        try:
+            relative = path.resolve().relative_to(directory)
+        except ValueError:
+            self.fail(key + ("manifest",), "dispatch manifest must be beneath the transitions directory")
+        if len(relative.parts) < 2 or path.suffix != ".toml" or not path.is_file():
+            self.fail(key + ("manifest",), "dispatch manifest must be a nested TOML file, not a transition command")
+        from .dispatch_config import load_manifest
+        from .dispatch_ports import validate_board_forms
+        manifest = load_manifest(path, display_path=authored)
+        try:
+            validate_board_forms(manifest.forms, self.data.get("boards", {}).get("types", {}))
+        except ValueError as exc:
+            self.fail(key + ("manifest",), str(exc))
+        return DispatchRegistration(authored)
+
+    def issue_endpoint(self):
+        """Read the external issue endpoint declaration (DS-2).
+
+        `[issues] repository` is the configured default repository that
+        qualifies unqualified `#123` references. `[issues] inventory`, when
+        supplied (even empty), selects closed mode: references outside the
+        canonical inventory are refused. Absent inventory is open mode.
+        """
+        key = ("issues",)
+        raw = self.table(self.data.get("issues", {}), key, {"types", "repository", "inventory"})
+        repository = None
+        if "repository" in raw:
+            repository = self.string(raw["repository"], key + ("repository",), nonempty=False)
+            if not re.fullmatch(r"[A-Za-z0-9_.\-]+/[A-Za-z0-9_.\-]+", repository):
+                self.fail(key + ("repository",),
+                          f"issues.repository {repository!r} must look like 'owner/repo'")
+        inventory = None
+        if "inventory" in raw:
+            entries = self.strings(raw["inventory"], key + ("inventory",), nonempty=False)
+            canonical = []
+            for index, entry in enumerate(entries):
+                where = key + ("inventory", index)
+                text = entry.strip()
+                qualified = re.fullmatch(r"([A-Za-z0-9_.\-]+)/([A-Za-z0-9_.\-]+)#(\d+)", text)
+                unqualified = re.fullmatch(r"#(\d+)", text)
+                if qualified:
+                    canonical.append(f"{qualified.group(1)}/{qualified.group(2)}#{int(qualified.group(3))}")
+                elif unqualified and repository is not None:
+                    canonical.append(f"{repository}#{int(unqualified.group(1))}")
+                else:
+                    self.fail(where, f"issues.inventory entry {entry!r} must be 'owner/repo#number'"
+                                     + ("" if repository else " or '#number' with issues.repository"))
+            inventory = tuple(dict.fromkeys(canonical))
+        return repository, inventory
 
     def validate(self, *, validate_registrations=True) -> Workspace:
         config, authored, adapter_path = self.declaration()
         sources = self.discover(config.record_kinds, authored)
         adapters, checks, views = config.adapters, config.checks, config.views
-        module = (_load_adapter(self.root, adapter_path, adapters.module, self.source)
+        captured_inputs = {} if adapters and adapters.tables is not None else None
+        module = (_load_adapter(self.root, adapter_path, adapters.module, self.source,
+                                captured_inputs=captured_inputs)
                   if adapters else None)
         result = Workspace(self.root, config, self.source, sources, module)
+        if captured_inputs is not None:
+            object.__setattr__(result, "_adapter_input_reads", MappingProxyType(captured_inputs))
         if adapters and adapters.records:
             result.export(adapters.records, declaration=("adapters", "records"))
+        if adapters and adapters.tables is not None:
+            # One provider per loaded workspace, including the workspace passed
+            # to trusted factories and their renderers. No opt-in, no cache.
+            from .checks import _DeclaredBatchProvider
+            provider = _DeclaredBatchProvider(result)
+            object.__setattr__(result, "_declared_provider", provider)
+            provider.load_declarations()
         if validate_registrations and checks:
             result.export(checks.register, declaration=("checks", "register"))
         if validate_registrations and views:
@@ -1126,8 +1465,195 @@ def _discover_pattern(root: Path, directory: Path, pattern: str,
     yield from walk(directory, 0, {contained(directory)})
 
 
+# Observe ordinary file reads during opted-in adapter initialization,
+# view registration and bounded layout certification. The audit hook is
+# inert outside those contexts. Nested observers keep the real-root
+# witness active during registration against a private candidate root.
+_input_read_capture = ContextVar("otto_input_read_capture", default=())
+_input_audit_installed = False
+_relative_open_origin = ContextVar("otto_relative_open_origin", default=None)
+_native_os_open = os.open
+
+
+class _InputReadProvenanceError(ValueError):
+    """The actual origin of an observed input cannot be certified."""
+
+
+def _directory_open_origin(dir_fd):
+    """Resolve the directory represented by a live descriptor, or refuse.
+
+    The open audit event does not include dir_fd. Never substitute cwd for
+    that descriptor. On systems without a usable descriptor path witness,
+    fail closed instead of certifying a guessed dependency.
+    """
+    try:
+        if dir_fd is None:
+            return Path.cwd()
+        info = os.fstat(dir_fd)
+        if not stat.S_ISDIR(info.st_mode):
+            raise ValueError("not a directory descriptor")
+        candidates = []
+        if sys.platform == "darwin":
+            # Darwin's /dev/fd entries are not pathname symlinks. Use the
+            # kernel's descriptor-path query with its MAXPATHLEN (1024)
+            # buffer; never treat an empty, relative or truncated result
+            # as a pathname witness.
+            try:
+                import fcntl
+                raw = fcntl.fcntl(dir_fd, fcntl.F_GETPATH, b"\0" * 1024)
+                name, terminator, _ = raw.partition(b"\0")
+                if terminator and name:
+                    path = Path(os.fsdecode(name))
+                    if path.is_absolute():
+                        candidates.append(path)
+            except (ImportError, AttributeError, OSError, TypeError, ValueError):
+                pass
+        candidates.extend(Path(fd_root) / str(dir_fd)
+                          for fd_root in ("/proc/self/fd", "/dev/fd"))
+        for candidate in candidates:
+            try:
+                directory = candidate.resolve(strict=True)
+                named = directory.stat()
+            except (OSError, RuntimeError, ValueError):
+                continue
+            # All pathname mechanisms, including F_GETPATH, must still
+            # prove that the name identifies the actual directory opened.
+            if (stat.S_ISDIR(named.st_mode)
+                    and (named.st_dev, named.st_ino) == (info.st_dev, info.st_ino)):
+                return directory
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise _InputReadProvenanceError(
+            f"cannot establish directory-relative input read provenance: {exc}") from exc
+    raise _InputReadProvenanceError(
+        "cannot establish directory-relative input read provenance for directory descriptor")
+
+
+def _witnessed_os_open(path, flags, mode=0o777, *, dir_fd=None):
+    """Supply the origin omitted by Python's ordinary os.open audit event.
+
+    Preserve the actual open operation and its dir_fd; only carry its
+    proven relative base to the existing observer. An alias imported
+    during capture remains inert when there is no active observer.
+    """
+    origin = None
+    if (_input_read_capture.get()
+            and flags & os.O_ACCMODE != os.O_WRONLY
+            and isinstance(path, (str, bytes, os.PathLike))):
+        name = os.fsdecode(path)
+        if not Path(name).is_absolute():
+            origin = (name, _directory_open_origin(dir_fd))
+    token = _relative_open_origin.set(origin)
+    try:
+        return _native_os_open(path, flags, mode, dir_fd=dir_fd)
+    finally:
+        _relative_open_origin.reset(token)
+
+
+def _workspace_input_digest(path):
+    try:
+        if not stat.S_ISREG(path.stat().st_mode):
+            return None
+        with path.open("rb") as stream:
+            return hashlib.file_digest(stream, "sha256").hexdigest()
+    except OSError:
+        return None
+
+
+@dataclass
+class _InputReadCapture:
+    root: Path
+    reads: dict = field(default_factory=dict)
+    observed: bool = False
+
+
+def _observe_input_read(event, args):
+    captures = _input_read_capture.get()
+    if not captures:
+        return
+    if event == "otto.input_read_witness":
+        for capture in captures:
+            capture.observed = True
+        return
+    if event != "open":
+        return
+    path, mode, flags = args
+    if (not isinstance(path, (str, bytes, os.PathLike))
+            or isinstance(flags, int) and flags & os.O_ACCMODE == os.O_WRONLY):
+        return
+    name = os.fsdecode(path)
+    candidate = Path(name)
+    if mode is None and not candidate.is_absolute():
+        # A low-level relative open without the companion origin may be
+        # through a pre-existing alias. The audit event alone cannot tell
+        # whether cwd or a directory descriptor was used.
+        origin = _relative_open_origin.get()
+        if origin is None or origin[0] != name:
+            raise _InputReadProvenanceError(
+                f"{name}: cannot establish directory-relative input read provenance")
+        candidate = origin[1] / candidate
+    # Reading the digest must not recursively record its own open.
+    token = _input_read_capture.set(())
+    try:
+        try:
+            resolved = candidate.resolve()
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise _InputReadProvenanceError(
+                f"{name}: cannot establish input read provenance: {exc}") from exc
+        matches = [(capture, resolved.relative_to(capture.root).as_posix())
+                   for capture in captures if resolved.is_relative_to(capture.root)]
+        if matches:
+            digest = _workspace_input_digest(resolved)
+            for capture, relative in matches:
+                capture.reads.setdefault(relative, set()).add(digest)
+    finally:
+        _input_read_capture.reset(token)
+
+
+@contextmanager
+def _capture_workspace_inputs(root):
+    """Retain the actual byte versions read within this workspace.
+
+    This is a conservative input witness for trusted Python file readers,
+    not a sandbox or an analysis of arbitrary Python. An observed input
+    changed since its read cannot be certified by reusing the loaded module.
+    """
+    global _input_audit_installed
+    if not _input_audit_installed:
+        sys.addaudithook(_observe_input_read)
+        _input_audit_installed = True
+    capture = _InputReadCapture(root.resolve())
+    token = _input_read_capture.set((*_input_read_capture.get(), capture))
+    previous_open = os.open
+    # Only the ordinary os.open seam needs extra provenance. Nested
+    # capture restores the outer wrapper; undeclared/ordinary operations
+    # outside capture retain the native API and audit behavior.
+    os.open = _witnessed_os_open
+    try:
+        sys.audit("otto.input_read_witness")
+        if not capture.observed:
+            raise ValueError("cannot establish workspace input read witness")
+        yield capture.reads
+    finally:
+        os.open = previous_open
+        _input_read_capture.reset(token)
+
+
+@contextmanager
+def _suspend_workspace_input_capture():
+    """Exclude independently certified provider-owned source/digest reads.
+
+    A factory's own file reads remain observed; the one identity/evaluation
+    batch and grandfather byte verification have their own provenance.
+    """
+    token = _input_read_capture.set(())
+    try:
+        yield
+    finally:
+        _input_read_capture.reset(token)
+
+
 def _load_adapter(root: Path, path: Path, declared: str,
-                  source: DeclarationSourceMap) -> ModuleType:
+                  source: DeclarationSourceMap, *, captured_inputs=None) -> ModuleType:
     key = ("adapters", "module")
     try:
         mode = path.stat().st_mode
@@ -1151,7 +1677,13 @@ def _load_adapter(root: Path, path: Path, declared: str,
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
     try:
-        exec(code, module.__dict__)
+        if captured_inputs is None:
+            exec(code, module.__dict__)
+        else:
+            with _capture_workspace_inputs(root) as reads:
+                exec(code, module.__dict__)
+            captured_inputs.update((path, frozenset(versions))
+                                   for path, versions in reads.items())
     except Exception as exc:
         sys.modules.pop(name, None)
         raise source.error(key, f"cannot load adapter {declared}: {exc}") from exc

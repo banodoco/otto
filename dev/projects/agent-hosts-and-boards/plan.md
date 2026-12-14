@@ -10,13 +10,13 @@
 
 All of this works without astrid-dev's scripts.
 
-**Status:** prepared
+**Status:** active
 
-**Owner:** `boards-hosts-manager`, the boards-and-hosts lane's manager, under `boards-hosts-orchestrator`
+**Owner:** `boards-hosts-manager`, the boards-and-hosts lane's dispatcher, under `boards-hosts-orchestrator`
 
 **Estimate:** not given. Size it at HB-1. Independent of declared workspace shapes; HB-2b consumes declared transitions' DT-3b safe-send helper.
 
-**Waiting on:** the owner's launch of the [dispatch mechanism](../../releases/dispatch-mechanism.md) release, which starts without waiting for an astrid-dev Release 17 lane. HB-1 starts in a Claude cloud worker; N build cards use Ember and X/S cards and reviews use the release's shared ChatGPT capacity. Cross-project waits are on specific cards landing on main, listed in the [release's joins](../../releases/dispatch-mechanism.md#joins-between-lanes).
+**Waiting on:** the owner's launch of the [dispatch mechanism](../../releases/dispatch-mechanism.md) release, given on 10 December 2026. The lane's dispatcher starts every worker: HB-1 runs in a ChatGPT chat at Pro, N build cards use Ember and X/S cards and reviews use the release's shared ChatGPT capacity. Cross-project waits are on specific cards landing on main, listed in the [release's joins](../../releases/dispatch-mechanism.md#joins-between-lanes).
 
 ## Outcome and scope
 
@@ -44,9 +44,9 @@ All of this works without astrid-dev's scripts.
      - whether a session has git and proves locally, or proves by a hosted run ([astrid-dev #3522](https://github.com/banodoco/astrid-dev/pull/3522));
      - whether the host can schedule a recurring check-in at a given time;
      - whether the session shares a browser with others, so it uses the browser only in its own tick;
-     - **how late the host starts a scheduled tick.** Antigravity fires a `0,30` schedule about 10 minutes late. astrid-dev's core deployer read "browser only during your own slot" as the clock window :00 to :09, so every tick skipped its work, and the lane started nothing for two hours ([astrid-dev #3645](https://github.com/banodoco/astrid-dev/pull/3645), 8 December 2026). A slot belongs to the tick that serves it, however late the host starts that tick: the session delivers and starts everything due, then stops. The adapter records each host's measured lateness, and health (item 3) counts a missed slot from the tick's latest expected start, not from the clock minute.
-   - **Schedules from the slot table.** The adapter sets each session's schedule and writes its launch prompt from the workspace's declared slot table ([task dispatch and flow](../task-dispatch-and-flow/plan.md), item 5). astrid-dev's hand-written launch prompts drifted from the table, and one deployer ran every 10 minutes instead of every 30 ([astrid-dev #3616](https://github.com/banodoco/astrid-dev/pull/3616)).
-   - **The hosts in use now.** On 8 December 2026 astrid-dev's lane deployers moved from Codex in a Claude cloud container to the Codex app and Antigravity, each driving ChatGPT web chats through a browser. Its orchestrators stay in Claude cloud sessions. HB-1 picks the first adapter from what is running at the time, not from this plan's earlier choice.
+     - **how late the host starts a scheduled tick.** Antigravity fires a `0,30` schedule about 10 minutes late. astrid-dev's core dispatcher read "browser only during your own slot" as the clock window :00 to :09, so every tick skipped its work, and the lane started nothing for two hours ([astrid-dev #3645](https://github.com/banodoco/astrid-dev/pull/3645), 8 December 2026). A slot belongs to the tick that serves it, however late the host starts that tick: the session delivers and starts everything due, then stops. The adapter records each host's measured lateness, and health (item 3) counts a missed slot from the tick's latest expected start, not from the clock minute.
+   - **Schedules from the slot table.** The adapter sets each session's schedule and writes its launch prompt from the workspace's declared slot table ([task dispatch and flow](../task-dispatch-and-flow/plan.md), item 5). astrid-dev's hand-written launch prompts drifted from the table, and one dispatcher ran every 10 minutes instead of every 30 ([astrid-dev #3616](https://github.com/banodoco/astrid-dev/pull/3616)).
+   - **The hosts in use now.** On 8 December 2026 astrid-dev's lane dispatchers moved from Codex in a Claude cloud container to the Codex app and Antigravity, each driving ChatGPT web chats through a browser. Its orchestrators stay in Claude cloud sessions. HB-1 picks the first adapter from what is running at the time, not from this plan's earlier choice.
    - This has nothing to do with GPUs or product infrastructure.
 3. **Board roster and health.** Who is where. Signals for:
    - quiet sessions;
@@ -84,6 +84,16 @@ All of this works without astrid-dev's scripts.
 - any change to the running release.
 
 **Rule for growth:** an adapter or signal enters Otto only when two workspaces use it.
+
+### Proposed HB-9 consumer cases
+
+Use the [Release 17 handover](https://github.com/banodoco/astrid-dev/issues/2696#issuecomment-7630765706) to test whether a replacement can safely take over [outstanding decisions](../task-dispatch-and-flow/plan.md#proposed-td-5b-consumer-cases). These are proposed examples for the existing adoption proof. They grant no launch, switch or new adapter scope.
+
+- **Scheduled but unconsumed.** Replay a timer firing with only a queue receipt. Match the slot, run and current binding generation to a target turn and its completed tick, including the action or reason for waiting. A controller heartbeat or old session's tick cannot fill the slot. Apply the declared missed-slot threshold where coverage is complete. Report unknown coverage separately.
+- **Replacement with a pending delivery.** Reconcile the original delivery and confirm transfer of custody before enabling the successor. Verify the successor can recover the outstanding decision once. A lost acknowledgement must not cause a duplicate send or a second writer.
+- **Stop followed by a late wake.** In an isolated replay, deliver a queued prompt after an owner stop, then replace the session. Both bindings must respect the stop. Only an explicit authorized restart permits work, and the retired binding remains inactive.
+
+Keep replay results distinct from HB-9's required real handoff. Record the observed generation, slot, delivery outcome and tick evidence in the handoff receipt. Flag any unsupported observation for the Lead before claiming coverage.
 
 ## Existing work and decision
 

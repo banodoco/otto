@@ -21,6 +21,19 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
+      # DS-8's installed-proof fixture materializes the pinned old
+      # witness source (2c444949...) with git archive; a shallow
+      # checkout does not contain that commit, so fetch it exactly
+      # (depth one) when absent and verify it is present.
+      - name: Fetch pinned DS-8 witness base commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          pinned=2c444949cf8a691431345c2199ca7df08ca8b65c
+          if ! git cat-file -e "$pinned^{commit}" 2>/dev/null; then
+            git fetch --no-tags --depth=1 origin "$pinned"
+          fi
+          git cat-file -e "$pinned^{commit}"
       # The installed contribution tests build wheels offline with
       # --no-build-isolation, so the interpreter needs the build backend.
       # Python 3.12+ ships without setuptools; pin the toolchain recorded

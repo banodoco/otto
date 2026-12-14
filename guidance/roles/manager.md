@@ -45,7 +45,7 @@ Own the engineering quality of **the assignment you were given**. Work from its 
 
 8. **Test what people actually use.** Exercise the real entry point early where the accepted task requires it.
 
-9. **Independent review is not optional when required.** Read any worker's diff yourself, and commission an independent reviewer for the exact range under the existing review rules; a packet session leaves this to the Lead.
+9. **Inspect every diff.** Verify the agreed tests yourself. For project work, commission an independent verdict only at a [declared review stop](../workstreams/review.md#select-review-stop) with a round remaining. Rechecking a fix with a fresh reviewer consumes a round. A packet session leaves commissioning to the Lead.
 
 ## Progress is always current
 

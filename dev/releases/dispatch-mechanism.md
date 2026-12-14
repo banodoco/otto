@@ -2,15 +2,15 @@
 
 **Release:** dispatch-mechanism
 
-**Status:** prepared
+**Status:** active
 
-**State:** set up on 8 December 2026 by the owner's approval of the [release order](README.md#release-order). Nothing has started. **It starts now, without waiting for an astrid-dev Release 17 lane to complete** (owner, 8 December 2026, replacing that day's earlier condition). The owner starts a new Otto Lead with the [Launch](#launch) message; the Lead closes workspace delivery, then sets up both lanes, which start together on the owner's launch messages.
+**State:** started by the owner's launch on 10 December 2026. [Workspace delivery](workspace-delivery.md) is closed. The owner started both orchestrators as local OMP sessions; their records PRs are [#186](https://github.com/banodoco/otto/pull/186) and [#187](https://github.com/banodoco/otto/pull/187). Both dispatchers are active. Each lane keeps its own workers and reservations through the Lead transfer.
 
 **Owner:** POM
 
-**Release lead:** the **Otto Lead**, signing `otto-lead`: a new Claude cloud session with banodoco/otto attached for push, started by the owner from [Launch](#launch), which records its session URL here in its first records PR. It also closes [workspace delivery](workspace-delivery.md), first. Earlier Otto Lead sessions ([session_011EzfW1Lc24EARJQsmbgNfo](https://claude.ai/code/session_011EzfW1Lc24EARJQsmbgNfo), stopped 6 December 2026, and [session_011EzfW4eY7PeQqSsUYDUeEM](https://claude.ai/code/session_011EzfW4eY7PeQqSsUYDUeEM)) are history and do not act for this release.
+**Release lead:** `otto-lead`, appointed by the owner on 13 December 2026 to cloud Claude Code session `session_011EzfW3AaaEnc8tuH4AHCG4`. The [outgoing Codex Lead (`01a266a8-eb22-7473-9da7-e8481d46a161`) released the role and deleted its schedules](https://github.com/banodoco/otto/issues/174#issuecomment-7665162612). The [incoming Lead acknowledged sole custody](https://github.com/banodoco/otto/issues/174#issuecomment-7665248891) at main `b64d2060daf264c224157d8b37f7580b28068f9f`. Only the Lead moved: the three orchestrators and dispatchers stay on the owner's computer. The owner retains all existing holds. The original launch instructions below are historical.
 
-**Board:** [#174](https://github.com/banodoco/otto/issues/174), prepared for the owner-launched Lead.
+**Board:** [#174](https://github.com/banodoco/otto/issues/174), active for the owner-launched Lead.
 
 **Package version:** chosen at publication; see Package milestones.
 
@@ -39,9 +39,9 @@ Membership is authored in each lane brief's Relationships table.
 
 | Lane | Projects, in order | Brief | Board | Orchestrator |
 | --- | --- | --- | --- | --- |
-| transitions-and-dispatch | declared transitions → task dispatch and flow | [briefs/transitions-and-dispatch.md](dispatch-mechanism/briefs/transitions-and-dispatch.md) | opened at launch | `transitions-dispatch-orchestrator`, a Claude cloud session the Lead creates as an idle placeholder |
-| boards-and-hosts | agent hosts and boards; declared workspace shapes alongside | [briefs/boards-and-hosts.md](dispatch-mechanism/briefs/boards-and-hosts.md) | opened at launch | `boards-hosts-orchestrator`, a Claude cloud session the Lead creates as an idle placeholder |
-| Lead | — | this page | opened at launch | `otto-lead` |
+| transitions-and-dispatch | declared transitions → task dispatch and flow | [briefs/transitions-and-dispatch.md](dispatch-mechanism/briefs/transitions-and-dispatch.md) | [#175](https://github.com/banodoco/otto/issues/175) | `transitions-dispatch-orchestrator`, owner-started local OMP session; launch receipt [comment 7571143575](https://github.com/banodoco/otto/issues/175#issuecomment-7571143575) |
+| boards-and-hosts | agent hosts and boards; declared workspace shapes alongside | [briefs/boards-and-hosts.md](dispatch-mechanism/briefs/boards-and-hosts.md) | [#176](https://github.com/banodoco/otto/issues/176) | `boards-hosts-orchestrator`, owner-started local OMP session `omp-local-boards-hosts-orchestrator-20261210`; records PR [#186](https://github.com/banodoco/otto/pull/186) |
+| Lead | — | this page | [#174](https://github.com/banodoco/otto/issues/174) | `otto-lead` |
 
 **Why these two lanes:** task dispatch and flow builds on declared transitions' state reader (DT-2), so they share a lane. Agent hosts and boards and declared shapes each change a different part of Otto (boards and effects, loaders) and meet the first lane only at named joins.
 
@@ -58,6 +58,10 @@ A consumer builds from Otto main once the slice it needs has landed there.
 | Declared transitions DT-2 (the shared state reader) | Task dispatch and flow TD-7 | Statuses and holder states on the shared reader |
 | Agent hosts and boards HB-3 (host adapter, schedules from the slot table) | Task dispatch and flow TD-2a | Cadence as configuration, one source for every session's schedule |
 | Agent hosts and boards HB-4 (health) | Task dispatch and flow TD-4 | The load signal and quiet in missed slots |
+
+### Changes to active plans
+
+Both lanes use [Amend an existing plan](../../guidance/workstreams/amend-plan.md) on the accepted source revision. The Lead routes an accepted change to the affected orchestrator with its revision and checks the resulting assignments at the next check-in. Each orchestrator checks changed rows and immediate consumers with the dispatcher. Retain existing reservations and review counts. Cross-lane ordering stays with the Lead. A changed row alone cannot authorise a launch.
 
 ## Schedule and capacity
 
@@ -113,7 +117,7 @@ Package numbers are chosen at publication. Each publication is the owner's go on
 
 | Milestone | What must exist first | What it enables |
 | --- | --- | --- |
-| D1: transitions, boards and shapes | Declared transitions, agent hosts and boards, and declared workspace shapes each through R | HB-9 may shadow board post and health only after SW-9's handoff receipt and its owner landing ruling; the owner may then adopt Marketing shapes through DS-9 |
+| D1: transitions, boards and shapes | Declared transitions, agent hosts and boards, and declared workspace shapes each through R | The Marketing owner may adopt the released shapes through DS-9. Separately, HB-9 waits for SW-9's handoff receipt and its owner landing ruling before shadowing board post and health |
 | D2: dispatch | TD-2a/TD-2b, TD-3, TD-4 and TD-6a/TD-6b through R, then TD-5a's Otto-dev proof | TD-5b may shadow and switch each astrid-dev dispatch family after its owner landing ruling |
 
 ## Qualification
@@ -125,6 +129,9 @@ Package numbers are chosen at publication. Each publication is the owner's go on
 | Lessons arrive as contract, not patches | TD-1a's sorting of astrid-dev's fixes, and each one present as a fixture or a write-time check |
 
 ## Rulings
+
+- **Review limits and recovery, 11 December 2026.** The [owner-directed Lead ruling](https://github.com/banodoco/otto/issues/174#issuecomment-7633564116) supersedes per-card review gates, including the TD-2b, HB-2a and DS-8 correction instructions. Each project has one RS1 and one R, at most one round each. Every independent re-evaluation consumes a round, including a correction described as proof. Do not start a reviewer without a declared row, remaining allowance and explicit GO. Dispatchers inspect worker diffs and run agreed tests on exact and merged heads. Preserve findings and prove their fixes. Escalate unresolved blockers without starting another review. Only an owner-approved plan amendment can add review authority.
+- **One dispatcher per lane.** A late board update triggers a check of the actual session, children, working trees and recent evidence. Preserve live holders. Require confirmed release or stopped state and a single successor before recovery. Never launch a concurrent resume to check liveness.
 
 - **Hierarchy:** release → lane brief → project pack → task card. A lower rung may narrow a ruling, never widen it.
 - **Slice landing:** a project lands each accepted slice on Otto main, so the other lane builds from main. The Lead approves and merges slice and project PRs on green CI and recorded proof; package tags stay with the owner.
@@ -146,6 +153,10 @@ You are otto-lead, the Otto Lead in banodoco/otto. Read dev/releases/README.md o
 4. Set your hourly check-in at :52 as a scheduled task.
 Routing, capacity and holds are in this page's Schedule and capacity and Rulings sections: N cards to Muse Ember, X and S cards and reviews to ChatGPT, up to six ChatGPT sessions at a time (owner, 9 December 2026), and no GO for cards that change astrid-dev until I rule who lands them.
 ~~~
+
+**Launch execution correction (owner, 10 December 2026):** the owner assigned the existing local OMP session as `otto-lead` rather than creating a new Claude Lead. The owner, not the Lead, starts the orchestrators; both actual orchestrators are local OMP sessions. The earlier Lead-side browser restriction is not an owner launch blocker.
+
+**Worker-launch correction (owner, 10 December 2026):** orchestrators do not create Claude cloud, local Claude Code or OMP subagent task workers. Each lane dispatcher launches every task worker after the launch records, host preflight and orchestrator GO. DT-1, HB-1 and DS-1 go to ChatGPT (S); TD-1a goes to Muse Ember (N). Existing GOs may stand, but no author starts before the dispatcher.
 
 ## Relationships
 

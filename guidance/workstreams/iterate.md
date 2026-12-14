@@ -83,7 +83,7 @@ Each round also writes **plan deltas**: what the live evidence changes in the fo
 
 Judge difficulty before delegating, start with the cheapest model that can plausibly do the work at that difficulty, and move up only on evidence. Plans tag each task with its route; execution uses that tag. Use [the default execution route](../settings.md#default-execution-route) and [family choices](../settings.md#route-model-families).
 
-- **Start at `N`.** Fact-finding, reading, running checks, mechanical edits, and most fixes whose failing test and likely cause are already named go to `N`. Give the worker one bounded outcome, the exact files or selectors, and the proof you expect back.
+- Check the accepted route against the [task difficulty rubric](../settings.md#default-execution-route). Give the worker one bounded outcome, exact files or selectors and the proof you expect back.
 - **Escalate one step at a time, on a stated reason.** Move `N` to `X` at the [manager threshold](../settings.md#manager-escalation), and `X` to `S` on the same test. Before escalating, ask whether the brief was the problem: a vague brief fails on every model. A worker stops at the separate [worker threshold](../settings.md#worker-stop).
 - **Pass the failure up.** The next model gets the previous attempt's diff, raw output and best guess, so it starts from what was learned, not from zero.
 - **Judgment stays put.** The manager checks each result against the diff and the proof, never against the worker's summary. Decisions, dispositions and reviews stay with the manager or the high-judgment role; they are not delegated down.

@@ -6,24 +6,28 @@ authority to act. Factories and probes are read-only; apply rechecks live state.
 
 File writers cooperate through a short-lived per-target lock and publish a
 whole file atomically. An unrelated editor must still not write concurrently.
-GitHub has no atomic marker-conditional POST: use one writer per marker, as for
-the workflow's task reservations. A retry or a post observed before application
-is skipped; this is not an exactly-once guarantee across concurrent machines.
+GitHub writes use the safe-send attempt fence. The deployment must supply
+one durable authoritative operation database shared by every caller; a
+marker scan is discovery only, never proof that an attempt did not occur.
 """
 from collections.abc import Mapping
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
+import http.client
 import json
 import os
 from pathlib import Path
 import re
+import sqlite3
 import stat
 import subprocess
 import tempfile
 
-from .markdown import markdown_heading_anchors
-from .records import _live_lines
-from .templates import TASK_ID, _cells, _tables, read_task_rows
+from .ids import RecordRef, SourceLocation
+from .tables import select_table
+from .templates import TASK_ID
 from .transitions import Effect
+from .send import (Confirmation, Credentials, Destination, SendEffect, SendError,
+                   SendSpec, SQLiteStore, content_digest, safe_send)
 
 
 def _target(root, path):
@@ -173,27 +177,6 @@ def _cell_value(value):
         raise ValueError("table cell must be trimmed, single-line text without pipes")
 
 
-def _section_span(text, section):
-    """(start, stop) 0-based live-line indices of one level-2 section, or None.
-
-    Fenced code is masked by _live_lines, as in Otto's existing section rule;
-    the span runs to the next heading of level 2 or higher.
-    """
-    if section is None:
-        return None
-    live = _live_lines(text)
-    starts = [i for i, line in enumerate(live)
-              for level, title, _ in markdown_heading_anchors(line)
-              if level == 2 and title == section]
-    if len(starts) != 1:
-        return None
-    start = starts[0]
-    stop = next((i for i in range(start + 1, len(live))
-                 if any(level <= 2 for level, _, _ in markdown_heading_anchors(live[i]))),
-                len(live))
-    return start, stop
-
-
 def _row_effect(root, path, header, key, key_column, task_id, columns, change, verb,
                 *, section=None, compound_key=None, expected=None):
     if (not isinstance(header, tuple) or len(header) < 2
@@ -209,7 +192,6 @@ def _row_effect(root, path, header, key, key_column, task_id, columns, change, v
         raise ValueError("row selection needs exactly one of a single key or a compound key")
     key_columns = ()
     compound_pairs = ()
-    key_index = None
     if compound_form:
         if task_id or key_column is not None:
             raise ValueError("compound key selection cannot use task_id or key_column")
@@ -238,7 +220,6 @@ def _row_effect(root, path, header, key, key_column, task_id, columns, change, v
         if task_id and (key_column != header[0] or not TASK_ID.fullmatch(key)):
             raise ValueError("task ID selection requires a valid ID in the first column")
         key_columns = (key_column,)
-        key_index = header.index(key_column)
     if section is not None and (not isinstance(section, str) or not section
                                 or section != section.strip() or "\n" in section or "\r" in section):
         raise ValueError("section must be a nonempty literal level-2 heading title")
@@ -254,40 +235,28 @@ def _row_effect(root, path, header, key, key_column, task_id, columns, change, v
             expected_cells[column] = value
     if not columns or any(column not in header or column in key_columns for column in columns):
         raise ValueError("table updates must name non-key columns in the header")
-    compound_indexes = tuple(header.index(column) for column, _ in compound_pairs)
-    key_label = compound_pairs if compound_form else key
+    # Bind the same relative text to the table reader and the guarded file effect.
+    path = Path(path).as_posix()
 
     def transform(old):
         if old is None:
             raise ValueError("table file does not exist")
         text = old.decode("utf-8")
         lines = text.splitlines(keepends=True)
-        span = _section_span(text, section) if section is not None else None
-        if section is not None and span is None:
-            raise ValueError(f"expected exactly one level-2 section {section!r}")
-        def in_span(line_number):
-            return span is None or span[0] < line_number <= span[1]
-        if task_id:
-            matches = [(row.line, row.well_formed) for row in read_task_rows(text, header)
-                       if row.task_id == key and in_span(row.line)]
-        elif compound_form:
-            matches = [(line, len(cells) == len(header))
-                       for found, _, rows in _tables(text) if found == header
-                       for line, cells in rows if in_span(line)
-                       and all(index < len(cells) for index in compound_indexes)
-                       and all(cells[index] == value
-                               for index, (_, value) in zip(compound_indexes, compound_pairs))]
-        else:
-            matches = [(line, len(cells) == len(header))
-                       for found, _, rows in _tables(text) if found == header
-                       for line, cells in rows if in_span(line)
-                       and key_index < len(cells) and cells[key_index] == key]
-        if len(matches) != 1 or not matches[0][1]:
-            raise ValueError(f"expected exactly one well-formed table row for {key_label!r}")
-        line_number = matches[0][0]
+        # Reads and writes share the one located selector: the same
+        # resolution that reads a row also addresses its write, so a key
+        # outside the selected section can never be updated through it.
+        located = select_table(
+            text, owner=RecordRef("table", path),
+            owner_source=SourceLocation(path, 1), table=path, document=".",
+            header=header, heading=section, match="one", layout="omit",
+            key_column=None if compound_form else key_columns[0],
+            leading_token=bool(task_id))
+        selected = (located.row_matching(compound_pairs) if compound_form
+                    else located.row(key))
+        line_number = selected.source.line
         line = lines[line_number - 1]
-        cells = _cells(line)
-        live_cells = dict(zip(header, cells[:len(header)]))
+        live_cells = dict(selected.cells)
         changes = change(dict(live_cells))
         for column, value in changes.items():
             _cell_value(value)
@@ -370,12 +339,17 @@ def tick_table_row(root, path, header: tuple[str, ...], key: str, *,
     return _row_effect(root, path, header, key, key_column, task_id, (column,), change, "tick row")
 
 
-def _repository(repo):
+def _repository_name(repo):
+    """One owner/name rule for every GitHub call Otto makes."""
     if (not isinstance(repo, str)
             or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+", repo)
             or repo.split("/")[1] in (".", "..")):
         raise ValueError("GitHub repository must be owner/name")
-    return "/repos/" + repo + "/issues"
+    return repo
+
+
+def _repository(repo):
+    return "/repos/" + _repository_name(repo) + "/issues"
 
 
 def _single_line(value, label):
@@ -392,68 +366,273 @@ def _marked_body(body, marker):
     return body + ("\n\n" if body else "") + marker
 
 
-def _api(method, endpoint, payload=None):
-    command = ["gh", "api", "--hostname", "github.com", "--method", method, endpoint]
-    if payload is not None:
-        command += ["--input", "-"]
-    # Do not echo body, stderr or arbitrary API response in a board receipt.
-    try:
-        result = subprocess.run(command, input=json.dumps(payload) if payload is not None else "",
-                                capture_output=True, encoding="utf-8", timeout=60, check=False)
-    except (OSError, UnicodeError, subprocess.TimeoutExpired) as exc:
-        raise ValueError(f"gh api {method} {endpoint} could not complete") from exc
-    if result.returncode:
-        raise ValueError(f"gh api {method} {endpoint} failed (exit {result.returncode})")
-    try:
-        return json.loads(result.stdout)
-    except ValueError as exc:
-        raise ValueError(f"gh api {method} {endpoint} returned invalid JSON") from exc
+def _board_binding():
+    """No implicit clone-local store or anonymous/default posting identity.
 
-
-def _has_marker(endpoint, marker, *, issues):
-    page = 1
-    while True:
-        query = ("state=all&" if issues else "") + f"per_page=100&page={page}"
-        items = _api("GET", endpoint + "?" + query)
-        if not isinstance(items, list) or len(items) > 100:
-            raise ValueError("GitHub marker lookup did not return an issue/comment page")
-        for item in items:
-            if not isinstance(item, dict):
-                raise ValueError("GitHub marker lookup returned a malformed item")
-            if issues and "pull_request" in item:
-                continue
-            if "body" not in item or (item["body"] is not None and not isinstance(item["body"], str)):
-                raise ValueError("GitHub marker lookup returned a malformed body")
-            if marker in (item["body"] or "").splitlines():
-                return True
-        if len(items) < 100:
-            return False
-        page += 1
-
-
-def _post_effect(name, endpoint, payload, marker, url_pattern, *, issues):
-    def needed():
-        return not _has_marker(endpoint, marker, issues=issues)
-
-    def apply():
-        if not needed():
-            return None
-        result = _api("POST", endpoint, payload)
-        url = result.get("html_url") if isinstance(result, dict) else None
-        if not isinstance(url, str) or not re.fullmatch(url_pattern, url, re.IGNORECASE):
-            raise ValueError("GitHub POST returned no confirmed issue/comment URL; inspect before retry")
-        return url
-
-    return Effect(name, "post", needed, apply)
-
-
-def create_issue(repo: str, title: str, body: str, marker: str, *,
-                 labels: tuple[str, ...] = ()) -> Effect:
-    """Create an issue unless its exact marker line already exists in any issue.
-
-    Closed issues count; pull requests do not. Markers must be stable and unique
-    for the intended post. The body is sent as JSON on stdin, never shell text.
+    The deployment provisions one absolute durable database path on a
+    filesystem with SQLite locking/durability, shared by ALL board writers,
+    including declared transitions and CLI callers. Do not reset, copy, or
+    replace it when changing clones. The caller owns that deployment invariant.
     """
+    raw = os.environ.get("OTTO_BOARD_SEND_STORE", "")
+    poster = os.environ.get("OTTO_BOARD_POSTER", "")
+    if not raw or not Path(raw).is_absolute():
+        raise ValueError("configure OTTO_BOARD_SEND_STORE as the absolute shared operation database")
+    path = Path(raw).resolve()
+    if not path.parent.is_dir() or path.is_dir():
+        raise ValueError("shared board operation database parent is unavailable")
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]*", poster):
+        raise ValueError("configure OTTO_BOARD_POSTER as the permitted GitHub login")
+    return path, poster.lower()
+
+
+def _api(method, endpoint, payload=None, *, credentials):
+    """Fixed-authority HTTPS REST request; never retry or follow a redirect.
+
+    Only the original fixed GitHub API authority receives the token. No
+    response body, header, token or raw transport error crosses this seam.
+    """
+    if method not in ("GET", "POST", "PATCH") or not endpoint.startswith("/") or endpoint.startswith("//"):
+        raise ValueError("invalid GitHub board request")
+    token = dict(credentials.values)["token"]
+    connection = None
+    try:
+        connection = http.client.HTTPSConnection("api.github.com", timeout=60)
+        connection.request(method, endpoint, body=payload, headers={
+            "Authorization": "Bearer " + token,
+            "Accept": "application/vnd.github+json",
+            "Content-Type": "application/json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "otto-board-send",
+        })
+        response = connection.getresponse()
+        if response.status != (201 if method == "POST" else 200):
+            raise ValueError("GitHub board request did not return the required status")
+        return json.loads(response.read())
+    except Exception:
+        pass
+    finally:
+        if connection is not None:
+            try:
+                connection.close()
+            except Exception:
+                pass
+    raise ValueError("GitHub board request could not be verified")
+
+
+def _board_credentials(destination):
+    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+    if not token:
+        try:
+            result = subprocess.run(["gh", "auth", "token", "--hostname", "github.com"],
+                                    capture_output=True, encoding="utf-8", timeout=15, check=False)
+            token = result.stdout.strip() if result.returncode == 0 else None
+        except (OSError, UnicodeError, subprocess.TimeoutExpired):
+            token = None
+    if not token:
+        raise SendError("credentials")
+    creds = Credentials(destination, (("token", token),))
+    try:
+        identity = _api("GET", "/user", credentials=creds)
+        if (isinstance(identity, dict) and isinstance(identity.get("login"), str)
+                and identity["login"].lower() == destination.poster):
+            return creds
+    except Exception:
+        pass
+    raise SendError("credentials")
+
+
+class _BoardTransport:
+    """Discover by exact marker, verify by native ID and exact provider content."""
+
+    def __init__(self, repo, endpoint, payload, marker, *, issues):
+        self.repo, self.endpoint, self.payload, self.marker = repo, endpoint, payload, marker
+        self.issues = issues
+        self.repository_url = "https://api.github.com/repos/" + repo
+
+    def candidates(self, credentials):
+        found = []
+        # A scan is only a discovery hint. Even a complete scan cannot prove
+        # absence of a previously attempted provider create.
+        for page in range(1, 10001):
+            query = ("state=all&" if self.issues else "") + f"per_page=100&page={page}"
+            items = _api("GET", self.endpoint + "?" + query, credentials=credentials)
+            if not isinstance(items, list) or len(items) > 100:
+                raise ValueError("GitHub board lookup returned a malformed page")
+            for item in items:
+                if not isinstance(item, dict):
+                    raise ValueError("GitHub board lookup returned a malformed item")
+                if self.issues and "pull_request" in item:
+                    continue
+                if "body" not in item or (item["body"] is not None
+                                         and not isinstance(item["body"], str)):
+                    raise ValueError("GitHub board lookup returned a malformed body")
+                if self.marker in (item["body"] or "").splitlines():
+                    found.append(item)
+            if len(items) < 100:
+                return found
+        raise ValueError("GitHub board lookup exceeded bounded pagination")
+
+    def _identity(self, item, spec):
+        if not isinstance(item, dict):
+            raise SendError("confirmation")
+        key = "number" if self.issues else "id"
+        native = item.get(key)
+        if type(native) is not int or native < 1:
+            raise SendError("confirmation")
+        if self.issues:
+            url = f"https://github.com/{self.repo}/issues/{native}"
+            target = item.get("repository_url")
+            expected_target = self.repository_url
+        else:
+            issue = self.endpoint.split("/")[-2]
+            url = f"https://github.com/{self.repo}/issues/{issue}#issuecomment-{native}"
+            target = item.get("issue_url")
+            expected_target = self.repository_url + "/issues/" + issue
+        user = item.get("user")
+        if (not isinstance(item.get("html_url"), str)
+                or item["html_url"].lower() != url.lower()
+                or not isinstance(target, str) or target.lower() != expected_target.lower()
+                or not isinstance(user, dict) or not isinstance(user.get("login"), str)
+                or user["login"].lower() != spec.destination.poster
+                or item.get("body") != self.payload["body"]):
+            raise SendError("confirmation")
+        if self.issues:
+            labels = item.get("labels")
+            if ("pull_request" in item or item.get("title") != self.payload["title"]
+                    or not isinstance(labels, list)
+                    or any(not isinstance(label, dict) or not isinstance(label.get("name"), str)
+                           for label in labels)
+                    or sorted(label["name"] for label in labels) != sorted(self.payload["labels"])):
+                raise SendError("confirmation")
+        return str(native), url
+
+    def _readback(self, native, spec, attempt_id, credentials):
+        if not isinstance(native, str) or not re.fullmatch(r"[1-9][0-9]*", native):
+            raise SendError("confirmation")
+        endpoint = (self.endpoint + "/" + native if self.issues
+                    else self.repository_url.removeprefix("https://api.github.com")
+                    + "/issues/comments/" + native)
+        item = _api("GET", endpoint, credentials=credentials)
+        actual, url = self._identity(item, spec)
+        if actual != native:
+            raise SendError("confirmation")
+        return Confirmation(spec.operation_id, spec.binding_digest, attempt_id, actual, url)
+
+    def send(self, spec, attempt_id, payload, credentials, *, follow_redirects):
+        if follow_redirects:
+            raise SendError("redirect")
+        # No retry even for a non-2xx response; it may have created an item.
+        item = _api("POST", self.endpoint, payload, credentials=credentials)
+        native, _ = self._identity(item, spec)
+        return self._readback(native, spec, attempt_id, credentials)
+
+    def lookup(self, spec, attempt_id, credentials, *, known_id, reconciliation,
+               follow_redirects):
+        if follow_redirects:
+            raise SendError("redirect")
+        if known_id is None:
+            candidates = self.candidates(credentials)
+            if not candidates:
+                return None
+            if len(candidates) != 1:
+                raise SendError("confirmation")
+            known_id, _ = self._identity(candidates[0], spec)
+        return self._readback(known_id, spec, attempt_id, credentials)
+
+
+def _post_effect(name, repo, endpoint, payload, marker, *, issues, reconcile=False):
+    path, poster = _board_binding()
+    store = SQLiteStore(path)
+    # The marker is the operation identity, NOT a hash of mutable content or
+    # target. Its namespace is the single configured store across repositories.
+    # An intentional new write requires a different stable marker.
+    data = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("ascii")
+    destination = Destination("github", endpoint, poster, poster)
+    spec = SendSpec(marker, repo, marker, destination, content_digest(data), marker)
+    transport = _BoardTransport(repo, endpoint, payload, marker, issues=issues)
+    def binding_matches():
+        return _board_binding() == (path, poster)
+
+    def authorize_lookup(candidate, reconciliation):
+        # The invoking caller/transition owns workspace/run authority; this
+        # verifies the exact immutable request and current deployment binding.
+        return candidate == spec and binding_matches()
+
+    def credentials(candidate):
+        if candidate != destination or not binding_matches():
+            raise SendError("credentials")
+        creds = _board_credentials(candidate)
+        row = store.read(spec.operation_id)
+        if row is None or row.spec != spec:
+            raise SendError("credentials")
+        # A new send holds a reserved row here; recovery has an attempted
+        # or confirmed row. Do not start a new attempt on an unbound marker.
+        # This read is under the authoritative reservation, not process-local
+        # mutable state and not a test of whether an old attempt was sent.
+        if row.state == "reserved":
+            if transport.candidates(creds):
+                raise SendError("authorization")
+        elif row.state not in ("attempted", "confirmed"):
+            raise SendError("custody")
+        return creds
+
+    def authorize_send(candidate, actual):
+        # Called twice under the reservation, around credential resolution.
+        return candidate == spec and actual == data and binding_matches()
+
+    effect = safe_send(spec, data, store=store, transport=transport,
+                       authorize_send=authorize_send, authorize_lookup=authorize_lookup,
+                       credentials=credentials, reconcile=reconcile)
+
+    def needed():
+        # First reject collisions locally, before accessing credentials or
+        # provider. Keep the existing read-only all-effect preflight gate:
+        # a failed/malformed lookup must not allow earlier record writes.
+        effect.needed()
+        row = store.read(spec.operation_id)
+        if row is not None and row.spec != spec:
+            raise SendError("operation-collision")
+        if not authorize_lookup(spec, None):
+            raise SendError("authorization")
+        creds = _board_credentials(destination)
+        if row is not None and row.state == "reserved":
+            raise SendError("custody")
+        if row is not None and row.state in ("attempted", "confirmed"):
+            # Read-only verification in preflight; only safe_send.apply()
+            # can publish a durable confirmation. A list miss is unknown.
+            known_id = row.confirmation.provider_id if row.confirmation else None
+            found = transport.lookup(spec, row.attempt_id, creds, known_id=known_id,
+                                     reconciliation=None, follow_redirects=False)
+            if found is None:
+                raise SendError("unknown")
+            if row.confirmation is not None and found != row.confirmation:
+                raise SendError("confirmation")
+        elif reconcile:
+            raise SendError("pending")
+        elif transport.candidates(creds):
+            raise ValueError("existing board marker lacks a matching authoritative attempt; reconcile custody")
+        return True
+
+    def confirmed_result():
+        values = effect.confirmed_result()
+        if values is not None and issues:
+            values = dict(values, number=values["provider_id"])
+        return values
+
+    # Keep the existing post effect name/kind and expose the durable result
+    # even when apply returns None for a confirmed recovery.
+    return SendEffect(name, effect.kind, needed, effect.apply, confirmed_result)
+
+
+def _native_create_issue(repo: str, title: str, body: str, marker: str, *,
+                 labels: tuple[str, ...] = (), reconcile: bool = False) -> Effect:
+    """Create one issue under the stable marker's authoritative send record.
+
+    All callers must configure the same shared store and permitted poster.
+    A prior unbound marker refuses; an attempted operation only looks up.
+    """
+    repo = _repository_name(repo).lower()
     endpoint = _repository(repo)
     _single_line(title, "issue title")
     body = _marked_body(body, marker)
@@ -462,19 +641,536 @@ def create_issue(repo: str, title: str, body: str, marker: str, *,
     for label in labels:
         _single_line(label, "issue label")
     payload = {"title": title, "body": body, "labels": list(labels)}
-    pattern = r"https://github\.com/" + re.escape(repo) + r"/issues/[1-9][0-9]*"
-    return _post_effect(f"create issue in {repo}: {marker}", endpoint, payload, marker,
-                        pattern, issues=True)
+    return _post_effect(f"create issue in {repo}: {marker}", repo, endpoint, payload, marker,
+                        issues=True, reconcile=reconcile)
 
 
-def comment_issue(repo: str, number: int, body: str, marker: str) -> Effect:
-    """Post one comment unless the exact marker line exists on that issue."""
+def _native_comment_issue(repo: str, number: int, body: str, marker: str, *,
+                  reconcile: bool = False) -> Effect:
+    """Post one comment, or read back its original verified provider identity."""
+    repo = _repository_name(repo).lower()
     base = _repository(repo)
     if type(number) is not int or number < 1:
         raise ValueError("GitHub issue number must be a positive integer")
     body = _marked_body(body, marker)
     endpoint = f"{base}/{number}/comments"
-    pattern = (r"https://github\.com/" + re.escape(repo)
-               + rf"/issues/{number}#issuecomment-[1-9][0-9]*")
-    return _post_effect(f"comment on {repo}#{number}: {marker}", endpoint, {"body": body},
-                        marker, pattern, issues=False)
+    return _post_effect(f"comment on {repo}#{number}: {marker}", repo, endpoint,
+                        {"body": body}, marker, issues=False, reconcile=reconcile)
+
+
+# Logical board routing is additional to the native safe-send binding. The
+# routing rows live in the SAME authoritative send database; the derived
+# SQLite lock database holds a cross-process writer transaction while that
+# database commits receipts. Never replace either database during custody.
+
+class _BoardRoutingStore(SQLiteStore):
+    @contextmanager
+    def writer(self):
+        lock_path = self.path.with_name(self.path.name + ".board-writer")
+        try:
+            lock = sqlite3.connect(lock_path, timeout=60)
+            try:
+                lock.execute("BEGIN IMMEDIATE")
+            except BaseException:
+                lock.close()
+                raise
+        except sqlite3.Error:
+            raise SendError("custody") from None
+        try:
+            yield
+        finally:
+            lock.close()  # rollback and release; a process death also releases
+
+    def read(self, operation_id):
+        try:
+            return super().read(operation_id)
+        except (sqlite3.Error, ValueError, TypeError, KeyError):
+            raise SendError("store") from None
+
+    def legacy_attempts(self, endpoint):
+        """At enrollment, account for earlier native attempts not yet visible."""
+        if not self.path.exists():
+            return ()
+        try:
+            with closing(sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True,
+                                         timeout=10)) as db:
+                rows = db.execute("SELECT binding,state,confirmation FROM sends "
+                                  "WHERE state IN ('attempted','confirmed')").fetchall()
+            result = []
+            for binding, state, confirmation in rows:
+                destination = json.loads(binding)["destination"]
+                if destination["provider"] == "github" and destination["target"] == endpoint:
+                    native = (json.loads(confirmation)["provider_id"]
+                              if state == "confirmed" else None)
+                    result.append(native)
+            return tuple(result)
+        except (sqlite3.Error, ValueError, TypeError, KeyError):
+            raise SendError("store") from None
+
+    def metadata(self, kind, key):
+        if not self.path.exists():
+            return None
+        try:
+            with closing(sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True,
+                                         timeout=10)) as db:
+                if db.execute("SELECT name FROM sqlite_master WHERE type='table' "
+                              "AND name='board_routing'").fetchone() is None:
+                    return None
+                row = db.execute("SELECT value FROM board_routing WHERE kind=? AND key=?",
+                                 (kind, key)).fetchone()
+            if row is None:
+                return None
+            value = json.loads(row[0])
+            if not isinstance(value, dict):
+                raise ValueError("invalid routing record")
+            return value
+        except (sqlite3.Error, ValueError):
+            raise SendError("store") from None
+
+    def publish(self, *entries):
+        # SQLiteStore._write initializes the send table and commits with FULL
+        # durability. All callers hold writer(); no private send row is edited.
+        try:
+            with self._write() as db:
+                db.execute("CREATE TABLE IF NOT EXISTS board_routing ("
+                           "kind TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, "
+                           "PRIMARY KEY(kind,key))")
+                for kind, key, value in entries:
+                    db.execute("INSERT INTO board_routing VALUES (?,?,?) "
+                               "ON CONFLICT(kind,key) DO UPDATE SET value=excluded.value",
+                               (kind, key, json.dumps(value, sort_keys=True, ensure_ascii=True)))
+        except (sqlite3.Error, ValueError):
+            raise SendError("store") from None
+
+
+def _segment_key(repo, number):
+    return f"{repo}#{number}"
+
+
+def _successor_marker(repo, number):
+    # One key per predecessor, even if a conflicting caller supplies a
+    # different logical board or run. Changed content is a collision.
+    return "otto-board-successor: " + _segment_key(repo, number)
+
+
+def _body_digest(body):
+    return content_digest(json.dumps(body, ensure_ascii=True).encode("ascii"))
+
+
+def create_issue(repo: str, title: str, body: str, marker: str, *,
+                 labels: tuple[str, ...] = (), reconcile: bool = False) -> Effect:
+    """Native issue create; reserved rollover keys belong to the board writer."""
+    effect = _native_create_issue(repo, title, body, marker, labels=labels, reconcile=reconcile)
+    path, poster = _board_binding()
+    store = _BoardRoutingStore(path)
+
+    def guard():
+        if _board_binding() != (path, poster):
+            raise SendError("authorization")
+        if (marker.startswith("otto-board-successor: ")
+                or store.metadata("message", marker) is not None):
+            raise SendError("operation-collision")
+
+    def needed():
+        guard()
+        return effect.needed()
+
+    def apply():
+        with store.writer():
+            guard()
+            return effect.apply()
+
+    return SendEffect(effect.name, effect.kind, needed, apply, effect.confirmed_result)
+
+
+def comment_issue(repo: str, number: int, body: str, marker: str, *,
+                  reconcile: bool = False) -> Effect:
+    """Native issue effect. Managed board segments require logical routing.
+
+    Keep exact native recovery for an already-attempted/confirmed operation.
+    A new raw native create must not bypass a registered board's capacity
+    reservations. Both paths use the same writer lock and native send fence.
+    """
+    effect = _native_comment_issue(repo, number, body, marker, reconcile=reconcile)
+    repo = _repository_name(repo).lower()
+    path, poster = _board_binding()
+    store = _BoardRoutingStore(path)
+
+    def guard():
+        if _board_binding() != (path, poster):
+            raise SendError("authorization")
+        if marker.startswith("otto-board-successor: "):
+            raise SendError("operation-collision")
+        route = store.metadata("message", marker)
+        if route is not None:
+            root = route.get("root")
+            if (not isinstance(root, str) or root.rpartition("#")[0] != repo
+                    or route.get("issue") != number or route.get("poster") != poster):
+                raise SendError("operation-collision")
+        if route is not None or store.metadata("segment", _segment_key(repo, number)) is not None:
+            row = store.read(marker)
+            if row is None or row.state not in ("attempted", "confirmed"):
+                raise ValueError("managed board segment: use logical board post for a new write")
+
+    def needed():
+        guard()
+        return effect.needed()
+
+    def apply():
+        with store.writer():
+            guard()
+            return effect.apply()
+
+    return SendEffect(effect.name, effect.kind, needed, apply, effect.confirmed_result)
+
+
+class _BoardRouter:
+    def __init__(self, repo, root, body, marker, run, logical_board, reconcile):
+        self.repo = _repository_name(repo).lower()
+        if type(root) is not int or root < 1:
+            raise ValueError("GitHub board root issue must be a positive integer")
+        _single_line(run, "board run")
+        if logical_board is not None:
+            _single_line(logical_board, "logical board")
+        # These identities must round-trip in the existing reader's marker
+        # grammar, which has no escaping for whitespace.
+        if any(c.isspace() for c in run) or (logical_board is not None
+                and any(c.isspace() for c in logical_board)):
+            raise ValueError("continuation board/run identities cannot contain whitespace")
+        if type(reconcile) is not bool:
+            raise ValueError("reconcile must be boolean")
+        self.root, self.run, self.requested_board = root, run, logical_board
+        self.root_key = _segment_key(self.repo, root)
+        self.body, self.marker = _marked_body(body, marker), marker
+        if marker.startswith("otto-board-successor: "):
+            raise SendError("operation-collision")
+        self.digest = content_digest(json.dumps({"body": self.body}, sort_keys=True,
+                                               separators=(",", ":"), ensure_ascii=True).encode("ascii"))
+        self.path, self.poster = _board_binding()
+        self.store = _BoardRoutingStore(self.path)
+        self.reconcile = reconcile
+
+    def _reader(self, credentials):
+        from .boards import ConditionalBoardReader, FetchResult
+        # Fresh reader per observation: never make a routing decision from a
+        # memoized pre-mutation count or link. Use the same verified account
+        # and fixed HTTPS authority as the native write adapter.
+        return ConditionalBoardReader(
+            lambda endpoint, etag: FetchResult(200, None, _api("GET", endpoint,
+                                                             credentials=credentials)),
+            scope="board-writer", cache_dir=None)
+
+    def _native(self, issue):
+        return _native_comment_issue(self.repo, issue, self.body, self.marker,
+                                     reconcile=self.reconcile)
+
+    def _route_fields(self):
+        return {"root": self.root_key, "run": self.run, "poster": self.poster,
+                "digest": self.digest}
+
+    def _existing(self):
+        route = self.store.metadata("message", self.marker)
+        if route is not None:
+            if (any(route.get(k) != v for k, v in self._route_fields().items())
+                    or (self.requested_board is not None
+                        and route.get("board") != self.requested_board)
+                    or type(route.get("issue")) is not int or route["issue"] < 1):
+                raise SendError("operation-collision")
+        # Earlier native callers and interrupted routed sends share precisely
+        # this same marker/SendSpec, not a second key derived from the segment.
+        row = self.store.read(self.marker)
+        native = None
+        if row is not None:
+            spec = row.spec
+            match = re.fullmatch(re.escape(_repository(self.repo)) + r"/([1-9][0-9]*)/comments",
+                                 spec.destination.target)
+            if (not match or spec.workspace != self.repo or spec.record != self.marker
+                    or spec.approval_id != self.marker or spec.content_digest != self.digest
+                    or spec.destination.provider != "github"
+                    or spec.destination.account != self.poster
+                    or spec.destination.poster != self.poster):
+                raise SendError("operation-collision")
+            native = int(match.group(1))
+            if route is not None and route["issue"] != native:
+                raise SendError("operation-collision")
+        return route, row, native
+
+    def _snapshot(self):
+        from .boards import resolve_segments, _continuation_link
+        if _board_binding() != (self.path, self.poster):
+            raise SendError("authorization")
+        route, row, native = self._existing()
+        binding = self.store.metadata("root", self.root_key)
+        board = self.requested_board
+        if binding is not None:
+            if (binding.get("run") != self.run or binding.get("poster") != self.poster
+                    or not isinstance(binding.get("board"), str)
+                    or (board is not None and board != binding["board"])):
+                raise SendError("operation-collision")
+            board = binding["board"]
+        creds = _board_credentials(Destination("github", _repository(self.repo)
+                                               + "/" + str(self.root), self.poster, self.poster))
+        reader = self._reader(creds)
+        segments = resolve_segments(reader, repository=self.repo,
+                                    root_issue=self.root, run=self.run, logical_board=board)
+        if _continuation_link(segments[0][1].get("body"), "predecessor") is not None:
+            raise ValueError("board post requires the configured root, not a continuation segment")
+        if board is None:
+            forward = _continuation_link(segments[0][1].get("body"), "successor")
+            board = forward["board"] if forward is not None else f"issue-{self.root}"
+        binding = {"board": board, "run": self.run, "poster": self.poster}
+        if route is not None and route.get("board") != board:
+            raise SendError("operation-collision")
+        target = route["issue"] if route is not None else native
+        if target is not None and target not in {number for number, _ in segments}:
+            raise SendError("operation-collision")
+        metadata = self._observe(binding, segments, reader)
+        return binding, segments, metadata, creds, route, row, target
+
+    def _successor_spec(self, binding, predecessor):
+        key = _segment_key(self.repo, predecessor)
+        marker = _successor_marker(self.repo, predecessor)
+        back = (f"otto-board-continuation: predecessor={key} "
+                f"board={binding['board']} run={binding['run']}")
+        title = f"Board continuation after #{predecessor}"
+        payload = {"title": title, "body": _marked_body(back, marker), "labels": []}
+        digest = content_digest(json.dumps(payload, sort_keys=True, separators=(",", ":"),
+                                           ensure_ascii=True).encode("ascii"))
+        spec = SendSpec(marker, self.repo, marker,
+                        Destination("github", _repository(self.repo), self.poster, self.poster),
+                        digest, marker)
+        return title, back, marker, spec
+
+    def _linked_receipt(self, binding, predecessor, successor):
+        _, _, marker, spec = self._successor_spec(binding, predecessor)
+        row = self.store.read(marker)
+        if row is None:
+            return None
+        found = row.confirmation
+        url = f"https://github.com/{self.repo}/issues/{successor}"
+        if (row.spec != spec or row.state != "confirmed" or found is None
+                or found.operation_id != marker or found.attempt_id != row.attempt_id
+                or found.binding_digest != spec.binding_digest
+                or found.provider_id != str(successor) or found.url != url):
+            raise ValueError("continuation link disagrees with durable safe-send confirmation")
+        return {"url": url, "provider_id": str(successor), "operation_id": marker,
+                "content_digest": spec.content_digest, "target": spec.destination.target,
+                "binding_digest": spec.binding_digest, "number": str(successor)}
+
+    def _initial_floor(self, number, issue, reader):
+        endpoint = _repository(self.repo) + f"/{number}/comments"
+        legacy = self.store.legacy_attempts(endpoint)
+        # At enrollment, compare the count with visible native IDs even if
+        # no local send exists yet (an older board may have a stale count).
+        # Reserve each unobserved prior confirmation and every ambiguous
+        # native attempt conservatively.
+        visible = set()
+        for page in range(1, 10001):
+            items = reader.get_comments_page(self.repo, number, page)
+            for item in items:
+                native = item.get("id") if isinstance(item, dict) else None
+                if type(native) is not int or native < 1:
+                    raise ValueError("malformed native comment during board enrollment")
+                visible.add(str(native))
+            if len(items) < 100:
+                return max(issue["comments"], len(visible)) + sum(
+                    native is None or native not in visible for native in legacy)
+        raise ValueError("board enrollment exceeded bounded pagination")
+
+    def _observe(self, binding, segments, reader):
+        """Check registered ownership and receipts against the reciprocal chain."""
+        metadata = {}
+        for index, (number, issue) in enumerate(segments):
+            key = _segment_key(self.repo, number)
+            if (issue.get("repository_url") != "https://api.github.com/repos/" + self.repo
+                    or "pull_request" in issue
+                    or (issue.get("body") is not None and not isinstance(issue["body"], str))):
+                raise ValueError("board issue does not verify its native repository/body")
+            previous = self.store.metadata("segment", key)
+            if previous is None:
+                previous = {"root": self.root_key,
+                            "floor": self._initial_floor(number, issue, reader), "link": None}
+            if (previous.get("root") != self.root_key
+                    or type(previous.get("floor")) is not int or previous["floor"] < 0):
+                raise SendError("operation-collision")
+            link = previous.get("link")
+            successor = segments[index + 1][0] if index + 1 < len(segments) else None
+            receipt = (self._linked_receipt(binding, number, successor)
+                       if successor is not None else None)
+            if link is not None:
+                if (not isinstance(link, dict) or type(link.get("successor")) is not int
+                        or link.get("state") not in ("prepared", "attempted", "linked")
+                        or not isinstance(link.get("receipt"), dict)):
+                    raise SendError("store")
+                if successor is not None:
+                    if link["successor"] != successor:
+                        raise ValueError("board continuation disagrees with durable successor receipt")
+                    if (receipt is not None and link["receipt"] != receipt
+                            or receipt is None and link["receipt"].get("kind") != "verified-existing-chain"):
+                        raise ValueError("board continuation receipt cannot be verified")
+                    if (link["state"] != "linked"
+                            and _body_digest(issue.get("body")) != link.get("after")):
+                        raise ValueError("board continuation body disagrees with prepared link")
+                    link = dict(link, state="linked")
+                elif link["state"] == "linked":
+                    raise ValueError("verified continuation link disappeared; inspect before routing")
+            elif successor is not None:
+                # A pre-existing chain has already passed resolve_segments'
+                # reciprocal verification. Record the observed native link,
+                # not a fabricated create receipt.
+                link = {"state": "linked", "successor": successor,
+                        "receipt": receipt or {"kind": "verified-existing-chain",
+                                              "url": f"https://github.com/{self.repo}/issues/{successor}"}}
+            current = {"root": self.root_key, "floor": max(previous["floor"], issue["comments"]),
+                       "link": link}
+            metadata[number] = current
+        return metadata
+
+    def _persist_snapshot(self, binding, metadata):
+        self.store.publish(("root", self.root_key, binding), *(
+            ("segment", _segment_key(self.repo, number), record)
+            for number, record in metadata.items()))
+
+    def _unbound(self, segments, credentials):
+        # Historic marker-only evidence on an earlier segment cannot be
+        # bypassed by selecting a new tail. A list miss is not reconciliation.
+        for number, _ in segments:
+            transport = _BoardTransport(self.repo, _repository(self.repo) + f"/{number}/comments",
+                                        {"body": self.body}, self.marker, issues=False)
+            if transport.candidates(credentials):
+                raise ValueError("existing board marker lacks a matching authoritative attempt; reconcile custody")
+
+    def needed(self):
+        binding, segments, metadata, creds, route, row, target = self._snapshot()
+        if self.reconcile and row is None:
+            raise SendError("pending")
+        if row is None:
+            self._unbound(segments, creds)
+        if target is not None:
+            return self._native(target).needed()
+        return True
+
+    def _successor(self, binding, predecessor, metadata, creds):
+        """Create/recover one successor, journal its receipt, then link it."""
+        from .boards import _continuation_link
+        key = _segment_key(self.repo, predecessor)
+        title, back, marker, _ = self._successor_spec(binding, predecessor)
+        effect = _native_create_issue(self.repo, title, back, marker)
+        effect.needed()
+        effect.apply()
+        receipt = effect.confirmed_result()
+        if receipt is None or not re.fullmatch(r"[1-9][0-9]*", receipt.get("number", "")):
+            raise SendError("confirmation")
+        successor = int(receipt["number"])
+        if successor == predecessor:
+            raise SendError("confirmation")
+        old = self._reader(creds).get_issue(self.repo, predecessor)
+        if _continuation_link(old.get("body"), "successor") is not None:
+            raise ValueError("board continuation changed during successor preparation")
+        forward = (f"otto-board-continuation: successor={_segment_key(self.repo, successor)} "
+                   f"board={binding['board']} run={binding['run']}")
+        before = old.get("body")
+        desired = (before + "\n\n" if before else "") + forward
+        link = metadata["link"]
+        if link is None:
+            link = {"state": "prepared", "successor": successor, "receipt": receipt,
+                    "before": _body_digest(before), "after": _body_digest(desired)}
+            metadata = dict(metadata, link=link)
+            # The exact provider create confirmation already lives in sends.
+            # Persist routing identity and link assignment before publishing it.
+            self.store.publish(("segment", key, metadata))
+        elif (link["successor"] != successor or link["receipt"] != receipt
+              or link.get("before") != _body_digest(before)
+              or link.get("after") != _body_digest(desired)):
+            raise ValueError("continuation link preparation disagrees with durable receipt")
+        if link["state"] != "prepared":
+            # Never repeat a possibly in-flight issue-body update. A successful
+            # lost reply will be observed by the next fresh reciprocal read.
+            raise ValueError("continuation link outcome unknown; inspect before retry")
+        self.store.publish(("segment", key, dict(metadata, link=dict(link, state="attempted"))))
+        endpoint = _repository(self.repo) + "/" + str(predecessor)
+        payload = json.dumps({"body": desired}, ensure_ascii=True).encode("ascii")
+        try:
+            _api("PATCH", endpoint, payload, credentials=creds)
+        except ValueError:
+            pass  # The exact readback, not a PATCH acknowledgement, decides.
+        observed = self._reader(creds).get_issue(self.repo, predecessor)
+        if _body_digest(observed.get("body")) != link["after"]:
+            raise ValueError("continuation link outcome unknown; inspect before retry")
+        # The next snapshot must verify both directions, including after a
+        # lost PATCH reply. It marks this prepared receipt linked durably.
+
+    def _reserve(self, binding, metadata, issue, *, previous_send=False):
+        from .boards import COMMENTS_CAP
+        segment = metadata[issue]
+        if not previous_send and segment["floor"] >= COMMENTS_CAP:
+            raise ValueError("board segment has no unreserved capacity")
+        route = dict(self._route_fields(), board=binding["board"], issue=issue)
+        # One atomic commit before a possible send: a crash cannot free a
+        # slot or change the operation's chosen native target. A failed
+        # attempt consumes its slot conservatively until custody is resolved.
+        self.store.publish(("message", self.marker, route),
+                           ("segment", _segment_key(self.repo, issue),
+                            dict(segment, floor=segment["floor"] + (not previous_send))))
+
+    def apply(self):
+        from .boards import COMMENTS_CAP, _MAX_SEGMENTS
+        with self.store.writer():
+            binding, segments, metadata, creds, route, row, target = self._snapshot()
+            if self.reconcile and row is None:
+                raise SendError("pending")
+            if row is None:
+                self._unbound(segments, creds)
+            self._persist_snapshot(binding, metadata)
+            if target is None:
+                # Prepare the successor BEFORE spending the final slot. With
+                # normal counts the current write fills that last slot; all
+                # later new operations select the successor. A full board
+                # can still be linked using the issue body, not a comment.
+                while True:
+                    tail = segments[-1][0]
+                    floor = metadata[tail]["floor"]
+                    pending = (metadata[tail]["link"] is not None
+                               or self.store.read(_successor_marker(self.repo, tail)) is not None)
+                    if floor < COMMENTS_CAP - 1 and not pending:
+                        target = tail
+                        break
+                    if len(segments) >= _MAX_SEGMENTS:
+                        raise ValueError("board continuation chain limit reached")
+                    self._successor(binding, tail, metadata[tail], creds)
+                    binding, segments, metadata, creds, _, _, _ = self._snapshot()
+                    self._persist_snapshot(binding, metadata)
+                    if tail == segments[-1][0]:
+                        raise ValueError("successor is not discoverable from the configured root")
+                    if metadata[tail]["floor"] < COMMENTS_CAP:
+                        target = tail
+                        break
+            if route is None:
+                self._reserve(binding, metadata, target,
+                              previous_send=row is not None and row.state in ("attempted", "confirmed"))
+            if (row is None or row.state == "ready") and dict(segments)[target]["comments"] >= COMMENTS_CAP:
+                raise ValueError("reserved board segment is full; inspect operation custody")
+            effect = self._native(target)
+            result = effect.apply()
+            confirmed = effect.confirmed_result()
+            if confirmed is None:
+                raise SendError("confirmation")
+            return result, confirmed
+
+
+def logical_board_comment(repo: str, root: int, body: str, marker: str, *,
+                          run: str, logical_board: str | None = None,
+                          reconcile: bool = False) -> Effect:
+    """Route a logical board write through the immutable native send record."""
+    router = _BoardRouter(repo, root, body, marker, run, logical_board, reconcile)
+    confirmed = None
+
+    def apply():
+        nonlocal confirmed
+        confirmed = None
+        result, confirmed = router.apply()
+        return result
+
+    name = f"board post {router.root_key}: {marker}"
+    return SendEffect(name, "change" if reconcile else "post", router.needed, apply,
+                      lambda: confirmed)

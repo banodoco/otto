@@ -7,7 +7,7 @@
 **Scope decision:** Requested by the owner on 7 December 2026 to astrid-dev's release lead, as a skeleton project "unless it fits into one of the existing ones". Fit was checked against agent hosts and boards, release-lane delivery and workspace management (see the [plan](plan.md#existing-work-and-decision)); none covers admission or task flow.
 
 **Prior art:** In astrid-dev, at the commits inventoried by TD-1a and pinned by TD-1b:
-- [Plan 127, task deployer](https://github.com/banodoco/astrid-dev/tree/main/plans/127-task-deployer);
+- [Plan 127, task deployer](https://github.com/banodoco/astrid-dev/tree/379d61682c0dcaa710fa494f2bd4dafb3a8e419a/plans/127-task-deployer);
 - `agent/roles/deployer.md`, `agent/roles/deployer/chatgpt.md`, `agent/shared/workstreams/switch-to-deployer.md`;
 - `scripts/otto_dev.py`: `task ready --held` and `--free`, `task claim --holder`, `task accept`, `task release`;
 - `scripts/task_flow.py`: `task flow` and `task pulse` ([#3411](https://github.com/banodoco/astrid-dev/pull/3411));
@@ -23,10 +23,10 @@
 - [#3408](https://github.com/banodoco/astrid-dev/pull/3408): a reservation for a removed row could not be released;
 - [#3409](https://github.com/banodoco/astrid-dev/pull/3409): a holder's own start ACK was never read.
 
-**Live faults, 8 December 2026:** the first day with all three astrid-dev lanes on deployers. Each fault was fixed with a test that failed on main:
+**Live faults, 8 December 2026:** the first day with all three astrid-dev lanes on dispatchers. Each fault was fixed with a test that failed on main:
 - [#3598](https://github.com/banodoco/astrid-dev/pull/3598): accept refused a proof written under an earlier holder, and a run on the orchestrator's forward-merge;
 - [#3603](https://github.com/banodoco/astrid-dev/pull/3603): a board RELEASE of main's holder did not free the card for `task ready`, `--free` or `task claim`;
-- [#3605](https://github.com/banodoco/astrid-dev/pull/3605): a row that runs on the owner's computer was offered to a deployer that cannot run it;
+- [#3605](https://github.com/banodoco/astrid-dev/pull/3605): a row that runs on the owner's computer was offered to a dispatcher that cannot run it;
 - [#3606](https://github.com/banodoco/astrid-dev/pull/3606): a landing refused for lack of permission was handed to another session instead of stopping at READY-PROOF;
 - [#3618](https://github.com/banodoco/astrid-dev/pull/3618): a card held for two slots with the orchestrator's move pending kept its slot, and a role that missed two of its slots read as healthy for two hours;
 - [#3631](https://github.com/banodoco/astrid-dev/pull/3631): accept refused a red proof that the orchestrator's forward-merge had since repaired, so four finished cards waited.
@@ -58,9 +58,9 @@
    Item 5.
 4. **Time is declared slots, and fixed slots beat adaptive cadence.** Adaptive cadence ([#3182](https://github.com/banodoco/astrid-dev/pull/3182), [#3389](https://github.com/banodoco/astrid-dev/pull/3389)) gave way to fixed staggered 30-minute slots with nothing in between ([#3392](https://github.com/banodoco/astrid-dev/pull/3392), [#3616](https://github.com/banodoco/astrid-dev/pull/3616)):
    - faster ticks competed for the one browser and the one account;
-   - launch prompts written by hand drifted from the slot table, and one deployer ran every 10 minutes.
+   - launch prompts written by hand drifted from the slot table, and one dispatcher ran every 10 minutes.
 
-   Quiet is now measured in missed slots (#3618). A slot belongs to the tick that serves it, however late the host starts it. Antigravity starts ticks about 10 minutes late, and a deployer that read its slot as a clock window skipped every tick ([#3645](https://github.com/banodoco/astrid-dev/pull/3645)). Item 5, with HB-3 and HB-4.
+   Quiet is now measured in missed slots (#3618). A slot belongs to the tick that serves it, however late the host starts it. Antigravity starts ticks about 10 minutes late, and a dispatcher that read its slot as a clock window skipped every tick ([#3645](https://github.com/banodoco/astrid-dev/pull/3645)). Item 5, with HB-3 and HB-4.
 5. **Acceptance is evidence about an exact commit against a named base, by test id.** The bar is no new failures, never all green ([#2920](https://github.com/banodoco/astrid-dev/pull/2920), [#3405](https://github.com/banodoco/astrid-dev/pull/3405)). The proof may come from:
    - an earlier holder, or a forward-merge (#3598, #3631);
    - one proof per repository ([#3310](https://github.com/banodoco/astrid-dev/pull/3310));
@@ -80,15 +80,15 @@
    Item 1: board events are the source, and table cells are generated output, as declared transitions' state reader already says.
 8. **The tool-fix loop kept the lanes moving, and its size is the cost of principles 1 and 7.** The rule "any refusal for a tool reason: fix the tool, not the records" kept the records honest, at nearly 30 changes a day. TD-1a sorts each change into a declared rule, a fixture, or a form check at write time, so Otto's copy starts from the contract rather than from the patches.
 
-**Approach:** TD-1a inventories each astrid-dev command and maps it to Otto mechanism or local policy. TD-1b then fixes the final contracts, card boundaries, test inventory and shared-path reservations. RS1 reviews that contract before TD-7.
+**Approach:** Build on TD-1a's inventory at the exact task base. TD-1b specifies the [single snapshot and typed event/decision contracts](contract.md), [final card scopes and focused proof](cards.md), [worked fixtures](evidence/td-1b-fixtures.json) and [exhaustive test inventory](evidence/td-1b-tests.md). DT owns the guard/effect engine; HB owns transport, schedules and health; TD owns task state, admission, command composition, views and queues. Shared files have explicit symbol reservations in the cards. RS1 reviews this candidate before TD-7.
 
-**Challenge:** Readiness, admission, pulse and role queues must be views over one event/state reader, not four similar implementations. Cross-reader agreement belongs to integrated R, not circular per-card proofs. External joins are DT-2 and HB-2a/2b before TD-7, HB-3 before TD-2a, and HB-4 before TD-4.
+**Challenge:** Readiness, admission, pulse and role queues consume one event/state reader and one canonical actor resolver. The contract handles late delivery, uncertain observations, scoped decisions, concurrent admission, terminal events ahead of record ticks, and known-red ownership/expiry explicitly. Cross-reader agreement belongs to integrated R, not circular per-card proofs. External joins remain DT-2 and HB-2a/HB-2b on main before TD-7, HB-3 before TD-2a and HB-4 before TD-4.
 
-**Proof and limits:** Each build card proves its own delivered interface. R uses a fixture plan and release to prove readiness/admission/pulse agreement, matching dispatcher and pulse writer counts, known-red acceptance and expiry routing, and exactly one role queue per flag. TD-5a proves one Otto-dev lane; TD-5b shadows each astrid-dev family for a full day of slots before switch. See the plan's Completion and `tasks.md`.
+**Proof and limits:** Each build card runs its exact named test modules from [cards](cards.md), with real domain components and fake external ports. R executes J01–J04 for readiness/admission/pulse agreement, matching writer counts, known-red acceptance and expiry routing, and one base owner per signal. TD-5a records real authorized lane receipts and schedule evidence; TD-5b shadows each family for a full day of configured slots, with every difference ruled and a tested revert before deletion. TD-1b performs source/document checks only; its [evidence record](evidence/td-1b.md) leaves installed/source `otto check` on the task and merged heads to the dispatcher. No runtime, review, adoption or migration pass is inferred from this contract.
 
-**Review rounds:** At most one read-only RS1 round after TD-1b and one integrated R round before TD-5a (owner-directed planning update, 9 December 2026).
+**Review rounds:** At most one read-only RS1 round after TD-1b and one integrated R round before TD-5a (owner-directed planning update, 9 December 2026). RS1 is consumed 1 of 1: the independent review of TD-1b's mechanism contract is HOLD at [READY-REPORT](https://github.com/banodoco/otto/issues/177#issuecomment-7576392389) (report `evidence/rs1-round-1.md`, route S, Pro), with six blocking findings and five non-blocking. There is no second round. Dispositions (orchestrator, 10 December 2026): all eleven findings are accepted and kept as rows; none declined, none deferred. Each is a bounded amendment to this project's own contract, cards or evidence. RS1.1 to RS1.4 block TD-7 and are added to its dependencies. RS1.5 is added to TD-2a, TD-2b and TD-3. RS1.6 is added to TD-2a. RS1.7 is added to TD-2b, whose admission enforces the resume rule it tightens; RS1.8 is added to TD-4. RS1.9 follows RS1.1 and RS1.2, because it expands fixtures whose shapes they change. RS1.10 is independent. RS1.11 is added to TD-5a. One finding needs another project: RS1.4 depends on an answer from agent hosts and boards about how a board read reports an edited message. That answer is requested from the Lead and is not yet recorded; no TD-7 GO is given until it is. No finding changes astrid-dev, a package pin or publication, so none needs an owner ruling. R is consumed 1 of 1: the integrated review ran on the project tip `02bca77` and returned HOLD with four blocking findings, recorded as R.1 to R.4 in the task table.
 
-**Run start:** Prepared — the [transitions-and-dispatch lane brief](../../releases/dispatch-mechanism/briefs/transitions-and-dispatch.md) of the [dispatch mechanism release](../../releases/dispatch-mechanism.md), set up on 8 December 2026. It moved there from the organisations release's mechanism lane, which ran from 5 December until the owner paused it the same day; no card had started. Accountable: `transitions-dispatch-manager`.
+**Run start:** Running — the [transitions-and-dispatch lane brief](../../releases/dispatch-mechanism/briefs/transitions-and-dispatch.md) of the [dispatch mechanism release](../../releases/dispatch-mechanism.md), launched on 10 December 2026 by the owner's launch message. Accountable manager: `transitions-dispatch-manager` (dispatcher; board [#177](https://github.com/banodoco/otto/issues/177)), an OMP session on the owner's computer, which exposes no public session URL; it launches every task worker. Advisor: `transitions-dispatch-orchestrator` (lane board [#175](https://github.com/banodoco/otto/issues/175)), which launches none. Branch `project/task-dispatch-and-flow` at `737cead`. Current card TD-1a (route N, a Muse Ember worker the dispatcher starts), under [GO TD-1a](https://github.com/banodoco/otto/issues/177#issuecomment-7571345851). No tag, publication or consumer pin is granted by this line.
 
 **Design causes, 8 December 2026:** the later faults of the same day were not one wrong rule each. Each shows a design cause that this project's items 1, 4, 6, 7 and 8 now remove, not patch:
 - **Readers disagree on a state.** `task ready <plan>` printed a card with an unconfirmed prose condition as `READY (check by hand: …)`, while `--free` and `task pulse` kept only bare `READY` lines. The orchestrator saw work and the pulse saw an empty queue, so Plan 67 CS-4 sat startable for 15 hours ([astrid-dev#3685](https://github.com/banodoco/astrid-dev/pull/3685)). The dispatcher also counted an orchestrator's own chat-less cards as open writers, while the pulse did not. One state reader (item 1), with an unresolved clause as an obligation (item 8), removes the class.
@@ -103,9 +103,21 @@
 
 ## Source identities
 
-Pinned and recorded by TD-1b before TD-7.
+TD-1b's authoritative [source identity table](contract.md#1-authority-evidence-and-source-identities) records repository, path family and full immutable SHA for every relied-on Git source. The task branch is cut from `66c24796f87bf6aac7ce0e798e975ac4ed599faf`; guidance/current task records were observed on main at `1929c585245598720f87d140cc37ccb0dfde43a7`. TD-1a's astrid-dev pin `379d61682c0dcaa710fa494f2bd4dafb3a8e419a` was re-read rather than silently replaced by moving main. DT-1 at `d43f9cd16d60a4f0b2a7d6f7b6f959bb258746ca` and HB-1 at `a4bc26c2b2f8c15a92935cb34b16fdb2aa6419a6` are **project-branch specifications**, not evidence that DT-2/HB joins landed. Worker procedure remains at `16146226611552b125b227b1c8d9b9d4ae3624bc`. Installed checks remain the existing v0.4.0 pin `6587318bf07f201d215f6ca859b29c3777e3d076`; no package pin changes here.
+
+Before each later GO, the dispatcher records the exact current project base and main-landed prerequisite SHAs. A material interface change is a recorded ruling, not an unreviewed assumption. Board authority uses the exact GO/RESERVE/MERGED comment identities in the contract and proof record; a board comment is not a Git source and is not assigned a fictitious commit SHA.
+
+## TD-1b design decisions within the existing outcome
+
+- **One source of task state:** typed events plus verified terminal/source facts, one invocation-local reader, and canonical actor keys. Delivery observations cannot erase a later stop. Progress remains a generated projection. Owner: TD-7.
+- **Capacity:** resumes precede starts; lane, route and pool limits plus persisted per-slot start counts are checked by one serialized pool coordinator. A preview is not an allocation, and an unknown effect is not a free slot. Owner: TD-2b, consuming TD-2a/HB-3.
+- **Decisions (RS1.1):** closed subjects per kind, exact task/gate and verified authority/evidence; no generic force flag. TD-7 owns the common decision-kind declaration boundary and preclaim condition stamps over exact condition/card/source, checker and bounded validity (no reservation or command dependency). TD-3 owns no-new-failures, forward proof, holder-chain and carried-claim decisions with exact proof/custody binding. TD-6a retains known-red. TD-4 consumes TD-7's readiness result without TD-3. All use DT-2's registered reader boundary.
+- **Known-red stewardship:** one canonical register, exact subject bindings, repair owner and expiry, with a named steward for invalid/unowned entries. TD-6a owns validation; TD-3 consumes it; TD-6b owns queue projection. The Otto-dev witness steward is transitions-dispatch-orchestrator; no live waiver is created here.
+- **Scope corrections:** task queue is new work, blocked holders are not open writers, Plan 38/125 continuation rules stay local, and NO CLOSE routes to the lead under the accepted plan. Source differences and all historical tests are retained in the inventory; TD-5b must rule differences before switching a family.
+- **Review and authority:** the existing RS1/R stops and one-round budgets remain; no review performed here. Every later card retains its existing dependencies, and TD-5b retains the owner landing hold. These are in-scope design choices, not new owner approvals.
 
 ## References
 
 - [Declared transitions](../declared-transitions/plan.md)
 - [Agent hosts and boards](../agent-hosts-and-boards/plan.md), HB-4
+

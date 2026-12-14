@@ -26,7 +26,8 @@ Improvements stop at the workspace boundary wherever material was copied, so wor
 
 ## Projects
 
-- [Complete workspace foundation](../projects/complete-workspace-foundation/plan.md), running: common guidance inherited from the pinned version.
-- [Astrid-dev adoption](../projects/astrid-dev-adoption/plan.md), running: astrid-dev onto the released package.
+- [Independent organisation templates](../projects/independent-organisation-templates/plan.md), queued: prove local authorship and a fork that works independently of its donor.
+- [Complete workspace foundation](../projects/complete-workspace-foundation/plan.md), delivered: common guidance inherited from the pinned version.
+- [Astrid-dev adoption](../projects/astrid-dev-adoption/plan.md), planned in Astrid's release: adopt the released package.
 - [Organisation templates](../projects/organisation-templates/plan.md): template inheritance and `otto upgrade` with a preview.
 - [Workspace management](../projects/workspace-management/plan.md): upgrading all workspaces together.

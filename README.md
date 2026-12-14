@@ -21,10 +21,10 @@ A minimal structure for building agentic organisations. Otto owns the shared rec
 
 ## Install
 
-Python 3.11 or later is required. Install a published Otto release by its Git tag (for example, the v0.4.0 release):
+Python 3.11 or later is required. Install a published Otto release by its Git tag (for example, once v0.5.0 is published):
 
 ```sh
-python3 -m pip install "banodoco-otto @ git+https://github.com/banodoco/otto@v0.4.0"
+python3 -m pip install "banodoco-otto @ git+https://github.com/banodoco/otto@v0.5.0"
 ```
 
 The starter commands below require a release that includes the starter; use that release's tag, or install a candidate wheel to try them before release. Check the installed version with `otto --version`.
@@ -48,4 +48,4 @@ Licence: MIT.
 
 ## Development
 
-Otto's own plans live in [Otto development](dev/README.md). The [workspace delivery release](dev/releases/workspace-delivery.md) coordinates the foundation, release and lane delivery, contribution automation, change-aware validation and astrid-dev adoption projects. Agents start at [AGENTS.md](AGENTS.md).
+See [Otto development](dev/README.md) for active work, the [strategy](dev/strategy.md) for how a development template becomes reusable, and the [release map](dev/releases/README.md) for priorities, lanes and adoption. Agents start at [AGENTS.md](AGENTS.md).

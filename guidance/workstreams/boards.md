@@ -64,7 +64,7 @@ Record a send as complete only after the API's successful response. GitHub rate-
 
 ## Read by cursor
 
-1. **Read by cursor:** your board, and your parent's board for messages to you. Put the last processed cursor in STATUS; reread `run.md` Standing rulings only when it has a newer commit.
+1. **Read by cursor:** your board, and your parent's board for messages to you. Put the last processed cursor in STATUS; reread `run.md` Standing rulings only when it has a newer commit. An unchanged `otto gh read` is free, so reread rather than poll with `gh api` ([mechanics](../references/environments/github-requests.md)).
 
 Read **all** returned comments, including your own account's; route by `run`, `from`, `from_session`, `to` and `to_session`, not the GitHub username. Handle in order. For a message addressed to you, perform only an authorized, idempotent action, then acknowledge it referencing `message_id` and update your own durable cursor; use a declared local acknowledgment type if the workspace has one, or reference the message in STATUS under the [check-in rules](check-in.md#report-by-role). Process irrelevant comments too before advancing the cursor. On restart, recover the cursor and outstanding acknowledgments from durable records; if uncertain, replay and deduplicate by message ID. If a send's outcome is ambiguous, inspect the issue for that message ID before retrying. Don't use an `--after` cursor filter to skip unprocessed comments.
 

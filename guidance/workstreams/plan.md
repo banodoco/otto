@@ -7,7 +7,7 @@ skill: true
 
 ## When to use
 
-For a new project, define the accepted scope and tasks.
+For a change to an existing project, use [Amend an existing plan](amend-plan.md).
 
 When defining a new project outcome that cannot reasonably be handled as an existing issue or task.
 
@@ -47,7 +47,7 @@ Trace input → actual implementation → user-visible result, noting useful sou
 
 **Pick the smallest complete result.** Justify placement and tradeoffs from evidence, not architectural preference.
 
-**Challenge in proportion to consequence.** See [review-stop selection](review.md#select-review-stop). Where an independent critique is required and there is no standing advisor, use a fresh high-judgment subagent with no stake in your draft. Record its findings and what you accepted, rejected or left to the owner. A simple bounded project needs only a concise alternatives review and a reason to skip the critique.
+[Challenge the proposal](#challenge-a-proposal) before seeking a consequential decision.
 
 **Agree the outcome.** Present the real options (as many as the owner needs; ten is a useful technique, not a quota), their user-facing tradeoffs and a testable end state. When the change is complex, or the owner has to picture it to decide, offer ten vivid statements as described below.
 
@@ -75,18 +75,19 @@ Each step below earns its cost only under its condition; skip it otherwise. Each
 | Ambiguity pass by N helpers per task group, resolving from code and listing only real owner decisions | other agents will execute the tasks, or any task is X, S or T |
 | Record owner decisions in `inputs.md` and enforce them with a test | a later merge could silently undo the decision |
 
+## Challenge a proposal
+
+For each proposal, compare reuse, a smaller change and leaving things alone. For a bounded, reversible choice record the reason briefly. Apply the workspace’s actual thresholds. Seek independent planning judgement before a material architectural, expensive or hard-to-reverse decision. When a workflow, cross-team contract or release commitment changes, inspect its downstream effects and use the applicable sense-check procedure. Provide the exact draft, baseline, affected rows and original evidence. Ask what could be removed, what might break and which independent work should continue.
+
+Use the [judgement binding](../settings.md#judgment-bindings) and a fresh reader who did not write the draft. Check each finding against source and record its disposition. Leave unresolved consequential decisions explicit. A planning challenge confers no authority. A request to judge delivered work or approve a correction follows the [declared review rules](review.md#select-review-stop), whatever it is called.
+
 ## Task cards
 
 In the workspace tasks template, every task has a **scope** (the paths, and any shared surface or contract, it may change; a path includes its own tests, wherever they live) and:
 
 - **Scope detail:** name the functions or classes too (`path:symbol`) when the task changes only part of a file.
 
-- **A route:** `N`, `X`, `S` or `T`, as [settings](../settings.md#route-model-families) defines them. The route rates how hard the work is to do correctly, not how important or risky the card is.
-  - **`N` by default.** Most cards are `N`: reading and inventories, a new command or module with clear inputs and outputs, wiring, tests, docs, refactors pinned by tests, a fix with a known cause. A wrong `N` is cheap, because a card that fails twice moves up a band.
-  - **`X` only with a named reason in the row:** ordering or concurrency (races, retries, crash recovery); a bug whose cause is still unknown; invariants across modules that no test pins; or a non-obvious algorithm, such as admission under a shared limit or a live-data migration.
-  - **`S` rarely:** an original design that later cards build on, where a wrong choice would pass the card's own proof. Most plans have none or one or two.
-  - **Not reasons to go up:** the card is load-bearing, touches a contract, protocol, security or user data, or is large or unfamiliar. Those earn a review stop, tests and a scope that names consumers; a large card is split. When one hard part sits inside routine work, split it into its own card.
-  - Split taste out of larger tasks, so the functional change is `N`, `X` or `S` and the wording or polish is its own small `T` task.
+- Use the shared [task difficulty rubric](../settings.md#default-execution-route). State the reason for any non-default choice. Check the [assignment](packet-dispatch.md#check-the-assignment-before-dispatch) again before work starts.
 
 ## Dependencies and proof
 

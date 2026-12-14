@@ -1,0 +1,14 @@
+{
+  "description": "TD-4 view thresholds and hand-count anchors; V01-V05 oracles live in ../contract.json",
+  "proof_waiting_seconds": 3600,
+  "default_window_seconds": 10800,
+  "flags": {
+    "OVER CAP": {"owner": "orchestrator", "action": "release-or-stop-held-work"},
+    "IDLE SLOTS": {"owner": "dispatcher", "action": "admit-ready-work"},
+    "NO CLOSE": {"owner": "lead", "action": "dispose-held-work"},
+    "PROOF WAITING": {"owner": "orchestrator", "action": "accept-release-or-resume-proof"},
+    "SILENT CHATS": {"owner": "orchestrator", "action": "diagnose-or-stop-silent-holder"},
+    "EMPTY QUEUE": {"owner": "orchestrator", "action": "resolve-check-cards-or-activate-work"},
+    "PLAN NOT ACTIVE": {"owner": "orchestrator", "action": "activate-or-remove-queued-project"}
+  }
+}

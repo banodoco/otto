@@ -224,15 +224,87 @@ All cardinalities use exactly four strings:
 
 Omitted degree rules mean `any`. `by_role.<role>` has optional `per_source` and `per_target` with the same vocabulary and must name an allowed role. Unlisted allowed roles have degree `any`. Global rules count distinct edges over **all** records of each endpoint kind, including zero-degree records. Per-source counts outgoing targets; per-target counts incoming sources. Role-specific rules count only that role; total and role-specific bounds both apply. Reject a declaration whose total and role-specific ranges have no possible common count.
 
-Record identity is `(kind, id)`. Edge identity is `(source, relation, target)`, deliberately excluding role: two rows differing only by primary/supporting are contradictory, not two valid edges. Duplicate records, duplicate edges, unknown endpoints, wrong endpoint kinds, invalid roles, and invalid provenance fail before conformance. The index remains immutable and sorts edges by `source.kind, source.id, relation, target.kind, target.id, role, source_path`, with source line as the final tie-breaker. IDs sort as text, preserving Plan 72 order.
+Record identity is `(kind, id)`. Ordinary authored edge identity is `(source, relation, target)`, deliberately excluding role: two ordinary edges differing only by primary/supporting are contradictory, not two valid edges. Validated declared-table emission explicitly marks a located `RelationshipRow` as `declared_membership`; `Relationship.from_row` carries that marker into the graph. Those memberships have a separate occurrence key `(source, relation, target, role, source_path, source_line)` and require a positive referring line. Repeated memberships at distinct locations, including a header edge and several declared listings of the same pair, remain separate edges. An exact repeated located membership is not another edge. Ordinary duplicates and role conflicts still fail even in a batch containing declared memberships; location alone never grants the exception. Unknown endpoints, wrong endpoint kinds, invalid roles and provenance, and all total and per-role cardinality bounds still apply to every edge. The index remains immutable and sorts edges by `source.kind, source.id, relation, target.kind, target.id, role, source_path`, then source line and the explicit membership marker for exact ties. IDs sort as text, preserving Plan 72 order.
 
 The vocabulary has no special universal meaning for `primary` or `supporting`. Their meaning is the declared role plus its bounds. Dev's `included` and `frozen` roles remain valid, separate roles.
+
+### Declared field bindings, lifecycle categories, dates and the external issue endpoint
+
+A record kind may declare the shape of its header fields in either config form, with identical semantics. Compact kinds use a `[kinds.<name>.fields]` table; legacy `[[record_kinds]]` entries use an inline `fields` table. Each key is the authored header-field name (for example `"Vision gaps"`) and each value is a closed inline table:
+
+| Key | Meaning |
+| --- | --- |
+| `type` | `text` (default), `one_of`, `date`, `date-range`, `url`, `ref` or `lifecycle`; may be inferred from `ref`, `one_of`, `categories` or `date_role` when omitted |
+| `required` | The authored occurrence must be present (default false) |
+| `allow_empty` | A present line with explicit empty content is a valid empty occurrence (default false) |
+| `one_of` | Nonempty unique allowed values for `one_of`; authored commentary after `;` is ignored for the check, the raw value is retained |
+| `ref` | Target kind for `ref` fields, or the built-in external kind `issue` |
+| `relation` / `role` | Named relation a `ref` emits, with a fixed role; without `role`, each authored value carries its role as a `(role)` suffix. A `ref` without `relation` is validation-only (below) |
+| `many` | A `ref` list (comma/semicolon separated values or links); without it, exactly one value is required |
+| `date_role` | Required for `date`: one of `due`, `starts`, `ends`, `happens`. A `date-range` provides `starts` and `ends` and declares no single role |
+| `categories` | Required for `lifecycle`: authored state word to one of `waiting`, `active`, `blocked`, `done`, `cancelled` |
+
+A kind may also declare `unset`, one word or phrase meaning unset (for example `"TBD"`) for its date fields. Reference and relation names are cross-checked against the declared kinds and `[[relation_kinds]]`: a `ref` target kind must exist (or be `issue`), and a named relation must run from the declaring kind to the target kind with the declared role. Unknown keys, wrong types and per-type key misuse fail at their declaration lines.
+
+One identity load produces one bound batch (`load_records`): generic sources and the adapter batch are identity-loaded once, occurrences are bound, and that bound batch — never an adapter's raw field map — is what graph, checks and views consume. For every opted-in name, located authored occurrences alone decide, in both config forms alike: the pre-existing adapter value and location for that name are never a fallback. The header region ends where the existing header reader ends it (the first level-2 heading after the record's title/owner line; a second located record in the same document starts its own region; frontmatter kinds read their frontmatter block). Absent means absent: a missing required occurrence is refused at the owner's line, and an absent optional name yields no value and no edge. A present line with explicit empty content is an occurrence with its location, valid only where `allow_empty` permits it and otherwise refused at its own line; for `ref` lists, blank, `—`, `–`, `-` and `none` are empty spellings with no items. A duplicate declared line is refused at the later line naming the first location; an over-indented (four or more spaces, or a tab) declared line is refused at its line; a misspelt attempt at a declared name is refused at its authored line and counts for nothing. Fields no declaration opts in, including genuinely computed adapter values, survive unchanged with their provenance; a computed value for an opted-in name enters only through a named local function, never as an authored occurrence. A valid authored occurrence replaces any stale adapter value and location. Bound records expose explicit empty occurrences separately (`Record.empty_occurrences`) from absent names.
+
+A `date` value is a real ISO calendar date, or a datetime with an explicit UTC offset or IANA zone (`2026-12-10 09:00 Europe/Berlin`, `2026-12-10T09:00[Europe/Berlin]`, `2026-12-10T09:00+01:00`); no host timezone is inferred, and ambiguous or nonexistent zone-local times require an explicit offset. Impossible dates such as `2026-02-31` are refused at the field line. A `date-range` value is `<start>..<end>` with endpoints of the same kind, not running backwards; the configured unset word is accepted for both types and records an unset declared date. Raw authored strings are retained in `Record.fields`; validated meaning is exposed on the bound batch (`RecordBatch.dates`, `RecordBatch.categories`, and the `category()` / `declared_date()` accessors). A `lifecycle` field's authored word must be a declared category word; the raw word stays in `fields` (and in `status` when the lifecycle field is the status field). Declaring categories does not change the default Now view, which still selects records whose status word is exactly `active`; opt-in Now over declared categories is separate later work.
+
+`issue` is a built-in external kind, identified by GitHub number with no file and no live fetch. `[issues] repository = "owner/repo"` configures the default repository: `#123` and `owner/repo#123` for that repository are one canonical identity `issue:owner/repo#123`; the same number in another repository is a distinct issue. A Markdown issue URL must agree with its label and repository, or it is refused at its line. `[issues] inventory`, when supplied, is a closed offline inventory of canonical issues: an unknown issue is refused at the referring line. Without an inventory the mode is open syntactic: syntax and canonical identity only, no existence claim, and no completeness invented. The endpoint has no owned file, anchor document or effect target: no file or row effect resolves to it, no record is materialized for it, and provenance stays with the referring occurrence (source record and line) on the emitted graph edge. A `ref` declaration to `issue` without a named relation is validation-only: checked at its own line (including closed-inventory membership), emitting no edge and materializing no membership. The graph schema and index accept a canonical external issue ref (qualified `owner/repo#number`, or a legacy bare decimal number) at either endpoint with no `Record`; repeated located memberships each keep their own edge and source.
+
+### Declared located tables and row addresses
+
+`otto.tables.select_table(text, *, owner, table, header, document=".", heading=None, heading_level=2, match="one", layout="exclusive", key_column=None, leading_token=False, holder_column=None, owner_source=None)` is the one selector that resolves a declared logical table and its rows. Reads and row effects share it: `otto.effects.update_table_row` and `tick_table_row` resolve their target row through the same selector, so a write can never land in the wrong section. Physical table parsing reuses the frozen readers in `otto/templates.py` (`_tables`, `_cells`, `_task_cell`) read-only; they are not forked and their semantics are preserved, including live-line masking of fenced examples and skipping correctly sized all-empty scaffold rows.
+
+A declaration names the owner (`Record`, or a `RecordRef` with `owner_source`), the logical table name, the exact ordered header, and the document and scope: `document="."` is the owner's own document and any other value is an owner-relative sibling (for example `"tasks.md"`) resolved against the owner's directory by `resolve_document`, never as a bare filename; `heading` selects one exact heading section at `heading_level` (whole document when omitted). `match="one"` refuses a second physical table repeating the exact header, naming both header locations; `match="all"` combines matched physical tables in document order. `layout="exclusive"` refuses any other well-formed table in scope at its offending header; `layout="omit"` returns those headers as omitted and attributes their continuation rows to the omitted tables until a heading resets context. Keys are optional: an explicit `key_column`, or `leading_token` (defaulting to the first column) reading the leading token through the frozen task-cell grammar so bold/code IDs work as in `read_task_rows`. An unkeyed table is read-only and its rows are counted, never dropped by key handling. `holder_column` names one declared column whose value each located row exposes as `holder`. A blank or em-dash value in a non-key cell (for example a required singleton row reference) is surfaced exactly as authored on the located row; refusing it belongs to the declared check, not the selector.
+
+The result (`LocatedTable`) always carries provenance independently of row count: the canonical full resolved document path, the declared scope (heading text and its heading line, or whole document), the logical table identity, and every matched and omitted physical-header location at full path and header line — so a header-present table with zero data rows still locates itself and reports a zero `count`. Each `LocatedRow` carries its owner, logical table, key, cells, row source and containing header source, and its `RowAddress(owner, table, key)` when keyed. `LocatedTable.row(key)` and `row_matching(pairs)` resolve one row for reads and writes alike. Every refusal is a `LocatedError` at its owning or offending location, never a path taken from the first selected row or the bare declaration string: an orphan row (including after an intervening note) at the row's exact line naming the scope and matched header; a wrong-header table in an exclusive section at the offending header naming the matched header; a second exact header under `match = one` at both headers; a duplicate key across matched tables at both rows and both headers; a blank, malformed-keyed or malformed-width row at its line with its containing header; a missing heading or matched header at the scope heading's line where it exists, otherwise at the owner record's line in the canonical document; and a wrong-section row lookup at the selected scope naming the canonical path, scope and attempted key. A refused row-effect update writes nothing, and a successful one changes only the selected row's bytes, leaving outside-scope bytes identical.
+
+### Declared checks and validated row emission
+
+An opted-in workspace registers its Python declarations in the already trusted adapter module:
+
+```toml
+[adapters]
+module = "workspace.py"
+records = "load_records" # existing optional record loader
+tables = "declared_tables"
+grandfather = "grandfather_boundary" # optional; requires tables
+```
+
+The two new names must be bare callable exports of that module. `declared_tables(workspace)` returns a tuple of `DeclaredTable` values; `grandfather_boundary(workspace)` returns a `GrandfatherBoundary` for that workspace. Missing/non-callable exports, factory exceptions, wrong return shapes and a grandfather declaration without tables are refused at the corresponding declaration line. Neither name is an expression or an import path. With neither key present the existing record, check and view path is unchanged.
+
+For an opted-in loaded workspace, `load_records(workspace)` serves one canonical bound and emitted batch to the ordinary check registry, registered view factories and renderers, and generated-view checking. Use the supplied workspace, not a separately reloaded one. The batch's `accepted_rows` is a tuple of (declared table, located row) pairs from the emission pass, including valid rows without an edge. Select row projection inputs from these pairs, retaining the actual canonical located-row object, not just its equal cells, declaration name, owner or source location; do not reparse or infer acceptance from relationships. Two equal or repeated declarations can have distinct outcomes, even at the same physical row. Relocation preserves the canonical association between each selected occurrence and its accepted object; a copy or independent selection does not confer acceptance. On opted-in batches, grouped backlinks and calendar projections filter these canonical objects, preserving distinct accepted occurrences and input order. The undeclared batch has `accepted_rows = None`. Existing row projection wrappers consume only accepted occurrences in the opted-in path. Any row refusal, including a late relation-role disagreement, discards every staged edge and external identity for that row; valid siblings still emit. Owner, row-state and local gates exclude rows from this set as well as emission. Grandfathering scopes diagnostics, never emission or row eligibility: the same evaluation records each declaration/owner occurrence's refusals, retains global declaration failures and structured outside-source gate refusals, and applies the byte boundary to those outcomes without invoking any validator or local gate again. `check_grandfathered_tables(workspace, tables, boundary)` on a registered workspace filters the original declaration ordinals for supported subsets, including single declarations. Identity selects a unique registered occurrence, or equality selects a unique matching occurrence; the complete original tuple retains its positional meaning. Ambiguous, repeated or unsupported selections raise `DeclaredTableSubsetError`, never fall back to evaluation. On a registered workspace `check_declared_tables(workspace, batch, tables)` accepts the current canonical batch and those same supported subsets and returns their raw validation findings (before grandfather suppression); `emit_declared_tables` accepts the current canonical batch and full registered declaration order and returns it unchanged. Unsupported emission subsets and noncanonical batches raise `DeclaredTableSubsetError`; neither compatibility entry point re-evaluates rows. Standalone explicit evaluation remains available without registered declarations. Ordinary `views generate` evaluates before writing, renders only accepted rows, reports the same located declared-table refusals as `otto check` (including when initial view registration refuses a dependency) and exits nonzero when there are findings. If settlement refuses after a supported published source transition, report the latest certified relocated findings and reconsidered grandfather exemptions, even though the failed provider can no longer serve its batch. Certification inside an unpublished private candidate is not diagnostic publication; refusal there retains the original real-root findings. If registered generated regions change an authored source, their exact before/after body replacements relocate the unchanged source lines, headers, records and edges without a second identity load or row evaluation. The existing table selector resolves the final coordinates as a shape guard, without changing any accepted or refused decision. The layout pass executes the ordinary registered declaration order, including whole-file summaries and any source-region consumers; it does not group authored targets ahead of their content dependencies. If coordinates move, the provisional contents must already be consistent in that ordinary order, then registered closures are rebound to the coordinate-rebased immutable snapshot for one final ordered coordinate refresh. A source region can refresh displayed coordinates but cannot move them again. All opted-in targets, including separate and mixed targets, share the ordinary-order and final consistency obligation. Missing dependencies and unsettled render or registration-time captures are refused with `ViewDependencyError`. A read-only registration witness uses the same provider against provisional coordinates before any coordinate refresh and again against the final snapshot; it never schedules an additional content-writing pass. Opted-in adapter initialization and view registration witness exact byte versions of their ordinary workspace file reads. The scoped ordinary `os.open` observer supplies the actual directory origin for descriptor-relative reads (using `F_GETPATH` on macOS or a descriptor pathname on other supported systems, with a live directory type/device/inode identity witness); it never guesses the process working directory when `dir_fd` provenance is missing. An unobservable or unprovable relative open is refused rather than silently omitted from the retained-input ledger. Platforms without a usable descriptor path witness refuse that input; this is trusted file-read provenance, not a sandbox. Registration retains every observed version, including inputs read only on the first invocation and cached by later invocations. Independently certified provider-owned record, evaluation and grandfather verification reads are not registration captures. If an observed retained input changes, reusing that loaded module cannot certify its captured dependency: generation refuses with `ViewDependencyError` even if a repeated factory call would return matching stale output without reading the input again. Live render-time producer/consumer reads may still settle normally in declaration order. The witness is conservative for trusted Python file readers, not a sandbox or an analysis of arbitrary code; it never reloads the module, declarations or gates to make a stale witness pass. The opted-in direct `sync` call uses the workspace explicitly or the context carried by `load_views(workspace)`; incompatible or unregistered declaration sets that cannot be checked against fresh registration are refused. Standalone undeclared generation retains its historical behavior. A generated edit that cannot preserve a tracked authored occurrence, the authored header/field/relationship shape or the selected table shape is refused rather than guessing its location or semantics. Adapter record source edits that cannot be certified without another identity load are likewise refused. The generator checks actual discovery membership with the existing discovery rules, rejects writes through physical aliases of authored sources, and refuses changed source edits whose exact outside-region bytes cannot be proved (including normalized CRLF or mixed line endings). The grandfather boundary is applied only after a supported final-byte transition; a source whose bytes changed is not treated as unchanged legacy content. The named local gate callable may declare `allow_row.otto_coordinate_independent = True` (using its own callable name) as its author's semantic contract that its decision is independent of the owner and row coordinates. Only the exact boolean `True` qualifies. An unmarked, false or otherwise uncertified gate on a moving governed row produces a located refusal before **any generated workspace write**; a nonmoving row is unaffected, and an explicitly marked stateful gate still runs only once per occurrence. When a registered target could move an uncertified row or its owner coordinates, the existing ordered layout and bounded coordinate refresh run against a private candidate tree, using the same loaded workspace, declarations, provider and authoritative evaluation. Before the candidate's ordered pass, the same loaded adapter recreates the registered closures against the private root, with unchanged view signatures, and temporarily binds the loaded module's `__file__` to its corresponding candidate path. Both a factory-captured live path and a render-time module-relative path read a preceding producer's candidate output. Restore the original module file anchor on every planning exit, including refusal; rebinding does not discard retained content-read evidence, reload the adapter or reevaluate a gate. The candidate must certify the complete layout before publishing its exact generated target bytes; the actual source/target snapshot and ownership/alias guards are rechecked before publication. Remaining captured original-root file inputs that disagree with the candidate cause a typed dependency refusal rather than certification of a stale layout. This is a gate-sensitive prepublication plan, not a general rollback or a second identity load. Otto neither inspects arbitrary Python for the gate capability nor invokes the gate a second time to infer it. Other ordinary dependency or I/O refusals retain the nontransactional writer contract: they do not roll back earlier writes or report a settled result.
+
+`otto.checks.DeclaredTable` declares one logical table's check shape in Python, beside the workspace's other declarations: the owner kind, the exact header, document and heading scope, `match` and `layout` (the DS-3 selector vocabulary), the optional key column, and `columns` — DS-2 `FieldBinding` values naming each authored cell's type (`text`, `one_of`, `date`, `date-range`, `url`, `ref`, `lifecycle`), required and empty policy, lifecycle categories and date role. `owner_when` field/value pairs restrict a declaration to owners whose witnessed fields match, so two Posts layouts (ordinary and Made with Astrid) are two declarations distinguished by the series field, never guessed from whichever table matches. `check_declared_tables(workspace, batch, tables)` returns every located refusal: selector refusals (wrong header under an exclusive layout, a second exact header under `match = "one"`, duplicate keys, orphans) at their offending lines; intentional-omission layouts instead report omitted tables and their continuation rows pass unattributed to the selected table. Each row's cells are then checked against the column bindings at the row's line: a required ref singleton is exactly one actual value — blank, em-dash, en-dash, hyphen and `none` spellings are refused at the row line, never passed vacuously over an empty list — a present empty cell in any column is refused unless the binding declares `allow_empty`, and an optional column with a permitted empty value emits nothing. Unknown lifecycle words, impossible dates, non-URL values, wrong-kind or unknown references, an unqualified issue with no configured default repository, a Markdown issue URL disagreeing with its label, and (in closed-inventory mode) an issue outside the supplied inventory are likewise refused at the cell's row line. A ref column with no named relation is validation-only: checked, but emitting no edge and materializing no membership.
+
+Emission is validated emission, and `otto/checks.py` holds its sole integration. `emit_declared_tables(workspace, batch, tables)` runs the same evaluation as the check and returns the bound batch with the validated rows wired into the relationships its graph serves; `workspace_registry(..., declared_tables=tables)` adds a `declared-tables` check after `relationship-validity` and serves the graph from that emitted batch, while a registry assembled without declarations is unchanged. A row emits only when the validation reports no error for it and every declared gate passes: the owning record's status in `owner_emit_states`, the row's `row_state_column` value in `row_emit_states`, and (when `gate` names one) the `local:<name>` hook resolved through DS-6's lookup accepting `(owner, row)` — a missing or non-callable hook fails closed at the declaration and emits nothing for that table. Invalid and state-gated rows (draft rows, Pulled or otherwise excluded ledger owners included) emit no edge, materialize no record and no membership. Each `RowRelation(column, relation, role, direction)` names the one direction emitted — `out` for owner to target (a campaign row naming its critique and idea issues) or `in` for target to owner (the frozen ledger's issue to release `listed-in`/`frozen`) — never inferred from column position; a fixed declared role must agree with any authored `(role)` suffix. Emitted rows carry the full typed `RecordRef`s, the relation role, the declared direction and the referring row's source path and line on the existing graph edge. Issue targets use the canonical external identity from the bindings section: `#123` and the qualified default-repository spelling are one identity, another repository's same number is distinct, no record is materialized for an issue and no live fetch occurs — open mode proves syntax and identity only, closed mode refuses unknowns at the referring line. Repeated validated located memberships each keep their own edge and referring source, even with the same source, relation and target (for example separate Posts deliverables on one channel or repeated references to the same canonical issue). The emitter marks only accepted row edges as `declared_membership`; ordinary authored header/relationship edges remain unmarked. Identical emission of the same located edge is idempotent, not a way to collapse different authored listings. Canonical external identity deduplication remains separate: each external endpoint is recorded once in the batch's `external_refs` and accepted once by the graph index. A row refused for a missing channel emits no relation, so list, backlink and calendar projections exclude it rather than inventing a channel; a valid header-present table with zero rows passes and emits nothing.
+
+### Declared projections and opt-in Now
+
+`otto.views` owns the bounded projections — `list`, grouped `backlinks` and `calendar` — and the opt-in Now. It reads the one bound batch (DS-2), the located rows (DS-3) and the `local:<name>` lookup (DS-6) read-only; it edits no declaration, located row or graph symbol, and a row the declared checks refuse reaches no projection. Workspace view factories build ordinary `View` values with `otto.views.list_view(workspace, name, target, kind, columns=..., order=..., date_field=..., unset=...)`, `backlinks_view(workspace, name, target, subject, rows=..., row_references=...)` and `calendar_view(workspace, name, target, kind=..., date_field=..., unset=...)` (or over located rows with `rows=` and `date_column=`); the structured forms `list_records(batch, kind, ...)`, `grouped_backlinks(batch, target, rows=..., row_references=...)` and `calendar_entries(items, date_of=..., batch=batch, ...)` return the located entries directly for a factory that renders its own bytes. Supply the canonical batch when structured calendar inputs include opted-in located rows; omitting it retains the standalone chronological primitive for context-free or legacy callers, not an authority for registered row eligibility. There is no expression or query language: columns select raw authored fields, and displayed cells keep their raw authored bytes.
+
+Every projection matches subjects and targets by the canonical typed `RecordRef` — kind plus canonical ID — never by a bare ID string or a raw summary cell compared to `ref.id`. Two target kinds sharing one ID are distinct subjects: a relation or row reference to kind B's ID produces no list entry, backlink, count or calendar row for kind A's ID, and vice versa. A declared row reference (`otto.views.RowReference(column, target_kind, relation=None, role=None)`) resolves a typed `kind:id` cell to exactly that ref; a bare ID resolves only within its declared target kind, so it can never cross-match another kind.
+
+Row backlinks stand independently of any owner-level edge. A located row referencing the target with no header edge to it still yields its own `BacklinkEntry` at the row's canonical source location (full path and row line, through DS-3's `LocatedRow`), grouped under the owning record's ref (`grouped_backlinks` returns owners in first-seen order, entries in input sequence). Multiple rows under one owner pointing at one target stay separate entries; they are never collapsed or deduplicated.
+
+Order follows the declaration. `list_records` with an `order` source (a sequence of typed refs or records) emits listed entries in exactly that sequence — never re-sorted by canonical ID or raw date string — with unlisted entries keeping their underlying located sequence after them; with a `date_field` it orders chronologically instead. Ties under either source are stable in the underlying located sequence and every tied entry is retained. Chronological order (`calendar_entries`, `calendar_view`, a date-ordered list, and later milestones) uses the one normalized key `otto.views.chronological_key`: zoned values by absolute instant with the offset or IANA zone resolved (so `09:00+02:00`, that is `07:00Z`, precedes `08:30Z` although lexical order reverses), date-only values by calendar date anchored to 00:00 UTC for mixed zoned/date-only comparison only, valid unset values (the declared unset word, or an empty occurrence the declaration permits) after every set value with tied unset entries retaining tie order, and raw authored values still displayed. Lexical string order and the host timezone are never used, and unset is never coerced to an invented instant. A blank or otherwise invalid required date is a located refusal at the record field or row line, never an unset projection entry.
+
+The default Now is unchanged: a README `now` block still renders project records whose status word is exactly `active`, byte for byte as before, and declaring lifecycle categories alone does not alter it. A workspace opts in to the lifecycle Now by carrying a separate `now-lifecycle` block marker pair in its README; `otto.views.render_now_lifecycle(workspace, root)` then lists, under `### Active`, every record of any kind declaring lifecycle categories (the DS-2 surface, read read-only) whose declared category is `active`, in declared kind order then source path, with open decisions still drawn from project packs. The two blocks are independent views (`now` and `now-lifecycle`); carrying only the default block leaves every existing byte unchanged, which keeps all 17 Marketing views (16 custom plus the default Now) byte-identical.
+
+### Declared milestones and readiness
+
+`otto.milestones` owns declared milestones: a `MilestoneTable` declares one keyed milestone table on records of an owning kind, declared in Python beside the workspace's other declarations (like `DeclaredTable`); DS-7 adds no `otto.toml` key and no record kind. The declaration names the exact header and the column roles — `key_column` (default `Milestone`), `outcome_column`, `type_column`, `state_column`, `due_column`, `prerequisites_column` and `evidence_column` (each optional except key and state) — plus `categories`, the authored state word to shared-category map (waiting, active, blocked, done, cancelled), an optional closed `types` vocabulary for the type column, the declared `unset` word and `allow_empty_due` for the due column, and the DS-3 selector keys (`document`, `heading`, `match`, `layout`, `leading_token`, `holder_column`). `otto.milestones.read_milestones(workspace, batch, tables)` reads every milestone through the one DS-3 selector on the bound batch, so a milestone's identity is its owning typed `RecordRef`, the logical table and its row key (`MilestoneIdentity`), and its row carries the selector's canonical source location. Authored state words outside `categories`, types outside `types` (or a blank type where the column is declared), and due values that are neither valid dates nor a valid unset occurrence (the declared unset word, or a blank cell only where `allow_empty_due` permits) are located refusals at the milestone row, as are duplicate milestone identities.
+
+Prerequisites are authored in the prerequisites column as a comma- or semicolon-separated list: a bare key names a milestone in the same table, `owner-id:key` names one owned by another record, and `kind:owner-id:key` names it by its typed owner. An unknown, malformed or ambiguous (owner ID shared by two read owners) reference is refused at the referring row naming the authored token, and a prerequisite cycle — including a milestone depending on itself — is refused naming the cycle route reached from a cycle member's row. The evidence column is carried through as authored evidence; it is never itself a completion claim, and readiness is never inferred from it.
+
+`otto.milestones.assess_milestones(milestones, *, as_of)` derives readiness and due/overdue from the read milestones and the explicit `as_of` value alone. `as_of` is a required argument — a date-only value or a zoned datetime — validated at the call (an empty, unset-word or otherwise invalid as-of is refused); no wall clock is ever read, and the same milestones at the same as-of always assess the same way. Status is derived, never stored: a milestone whose own category is cancelled, blocked or done reports that category (`cancelled`, `blocked`, `done`); a waiting- or active-category milestone is `ready` when every prerequisite's category is done and `waiting` otherwise — a cancelled or blocked prerequisite therefore never satisfies a dependent, and a milestone's own blocked state is never overridden by satisfied prerequisites. Readiness is information, not authority. Assessments return in chronological order on DS-5's one normalized axis (`otto.views.chronological_key`, consumed read-only — no second lexical ordering and no host timezone): zoned due and as-of values compare by absolute instant, so lexical reversal (09:00 at +02:00 against 08:30Z) cannot invert due or overdue, and date-only values compare by calendar date anchored to 00:00 UTC for mixed zoned/date-only comparison only, with raw authored values retained for display. A milestone is due when its set due key is at or before the as-of key and overdue when that key is strictly before the as-of key and its category is neither done nor cancelled; a valid unset due value is undated — ordered after every set value, never due and never overdue at any as-of — while tied due values retain the milestones' located sequence with every tied milestone kept. `otto.milestones.milestone_view(workspace, name, target, tables, *, as_of, region=None)` declares a generated `View` of those assessments (due value, typed identity, outcome, derived status and due/overdue flag per milestone) beside the DS-5 projection factories; its as-of is fixed and validated at declaration, so regenerating an unchanged workspace is byte-identical until the declaration changes.
 
 ## 4. Trusted adapter and registration boundary
 
 `[adapters]` has required `module` (one root-relative `.py` file) and optional `records` (an export name). The module is loaded once from that exact contained path. No package search, remote import target, expression, callable argument string or entry-point discovery is encoded in TOML. The module and its imports execute as trusted workspace code; containment is a source-identity rule, not a sandbox.
 
-The records export is required if any kind has `reader = "adapter"`. It is called once with the loaded workspace context and returns an in-memory `RecordBatch(records, relationships)` covering those kinds. It may call existing workspace readers. Generic readers contribute their own batches, and Otto combines all batches before checking endpoint existence. Adapter code must not return records assigned to a generic reader, introduce undeclared kinds, silently suppress invalid authored records, or add implicit edges. Reading remains read-only by contract; this is not enforced isolation of arbitrary Python.
+The records export is required if any kind has `reader = "adapter"`. It is called once with the loaded workspace context and returns an in-memory `RecordBatch(records, relationships)` covering those kinds. It may call existing workspace readers. Generic readers contribute their own batches, and Otto combines all batches before checking endpoint existence. At the ordinary `adapters.records` return boundary, every relationship must have `declared_membership` equal to the exact Boolean `False` (its default). Otto refuses the reserved marker at that boundary, even without opted-in tables; a raw adapter cannot select the graph's exceptional membership identity. Only validated declared-table emission sets it after ordinary loading. This is a return-contract check, not an arbitrary Python sandbox; explicit low-level graph fixtures remain supported. Adapter code must not return records assigned to a generic reader, introduce undeclared kinds, silently suppress invalid authored records, or add implicit edges. Reading remains read-only by contract; this is not enforced isolation of arbitrary Python.
 
 The public data boundary is:
 
@@ -253,13 +325,19 @@ Low-level compatibility constructors used by Plan 72's in-memory unit fixtures m
 - The check factory returns an ordered tuple of the existing `Check(id, trigger, description, run)` values. `run(Context) -> list[str]` keeps its current API, including `root, base, event, body_file`. Closures can retain the validated workspace snapshot.
 - The view factory returns `(tuple[View, ...], list[str])`, matching Dev's existing composition/preflight shape. All preflight errors must be reported before any output write.
 
-Otto's fixed generic check order is `markdown-links`, `link-anchors`, `pack-shape`, `relationship-validity`, `pipeline-conformance`, `skill-packages-current`, `generated-views`, followed by local registrations in their declared factory order. Each check runs only with its necessary context; `pack-shape` always validates explicit template opt-ins, and uses `base` to identify new common packs/downgrades. Empty inventories pass. No registration can replace or disable a generic check. Duplicate IDs, including collisions with generic IDs, fail; Dev's additional checks therefore have `dev-` IDs.
+Otto's fixed generic check order is `markdown-links`, `link-anchors`, `pack-shape`, `relationship-validity`, `pipeline-conformance`, `skill-packages-current`, `generated-views`, followed by local registrations in their declared factory order. A registry assembled with declared tables inserts `declared-tables` immediately after `relationship-validity` (see Declared checks and validated row emission); without supplied declarations the order is unchanged. Each check runs only with its necessary context; `pack-shape` always validates explicit template opt-ins, and uses `base` to identify new common packs/downgrades. Empty inventories pass. No registration can replace or disable a generic check. Duplicate IDs, including collisions with generic IDs, fail; Dev's additional checks therefore have `dev-` IDs.
 
 `otto list` reports the assembled IDs, triggers and descriptions. `otto check` keeps the injectable runner's `always`/`pr` semantics and `ERROR <check-id>: <message>` rendering. A PR-context check needs `--base` and exactly one of `--event` or `--body-file` together. Core conformance is `always`. A missing registration never means an empty successful check.
 
 Dev's existing `astrid_dev.py` wrapper retains its own exact 23-entry registry and legacy dispatch/output. Its domain checks call Otto's mechanisms as needed; the new Otto CLI need not masquerade as that wrapper. The adapter's `dev-record-contracts` check invokes the retained Dev domain rules, and `dev-project-addresses` owns the enabler/ordinary-project exception described in section 8. Registration data does not move those policies into Otto.
 
 The `View` contract retains name, source patterns, target, render callable and optional string region. A region is a string or absent, never boolean `true`. `views.marker_prefix` is optional; absent passes `None` for the plain generated marker. Dev passes its exact existing prefix. `views.hint` is optional, default `"regenerate the view"`. Dev keeps its own legacy diagnostic presentation where byte parity requires it. Adapter-local index preflight, shared-block discovery and root allow/deny rules stay Python, not new TOML features.
+
+### Named local functions: `local:<name>`
+
+Where a rule or view step is genuinely local policy, a declaration names a function in the workspace module with a value of the exact form `local:<name>`, for example `check = "local:exact_approval"`. The name after `local:` must be one bare identifier (not a keyword). It resolves only the named bare callable export of the already-loaded workspace module (`adapters.module`); the hook value is never evaluated as code and no module is imported from it. Qualified names (`local:module.function`), calls, attribute access and every other expression-shaped value are refused, as are a missing prefix, an empty name and surrounding whitespace. Resolution goes through the public `Workspace.local_hook(value, declaration=...)` (with `otto.config.parse_local_hook(value)` for the pure form check); declaring surfaces in checks, columns and views call that lookup with their own declaration location and then call the returned callable with the arguments that surface defines. No surface resolves workspace-module attributes directly, and no product stub stands in for a hook: a missing or non-callable export, an invalid name, or a workspace with no loaded module fails closed with a located refusal at the declaration and never silently passes or is skipped. An invalid hook therefore aborts the declaring check, column or view rather than yielding an empty result.
+
+Workspace code uses public Otto functions only — the loaded workspace, its bound records and graph, and the public readers and check/view helpers — and imports no private (underscore-named) Otto helper. Named local policy stays visible in the workspace module under its declared reason (for example Marketing's exact-version approval); common shape moves to declarations, and a new common type still needs a witnessed use in two workspaces before it stops being a named local function.
 
 ## 5. Pipeline declarations
 
@@ -1000,3 +1078,412 @@ Declaration loading, binding and invocation live in
 admitted built-in operations live in `otto/builtins.py` and the
 safe-send helper in `otto/send.py` when those cards land. Consumer
 policy and providers stay in their trusted modules.
+
+## Task dispatch and flow
+
+Task dispatch is opt-in. The workspace declares `[dispatch]` in `otto.toml`, pointing
+`manifest` to a TOML file beneath the workspace root. The manifest declares its
+scope, board forms, status vocabulary, moving rules, decision kinds and named
+bindings. A workspace rules factory calls `otto.dispatch_ports.bind_dispatch_rules`
+with its DT rule registry. The registered `dispatch.snapshot` reader returns one
+immutable snapshot (including task states, scope signals, findings, board coverage,
+allocation projections and decision evidence). Consumers use that snapshot rather
+than calling the inputs again. Named dispatch predicates and the condition-confirmed
+decision resolver inspect that snapshot. No dispatch registration is implicit for
+a workspace that has not opted in.
+
+The board port is deliberately layered. `prepare_dispatch_post` validates the
+closed typed dispatch payload, including unknown fields, missing fields and field
+types, before calling the HB port. Errors name the offending field path. HB still
+checks its own required-field presence gate; the board reader and writer remain
+HB's responsibility. A workspace may use a raw JSON body or an HB-declared
+`payload` presence field for that JSON. Dispatch does not interpret unrelated
+untyped comments as events.
+
+On read, an authoritative event requires original provider provenance, exact
+board/run/subject identity, a trusted scoped sender binding, and the declared
+authority and evidence rules. Edits and unverified originals are not authoritative,
+even on a fresh read. The snapshot retains original verified message bytes and
+native provenance; a consumer may supply those observations on the next read via
+the retained-evidence port. A later edit cannot manufacture an original receipt.
+A correction is a new message with its own message ID. Replayed originals are
+deduplicated by logical identity and exact digest. Missing coverage and disputed
+identities produce explicit findings, not fabricated task or capacity facts.
+
+Task lifecycle, worker allocation, decision evidence, and scope signals are distinct.
+Status names and moving rules are declared beside transition rules; rule evaluation
+does not bypass custody, authority, causality or terminal checks. Dependencies
+reference exact tasks. Unknown evidence or ambiguous operational ownership yields
+CHECK. Read-only capacity observations are optional; absent or partial observations
+remain unknown rather than being treated as free capacity. Admission effects and
+later view/queue consumers are separate from this reader.
+
+### Holder states and cadence
+
+`otto/dispatch_holders.py` owns the holder projections over the TD-7
+snapshot: `holder` is custody with its attempt and `next_mover` is the
+task's substantive next mover, kept distinct in every projection.
+Unstarted, active, stale and nudged name the worker and charge one
+(reserved for unstarted, active otherwise); blocked and proof name the
+decider and charge zero while custody remains; resume-waiting names
+the dispatcher and charges zero; a pending admitted resume charges
+one (reserved) even before delivery. A release ends the old attempt's
+custody: `holder` clears, the charge falls to zero, and the open task
+keeps the dispatcher as next mover (READY when the other gates pass)
+or its explicit gate owner when one is declared. Only a terminal task
+has no mover and is not startable. An owner-computer row keeps its
+owner as mover and is never worker-eligible; a chatless role-held card
+(orchestrator holding its own card with no worker binding) charges
+zero and takes no worker slot. Credible activity after a stop without
+a current admission keeps the decider and custody and charges one in
+the unknown component until reconciled. Quiet workers go stale only
+past a configured threshold, and a verified recent push in a recorded
+code repository keeps a quiet chat active; no threshold is a package
+constant. Admission ordering and commit remain TD-2b's.
+
+Routes and pools are closed declarations parsed by `parse_routes` and
+`parse_pools` in `otto/dispatch_config.py`, with `parse_cadence_reference`
+binding the one HB-3 slot table by reference. The RS1.5 topology
+validator refuses a route in two pools, routes of one canonical
+account in different pools (`overlapping-capacity-pools`), a
+dispatchable route in no pool, a pool naming an undeclared route, a
+lane missing from either pool-local `lane_limits` or
+`new_starts_per_slot` map (aliased duplicate lane keys refuse too), a
+shared capacity store, and split custody directories; the closed
+schema admits no global limit declaration, so no limit is shared
+across independent pools. Lane and per-slot start limits are per
+`(pool, lane)`, read through `pool_lane_limit` and `pool_new_starts`.
+A route held until an exact UTC instant admits no start before it and
+is reconsidered at expiry; a temporarily limited route waits one
+served tick, and two consecutive served limited ticks propose
+replacement, which starts only with confirmed custody transfer onto a
+declared compatible fallback that admits starts. Unserved slots
+advance no streak.
+
+Cadence is consumed, never re-authored: `HB3SchedulePort` in
+`otto/dispatch_ports.py` binds landed HB-3 `plan_schedule` unchanged
+and enumerates declared slot occurrences from its plan. `elapsed_opportunities`
+counts distinct declared slots after an anchor whose
+`latest_expected` is at or before the observation time, with no served
+tick required; `served_slots` counts distinct
+`(binding, slot_id, schedule_version)` receipts as evidence only and
+never satisfies a due rule. A late tick serves its declared slot once;
+duplicates add nothing. Landed HB-3 ships no measured expected-delay
+API, so `latest_expected` is present only when the caller supplies the
+measurement; without it the elapsed count is unknown, never
+zero-as-healthy.
+
+### Admission
+
+TD-2b consumes the immutable shared snapshot and its allocation-charge union.
+`evaluate_admission(snapshot, context, scope)` is a proposal, not a reservation.
+It uses a trusted `AdmissionContext` (the manifest, HB-3's exact `SlotFact` and
+the verified current served tick with its binding generation, schedule version,
+dispatcher and scope). The context reader is responsible for supplying the
+current receipt from the declared HB binding, never a wall-clock guess or
+catch-up receipt. A late tick uses its original slot. Resumes sort by verified
+instruction event order, then starts by declared priority, row order and TaskRef.
+The route, pool-local lane and shared pool limits all apply; resumes consume
+capacity but not the pool-local start budget. Unknown coverage is not free.
+
+The authoritative Card port supplies closed `fields.admission` facts: selected
+`route`, explicit `routes` (all possible prior/alternate routes until their
+custody is reconciled), work kind, exact repository list and full SHA per
+repository in `bases`, intended holder/worker binding, logical board, priority,
+row order and project activation. The workspace owns completeness of these
+bindings, including route history during reconfiguration. A route must authorize
+the work, `write`, each exact `repository:owner/name`, and
+`multi-repository` for multi-repository work. Links in evidence are not
+repositories. Owner-computer rows and unactivated projects are not candidates.
+An already held resume must retain its exact holder, route, binding, attempt
+and instruction; the proposal never manufactures a fallback or a ticket.
+
+The workspace rules factory calls the existing
+`bind_capacity_store(registry, factory, name=..., context_for=...)` before
+`bind_dispatch_rules`. Its manifest names that capacity observer. The factory
+supplies a verified `CapacityStore` from the one trusted coordinator host;
+`context_for` supplies the typed admission context, registered as
+`dispatch.admission-context`. No implicit local coordinator is created.
+`otto task ready --free` (optionally `--json`) reads those registered facts
+and the single snapshot; it never commits, starts workers or reparses READY.
+A preview may still require final custody revalidation under the task guard.
+
+`parse_admission` checks resolved route/account identities, distinct contained
+stores, a common verified custody directory and coordinator generation.
+The owner provisions the durable domain explicitly; observation cannot create
+or reset it. Capacity receipts and per-slot start usage are stored in one
+atomically replaced revisioned file per pool, with a persistent pool lock
+separate from that file. A store identity, topology, or guard change requires
+reconciliation and an authorized migration under the old domain. The read-only
+observer returns the full receipt/link/counter union and exact revision at the
+requested board frontiers. TD-7 remains the only allocation projection.
+
+`commit_admission` takes the first selected proposal in a pool and one stable
+operation ID. TD-3 will compose it using the fresh registered snapshot/context
+and the checked HB post binding. It holds the canonical TaskRef guard before
+the selected pool lock, checks live source/config/frontier/slot/custody and
+capacity, and persists the operation before applying the typed HB effect.
+No cross-pool atomic batch is supported. Before the first effect there is no
+positive POST outcome evidence, so the durable fence is conservatively unknown
+until exact event reconciliation; the unknown outcome retains one charge and
+a consumed start, if applicable. An exact same-operation retry reads the
+existing receipt without another send; a changed immutable request refuses.
+Only an exact authoritative safe-send ready/no-effect receipt can settle a
+provisional allocation as refused and release its start budget. Reconciliation
+records an exact verified event/attempt/allocation link and retains it across
+restarts and lagging board frontiers; only TD-7's shared projection changes
+the charge as the corresponding event becomes visible.
+
+**Non-worker custody index (RS1.5, Lead ruling #177 comment 7616660219).**
+TD-2b owns the common TaskRef guard and a durable index containing only
+canonical (workspace, TaskRef) to safe-send operation ID links. It does not
+store payloads, outcomes, holder state or an alternative board parser. The
+index uses task-namespaced event IDs from `chatless_event_id`; the registered
+HB operation is the exact message-ID marker. The pool store headers anchor the
+same provisioned index identity. Under the guard, TD-3 must obtain a fresh
+shared snapshot, prepare the typed HB effect, call `guard.register_chatless`
+with its exact payload, body, board, sender and safe-send spec, then perform
+the first POST before releasing the guard. TD-3 owns command authority,
+claim/release/transfer composition and safe-send reconciliation, not TD-2b.
+An existing registration means reconciliation only, never another first POST.
+`guard.observe_chatless` discovers every indexed operation via the public
+safe-send read-by-operation-ID API. Missing/orphaned/foreign linkage or
+unverifiable receipts refuse closed. An attempted POST with no visible board
+event remains exclusive, even after restart; confirmed receipts require the
+exact original verified board event, native target, poster and content digest.
+The shared snapshot decides whether visible custody is still live. The
+safe-send ready state proves definitive no effect, not a provider list miss.
+Prior and alternate worker receipts are checked through RS1.3 observations
+under this same guard; unrelated TaskRefs do not consume worker capacity.
+Chatless claims always charge zero. No upstream safe-send, board, host or
+event-reader change is required.
+
+### Views
+
+`otto/dispatch_views.py` owns the flow, pulse and readiness projections. Each
+consumes the one immutable `dispatch.snapshot` plus an injected window and
+clock; none re-reads boards, cards or stores and none parses another
+command's printed lines. The window is half-open `[start, end)` (default
+three hours): status is as of `end`, full earlier history establishes
+current state and durations, and boundary events belong to the next window.
+Counts deduplicate replays: starts and releases once per attempt, proofs
+once per unique valid proof event, accepts once per confirmed terminal
+acceptance, blocks per stop event and answers per state-moving answer.
+Claim-to-first-proof and last-proof-to-accept samples come only from the
+accepted attempt, with null medians when there are no samples.
+
+Pulse renders workspace/release/lane/project levels (unassigned projects
+included at workspace level), held tasks with state, next mover, charge and
+proof age, per-project in-window timelines, capacity from the snapshot's
+single allocation projection, and typed `Signal` flags. Every flag carries
+exactly one owner and one clearing action: OVER CAP (orchestrator, lead for
+a shared pool), IDLE SLOTS (dispatcher), NO CLOSE (lead), PROOF WAITING
+(orchestrator; strictly older than the configured threshold, exactly at the
+threshold is not overdue), SILENT CHATS (orchestrator, from HB-4 health via
+the `HealthPort` in `otto/dispatch_ports.py`, never an HB-4 calculation
+copied into dispatch), EMPTY QUEUE (orchestrator, listing CHECK cards),
+PLAN NOT ACTIVE for a queued project, unresolved CHECK, open scope
+asks/tool faults, expired or invalid known-red entries, and stale
+projection, incomplete-board, capacity-unknown and allocation-unknown
+coverage. Incomplete boards or unevaluable health are explicit findings
+(`board-incomplete`, `schedule-coverage-unknown`): counts read unknown,
+healthy-emptiness flags are suppressed, and the view never renders healthy
+on unknown coverage.
+
+Readiness is the card check over the snapshot's one readiness value: an
+explicit owner gate with a known next mover and no earlier blocker reads
+`WAITING`, while a prose condition with no confirmed evidence reads
+`CHECK` with its fix (confirm or repair),
+a valid TD-7 condition stamp reads `READY` only through TD-7's own reader,
+a done card with a stale projection stays `DONE` plus `projection-stale`,
+and no row reads ready-but-check. `otto task ready|flow|pulse` registers
+these views; for a dispatch-opted workspace `delivery_guards._task_ready`
+delegates to `_dispatch_task_readiness`, which consumes the same snapshot
+readiness while preserving the existing source pack preflight, and an
+unrelated workspace keeps its existing policy unchanged. Manifest `views`
+and `signals` declarations are parsed by `parse_views`/`parse_signals` in
+`otto/dispatch_config.py`; a signal may name HB-4's registered health
+thresholds via `threshold_ref`, validated against the manifest `health`
+reference. TD-6b routes the emitted signals into role queues; admission
+equality with TD-2b/TD-3 holders is proven at R, not here.
+
+### Commands
+
+TD-3's package-owned declarations `task-claim.toml`, `task-accept.toml`,
+and `task-release.toml` are installed as ordinary DT declarations by the
+workspace. There is no separate runner. The workspace registers the command
+decision adapters before `bind_dispatch_rules`, then calls
+`bind_command_rules` on that registry. Its manifest names distinct trusted
+`command_inputs`, `command_store`, `projection`, `promotion`, and
+`decision_authority` bindings. The command reader composes the existing
+`dispatch.snapshot`; fresh reads under the shared guard use the same
+invocation-local factory. Command arguments name the exact task, session,
+operation or attempt, and a workspace request reference. Arguments do not
+authenticate a sender or grant a proof exception.
+
+Claim uses the shared readiness and admission result, and commits a worker
+reservation only through `commit_admission`. The chatless path uses the
+same task guard and durable HB receipt: the card's dispatcher may register
+a bound non-worker holder, and its current scoped orchestrator may register
+only itself. The latter requires the canonical sender, actor, subject and
+holder to agree, the actual card proof-decider binding, and the same exact
+board, scope, task and receipt checks; no worker can use this exception.
+A competing operation cannot consume a second start, charge or send.
+A same-operation retry reconciles the original request; an unknown outcome
+is not a new claim.
+
+The Card adapter supplies any full pre-claim note as opaque
+`fields.claim_note` text. The checked reservation renders its canonical typed
+payload, followed by a blank line and the entire note, before hashing and
+preparing the HB request. A reservation without a note is byte-identical.
+The shared reader strictly validates the typed portion and does not
+interpret the prose as policy. The generated progress projection may
+reference the exact reservation rather than copying the note into the cell.
+All note bytes remain on the verified original board post.
+
+Release names the exact held actor, generation and attempt, verified stop
+or authorized-transfer evidence, all repository branch/head facts (or
+explicit no branch), reason, and complete current holder notes. The
+existing public held guard authorizes the checked RELEASE; transfer uses
+the same release identity and requires a later ordinary claim. A removed
+row can release its retained board reservation without creating or changing
+a nonexistent row. Projection is a registered workspace effect prepared
+before writes, executed only after the exact event is observed, and
+must not overwrite a later holder's projection.
+
+Accept requires the current held proof, exact original receipt per
+repository, current authority and review requirements, verified base,
+candidate, run and selected ref identities, and the decisions below.
+PromotionPort supplies exact selected forward refs and non-forced effects;
+no generic merge or Git effect is implemented here. All effects preflight
+before a first effect. The shared guard records the immutable acceptance
+plan, grants one exact promotion at a time and authorizes MERGED only after
+every ref is confirmed. A partial result retains custody. Reconciliation
+recovers the exact stored original request (including the original
+recipient/reply identity) and reads the exact effect receipt. A missing
+or unknown outcome is not permission for another first POST. A proof or
+release on an earlier attempt is not automatically authority for a new one.
+
+Stranded acceptance retirement is a single guarded no-effect operation,
+not force or abandonment. The ordinary task's bound current orchestrator
+records the decision and the dispatcher executes it, under the same
+TaskRef guard. It names the exact task, canonical holder with binding
+generation, attempt, operation identity, original acceptance record digest,
+current relevant store identity/generation/revisions, authority and validity
+interval, and positive no-effect evidence for every selected ref and the
+unpermitted post. The guard renews the authoritative coverage, reads back
+each exact effect through the trusted registered ports, and retains the
+immutable request, original record and audit decision. A retired record
+resolves the acceptance fence without a MERGED event; it does not itself
+release the reservation. An ordinary guarded release still requires its
+own evidence. A stale ruling, unknown coverage/outcome, partly confirmed
+or confirmed promotion, or an already authorized closure stays fenced.
+Never clear the record manually or retry a send under another identity.
+
+### Recorded decisions
+
+The common declaration parser remains TD-7's. Command-specific kinds add
+closed subjects and exact gate families: `no-new-failures` for
+`proof-result/<repository>`, `forward-proof` for
+`proof-binding/<repository>`, `holder-chain` for
+`proof-author/<repository>`, and `claims-carried` for
+`claims/<repository>`. The manifest must name the corresponding
+`dispatch.<kind>` resolver and the exact allowed gate IDs. The trusted
+DecisionAuthorityPort resolves the recorded original evidence and current
+scoped authority; the consumer additionally checks the full subject,
+kind/version, decision identity, validity, conditions and revocation.
+Different task, repository, attempt, workflow, run, candidate or gate
+never shares a ruling. Conflicting active decisions refuse.
+
+Inherited red compares the complete observed failing-test IDs against a
+named completed base run, and needs the orchestrator's exact recorded
+ruling; a missing run or a new ID is not a waived test. A forward proof
+binds the selected head, exact current plan parent, proven task parent,
+run/attempt/workflow and original proof; a separate ruling is required
+for each repository. A proof-only child requires an exact verified source
+equality and direct parent observation. Earlier-holder proof retains the
+original receipt and must be adopted by a current valid held proof with
+verified explicit transfer and a scoped holder-chain decision. Released
+attempts never revive. Independent repository receipts retain their
+original references. Residual claims are empty, expressly allowed by
+trusted workspace policy, or carried by a decision binding exact claims
+digest and IDs, receiving owner and later responsibility; they are not
+reported as passed. TD-6a's existing known-red adapter remains responsible
+for owned unexpired exact register entries. Preclaim condition confirmation
+stays TD-7's shared readiness decision. Identity, permission, missing
+source and uncertain effects are never satisfied by proof exceptions.
+
+### Known-red register
+
+`otto/dispatch_known_red.py` owns the canonical known-red entry schema, the
+exact matcher, validity findings and the `known-red` decision reader. The
+manifest's single `[known_red]` declaration (`parse_known_red` in
+`otto/dispatch_config.py`) binds the register `record_binding`, the register
+`steward` and the `matcher`; when a `known-red` decision kind is declared,
+the matcher must bind its resolver. The steward is a canonical actor or role
+ref and is the fallback owner for unowned entries, because an unowned entry
+has no owner of its own to escalate to.
+
+One entry records one known check or test failure: `id`, repository, check
+ID, test IDs, exact failure signature, reason, evidence, repair owner,
+authorizing decider and authority source, created and expiry instants,
+revocation, and explicit bindings of `(TaskRef, gate, candidate SHA or exact
+run+attempt)`. There are no wildcard cards, floating branches or blanket
+future-head approvals; one entry may list several exact bindings. Structural
+errors refuse at parse; semantic validity is reported as findings, so an
+unowned or expired entry still parses and can open its obligation.
+
+At evaluation time an owned, authorized, unrevoked entry with
+`created_at <= now < expires_at` passes only its named gate when the
+repository, check, signature, failing test IDs and one exact binding all
+match. At the exact expiry instant it fails. Gate output retains the failure
+and the satisfying entry ID; it never reports the test green, and an
+unrelated new failure beside the covered IDs still refuses. Known-red cannot
+cover a missing or incomplete run, a custody or permission gate, or any gate
+other than its bound one. Conflicting duplicate entry IDs fail closed.
+An expired entry opens exactly one repair-owner obligation; an
+unowned, malformed-owner, unauthorized or conflicting entry opens exactly
+one register-steward obligation. Expiry is never silently renewed. This
+module records no actual waiver and performs no acceptance or queue effect;
+TD-3 consumes the decision reader and TD-6b routes the findings.
+
+### Role queues
+
+`otto/dispatch_queues.py` owns obligation declaration validation, queue
+ownership, discharge and escalation. `parse_obligations` in
+`otto/dispatch_config.py` parses the manifest `obligations` declarations:
+each names one declared signal and must agree with that signal's owner,
+clear predicate, action and due rule, and no signal may carry two
+obligations. An obligation naming an undeclared signal refuses as
+`signal-obligation-missing`, as does any emitted signal with no route
+when declarations are supplied; `missing_signal_routes` lists declared
+signals with no route.
+
+The builder consumes one immutable snapshot and its typed signals only:
+TD-7 `ScopeSignal` facts (exact root subject, snapshot owner, coverage
+and verified resolution), TD-4 pulse `Signal` flags, known-red validity
+findings, permission-refusal findings and the two-elapsed-opportunities
+next-mover predicate. It reads no board, parses no native message and
+reconstructs no authority. An obligation exists exactly while its
+opening predicate holds in that snapshot, so discharge is substantive:
+a verified scope resolution ends only its own ask or fault, a moved
+task state or release ends only its own flag, and a reply, relay or
+session handoff ends nothing. Permission refusals stay with their
+decider. Every base obligation has exactly one owning role; a signal
+seen through both a scope signal and a derived pulse flag, or through
+both a register entry and a snapshot finding, routes once.
+
+Due rules are `seconds` from the opening evidence or
+`elapsed_opportunities` for the named role, counted from the slot table
+and clock alone; served ticks are recorded as evidence only and never
+satisfy a due rule. When an obligation is overdue, the next role up its
+declared escalation chain sees the same obligation identity with
+`escalated_from` set: a labelled copy, never a second owner or count,
+and never permission to act in place of the decider. Queues filter by
+span (project, lane, release, workspace including unassigned projects)
+and by `--owed-by` role; `otto task queue` registers the view beside
+`ready|flow|pulse` over the one snapshot reader. Expired known-red
+entries belong to their repair owner and unowned or invalid entries to
+the register steward, each exactly once. Cross-reader agreement
+(readiness, admission, pulse and queue on one fixture) is proven at R
+by `tests/test_dispatch_join.py`, authored here and not run by this card.

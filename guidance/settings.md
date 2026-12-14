@@ -24,18 +24,29 @@ These capability bands, not exact model identities, have one family table. Use t
 
 Default model for each route, using the newest available model of that family:
 
-| Route | Work | Claude | Codex |
-| --- | --- | --- | --- |
-| `N` | Everything below very hard, including ordinary hard work: research, reading, running checks, most changes and fixes | Haiku | Luna |
-| `X` | Very hard: intricate changes, subtle bugs, coupled or non-obvious reasoning | Sonnet | Terra |
-| `S` | Super hard: deep design, or correctness that needs the deepest reasoning | Opus | Sol |
-| `T` | Taste: small, editorial refinement of something that already exists, such as user-facing copy, error and refusal messages, names, a screen's layout or a doc's voice | Opus | Astra |
+Choose the [execution route](#default-execution-route) first. Then look up its configured family.
+
+| Route | Claude | Codex |
+| --- | --- | --- |
+| `N` | Haiku | Luna |
+| `X` | Sonnet | Terra |
+| `S` | Opus | Sol |
+| `T` | Opus | Astra |
 
 When workers are on Codex, `T` work may run on the Codex taste family; Claude is recommended. The family choices here and under [judgment bindings](#judgment-bindings) are the sole live definitions; history records are exempt.
 
 ## Default execution route
 <!-- applies_to: manager, orchestrator -->
-`N` absent a harder accepted card or brief choice. Use `N` for everything below very hard, including ordinary hard work; `X` for very hard work with coupled or non-obvious reasoning; `S` for super-hard work where deeper reasoning materially improves correctness; and `T` for taste work, small editorial refinement of an existing surface. See [select and escalate route](workstreams/iterate.md#select-and-escalate-route).
+Use this rubric for new and changed tasks. Rate the reasoning needed to produce a correct result. Preserve accepted assignments until the authorised decision maker changes them. Name the reason for a non-default route in the task.
+
+| Route | Choose it when | Example |
+| --- | --- | --- |
+| `N` · default | The expected behaviour and proof are clear, including ordinary hard work, research, wiring, tests, documentation and fixes with known causes. | Show an already resolved list of children on a page. |
+| `X` · very hard | Correctness depends on difficult ordering, concurrency, crash recovery, an unknown cause, a non-obvious algorithm or a cross-module invariant without a test. Name the specific difficulty. | Keep one holder when two parents retry after losing an acknowledgement. |
+| `S` · original design | Later work depends on a new design whose wrong assumptions could survive this task's own proof. State the decision and the downstream failure. | Decide how inherited replacements compose when two readers can each pass locally yet disagree on authority. |
+| `T` · taste | Refine a small existing surface against stated editorial intent. Split out any new behaviour. | Shorten an existing refusal while preserving the remedy. |
+
+Split large work or isolate its difficult part. Importance, sensitivity, unfamiliarity and size alone do not raise a route. Address consequences through explicit scope, tests, [proposal challenge](workstreams/plan.md#challenge-a-proposal) and the agreed [review allowance](workstreams/review.md#select-review-stop). Check the [run binding](workstreams/start-session.md#resolve-bindings) supports the chosen route. During execution use [route escalation](workstreams/iterate.md#select-and-escalate-route).
 
 ## Judgment bindings
 <!-- applies_to: leader, manager, orchestrator -->

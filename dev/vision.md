@@ -1,8 +1,10 @@
 # Vision
 
-Otto is a minimal structure for building agentic organisations: general primitives that guide how people and agents work together, enforced by CI, and continuously optimised at every level. Anyone can start one in a single step, every improvement to Otto reaches every workspace by a pin bump, and one person can run many workspaces, in public, as one organisation.
+Otto is a minimal structure for building agentic organisations. General primitives guide how people and agents work together. CI checks the rules they rely on. A team can choose a working process, adapt it or own its own. Shared improvements reach the teams that select them through a reviewed pin update. One person can run many workspaces as one organisation.
 
 ## How the vision becomes work
+
+Follow the [strategy](strategy.md) from these goals to the [release map](releases/README.md) and [project directory](projects/README.md).
 
 - **The vision** is the high-level direction: what we are building and why, in four pillars and a set of driving principles.
 - **Goals** connect each pillar to practice. Each goal says what must observably be true when that part of the vision is real.
@@ -21,7 +23,7 @@ Vision, gaps, projects, releases, lanes and tasks are kept as files, with the re
 
 #### Workspaces keep only what is their own
 
-Real workspaces (astrid-dev, Astrid Marketing, this one) declare their structure and rules, and need no local Python for anything Otto covers. astrid-dev keeps only its product binding: every generic rule, procedure, template and script it once carried is deleted, and it runs on a released Otto package.
+Workspaces declare their own structure and rules. Otto dev, astrid-dev and Astrid Marketing should be able to share proven procedures without maintaining parallel copies. A workspace can own an intentional replacement or an independent operating model. Each effective rule has one identifiable source.
 
 #### One person runs many workspaces as one organisation
 
@@ -77,7 +79,7 @@ An improvement loop runs as a workflow, not by hand: friction becomes a gap, a f
 
 #### Every improvement reaches every workspace by one pin bump
 
-A change to Otto's guidance, checks, engine or templates reaches every workspace by bumping one pin, with a preview of what changes and with each workspace's own work preserved.
+A workspace can take a shared improvement through a reviewed pin change. A preview identifies the affected procedures and any local replacements, preserves authored work and leaves an independently owned template alone.
 
 ## Driving principles
 

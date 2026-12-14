@@ -31,18 +31,21 @@ PACKAGE_DOCUMENTS = {
     "workstreams/green", "workstreams/green/proof-receipt",
     "workstreams/coordination", "workstreams/check-in", "workstreams/owner-unavailable",
     "workstreams/owner-unavailable/decisions-ledger", "references/environments/session-liveness",
+    "references/environments/github-requests",
+    "references/hosts/chatgpt", "references/hosts/claude-code", "references/hosts/codex-app",
+    "references/hosts/codex-cloud", "references/hosts/omp",
     "roles/leader", "roles/manager", "roles/orchestrator", "roles/worker",
     "workstreams/boards", "workstreams/building-on-otto", "workstreams/find-workstream",
     "workstreams/improve", "workstreams/iterate", "workstreams/merge", "workstreams/packet-dispatch",
-    "workstreams/plan", "workstreams/queue-sweep", "workstreams/review", "workstreams/start-session",
-    "workstreams/hand-over", "workstreams/workspace-setup",
+    "workstreams/plan", "workstreams/amend-plan", "workstreams/queue-sweep", "workstreams/review", "workstreams/start-session",
+    "workstreams/hand-over", "workstreams/workspace-setup", "workstreams/milestones",
     "workstreams/release-lane-delivery",
     "workstreams/release-qualification",
 }
 PACKAGE_SKILLS = {
     "otto-leader", "otto-manager", "otto-orchestrator", "otto-worker",
     "otto-stand-up", "otto-find-workstream", "otto-improve", "otto-iterate",
-    "otto-merge", "otto-plan", "otto-queue-sweep",
+    "otto-merge", "otto-plan", "otto-amend-plan", "otto-queue-sweep",
 }
 DECLARATION = """version = 1
 [workspace]
@@ -144,6 +147,20 @@ class RealPackageTests(unittest.TestCase):
         with redirect_stdout(output), redirect_stderr(error):
             status = main(["--root", str(self.root), *args])
         return status, output.getvalue(), error.getvalue()
+
+    def test_amendment_has_one_parent_and_a_shared_route_definition(self):
+        inventory = discover_documents(self.root, self.config)
+        documents = {doc.canonical_id: doc for doc in inventory}
+        amendment = documents["otto:workstreams/amend-plan"]
+        self.assertEqual(amendment.parent_id, "otto:workstreams/plan")
+        self.assertEqual(amendment.skill_name, "otto-amend-plan")
+        for name in ("plan", "amend-plan", "iterate"):
+            doc = documents["otto:workstreams/" + name]
+            self.assertIn("../settings.md#default-execution-route", doc.body)
+        for role in ("leader", "orchestrator"):
+            matches = search_workstreams(self.root, self.config, role=role, query="amend")
+            ids = [row.canonical_id for row in matches.workstreams]
+            self.assertEqual(ids.count(amendment.canonical_id), 1)
 
     def test_exact_default_inventory_role_selection_and_publication(self):
         before = snapshot(self.root)

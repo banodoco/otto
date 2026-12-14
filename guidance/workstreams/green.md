@@ -47,6 +47,7 @@ Carry proof forward only when its relevant inputs and implementation/dependency/
 - **Measure before you judge.** A comparison is only as good as its least complete side.
 - **No result is not a pass.** A required job that was cancelled, timed out, skipped when it should have run, or stopped in setup has **NO-RESULT**, as does a test job that ran zero tests. Never count it as green, and never count its tests as missing. A log that omits passes (pytest `-ra`) shows its failures, but can never support a complete comparison or a claim of zero regressions.
 - **Diagnose freely; qualify once.** A NON-PROOF run tells you what is there, and never counts for a gate. Only an ordinary run of the exact candidate, with complete reporting, qualifies ([Iterate, Prove and hand off](iterate.md#prove-and-hand-off)).
+- **Read the checks on the shared token.** Take a pull request's state from `otto gh checks <owner/name> <number>`, and watch it with `--watch`; polling per check spends the quota every session on the machine shares ([mechanics](../references/environments/github-requests.md)).
 
 **Question, mode, and where it ends.** For candidate-versus-baseline qualification or diagnosis of existing red, begin by measuring. If measurement cannot complete, the first card fixes reporting.
 

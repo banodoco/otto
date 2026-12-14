@@ -4,7 +4,7 @@ Where Otto's own development is planned: its direction, the gaps in the way, and
 
 ## Direction
 
-The [vision](vision.md) records where we are going. Use [gaps](gaps/templates/gap.md) to record what stands in the way and [projects](projects/README.md) to organise bounded work.
+Start with the [strategy](strategy.md) and [release map](releases/README.md) to see how the lanes fit together. The [vision](vision.md) defines the goals, [gaps](vision.md#gaps) record what stands in the way and the [project directory](projects/README.md) lists active, queued and completed work.
 
 ## Now
 
@@ -12,7 +12,12 @@ The [vision](vision.md) records where we are going. Use [gaps](gaps/templates/ga
 <!-- Generated view: now; sources: otto.toml, project plan.md and inputs.md files. Do not edit. -->
 ### Active projects
 
-None.
+- [Agent hosts and boards](projects/agent-hosts-and-boards/plan.md)
+- [Declared transitions](projects/declared-transitions/plan.md)
+- [Declared workspace shapes](projects/declared-workspace-shapes/plan.md)
+- [Organisation templates](projects/organisation-templates/plan.md)
+- [Software development template](projects/software-development-template/plan.md)
+- [Task dispatch and flow](projects/task-dispatch-and-flow/plan.md)
 
 ### Open decisions
 
@@ -27,9 +32,9 @@ None.
 
 ## Delivery release and lane
 
-The [workspace delivery release](releases/workspace-delivery.md) governs one [lane](releases/workspace-delivery/briefs/workspace-delivery.md) containing foundation, reusable release/lane delivery, contribution automation and change-aware validation. The release owns scope, package milestones and qualification; the lane owns order, managers, reservations and execution bindings. See the [release registry](releases/README.md).
+The [workspace delivery release](releases/workspace-delivery.md) closed with v0.4.0. The [dispatch release](releases/dispatch-mechanism.md) runs two lanes. The [Templates lane](releases/organisations/briefs/templates.md) has completed the first two contracts. SW-7 can prepare guidance independently. TM-2 can prepare the catalogue after Shapes R. Integration waits for D1.
 
-The final delivery card reruns the completed import/adoption on these existing projects in place, preserving their live state and proving a second run is a no-op. The setup is prepared; actual persistent sessions and start/resume proof remain to be recorded.
+Read the [release register](releases/README.md) for dependencies and the [Lead board](https://github.com/banodoco/otto/issues/174) for current coordination. The generated list above uses project status. An active project may be waiting on a package or a consumer decision.
 
 ## Intake
 

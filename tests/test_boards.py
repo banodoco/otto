@@ -1,11 +1,29 @@
-"""TP-4: transport-neutral vocabulary and board message contract."""
+"""TP-4: transport-neutral vocabulary and board message contract.
+HB-2a: board read/watch transport (cursor, wake filter, watermark, journal,
+continuation, conditional cache) over a fake GitHub transport."""
 
 from dataclasses import replace
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest.mock import patch
 
+from otto import boards
 from otto.boards import (
-    BoardFormatError, BoardMessage, board_types, format_message, issue_types,
-    parse_message,
+    ACTIONABLE, FILTERED_BROADCAST, FILTERED_MALFORMED, FILTERED_UNBOUND_SESSION,
+    FILTERED_UNKNOWN_TYPE, FILTERED_WRONG_RECIPIENT, FILTERED_WRONG_RUN,
+    INFORMATIONAL, BoardFormatError, BoardMessage, BoardReadError,
+    ConditionalBoardReader, DeliveryOutcome, FetchResult, acknowledge,
+    board_types, capture_watermark, format_message, initial_delivery_state,
+    issue_types, load_delivery_state, parse_message, read_board, save_delivery_state,
+    watch_board,
 )
 
 
@@ -113,6 +131,1835 @@ class BoardTests(unittest.TestCase):
             with self.subTest(reader=reader.__name__, extra=extra):
                 with self.assertRaises(ValueError):
                     reader(extra)
+
+
+def board_text(message_id="m-1", *, run="run-1", to_role="manager", to_session="mgr-1",
+               message_type="REQUEST", body="Please act.\n", from_role="author",
+               from_session="auth-1"):
+    message = BoardMessage(run, message_id, from_role, to_role, message_type, None,
+                           body, from_session=from_session, to_session=to_session)
+    return format_message(message)
+
+
+ORIGINAL_TIME = "2026-12-10T12:30:02Z"
+EDIT_TIME = "2026-12-10T12:30:53Z"
+
+
+def comment(comment_id, body, author="sender", *, created_at=ORIGINAL_TIME,
+            updated_at=ORIGINAL_TIME):
+    return {"id": comment_id, "body": body, "user": {"login": author},
+            "html_url": f"https://example.test/c/{comment_id}",
+            "created_at": created_at, "updated_at": updated_at}
+
+
+class FakeTransport:
+    """GitHub-shaped conditional GETs; no network. ETags change only via touch()."""
+
+    def __init__(self, issues, comments):
+        self.issues, self.comments = issues, comments
+        self.requests = []
+        self.etags = {}
+        self.force_304, self.fail_page_two = False, False
+
+    def __call__(self, endpoint, etag):
+        self.requests.append((endpoint, etag))
+        current = self.etags.get(endpoint, '"v1"')
+        if self.force_304 or (etag is not None and etag == current):
+            return FetchResult(304, current, None)
+        if self.fail_page_two and endpoint.endswith("page=2"):
+            raise BoardReadError("boom")
+        return FetchResult(200, current, self._payload(endpoint))
+
+    def touch(self, endpoint):
+        self.etags[endpoint] = '"v2"'
+
+    def _payload(self, endpoint):
+        import re as _re
+        match = _re.fullmatch(r"/repos/[^/]+/[^/]+/issues/(\d+)", endpoint)
+        if match:
+            return dict(self.issues[int(match.group(1))])
+        match = _re.fullmatch(
+            r"/repos/[^/]+/[^/]+/issues/(\d+)/comments\?per_page=100&page=(\d+)", endpoint)
+        if match:
+            items = self.comments[int(match.group(1))]
+            page = int(match.group(2))
+            return [dict(item) for item in items[(page - 1) * 100:page * 100]]
+        raise AssertionError(f"unexpected endpoint {endpoint}")
+
+
+def issue(number, comments, body="board"):
+    return {"number": number, "comments": comments, "body": body}
+
+
+class AcceptingAdapter:
+    def __init__(self):
+        self.batches = []
+
+    def deliver(self, batch):
+        self.batches.append(list(batch))
+        return DeliveryOutcome("accepted", receipt="receipt-1")
+
+
+class BoardReadWatchTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.cache = Path(self.tmp.name) / "cache"
+
+    def reader(self, transport, scope="scope-a"):
+        return ConditionalBoardReader(transport, scope=scope, cache_dir=self.cache)
+
+    def read(self, transport, **kwargs):
+        kwargs.setdefault("repository", "example/board-repo")
+        kwargs.setdefault("root_issue", 1)
+        kwargs.setdefault("run", "run-1")
+        kwargs.setdefault("recipient_role", "manager")
+        kwargs.setdefault("recipient_session", "mgr-1")
+        return read_board(self.reader(transport), **kwargs)
+
+    def test_cursor_watermark_and_proposed_scan(self):
+        transport = FakeTransport({1: issue(1, 3)}, {1: [
+            comment(11, board_text("m-1")), comment(12, board_text("m-2")),
+            comment(13, board_text("m-3"))]})
+        first = self.read(transport)
+        self.assertEqual([m.comment_id for m in first.messages], [11, 12, 13])
+        self.assertEqual(first.proposed_scan, {1: 13})
+        second = self.read(transport, scan=first.proposed_scan)
+        self.assertEqual(second.messages, ())
+        self.assertEqual(second.proposed_scan, {1: 13})
+        marked = self.read(transport, watermark={1: 12})
+        self.assertEqual([m.comment_id for m in marked.messages], [13])
+
+    def test_wake_filter_separates_action_from_status_and_wrong_recipients(self):
+        unbound = BoardMessage("run-1", "m-unbound", "author", "manager", "REQUEST",
+                               None, "x\n")
+        transport = FakeTransport({1: issue(1, 9)}, {1: [
+            comment(1, board_text("m-act")),
+            comment(2, board_text("m-status", message_type="STATUS")),
+            comment(3, board_text("m-other-role", to_role="lead")),
+            comment(4, board_text("m-other-session", to_session="other-9")),
+            comment(5, board_text("m-wrong-run", run="run-2")),
+            comment(6, "not a board message\n"),
+            comment(7, board_text("m-surprise", message_type="STATUS").replace(
+                "type: STATUS", "type: SURPRISE")),
+            comment(8, format_message(unbound)),
+            comment(9, board_text("m-broadcast", to_session="all")),
+        ]})
+        kinds = [(m.comment_id, m.classification) for m in self.read(transport).messages]
+        self.assertEqual(kinds, [
+            (1, ACTIONABLE), (2, INFORMATIONAL), (3, FILTERED_WRONG_RECIPIENT),
+            (4, FILTERED_WRONG_RECIPIENT), (5, FILTERED_WRONG_RUN),
+            (6, FILTERED_MALFORMED), (7, FILTERED_UNKNOWN_TYPE),
+            (8, FILTERED_UNBOUND_SESSION), (9, FILTERED_BROADCAST)])
+
+    def test_untrusted_author_is_filtered_when_allowlist_given(self):
+        transport = FakeTransport({1: issue(1, 1)},
+                                  {1: [comment(1, board_text("m-1"), author="mallory")]})
+        result = self.read(transport, trusted_authors={"sender"})
+        self.assertEqual(result.messages[0].classification, "filtered_untrusted_author")
+
+    def test_full_board_continues_past_comment_cap(self):
+        full = [comment(i, board_text(f"m-{i}", message_type="STATUS"))
+                for i in range(1, 2501)]
+        successor = ("otto-board-continuation: successor=example/board-repo#2 "
+                     "board=board-x run=run-1\ncontinued here")
+        predecessor = ("otto-board-continuation: predecessor=example/board-repo#1 "
+                       "board=board-x run=run-1\ncontinued from #1")
+        transport = FakeTransport(
+            {1: issue(1, 2500, successor), 2: issue(2, 1, predecessor)},
+            {1: full, 2: [comment(9001, board_text("m-after-cap"))]})
+        result = self.read(transport, logical_board="board-x", scan={1: 2500})
+        self.assertEqual(result.segments, (1, 2))
+        self.assertEqual([(m.segment_issue, m.classification) for m in result.messages],
+                         [(2, ACTIONABLE)])
+        marks = capture_watermark(self.reader(transport), repository="example/board-repo",
+                                  root_issue=1, run="run-1", logical_board="board-x")
+        self.assertEqual(marks, {1: 2500, 2: 9001})
+
+    def test_continuation_rejects_cycle_and_cross_run_jump(self):
+        to_two = ("otto-board-continuation: successor=example/board-repo#2 "
+                  "board=b run=run-1\n")
+        to_one = ("otto-board-continuation: predecessor=example/board-repo#1 "
+                  "board=b run=run-1\n"
+                  "otto-board-continuation: successor=example/board-repo#1 "
+                  "board=b run=run-1\n")
+        cyclic = FakeTransport({1: issue(1, 0, to_two), 2: issue(2, 0, to_one)},
+                               {1: [], 2: []})
+        with self.assertRaisesRegex(BoardReadError, "cycle"):
+            self.read(cyclic)
+        self.cache = Path(self.tmp.name) / "cache-cross"  # no stale cyclic bodies
+        cross = FakeTransport(
+            {1: issue(1, 0, to_two.replace("run=run-1", "run=run-9")),
+             2: issue(2, 0, to_one)},
+            {1: [], 2: []})
+        with self.assertRaisesRegex(BoardReadError, "run"):
+            self.read(cross)
+
+    def test_unchanged_read_uses_conditional_cache(self):
+        transport = FakeTransport({1: issue(1, 1)}, {1: [comment(1, board_text("m-1"))]})
+        first = self.read(transport)
+        transport.requests.clear()
+        second = self.read(transport)  # new reader, same scope and cache dir
+        self.assertEqual([m.comment_id for m in second.messages],
+                         [m.comment_id for m in first.messages])
+        self.assertEqual(second.cache_stats["cache_hits"], second.cache_stats["requests"])
+        self.assertGreater(second.cache_stats["requests"], 0)
+        self.assertTrue(all(etag == '"v1"' for _ep, etag in transport.requests))
+        transport.requests.clear()
+        other = read_board(self.reader(transport, scope="scope-b"),
+                           repository="example/board-repo", root_issue=1, run="run-1",
+                           recipient_role="manager", recipient_session="mgr-1")
+        self.assertEqual(other.cache_stats["cache_hits"], 0)
+        self.assertTrue(all(etag is None for _ep, etag in transport.requests))
+
+    def test_unchanged_read_accepts_weak_200_then_strong_304_etags(self):
+        import subprocess
+
+        payloads = [issue(1, 1), [comment(1, board_text("m-1"))]]
+        validators = ['"issue-v1"', '"comments-v1"']
+        responses = [subprocess.CompletedProcess(
+            [], 0, stdout=f"HTTP/2.0 200 OK\r\nETag: W/{etag}\r\n\r\n"
+            + json.dumps(payload), stderr="")
+            for etag, payload in zip(validators, payloads)]
+        responses += [subprocess.CompletedProcess(
+            [], 1, stdout=f"HTTP/2.0 304 Not Modified\r\nETag: {etag}\r\n\r\n",
+            stderr="") for etag in validators]
+        with patch.object(boards.subprocess, "run", side_effect=responses) as run:
+            # Separate invocations share the cache, credentials and exact session.
+            first = self.read(boards._gh_transport)
+            second = self.read(boards._gh_transport)
+        self.assertEqual(second.messages, first.messages)
+        self.assertEqual(second.messages[0].body, board_text("m-1"))
+        self.assertEqual(second.proposed_scan, {1: 1})
+        self.assertTrue(second.complete)
+        self.assertEqual(first.cache_stats, {"requests": 2, "cache_hits": 0, "cache_misses": 2})
+        self.assertEqual(second.cache_stats, {"requests": 2, "cache_hits": 2, "cache_misses": 0})
+        self.assertEqual(run.call_count, 4)
+        for index, etag in enumerate(validators):
+            initial, repeated = (run.call_args_list[n].args[0]
+                                 for n in (index, index + 2))
+            self.assertFalse(any(arg.startswith("If-None-Match:") for arg in initial))
+            self.assertIn(f"If-None-Match: W/{etag}", repeated)
+            self.assertEqual(initial[-1], repeated[-1])
+
+    def test_304_with_nonmatching_opaque_validator_is_refused(self):
+        import subprocess
+
+        endpoint = "/repos/example/board-repo/issues/1"
+        for index, (cached, returned) in enumerate((
+            ('W/"v1"', '"v2"'), ('"v1"', 'W/"v2"'),
+            ('W/"v1"', '"V1"'), ('W/"W/v1"', '"v1"'),
+        )):
+            responses = [
+                subprocess.CompletedProcess(
+                    [], 0, stdout=f"HTTP/2.0 200 OK\r\nETag: {cached}\r\n\r\n"
+                    + json.dumps(issue(1, 0)), stderr=""),
+                subprocess.CompletedProcess(
+                    [], 1, stdout=f"HTTP/2.0 304 Not Modified\r\nETag: {returned}\r\n\r\n",
+                    stderr=""),
+            ]
+            with self.subTest(cached=cached, returned=returned), patch.object(
+                    boards.subprocess, "run", side_effect=responses) as run:
+                scope = f"mismatch-{index}"
+                first = self.reader(boards._gh_transport, scope=scope)
+                self.assertEqual(first.get_json(endpoint), issue(1, 0))
+                second = self.reader(boards._gh_transport, scope=scope)
+                with self.assertRaisesRegex(BoardReadError, "304 without a matching cached body"):
+                    second.get_json(endpoint)
+                self.assertEqual(second.stats["cache_hits"], 0)
+                self.assertIn(f"If-None-Match: {cached}", run.call_args_list[1].args[0])
+
+    def test_304_without_cached_body_and_failed_page_are_visible(self):
+        transport = FakeTransport({1: issue(1, 1)}, {1: [comment(1, board_text("m-1"))]})
+        transport.force_304 = True
+        with self.assertRaisesRegex(BoardReadError, "304"):
+            self.read(transport)
+        many = [comment(i, board_text(f"m-{i}")) for i in range(1, 151)]
+        paged = FakeTransport({1: issue(1, 150)}, {1: many})
+        paged.fail_page_two = True
+        with self.assertRaisesRegex(BoardReadError, "boom"):
+            self.read(paged)
+
+    def _state(self, **kwargs):
+        kwargs.setdefault("repository", "example/board-repo")
+        kwargs.setdefault("root_issue", 1)
+        kwargs.setdefault("run", "run-1")
+        kwargs.setdefault("recipient_role", "manager")
+        kwargs.setdefault("recipient_session", "mgr-1")
+        return initial_delivery_state(**kwargs)
+
+    def test_watch_journals_before_signalling_and_advances_frontier(self):
+        transport = FakeTransport({1: issue(1, 2)}, {1: [
+            comment(1, board_text("m-1")), comment(2, board_text("m-2"))]})
+        state_path = Path(self.tmp.name) / "state.json"
+        seen_at_signal = []
+
+        class CheckingAdapter:
+            def deliver(self, batch):
+                saved = load_delivery_state(state_path)
+                seen_at_signal.append([e.state for e in saved.journal])
+                return DeliveryOutcome("accepted", receipt="r-1")
+
+        result = watch_board(self.reader(transport), self._state(),
+                             adapter=CheckingAdapter(),
+                             persist=lambda s: save_delivery_state(state_path, s))
+        self.assertEqual(seen_at_signal, [["pending", "pending"]])
+        self.assertEqual([m.comment_id for m in result.batch], [1, 2])
+        self.assertEqual((result.state.frontier_segment,
+                          result.state.frontier_comment_id), (1, 2))
+        self.assertEqual(result.state.acknowledged, ())
+        acked = acknowledge(result.state, ["m-1"])
+        self.assertEqual(acked.acknowledged, ("m-1",))
+        self.assertEqual(load_delivery_state(state_path).frontier_comment_id, 2)
+
+    def test_watch_wrong_recipient_never_signals_but_frontier_advances(self):
+        transport = FakeTransport({1: issue(1, 2)}, {1: [
+            comment(1, board_text("m-other", to_role="lead")),
+            comment(2, board_text("m-status", message_type="STATUS"))]})
+        adapter = AcceptingAdapter()
+        result = watch_board(self.reader(transport), self._state(), adapter=adapter)
+        self.assertEqual(adapter.batches, [])
+        self.assertEqual(result.outcome, None)
+        self.assertEqual([e.state for e in result.state.journal],
+                         ["filtered", "informational"])
+        self.assertEqual(result.state.frontier_comment_id, 2)
+        self.assertEqual(result.pending, ())
+
+    def test_watch_unknown_pauses_then_reconcile_does_not_resend(self):
+        transport = FakeTransport({1: issue(1, 1)}, {1: [comment(1, board_text("m-1"))]})
+
+        class UnknownAdapter:
+            def deliver(self, batch):
+                return DeliveryOutcome("unknown", reason="lost ack")
+
+        first = watch_board(self.reader(transport), self._state(), adapter=UnknownAdapter())
+        self.assertIsNone(first.state.frontier_segment)
+        self.assertEqual([e.state for e in first.pending], ["unknown"])
+        self.assertIsNotNone(first.next_mover)
+
+        class ReconcilingAdapter:
+            def deliver(self, batch):
+                raise AssertionError("must not resend a journalled message")
+
+            def reconcile(self, entry):
+                return DeliveryOutcome("accepted", receipt="found-r1")
+
+        second = watch_board(self.reader(transport), first.state,
+                             adapter=ReconcilingAdapter())
+        self.assertEqual(second.batch, ())
+        self.assertEqual(second.pending, ())
+        self.assertEqual(second.state.frontier_comment_id, 1)
+
+    def test_watch_duplicate_logical_id_and_changed_payload_conflict(self):
+        transport = FakeTransport({1: issue(1, 3)}, {1: [
+            comment(1, board_text("m-dup", body="same\n")),
+            comment(2, board_text("m-dup", body="same\n")),
+            comment(3, board_text("m-dup", body="changed\n"))]})
+        adapter = AcceptingAdapter()
+        result = watch_board(self.reader(transport), self._state(), adapter=adapter)
+        self.assertEqual([[m.comment_id for m in b] for b in adapter.batches], [[1]])
+        self.assertEqual([e.state for e in result.state.journal],
+                         ["accepted", "duplicate", "conflict"])
+        self.assertEqual([e.comment_id for e in result.conflicts], [3])
+        self.assertEqual(result.state.frontier_comment_id, 2)
+
+    def test_watch_unsupported_is_retried_not_blocked_forever(self):
+        # `unsupported` is confirmed non-submission (HB-1 section 6.2): a later
+        # poll with a real adapter must signal the journalled message, not
+        # pause on it forever as if its outcome were unknown.
+        transport = FakeTransport({1: issue(1, 1)}, {1: [comment(1, board_text("m-1"))]})
+        first = watch_board(self.reader(transport), self._state())
+        self.assertEqual([e.state for e in first.pending], ["unsupported"])
+        adapter = AcceptingAdapter()
+        second = watch_board(self.reader(transport), first.state, adapter=adapter)
+        self.assertEqual([[m.comment_id for m in b] for b in adapter.batches], [[1]])
+        self.assertEqual(second.pending, ())
+        self.assertEqual(second.state.frontier_comment_id, 1)
+        self.assertEqual([e.state for e in second.state.journal], ["accepted"])
+
+    def test_malformed_delivery_state_is_a_read_error(self):
+        path = Path(self.tmp.name) / "broken.json"
+        path.write_text('{"version": 1}', encoding="utf-8")
+        with self.assertRaises(BoardReadError):
+            load_delivery_state(path)
+        path.write_text('{"version": 1, "repository": "example/board-repo",'
+                        ' "root_issue": 1, "run": "run-1",'
+                        ' "recipient_role": "manager",'
+                        ' "watermark": {"x": 1}}', encoding="utf-8")
+        with self.assertRaises(BoardReadError):
+            load_delivery_state(path)
+
+    def test_cli_board_read_and_watch(self):
+        from otto.cli import main
+
+        transport = FakeTransport({1: issue(1, 2)}, {1: [
+            comment(1, board_text("m-other", to_role="lead")),
+            comment(2, board_text("m-2"))]})
+        out = io.StringIO()
+        with patch.object(boards, "_gh_transport", transport), \
+                patch.object(boards, "board_credential_scope", return_value="cli-scope"), \
+                redirect_stdout(out):
+            status = main(["board", "read", "--repo", "example/board-repo", "--issue", "1",
+                           "--run", "run-1", "--to", "manager", "--to-session", "mgr-1",
+                           "--cache-dir", str(self.cache), "--json"])
+        self.assertEqual(status, 0)
+        payload = json.loads(out.getvalue())
+        self.assertEqual([m["classification"] for m in payload["messages"]],
+                         [FILTERED_WRONG_RECIPIENT, ACTIONABLE])
+        state_path = Path(self.tmp.name) / "cli-state.json"
+        out, err = io.StringIO(), io.StringIO()
+        with patch.object(boards, "_gh_transport", transport), \
+                patch.object(boards, "board_credential_scope", return_value="cli-scope"), \
+                redirect_stdout(out), redirect_stderr(err), self.assertRaises(SystemExit) as stopped:
+            main(["board", "watch", "--repo", "example/board-repo", "--issue", "1",
+                  "--run", "run-1", "--to", "manager", "--to-session", "mgr-1",
+                  "--cache-dir", str(self.cache), "--state", str(state_path), "--json"])
+        self.assertEqual(stopped.exception.code, 2)
+        self.assertIn("--binding-id", err.getvalue())
+        self.assertEqual(out.getvalue(), "")
+        self.assertFalse(state_path.exists())  # no placeholder adapter or second delivery store
+
+    def test_role_only_and_broadcast_reads_never_offer_automatic_wake(self):
+        transport = FakeTransport({1: issue(1, 3)}, {1: [
+            comment(1, board_text("m-broadcast", to_session="all")),
+            comment(2, board_text("m-role", to_session="manager")),
+            comment(3, format_message(BoardMessage(
+                "run-1", "m-unbound", "author", "manager", "REQUEST", None, "act"))),
+        ]})
+        result = self.read(transport, recipient_session=None)
+        self.assertEqual([m.classification for m in result.messages],
+                         [FILTERED_BROADCAST, FILTERED_UNBOUND_SESSION,
+                          FILTERED_UNBOUND_SESSION])
+
+    def test_read_counts_empty_pages_and_refuses_short_or_reordered_observation(self):
+        for count in (0, 100):
+            with self.subTest(count=count):
+                transport = FakeTransport({1: issue(1, count)}, {1: [
+                    comment(n, board_text(f"m-{n}")) for n in range(1, count + 1)]})
+                result = read_board(ConditionalBoardReader(transport, scope="coverage"),
+                                    repository="example/board-repo", root_issue=1,
+                                    run="run-1", recipient_role="manager")
+                self.assertEqual(result.coverage["pages"], count // 100 + 1)
+        for rows, count in (([], 1), ([comment(2, board_text("b")),
+                                     comment(1, board_text("a"))], 2),
+                            ([comment(1, board_text("a"))] * 2, 2)):
+            with self.subTest(rows=rows, count=count):
+                transport = FakeTransport({1: issue(1, count)}, {1: rows})
+                with self.assertRaises(BoardReadError):
+                    read_board(ConditionalBoardReader(transport, scope="short"),
+                               repository="example/board-repo", root_issue=1,
+                               run="run-1", recipient_role="manager")
+
+    def test_edited_native_comment_below_scan_is_a_conflict(self):
+        transport = FakeTransport({1: issue(1, 1)}, {1: [comment(1, board_text("m-1"))]})
+        adapter = AcceptingAdapter()
+        first = watch_board(self.reader(transport), self._state(), adapter=adapter)
+        transport.comments[1][0] = comment(1, board_text("m-1", body="edited\n"),
+                                           updated_at=EDIT_TIME)
+        transport.touch("/repos/example/board-repo/issues/1/comments?per_page=100&page=1")
+        second = watch_board(self.reader(transport), first.state, adapter=adapter)
+        self.assertEqual(len(adapter.batches), 1)
+        self.assertEqual([e.comment_id for e in second.conflicts], [1])
+        self.assertIsNotNone(second.next_mover)
+
+    def test_filtered_other_run_does_not_claim_this_runs_logical_id(self):
+        transport = FakeTransport({1: issue(1, 2)}, {1: [
+            comment(1, board_text("m-1", run="other-run")),
+            comment(2, board_text("m-1"))]})
+        adapter = AcceptingAdapter()
+        result = watch_board(self.reader(transport), self._state(), adapter=adapter)
+        self.assertEqual([[m.comment_id for m in b] for b in adapter.batches], [[2]])
+        self.assertEqual(result.conflicts, ())
+
+    def test_new_work_waiting_behind_unknown_is_sent_after_reconciliation(self):
+        transport = FakeTransport({1: issue(1, 1)}, {1: [comment(1, board_text("m-1"))]})
+
+        class UnknownAdapter:
+            def deliver(self, batch):
+                return DeliveryOutcome("unknown", reason="lost reply")
+
+        first = watch_board(self.reader(transport), self._state(), adapter=UnknownAdapter())
+        transport.comments[1].append(comment(2, board_text("m-2")))
+        transport.issues[1]["comments"] = 2
+        for endpoint, _etag in transport.requests:
+            transport.touch(endpoint)
+        waiting = watch_board(self.reader(transport), first.state, adapter=UnknownAdapter())
+        self.assertEqual(waiting.batch, ())
+
+        class RecoveredAdapter(AcceptingAdapter):
+            def reconcile(self, entry):
+                if entry.comment_id != 1:
+                    raise AssertionError("never submitted: must not need reconciliation")
+                return DeliveryOutcome("accepted", receipt="found-1")
+
+        adapter = RecoveredAdapter()
+        final = watch_board(self.reader(transport), waiting.state, adapter=adapter)
+        self.assertEqual([[m.comment_id for m in b] for b in adapter.batches], [[2]])
+        self.assertEqual(final.pending, ())
+        self.assertEqual(final.state.frontier_comment_id, 2)
+
+    def test_retry_is_durably_pending_before_submission_and_crash_does_not_resend(self):
+        transport = FakeTransport({1: issue(1, 1)}, {1: [comment(1, board_text("m-1"))]})
+        path = Path(self.tmp.name) / "retry.json"
+        persist = lambda state: save_delivery_state(path, state)
+        first = watch_board(self.reader(transport), self._state(), persist=persist)
+        at_signal = []
+
+        class CrashingAdapter:
+            def deliver(self, batch):
+                at_signal.extend(e.state for e in load_delivery_state(path).journal)
+                raise KeyboardInterrupt("crash after native submission")
+
+        with self.assertRaises(KeyboardInterrupt):
+            watch_board(self.reader(transport), first.state,
+                        adapter=CrashingAdapter(), persist=persist)
+        self.assertEqual(at_signal, ["pending"])
+        adapter = AcceptingAdapter()
+        resumed = watch_board(self.reader(transport), load_delivery_state(path),
+                              adapter=adapter, persist=persist)
+        self.assertEqual(adapter.batches, [])
+        self.assertEqual([e.state for e in resumed.pending], ["pending"])
+
+    def test_acceptance_without_receipt_never_advances_delivery_frontier(self):
+        transport = FakeTransport({1: issue(1, 1)}, {1: [comment(1, board_text("m-1"))]})
+        for status in ("accepted", "queued"):
+            with self.subTest(status=status):
+                class UnprovenAdapter:
+                    def deliver(self, batch):
+                        return DeliveryOutcome(status)
+
+                    def reconcile(self, entry):
+                        return DeliveryOutcome(status)
+
+                first = watch_board(self.reader(transport), self._state(),
+                                    adapter=UnprovenAdapter())
+                self.assertEqual([e.state for e in first.pending], ["unknown"])
+                self.assertIsNone(first.state.frontier_segment)
+                second = watch_board(self.reader(transport), first.state,
+                                     adapter=UnprovenAdapter())
+                self.assertEqual(second.batch, ())
+                self.assertIsNone(second.state.frontier_segment)
+
+    def test_duplicate_logical_message_reuses_receipt_across_polls(self):
+        transport = FakeTransport({1: issue(1, 1)}, {1: [comment(1, board_text("m-1"))]})
+        adapter = AcceptingAdapter()
+        first = watch_board(self.reader(transport), self._state(), adapter=adapter)
+        transport.comments[1].append(comment(2, board_text("m-1")))
+        transport.issues[1]["comments"] = 2
+        for endpoint, _etag in transport.requests:
+            transport.touch(endpoint)
+        second = watch_board(self.reader(transport), first.state, adapter=adapter)
+        self.assertEqual(len(adapter.batches), 1)
+        self.assertEqual(second.state.journal[1].state, "duplicate")
+        self.assertEqual(second.state.journal[1].receipt, "receipt-1")
+
+        original, duplicate = second.state.journal
+        # A metadata-only edit on the accepted native observation must not
+        # overwrite the original receipt or detach the duplicate's receipt.
+        transport.comments[1][0] = comment(1, original.body, updated_at=EDIT_TIME)
+        path = Path(self.tmp.name) / "duplicate-state.json"
+        save_delivery_state(path, second.state)
+        def poll():
+            return boards.watch_board_file(ConditionalBoardReader(transport, scope="duplicate-edit"),
+                                           path, self._state(), adapter=adapter)
+        third = poll()
+        self.assertIn(original, third.state.journal)
+        self.assertIn(duplicate, third.state.journal)
+        self.assertEqual([(e.comment_id, e.receipt) for e in third.conflicts], [(1, None)])
+        self.assertEqual(third.conflicts[0].digest, original.digest)
+        # Editing the duplicate itself also preserves its historical receipt,
+        # but gives the changed observation no receipt or wake permission.
+        transport.comments[1][1] = comment(2, board_text("m-1", body="changed"), updated_at=EDIT_TIME)
+        transport.comments[1].append(comment(3, original.body))
+        transport.issues[1]["comments"] = 3
+        fourth = poll()
+        self.assertIn(original, fourth.state.journal)
+        self.assertIn(duplicate, fourth.state.journal)
+        self.assertEqual([(e.comment_id, e.receipt) for e in fourth.conflicts], [(1, None), (2, None)])
+        replay = next(e for e in fourth.state.journal if e.comment_id == 3)
+        self.assertEqual((replay.state, replay.receipt), ("duplicate", "receipt-1"))
+        self.assertEqual(len(adapter.batches), 1)
+        self.assertEqual(poll().batch, ())
+        self.assertEqual(len(adapter.batches), 1)
+
+    def test_file_watch_holds_guard_across_load_signal_and_final_save(self):
+        transport = FakeTransport({1: issue(1, 1)}, {1: [comment(1, board_text("m-1"))]})
+        path = Path(self.tmp.name) / "new-directory" / "state.json"
+        owner = self
+
+        class GuardCheckingAdapter:
+            def deliver(self, batch):
+                saved = load_delivery_state(path)
+                owner.assertEqual([e.state for e in saved.journal], ["pending"])
+                with owner.assertRaisesRegex(BoardReadError, "locked"):
+                    boards.watch_board_file(owner.reader(transport), path, owner._state())
+                return DeliveryOutcome("accepted", receipt="durable-1")
+
+        result = boards.watch_board_file(self.reader(transport), path, self._state(),
+                                         adapter=GuardCheckingAdapter())
+        self.assertEqual(result.pending, ())
+        self.assertEqual(load_delivery_state(path).frontier_comment_id, 1)
+        adapter = AcceptingAdapter()
+        boards.watch_board_file(self.reader(transport), path, self._state(), adapter=adapter)
+        self.assertEqual(adapter.batches, [])
+
+    def test_delivery_state_rejects_invalid_marks_and_journal_before_replay(self):
+        valid = self._state().to_dict()
+        for changes in ({"scan": {"1": -1}}, {"scan": {"1": True}},
+                        {"root_issue": True}, {"binding_generation": 0},
+                        {"recipient_role": ""}, {"journal": [{}]},
+                        {"segments": [1, 1]}, {"watermark": {"0": 1}}):
+            with self.subTest(changes=changes):
+                with self.assertRaises(BoardReadError):
+                    boards.BoardDeliveryState.from_dict({**valid, **changes})
+
+    def test_malformed_continuation_marker_is_not_an_end_of_chain(self):
+        transport = FakeTransport({1: issue(1, 0,
+            "otto-board-continuation: successor=example/board-repo#2 board=b\n")},
+            {1: []})
+        with self.assertRaisesRegex(BoardReadError, "continuation"):
+            self.read(transport)
+
+    def test_cli_read_includes_message_body(self):
+        from otto.cli import main
+        transport = FakeTransport({1: issue(1, 1)}, {1: [comment(1, board_text())]})
+        for output in ([], ["--json"]):
+            with self.subTest(output=output), \
+                    patch.object(boards, "_gh_transport", transport), \
+                    patch.object(boards, "board_credential_scope", return_value="cli"), \
+                    redirect_stdout(io.StringIO()) as out:
+                status = main(["board", "read", "--repo", "example/board-repo",
+                               "--issue", "1", "--run", "run-1", "--to", "manager",
+                               "--to-session", "mgr-1", "--cache-dir", str(self.cache),
+                               *output])
+                self.assertEqual(status, 0)
+                if output:
+                    self.assertEqual(json.loads(out.getvalue())["messages"][0]["body"],
+                                     board_text())
+                else:
+                    self.assertIn("Please act.", out.getvalue())
+
+    def test_unsupported_reconciliation_does_not_authorize_another_submission(self):
+        transport = FakeTransport({1: issue(1, 1)}, {1: [comment(1, board_text())]})
+
+        class LostReplyAdapter:
+            def deliver(self, batch):
+                return DeliveryOutcome("unknown", reason="submission reply lost")
+
+        class CannotReconcile(AcceptingAdapter):
+            def reconcile(self, entry):
+                return DeliveryOutcome("unsupported", reason="reconcile unavailable")
+
+        first = watch_board(self.reader(transport), self._state(), adapter=LostReplyAdapter())
+        adapter = CannotReconcile()
+        second = watch_board(self.reader(transport), first.state, adapter=adapter)
+        self.assertEqual(adapter.batches, [])
+        self.assertEqual([e.state for e in second.pending], ["unknown"])
+
+    def test_pending_delivery_is_not_replayed_after_a_failed_observation_or_save(self):
+        transport = FakeTransport({1: issue(1, 1)}, {1: [comment(1, board_text())]})
+        path = Path(self.tmp.name) / "state.json"
+        adapter = AcceptingAdapter()
+
+        def failing_save(state):
+            raise OSError("disk full")
+
+        with self.assertRaisesRegex(OSError, "disk full"):
+            watch_board(self.reader(transport), self._state(), adapter=adapter,
+                        persist=failing_save)
+        self.assertEqual(adapter.batches, [])
+        first = boards.watch_board_file(self.reader(transport), path, self._state())
+        before = path.read_bytes()
+        broken = FakeTransport({1: issue(1, 150)}, {1: [
+            comment(n, board_text(f"m-{n}")) for n in range(1, 151)]})
+        broken.fail_page_two = True
+        with self.assertRaisesRegex(BoardReadError, "boom"):
+            boards.watch_board_file(ConditionalBoardReader(broken, scope="broken"),
+                                    path, self._state(), adapter=adapter)
+        self.assertEqual(path.read_bytes(), before)
+        self.assertEqual(load_delivery_state(path), first.state)
+        self.assertEqual(adapter.batches, [])
+
+    def test_prelaunch_watermark_survives_restart_and_does_not_skip_launch_gap(self):
+        transport = FakeTransport({1: issue(1, 1)}, {1: [comment(1, board_text("old"))]})
+        path = Path(self.tmp.name) / "state.json"
+        adapter = AcceptingAdapter()
+        first = boards.watch_board_file(self.reader(transport), path, self._state(),
+                                        capture=True, adapter=adapter)
+        self.assertEqual(first.state.watermark, {1: 1})
+        self.assertEqual(adapter.batches, [])
+        transport.comments[1].append(comment(2, board_text("launch-gap")))
+        transport.issues[1]["comments"] = 2
+        for endpoint, _etag in transport.requests:
+            transport.touch(endpoint)
+        second = boards.watch_board_file(self.reader(transport), path, self._state(),
+                                         adapter=adapter)
+        self.assertEqual([[m.comment_id for m in b] for b in adapter.batches], [[2]])
+        self.assertEqual(second.state.watermark, {1: 1})
+        before = path.read_bytes()
+        with self.assertRaisesRegex(BoardReadError, "only for creating"):
+            boards.watch_board_file(self.reader(transport), path, self._state(), capture=True)
+        with self.assertRaisesRegex(BoardReadError, "do not match"):
+            boards.watch_board_file(self.reader(transport), path,
+                                    self._state(binding_generation=2))
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_informational_message_cannot_be_redefined_as_action_under_one_id(self):
+        transport = FakeTransport({1: issue(1, 2)}, {1: [
+            comment(1, board_text("m-1", message_type="STATUS")),
+            comment(2, board_text("m-1", message_type="REQUEST"))]})
+        adapter = AcceptingAdapter()
+        result = watch_board(self.reader(transport), self._state(), adapter=adapter)
+        self.assertEqual(adapter.batches, [])
+        self.assertEqual([e.comment_id for e in result.conflicts], [2])
+
+    def test_reader_memo_cache_corruption_and_http_failures_remain_visible(self):
+        transport = FakeTransport({1: issue(1, 0)}, {1: []})
+        reader = self.reader(transport)
+        marks = capture_watermark(reader, repository="example/board-repo", root_issue=1,
+                                  run="run-1")
+        read_board(reader, repository="example/board-repo", root_issue=1, run="run-1",
+                   recipient_role="manager", watermark=marks)
+        self.assertEqual(len(transport.requests), 2)
+        for cached in self.cache.glob("*.json"):
+            cached.write_text("{broken", encoding="utf-8")
+        transport.requests.clear()
+        self.read(transport)
+        self.assertTrue(all(etag is None for _endpoint, etag in transport.requests))
+        for status in (401, 403, 429, 500):
+            with self.subTest(status=status), self.assertRaisesRegex(BoardReadError, str(status)):
+                read_board(ConditionalBoardReader(
+                    lambda endpoint, etag: FetchResult(status, None), scope="unavailable"),
+                    repository="example/board-repo", root_issue=1, run="run-1",
+                    recipient_role="manager")
+
+    def test_gh_transport_handles_conditional_status_and_rejects_bad_json(self):
+        import subprocess
+        endpoint = "/repos/example/board-repo/issues/1"
+        for output, code, expected in (
+            ('HTTP/2.0 200 OK\r\nETag: "v1"\r\n\r\n{"number": 1}', 0, 200),
+            ('HTTP/2.0 304 Not Modified\r\nETag: "v1"\r\n\r\n', 1, 304),
+            ('HTTP/2.0 200 OK\n\nnot-json', 0, None),
+            ('HTTP/2.0 401 Unauthorized\n\n{}', 1, None),
+        ):
+            with self.subTest(expected=expected), patch.object(
+                    boards.subprocess, "run", return_value=subprocess.CompletedProcess(
+                        [], code, stdout=output, stderr="private provider detail")) as run:
+                if expected is None:
+                    with self.assertRaises(BoardReadError) as error:
+                        boards._gh_transport(endpoint, '"v1"')
+                    self.assertNotIn("private provider detail", str(error.exception))
+                else:
+                    response = boards._gh_transport(endpoint, '"v1"')
+                    self.assertEqual(response.status, expected)
+                self.assertIn('If-None-Match: "v1"', run.call_args.args[0])
+                self.assertEqual(run.call_args.args[0][-1], endpoint)
+
+    def test_unavailable_credential_context_cannot_reuse_a_shared_cache_scope(self):
+        import subprocess
+        with patch.dict(boards.os.environ, {}, clear=True), patch.object(
+                boards.subprocess, "run", return_value=subprocess.CompletedProcess(
+                    [], 1, stdout="", stderr="not logged in")):
+            with self.assertRaisesRegex(BoardReadError, "credential context"):
+                boards.board_credential_scope()
+
+    def test_cli_uses_declared_vocabulary_and_explicit_wake_and_author_filters(self):
+        from otto.cli import main
+        from otto.config import load_workspace
+        root = Path(__file__).resolve().parents[1] / "dev"
+        self.assertIn("READY-PROOF", load_workspace(root).config.board_type_extensions)
+        # Preserve the routing/author assertion using the now-declared form.
+        form = boards.body_form_registry(load_workspace(root).config.board_type_extensions)
+        body = "\n".join(f"{field}: supplied" for field in form["READY-PROOF"].required_fields)
+        text = board_text(body=body).replace("type: REQUEST", "type: READY-PROOF")
+        transport = FakeTransport({1: issue(1, 2)}, {1: [
+            comment(1, text), comment(2, board_text("m-other"), author="outsider")]})
+        with patch.object(boards, "_gh_transport", transport), \
+                patch.object(boards, "board_credential_scope", return_value="cli"), \
+                redirect_stdout(io.StringIO()) as out:
+            code = main(["--root", str(root), "board", "read", "--repo", "example/board-repo",
+                         "--issue", "1", "--run", "run-1", "--to", "manager",
+                         "--to-session", "mgr-1", "--trusted-author", "sender",
+                         "--actionable-type", "READY-PROOF", "--cache-dir", str(self.cache),
+                         "--json"])
+        self.assertEqual(code, 0)
+        payload = json.loads(out.getvalue())
+        self.assertEqual([m["classification"] for m in payload["messages"]],
+                         [ACTIONABLE, "filtered_untrusted_author"])
+        self.assertEqual(payload["messages"][0]["type"], "READY-PROOF")
+
+    def test_hb2c_refuses_fresh_edits_and_missing_original_metadata(self):
+        items = [comment(1, board_text("edited"), updated_at=EDIT_TIME),
+                 comment(2, board_text("unknown"), updated_at=None),
+                 comment(3, board_text("inverted"), created_at=EDIT_TIME),
+                 comment(4, "not an envelope")]
+        transport = FakeTransport({1: issue(1, len(items))}, {1: items})
+        result = self.read(transport)
+        self.assertEqual([m.classification for m in result.messages],
+                         [boards.EDIT_CONFLICT, boards.UNVERIFIED_ORIGINAL,
+                          boards.UNVERIFIED_ORIGINAL, FILTERED_MALFORMED])
+        self.assertEqual([m.provenance.status for m in result.messages],
+                         ["edited", "unverified", "unverified", "verified_original"])
+        for message in result.messages:
+            proof = message.provenance
+            self.assertEqual((proof.repository, proof.segment_issue, proof.comment_id),
+                             ("example/board-repo", 1, message.comment_id))
+            self.assertEqual(proof.digest, message.digest)
+            self.assertEqual(proof.author, "sender")
+        adapter = AcceptingAdapter()
+        watched = watch_board(self.reader(transport), self._state(), adapter=adapter)
+        self.assertEqual(adapter.batches, [])
+        self.assertEqual([e.comment_id for e in watched.conflicts], [1, 2, 3])
+        self.assertIsNotNone(watched.next_mover)
+
+    def test_hb2c_new_correction_after_edit_has_own_identity_and_wakes(self):
+        original = board_text("original")
+        transport = FakeTransport({1: issue(1, 1)}, {1: [
+            comment(1, original)]})
+        adapter = AcceptingAdapter()
+        first = watch_board(self.reader(transport), self._state(), adapter=adapter)
+        self.assertEqual(first.read.messages[0].provenance.status, "verified_original")
+        self.assertEqual(first.read.messages[0].provenance.created_at, ORIGINAL_TIME)
+        self.assertEqual(first.read.messages[0].provenance.updated_at, ORIGINAL_TIME)
+
+        correction = format_message(replace(parse_message(original),
+                                           message_id="correction", reply_to="original",
+                                           body="Corrected instruction."))
+        transport.issues[1]["comments"] = 2
+        transport.comments[1] = [
+            comment(1, board_text("original", body="Changed in place."), updated_at=EDIT_TIME),
+            comment(2, correction)]
+        transport.touch("/repos/example/board-repo/issues/1")
+        transport.touch("/repos/example/board-repo/issues/1/comments?per_page=100&page=1")
+        second = watch_board(self.reader(transport), first.state, adapter=adapter)
+        self.assertEqual([[m.logical_id for m in batch] for batch in adapter.batches],
+                         [["original"], ["correction"]])
+        self.assertEqual([e.logical_id for e in second.conflicts], ["original"])
+        self.assertEqual(second.batch[0].message.reply_to, "original")
+        self.assertEqual(second.batch[0].provenance.status, "verified_original")
+        self.assertIsNotNone(second.next_mover)
+        # A fresh watch also refuses the edited original but delivers the
+        # independently verified correction.
+        fresh = AcceptingAdapter()
+        fresh_result = watch_board(self.reader(transport), self._state(), adapter=fresh)
+        self.assertEqual([[m.logical_id for m in batch] for batch in fresh.batches],
+                         [["correction"]])
+        self.assertEqual([e.logical_id for e in fresh_result.conflicts], ["original"])
+        self.assertEqual(fresh_result.state.frontier_comment_id, 0)
+        third = watch_board(self.reader(transport), second.state, adapter=adapter)
+        self.assertEqual(len(adapter.batches), 2)
+        self.assertEqual(len(third.conflicts), 1)
+
+    def test_hb2c_edit_timestamp_even_when_payload_bytes_are_unchanged(self):
+        original = board_text()
+        transport = FakeTransport({1: issue(1, 1)}, {1: [comment(1, original)]})
+        adapter = AcceptingAdapter()
+        first = watch_board(self.reader(transport), self._state(), adapter=adapter)
+        transport.comments[1][0] = comment(1, original, updated_at=EDIT_TIME)
+        transport.touch("/repos/example/board-repo/issues/1/comments?per_page=100&page=1")
+        second = watch_board(self.reader(transport), first.state, adapter=adapter)
+        self.assertEqual(len(adapter.batches), 1)
+        self.assertEqual(len(second.conflicts), 1)
+        self.assertEqual(second.conflicts[0].digest, first.state.journal[0].digest)
+        self.assertIsNotNone(second.next_mover)
+        third = watch_board(self.reader(transport), second.state, adapter=adapter)
+        self.assertEqual(len(adapter.batches), 1)
+        self.assertEqual(len(third.conflicts), 1)
+
+    def test_hb2c_edited_retry_of_correction_cannot_bypass_conflict(self):
+        original = board_text("original")
+        correction = format_message(replace(parse_message(original),
+                                           message_id="correction", reply_to="original"))
+        transport = FakeTransport({1: issue(1, 2)}, {1: [
+            comment(1, original, updated_at=EDIT_TIME), comment(2, correction)]})
+
+        class RefusingAdapter:
+            def deliver(self, batch):
+                return DeliveryOutcome("refused", reason="confirmed not submitted")
+
+        first = watch_board(self.reader(transport), self._state(), adapter=RefusingAdapter())
+        self.assertEqual([m.logical_id for m in first.batch], ["correction"])
+        self.assertEqual(first.outcome.status, "refused")
+        # A native edit changes even the logical ID. Never retry this native
+        # comment, even though its old bytes linked to the earlier conflict.
+        changed = format_message(replace(parse_message(correction), message_id="different"))
+        transport.comments[1][1] = comment(2, changed, updated_at=EDIT_TIME)
+        transport.touch("/repos/example/board-repo/issues/1/comments?per_page=100&page=1")
+        adapter = AcceptingAdapter()
+        second = watch_board(self.reader(transport), first.state, adapter=adapter)
+        self.assertEqual(adapter.batches, [])
+        self.assertEqual({e.comment_id for e in second.conflicts}, {1, 2})
+        self.assertIsNotNone(second.next_mover)
+
+    def test_hb2c_unresolved_delivery_survives_edits_and_correction_until_reconciled(self):
+        original = board_text("original")
+        correction = format_message(replace(parse_message(original),
+                                           message_id="correction", reply_to="original"))
+        class Interrupted(BaseException):
+            pass
+
+        class UnresolvedAdapter:
+            def __init__(self, state):
+                self.state = state
+
+            def deliver(self, batch):
+                if self.state == "pending":
+                    raise Interrupted()
+                return DeliveryOutcome("unknown", reason="reply lost")
+
+        for unresolved in ("unknown", "pending"):
+            with self.subTest(unresolved=unresolved):
+                path = Path(self.tmp.name) / f"{unresolved}.json"
+                transport = FakeTransport({1: issue(1, 1)}, {1: [comment(1, original)]})
+
+                def poll(adapter):
+                    return boards.watch_board_file(
+                        ConditionalBoardReader(transport, scope="restart"),
+                        path, self._state(), adapter=adapter)
+
+                if unresolved == "pending":
+                    with self.assertRaises(Interrupted):
+                        poll(UnresolvedAdapter(unresolved))
+                else:
+                    poll(UnresolvedAdapter(unresolved))
+                delivery = load_delivery_state(path).journal[0]
+                self.assertEqual(delivery.state, unresolved)
+                adapter = AcceptingAdapter()
+                # Detect both timestamp-only edits and changed bytes, then a
+                # restoration. None can erase the original delivery outcome.
+                for body in (original, board_text("original", body="edited"), original):
+                    transport.comments[1][0] = comment(1, body, updated_at=EDIT_TIME)
+                    held = poll(adapter)
+                    self.assertIn(delivery, load_delivery_state(path).journal)
+                    self.assertTrue(held.conflicts)
+                    self.assertEqual(held.batch, ())
+                    self.assertIsNotNone(held.next_mover)
+                transport.comments[1].append(comment(2, correction))
+                transport.issues[1]["comments"] = 2
+                held = poll(adapter)
+                self.assertEqual(adapter.batches, [])
+                self.assertIn(delivery, held.pending)
+                self.assertEqual(len(held.conflicts), 2)
+                self.assertEqual([e.logical_id for e in held.conflicts], ["original", "original"])
+                self.assertIsNotNone(held.next_mover)
+
+                class Reconciler(AcceptingAdapter):
+                    def reconcile(self, entry):
+                        self.reconciled = entry
+                        return DeliveryOutcome("accepted", receipt="original-receipt")
+
+                reconciler = Reconciler()
+                resolved = poll(reconciler)
+                self.assertEqual(reconciler.reconciled, delivery)
+                self.assertEqual([[m.logical_id for m in batch] for batch in reconciler.batches],
+                                 [["correction"]])
+                entries = {e.key: e for e in load_delivery_state(path).journal}
+                self.assertEqual((entries[delivery.key].state, entries[delivery.key].receipt),
+                                 ("accepted", "original-receipt"))
+                self.assertEqual(len(resolved.conflicts), 2)
+                self.assertTrue(all(e.receipt is None for e in resolved.conflicts))
+                self.assertFalse(any(e.state in ("pending", "unknown") for e in resolved.pending))
+                self.assertEqual(poll(reconciler).batch, ())
+                self.assertEqual(len(reconciler.batches), 1)
+
+    def test_hb2c_correction_links_original_id_after_changed_or_unparseable_envelope(self):
+        original = board_text("A")
+        correction = format_message(replace(parse_message(original), message_id="C", reply_to="A"))
+        for edited in (board_text("B"), "not an envelope"):
+            with self.subTest(edited=edited):
+                transport = FakeTransport({1: issue(1, 1)}, {1: [comment(1, original)]})
+                def reader():
+                    return ConditionalBoardReader(transport, scope="identity")
+                adapter = AcceptingAdapter()
+                first = watch_board(reader(), self._state(), adapter=adapter)
+                transport.comments[1] = [comment(1, edited, updated_at=EDIT_TIME),
+                                         comment(2, correction)]
+                transport.issues[1]["comments"] = 2
+                second = watch_board(reader(), first.state, adapter=adapter)
+                self.assertEqual([[m.logical_id for m in b] for b in adapter.batches], [["A"], ["C"]])
+                self.assertEqual(len(second.conflicts), 1)
+                conflict = second.conflicts[0]
+                self.assertEqual((conflict.logical_id, conflict.body, conflict.receipt), ("A", edited, None))
+                self.assertIn("original logical id 'A'", conflict.reason)
+                self.assertIn(first.state.journal[0], second.state.journal)
+                self.assertEqual(second.batch[0].message.reply_to, "A")
+                self.assertEqual(watch_board(reader(), second.state, adapter=adapter).batch, ())
+
+    def test_hb2c_fresh_read_distinguishes_logical_replay_from_changed_payload(self):
+        original = board_text("A")
+        transport = FakeTransport({1: issue(1, 3)}, {1: [
+            comment(1, original), comment(2, original),
+            comment(3, board_text("A", body="different"))]})
+        result = self.read(transport)
+        self.assertEqual([m.classification for m in result.messages],
+                         [ACTIONABLE, boards.DUPLICATE_LOGICAL, boards.LOGICAL_CONFLICT])
+        self.assertEqual([m.provenance.status for m in result.messages], ["verified_original"] * 3)
+        self.assertEqual(result.messages[0].digest, result.messages[1].digest)
+        self.assertNotEqual(result.messages[0].digest, result.messages[2].digest)
+        # A caller's observation cursor is not permission to forget identity.
+        self.assertEqual([m.classification for m in self.read(transport, scan={1: 1}).messages],
+                         [boards.DUPLICATE_LOGICAL, boards.LOGICAL_CONFLICT])
+        adapter = AcceptingAdapter()
+        watched = watch_board(self.reader(transport), self._state(), adapter=adapter)
+        self.assertEqual([[m.comment_id for m in b] for b in adapter.batches], [[1]])
+        self.assertEqual(watched.state.journal[1].receipt, "receipt-1")
+        self.assertEqual(watched.conflicts[0].comment_id, 3)
+        self.assertIsNone(watched.conflicts[0].receipt)
+
+    def test_hb2c_fresh_read_does_not_accept_replay_of_unverifiable_identity(self):
+        raw = board_text("A")
+        transport = FakeTransport({1: issue(1, 2)}, {1: [
+            comment(1, raw, updated_at=EDIT_TIME), comment(2, raw)]})
+        result = self.read(transport)
+        self.assertEqual([m.classification for m in result.messages],
+                         [boards.EDIT_CONFLICT, boards.LOGICAL_CONFLICT])
+        adapter = AcceptingAdapter()
+        watched = watch_board(self.reader(transport), self._state(), adapter=adapter)
+        self.assertEqual(adapter.batches, [])
+        self.assertEqual([e.comment_id for e in watched.conflicts], [1, 2])
+
+    def test_hb2c_recorded_digest_edit_never_claims_correction_identity(self):
+        original = board_text("A")
+        correction = format_message(replace(parse_message(original), message_id="B", reply_to="A"))
+        for edited in (correction, board_text("B", body="different edited payload")):
+            with self.subTest(edited=edited):
+                transport = FakeTransport({1: issue(1, 1)}, {1: [comment(1, original)]})
+                path = Path(self.tmp.name) / f"identity-{edited == correction}.json"
+                adapter = AcceptingAdapter()
+
+                def poll():
+                    return boards.watch_board_file(ConditionalBoardReader(transport, scope="identity-replay"),
+                                                   path, self._state(), adapter=adapter)
+
+                first = poll()
+                # Equal provider timestamps are not proof once the journal
+                # independently observes different bytes on the same native ID.
+                transport.comments[1][0] = comment(1, edited)
+                second = poll()
+                self.assertEqual(second.read.messages[0].provenance.status, "edited")
+                self.assertEqual([e.logical_id for e in second.conflicts], ["A"])
+                self.assertEqual(second.batch, ())
+                self.assertEqual(poll().batch, ())  # replay the disputed bytes after restart
+                transport.comments[1].append(comment(2, correction))
+                transport.issues[1]["comments"] = 2
+                third = poll()
+                self.assertEqual([m.classification for m in third.read.messages], [ACTIONABLE])
+                self.assertEqual([[m.logical_id for m in b] for b in adapter.batches], [["A"], ["B"]])
+                self.assertEqual(third.batch[0].message.reply_to, "A")
+                self.assertEqual(third.batch[0].provenance.status, "verified_original")
+                self.assertEqual([e.logical_id for e in third.conflicts], ["A"])
+                self.assertIn(first.state.journal[0], third.state.journal)
+                self.assertIsNone(third.conflicts[0].receipt)
+                self.assertEqual(poll().batch, ())
+
+    def test_hb2c_filtered_native_edit_is_diagnostic_not_recipient_cutoff(self):
+        cases = ((board_text("shared", to_role="lead"), FILTERED_WRONG_RECIPIENT),
+                 (board_text("shared", to_session="other-1"), FILTERED_WRONG_RECIPIENT),
+                 (board_text("shared", run="run-2"), FILTERED_WRONG_RUN))
+        for index, (unrelated, classification) in enumerate(cases):
+            with self.subTest(classification=classification, index=index):
+                transport = FakeTransport({1: issue(1, 1)}, {1: [comment(1, unrelated)]})
+                path = Path(self.tmp.name) / f"unrelated-{index}.json"
+                adapter = AcceptingAdapter()
+
+                def poll():
+                    return boards.watch_board_file(ConditionalBoardReader(transport, scope="unrelated-edit"),
+                                                   path, self._state(), adapter=adapter)
+
+                first = poll()
+                original = first.state.journal[0]
+                self.assertEqual((original.state, original.classification), ("filtered", classification))
+                # Same bytes, changed provider metadata; record the edit without
+                # making another recipient's traffic a pending obligation.
+                transport.comments[1][0] = comment(1, unrelated, updated_at=EDIT_TIME)
+                second = poll()
+                self.assertEqual(second.read.messages[0].provenance.status, "edited")
+                self.assertEqual(second.read.messages[0].classification, classification)
+                self.assertEqual(second.pending, ())
+                self.assertEqual(second.conflicts, ())
+                self.assertIsNone(second.next_mover)
+                self.assertIn(original, second.state.journal)
+                diagnostic = second.state.journal[1]
+                self.assertEqual((diagnostic.state, diagnostic.classification), ("filtered", boards.FILTERED_EDIT))
+                self.assertIn("updated_at", diagnostic.reason)
+                self.assertIn(EDIT_TIME, diagnostic.reason)
+                self.assertEqual(diagnostic.digest, original.digest)
+                self.assertIsNone(diagnostic.receipt)
+                self.assertEqual(poll().state.journal, second.state.journal)
+                transport.comments[1].append(comment(2, board_text("shared")))
+                transport.issues[1]["comments"] = 2
+                third = poll()
+                self.assertEqual([m.classification for m in third.read.messages], [ACTIONABLE])
+                self.assertEqual([[m.comment_id for m in batch] for batch in adapter.batches], [[2]])
+                self.assertEqual(third.pending, ())
+                self.assertEqual(third.conflicts, ())
+                self.assertEqual(third.state.frontier_comment_id, 2)
+                # A changed payload still routed elsewhere is likewise only a
+                # diagnostic, even if the provider reports equal timestamps.
+                changed = format_message(replace(parse_message(unrelated), body="changed elsewhere"))
+                transport.comments[1][0] = comment(1, changed)
+                transport.comments[1].append(comment(3, board_text("next")))
+                transport.issues[1]["comments"] = 3
+                fourth = poll()
+                self.assertEqual([m.classification for m in fourth.read.messages], [classification, ACTIONABLE])
+                self.assertEqual([[m.comment_id for m in batch] for batch in adapter.batches], [[2], [3]])
+                self.assertEqual(fourth.pending, ())
+                self.assertEqual(fourth.conflicts, ())
+                self.assertEqual(fourth.state.frontier_comment_id, 3)
+                self.assertEqual(len([e for e in fourth.state.journal if e.classification == boards.FILTERED_EDIT]), 2)
+                self.assertEqual(poll().batch, ())
+
+    def test_hb2c_edit_crossing_recipient_boundary_still_conflicts(self):
+        addressed = board_text("A")
+        unrelated = board_text("A", to_role="lead")
+        for original, edited in ((addressed, unrelated), (unrelated, addressed)):
+            with self.subTest(original=original):
+                transport = FakeTransport({1: issue(1, 1)}, {1: [comment(1, original)]})
+                adapter = AcceptingAdapter()
+
+                def reader():
+                    return ConditionalBoardReader(transport, scope="boundary-edit")
+
+                first = watch_board(reader(), self._state(), adapter=adapter)
+                transport.comments[1] = [comment(1, edited, updated_at=EDIT_TIME),
+                                         comment(2, board_text("next"))]
+                transport.issues[1]["comments"] = 2
+                second = watch_board(reader(), first.state, adapter=adapter)
+                self.assertEqual([e.logical_id for e in second.conflicts], ["A"])
+                self.assertEqual(second.read.messages[0].classification, boards.EDIT_CONFLICT)
+                self.assertEqual(second.batch, ())
+                self.assertIsNotNone(second.next_mover)
+                self.assertEqual(watch_board(reader(), second.state, adapter=adapter).batch, ())
+
+    def test_hb2c_filtered_broadcast_metadata_edit_cannot_block_recipient(self):
+        broadcast = board_text("broadcast", to_session="all")
+        transport = FakeTransport({1: issue(1, 1)}, {1: [comment(1, broadcast)]})
+        path = Path(self.tmp.name) / "broadcast.json"
+        adapter = AcceptingAdapter()
+
+        def poll():
+            return boards.watch_board_file(ConditionalBoardReader(transport, scope="broadcast-edit"),
+                                           path, self._state(), adapter=adapter)
+
+        first = poll()
+        original = first.state.journal[0]
+        self.assertEqual((original.state, original.classification), ("filtered", FILTERED_BROADCAST))
+        transport.comments[1][0] = comment(1, broadcast, updated_at=EDIT_TIME)
+        second = poll()
+        self.assertEqual(second.read.messages[0].classification, FILTERED_BROADCAST)
+        self.assertEqual(second.read.messages[0].provenance.status, "edited")
+        self.assertEqual(second.conflicts, ())
+        self.assertEqual(second.pending, ())
+        self.assertIsNone(second.next_mover)
+        self.assertIn(original, second.state.journal)
+        diagnostic = second.state.journal[1]
+        self.assertEqual((diagnostic.state, diagnostic.classification), ("filtered", boards.FILTERED_EDIT))
+        self.assertIn(EDIT_TIME, diagnostic.reason)
+        self.assertEqual(diagnostic.digest, original.digest)
+        self.assertIsNone(diagnostic.receipt)
+        self.assertEqual(poll().state.journal, second.state.journal)
+        transport.comments[1].append(comment(2, board_text("manager-work")))
+        transport.issues[1]["comments"] = 2
+        third = poll()
+        self.assertEqual([[m.comment_id for m in batch] for batch in adapter.batches], [[2]])
+        self.assertEqual(third.state.frontier_comment_id, 2)
+        self.assertEqual(third.conflicts, ())
+        self.assertEqual(third.pending, ())
+        self.assertEqual(poll().batch, ())
+
+    def test_hb2c_untrusted_author_metadata_edit_cannot_block_recipient(self):
+        raw = board_text("untrusted")
+        transport = FakeTransport({1: issue(1, 1)}, {1: [comment(1, raw, author="outsider")]})
+        path = Path(self.tmp.name) / "untrusted.json"
+        adapter = AcceptingAdapter()
+
+        def poll():
+            return boards.watch_board_file(ConditionalBoardReader(transport, scope="author-edit"),
+                                           path, self._state(), adapter=adapter,
+                                           trusted_authors={"sender"})
+
+        first = poll()
+        original = first.state.journal[0]
+        self.assertEqual((original.state, original.classification), ("filtered", boards.FILTERED_UNTRUSTED_AUTHOR))
+        transport.comments[1][0] = comment(1, raw, author="outsider", updated_at=EDIT_TIME)
+        second = poll()
+        self.assertEqual(second.read.messages[0].classification, boards.FILTERED_UNTRUSTED_AUTHOR)
+        self.assertEqual(second.read.messages[0].provenance.status, "edited")
+        self.assertEqual(second.conflicts, ())
+        self.assertEqual(second.pending, ())
+        self.assertIsNone(second.next_mover)
+        self.assertIn(original, second.state.journal)
+        diagnostic = second.state.journal[1]
+        self.assertEqual((diagnostic.state, diagnostic.classification), ("filtered", boards.FILTERED_EDIT))
+        self.assertIn(EDIT_TIME, diagnostic.reason)
+        self.assertIsNone(diagnostic.receipt)
+        self.assertEqual(poll().state.journal, second.state.journal)
+        # Untrusted traffic cannot reserve the logical identity either.
+        transport.comments[1].append(comment(2, raw, author="sender"))
+        transport.issues[1]["comments"] = 2
+        third = poll()
+        self.assertEqual([[m.comment_id for m in batch] for batch in adapter.batches], [[2]])
+        self.assertEqual(third.state.frontier_comment_id, 2)
+        self.assertEqual(third.conflicts, ())
+        self.assertEqual(third.pending, ())
+        self.assertEqual(poll().batch, ())
+
+    def test_hb2c_unchanged_filtered_missing_metadata_is_not_an_edit(self):
+        types = {"REPORT": "Report.\n@body-fields: subject, result"}
+        invalid_form = format_message(replace(parse_message(board_text()), message_type="REPORT",
+                                              body="subject: incomplete"), extra_types=types)
+        cases = ("not an envelope", invalid_form)
+        for index, raw in enumerate(cases):
+            with self.subTest(index=index):
+                transport = FakeTransport({1: issue(1, 1)}, {1: [
+                    comment(1, raw, created_at=None, updated_at=None)]})
+                path = Path(self.tmp.name) / f"missing-{index}.json"
+                adapter = AcceptingAdapter()
+
+                def poll():
+                    return boards.watch_board_file(ConditionalBoardReader(transport, scope="missing-filter"),
+                                                   path, self._state(), adapter=adapter, extra_types=types,
+                                                   actionable_types={"REPORT", "REQUEST"})
+
+                first = poll()
+                self.assertEqual(first.read.messages[0].classification, FILTERED_MALFORMED)
+                self.assertEqual(first.read.messages[0].provenance.status, "unverified")
+                self.assertEqual(len(first.state.journal), 1)
+                self.assertEqual(first.state.journal[0].state, "filtered")
+                second = poll()
+                self.assertEqual(second.state.journal, first.state.journal)
+                self.assertEqual(second.conflicts, ())
+                self.assertEqual(second.pending, ())
+                self.assertIsNone(second.next_mover)
+                self.assertEqual(adapter.batches, [])
+                transport.comments[1].append(comment(2, board_text("manager-work")))
+                transport.issues[1]["comments"] = 2
+                third = poll()
+                self.assertEqual([[m.comment_id for m in batch] for batch in adapter.batches], [[2]])
+                self.assertEqual(third.state.frontier_comment_id, 2)
+                self.assertEqual(third.conflicts, ())
+                self.assertEqual(third.pending, ())
+
+    def test_hb2c_filtered_edit_crossing_authoritative_scope_still_conflicts(self):
+        raw = board_text("crossing")
+        transport = FakeTransport({1: issue(1, 1)}, {1: [comment(1, raw, author="outsider")]})
+        path = Path(self.tmp.name) / "author-crossing.json"
+        adapter = AcceptingAdapter()
+
+        def poll():
+            return boards.watch_board_file(ConditionalBoardReader(transport, scope="author-crossing"),
+                                           path, self._state(), adapter=adapter,
+                                           trusted_authors={"sender"})
+
+        first = poll()
+        self.assertEqual(first.state.journal[0].classification, boards.FILTERED_UNTRUSTED_AUTHOR)
+        transport.comments[1][0] = comment(1, raw, author="outsider", updated_at=EDIT_TIME)
+        second = poll()
+        self.assertEqual(second.conflicts, ())
+        self.assertEqual(second.state.journal[-1].classification, boards.FILTERED_EDIT)
+        # A recorded filtered diagnostic is not permission to promote the
+        # disputed native observation when it later appears authoritative.
+        transport.comments[1][0] = comment(1, raw, author="sender", updated_at=EDIT_TIME)
+        transport.comments[1].append(comment(2, board_text("next")))
+        transport.issues[1]["comments"] = 2
+        third = poll()
+        self.assertEqual(third.read.messages[0].classification, boards.EDIT_CONFLICT)
+        self.assertEqual([e.comment_id for e in third.conflicts], [1])
+        self.assertEqual(third.batch, ())
+        self.assertEqual(adapter.batches, [])
+        self.assertIsNotNone(third.next_mover)
+        self.assertEqual(poll().batch, ())
+
+    def test_hb2c_declared_form_mismatch_does_not_wake(self):
+        types = {"REPORT": "A report.\n@body-fields: subject, result"}
+        message = replace(parse_message(board_text()), message_type="REPORT", body="subject: demo")
+        raw = format_message(message, extra_types=types)
+        transport = FakeTransport({1: issue(1, 1)}, {1: [comment(1, raw)]})
+        adapter = AcceptingAdapter()
+        result = watch_board(self.reader(transport), self._state(), adapter=adapter,
+                             extra_types=types, actionable_types=["REPORT"])
+        self.assertEqual(adapter.batches, [])
+        self.assertEqual(result.read.messages[0].classification, FILTERED_MALFORMED)
+        self.assertIn("missing field 'result'", result.read.messages[0].reason)
+        self.assertIn("result: <value>", result.read.messages[0].reason)
+        self.assertEqual(result.read.messages[0].provenance.status, "verified_original")
+
+    def test_hb2c_post_validates_before_effect_creation(self):
+        types = {"REPORT": "A report.\n@body-fields: subject, result"}
+        original = replace(parse_message(board_text()), message_type="REPORT")
+        for body, diagnostics in (
+                ("subject: demo", ("missing field 'result'",)),
+                ("subject: \nresult: good", ("empty field 'subject'",)),
+                ("subject: x\nsubject: y\nresult: ok", ("duplicate field 'subject'",)),
+                ("subject: demo\n\nresult: quoted", ("missing field 'result'",))):
+            with self.subTest(body=body), patch("otto.effects.logical_board_comment") as effect:
+                with self.assertRaises(BoardFormatError) as raised:
+                    boards.post_message("example/board-repo", 1, replace(original, body=body),
+                                        run="run-1", actor="author", actor_session="auth-1",
+                                        extra_types=types)
+                for diagnostic in diagnostics:
+                    self.assertIn(diagnostic, str(raised.exception))
+                self.assertIn("Required form:\nsubject: <value>\nresult: <value>",
+                              str(raised.exception))
+                effect.assert_not_called()
+        valid = replace(original, body="subject: demo\nresult: ok\n\nOptional note.")
+        with patch("otto.effects.logical_board_comment") as effect:
+            self.assertIs(boards.post_message("example/board-repo", 1, valid,
+                                             run="run-1", actor="author", actor_session="auth-1",
+                                             extra_types=types), effect.return_value)
+            effect.assert_called_once_with("example/board-repo", 1,
+                                           format_message(valid, extra_types=types),
+                                           "message_id: m-1", run="run-1",
+                                           logical_board=None, reconcile=False)
+
+    def test_hb2c_cli_post_refuses_wrong_declared_form_without_network(self):
+        from otto.cli import main
+        root = Path(self.tmp.name)
+        (root / "otto.toml").write_text(
+            'version = 1\n[workspace]\nname = "sample"\nskill_namespace = "sample-"\n'
+            '[boards.types]\nREPORT = "Report.\\n@body-fields: subject, result"\n',
+            encoding="utf-8")
+        raw = board_text(body="subject: demo").replace("type: REQUEST", "type: REPORT")
+        path = root / "message.txt"
+        path.write_text(raw, encoding="utf-8")
+        with patch("otto.effects.logical_board_comment") as effect, redirect_stderr(io.StringIO()) as err:
+            code = main(["--root", str(root), "board", "post", "--repo", "example/board-repo",
+                         "--issue", "1", "--run", "run-1", "--actor", "author",
+                         "--actor-session", "auth-1", "--message-file", str(path)])
+        self.assertEqual(code, 1)
+        self.assertIn("missing field 'result'", err.getvalue())
+        self.assertIn("result: <value>", err.getvalue())
+        effect.assert_not_called()
+
+    # HB-2d (issue #346): GO/RESERVE/RELEASE task: must be a bare row ID.
+    _HB2D_TYPES = {
+        "GO": "The orchestrator's go.\n@body-fields: task, repository, base",
+        "RESERVE": "A manager reserves a card.\n@body-fields: task, holder, base",
+        "RELEASE": "A manager frees a slot.\n@body-fields: task, reason, branch, head",
+        "REPORT": "A report.\n@body-fields: subject, result",
+        "MERGED": "An accepted task.\n@body-fields: task, head, proof, closed",
+    }
+    _HB2D_TASKS = (
+        "| Task | Route |\n| --- | --- |\n"
+        "| HB-2d **Board writes refuse a non-bare-row task header.** | N |\n"
+        "| DS-12a **Lane work.** | N |\n"
+        "| RS1.1 **Continuation.** | X |\n"
+        "| R1.3 **Review round.** | S |\n"
+    )
+
+    def _hb2d_message(self, message_type, body):
+        return replace(parse_message(board_text()), message_type=message_type, body=body)
+
+    def _hb2d_post(self, message, known=None):
+        return boards.post_message(
+            "example/board-repo", 1, message, run="run-1", actor="author",
+            actor_session="auth-1", extra_types=self._HB2D_TYPES, task_row_ids=known)
+
+    def test_hb2d_bare_existing_row_ids_accepted_for_go_reserve_release(self):
+        known = boards.task_row_ids_from_text(self._HB2D_TASKS)
+        self.assertEqual(known, {"HB-2d", "DS-12a", "RS1.1", "R1.3"})
+        cases = (
+            ("GO", "task: HB-2d\nrepository: example/board-repo\nbase: abc123\n"),
+            ("GO", "task: RS1.1\nrepository: example/board-repo\nbase: abc123\n"),
+            ("RESERVE", "task: DS-12a\nholder: worker-1\nbase: abc123\n"),
+            ("RELEASE", "task: R1.3\nreason: superseded\nbranch: task/x\nhead: def456\n"),
+        )
+        for message_type, body in cases:
+            with self.subTest(message_type=message_type, body=body), \
+                    patch("otto.effects.logical_board_comment") as effect:
+                self.assertIs(self._hb2d_post(self._hb2d_message(message_type, body), known),
+                              effect.return_value)
+                effect.assert_called_once()
+
+    def test_hb2d_descriptive_task_refused_naming_value_and_rule(self):
+        known = boards.task_row_ids_from_text(self._HB2D_TASKS)
+        descriptive = "Transitions GO of 11:41 UTC"
+        bodies = {
+            "GO": f"task: {descriptive}\nrepository: example/board-repo\nbase: abc123\n",
+            "RESERVE": f"task: {descriptive}\nholder: worker-1\nbase: abc123\n",
+            "RELEASE": f"task: {descriptive}\nreason: done\nbranch: task/x\nhead: def456\n",
+        }
+        for message_type, body in bodies.items():
+            message = self._hb2d_message(message_type, body)
+            with self.subTest(message_type=message_type), \
+                    patch("otto.effects.logical_board_comment") as effect:
+                with self.assertRaises(BoardFormatError) as raised:
+                    self._hb2d_post(message, known)
+                self.assertIn(descriptive, str(raised.exception))
+                self.assertIn("bare row ID", str(raised.exception))
+                self.assertIn("tasks.md", str(raised.exception))
+                effect.assert_not_called()
+            with self.subTest(message_type=message_type, path="format"):
+                with self.assertRaises(BoardFormatError) as raised:
+                    format_message(message, extra_types=self._HB2D_TYPES)
+                self.assertIn(descriptive, str(raised.exception))
+                self.assertIn("bare row ID", str(raised.exception))
+
+    def test_hb2d_empty_nonexistent_and_unverified_task_refused(self):
+        known = boards.task_row_ids_from_text(self._HB2D_TASKS)
+        cases = (
+            ("task: \nrepository: example/board-repo\nbase: abc123\n", known, "is empty"),
+            ("task: HB-99\nrepository: example/board-repo\nbase: abc123\n", known,
+             "does not name an existing task row"),
+            ("task: HB-2d\nrepository: example/board-repo\nbase: abc123\n", None,
+             "no existing task row IDs were supplied"),
+        )
+        for body, rows, diagnostic in cases:
+            with self.subTest(body=body, rows=rows), \
+                    patch("otto.effects.logical_board_comment") as effect:
+                with self.assertRaises(BoardFormatError) as raised:
+                    self._hb2d_post(self._hb2d_message("GO", body), rows)
+                self.assertIn(diagnostic, str(raised.exception))
+                self.assertIn("bare row ID", str(raised.exception))
+                effect.assert_not_called()
+
+    def test_hb2d_types_without_a_task_field_are_unchanged(self):
+        descriptive = "Transitions GO of 11:41 UTC"
+        cases = (
+            ("REPORT", f"subject: {descriptive}\nresult: ok\n"),
+            ("MERGED", f"task: {descriptive}\nhead: def456\nproof: tests\nclosed: yes\n"),
+        )
+        for message_type, body in cases:
+            with self.subTest(message_type=message_type), \
+                    patch("otto.effects.logical_board_comment") as effect:
+                self.assertIs(self._hb2d_post(self._hb2d_message(message_type, body), None),
+                              effect.return_value)
+                effect.assert_called_once()
+
+    def _hb2d_cli_root(self):
+        root = Path(self.tmp.name) / "hb2d-cli"
+        (root / "projects" / "alpha").mkdir(parents=True)
+        (root / "projects" / "beta").mkdir(parents=True)
+        declarations = "".join(
+            f'{name} = "{text.replace(chr(10), chr(92) + "n")}"\n'
+            for name, text in self._HB2D_TYPES.items())
+        (root / "otto.toml").write_text(
+            'version = 1\n[workspace]\nname = "sample"\nskill_namespace = "sample-"\n'
+            f'[boards.types]\n{declarations}', encoding="utf-8")
+        (root / "projects" / "alpha" / "tasks.md").write_text(
+            "| Task | Route |\n| --- | --- |\n| HB-2d **Board writes.** | N |\n",
+            encoding="utf-8")
+        (root / "projects" / "beta" / "tasks.md").write_text(
+            "| Task | Route |\n| --- | --- |\n| DS-12a **Lane work.** | N |\n",
+            encoding="utf-8")
+        return root
+
+    def _hb2d_cli_raw(self, task_value):
+        return ("run: run-1\nmessage_id: m-1\nfrom: author\nfrom_session: auth-1\n"
+                "to: manager\nto_session: mgr-1\ntype: GO\nreply_to: none\n\n"
+                f"task: {task_value}\nrepository: example/board-repo\nbase: abc123\n")
+
+    def test_hb2d_cli_post_refuses_descriptive_and_other_project_task(self):
+        from otto.cli import main
+        root = self._hb2d_cli_root()
+        path = root / "message.txt"
+        base = ["--root", str(root), "board", "post", "--repo", "example/board-repo",
+                "--issue", "1", "--run", "run-1", "--actor", "author",
+                "--actor-session", "auth-1", "--message-file", str(path)]
+        for task_value, extra in (
+                ("Transitions GO of 11:41 UTC", []),
+                ("HB-99", []),
+                ("DS-12a", ["--project", "alpha"])):
+            with self.subTest(task_value=task_value, extra=extra):
+                path.write_text(self._hb2d_cli_raw(task_value), encoding="utf-8")
+                with patch("otto.effects.logical_board_comment") as effect, \
+                        redirect_stderr(io.StringIO()) as err:
+                    code = main([*base, *extra])
+                self.assertEqual(code, 1)
+                self.assertIn(task_value, err.getvalue())
+                self.assertIn("bare row ID", err.getvalue())
+                effect.assert_not_called()
+
+    def test_hb2d_cli_post_accepts_bare_existing_task_in_named_project(self):
+        from otto.cli import main
+        root = self._hb2d_cli_root()
+        path = root / "message.txt"
+        base = ["--root", str(root), "board", "post", "--repo", "example/board-repo",
+                "--issue", "1", "--run", "run-1", "--actor", "author",
+                "--actor-session", "auth-1", "--message-file", str(path)]
+        for task_value, extra in (("HB-2d", ["--project", "alpha"]), ("DS-12a", [])):
+            with self.subTest(task_value=task_value, extra=extra):
+                path.write_text(self._hb2d_cli_raw(task_value), encoding="utf-8")
+                with patch("otto.effects.logical_board_comment") as effect, \
+                        redirect_stdout(io.StringIO()):
+                    effect.return_value.apply.return_value = object()
+                    effect.return_value.confirmed_result.return_value = {
+                        "url": "https://example.test/c/1"}
+                    code = main([*base, *extra])
+                self.assertEqual(code, 0)
+                effect.assert_called_once()
+
+    def test_hb2c_cli_read_exposes_original_and_edit_provenance(self):
+        from otto.cli import main
+        transport = FakeTransport({1: issue(1, 2)}, {1: [
+            comment(1, board_text("original")),
+            comment(2, board_text("edited"), updated_at=EDIT_TIME)]})
+        with patch.object(boards, "_gh_transport", transport), \
+                patch.object(boards, "board_credential_scope", return_value="cli"), \
+                redirect_stdout(io.StringIO()) as out:
+            code = main(["board", "read", "--repo", "example/board-repo",
+                         "--issue", "1", "--run", "run-1", "--to", "manager",
+                         "--to-session", "mgr-1", "--cache-dir", str(self.cache), "--json"])
+        self.assertEqual(code, 0)
+        entries = json.loads(out.getvalue())["messages"]
+        self.assertEqual([e["classification"] for e in entries],
+                         [ACTIONABLE, boards.EDIT_CONFLICT])
+        self.assertEqual([e["provenance"]["status"] for e in entries],
+                         ["verified_original", "edited"])
+        self.assertEqual(entries[1]["provenance"]["updated_at"], EDIT_TIME)
+
+    def test_cli_bad_cursor_and_failed_read_never_report_success(self):
+        from otto.cli import main
+        transport = FakeTransport({1: issue(1, 1)}, {1: []})
+        for args in (["--scan", "0:1"], ["--scan", "1:1", "--scan", "1:2"], []):
+            with self.subTest(args=args), patch.object(boards, "_gh_transport", transport), \
+                    patch.object(boards, "board_credential_scope", return_value="cli"), \
+                    redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err:
+                code = main(["board", "read", "--repo", "example/board-repo", "--issue", "1",
+                             "--run", "run-1", "--to", "manager", "--cache-dir", str(self.cache),
+                             "--json", *args])
+            self.assertEqual(code, 1)
+            self.assertEqual(out.getvalue(), "")
+            self.assertTrue(err.getvalue())
+
+
+class BoundBoardWatchTests(unittest.TestCase):
+    """Production watch/adapter/supervisor; only GitHub and OMP are fixtures.
+
+    OTTO_TEST_ENTRY_POINT selects an installed console script for exact-head
+    proof. Without it, the same production CLI dispatcher runs in a child
+    interpreter. No test supplies a fake host adapter or forwards a prompt.
+    This is transport integration coverage, not live OMP/model acceptance.
+    """
+
+    def setUp(self):
+        from test_omp_controller import ControllerTransportTest
+
+        self.host = ControllerTransportTest()
+        self.addCleanup(self.host.doCleanups)
+        self.host.setUp()
+        self.root, self.store = self.host.root, self.host.store
+        # Native fixture can lose its acknowledgement and expose its durable
+        # turn only after the first controller observation times out.
+        source = self.host.exe.read_text().replace(
+            'if m == "exit-prompt":',
+            'if m == "late-lost-ack":\n            time.sleep(2)\n        if m == "exit-prompt":')
+        source = source.replace('if m != "lost-ack":',
+            'if m == "busy-after-first":\n            flag.write_text("busy")\n        '
+            'if m not in ("lost-ack", "late-lost-ack"):')
+        self.host.exe.write_text(source)
+        self.b = self.host.binding()
+        self.cache = self.root / "cache"
+        self.board_file = self.root / "board.json"
+        self.gh = self.root / "gh"
+        self.gh.write_text("#!" + sys.executable + "\n" + r'''
+import hashlib, json, os, re, sys
+from pathlib import Path
+data = json.loads(Path(os.environ["HB2A_BOARD_FIXTURE"]).read_text())
+assert sys.argv[1:3] == ["api", "--hostname"]
+endpoint = sys.argv[-1]
+match = re.fullmatch(r"/repos/example/board-repo/issues/(\d+)(?:/comments\?per_page=100&page=(\d+))?", endpoint)
+assert match, endpoint
+number, page = match.groups()
+items = data["comments"][number]
+payload = (items[(int(page)-1)*100:int(page)*100] if page else data["issues"][number])
+opaque = '"' + hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest() + '"'
+requested = next((v.partition(": ")[2] for v in sys.argv if v.startswith("If-None-Match: ")), None)
+with Path(os.environ["HB2A_BOARD_FIXTURE"] + ".requests").open("a") as f:
+    f.write(json.dumps({"endpoint": endpoint, "etag": requested}) + "\n")
+if requested and requested.removeprefix("W/") == opaque:
+    print("HTTP/2 304 Not Modified\nETag: " + opaque + "\n\n", end="")
+    sys.exit(1)
+print("HTTP/2 200 OK\nETag: W/" + opaque + "\n\n" + json.dumps(payload))
+''')
+        self.gh.chmod(0o700)
+        self.env = {**os.environ, "PATH": str(self.root) + os.pathsep + os.environ.get("PATH", ""),
+                    "GH_TOKEN": "test-fixture-not-a-credential", "HB2A_BOARD_FIXTURE": str(self.board_file)}
+        self.env.pop("PYTHONPATH", None)
+        entry = os.environ.get("OTTO_TEST_ENTRY_POINT")
+        if entry:
+            self.assertTrue(Path(entry).is_file(), entry)
+            self.command = [entry]
+        else:
+            self.command = [sys.executable, "-c", "from otto.cli import main; raise SystemExit(main())"]
+            self.env["PYTHONPATH"] = str(Path(boards.__file__).resolve().parent.parent)
+
+    def text(self, logical_id, **kwargs):
+        return board_text(logical_id, **({"run": self.b.run, "to_role": self.b.actor,
+                                         "to_session": self.b.session} | kwargs))
+
+    def board(self, comments):
+        self.board_file.write_text(json.dumps({"issues": {"1": issue(1, len(comments))},
+                                               "comments": {"1": comments}}))
+
+    def cli(self, *, code=0, **overrides):
+        options = {"repo": "example/board-repo", "issue": 1, "run": self.b.run,
+                   "to": self.b.actor, "to-session": self.b.session,
+                   "binding-id": self.b.binding_id, "generation": self.b.generation,
+                   "state-dir": self.store.state_dir, "cache-dir": self.cache} | overrides
+        args = [v for k, value in options.items() for v in ("--" + k, str(value))]
+        result = subprocess.run(self.command + ["board", "watch", *args, "--json"],
+                                cwd=self.root, env=self.env, text=True, capture_output=True, timeout=15)
+        self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+        if code == 0 or code == 3:
+            self.assertEqual(result.stderr, "")
+            return json.loads(result.stdout)
+        self.assertEqual(result.stdout, "")
+        return result.stderr
+
+    def initial(self, **kwargs):
+        return initial_delivery_state(repository="example/board-repo", root_issue=1,
+            run=self.b.run, recipient_role=self.b.actor, recipient_session=self.b.session,
+            binding_generation=self.b.generation, **kwargs)
+
+    def watch(self, comments=None, *, transport=None, initial=None, **options):
+        if transport is None:
+            transport = FakeTransport({1: issue(1, len(comments))}, {1: comments})
+        reader = ConditionalBoardReader(transport, scope="bound-watch", cache_dir=self.cache)
+        return boards.watch_board_binding(reader, self.store, self.b,
+                                          initial or self.initial(), **options)
+
+    def journal(self):
+        return self.store.transact(lambda d: list(d["journal"].values()), save=False)
+
+    def test_installed_command_wakes_exact_binding_and_uses_one_journal(self):
+        self.host.start(self.b)
+        message = self.text("wake-one")
+        self.board([comment(1, self.text("wrong-role", to_role="other")),
+                    comment(2, self.text("wrong-session", to_session="another-session")),
+                    comment(3, message), comment(4, message),
+                    comment(5, self.text("status", message_type="STATUS")),
+                    comment(6, self.text("broadcast", to_session="all")),
+                    comment(7, self.text("wrong-run", run="another-run"))])
+        result = self.cli()
+        self.assertEqual(result["outcome"], "woken")
+        self.assertEqual(result["batch"], [3])
+        self.assertEqual(result["frontier"], [1, 7])
+        entries = self.journal()
+        self.assertEqual(len(entries), 1)
+        entry = entries[0]
+        self.assertEqual((entry["message_id"], entry["logical_payload"], entry["state"]),
+                         ("wake-one", message, "woken"))
+        receipt = json.loads(entry["receipt"])
+        self.assertEqual((receipt["session"], receipt["generation"], receipt["attempt"]),
+                         (self.b.session, self.b.generation, entry["attempt_id"]))
+        self.assertTrue(receipt["user_entry"] and receipt["assistant_entry"])
+        self.assertEqual({o["comment_id"] for o in entry["observations"]}, {3, 4})
+        self.assertEqual(len(self.host.prompts(self.b)), 1)
+        saved = self.store.transact(lambda d: next(iter(d["board_watches"].values())), save=False)
+        self.assertNotIn("journal", saved["board"])
+        self.assertTrue(all("state" not in o and "receipt" not in o for o in saved["observations"]))
+        again = self.cli()
+        self.assertEqual(again["batch"], [])
+        self.assertEqual(again["pending"], [])
+        self.assertGreater(again["cache"]["cache_hits"], 0)  # weak 200 -> strong 304
+        self.assertEqual([d["receipt"] for d in again["deliveries"]], [entry["receipt"]] * 2)
+        self.assertEqual(self.journal()[0]["attempt_id"], entry["attempt_id"])
+        self.assertEqual(len(self.host.prompts(self.b)), 1)
+
+    def test_installed_command_lost_ack_reconciles_retry_without_duplicate(self):
+        self.host.start(self.b)
+        self.host.mode(self.b, "late-lost-ack")
+        self.board([comment(1, self.text("lost-ack"))])
+        first = self.cli(code=3)
+        self.assertEqual(first["outcome"], "unknown")
+        self.assertEqual(len(first["pending"]), 1)
+        before = self.journal()[0]
+        self.assertEqual(before["state"], "unknown")
+        self.assertFalse(before.get("receipt"))
+        deadline = time.monotonic() + 4
+        while "RUN-STATUS: WAITING" not in self.host.path(self.b).read_text():
+            self.assertLess(time.monotonic(), deadline, "native fixture did not finish its delayed prompt")
+            time.sleep(.02)
+        second = self.cli()
+        self.assertEqual(second["outcome"], "woken")
+        self.assertEqual(second["batch"], [])
+        self.assertEqual(second["pending"], [])
+        self.assertEqual(second["frontier"], [1, 1])
+        after = self.journal()[0]
+        self.assertEqual(after["attempt_id"], before["attempt_id"])
+        self.assertEqual(after["state"], "woken")
+        self.assertTrue(after["receipt"])
+        self.assertEqual(len(self.journal()), 1)
+        self.assertEqual(len(self.host.prompts(self.b)), 1)
+
+    def test_installed_command_refuses_stale_generation_and_wrong_binding(self):
+        self.host.start(self.b)
+        predecessor_pid = self.host.process(self.b)["pid"]
+        stopped = self.host.adapter.stop(self.b)
+        self.assertEqual(stopped.status.value, "accepted", stopped.reason)
+        self.assertTrue(self.host.absence(self.b))
+        self.assertTrue(self.host.retire(self.b))
+        self.b = replace(self.b, generation=2, owned=False, custody="")
+        self.host.start(self.b, predecessor_pid=predecessor_pid)
+        self.assertEqual(self.host.process(self.b)["predecessor"]["pid"], predecessor_pid)
+        self.board([comment(1, self.text("do-not-retarget"))])
+        for args in ({"generation": 1}, {"binding-id": "another-binding"},
+                     {"to-session": "another-session"}, {"to": "another-role"},
+                     {"run": "another-run"}):
+            with self.subTest(args=args):
+                self.assertIn("wrong or stale exact controller binding", self.cli(code=1, **args))
+        self.assertEqual(self.host.prompts(self.b), [])
+        self.assertEqual(self.journal(), [])
+        self.assertFalse(Path(str(self.board_file) + ".requests").exists())
+        self.assertEqual(self.cli()["outcome"], "woken")
+
+    def test_library_refuses_foreign_native_identity_and_retired_custody(self):
+        self.host.start(self.b)
+        original = self.b
+        for args in ({"native_id": "foreign"}, {"native_url": "file:///foreign.jsonl"},
+                     {"governing_owner": "foreign-owner"}):
+            self.b = replace(original, **args)
+            with self.subTest(args=args), self.assertRaisesRegex(BoardReadError, "wrong or stale"):
+                self.watch([comment(1, self.text("refuse"))])
+        self.b = original
+        self.host.adapter.stop(self.b)
+        self.assertTrue(self.host.retire(self.b))
+        with self.assertRaisesRegex(BoardReadError, "unretired controller custody"):
+            self.watch([comment(1, self.text("retired"))])
+        self.assertEqual(self.host.prompts(self.b), [])
+        self.assertEqual(self.journal(), [])
+
+    def test_library_partial_batch_retains_individual_receipts_and_retries_only_unsent(self):
+        self.host.start(self.b)
+        self.host.mode(self.b, "busy-after-first")
+        comments = [comment(i, self.text(f"m-{i}")) for i in range(1, 4)]
+        first = self.watch(comments)
+        self.assertEqual([m.comment_id for m in first.batch], [1, 2])
+        self.assertEqual([e.state for e in first.state.journal], ["woken", "refused", "ready"])
+        self.assertEqual(first.state.frontier_comment_id, 1)
+        self.assertEqual(len(self.journal()), 1)
+        self.host.mode(self.b, "normal")
+        second = self.watch(comments)
+        self.assertEqual([m.comment_id for m in second.batch], [2, 3])
+        self.assertEqual(second.pending, ())
+        self.assertEqual(second.state.frontier_comment_id, 3)
+        self.assertEqual(len({e["receipt"] for e in self.journal()}), 3)
+        self.assertEqual(len(self.host.prompts(self.b)), 3)
+
+    def test_library_failed_observation_save_recovers_host_receipt_without_resend(self):
+        self.host.start(self.b)
+        comments = [comment(1, self.text("survive-save-failure"))]
+        transact = self.store.transact
+
+        def fail_final_save(mutator, *args, **kwargs):
+            if mutator.__name__ == "save" and self.journal():
+                raise OSError("fixture: watch metadata write failed after host acceptance")
+            return transact(mutator, *args, **kwargs)
+
+        with patch.object(self.store, "transact", side_effect=fail_final_save):
+            with self.assertRaisesRegex(OSError, "metadata write failed"):
+                self.watch(comments)
+        self.assertEqual(self.journal()[0]["state"], "woken")
+        receipt = self.journal()[0]["receipt"]
+        resumed = self.watch(comments)
+        self.assertEqual(resumed.batch, ())
+        self.assertEqual(resumed.pending, ())
+        self.assertEqual(resumed.state.journal[0].receipt, receipt)
+        self.assertEqual(resumed.state.frontier_comment_id, 1)
+        self.assertEqual(len(self.host.prompts(self.b)), 1)
+
+    def test_installed_command_preserves_edit_conflict_and_delivers_linked_correction(self):
+        def exact_entry(message_id, body):
+            entry = self.store.journal_get(self.b.binding_id, message_id,
+                                           boards._payload_digest(body), self.b.generation)
+            self.assertIsNotNone(entry)
+            self.assertEqual(entry["logical_payload"], body)
+            self.assertEqual(entry["state"], "woken")
+            receipt = json.loads(entry["receipt"])
+            self.assertEqual((receipt["session"], receipt["generation"], receipt["attempt"]),
+                             (self.b.session, self.b.generation, entry["attempt_id"]))
+            self.assertTrue(receipt["user_entry"] and receipt["assistant_entry"])
+            return entry
+
+        self.host.start(self.b)
+        original_body = self.text("original")
+        self.board([comment(1, original_body)])
+        self.cli()
+        first_entry = exact_entry("original", original_body)
+        first_receipt = first_entry["receipt"]
+        self.assertEqual(len(self.host.prompts(self.b)), 1)
+        correction = format_message(replace(parse_message(self.text("correction")), reply_to="original"))
+        self.board([comment(1, self.text("erased-id", body="edited\n"), updated_at=EDIT_TIME),
+                    comment(2, correction)])
+        second = self.cli(code=3)
+        self.assertEqual(second["batch"], [2])
+        self.assertEqual(len(second["conflicts"]), 1)
+        original = exact_entry("original", original_body)
+        self.assertEqual(original["receipt"], first_receipt)
+        self.assertEqual(original["attempt_id"], first_entry["attempt_id"])
+        corrected = exact_entry("correction", correction)
+        self.assertEqual(parse_message(corrected["logical_payload"]).reply_to, "original")
+        self.assertNotEqual(corrected["attempt_id"], first_entry["attempt_id"])
+        # Storage keys are sorted on disk; their order is not native prompt
+        # order and index zero now identifies the correction, not the original.
+        self.assertEqual([e["message_id"] for e in self.journal()], ["correction", "original"])
+        self.assertEqual(len(self.host.prompts(self.b)), 2)
+        prompts = self.host.prompts(self.b)
+        entries = (first_entry, corrected)
+        for entry in entries:
+            self.assertEqual(sum(p["id"] == entry["attempt_id"] for p in prompts), 1)
+        self.assertEqual([p["id"] for p in prompts], [e["attempt_id"] for e in entries])
+        self.assertEqual([p["message"] for p in prompts], [e["payload"] for e in entries])
+        self.assertEqual(self.cli(code=3)["batch"], [])
+        self.assertEqual(len(self.host.prompts(self.b)), 2)
+        self.assertEqual(self.host.prompts(self.b), prompts)
+        for entry in entries:
+            after = exact_entry(entry["message_id"], entry["logical_payload"])
+            self.assertEqual((after["attempt_id"], after["receipt"]),
+                             (entry["attempt_id"], entry["receipt"]))
+
+    def test_library_prelaunch_watermark_and_continuation_past_full_board(self):
+        self.host.start(self.b)
+        full = [comment(i, self.text(f"old-{i}", message_type="STATUS")) for i in range(1, 2501)]
+        forward = ("otto-board-continuation: successor=example/board-repo#2 "
+                   f"board=bound-board run={self.b.run}\n")
+        backward = ("otto-board-continuation: predecessor=example/board-repo#1 "
+                    f"board=bound-board run={self.b.run}\n")
+        transport = FakeTransport({1: issue(1, 2500, forward), 2: issue(2, 1, backward)},
+                                  {1: full, 2: [comment(9001, self.text("pre-launch"))]})
+        initial = self.initial(logical_board="bound-board")
+        first = self.watch(transport=transport, initial=initial, capture=True)
+        self.assertEqual(dict(first.state.watermark), {1: 2500, 2: 9001})
+        self.assertEqual(self.host.prompts(self.b), [])
+        transport.comments[2].append(comment(9002, self.text("launch-gap")))
+        transport.issues[2]["comments"] = 2
+        transport.touch("/repos/example/board-repo/issues/2")
+        transport.touch("/repos/example/board-repo/issues/2/comments?per_page=100&page=1")
+        second = self.watch(transport=transport, initial=initial)
+        self.assertEqual([m.comment_id for m in second.batch], [9002])
+        self.assertEqual(second.state.segments, (1, 2))
+        self.assertEqual((second.state.frontier_segment, second.state.frontier_comment_id), (2, 9002))
+        self.assertEqual([e["message_id"] for e in self.journal()], ["launch-gap"])
+        with self.assertRaisesRegex(BoardReadError, "only for creating"):
+            self.watch(transport=transport, initial=initial, capture=True)
+
+
+class BoundBoardJournalOrderTests(unittest.TestCase):
+    def test_persisted_key_order_is_not_logical_receipt_identity(self):
+        """Storage-order regression only; no native delivery is simulated."""
+        from otto.hosts import BindingStore, DeliveryResult, DeliveryStatus
+
+        with tempfile.TemporaryDirectory() as root:
+            store = BindingStore(Path(root))
+            for boundary, message_id in enumerate(("original", "correction"), 1):
+                body = board_text(message_id)
+                digest = boards._payload_digest(body)
+                claim = store.journal_claim(
+                    "slot", 1, message_id, digest, "marker-" + message_id,
+                    payload=body, logical_payload=body, pre_count=(boundary - 1) * 2,
+                    pre_ids=[], boundary_at=boundary, attempt_id="attempt-" + message_id,
+                    relay_version="17.4.0")
+                store.journal_result(claim["key"], DeliveryResult(
+                    DeliveryStatus.WOKEN, "slot", message_id=message_id, digest=digest,
+                    receipt="receipt-" + message_id))
+                if message_id == "original":
+                    original = store.journal_get("slot", message_id, digest, 1)
+            raw = store.transact(lambda d: list(d["journal"].values()), save=False)
+            self.assertEqual([e["message_id"] for e in raw], ["correction", "original"])
+            self.assertEqual(raw[0]["receipt"], "receipt-correction")
+            self.assertNotEqual(raw[0]["attempt_id"], original["attempt_id"])
+            self.assertEqual(store.journal_get("slot", "original", original["digest"], 1), original)
 
 
 if __name__ == "__main__":

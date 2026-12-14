@@ -230,6 +230,1334 @@ def _skill_findings(workspace, *, allow_missing_output=False):
     return located
 
 
+# --- Declared table checks and validated emission (DS-4a) ------------------
+# The sole validated-emission integration: one evaluation validates located
+# rows (types, states, keys through the DS-3 selector, references) and the
+# same evaluation decides emission. Row relations are built exactly in the
+# direction the declaration names and wired into the batch the graph
+# serves; no second emission path exists. DS-2's FieldBinding and graph
+# types and DS-3's selector are consumed read-only.
+
+_ROW_REF_EMPTY = frozenset({"", "—", "–", "-", "none"})
+_ROW_EMPTY = frozenset({"", "—", "–"})
+_ISSUE_URL = re.compile(r"^https?://github\.com/([^/]+)/([^/]+)/issues/(\d+)/?$")
+
+
+@dataclass(frozen=True)
+class RowRelation:
+    """One named direction a declared row column may emit.
+
+    ``direction="out"`` emits owner -> target; ``direction="in"`` emits
+    target -> owner (for example an issue row of a release ledger).
+    ``ref`` overrides the column binding's target kind when given.
+    """
+
+    column: str
+    relation: str
+    role: str
+    direction: str = "out"
+    ref: str | None = None
+
+    def __post_init__(self):
+        for label, value in (("column", self.column), ("relation", self.relation)):
+            if not isinstance(value, str) or not value or value != value.strip():
+                raise ValueError(f"row relation {label} must be a nonempty string")
+        if not isinstance(self.role, str) or not self.role or self.role != self.role.strip():
+            raise ValueError("row relation role must be a nonempty string")
+        if self.direction not in ("out", "in"):
+            raise ValueError("row relation direction must be 'out' or 'in'")
+        if self.ref is not None and (not isinstance(self.ref, str) or not self.ref):
+            raise ValueError("row relation ref must be a nonempty kind name")
+
+
+@dataclass(frozen=True)
+class DeclaredTable:
+    """Declaration of one logical table checked on every matching owner.
+
+    ``columns`` are DS-2 ``FieldBinding`` objects naming the authored cell
+    shapes; a ``ref`` column without a matching ``RowRelation`` is
+    validation-only. ``owner_when`` pairs of (field, value) restrict the
+    declaration to owners whose authored fields match (the witnessed
+    series field choosing between Posts layouts). Emission additionally
+    requires, when declared, the owner's status in
+    ``owner_emit_states``, the row's ``row_state_column`` value in
+    ``row_emit_states``, and a truthy ``gate`` hook result. ``gate`` is a
+    ``local:<name>`` declaration resolved through DS-6's lookup.
+    """
+
+    name: str
+    header: tuple[str, ...]
+    owner_kind: str
+    document: str = "."
+    heading: str | None = None
+    heading_level: int = 2
+    match: str = "one"
+    layout: str = "exclusive"
+    key_column: str | None = None
+    leading_token: bool = False
+    holder_column: str | None = None
+    columns: tuple = ()
+    relations: tuple = ()
+    unset: str | None = None
+    owner_emit_states: tuple[str, ...] | None = None
+    row_state_column: str | None = None
+    row_emit_states: tuple[str, ...] | None = None
+    owner_when: tuple = ()
+    gate: str | None = None
+
+    def __post_init__(self):
+        if not isinstance(self.name, str) or not self.name or self.name != self.name.strip():
+            raise ValueError("declared table name must be a nonempty string")
+        if not isinstance(self.owner_kind, str) or not self.owner_kind:
+            raise ValueError("declared table owner_kind must be a nonempty string")
+        header = tuple(self.header)
+        if (not header or not all(isinstance(c, str) and c for c in header)
+                or len(set(header)) != len(header)):
+            raise ValueError("declared table header must be unique nonempty columns")
+        object.__setattr__(self, "header", header)
+        if self.match not in ("one", "all"):
+            raise ValueError("declared table match must be 'one' or 'all'")
+        if self.layout not in ("exclusive", "omit"):
+            raise ValueError("declared table layout must be 'exclusive' or 'omit'")
+        columns = tuple(self.columns)
+        names = [column.name for column in columns]
+        if len(set(names)) != len(names):
+            raise ValueError("declared table column names must be unique")
+        unknown = [name for name in names if name not in header]
+        if unknown:
+            raise ValueError(f"declared table columns not in header: {unknown!r}")
+        object.__setattr__(self, "columns", columns)
+        relations = tuple(self.relations)
+        by_name = {column.name: column for column in columns}
+        for relation in relations:
+            if not isinstance(relation, RowRelation):
+                raise ValueError("declared table relations must be RowRelation values")
+            column = by_name.get(relation.column)
+            if column is None or column.type != "ref":
+                raise ValueError(
+                    f"row relation column {relation.column!r} must name a declared ref column")
+        object.__setattr__(self, "relations", relations)
+        if self.key_column is not None and self.key_column not in header:
+            raise ValueError(f"unknown table key column {self.key_column!r}")
+        if self.holder_column is not None and self.holder_column not in header:
+            raise ValueError(f"unknown table holder column {self.holder_column!r}")
+        if self.row_state_column is not None and self.row_state_column not in header:
+            raise ValueError(f"unknown table state column {self.row_state_column!r}")
+        if (self.row_state_column is None) != (self.row_emit_states is None):
+            raise ValueError("row_state_column and row_emit_states must be declared together")
+        for label, values in (("owner_emit_states", self.owner_emit_states),
+                              ("row_emit_states", self.row_emit_states)):
+            if values is not None:
+                values = tuple(values)
+                if not values or not all(isinstance(v, str) and v for v in values):
+                    raise ValueError(f"{label} must be nonempty declared state words")
+                object.__setattr__(self, label, values)
+        pairs = []
+        for pair in self.owner_when:
+            field_name, value = pair
+            if not isinstance(field_name, str) or not field_name or not isinstance(value, str):
+                raise ValueError("owner_when pairs must be (field, value) strings")
+            pairs.append((field_name, value))
+        object.__setattr__(self, "owner_when", tuple(pairs))
+
+    def applies_to(self, record) -> bool:
+        return (record.ref.kind == self.owner_kind
+                and all(record.fields.get(field) == value
+                        for field, value in self.owner_when))
+
+
+def _cell_is_empty(value: str, binding) -> bool:
+    text = value.strip()
+    if binding.type == "ref":
+        return text.casefold() in _ROW_REF_EMPTY
+    return text in _ROW_EMPTY
+
+
+def _resolve_issue_cell(label, target, binding, workspace, location):
+    """Canonical issue ref for one cell token; raises LocatedError."""
+    from .records import canonical_issue_id
+    from .ids import LocatedError, RecordRef
+    repository = workspace.config.issue_repository
+    if target is not None:
+        url = _ISSUE_URL.match(target)
+        if not url:
+            raise LocatedError(location,
+                               f"column {binding.name!r} issue link {target!r} "
+                               "is not a GitHub issue URL")
+        canonical = f"{url.group(1)}/{url.group(2)}#{int(url.group(3))}"
+        label_text = label.strip()
+        if re.fullmatch(r"([A-Za-z0-9_.\-]+/[A-Za-z0-9_.\-]+#\d+|#\d+|\d+)", label_text):
+            try:
+                labelled = canonical_issue_id(label_text, repository)
+            except ValueError:
+                labelled = None
+            if labelled != canonical:
+                raise LocatedError(location,
+                                   f"issue label {label!r} disagrees with its URL {target!r}")
+    else:
+        try:
+            canonical = canonical_issue_id(label, repository)
+        except ValueError as exc:
+            raise LocatedError(location, f"column {binding.name!r}: {exc}") from exc
+    inventory = workspace.config.issue_inventory
+    if inventory is not None and canonical not in inventory:
+        raise LocatedError(location,
+                           f"unknown issue issue:{canonical} outside the closed inventory")
+    return RecordRef("issue", canonical)
+
+
+def _resolve_ref_cell(record, row, document, table, binding, text, target,
+                      workspace, refs, by_path):
+    """Resolve one non-issue ref token to its canonical RecordRef."""
+    from .ids import LocatedError, RecordRef
+    location = row.source
+
+    def by_target_path(raw):
+        path_part, _, fragment = raw.partition("#")
+        joined = posixpath.normpath(
+            posixpath.join(posixpath.dirname(document), path_part))
+        candidates = list(by_path.get(joined, ()))
+        if fragment:
+            anchored = [r for r in candidates if by_path.sources[r].anchor == fragment]
+            if anchored:
+                candidates = anchored
+        typed = [r for r in candidates if r.kind == binding.ref]
+        if len(typed) == 1:
+            return typed[0]
+        if not candidates:
+            raise LocatedError(location,
+                               f"column {binding.name!r} names unknown {binding.ref} "
+                               f"at {raw!r}")
+        raise LocatedError(location,
+                           f"column {binding.name!r} reference {raw!r} is ambiguous "
+                           "or names the wrong kind")
+
+    if target is not None:
+        return by_target_path(target)
+    typed = re.fullmatch(r"([a-z0-9]+(?:-[a-z0-9]+)*):(.+)", text)
+    if typed:
+        if typed.group(1) != binding.ref:
+            raise LocatedError(location,
+                               f"column {binding.name!r} names kind {typed.group(1)!r}, "
+                               f"expected {binding.ref!r}")
+        resolved = RecordRef(binding.ref, typed.group(2))
+    elif text.endswith(".md"):
+        return by_target_path(text)
+    else:
+        resolved = RecordRef(binding.ref, text)
+    if resolved not in refs:
+        raise LocatedError(location,
+                           f"column {binding.name!r} names unknown {resolved}")
+    return resolved
+
+
+def _validate_row(table, owner, row, document, workspace, refs, by_path):
+    """Validate one row; return (errors, {column: [(ref, authored_role)]}).
+
+    A required singleton ref is exactly one actual value: blank and
+    em-dash spellings are located refusals here, never a vacuous pass
+    over an empty list.
+    """
+    from .records import _value_tokens
+    from .ids import LocatedError as _LocatedError
+    errors = []
+    resolved_refs: dict[str, list] = {}
+    for binding in table.columns:
+        value = row.cells.get(binding.name, "")
+        if _cell_is_empty(value, binding):
+            if binding.allow_empty:
+                continue
+            if binding.required:
+                errors.append(f"{row.source.path}:{row.source.line}: column "
+                              f"{binding.name!r} is required and empty in table "
+                              f"{table.name!r}")
+            else:
+                errors.append(f"{row.source.path}:{row.source.line}: column "
+                              f"{binding.name!r} is empty in table {table.name!r}; "
+                              "declare allow_empty to permit an empty value")
+            continue
+        try:
+            if binding.type == "text":
+                continue
+            if binding.type == "one_of":
+                candidate = value.split(";", 1)[0].strip()
+                if candidate not in binding.one_of:
+                    raise _LocatedError(row.source,
+                                        f"column {binding.name!r} value {candidate!r} is not "
+                                        f"one of {', '.join(binding.one_of)}")
+            elif binding.type == "url":
+                from urllib.parse import urlparse
+                parsed = urlparse(value.strip())
+                if parsed.scheme not in ("http", "https") or not parsed.netloc:
+                    raise _LocatedError(row.source,
+                                        f"column {binding.name!r} value {value!r} is not an "
+                                        "http(s) URL")
+            elif binding.type == "lifecycle":
+                if value.strip() not in binding.categories:
+                    raise _LocatedError(row.source,
+                                        f"column {binding.name!r} value {value.strip()!r} is "
+                                        "not a declared state word")
+            elif binding.type == "date":
+                from .lifecycle import parse_declared_date
+                parse_declared_date(value, roles=(binding.date_role,),
+                                    unset=table.unset)
+            elif binding.type == "date-range":
+                from .lifecycle import parse_declared_date_range
+                parse_declared_date_range(value, unset=table.unset)
+            elif binding.type == "ref":
+                tokens = _value_tokens(value)
+                if not binding.many and len(tokens) != 1:
+                    raise _LocatedError(row.source,
+                                        f"column {binding.name!r} takes exactly one value, "
+                                        f"found {len(tokens)}")
+                if not tokens:
+                    raise _LocatedError(row.source,
+                                        f"column {binding.name!r} is required and empty in "
+                                        f"table {table.name!r}")
+                seen = []
+                for text, target, authored_role in tokens:
+                    if binding.ref == "issue":
+                        resolved = _resolve_issue_cell(text, target, binding,
+                                                       workspace, row.source)
+                    else:
+                        resolved = _resolve_ref_cell(owner, row, document, table,
+                                                     binding, text, target, workspace,
+                                                     refs, by_path)
+                    if (resolved, authored_role) not in seen:
+                        seen.append((resolved, authored_role))
+                resolved_refs[binding.name] = seen
+            else:  # pragma: no cover - config owns the closed type vocabulary
+                raise _LocatedError(row.source,
+                                    f"column {binding.name!r} has unknown type "
+                                    f"{binding.type!r}")
+        except _LocatedError as exc:
+            errors.append(str(exc))
+        except ValueError as exc:
+            errors.append(f"{row.source.path}:{row.source.line}: column "
+                          f"{binding.name!r}: {exc}")
+    return errors, resolved_refs
+
+
+@dataclass(frozen=True)
+class _DeclaredFinding:
+    # The table ordinal (not its name or equality) and owner identify the
+    # declaration occurrence, even when two findings render identically.
+    table: int
+    owner: object
+    message: str
+    source: object = None
+    outside_gate: bool = False
+
+
+@dataclass(frozen=True)
+class _DeclaredEvaluation:
+    findings: tuple
+    emitted: tuple
+    external: frozenset
+    accepted_rows: tuple
+    documents: frozenset
+    # Preserve the selected occurrences for coordinate-only relocation,
+    # including refused and gated rows and their physical header provenance.
+    located_tables: tuple = ()
+    unresolved_paths: frozenset = frozenset()
+    coordinate_independent_gates: frozenset = frozenset()
+
+    @property
+    def errors(self):
+        return [finding.message for finding in self.findings]
+
+
+def _select_declared_table(table, owner, text):
+    from .tables import select_table
+    return select_table(
+        text, owner=owner, table=table.name, header=table.header,
+        document=table.document, heading=table.heading,
+        heading_level=table.heading_level, match=table.match,
+        layout=table.layout, key_column=table.key_column,
+        leading_token=table.leading_token, holder_column=table.holder_column)
+
+
+def _evaluate_declared_tables(workspace, batch, tables):
+    """One validation pass deciding refusal, emission and projection eligibility.
+
+    Keep structured occurrence diagnostics, including gate exceptions' actual
+    sources, for grandfathering; never infer scope from rendered messages. A row
+    emits only when this validation reports no error for it, the owner
+    and row state gates pass, and any named local gate hook accepts it.
+    Invalid or gated rows emit nothing and materialize no record.
+    """
+    from .ids import LocatedError
+    from .records import RelationshipRow
+    from .tables import resolve_document
+    tables = tuple(tables)
+    for table in tables:
+        if not isinstance(table, DeclaredTable):
+            raise ValueError("declared tables must be DeclaredTable values")
+    findings = []
+    documents = set()
+    located_tables = []
+    unresolved_paths = set()
+    emitted: list = []
+    emitted_keys = set()
+    external = set()
+    accepted_rows = []
+    coordinate_independent_gates = set()
+    refs = {record.ref for record in batch.records}
+    by_path: dict[str, list] = {}
+
+    class _ByPath(dict):
+        pass
+
+    by_path = _ByPath()
+    by_path.sources = {}
+    for record in batch.records:
+        by_path.setdefault(record.source.path, []).append(record.ref)
+        by_path.sources[record.ref] = record.source
+    for ordinal, table in enumerate(tables):
+        owners = [record for record in batch.records if table.applies_to(record)]
+        if not owners:
+            continue
+
+        def report(message, owner=None, source=None, *, outside_gate=False):
+            findings.append(_DeclaredFinding(
+                ordinal, owner.ref if owner is not None else None,
+                message, source, outside_gate))
+
+        hook = None
+        hook_failed = False
+        if table.gate is not None:
+            try:
+                registration = getattr(workspace.config, "adapters", None)
+                declaration = (("adapters", "tables")
+                               if getattr(registration, "tables", None) is not None
+                               else ("checks", "register"))
+                hook = workspace.local_hook(table.gate, declaration=declaration)
+                # This is the named callable's explicit semantic contract,
+                # not an inference from its result or a second invocation.
+                try:
+                    independent = getattr(hook, "otto_coordinate_independent", False) is True
+                except Exception:
+                    independent = False
+                if independent:
+                    coordinate_independent_gates.add(ordinal)
+            except LocatedError as exc:
+                report(str(exc), source=exc.source)
+                hook_failed = True
+        for owner in owners:
+            document = None
+            try:
+                document = resolve_document(owner.source.path, table.document)
+                documents.add(document)
+                text = read(workspace.root, Path(document))
+            except LocatedError as exc:
+                unresolved_paths.add(owner.source.path)
+                if document is not None:
+                    unresolved_paths.add(document)
+                report(str(exc), owner, exc.source)
+                continue
+            except (OSError, UnicodeError, ValueError) as exc:
+                unresolved_paths.add(owner.source.path)
+                if document is not None:
+                    unresolved_paths.add(document)
+                report(f"{owner.source.path}:{owner.source.line}: cannot read "
+                       f"declared table document for {table.name!r}: {exc}",
+                       owner, owner.source)
+                continue
+            try:
+                located = _select_declared_table(table, owner, text)
+            except LocatedError as exc:
+                unresolved_paths.update((owner.source.path, document))
+                report(str(exc), owner, exc.source)
+                continue
+            located_tables.append((ordinal, owner.ref, located))
+            owner_gate = (table.owner_emit_states is None
+                          or owner.status in table.owner_emit_states)
+            for row in located.rows:
+                row_errors, resolved_refs = _validate_row(
+                    table, owner, row, located.document, workspace, refs, by_path)
+                for message in row_errors:
+                    report(message, owner, row.source)
+                if row_errors or hook_failed or not owner_gate:
+                    continue
+                if (table.row_state_column is not None
+                        and row.cells.get(table.row_state_column, "").strip()
+                        not in table.row_emit_states):
+                    continue
+                if hook is not None:
+                    try:
+                        accepted = hook(owner, row)
+                    except LocatedError as exc:
+                        report(str(exc), owner, exc.source, outside_gate=True)
+                        continue
+                    except Exception as exc:
+                        report(f"{row.source.path}:{row.source.line}: local gate "
+                               f"{table.gate!r} failed: {exc}", owner, row.source)
+                        continue
+                    if not accepted:
+                        continue
+                # Stage the whole row. A late role disagreement must not
+                # leak any earlier edge or external endpoint.
+                staged = []
+                staged_external = set()
+                role_errors = []
+                for relation in table.relations:
+                    binding = {c.name: c for c in table.columns}[relation.column]
+                    target_kind = relation.ref or binding.ref
+                    for target, authored_role in resolved_refs.get(relation.column, ()):
+                        if target_kind != binding.ref or target.kind != target_kind:
+                            continue
+                        if authored_role and authored_role != relation.role:
+                            role_errors.append(
+                                f"{row.source.path}:{row.source.line}: column "
+                                f"{relation.column!r} role {authored_role!r} disagrees "
+                                f"with declared role {relation.role!r}")
+                            continue
+                        if relation.direction == "out":
+                            source, dest = owner.ref, target
+                        else:
+                            source, dest = target, owner.ref
+                        emitted_row = RelationshipRow(
+                            source, relation.relation, dest, relation.role,
+                            row.source.path, row.source.line,
+                            declared_membership=True)
+                        staged.append(emitted_row)
+                        if target.kind == "issue":
+                            staged_external.add(target)
+                        if source.kind == "issue":
+                            staged_external.add(source)
+                if role_errors:
+                    for message in role_errors:
+                        report(message, owner, row.source)
+                    continue
+                accepted_rows.append((table, row))
+                for emitted_row in staged:
+                    key = (emitted_row.source, emitted_row.kind,
+                           emitted_row.target, emitted_row.role,
+                           emitted_row.source_path, emitted_row.source_line)
+                    if key not in emitted_keys:
+                        emitted_keys.add(key)
+                        emitted.append(emitted_row)
+                external.update(staged_external)
+    return _DeclaredEvaluation(tuple(findings), tuple(emitted), frozenset(external),
+                               tuple(accepted_rows), frozenset(documents),
+                               tuple(located_tables), frozenset(unresolved_paths),
+                               frozenset(coordinate_independent_gates))
+
+
+def check_declared_tables(workspace, batch, tables) -> list[str]:
+    """Located refusals for declared tables on the bound batch.
+
+    This is the same validation that decides emission: a row refused
+    here emits no relation.
+    """
+    provider = getattr(workspace, "_declared_provider", None)
+    if provider is not None:
+        ordinals = _registered_table_ordinals(provider.tables, tuple(tables))
+        if batch is not provider.verified_batch():
+            raise DeclaredTableSubsetError("registered checks require the current canonical batch")
+        return [finding.message for ordinal in ordinals
+                for finding in provider._evaluation.findings if finding.table == ordinal]
+    return _evaluate_declared_tables(workspace, batch, tables).errors
+
+
+def emit_declared_tables(workspace, batch, tables, *, _evaluated=None):
+    """Return the bound batch with validated row relations wired in.
+
+    Only rows passing the check's own validation (and the declared
+    state/local gates) emit; repeated located memberships keep their
+    own edge and source, while the external issue identity is recorded
+    once in ``external_refs``. No record is materialized for an issue.
+    """
+    provider = getattr(workspace, "_declared_provider", None)
+    if provider is not None:
+        ordinals = _registered_table_ordinals(provider.tables, tuple(tables))
+        if (_evaluated is not None or batch is not provider.verified_batch()
+                or ordinals != tuple(range(len(provider.tables)))):
+            raise DeclaredTableSubsetError(
+                "registered emission requires the current canonical batch and full declaration order")
+        return batch
+    result = (_evaluate_declared_tables(workspace, batch, tables)
+              if _evaluated is None else _evaluated)
+    return _emit_evaluated(batch, result)
+
+
+def _emit_evaluated(batch, result):
+    from .records import RecordBatch
+    relationships = tuple(batch.relationships)
+    # Exact repeated emission of one located membership is idempotent.
+    # An ordinary authored edge is not that membership, even when its
+    # endpoints and role coincide. Preserve both provenance classes.
+    def occurrence_key(row):
+        return (row.source, row.kind, row.target, row.role,
+                row.source_path, row.source_line, row.declared_membership)
+
+    known = {occurrence_key(row) for row in relationships}
+    merged = list(relationships)
+    for row in result.emitted:
+        key = occurrence_key(row)
+        if key not in known:
+            known.add(key)
+            merged.append(row)
+    external_refs = tuple(sorted(set(batch.external_refs) | result.external))
+    return RecordBatch(tuple(batch.records), tuple(merged),
+                       batch.categories, batch.dates, external_refs, result.accepted_rows)
+
+
+# --- Grandfathering (DS-4b) ------------------------------------------------
+
+
+def _grandfather_path(path):
+    """Require a canonical, workspace-relative authored path, not an alias."""
+    from pathlib import PurePosixPath
+    if isinstance(path, Path):
+        path = path.as_posix()
+    if (not isinstance(path, str) or not path or "\\" in path
+            or any(ord(char) < 32 or ord(char) == 127 for char in path)):
+        raise ValueError(f"invalid grandfathering path {path!r}")
+    parsed = PurePosixPath(path)
+    if (parsed.is_absolute() or path == "." or ".." in parsed.parts
+            or parsed.as_posix() != path):
+        raise ValueError(f"invalid grandfathering path {path!r}")
+    return path
+
+
+@dataclass(frozen=True)
+class GrandfatherBoundary:
+    """An explicit adoption boundary: eligible path -> exact byte SHA-256.
+
+    The inventory is scoped to authored sources admitted by the caller, not
+    every file in the repository. New/unlisted, renamed, missing, nonregular
+    or byte-changed sources need checking regardless of lifecycle state.
+    Base mode snapshots the same inventory from a pinned Git commit; neither
+    mode reads the index or follows renames. No records or targets are removed.
+    """
+
+    root: Path
+    inventory: object
+
+    def __post_init__(self):
+        from collections.abc import Mapping
+        from types import MappingProxyType
+        root = Path(self.root).resolve(strict=True)
+        if not root.is_dir():
+            raise ValueError(f"grandfathering root is not a directory: {root}")
+        if not isinstance(self.inventory, Mapping):
+            raise ValueError("grandfathering inventory must map paths to SHA-256 digests")
+        admitted = {}
+        for path, digest in self.inventory.items():
+            path = _grandfather_path(path)
+            if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+                raise ValueError(f"invalid grandfathering SHA-256 for {path!r}")
+            if path in admitted:
+                raise ValueError(f"duplicate grandfathering path {path!r}")
+            admitted[path] = digest
+        object.__setattr__(self, "root", root)
+        object.__setattr__(self, "inventory", MappingProxyType(admitted))
+
+    @classmethod
+    def from_base(cls, root, base, paths):
+        """Snapshot eligible paths from the immutable commit, not the checkout.
+
+        Paths are relative to the workspace root, which may be inside the
+        repository. Missing paths, trees, symlinks and gitlinks are not admitted.
+        An unreadable/invalid base is an error, never an empty inventory.
+        """
+        import hashlib
+        import os
+        import subprocess
+        root = Path(root).resolve(strict=True)
+        if not isinstance(base, str) or not base:
+            raise ValueError("grandfathering requires a Git base commit")
+        if isinstance(paths, (str, bytes)):
+            raise ValueError("grandfathering paths must be an iterable of paths")
+        eligible = sorted({_grandfather_path(path) for path in paths})
+
+        def git(*args):
+            try:
+                return subprocess.run(
+                    ["git", "--no-replace-objects", "--literal-pathspecs", "-C", str(root), *args],
+                    check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout
+            except subprocess.CalledProcessError as exc:
+                detail = exc.stderr.decode("utf-8", errors="replace").strip()
+                raise ValueError(f"cannot read grandfathering base {base!r}: {detail}") from exc
+
+        commit = git("rev-parse", "--verify", "--end-of-options",
+                     base + "^{commit}").decode("ascii").strip()
+        admitted = {}
+        for path in eligible:
+            entries = git("ls-tree", "-z", commit, "--", path)
+            for entry in entries.split(b"\0"):
+                if not entry:
+                    continue
+                info, name = entry.split(b"\t", 1)
+                mode, kind, oid = info.split()
+                if (os.fsdecode(name) == path and kind == b"blob"
+                        and mode in (b"100644", b"100755")):
+                    content = git("cat-file", "blob", oid.decode("ascii"))
+                    admitted[path] = hashlib.sha256(content).hexdigest()
+        return cls(root, admitted)
+
+    def _current_digest(self, path):
+        """Digest a regular authored file; aliases and unreadable files cannot pass."""
+        import hashlib
+        import stat
+        target = self.root
+        parts = path.split("/")
+        try:
+            for index, part in enumerate(parts):
+                target = target / part
+                mode = target.lstat().st_mode
+                if index == len(parts) - 1:
+                    if not stat.S_ISREG(mode):
+                        return None
+                elif not stat.S_ISDIR(mode):
+                    return None
+            return hashlib.sha256(target.read_bytes()).hexdigest()
+        except OSError:
+            return None
+
+    def requires_check(self, path):
+        """Only the same regular file at the same path with the same bytes passes."""
+        path = _grandfather_path(path)
+        return (path not in self.inventory
+                or self._current_digest(path) != self.inventory[path])
+
+
+def _check_grandfather_boundary(workspace, boundary):
+    if not isinstance(boundary, GrandfatherBoundary):
+        raise ValueError("expected a GrandfatherBoundary")
+    if Path(workspace.root).resolve(strict=True) != boundary.root:
+        raise ValueError("grandfathering boundary belongs to another workspace")
+
+
+class _GrandfatherRecordReader:
+    """Bind the registry's one lazy record load to its actual source snapshot.
+
+    Check for changes before/after loading and whenever reusing that batch.
+    Contained aliases may be record inputs but never earn a grandfathering
+    exemption. An unprovable snapshot is an explicit refusal, not a pass.
+    Like the ordinary registry, callers must hold discovery and declarations
+    fixed for the lifetime of the workspace and must not edit during a check.
+    """
+
+    def __init__(self, workspace, reader):
+        self.root = Path(workspace.root).resolve(strict=True)
+        self.paths = tuple(sorted({path for paths in workspace.sources.values()
+                                   for path in paths}))
+        self.reader = reader
+        self.loaded = None
+        self.batch = None
+        self.failure = None
+
+    def _snapshot(self):
+        import hashlib
+        result = {}
+        for path in self.paths:
+            try:
+                resolved = (self.root / path).resolve(strict=True)
+                relative = resolved.relative_to(self.root).as_posix()
+                if not resolved.is_file():
+                    raise ValueError("not a regular record source")
+                result[path] = (relative, hashlib.sha256(resolved.read_bytes()).hexdigest())
+            except (OSError, RuntimeError, ValueError):
+                result[path] = None
+        return result
+
+    def verify_current(self):
+        if self.failure is not None:
+            raise ValueError(self.failure)
+        if self.loaded is None:
+            raise ValueError("grandfathering has no bound record snapshot")
+        current = self._snapshot()
+        for path, fingerprint in self.loaded.items():
+            if fingerprint is None or current[path] != fingerprint:
+                self.failure = (f"{path}:1: inconsistent grandfathering record snapshot; "
+                                "reload the workspace and registry")
+                raise ValueError(self.failure)
+
+    def advance_generated_sources(self, paths):
+        """Advance only known generated writes, never bless another edit."""
+        current = self._snapshot()
+        for path, fingerprint in self.loaded.items():
+            if (current[path] is None or
+                    (path not in paths and current[path] != fingerprint)):
+                self.failure = (f"{path}:1: inconsistent grandfathering record snapshot; "
+                                "reload the workspace and registry")
+                raise ValueError(self.failure)
+        self.loaded = current
+
+    def __call__(self):
+        if self.loaded is not None:
+            self.verify_current()
+            return self.batch
+        before = self._snapshot()
+        batch = self.reader()
+        if batch is not None:
+            self.loaded = before
+            self.batch = batch
+            self.verify_current()
+        return batch
+
+
+def _grandfather_owner_inputs(workspace, owner, table):
+    """Return the located owner-field inputs of this occurrence, or refuse a waiver.
+
+    Use the bound record's provenance, not its primary document as a proxy.
+    An ordinary declaration reads only its named applicability fields; a
+    local gate can inspect the whole owner. An asserted state used by a state
+    or local gate must have explicit matching field provenance, not a guessed
+    location. All field sources must belong to the record's discovered kind,
+    so the same record snapshot verification also covers these inputs.
+    """
+    from .ids import SourceLocation
+    names = {name for name, _ in table.owner_when}
+    if table.gate is not None:
+        names.update(owner.fields)
+        names.update(owner.field_locations)
+    if ((table.owner_emit_states is not None or table.gate is not None)
+            and owner.status is not None):
+        status_names = {name for name in ("status", "Status")
+                        if owner.fields.get(name) == owner.status}
+        if not status_names:
+            return None
+        names.update(status_names)
+    inputs = set()
+    for name in names:
+        location = owner.field_locations.get(name)
+        if (not isinstance(location, SourceLocation)
+                or type(location.line) is not int or location.line < 1):
+            return None
+        try:
+            path = _grandfather_path(location.path)
+        except ValueError:
+            return None
+        if path not in workspace.sources.get(owner.ref.kind, ()):
+            return None
+        inputs.add(path)
+    return inputs
+
+
+@dataclass(frozen=True)
+class _GrandfatherSelection:
+    """One adoption decision per declaration ordinal and owner occurrence."""
+
+    boundary: GrandfatherBoundary
+    exemptions: dict
+    digests: dict
+
+    def verify(self, verify_records):
+        verify_records()
+        paths = {path for inputs in self.exemptions.values() for path in inputs}
+        for path in sorted(paths):
+            if self.boundary._current_digest(path) != self.digests[path]:
+                raise ValueError(f"{path}:1: inconsistent grandfathering authored snapshot; "
+                                 "rerun the check")
+
+    def findings(self, evaluation, *, ordinals=None):
+        errors = []
+        findings = evaluation.findings
+        if ordinals is not None:
+            # Retain the requested declaration order, but use the original
+            # occurrence ordinals for both diagnostics and exemptions.
+            findings = (finding for ordinal in ordinals
+                        for finding in evaluation.findings if finding.table == ordinal)
+        for finding in findings:
+            inputs = self.exemptions.get((finding.table, finding.owner))
+            # Global declaration failures and gate errors with structured
+            # primary sources outside the exempt inputs are never waived.
+            if (inputs is None or finding.outside_gate
+                    and (finding.source is None or finding.source.path not in inputs)):
+                errors.append(finding.message)
+        return errors
+
+
+def _grandfather_selection(workspace, batch, tables, boundary, verify_records, *, ordinals=None):
+    """Select exact-byte owner/document/field exemptions for original occurrences."""
+    from .tables import resolve_document
+    verify_records()
+    digests = {}
+    exemptions = {}
+    selected = (range(len(tables)) if ordinals is None else ordinals)
+    for ordinal in selected:
+        table = tables[ordinal]
+        for owner in batch.records:
+            if not table.applies_to(owner):
+                continue
+            try:
+                path = _grandfather_path(owner.source.path)
+                document = _grandfather_path(resolve_document(path, table.document))
+            except ValueError:
+                # The authoritative evaluation reports the actual read refusal.
+                continue
+            field_inputs = _grandfather_owner_inputs(workspace, owner, table)
+            if field_inputs is None:
+                continue
+            inputs = {path, document} | field_inputs
+            if not inputs.issubset(boundary.inventory):
+                continue
+            for source in inputs:
+                if source not in digests:
+                    digests[source] = boundary._current_digest(source)
+            if all(digests[source] == boundary.inventory[source] for source in inputs):
+                exemptions[(ordinal, owner.ref)] = frozenset(inputs)
+    return _GrandfatherSelection(boundary, exemptions, digests)
+
+
+def _check_grandfathered_batch(workspace, batch, tables, boundary, verify_records):
+    """Standalone check: one evaluation, then occurrence-specific suppression."""
+    tables = tuple(tables)
+    if not all(isinstance(table, DeclaredTable) for table in tables):
+        raise ValueError("declared tables must be DeclaredTable values")
+    selection = _grandfather_selection(workspace, batch, tables, boundary, verify_records)
+    evaluation = _evaluate_declared_tables(workspace, batch, tables)
+    selection.verify(verify_records)
+    return selection.findings(evaluation)
+
+
+class DeclaredTableSubsetError(ValueError):
+    """The request cannot name unique registered declaration occurrences."""
+
+
+def _registered_table_ordinals(registered, requested):
+    """Resolve a subset to original ordinals, not newly evaluated declarations.
+
+    Exact object identity distinguishes equal declarations at different
+    ordinals. A separately constructed equal declaration is supported only
+    when it uniquely identifies an occurrence. The complete original tuple
+    (including repeated objects) retains its positional meaning.
+    """
+    if (len(requested) == len(registered)
+            and all(a is b for a, b in zip(requested, registered))):
+        return tuple(range(len(registered)))
+    ordinals = []
+    for table in requested:
+        if not isinstance(table, DeclaredTable):
+            raise DeclaredTableSubsetError("expected a registered DeclaredTable occurrence")
+        matches = [i for i, candidate in enumerate(registered) if candidate is table]
+        if not matches:
+            matches = [i for i, candidate in enumerate(registered) if candidate == table]
+        if len(matches) != 1:
+            reason = "ambiguous" if matches else "unsupported"
+            raise DeclaredTableSubsetError(
+                f"{reason} registered declared-table occurrence {table.name!r}")
+        ordinal = matches[0]
+        if ordinal in ordinals:
+            raise DeclaredTableSubsetError(
+                f"repeated registered declared-table occurrence {table.name!r}")
+        ordinals.append(ordinal)
+    return tuple(ordinals)
+
+
+def check_grandfathered_tables(workspace, tables, boundary):
+    """Filter registered outcomes, or bind a genuinely standalone snapshot."""
+    from .records import load_records
+    _check_grandfather_boundary(workspace, boundary)
+    tables = tuple(tables)
+    provider = getattr(workspace, "_declared_provider", None)
+    if provider is not None:
+        # Never route a registered workspace to the standalone evaluator:
+        # even an unsupported request must not execute a second gate.
+        ordinals = _registered_table_ordinals(provider.tables, tables)
+        provider.verified_batch()
+        if boundary == provider.boundary and provider._selection is not None:
+            selection = provider._selection
+        else:
+            from .config import _suspend_workspace_input_capture
+            with _suspend_workspace_input_capture():
+                selection = _grandfather_selection(
+                    workspace, provider._raw, provider.tables, boundary,
+                    provider.verify_current, ordinals=ordinals)
+                selection.verify(provider.verify_current)
+        return selection.findings(provider._evaluation, ordinals=ordinals)
+    records = _GrandfatherRecordReader(workspace, lambda: load_records(workspace))
+    return _check_grandfathered_batch(workspace, records(), tables, boundary,
+                                      records.verify_current)
+
+
+def _grandfather_registry(registry, boundary):
+    """Keep the original context-root guard around the shared outcome runner."""
+    if sum(entry.id == "declared-tables" for entry in registry) != 1:
+        raise ValueError("grandfathering requires exactly one declared-tables check")
+
+    def wrap(entry):
+        def run(context):
+            if Path(context.root).resolve(strict=True) != boundary.root:
+                raise ValueError("grandfathering boundary belongs to another workspace")
+            return entry.run(context)
+        return replace(entry, run=run)
+
+    return tuple(wrap(entry) if entry.id == "declared-tables" else entry
+                 for entry in registry)
+
+
+def grandfather_declared_registry(workspace, boundary, *, declared_tables, **options):
+    """Assemble an opted-in real registry; never accept external source groups.
+
+    The registry owns the bound batch and its snapshot. Existing PR triggers,
+    Final guards, relationship checks and generated views keep their runners.
+    """
+    _check_grandfather_boundary(workspace, boundary)
+    return workspace_registry(workspace, declared_tables=declared_tables,
+                              grandfather_boundary=boundary, **options)
+
+
+def _source_shape(text):
+    """Conservative syntax witness, not a second identity or field load.
+
+    Prose may move unchanged authored occurrences. Changes to live heading
+    boundaries, header fields, frontmatter, fences or relationship bodies
+    cannot be certified as coordinate-only by that witness.
+    """
+    from .records import _live_lines
+    original = text.splitlines()
+    live = _live_lines(text)
+    tokens = []
+    offset = 0
+    if original and original[0].strip() == "---":
+        offset = next((i + 1 for i, line in enumerate(original[1:], 1)
+                       if line.strip() == "---"), len(original))
+        tokens.append(("frontmatter", tuple(original[:offset])))
+    tokens.append(("first", next((line for line in live[offset:] if line.strip()), None)))
+    header = True
+    relationships = False
+    for raw, line in zip(original[offset:], live[offset:]):
+        headings = markdown_heading_anchors(line)
+        if headings:
+            tokens.append(("heading", tuple(headings)))
+            for level, title, _ in headings:
+                if level == 2:
+                    header = False
+                    relationships = title == "Relationships"
+        elif relationships and raw.strip():
+            tokens.append(("relationship-body", raw))
+        if header and line.lstrip().startswith("**"):
+            tokens.append(("header-field", line))
+        if re.match(r"^ {0,3}(`{3,}|~{3,})", raw):
+            tokens.append(("fence", raw))
+    return tuple(tokens)
+
+
+class _DeclaredBatchProvider:
+    """The opted-in workspace's one canonical identity and emission snapshot.
+
+    Grandfathering filters the same evaluation's structured diagnostics;
+    it never reruns a cell validator or gate. Read-only checks reverify
+    the grandfathered snapshot. Generation may relocate provenance after
+    generated region edits without reloading identities or evaluating rows.
+    """
+
+    def __init__(self, workspace):
+        self.workspace = workspace
+        self.tables = None
+        self.boundary = None
+        self._reader = None
+        self._raw = None
+        self._batch = None
+        self._evaluation = None
+        self._selection = None
+        self._certified_findings = None
+        self._loading = False
+        self._failure = None
+
+    def _export(self, key, validate):
+        workspace = self.workspace
+        declaration = ("adapters", key)
+        name = getattr(workspace.config.adapters, key)
+        factory = workspace.export(name, declaration=declaration)
+        try:
+            value = factory(workspace)
+            validate(value)
+        except Exception as exc:
+            raise workspace.source_map.error(
+                declaration, f"adapter export {name!r}: {exc}") from exc
+        return value
+
+    def load_declarations(self):
+        def validate_tables(value):
+            if (not isinstance(value, tuple)
+                    or not all(isinstance(table, DeclaredTable) for table in value)):
+                raise ValueError("expected a tuple of DeclaredTable values")
+
+        self.tables = self._export("tables", validate_tables)
+        if self.workspace.config.adapters.grandfather is not None:
+            self.boundary = self._export(
+                "grandfather", lambda boundary: _check_grandfather_boundary(
+                    self.workspace, boundary))
+        from .records import _load_bound_records
+        reader = lambda: _load_bound_records(self.workspace)
+        self._reader = (_GrandfatherRecordReader(self.workspace, reader)
+                        if self.boundary is not None else reader)
+
+    def served(self):
+        if self._reader is None or self._loading:
+            raise ValueError("declared batch cannot be read recursively during its construction")
+        if self._failure is not None:
+            raise self._failure
+        if self._batch is None:
+            from .config import _suspend_workspace_input_capture
+            self._loading = True
+            try:
+                # The canonical record/evaluation read is not an adapter
+                # registration capture; its provenance is separately owned.
+                with _suspend_workspace_input_capture():
+                    self._raw = self._reader()
+                    if self.boundary is not None:
+                        self._selection = _grandfather_selection(
+                            self.workspace, self._raw, self.tables, self.boundary,
+                            self._reader.verify_current)
+                    self._evaluation = _evaluate_declared_tables(
+                        self.workspace, self._raw, self.tables)
+                    if self._selection is not None:
+                        self._selection.verify(self._reader.verify_current)
+                    self._batch = _emit_evaluated(self._raw, self._evaluation)
+                    self._remember_certified_findings(self._evaluation)
+            except Exception as exc:
+                self._failure = exc
+                raise
+            finally:
+                self._loading = False
+        return self._batch
+
+    def verify_current(self):
+        from .config import _suspend_workspace_input_capture
+        with _suspend_workspace_input_capture():
+            if self._selection is not None:
+                self._selection.verify(self._reader.verify_current)
+            elif self.boundary is not None:
+                self._reader.verify_current()
+
+    def verified_batch(self):
+        batch = self.served()
+        self.verify_current()
+        return batch
+
+    def findings(self):
+        self.verified_batch()
+        return (self._evaluation.errors if self._selection is None
+                else self._selection.findings(self._evaluation))
+
+    def _remember_certified_findings(self, evaluation):
+        self._certified_findings = tuple(
+            evaluation.errors if self._selection is None
+            else self._selection.findings(evaluation))
+
+    def certified_findings(self):
+        """Last certified diagnostic provenance, even after settlement refusal.
+
+        This is a diagnostic-only snapshot, not permission to serve a failed
+        batch or to evaluate rows again. None means no snapshot was certified.
+        A private layout retains real-root diagnostics until publication.
+        """
+        return self._certified_findings
+
+    def authored_paths(self):
+        """Source targets which must settle before projections are rendered."""
+        self.served()
+        paths = set(self._evaluation.documents)
+        paths.update(path for sources in self.workspace.sources.values() for path in sources)
+        for record in self._raw.records:
+            paths.add(record.source.path)
+            paths.update(location.path for location in record.field_locations.values())
+        paths.update(edge.source_path for edge in self._raw.relationships)
+        paths.update(f.source.path for f in self._evaluation.findings
+                     if f.source is not None)
+        return frozenset(paths)
+
+    def uncertified_coordinate_paths(self):
+        """Authored paths whose movement could invalidate an unmarked gate."""
+        self.served()
+        owners = {record.ref: record for record in self._raw.records}
+        paths = set()
+        for ordinal, owner, selected in self._evaluation.located_tables:
+            if (self.tables[ordinal].gate is None
+                    or ordinal in self._evaluation.coordinate_independent_gates
+                    or not selected.rows):
+                continue
+            record = owners[owner]
+            paths.add(record.source.path)
+            paths.update(location.path for location in record.field_locations.values())
+            for row in selected.rows:
+                paths.update((row.source.path, row.header.path))
+        return frozenset(paths)
+
+    def preview_relocation(self, edits):
+        """Relocate exactly the existing provenance; never load or validate rows.
+
+        Each edit is a line mapping proved by the generator from its actual
+        before/after region bytes. Compose mappings in write order.
+        """
+        from .ids import LocatedError, SourceLocation
+
+        for path, _ in edits:
+            if path in self._evaluation.unresolved_paths:
+                raise ValueError(f"{path}: cannot relocate an unresolved declared table; "
+                                 "fix its located refusal before generating into this source")
+
+        def location(source):
+            if source is None:
+                return None
+            line = source.line
+            for path, relocate in edits:
+                if path == source.path:
+                    line = relocate(line)
+            return replace(source, line=line) if line != source.line else source
+
+        def edge(row):
+            source = location(SourceLocation(row.source_path, row.source_line))
+            return replace(row, source_line=source.line) if source.line != row.source_line else row
+
+        def record(item):
+            source = location(item.source)
+            fields = {name: location(where) for name, where in item.field_locations.items()}
+            return replace(item, source=source, field_locations=fields)
+
+        # A selected row object is the occurrence token, not its structural
+        # value. Both the accepted pairs and selected tables must refer to the
+        # same relocated object, including equal declarations or repeated
+        # declaration objects. Keep unchanged occurrence objects unchanged.
+        relocated_rows = {}
+
+        def row_location(row):
+            key = id(row)
+            if key not in relocated_rows:
+                source, header = location(row.source), location(row.header)
+                relocated_rows[key] = (row if (source, header) == (row.source, row.header)
+                                       else replace(row, source=source, header=header))
+            return relocated_rows[key]
+
+        def accepted(pair):
+            table, row = pair
+            return table, row_location(row)
+
+        def selected(occurrence):
+            ordinal, owner, table = occurrence
+            return ordinal, owner, replace(
+                table, owner_source=location(table.owner_source),
+                scope_location=location(table.scope_location),
+                matched_headers=tuple(location(s) for s in table.matched_headers),
+                omitted_headers=tuple(location(s) for s in table.omitted_headers),
+                rows=tuple(row_location(row) for row in table.rows))
+
+        def finding(item):
+            source = location(item.source)
+            if source == item.source:
+                return item
+            # The primary location is structured, not recovered by splitting
+            # a rendered path (paths may themselves contain colons).
+            old = f"{item.source.path}:{item.source.line}: "
+            new = f"{source.path}:{source.line}: "
+            message = item.message
+            if message.startswith(old):
+                message = new + message[len(old):]
+            return replace(item, message=message, source=source)
+
+        raw = replace(self._raw, records=tuple(record(r) for r in self._raw.records),
+                      relationships=tuple(edge(r) for r in self._raw.relationships))
+        evaluation = replace(
+            self._evaluation, findings=tuple(finding(f) for f in self._evaluation.findings),
+            emitted=tuple(edge(r) for r in self._evaluation.emitted),
+            accepted_rows=tuple(accepted(p) for p in self._evaluation.accepted_rows),
+            located_tables=tuple(selected(t) for t in self._evaluation.located_tables))
+        old_owners = {record.ref: record for record in self._raw.records}
+        new_owners = {record.ref: record for record in raw.records}
+        for old, new in zip(self._evaluation.located_tables, evaluation.located_tables):
+            ordinal, owner, original = old
+            table = self.tables[ordinal]
+            if table.gate is None or ordinal in evaluation.coordinate_independent_gates:
+                continue
+            for previous, relocated in zip(original.rows, new[2].rows):
+                if (previous != relocated or old_owners[owner] != new_owners[owner]):
+                    raise LocatedError(
+                        previous.source, f"local gate {table.gate!r} has no explicit "
+                        "otto_coordinate_independent=True capability; cannot relocate governed row")
+        return raw, evaluation
+
+    def validate_source_edit(self, path, before, after, edits):
+        """Prove supported source semantics before writing the proposed edit."""
+        from .ids import LocatedError, SourceLocation
+        raw, evaluation = self.preview_relocation(edits)
+        # Adapter record readers may interpret arbitrary bytes. No additional
+        # identity load or speculative invocation can prove those edits safe.
+        if any(kind.reader == "adapter" and path in self.workspace.sources[kind.name]
+               for kind in self.workspace.record_kinds):
+            raise LocatedError(SourceLocation(path, 1),
+                               "cannot certify generated edits to an adapter record source")
+        if _source_shape(before) != _source_shape(after):
+            raise LocatedError(SourceLocation(path, 1),
+                               "generated region changed authored source semantics")
+        owners = {record.ref: record for record in raw.records}
+        for ordinal, owner, expected in evaluation.located_tables:
+            if expected.document != path:
+                continue
+            actual = _select_declared_table(self.tables[ordinal], owners[owner], after)
+            if actual != expected:
+                raise LocatedError(SourceLocation(path, 1),
+                                   f"generated regions changed the authored occurrences of table {expected.table!r}")
+        return raw != self._raw or evaluation != self._evaluation
+
+    def relocation_moves(self, edits):
+        raw, evaluation = self.preview_relocation(edits)
+        return raw != self._raw or evaluation != self._evaluation
+
+    def apply_relocation(self, edits, *, provisional_witness=None):
+        """Publish the coordinate-rebased immutable snapshot after source writes.
+
+        The original accepted/refused decisions, identities and gates remain
+        authoritative. A byte-exempt source that generation changed is no
+        longer exempt; only the boundary is reconsidered on final bytes.
+        """
+        if not edits:
+            return False
+        raw, evaluation = self.preview_relocation(edits)
+        paths = {path for path, _ in edits}
+        # Re-resolve coordinates with DS-3's selector only, never DS-4a's
+        # validation or gates. This guards against a generated heading or
+        # table changing the selected authored occurrences despite an exact
+        # prefix/suffix edit. Acceptance remains the original outcome.
+        owners = {record.ref: record for record in raw.records}
+        for ordinal, owner, expected in evaluation.located_tables:
+            if expected.document in paths or expected.owner_source.path in paths:
+                actual = _select_declared_table(
+                    self.tables[ordinal], owners[owner],
+                    read(self.workspace.root, Path(expected.document)))
+                if actual != expected:
+                    raise ValueError(f"{expected.document}: generated regions changed "
+                                     f"the authored occurrences of table {expected.table!r}")
+        moved = raw != self._raw or evaluation != self._evaluation
+        if self.boundary is not None:
+            # All old exempt inputs not written by this generator must still
+            # have exactly their old bytes, including sibling table sources.
+            exempted = {path for inputs in self._selection.exemptions.values()
+                        for path in inputs}
+            for path in sorted(exempted - paths):
+                if self.boundary._current_digest(path) != self._selection.digests[path]:
+                    raise ValueError(f"{path}:1: inconsistent grandfathering authored snapshot; "
+                                     "rerun the check")
+            self._reader.advance_generated_sources(paths)
+            self._reader.batch = self._raw
+            self._selection = _grandfather_selection(
+                self.workspace, self._raw, self.tables, self.boundary,
+                self._reader.verify_current)
+            self._selection.verify(self._reader.verify_current)
+        # The published source transition and its byte boundary are now
+        # certified, even if a later consistency witness refuses output.
+        # Report relocated provenance without serving a failed batch.
+        self._remember_certified_findings(evaluation)
+        # All source transitions have passed the exact-byte and shape
+        # witnesses. A read-only registration witness can now observe final
+        # content (including the current byte boundary) while still serving
+        # the provisional coordinates. It cannot repair a content dependency
+        # under cover of rebinding coordinates.
+        if moved and provisional_witness is not None:
+            provisional_witness()
+        if moved:
+            self._raw, self._evaluation = raw, evaluation
+            self._batch = _emit_evaluated(raw, evaluation)
+            if self.boundary is not None:
+                self._reader.batch = raw
+        return moved
+
+
 def _load_checks(workspace, generic_ids):
     registration = workspace.config.checks
     if registration is None:
@@ -306,7 +1634,8 @@ def _apply_policies(workspace, generic):
 
 
 def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=False,
-                       _check_delivery_clashes=True):
+                       _check_delivery_clashes=True, declared_tables=(),
+                       grandfather_boundary=None):
     """Assemble the fixed checks and local registrations around one workspace.
 
     Record and graph validation are lazy, shared between dependent checks, and
@@ -318,6 +1647,13 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
     from .records import load_records
     from .relationships import RelationshipIndex, RelationshipSchema
     from .templates import check_pack_shape
+
+    provider = getattr(workspace, "_declared_provider", None)
+    if provider is not None and (declared_tables or grandfather_boundary is not None):
+        raise ValueError("use the workspace's registered declared-table provider")
+    if grandfather_boundary is not None:
+        _check_grandfather_boundary(workspace, grandfather_boundary)
+        declared_tables = tuple(declared_tables)
 
     root = workspace.root
     excluded = workspace.paths["skills_output"]
@@ -335,11 +1671,33 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
         nonlocal batch
         if batch is not_loaded:
             try:
-                batch = load_records(workspace)
+                batch = (provider.verified_batch() if provider is not None
+                         else load_records(workspace))
             except (OSError, ValueError) as exc:
                 record_errors.append(str(exc))
                 batch = None
+        if provider is not None and batch is not None:
+            provider.verify_current()
         return batch
+
+    if grandfather_boundary is not None:
+        records = _GrandfatherRecordReader(workspace, records)
+
+    # Compatibility callers supplying tables explicitly also share their
+    # one evaluation between relationship-validity and declared-tables.
+    evaluation = selection = None
+
+    def evaluated(current):
+        nonlocal evaluation, selection
+        if evaluation is None:
+            if grandfather_boundary is not None:
+                selection = _grandfather_selection(
+                    workspace, current, declared_tables, grandfather_boundary,
+                    records.verify_current)
+            evaluation = _evaluate_declared_tables(workspace, current, declared_tables)
+        if selection is not None:
+            selection.verify(records.verify_current)
+        return evaluation
 
     def graph():
         nonlocal schema, index
@@ -350,11 +1708,26 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
             else:
                 try:
                     schema = RelationshipSchema.from_workspace(workspace)
-                    index = RelationshipIndex.from_batch(current, schema=schema)
+                    # DS-4a's sole validated-emission integration: rows the
+                    # same validation passes are wired into the very batch
+                    # this graph serves; invalid or gated rows emit none.
+                    served = (emit_declared_tables(
+                        workspace, current, declared_tables, _evaluated=evaluated(current))
+                        if declared_tables else current)
+                    index = RelationshipIndex.from_batch(served, schema=schema)
                 except (OSError, ValueError) as exc:
                     graph_errors.append(str(exc))
                     index = None
         return index
+
+    def declared(context):
+        current = records()
+        if current is None:
+            return list(record_errors) if include_prerequisite_errors else []
+        if provider is not None:
+            return provider.findings()
+        result = evaluated(current)
+        return result.errors if selection is None else selection.findings(result)
 
     def pack(context):
         current = records()
@@ -399,6 +1772,10 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
     def generated_views(context):
         if view_error is not None:
             return [view_error]
+        if provider is not None:
+            if records() is None:
+                return record_errors if include_prerequisite_errors else []
+            provider.verify_current()
         if not views_policy or preflight:
             return views.check_registered(workspace, declared_views, preflight)
         # Keep the safety guard over all declarations, even those out of scope.
@@ -417,7 +1794,7 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
                 errors.append(str(exc))
         return errors + views.check_registered(workspace, selected, [])
 
-    generic = (
+    generic = [
         Check("markdown-links", "always", "Check relative Markdown links", markdown_links),
         Check("link-anchors", "always", "Check relative Markdown headings",
               lambda context: _link_anchors(
@@ -427,14 +1804,21 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
                   excluded=excluded, markdown_only=True, policy=anchors_policy)),
         Check("pack-shape", "always", "Check pack shape and templates", pack),
         Check("relationship-validity", "always", "Check declared relationships", relations),
+    ]
+    if declared_tables or provider is not None:
+        generic.append(Check("declared-tables", "always",
+                             "Check declared tables and validated row relations", declared))
+    generic += [
         Check(PIPELINE_CONFORMANCE.id, PIPELINE_CONFORMANCE.trigger,
               PIPELINE_CONFORMANCE.description, conformance),
         Check("skill-packages-current", "always", "Check generated skill packages",
               lambda context: _skill_findings(workspace,
                   allow_missing_output=bool(skills_policy and skills_policy.allow_missing_output))),
         Check("generated-views", "always", "Check generated views", generated_views),
-    )
-    generic = _apply_policies(workspace, generic)
+    ]
+    if grandfather_boundary is not None:
+        generic = _grandfather_registry(generic, grandfather_boundary)
+    generic = _apply_policies(workspace, tuple(generic))
     local = _load_checks(workspace, (entry.id for entry in generic))
     from . import delivery_guards, transitions
     if not delivery_guards.delivery_selected(workspace):

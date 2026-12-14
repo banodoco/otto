@@ -1,22 +1,45 @@
 # Projects
 
-Create one directory per project, with a stable lowercase kebab-case name. Copy the [plan](templates/project/plan.md), [inputs](templates/project/inputs.md) and [tasks](templates/project/tasks.md) templates into that directory. Fill the three documents in place; do not treat a template as a live project. Keep project-specific drafts, evidence and other non-pack files in that same directory, beside `plan.md`, `inputs.md` and `tasks.md`, and link to them from the relevant project record. Create the project folder before linking a gap to it.
-
-Set the plan's Status field to `active` to identify active work. Under `## Owner decisions` in inputs.md, write one top-level `- [ ]` item per open decision (including options and recommendation as useful). When resolved, retain the actual choice, date and evidence on that item and change it to `- [x]`. Refresh the workspace's now view after updating project records.
+Read the [strategy](../strategy.md) for direction and the [release order](../releases/README.md#release-order) for priorities. Each project owns its plan, decisions and task progress. Lane briefs assign projects to releases without copying tasks or changing their IDs.
 
 ## Release-based delivery
 
-The current four projects are linked from the [workspace delivery release](../releases/workspace-delivery.md) through its [lane](../releases/workspace-delivery/briefs/workspace-delivery.md). Keep these project folders and task IDs canonical. A release/lane grouping links existing work; it does not copy or reset it. Delivery RD-7 owns the final rerun of import/adoption and state-preservation proof. Unassigned backlog remains valid outside this lane.
+### Dispatch mechanism
+
+The [active release](../releases/dispatch-mechanism.md) connects two lanes. Their [shared dependencies](../releases/dispatch-mechanism.md#joins-between-lanes) identify which changes must land on Otto main first.
+
+| Lane | Project | What it provides |
+| --- | --- | --- |
+| [Transitions and dispatch](../releases/dispatch-mechanism/briefs/transitions-and-dispatch.md) | [Declared transitions](declared-transitions/plan.md) | Guarded commands, a shared state reader for dispatch and safe writes for boards. |
+| Transitions and dispatch | [Task dispatch and flow](task-dispatch-and-flow/plan.md) | One dispatcher per lane admits work within capacity and tracks who holds each task and who acts next. |
+| [Boards and hosts](../releases/dispatch-mechanism/briefs/boards-and-hosts.md) | [Agent hosts and boards](agent-hosts-and-boards/plan.md) | Checked messages, session wakeups, shared schedules and host health for dispatch. |
+| Boards and hosts | [Declared workspace shapes](declared-workspace-shapes/plan.md) | Fields, links and tables for record templates, tested against development and marketing records. |
+
+### Consumer adoption
+
+[astrid-dev adoption](astrid-dev-adoption/plan.md) runs in astrid-dev's own releases from Release 18. It covers the released foundation and contribution automation. Each [dispatch command family](../releases/dispatch-mechanism.md#adoption) runs alongside its predecessor for at least a day of slots. Resolve differences and test reversal before switching. SW-9 owns the single release and lane workflow adoption (AD-4).
+
+### Organisations from Otto
+
+The [templates lane](../releases/organisations/briefs/templates.md) has prepared the first contracts for [Organisations from Otto](../releases/organisations.md). Implementation waits for D1 and the [required changes on main](../releases/organisations.md#joins-with-the-dispatch-mechanism).
+
+- [Organisation templates](organisation-templates/plan.md) provide an empty base and optional pinned templates. TM-5 connects each role and parent procedure to the applicable guidance. Two workspaces sharing a pin must preview an upgrade and retain local choices. Marketing tests the mechanism outside software development.
+- [Software development template](software-development-template/plan.md) packages shared engineering procedures, including [how a lane acts on a plan change](software-development-template/plan.md#changing-an-active-plan). Prove them in Otto dev, then demonstrate a complete release from a fresh workspace using the installed package alone. Consumer owners control adoption.
+
+### Workspace delivery
+
+The [workspace delivery release](../releases/workspace-delivery.md) closed with Otto v0.4.0. Its [lane](../releases/workspace-delivery/briefs/workspace-delivery.md) delivered the [inherited foundation](complete-workspace-foundation/plan.md), [release and lane delivery](release-lane-delivery/plan.md), [contribution automation](contribution-automation/plan.md) and [change-aware validation](change-aware-validation/plan.md). CI-5S and CI-5T remain in the [validation backlog](change-aware-validation/tasks.md).
 
 ## Queued follow-up
 
-- [Declared workspace shapes](declared-workspace-shapes/plan.md) — workspaces declare fields, links, keyed tables, dates, issue references and generated lists in `otto.toml`; Astrid Marketing and astrid-dev adopt it. Tackles issues [#39](https://github.com/banodoco/otto/issues/39), [#40](https://github.com/banodoco/otto/issues/40), [#42](https://github.com/banodoco/otto/issues/42), [#45](https://github.com/banodoco/otto/issues/45), [#105](https://github.com/banodoco/otto/issues/105), [#107](https://github.com/banodoco/otto/issues/107) and the milestones board [#100](https://github.com/banodoco/otto/issues/100). It supersedes declarative workspace modelling and milestones and calendar.
-- [Organisation templates](organisation-templates/plan.md) — Otto ships empty; organisation templates are chosen at `otto new`, inherited at a pinned version and upgraded with a preview; templates for every kind of record; the marketing template.
-- [Software development template](software-development-template/plan.md) — the astrid-dev way of working as a template: lifecycle, evidence, releases, auto-merge; Otto dev and astrid-dev adopt it.
-- [Agent hosts and boards](agent-hosts-and-boards/plan.md) — board messages reach and wake sessions, sessions run through host adapters, with health, usage and readiness commands.
-- [Workspace management](workspace-management/plan.md) — every workspace shares one small skeleton (items, state categories, date roles, holders, activity from history); a management workspace shows each day's done, due and blocked work and what waits on the owner across all of them, with references between workspaces and upgrading them together.
-- [Guided organisation design](guided-organisation-design/plan.md) — improve discovery of minimal organisational structure from observed stand-up friction; [issue #104](https://github.com/banodoco/otto/issues/104).
-- [Declared transitions](declared-transitions/plan.md) — guarded commands over Otto primitives; builds on declared workspace shapes' bindings, tables and row addresses.
-- [Task dispatch and flow](task-dispatch-and-flow/plan.md) — one dispatcher session per lane admits tasks under a shared capacity limit, with holder states and a flow view (waiting, held, blocked, done, and how long each step takes) read from boards; from astrid-dev's deployer.
+**Proposed.** After the shared template proves itself, [independent organisation templates](independent-organisation-templates/plan.md) would demonstrate a locally authored template and a fork that works without its original template. The [programmatic dispatcher proposal #304](https://github.com/banodoco/otto/pull/304) and [bounded autonomy draft #287](https://github.com/banodoco/otto/pull/287) are separate draft PRs. The [approved development handoff](https://github.com/banodoco/otto/issues/174#issuecomment-7652672524) uses the installed dispatcher while its upstream PR remains open. Neither draft adds a project to the current lane queues.
 
-Superseded and kept for history: [declarative workspace modelling](declarative-workspace-modelling/plan.md) and [milestones and calendar](milestones-calendar/plan.md). All are unassigned queued work outside the current release.
+**Deferred.** [Workspace management](workspace-management/plan.md) would show due and blocked work across workspaces. [Guided organisation design](guided-organisation-design/plan.md) would help a team choose a structure from its actual work. External template distribution remains deferred as [TM-6 in organisation templates](organisation-templates/tasks.md).
+
+**Superseded.** Declared workspace shapes replaced [declarative workspace modelling](declarative-workspace-modelling/plan.md) and [milestones and calendar](milestones-calendar/plan.md).
+
+## Project records
+
+Create one directory per project with a stable lowercase kebab-case name before linking a gap to it. Copy the [plan](templates/project/plan.md), [inputs](templates/project/inputs.md) and [tasks](templates/project/tasks.md) templates there. Keep drafts and evidence alongside them and link to them from the relevant record.
+
+Set the plan's Status field to `active` for active work. Under `## Owner decisions` in `inputs.md`, use one top-level `- [ ]` item per open decision. Record the choice, date and evidence on that item and mark it `- [x]` when resolved. Refresh the workspace's now view after updating project records.

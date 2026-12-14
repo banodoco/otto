@@ -2,20 +2,20 @@
 
 **Project:** Software development template
 
-**Goal:** A development workspace — Otto's own, astrid-dev, and any new one — runs the astrid-dev way of working from Otto's software development template:
+**Goal:** Offer a complete development workflow for workspaces that select it. Prove it in Otto dev first. A workspace can retain its own roles, reporting rules or operating model under the [organisation template contract](../organisation-templates/plan.md#outcome-and-scope). A team choosing the software template gets the following capabilities.
 - plans and tasks through claim, evidence-checked close and review;
 - releases through freeze, qualification, approval and a Final record;
 - contributions through auto-merge.
 
 It needs no file from astrid-dev. A fresh development workspace started from the template alone runs a full cycle.
 
-**Status:** queued
+**Status:** active
 
-**Owner:** POM; manager not yet assigned
+**Owner:** `templates-dispatcher` under `templates-orchestrator` in the [templates lane](../../releases/organisations/briefs/templates.md).
 
 **Estimate:** not given. The largest piece of the route; size it at SW-1.
 
-**Waiting on:** the owner's go on the [templates lane brief](../../releases/organisations/briefs/templates.md), which says when each card starts. Cross-project waits are on specific cards landing on main, listed in the [release's joins](../../releases/organisations.md#joins-with-the-dispatch-mechanism).
+**Waiting on:** The SW-1 contract stage is complete. SW-7 can prepare independently under the accepted contract. Integration requires D1. SW-2 also needs its upstream joins. See the [release joins](../../releases/organisations.md#joins-with-the-dispatch-mechanism).
 
 ## Outcome and scope
 
@@ -71,15 +71,44 @@ The template's content, each item only where Otto dev and astrid-dev both use it
 
    The product-test sorter, golden and sweep runners and paid-hardware conventions are deferred until a second organisation needs them.
 
+### Changing an active plan
+
+Use [Amend an existing plan](../../../guidance/workstreams/amend-plan.md) for a task or proof change. SW-2 applies the existing readiness and custody rules to authorised additions. Check the actual execution branch, accepted brief, changed rows and immediate consumers. Leave unrelated work eligible. A repeated claim on the same active project cannot establish fresh readiness.
+
+Use the selected team’s planning thresholds. In the [Astrid development example](https://github.com/banodoco/astrid-dev/blob/96a29ac969e33f146c0cb668ed336f56d2a5e471/agent/shared/workstreams/plan.md#scale-the-method), changes to cross-repository contracts, user flows, releases, security, data or the team’s own automation and work over about five days warrant independent planning judgement. The [card check](https://github.com/banodoco/astrid-dev/blob/96a29ac969e33f146c0cb668ed336f56d2a5e471/agent/shared/workstreams/sense-check.md#card-check) separately calls for a second look at route reasons when more than about one third of build tasks are X or S. That signal never allocates a review or automatically changes a route.
+
+SW-7 uses the current role and session guides while TM-5 is pending. The orchestrator resolves local waits and follows the original request. The dispatcher checks all assigned projects against grants, reservations and the journal before reporting idle. The Lead settles cross-lane decisions, checks whether the intervention worked and takes new scope to the owner.
+
+SW-8 joins those procedures with the generated links in Otto dev. Rehearse a stopped project beside an independent grant. At SW-10 a fresh user finds the effective check-in across an upgrade. SW-9 remains a separate consumer decision after T1.
+
+### Shared check-ins
+
+The software template selects the [board protocol](../../../guidance/workstreams/boards.md) and [check-in procedure](../../../guidance/workstreams/check-in.md). It supplies the engineering examples and role responsibilities. A local extension may change the report format. The accepted run binding supplies the actual schedule. Keep the current assignment, decision authority and task records in their existing homes.
+
+- Lead updates cover cross-lane constraints, action taken, the next decision and its owner. Link the detailed audit.
+- Lane updates distinguish work authorised, started, proved and landed. For a blocker identify the cause or next diagnostic, action taken, next actor, follow-up trigger and independent work that can continue. On an overdue dependency, follow the original request before repeating the wait.
+- Use the existing message format. Link an addressed request or decision when action is needed. A routine STATUS cannot authorize work or settle an ask. Derive board references from actual processing receipts. Keep routine task identifiers in the body and preserve the separate grant format.
+- Validate objective facts at composition time. Warn on repetitive or long prose. Preserve historical reads and urgent reporting. Check judgement with a scenario in which a dependency stays blocked through the next slot.
+
+### What a fresh clone inherits
+
+A development workspace must explain how to use the shared [programmatic dispatcher](https://github.com/banodoco/otto/pull/304) from its installed Otto pin. This is a selectable workflow. A new clone starts with read-only inspection and no authority to launch. The package supplies the guide, reader and execution interface. Keep one canonical project table, one holder and proof history, and one dispatcher per lane working with its orchestrator.
+
+1. From the generated start page, follow the release, lane and project links to the installed guide. Show how to inspect a project and a lane outside the default release. A new actor must find the tasks, routes, dependencies, proof and unresolved local bindings without accessing either source repository.
+2. Select the installed reader and existing custody commands. Explain the minimum local inputs for a launch, the owner of each missing input and a safe stop. Local policy supplies repository and branch bindings, allowed paths, proof venue, host routes, account limits, credentials, calendar, review authority and supervision. Keep credentials, account names, schedules and receipts out of inherited examples.
+3. Exercise an authorized disposable pass with independent projects sharing a lane. A held path or unresolved decision stays visible. Recover the exact reservation after interruption. Show how a corrected receipt preserves activity and review limits, and how an authorized clean refresh needs proof on the combined head. Leave acceptance and release with their existing authorities.
+4. Rehearse a second clone and a pin upgrade. Preserve declared overrides. Prove the two clones cannot launch the same assignment through separate local journals. They must use the same authority or the second clone stays read-only. No copied dispatcher scripts, test fixtures or live state may be necessary.
+
+SW-2 and SW-3 bind the existing interfaces. SW-7 places the shared procedure in generated guidance. SW-8, SW-9 and SW-10 prove the handoff in Otto dev, Astrid and a new workspace respectively. SW-11 records the first owner workspace. Before binding, verify the approved package actually contains the selected capabilities. Record a missing prerequisite explicitly. The draft is a design reference and grants no live authority. Preserve the D1, T1, TD-5a, TD-5b and HB-9 boundaries.
+
 **Adoption is part of this project, in order:**
-1. **Otto dev:** it replaces `dev/delivery.py` and runs its releases and package publication through the template, which makes it the second witness.
+1. **Otto dev:** SW-8 stages the replacement of `dev/delivery.py` and rehearses release and publication on the candidate. The owner controls publication and the live switch to the exact T1 package.
 2. **astrid-dev,** in its own release. This includes astrid-dev adoption's AD-4, adopting the release and lane workflow (owner, 8 December 2026), so astrid-dev moves once. Commands already switched from the [dispatch mechanism](../../releases/dispatch-mechanism.md#adoption) stay as they are:
    - preserve `submit`, the `manager launch` alias and astrid-dev's other command names;
    - preserve Plan 38's in-flight tasks and their native proof reader;
    - keep astrid-dev's judgement predicates, old receipt forms and agent-test cases as named local code until equivalent behaviour is proved or the work is retired;
-   - the generic parts of `scripts/otto_dev.py`, `release_*.py`, `checks.py`, `check_*.py` and `astrid_dev.py` retire;
-   - what remains is the product binding listed in the [design](../../proposals/otto-only-organisation/design.md#5-what-stays-astrids-the-product-binding);
-   - this continues [astrid-dev adoption](../astrid-dev-adoption/plan.md) with its default flipped, so that Otto owns a behaviour unless it is Astrid product.
+   - inventory the existing `scripts/otto_dev.py`, `release_*.py`, `checks.py`, `check_*.py` and `astrid_dev.py` procedures. Classify each as inherited, extended, locally replaced or independently owned. Record the reason for each local choice. Keep the [product bindings](../../proposals/otto-only-organisation/design.md#5-what-stays-astrids-the-product-binding) local;
+   - retire duplicate implementations only where the consumer elects to inherit the behaviour and the comparison, refusal and rollback checks pass. An explicit local choice can remain. Report anything that still prevents the agreed release and lane adoption in [astrid-dev adoption](../astrid-dev-adoption/plan.md).
 3. **The owner's next development workspace** starts from the template, not from a copy of either.
 
 **The proof** is one combined clean-room rehearsal, on the released template and a supported host adapter from [agent hosts and boards](../agent-hosts-and-boards/plan.md):
@@ -119,12 +148,11 @@ Any step that needs astrid-dev is a failure.
 
 1. **SW-1** cuts the contract to what both witnesses use.
 2. **RS1** reviews it.
-3. **SW-2 to SW-7** build.
-4. **SW-8:** Otto dev adopts.
-5. **R** reviews, then a release.
-6. **SW-9:** astrid-dev adopts.
-7. **SW-10** runs the rehearsal.
-8. **SW-11:** the owner's next development workspace starts from the template.
+3. **SW-7** can use TM-1’s guidance placement before D1 after both contract reviews and repairs. **SW-2** waits for D1, TM-4, TM-5, declared workspace shapes R, DT-2, DT-3a/b/c and TD-3 on main. SW-3 to SW-6 follow their task dependencies.
+4. **SW-8** stages Otto dev’s adoption and proves the candidate.
+5. **R** evaluates it. T1 requires both projects’ final verdicts, qualification and the owner’s publication decision.
+6. After T1, record Otto dev’s live adoption. **SW-9** runs in astrid-dev’s own release and supplies HB-9’s handoff. **SW-10** can run independently on a supported HB-3 host.
+7. **SW-11** starts when the owner names the next development workspace after SW-10.
 
 Details are in [tasks.md](tasks.md). Recording this plan does not authorize implementation.
 
@@ -141,15 +169,15 @@ Details are in [tasks.md](tasks.md). Recording this plan does not authorize impl
 - the software development template;
 - the auto-merge effect;
 - the evidence readers;
-- an Otto release;
+- the software template for the shared T1 package;
 - adoption receipts for Otto dev and astrid-dev;
-- the rehearsal record.
+- the rehearsal record, including the [fresh-clone dispatcher checks](#what-a-fresh-clone-inherits).
 
 ## Completion
 
 - `otto new --template software` produces a workspace that passes `otto check` and runs a full cycle through a release to Final.
 - Otto dev releases and publishes its package through the template, with no `dev/delivery.py`.
-- astrid-dev's remaining local code is only its product binding, each item with its reason.
+- astrid-dev's release and lane adoption records the source of each effective procedure, its local choices and reasons, the comparison and rollback evidence.
 - The rehearsal passes with no file from astrid-dev.
 
 ## Relationships

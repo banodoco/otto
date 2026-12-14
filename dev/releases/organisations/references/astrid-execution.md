@@ -10,12 +10,33 @@ Read the [release master](../../organisations.md), then your lane brief. This pa
 
 **Which source wins, for this release:** the lane brief, then this page, then Otto's guidance on main, then the astrid-dev pages. Otto's [operating contract](../../../../guidance/operating-contract.md) still decides authority. Where this page and Otto's guidance differ on a procedure (for example Otto's `run.yaml` or its "fill Run start first"), this page wins.
 
+## Templates local dispatcher
+
+For the [Templates lane](../briefs/templates.md) only, this procedure replaces the role, routing and launch examples below. Use the same Lead #174, one lane board #133, and project boards #134 (organisation-templates) and #135 (software-development-template). The old board titles and manager invitations are historical. Run two local OMP controllers, one orchestrator and one dispatcher. No browser, ChatGPT, per-project manager or automatic model substitution. Neither controller is an independent reviewer.
+
+Use the [launch checks](#dispatch-mechanism-launch-checks) with role `templates-dispatcher`. Read all applicable owner decisions and both project queues. Reconcile #174, #133 and the relevant project immediately before acting. Record the current dispatcher binding in the Lead's shared registry. Use the sole Lead checkout for review reservations.
+
+For fresh authors apply the [current routing decision](https://github.com/banodoco/otto/issues/174#issuecomment-7662313857). Reviews retain their independent procedure.
+
+| Route | Local worker | Scope |
+| --- | --- | --- |
+| X | GLM-5.4 via Modal through Codex | Very hard work, including TM-2 |
+| S | GPT-6.3 Astra, high reasoning | Super hard work, including SW-7 |
+| N | Meta Muse Ember 1.1 in Standard mode | Ordinary implementation and proof |
+| Other or unavailable | Hold that assignment and notify the orchestrator | Never fall back to a browser or unapproved spending |
+
+Use one isolated clone per writer from the reserved commit. Pin inputs and name the allowed files and proof in the assignment. For a read-only contract use Codex in read-only mode and capture the final Markdown outside the checkout. The dispatcher checks the result, places only that document at the assigned path and commits it on the task branch. For later implementation choose workspace-write only for the assigned clone. Keep repository publishing with the dispatcher. Use the verified installed controller for all author launches.
+
+Keep worker session IDs, PIDs, logs, exit codes and exact heads in local run records. Resume the same author on a correction. Apply the existing Meta rate and spending limits to this lane, including its controllers. Stop before the 15 December 2026 23:59 Pacific cutoff without renewed authority. Never put credentials or private logs on the boards.
+
+Declare a worker started only after observing the process and model. Report delivery uncertainty and reconcile the same attempt. Check the diff, evidence citations, source and pinned workspace checks on the actual task and project merge commits. For a declared review, demand the assigned GO and unique reservation first. A HOLD consumes its round. Publish the evidence and route unresolved findings without opening another review.
+
 ## Bindings
 
 | astrid-dev concept | Here |
 | --- | --- |
 | Repository | banodoco/otto; workspace at `dev/`, package, tests and guidance at the repository root |
-| Release brief | [organisations](../../organisations.md); release lead `organisations-lead` |
+| Release brief | [organisations](../../organisations.md); release lead `otto-lead` |
 | Lane brief | `dev/releases/organisations/briefs/<lane>.md`; each included project's Run start points to it |
 | Plan and tasks | `dev/projects/<slug>/plan.md`, `inputs.md` and `tasks.md`; project slugs and task IDs such as DS-1, not plan numbers |
 | Release branch `release/<N>/main` | Otto main. Task branches `task/<slug>/<id>` merge into `project/<slug>`; accepted slices and finished projects land on main by PR, merged by the Lead. The lane orchestrator pushes each `project/<slug>` from main before its manager's `LAUNCH`. Task branches stay until their project lands; the Lead then deletes the merged ones |
@@ -55,7 +76,7 @@ Every command or script the bound pages name, and what to do here instead. A com
 | `task pulse`, `task flow`, `IDLE SLOTS` and `CHECK` lines | Lead and orchestrator check-ins; orchestrate a deployer lane | Not used. Count as the `scripts/boards.py health` row says. Otto's version is TD-4. |
 | The deployer's progress PR per tick | The deployer's ticks; pipeline | A `tasks.md`-only PR per closed task, as the `task close` row says. |
 | `scripts/ember_runner.py`, `muse exec` | Deploy Muse Ember workers | The dispatcher runs `muse exec` itself, as [the dispatcher option](#the-dispatcher-option) says. |
-| `release contributions <N>`, `scripts/gh_read.py` | Leader; release | Not used. Read the boards with `gh api`. |
+| `release contributions <N>`, `scripts/gh_read.py` | Leader; release | Not used. Read the boards with `otto gh read`. |
 | `astrid_dev.py skills install`, the `astrid-dev-*` skills | The manager's Start step 1 | Skip it. Read the pages on GitHub at the pinned revision. Clone banodoco/otto instead. |
 | `git pull` in the astrid-dev checkout, "pull astrid-dev `main`" | The manager's Start step 1; Every hour step 1 | `git pull --ff-only` in your Otto checkout. astrid-dev stays at the pinned revision. |
 | `astrid_dev.py check`, `sync`, the `lane-briefs` and `review-limits` checks | Check-in, start a session, start a project | `otto check` (pinned and source) on a fresh Otto main. Check the lane brief yourself: Status active and Go given. |
@@ -76,7 +97,7 @@ Every command or script the bound pages name, and what to do here instead. A com
 | `send_later` for the 5-minute Chrome retry; `CHROME LEASE` posts | Codex app, share Chrome | Not used: there is no lease. See Chrome under [the ChatGPT option](#the-chatgpt-option). |
 | The `closed:` line's "proof <run id>" | Close a task | The merged-head commands and their exits, as MERGED records them. |
 | Deleting the task branch | Close a task step 5 and the `closed:` line | Keep it until the project lands (see [bindings](#bindings)); the `closed:` line says "branch kept until the project lands". Delete only local worktrees and scratch folders. |
-| `inbox.py --after`, `boards.py roster` | Run contract | Read the board's comments by your cursor with `gh api`. The roster is each brief's manager table. |
+| `inbox.py --after`, `boards.py roster` | Run contract | Read the board's comments by your cursor with `otto gh read`. The roster is each brief's manager table. |
 | The `flags:` line and `flags.md` | Run contract; check-in | Not required. BLOCKED names the failure, what you tried and the decision needed. |
 | `strategy.md`, `plans/priority.md`, the meta issue in astrid-dev, `releases/<N>/run.md` CI slots | Supervise a check-in; run contract | The release page and the lane briefs. A procedure that did not fit goes on your own board as a note, not to astrid-dev. Stagger full CI runs with the other lanes. |
 | `codex exec` workers, the Codex login check, the codex-in-claude-cloud workstream, falling back to hosted workers | Lane orchestrator; start a session; run contract item 8 | Not used: these lanes run on the ChatGPT option. A manager that stalls after one replacement is the Lead's call. The only exception is DS-1, below. |
@@ -189,7 +210,7 @@ Repository: <the GO's repository>. Base: <the GO's base> at <sha>. Commit on tas
 First check that your GitHub connector can push the repository above and read banodoco/otto, banodoco/astrid-dev and any repository your card reads; if not, post BLOCKED.
 Proof: <the card's focused commands>. Run what your sandbox can and say what it could not; your manager runs them on your head in its own checkout. Otto has no Proof: trailer run.
 Board: <manager board URL>; post there to: <manager name>. Follow-up messages from <manager name> on that board are part of this brief. Head every post with the board fields: run otto-organisations-2026-12, a unique message_id, from, from_session, to, to_session, type and reply_to.
-Post STATUS once your branch is pushed. End with READY-PROOF <repository> task/<slug>/<task id> <full sha> base <sha> <commands run and their exits> claims left: <none, or the list>; or BLOCKED <the failure, what you tried, the decision needed>. Then stop. Do not merge, tick tasks.md or start another task.
+Check required cases against the permitted interfaces together. Preserve pushed progress, keep safe independent work moving within your GO and report related scope conflicts together. Hold disputed actions. Post STATUS once your branch is pushed. End with READY-PROOF <repository> task/<slug>/<task id> <full sha> base <sha> <commands run and their exits> claims left: <none, or the list>; or BLOCKED <the failure, what you tried, the decision needed>. Then stop. Do not merge, tick tasks.md or start another task.
 ~~~
 
 ### Review start message
@@ -238,12 +259,36 @@ For every ChatGPT browser action and relay recovery, follow astrid-dev's [Drive 
 
 **STATUS** at every tick adds `ember: <running> running, <started> started, <deaths> deaths, <worktrees> worktrees, <free disk> free` and `chatgpt open <m> of <cap>`.
 
+
+### Dispatch mechanism launch checks
+
+The dispatch mechanism uses these checks before the manual actions described earlier on this page. [Check the assignment](../../../../guidance/workstreams/packet-dispatch.md#check-the-assignment-before-dispatch) before a GO or amendment. In particular, check that a required behavior can be implemented without touching an excluded interface. Bundle all known gaps in one decision for the same author. [Catch up after long checks](../../../../guidance/workstreams/check-in.md#act-on-current-instructions).
+
+The [review rules](../../../../guidance/workstreams/review.md#select-review-stop) and the [Lead decision](https://github.com/banodoco/otto/issues/174#issuecomment-7633564116) govern all three lane dispatchers, including recovery. These release-specific commands supplement the manual board records above. Run them in the **one Lead-designated coordinator checkout** on the shared host. Use its absolute registry directory across sessions. A different clone has a different journal. If the registry, checkout or current identity is uncertain, stop and ask the Lead to reconcile. Never reinitialize a lost journal to recover an allowance.
+
+1. Fetch origin. Immediately before a launch, resume, promotion or review request, run the checkpoint below in the shared checkout. It includes the dispatcher identity check. Use the actual role, generation and three comment IDs last read, including your own posts. For example, for DS-8 replace the values in capitals:
+
+   ~~~sh
+   python3 scripts/lane_checkpoint.py boards-hosts-manager resume \
+     --project declared-workspace-shapes --row DS-8 --state-dir DIR \
+     --session UUID --pid PID --generation N --seen 174=LEAD 176=LANE 130=PROJECT
+   ~~~
+
+   Select `launch`, `resume`, `promote` or `review`. Use #174 plus #176 and #130 (shapes) or #132 (hosts), or #174 plus #175 and #131 (transitions) or #177 (dispatch). Templates uses #174 plus #133 and #134 (TM) or #135 (SW). On unread messages, read the returned links, reconcile superseding decisions, update the cursors and rerun. If GitHub cannot confirm freshness, hold that action and continue safe local checks. A successful result confirms only current cursors and binding. Check the actual GO, holds and reservations. It never authorizes a reviewer. Cite the checked cursors in the next normal STATUS.
+
+   An initial `bind` uses generation 0 and a verified running process. Use `status ROLE --state-dir DIR` to inspect. A late check-in does not authorize recovery. After a confirmed stop and reconciled handover, only the Lead may use `resume` for the same session or `transfer` for a verified replacement, with the current generation and `--handoff REF`. Confirm the new binding before work.
+2. Ordinary cards get dispatcher diff inspection and the specified proof. For a declared review, confirm the orchestrator's GO and independence, then fetch the latest main and project branch from origin. Check that the selected project is in your lane. Use the same values through the verdict. The reviewer is a unique assigned name bound to the actual chat in its ACK.
+3. In the coordinator checkout run `python3 scripts/review_budget.py start --project SLUG --row R --round 1 --base BASE --head HEAD --reviewer NAME` with full commit IDs. Use RS1 only for that earlier stop. Record the returned receipt in the REVIEW post. Only a successful result with `launch=true` permits one launch. A retry or ambiguous delivery requires reconciliation. Never switch checkout, role, label or candidate to try again.
+4. Before integrating the report, fetch and run the same command with `verdict` instead of `start`, adding `--receipt ID --result ACCEPT --report URL` or the actual HOLD. Inspect the report and reviewer identity yourself. Check the same evidence with `verify` before promotion. Preserve the existing project board receipt and round count in the plan. On HOLD record and prove findings, escalate remaining blockers, and run no further round at the limit.
+
+The local guard coordinates participating processes. It cannot stop direct browser use or direct host launches. The Lead rejects an unreserved verdict and checks the actual evidence against the project records. The review-limits CI check compares proposed records to the accepted base. Any change to the agreement requires a prior owner decision and an explicit policy update. These launch controls apply until the software development template supplies equivalent enforcement.
+
 ### Dispatcher launch message
 
 The lane orchestrator opens its boards, then posts this on the lane board as `LAUNCH <dispatcher name>`. The owner starts a new OMP session on the owner's computer and pastes it.
 
 ~~~text
-You are <dispatcher name>, the dispatcher for the <lane> lane of Otto's dispatch mechanism release in banodoco/otto; you run both of its projects' cards, <project slugs>. Sign every post <dispatcher name>. Run in OMP on the owner's computer and record your actual model and effort in your first STATUS. Your brief is dev/releases/dispatch-mechanism/briefs/<lane>.md on banodoco/otto main, then dev/releases/organisations/references/astrid-execution.md: its dispatcher option, its ChatGPT option and its table of what to do instead of astrid-dev's commands win over every astrid-dev page. Follow agent/roles/manager/chatgpt-chats.md, agent/roles/deployer/chatgpt.md, agent/roles/deployer/ember.md and agent/shared/workstreams/chatgpt-browser-relay.md in banodoco/astrid-dev at the revisions that page pins, read on GitHub (do not install astrid-dev's skills); drive ChatGPT through the OMP browser relay in your own tabs, using your lane's sentinel, never @Chrome or Computer Use. Created by <orchestrator session URL>, signing <lane>-orchestrator. Lane board: <lane board URL>; project boards: <project board URLs>. Route each GO'd card by its Route in tasks.md: N to a Muse Ember worker, X and S and every review to a fresh ChatGPT chat, within the brief's cap. First: set up the base clone and check Muse as the dispatcher option says, clone banodoco/otto for your own proof checkout, preflight the OMP relay and adopt your lane sentinel, create your OMP check-in schedule at :<first> and :<second>, read your boards, and post one STATUS with the launch preflight, your actual model and effort, the relay and sentinel result, `muse --version`, the base clone's head and free disk. Start nothing until your lane orchestrator posts GO <task> on a project board.
+You are <dispatcher name>, the dispatcher for the <lane> lane of Otto's dispatch mechanism release in banodoco/otto; you run both of its projects' cards, <project slugs>. Sign every post <dispatcher name>. Run in OMP on the owner's computer and record your actual model and effort in your first STATUS. Your brief is dev/releases/dispatch-mechanism/briefs/<lane>.md on banodoco/otto main, then dev/releases/organisations/references/astrid-execution.md: its dispatcher option, its ChatGPT option and its table of what to do instead of astrid-dev's commands win over every astrid-dev page. Follow agent/roles/manager/chatgpt-chats.md, agent/roles/deployer/chatgpt.md, agent/roles/deployer/ember.md and agent/shared/workstreams/chatgpt-browser-relay.md in banodoco/astrid-dev at the revisions that page pins, read on GitHub (do not install astrid-dev's skills); drive ChatGPT through the OMP browser relay in your own tabs, using your lane's sentinel, never @Chrome or Computer Use. Created by <orchestrator session URL>, signing <lane>-orchestrator. Lane board: <lane board URL>; project boards: <project board URLs>. Route each GO'd card by its Route in tasks.md: N to a Muse Ember worker, X and S and every review to a fresh ChatGPT chat, within the brief's cap. First: set up the base clone and check Muse as the dispatcher option says, clone banodoco/otto for your own proof checkout, preflight the OMP relay and adopt your lane sentinel, create your OMP check-in schedule at :<first> and :<second>, read your boards, and post one STATUS with the launch preflight, your actual model and effort, the relay and sentinel result, `muse --version`, the base clone's head and free disk. Start nothing until your lane orchestrator posts GO <task> on a project board. Before starting or resuming a task, requesting a reviewer or promoting work, run the dispatch mechanism launch checks in this brief, including after any wait. Reconcile all unread decisions first. Only an explicit GO for a declared RS1 or R row and a new review reservation permit a reviewer. No fresh reviewers for ordinary tasks or corrections. Read the dispatcher option's launch checks on every recovery.
 ~~~
 
 ### Ember start message

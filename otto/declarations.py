@@ -993,6 +993,12 @@ def _resolve_map(mapping, env):
     return out
 
 
+def _canonical_role_word(value):
+    """Map the pre-rename role spelling to the current one when reading."""
+    word = str(value)
+    return "dispatcher" if word.strip().lower() == "deployer" else word
+
+
 def _actor(value):
     if value is _MISSING or value is None:
         return None
@@ -1001,16 +1007,17 @@ def _actor(value):
         session = value.get("session", "")
         if role is None:
             return None
-        return (str(role), str(session or ""))
+        return (_canonical_role_word(role), str(session or ""))
     if isinstance(value, (list, tuple)):
         if not value:
             return None
-        return (str(value[0]), str(value[1]) if len(value) > 1 else "")
+        return (_canonical_role_word(value[0]),
+                str(value[1]) if len(value) > 1 else "")
     if isinstance(value, str):
         if ":" in value:
             role, session = value.split(":", 1)
-            return (role, session)
-        return (value, "")
+            return (_canonical_role_word(role), session)
+        return (_canonical_role_word(value), "")
     return None
 
 
@@ -1364,7 +1371,7 @@ def invoke_declared(workspace: Workspace, decl: Declaration, argv=(), *,
         allowed_val = _resolve(auth.get("allowed"), env)
         actor = _actor(actor_val)
         allowed = _allowed(allowed_val, actor)
-        roles = list(auth.get("roles") or [])
+        roles = [_canonical_role_word(r) for r in list(auth.get("roles") or [])]
         if actor is None or allowed is None:
             findings.append(Gate("authority-unresolved",
                                  "authority actor or allowed set could not be resolved",

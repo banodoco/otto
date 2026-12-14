@@ -4,17 +4,17 @@
 
 **Goal:** Any Otto workspace can run a lane's tasks through one dispatcher session that admits work under a shared capacity limit. Anyone can see the lane's flow: what is waiting, held, blocked and done, and how long each step takes. Each role, at any level, can see what is waiting on it next.
 
-**Status:** prepared
+**Status:** active
 
 **Owner:** `transitions-dispatch-manager`, the transitions-and-dispatch lane's manager, under `transitions-dispatch-orchestrator`
 
-**Estimate:** not given. TD-1a sizes the inventory and TD-1b fixes the build-card estimates.
+**Estimate:** 35 task-days for the remaining build/adoption cards; TD-1b contract allocation 3 task-days. RS1 and R retain at most one round each, estimated at 1 and 2 reviewer days. TD-5b also needs a full shadow day of configured slots per family. [Per-card estimates and proof](cards.md). These are planning estimates, not measured elapsed work.
 
-**Waiting on:** the owner's launch of the [dispatch mechanism](../../releases/dispatch-mechanism.md) release, which starts without waiting for an astrid-dev Release 17 lane. TD-1a starts in a Claude cloud worker; N build cards use Ember and X/S cards and reviews use the release's shared ChatGPT capacity. Cross-project waits are on specific cards landing on main, listed in the [release's joins](../../releases/dispatch-mechanism.md#joins-between-lanes).
+**Waiting on:** the [TD-1b contract candidate](contract.md) goes to RS1 before TD-7. Build cards wait on the exact main-landed DT/HB joins in [Sequence and readiness](#sequence-and-readiness) and their own GO. TD-5b also waits on the owner's landing ruling. Task progress remains in [tasks](tasks.md) and dispatch authority in the [lane brief](../../releases/dispatch-mechanism/briefs/transitions-and-dispatch.md); this document does not start a later card.
 
 ## Outcome and scope
 
-astrid-dev runs lanes on a *deployer*: one session per lane that claims cards, admits worker chats, accepts their proofs and releases dead ones, in place of one manager session per project ([astrid-dev Plan 127](https://github.com/banodoco/astrid-dev/tree/main/plans/127-task-deployer)). The commands live in astrid-dev's `scripts/otto_dev.py`. This project makes the general parts Otto mechanism.
+astrid-dev runs lanes on a *dispatcher*: one session per lane that claims cards, admits worker chats, accepts their proofs and releases dead ones, in place of one manager session per project ([astrid-dev Plan 127](https://github.com/banodoco/astrid-dev/tree/379d61682c0dcaa710fa494f2bd4dafb3a8e419a/plans/127-task-deployer)). The commands live in astrid-dev's `scripts/otto_dev.py`. This project makes the general parts Otto mechanism.
 
 1. **Events.** Each typed board post becomes one event: its time, its scope (the plan board it is on), the task, the holder and the kind (claimed, started, proof, blocked, answered, merged, released). Every reader below works from this one stream. In astrid-dev the parsing lives in two places that drifted apart (`_dev_holder_states` and `task flow`'s `flow_stats`).
    - **Checked when written.** A post is checked against its type when it is written. A post that does not match is refused at the post, with the form it should take; readers stay strict and never learn another spelling. About 25 of astrid-dev's 176 tooling changes from 5 to 8 December taught a reader another spelling of the same fact ([inputs](inputs.md#planning-evidence), principle 1).
@@ -75,17 +75,37 @@ astrid-dev runs lanes on a *deployer*: one session per lane that claims cards, a
    - **Flags are obligations.** Each pulse flag is declared as an obligation with its owner: `IDLE SLOTS` the dispatcher's, `EMPTY QUEUE` and `PROOF WAITING` the orchestrator's, `NO CLOSE` the lead's. So a check-in acts on its queue rather than reading boards.
 9. **Adoption and migration.** Otto dev's lanes can run on it, and astrid-dev moves onto Otto's commands and deletes its own copies of:
    - holder states (`_dev_holder_states`) and `task ready --held`;
-   - admission: `task ready --free`, the lane Deployer line's limits and the shared account limit, with blocked chats not counted as open;
+   - admission: `task ready --free`, the lane Dispatcher line's limits and the shared account limit, with blocked chats not counted as open;
    - `task claim --holder`, `task accept` and `task release`;
    - `task flow` and `task pulse`;
    - the fixes listed in items 2 and 6, which become declared rules and their fixtures;
    - the holder and author comparisons in `task accept` and `task claim` (`_dev_author`), the `checked by hand` stamp and the `--forward-merge` and `--also-forward` options, which become actors, declared decisions and the known-red register;
-   - `task queue` (`--plan`, `--lane`, `--release`), built in astrid-dev first (7 Dec 2026) as the evidence for item 8;
+   - new `task queue` scope/role views under item 8. TD-1a found no queue command at the exact astrid-dev source pin; TD-6b builds it, so there is no old queue implementation to delete or claim parity with;
    - their tests in `scripts/test_dev_transitions.py`, which carry over as Otto's behavioural cases.
 
-   The deployer role and tick pages stay in astrid-dev as local guidance and point at the Otto commands.
+   The dispatcher role and tick pages stay in astrid-dev as local guidance and point at the Otto commands.
 
 Out of scope: opening worker chats (a host adapter's job), reviews, and the worker's own procedure.
+
+### Proposed TD-5b consumer cases
+
+Use the [Release 17 handover](https://github.com/banodoco/astrid-dev/issues/2696#issuecomment-7630765706) as historical test input for the [views family](cards.md#td-5b--astrid-dev-migration). During adoption, compare `task queue --owed-by` against independently assigned expected actions. The old workspace has no equivalent command. Astrid declares who owns each step and what proves it. Otto routes those declarations. These cases propose no change to the current build, review stops or landing authority.
+
+| Replay | Evidence to look for |
+| --- | --- |
+| Zero ready tasks, Plan 122 Dev records merged, Agent landing missing | A fresh dispatcher sees no new start. The orchestrator sees the missing landing PR. Once a PR needs the Lead's decision, the Lead sees that decision. A reply alone clears neither action. |
+| Plan 38 work accepted, dependent lane still waiting | Trace one accountable role per outstanding action from release branch ancestry through the matching downstream pin to installed qualification. A merged upstream PR cannot prove a consumer updated its pin. Missing evidence stays visible without commissioning another writer. |
+| Replace the orchestrator with a proof overdue | From the current records and referenced evidence, the successor identifies the same item, due time, decision and clearing condition. The Lead sees the same overdue item without acquiring decision authority. Replaying a late acknowledgement leaves the item open. |
+
+Record expected and observed owners, actions and evidence in the existing shadow report. If the reader cannot represent a case, record the missing input and ask the Lead to separate generic gaps from Astrid policy. Pair the handoff with the [HB-9 cases](../agent-hosts-and-boards/plan.md#proposed-hb-9-consumer-cases).
+
+## Approach
+
+TD-1b's [mechanism contract](contract.md) fixes one immutable dispatch snapshot for events, actors, status, dependencies, readiness and source coverage. Typed write forms are shared with HB; DT supplies invocation, guards, decisions and ordered effects. Delivery facts, custody and task progress remain distinct. Admission commits under a shared pool's serialized coordinator, and views consume the same state and writer-charge projection. The [final card specifications](cards.md) fill every later row's scope, named interfaces, focused proof and estimate without changing its progress or dependency cells.
+
+## Challenge
+
+Late delivery must not overwrite a newer stop; aliases must identify the same scoped actor; an incomplete board must not look empty; simultaneous dispatchers must not take the same remaining slot. Each proof/waiver must bind the exact card, gate, repository and candidate. The [60 worked fixtures](evidence/td-1b-fixtures.json) make these boundaries concrete, and the [231-method source inventory](evidence/td-1b-tests.md) names every retained behavior or local/upstream exclusion. Cross-reader agreement is R's proof after the required branches join; unit cards prove their own delivered interfaces without circular dependencies.
 
 ## Existing work and decision
 
@@ -103,7 +123,7 @@ The owner decided both open questions on 7 December 2026 ([inputs](inputs.md#own
 1. **TD-1a, inventory.** Read-only at launch. TD-1b then sets the mechanism contract, final cards and test inventory; RS1 reviews them.
 2. **TD-7** waits for RS1 plus main-landed DT-2 and HB-2a/HB-2b, then builds the event stream, declared statuses and scope tree.
 3. **TD-2a/2b** add holder states, cadence and admission after TD-7 and HB-3. **TD-4** builds views independently after TD-7 and HB-4. **TD-6a** owns the known-red register; TD-3 consumes it with admission, and TD-6b consumes it with TD-4's flags.
-4. **R** proves the integrated reader contracts before adoption. **TD-5a** runs one Otto-dev lane; **TD-5b** then moves astrid-dev one command family at a time, shadow then switch ([release page](../../releases/dispatch-mechanism.md#adoption), [otto#168](https://github.com/banodoco/otto/issues/168)): `task ready --held/--free`, `task claim/accept/release`, and `task pulse/flow`.
+4. **R** proves the integrated reader contracts before adoption. **TD-5a** runs one Otto-dev lane; **TD-5b** then moves astrid-dev one command family at a time, shadow then switch ([release page](../../releases/dispatch-mechanism.md#adoption), [otto#168](https://github.com/banodoco/otto/issues/168)): `task ready --held/--free`, `task claim/accept/release`, and `task pulse/flow` with the new `task queue` views.
 
 The placement is the owner's D2; the [transitions-and-dispatch lane brief](../../releases/dispatch-mechanism/briefs/transitions-and-dispatch.md) says when each card starts, and [tasks](tasks.md) holds the cards.
 
@@ -113,7 +133,7 @@ Consumes HB-2a/2b's board reader and writes, declared transitions' DT-2 state re
 
 ## Completion
 
-TD-1b sets the final contracts and test inventory. At minimum: each status fixture in item 2 reads as a hand reading of its board does; a fixture lane where the flow and pulse views' counts, durations and events match a hand count of its board posts, admission refuses a start over a shared limit, and a blocked holder does not occupy a slot. A fixture release where each role's queue lists exactly the obligations a hand reading assigns it, and an overdue one also appears one level up. And the 8 December cases:
+The [contract](contract.md), [final cards](cards.md) and [test inventory](evidence/td-1b-tests.md) specify the following unchanged completion obligations. E/H/A/D/C/K/V/Q fixtures prove individual interfaces; J01–J04 at R prove their join. At minimum: each status fixture in item 2 reads as a hand reading of its board does; a fixture lane where the flow and pulse views' counts, durations and events match a hand count of its board posts, admission refuses a start over a shared limit, and a blocked holder does not occupy a slot. A fixture release where each role's queue lists exactly the obligations a hand reading assigns it, and an overdue one also appears one level up. And the 8 December cases:
 - a post that does not match its type is refused when it is written;
 - a released holder frees its card;
 - a proof repaired by a forward-merge is accepted on the orchestrator's ruling;
@@ -126,3 +146,9 @@ TD-1b sets the final contracts and test inventory. At minimum: each status fixtu
 - a known-red check with an owner and an unexpired entry does not refuse accept, and an expired one appears in its owner's queue;
 - each pulse flag, a tool fault to a role and an included project still queued each appear in exactly one role's queue;
 - the dispatcher and the pulse count the same open writers.
+
+
+
+## Contract and review stops
+
+RS1 follows TD-1b and gates TD-7; **at most one round**. TD-7 also requires DT-2 and HB-2a/HB-2b on main. TD-2a requires HB-3 on main, and TD-4 requires HB-4 on main. R follows TD-2b, TD-3, TD-4 and TD-6b and gates TD-5a; **at most one round**. Blocking findings are handled by the dispatcher under the existing review procedure; this author spends no review round. TD-5b remains subject to the owner's consumer landing ruling. [Contract completion and exact proof boundary](contract.md#10-completion-review-budget-and-proof-boundaries).
