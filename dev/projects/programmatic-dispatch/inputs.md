@@ -37,3 +37,15 @@ Otto base `6b6f151e4650d03031e0e865499d22f76e6a65a5`. Astrid's [original instruc
 ## References
 
 [Lane brief](../../releases/dispatch-mechanism/briefs/programmatic-dispatch.md) · [Astrid parent responsibilities](https://github.com/banodoco/astrid-dev/blob/b556b3f8df4d0b3fad05681b7c6d2e941ed160b8/agent/roles/orchestrator/orchestrate-deployer-lane.md)
+
+## Portable worker decision
+
+14 December 2026. The owner requested a planning update for general CLI and model selection, independent review dispatch, helpers and eventual retirement of duplicate Astrid tooling. Existing consumers can keep their dispatcher while these changes are prepared. The update grants no live launch, model switch, new review allowance, spending, publication or consumer migration.
+
+**Baseline.** At [44aa131](https://github.com/banodoco/otto/tree/44aa13120015a9c497403059a7a74b230c326142), `scripts/otto_dev_routes.py` couples three route letters to commands and a fixed effort. The worker pass already accepts route callbacks. The review module already checks independent authorship, reservations and verdict identity. The development ledger refuses multiple ranges. No second scheduler or parallel review ledger is needed.
+
+**Choice.** Extract reusable drivers behind the current callback boundary. A client-specific script per workspace would duplicate launch recovery and cost accounting. A single universal command template would lose provider-specific checks and native handoff ownership. Bind approved identifiers and options through a typed profile. Keep limits, evidence requirements, authority, repository mappings and acceptance with the workspace.
+
+**Independent challenge.** Adopt the four findings from the 14 December architecture check. Pin the resolved profile to the permit. Keep repeated authorization reads free of billing effects. Guard every review send with the existing receipt and a ledger that supports the exact ranges. Keep Astrid retirement separate from the task-command migration. The existing prototype review decision stands. No consumer round is spent by these tasks.
+
+**Handoff.** At the next authorized planning check the Codex parent reconciles PD-14 through PD-20 against the active checkout, reservations and [lane brief](../../releases/dispatch-mechanism/briefs/programmatic-dispatch.md). Record the resulting waits before issuing any new grant. Preserve in-flight packets and their original profile revisions.

@@ -16,6 +16,8 @@
 
 **Boundary.** Keep each existing holder, checkpoint, generation, slot and charge. The switch grants no new GO, review, spending, Templates implementation, production job, package publication or Astrid change. Consumer adoption requires a separate decision.
 
+**Profile amendment, 14 December.** [PD-14 through PD-20](../../../projects/programmatic-dispatch/tasks.md) extend the supervised pass to reusable drivers, authorized reviews and bounded helpers. The Codex parent reconciles the new rows before assignment. Keep current bindings and the ordinary-author authorization unchanged. The amendment adds offline proof only. Existing release and consumer gates stand.
+
 ## Relationships
 
 | Relation | Target | Role |
