@@ -36,6 +36,23 @@ class QualificationTests(unittest.TestCase):
         self.git(self.repo, "remote", "add", "origin", str(self.origin))
         for name in ("otto.toml", "delivery.py"):
             shutil.copyfile(SOURCE / "dev" / name, self.root / name)
+        # Strip the [dispatch] registration from the copied otto.toml:
+        # this qualification workspace is not the Otto dev workspace, so
+        # it does not carry transitions/dispatch/manifest.toml or its
+        # bindings. Dispatch adoption in the real dev workspace is
+        # proved by the dispatch adoption tests, not by this fixture.
+        config = self.root / "otto.toml"
+        kept, skipping = [], False
+        for line in config.read_text(encoding="utf-8").splitlines(keepends=True):
+            if line.strip() == "[dispatch]":
+                skipping = True
+                continue
+            if skipping and line.strip().startswith("["):
+                skipping = False
+            if not skipping:
+                kept.append(line)
+        config.write_text("".join(kept), encoding="utf-8")
+        self.assertNotIn("[dispatch]", config.read_text(encoding="utf-8"))
         self.write(self.repo / "otto/__init__.py", '__version__ = "1.2.3"\n')
         (self.root / "projects").mkdir()
         create_project(load_workspace(self.root), "first", template="standard")
