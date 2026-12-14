@@ -56,6 +56,12 @@
 
 **Rule for growth:** template content and template hooks enter Otto only when two workspaces use them.
 
+### Dispatch settings
+
+Use a pair of disposable selections to exercise TM-4's existing setting contract. The template permits a priority choice and sets a capacity ceiling. One workspace inherits the priority. The other chooses an allowed alternative and narrows the limit. Show each value and source, preview a pin change, preserve the override and remove it to expose the new default. Reject a wider limit, an unknown choice or conflicting values at equal precedence before writing. Point to both declarations for a conflict.
+
+This tests inheritance with data alone. Keep runtime selection and reservation in programmatic dispatch. Keep live grants, clients and account bindings local. No new template hook or dependency on the dispatcher is needed.
+
 ### Guidance navigation
 
 TM-5 uses the selected inventory for the role list and for the direct children of an effective parent. A reader starting at [Coordinate a run](../../../guidance/workstreams/coordination.md) should find [Start a session](../../../guidance/workstreams/start-session.md) once and still be able to open it directly. Keep run bindings and examples as explicitly linked references. Follow [the contract](evidence/tm-1.md#63-workstream-structure-and-authority) for replacements, original links and specialisation. Retain the single level of grouping.

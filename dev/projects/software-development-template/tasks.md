@@ -6,7 +6,7 @@ The [SW-1 contract](evidence/sw-1.md) establishes the initial boundaries. Before
 
 **Task ids:** SW-1 to SW-11, RS1 and R.
 
-**SW-2 acceptance:** Demonstrate installed project and lane selection on the original rows. A fresh clone without authority can inspect work but cannot claim it. See [what a fresh clone inherits](plan.md#what-a-fresh-clone-inherits).
+**SW-2 acceptance:** Demonstrate installed project and lane selection on the original rows. A fresh clone without authority can inspect work but cannot claim it. Identify the source of the effective dispatch settings and any missing capability. See [what a fresh clone inherits](plan.md#what-a-fresh-clone-inherits).
 
 **Critical path:** SW-1 → RS1 → SW-2 → SW-3 → {SW-5, SW-6} → SW-8 → R → T1 → {SW-9, SW-10}. SW-4 follows SW-2. SW-2 requires D1, TM-4 and TM-5, declared workspace shapes R, DT-2, DT-3a/b/c and TD-3 on main. SW-4, SW-5, SW-6 and SW-7 join at SW-8. SW-11 follows SW-10 when the owner names the workspace.
 

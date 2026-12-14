@@ -26,6 +26,14 @@ Work can overlap whenever its recorded prerequisites permit. The [Templates join
 
 This table describes the target. Today Otto has workspace settings, named guidance replacements and record templates. The complete organisation selector and upgrade flow still need [TM-2 through TM-5](projects/organisation-templates/tasks.md). Selection cannot assign a worker, change a review budget or authorize a publication.
 
+## Let teams choose how work starts
+
+A person, an agent, a timer or an incoming event can ask what should run next. They can also work together. For example, a timer can prepare a shortlist for a person to confirm while an existing grant allows routine work to start automatically. All use the same decision and reservation path. A wakeup confers no authority.
+
+Otto owns identity, dependencies, approvals, limits, reservations, evidence and recovery. [Templates](projects/organisation-templates/plan.md#dispatch-settings) declare defaults and permitted changes. Teams choose eligibility, ordering, confirmation and worker profiles within those limits. Hosts connect clocks, events and worker clients. Changing a rule or client preserves holders and review history.
+
+The target is a decision anyone can explain and replay. Show why work was chosen or held, where each rule came from and what a proposed change would do on the same facts. Prove it with one installed build. A [development team](projects/software-development-template/plan.md#what-a-fresh-clone-inherits) protects the last shared slot for a due review. Another team orders eligible work by deadline and waits for confirmation. Replaying a request or losing a response must never duplicate a writer, charge or round.
+
 ## Keep plans usable as work changes
 
 A team should be able to improve a running plan without restarting its work. Start with the missing outcome. Use [Amend an existing plan](../guidance/workstreams/amend-plan.md) to choose between clarifying a proof, adding a task, deferring it or asking the owner to change scope. New and amended tasks share a [difficulty rubric](../guidance/settings.md#default-execution-route). Consequences determine which decisions need independent challenge. Each workspace chooses its own worker bindings.

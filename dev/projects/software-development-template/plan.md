@@ -101,6 +101,10 @@ A development workspace must explain how to use the shared [programmatic dispatc
 
 SW-2 and SW-3 bind the existing interfaces. SW-7 places the shared procedure in generated guidance. SW-8, SW-9 and SW-10 prove the handoff in Otto dev, Astrid and a new workspace respectively. SW-11 records the first owner workspace. Before binding, verify the approved package actually contains the selected capabilities. Record a missing prerequisite explicitly. The draft is a design reference and grants no live authority. Preserve the D1, T1, TD-5a, TD-5b and HB-9 boundaries.
 
+For dispatch, SW-2 shows how to inspect the effective priority, role, confirmation requirement and limiting grant on a selected task. SW-7 walks a newcomer through changing one permitted preference, comparing the same candidates and restoring the inherited value. Use the existing [route defaults](../../../guidance/settings.md#default-execution-route). Bind the exact client, effort and permissions in the run record. Keep reviewer eligibility and SW-4's round allowance separate from execution difficulty.
+
+When the installed build supports comparison, SW-8 and SW-10 demonstrate the same procedure with different choices. One team starts eligible work within its grant. The other waits for a person. Both explain a blocked task and leave the board unchanged during comparison. Where unavailable, report the missing capability and preserve the existing adoption sequence.
+
 **Adoption is part of this project, in order:**
 1. **Otto dev:** SW-8 stages the replacement of `dev/delivery.py` and rehearses release and publication on the candidate. The owner controls publication and the live switch to the exact T1 package.
 2. **astrid-dev,** in its own release. This includes astrid-dev adoption's AD-4, adopting the release and lane workflow (owner, 8 December 2026), so astrid-dev moves once. Commands already switched from the [dispatch mechanism](../../releases/dispatch-mechanism.md#adoption) stay as they are:
