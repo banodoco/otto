@@ -8,7 +8,7 @@
 
 **Owner:** Codex parent for the [programmatic dispatch lane](../../releases/dispatch-mechanism/briefs/programmatic-dispatch.md)
 
-**Estimate:** One isolated implementation pass and a supervised development rollout. Allow another 5–8 engineering days for PD-14 through PD-20, excluding consumer migration and live qualification.
+**Estimate:** One isolated implementation pass and a supervised development rollout. Allow another 5–8 engineering days for PD-14 through PD-20, excluding consumer migration and live qualification. Provisionally allow 3–5 further engineering days for PD-21 through PD-25. Re-estimate after the shared capacity fixture.
 
 **Waiting on:** The programmatic dispatch orchestrator reconciles the new rows against the active branch and grants before assigning them. Existing holders continue under their original bindings.
 
@@ -33,6 +33,17 @@ PD-13 uses the [Otto development adapter](../../../docs/otto-dev-dispatch.md) fo
 For example, one workspace can select Muse with Meta for routine work, oh-my-pi with Modal for harder work and Codex with Astra at medium effort for design and independent review. Another can select the same GLM model through a compatible Codex endpoint. Both GLM clients must use the same account budget. Preserve Otto development's current model choices until separately changed.
 
 One dispatcher owns admission. Each driver validates availability and capabilities, starts or hands off a single attempt, reports progress, collects the result and stops only its own run. Preserve one operation identity across retries of the transport. Reconcile an unknown start or charge before any replacement. The parent records observed execution and unresolved evidence separately from requested settings.
+
+## Configurable dispatch rules
+
+[PD-21 through PD-25](tasks.md) implement the [dispatch strategy](https://github.com/banodoco/otto/pull/391) using the existing pass. A person or agent can request a proposal, a timer can supply a due occurrence, and an event can wake a scope. Combine these freely. A host owns calendar and event delivery. Record changes use their authorized transitions. A wakeup only asks Otto to read the current facts again.
+
+1. **Resolve once per observation.** Use typed settings for eligible work, ordered preferences, role bindings, confirmation, limits and a bounded escalation destination. Start with pinned defaults, then apply permitted workspace, release, lane and project choices in that order. Each narrower scope may select an allowed value. Intersect ceilings and permissions. Never widen a grant or infer one from a setting. Reject ambiguous peers with both sources. A temporary exception needs an approver, scope, expiry and provenance. Use the existing settings reader when available and a fixture reader for isolated proof.
+2. **Choose within existing priorities.** Compile named predicates and ranking functions through `selection_reader`. Use immutable facts and the observation clock. A trusted local function may defer a new start or rank peers. Require deterministic, side-effect-free functions and retain every blocked card. No task text evaluation, I/O or launch from a rule. Preserve dependencies, holds, authorized resumes and repair precedence. Use stable task identity for remaining ties. Promote a local rule to a shared default only with a second use.
+3. **Explain before committing.** Show considered candidates, ordered reasons, deciding rule and origin, revisions, waits, remaining approvals, chosen role and profile, evidence, capacity, budget and next permitted action. Compare one proposed change on the identical frozen observation. Show changed choices and unchanged constraints without writes or client calls. A preview is never a permit.
+4. **Commit through one authority.** Refresh relevant facts and policy before reservation and again before launch. Require confirmation bound to the proposal where selected. Automatic starts require a matching current grant. Refuse stale proposals, reconcile uncertain operations first and preserve incumbent holders. On a missing route or exhausted retry allowance, explain the wait and responsible owner. Never switch clients or escalate authority implicitly.
+
+Protect a last slot only for a due, eligible review competing in that pool. Release the preference if the review cannot run. Keep unrelated providers moving. Represent a combined constraint in one verified pool or refuse the topology. Track concurrent sessions, starts per window, open writers, account spend and review rounds separately. A reviewer needs both execution capacity and its round. A helper uses capacity under the parent without a writer claim. Link reservations by operation identity and recover incomplete steps before retrying.
 
 ## Interfaces and handoff
 

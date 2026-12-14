@@ -48,4 +48,10 @@ Otto base `6b6f151e4650d03031e0e865499d22f76e6a65a5`. Astrid's [original instruc
 
 **Independent challenge.** Adopt the four findings from the 14 December architecture check. Pin the resolved profile to the permit. Keep repeated authorization reads free of billing effects. Guard every review send with the existing receipt and a ledger that supports the exact ranges. Keep Astrid retirement separate from the task-command migration. The existing prototype review decision stands. No consumer round is spent by these tasks.
 
-**Handoff.** At the next authorized planning check the Codex parent reconciles PD-14 through PD-20 against the active checkout, reservations and [lane brief](../../releases/dispatch-mechanism/briefs/programmatic-dispatch.md). Record the resulting waits before issuing any new grant. Preserve in-flight packets and their original profile revisions.
+## Dispatch policy decision
+
+On 14 December the owner requested reusable dispatch mechanisms and rules across teams. Use [one decision path](plan.md#configurable-dispatch-rules) with host triggers, named settings and registered pure selectors. Separate schedulers per trigger would duplicate recovery. Keep provider commands and policy functions out of task prose.
+
+At the same [draft revision](https://github.com/banodoco/otto/tree/44aa13120015a9c497403059a7a74b230c326142), a disposable probe gave one admission for two routes sharing a pool capped at one, and two for disjoint pools capped at one each. With a fixture that authorized reviewer identity alone, a simulated review left an author offer available. This isolates the need for shared admission in PD-24. It does not establish a live overrun. A changed selector stopped a stale commit before posting. Reopening the store and replaying the reservation produced one fake post overall. Repeat these cases in the maintained suites.
+
+**Handoff.** At the next authorized planning check the Codex parent reconciles PD-14 through PD-25 against the active checkout, reservations and [lane brief](../../releases/dispatch-mechanism/briefs/programmatic-dispatch.md). Record the resulting waits before issuing any new grant. Preserve in-flight packets and their original profile revisions.

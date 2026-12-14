@@ -18,6 +18,8 @@
 
 **Profile amendment, 14 December.** [PD-14 through PD-20](../../../projects/programmatic-dispatch/tasks.md) extend the supervised pass to reusable drivers, authorized reviews and bounded helpers. The Codex parent reconciles the new rows before assignment. Keep current bindings and the ordinary-author authorization unchanged. The amendment adds offline proof only. Existing release and consumer gates stand.
 
+**Policy amendment, 14 December.** [PD-21 through PD-25](../../../projects/programmatic-dispatch/plan.md#configurable-dispatch-rules) use the same pass for people, agents, timers and events. Prove a read-only comparison and shared role limits in two disposable workspaces. Reconcile with existing assignments before issuing work. No change to live grants, review allowances or release order.
+
 ## Relationships
 
 | Relation | Target | Role |
