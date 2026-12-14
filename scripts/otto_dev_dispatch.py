@@ -59,7 +59,7 @@ def packet(raw, role):
             and p["branch"] in ("main", "project/" + p["project"], repair_branch(p))
             and re.fullmatch("[a-f0-9]{40}", p["base"])
             and isinstance(p["prompt"], str) and p["prompt"].strip(), "invalid packet")
-    for field, regex in (("paths", r"[\w./-]+"), ("tests", r"test_\w+(?:\.\w+)*")):
+    for field, regex in (("paths", r"[\w./-]+"), ("tests", r"(?:\w+\.)*test_\w+(?:\.\w+)*")):
         items = p[field]
         require(isinstance(items, list) and items and len(set(items)) == len(items)
                 and all(re.fullmatch(regex, s) and not {"", ".", "..", ".git"}.intersection(
@@ -175,13 +175,20 @@ def task_open(coord, task, p, status):
     return card is not None and not card.progress_closed
 
 
+# Projects whose proved work integrates on project/<project> and reaches main
+# only with its slice. Task dispatch's slice (#371) lands after the 0.5.0 tag,
+# so its proved repairs settle on the project branch (#174/7707995310).
+_PROJECT_INTEGRATION = {"organisation-templates", "software-development-template",
+                        "task-dispatch-and-flow"}
+
+
 def integration_branch(p):
     """Where a proved head lands. A repair branch only preserves the red head:
-    its candidate integrates where the card's own work does, on the Templates
-    project branch for those projects and on main otherwise."""
+    its candidate integrates where the card's own work does, on the project
+    branch for those projects and on main otherwise."""
     if p["branch"] != repair_branch(p):
         return p["branch"]
-    return "project/" + p["project"] if p["project"] in _OVERRIDABLE else "main"
+    return "project/" + p["project"] if p["project"] in _PROJECT_INTEGRATION else "main"
 
 
 def landed_on_branch(coord, p, head, body):
