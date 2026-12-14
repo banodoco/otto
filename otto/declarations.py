@@ -1213,6 +1213,13 @@ def _builtin_effects(workspace, decl, entry, bound, env, source):
     return effects, True
 
 
+def _effect_needed(effect: Effect) -> bool:
+    needed = effect.needed()
+    if type(needed) is not bool:
+        raise ValueError("effect probe must return a bool")
+    return needed
+
+
 def _confirmed_values(effect, result_fields, applied_item=None):
     getter = getattr(effect, "confirmed_result", None)
     values = {}
@@ -1503,44 +1510,36 @@ def invoke_declared(workspace: Workspace, decl: Declaration, argv=(), *,
                        findings=all_findings)
     if errors:
         return Receipt(decl.name, is_dry, tuple(checked), errors=tuple(errors))
-    # Preflight every effect before applying any.
-    pending_by_id: dict[str, list] = {}
-    skipped: list[str] = []
-    results: dict[str, dict] = {}
+    # Preflight every effect before applying any. This snapshot is only a preview.
+    planned_changes, planned_posts = [], []
+    preview_skipped: list[str] = []
     for item in prepared:
-        pending = []
+        pending = False
         for eff in item["effects"]:
             try:
-                needed = eff.needed()
-                if type(needed) is not bool:
-                    raise ValueError("effect probe must return a bool")
+                needed = _effect_needed(eff)
             except Exception as exc:
                 errors.append(f"{eff.name}: cannot inspect effect: {exc}")
                 continue
             if needed:
-                pending.append(eff)
+                pending = True
+                (planned_changes if eff.kind == "change" else planned_posts).append(eff.name)
             else:
-                skipped.append(eff.name)
-                vals = _confirmed_values(eff, item["result_fields"])
-                if vals:
-                    results[item["id"]] = vals
-        pending_by_id[item["id"]] = pending
+                preview_skipped.append(eff.name)
+        if "record" in item["spec"] and pending:
+            planned_changes.append(f"{item['id']}.record")
     if errors:
-        return Receipt(decl.name, is_dry, tuple(checked), skipped=tuple(skipped),
+        return Receipt(decl.name, is_dry, tuple(checked), skipped=tuple(preview_skipped),
                        errors=tuple(errors))
     if is_dry:
-        planned_changes, planned_posts = [], []
-        for item in prepared:
-            for eff in pending_by_id[item["id"]]:
-                (planned_changes if eff.kind == "change" else planned_posts).append(eff.name)
-            if "record" in item["spec"] and pending_by_id[item["id"]]:
-                planned_changes.append(f"{item['id']}.record")
         return Receipt(decl.name, True, tuple(checked), planned_changes=tuple(planned_changes),
-                       planned_posts=tuple(planned_posts), skipped=tuple(skipped))
+                       planned_posts=tuple(planned_posts), skipped=tuple(preview_skipped))
     # Apply in declared order; record sub-effects follow their producer.
     changed: list[str] = []
     posted: list[str] = []
-    completed: set[str] = set(results.keys())
+    skipped: list[str] = []
+    results: dict[str, dict] = {}
+    completed: set[str] = set()
     recorded: set[str] = set()
     env["results"] = results
     for item in prepared:
@@ -1549,16 +1548,14 @@ def invoke_declared(workspace: Workspace, decl: Declaration, argv=(), *,
                 if req[:-len(".record")] not in recorded:
                     errors.append(f"{item['id']}: required effect {req!r} did not complete")
             elif req not in completed:
-                # Producer skipped-without-confirmation cannot satisfy requires.
-                if req not in results:
-                    errors.append(f"{item['id']}: required effect {req!r} did not complete")
+                errors.append(f"{item['id']}: required effect {req!r} did not complete")
         if errors:
             break
-        applied_item = None
         failed = False
-        for eff in pending_by_id[item["id"]]:
+        for eff in item["effects"]:
+            # Earlier writes can make an initially current target stale or vice versa.
             try:
-                got = eff.apply()
+                got = eff.apply() if _effect_needed(eff) else None
             except Exception as exc:
                 errors.append(f"{eff.name}: application failed; inspect its target before retry "
                               f"(it may have changed): {exc}")
@@ -1569,6 +1566,8 @@ def invoke_declared(workspace: Workspace, decl: Declaration, argv=(), *,
                 vals = _confirmed_values(eff, item["result_fields"])
                 if vals:
                     results[item["id"]] = vals
+                # Local built-ins verify the desired state even on a no-op retry.
+                if vals or ("builtin" in item["spec"] and eff.kind == "change"):
                     completed.add(item["id"])
                 continue
             if not isinstance(got, str) or not got.strip():
@@ -1576,17 +1575,12 @@ def invoke_declared(workspace: Workspace, decl: Declaration, argv=(), *,
                 failed = True
                 break
             (changed if eff.kind == "change" else posted).append(got)
-            applied_item = got
             vals = _confirmed_values(eff, item["result_fields"], applied_item=got)
             if vals:
                 results[item["id"]] = vals
             completed.add(item["id"])
         if failed:
             break
-        if not pending_by_id[item["id"]]:
-            vals = results.get(item["id"])
-            if vals:
-                completed.add(item["id"])
         # Record confirmed result into its target binding.
         if "record" in item["spec"]:
             rec = item["spec"]["record"]
