@@ -10,7 +10,7 @@ TD-1a starts at launch. TD-1b sets the final card boundaries, exact inputs, path
 
 **Consumer follow-up.** TD-8a can prepare frozen comparisons without a live switch. TD-8b and TD-8c use separate fixture suites after TD-8a. TD-8d joins them after TD-5b and the [consumer gates](cards.md#astrid-worker-retirement). Preserve the earlier critical path and every review disposition.
 
-**Test inventory:** Set at TD-1b. [Additional replay cases](cards.md#astrid-worker-retirement) cover installed records, profile selection, held proof, restart and deletion. astrid-dev's `scripts/test_dev_transitions.py` holds the current behavioural cases.
+**Test inventory:** Set at TD-1b. [Additional replay cases](cards.md#astrid-worker-retirement) cover installed records, policy comparisons, profile selection, shared role capacity, held proof, restart and deletion. astrid-dev's `scripts/test_dev_transitions.py` holds the current behavioural cases.
 
 | Task / outcome | Route | Depends on | Scope | Focused proof | Progress |
 | --- | --- | --- | --- | --- | --- |
