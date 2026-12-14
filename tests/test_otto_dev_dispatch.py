@@ -699,6 +699,26 @@ class PacketTestNames(unittest.TestCase):
             self.check(["test_absent"])
 
 
+class IntegrationBranchAndTestForms(unittest.TestCase):
+    def test_task_dispatch_repairs_land_on_their_project_branch(self):
+        for project, expected in (("task-dispatch-and-flow", "project/task-dispatch-and-flow"),
+                                  ("organisation-templates", "project/organisation-templates"),
+                                  ("declared-transitions", "main")):
+            p = dict(project=project, row="X-1", branch=f"repair/{project}/X-1")
+            self.assertEqual(dev.integration_branch(p), expected)
+        self.assertEqual(dev.integration_branch(dict(project="task-dispatch-and-flow", row="X-1",
+                                                     branch="main")), "main")
+
+    def test_packet_accepts_a_nested_test_module_and_still_refuses_non_tests(self):
+        import re
+        regex = r"(?:\w+\.)*test_\w+(?:\.\w+)*"
+        self.assertIn(regex, Path(dev.__file__).read_text())
+        for ok in ("test_top", "skills.test_inherited_guidance", "skills.test_x.Case.test_y"):
+            self.assertTrue(re.fullmatch(regex, ok), ok)
+        for bad in ("skills", "skills.helpers", "os.system", "test-x"):
+            self.assertFalse(re.fullmatch(regex, bad), bad)
+
+
 class CheckpointSource(unittest.TestCase):
     def test_launch_checkpoint_runs_this_controllers_copy_in_the_coordinator(self):
         args = Namespace(role="templates-dispatcher", state_dir=Path("/state"), session="s",
@@ -784,7 +804,7 @@ class TemplatesLandedOnBranch(unittest.TestCase):
         self.assertEqual(dev.integration_branch(repair), "project/organisation-templates")
         self.check(self.landed, "", repair)
         self.check(self.stale, f"Landed {self.landed}", repair)
-        other = dict(project="task-dispatch-and-flow", row="TD-5a", branch="repair/task-dispatch-and-flow/TD-5a")
+        other = dict(project="declared-transitions", row="DT-5", branch="repair/declared-transitions/DT-5")
         self.assertEqual(dev.integration_branch(other), "main")
         self.assertEqual(dev.integration_branch(dict(other, branch="main")), "main")
 
