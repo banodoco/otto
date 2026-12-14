@@ -78,6 +78,9 @@ class InheritanceTests(unittest.TestCase):
             text += f"\n[organisation.overrides]\ncheck-in-cadence = {override}  # local choice\n"
         declaration.write_bytes(text.replace('version = "1"', "version = '1' # selected")
                                 .replace("\n", "\r\n").encode())
+        if override is not None:
+            # The override changes the cadence and source shown in the role skills.
+            self.command("--root", root, "skills", "build")
         copy = root / "projects/templates/project/plan.md"
         copy.parent.mkdir(parents=True)
         copy.write_text("Old local copy, no authority.\n")
