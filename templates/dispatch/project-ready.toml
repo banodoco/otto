@@ -1,0 +1,85 @@
+version = 1
+name = "project-ready"
+description = "Inspect current planning evidence without starting work"
+arguments = [
+  { name = "project", type = "string", position = 1, required = true },
+]
+
+# software.lifecycle is a workspace DT reader. Its evidence RecordHandle
+# exposes verified references for this project. The source covers the plan,
+# inputs and tasks on the execution branch. Unresolved decisions belong in
+# StateRead.findings. Omit unverified fields, including draft placeholders.
+# Keep these same readiness checks on project-claim. No ready flag is stored.
+[state]
+reader = "software.lifecycle"
+
+[[bindings]]
+name = "project"
+kind = "record"
+record_kind = "project"
+id = { arg = "project" }
+
+[[guards]]
+id = "project-state"
+builtin = "field-in"
+source = "templates/dispatch/project-ready.toml#project-state"
+inputs = { record = { binding = "project" }, field = { literal = "Status" }, values = { literal = ["queued", "active"] } }
+
+[[guards]]
+id = "pack-shape"
+check = "pack-shape"
+source = "templates/dispatch/project-ready.toml#pack-shape"
+
+[[guards]]
+id = "project-identity"
+builtin = "field-in"
+source = "templates/dispatch/project-ready.toml#project-identity"
+inputs = { record = { state = "evidence" }, field = { literal = "project" }, values = [{ arg = "project" }] }
+
+[[guards]]
+id = "current-source"
+builtin = "field-in"
+source = "templates/dispatch/project-ready.toml#current-source"
+inputs = { record = { state = "evidence" }, field = { literal = "source" }, values = [{ state = "source" }] }
+
+[[guards]]
+id = "scope"
+builtin = "field-present"
+source = "templates/dispatch/project-ready.toml#scope"
+inputs = { record = { state = "evidence" }, field = { literal = "scope" } }
+
+[[guards]]
+id = "prior-art"
+builtin = "field-present"
+source = "templates/dispatch/project-ready.toml#prior-art"
+inputs = { record = { state = "evidence" }, field = { literal = "prior-art" } }
+
+[[guards]]
+id = "completion"
+builtin = "field-present"
+source = "templates/dispatch/project-ready.toml#completion"
+inputs = { record = { state = "evidence" }, field = { literal = "completion" } }
+
+[[guards]]
+id = "dependencies"
+builtin = "field-present"
+source = "templates/dispatch/project-ready.toml#dependencies"
+inputs = { record = { state = "evidence" }, field = { literal = "dependencies" } }
+
+[[guards]]
+id = "focused-proof"
+builtin = "field-present"
+source = "templates/dispatch/project-ready.toml#focused-proof"
+inputs = { record = { state = "evidence" }, field = { literal = "focused-proof" } }
+
+[[guards]]
+id = "test-inventory"
+builtin = "field-present"
+source = "templates/dispatch/project-ready.toml#test-inventory"
+inputs = { record = { state = "evidence" }, field = { literal = "test-inventory" } }
+
+[[guards]]
+id = "review-rounds"
+builtin = "field-present"
+source = "templates/dispatch/project-ready.toml#review-rounds"
+inputs = { record = { state = "evidence" }, field = { literal = "review-rounds" } }
