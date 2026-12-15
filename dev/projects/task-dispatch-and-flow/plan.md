@@ -85,7 +85,11 @@ astrid-dev runs lanes on a *dispatcher*: one session per lane that claims cards,
 
    The dispatcher role and tick pages stay in astrid-dev as local guidance and point at the Otto commands.
 
-Out of scope: opening worker chats (a host adapter's job), reviews, and the worker's own procedure.
+The original command migration leaves worker launches and reviews with the host. The [worker retirement follow-up](cards.md#astrid-worker-retirement) adopts the shared interfaces when released. Workspaces retain provider choices, acceptance, review policy and the worker's own procedure.
+
+### Consumer execution follow-up
+
+TD-8a through TD-8d add an estimated 5–9 engineering days for compatibility, execution adoption and removing the redundant parent, separate from TD-5b, the existing shape migration and live shadow windows. Begin with a read-only comparison. Require [DS-10/11 records](../declared-workspace-shapes/plan.md#astrid-records-for-dispatch) before relying on native discovery. Keep the existing dispatcher authoritative while package or consumer conditions remain open. After the last switch, an installed Otto package must run the same lane from the original records without importing an Astrid scheduler or launching a second parent.
 
 ### Proposed TD-5b consumer cases
 
@@ -146,6 +150,7 @@ The [contract](contract.md), [final cards](cards.md) and [test inventory](eviden
 - a known-red check with an owner and an unexpired entry does not refuse accept, and an expired one appears in its owner's queue;
 - each pulse flag, a tool fault to a role and an included project still queued each appear in exactly one role's queue;
 - the dispatcher and the pulse count the same open writers.
+- For the later consumer retirement, record the installed end-to-end canary, rollback rehearsal and deleted paths in [TD-8d](cards.md#astrid-worker-retirement). This is separate from the existing integrated review and D2 gate.
 
 
 
