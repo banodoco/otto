@@ -102,7 +102,7 @@ class BuiltinTemplateTests(unittest.TestCase):
 
     def test_shipped_manifests_and_common_shape(self):
         inventory = self.inventory()
-        self.assertEqual(set(inventory), {"standard", "loop"})
+        self.assertEqual(set(inventory), {"standard", "loop", "marketing"})
         self.assertEqual(inventory["standard"].documents, ())
         self.assertEqual(inventory["standard"].workstream,
                          PACKAGE_ROOT / "guidance/workstreams/plan.md")
@@ -164,7 +164,7 @@ class BuiltinTemplateTests(unittest.TestCase):
         ])
         self.add_research()
         inventory = self.inventory()
-        self.assertEqual(set(inventory), {"standard", "loop", "research"})
+        self.assertEqual(set(inventory), {"standard", "loop", "marketing", "research"})
         research = inventory["research"]
         self.assertEqual(research.workstream, self.root / "workstreams/research.md")
         self.assertEqual(research.anchor, "procedure")
