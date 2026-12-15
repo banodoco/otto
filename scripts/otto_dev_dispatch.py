@@ -175,20 +175,14 @@ def task_open(coord, task, p, status):
     return card is not None and not card.progress_closed
 
 
-# Projects whose proved work integrates on project/<project> and reaches main
-# only with its slice. Task dispatch's slice (#371) lands after the 0.5.0 tag,
-# so its proved repairs settle on the project branch (#174/7707995310).
-_PROJECT_INTEGRATION = {"organisation-templates", "software-development-template",
-                        "task-dispatch-and-flow"}
-
-
 def integration_branch(p):
     """Where a proved head lands. A repair branch only preserves the red head:
-    its candidate integrates where the card's own work does, on the project
-    branch for those projects and on main otherwise."""
+    its candidate integrates where the card's own work does. Every project's
+    work integrates on project/<project> and reaches main only with its slice,
+    so repairs land there (#174/7707995310, #174/7718810297)."""
     if p["branch"] != repair_branch(p):
         return p["branch"]
-    return "project/" + p["project"] if p["project"] in _PROJECT_INTEGRATION else "main"
+    return "project/" + p["project"]
 
 
 def landed_on_branch(coord, p, head, body):
@@ -201,6 +195,13 @@ def landed_on_branch(coord, p, head, body):
         _git(coord, "merge-base", "--is-ancestor", head, branch)
         return
     except WorkspaceError:
+        if p["branch"] == repair_branch(p):
+            # A slice may already have carried the repair to main.
+            try:
+                _git(coord, "merge-base", "--is-ancestor", head, "origin/main")
+                return
+            except WorkspaceError:
+                pass
         if p["project"] not in _OVERRIDABLE:
             raise
     landed = [l.split()[1] for l in body.splitlines()
@@ -222,12 +223,24 @@ def supersede(job, agent, args, coord, board, reserve, digest, p):
     stop, release = release_pair(job, args, board, reserve, digest)
     preserved = repair_branch(p)
 
-    def stopped(row):
-        require(row["phase"] == "testing" and row["head"] and not row["integration"],
+    def attempt_head(row):
+        # A launch refused after the author committed leaves an active row with
+        # no recorded head (#134/7717002647). Its candidate is the clone's task
+        # branch, which must differ from base and be preserved exactly.
+        if row["phase"] == "testing" and row["head"]:
+            return row["head"]
+        require(row["phase"] == "active" and not row["head"] and not row["reply"],
                 "only a red proof with a recorded head is superseded")
+        head = _git(job.path, "rev-parse", "refs/heads/" + job.permit.task_branch)
+        require(head != job.choice.base, "only a red proof with a recorded head is superseded")
+        return head
+
+    def stopped(row):
+        require(not row["integration"], "only a red proof with a recorded head is superseded")
+        head = attempt_head(row)
         match = re.fullmatch(re.escape(agent) + r"-pid-([1-9][0-9]*)", row["launch"] or "")
         require(match, "unknown worker identity")
-        confirm_statement(stop, f"Stopped red attempt {row['head']} preserved on {preserved}. "
+        confirm_statement(stop, f"Stopped red attempt {head} preserved on {preserved}. "
                                 "Repair continues under a new GO.")
         try:
             os.kill(int(match[1]), 0)
@@ -236,14 +249,15 @@ def supersede(job, agent, args, coord, board, reserve, digest, p):
         raise ValueError("worker PID present, retain custody")
 
     def cleared(_, row):
-        confirm_statement(release, f"Released red attempt {row['head']} after {stop['html_url']}")
+        head = attempt_head(row)
+        confirm_statement(release, f"Released red attempt {head} after {stop['html_url']}")
         status = observe(coord, args.role)
         require(task_open(coord, job.choice.task, p, status) and
                 status["tips"][str(board)] == release["html_url"], "reconcile current project")
         refs = remote_refs(coord, preserved, job.permit.task_branch)
-        require(refs.get("main") == status["main"] and refs.get(preserved) == row["head"]
+        require(refs.get("main") == status["main"] and refs.get(preserved) == head
                 and job.permit.task_branch not in refs, "head not preserved on the project branch")
-        require(_git(job.path, "rev-parse", "refs/heads/" + job.permit.task_branch) == row["head"],
+        require(_git(job.path, "rev-parse", "refs/heads/" + job.permit.task_branch) == head,
                 "retained head changed")
         guard(args)
         return release["html_url"]
@@ -358,6 +372,12 @@ def retire_empty(job, agent, args, coord, board, reserve, packet_digest):
         return sha256((row["launch"] or "unlaunched:" + row["operation"]).encode()).hexdigest()
 
     def no_worker(row):
+        if row["phase"] == "testing" and row["head"] == choice.base \
+                and row["reply"] == f"local-{args.reserve}-{choice.base}":
+            # The author made no commit, yet the row recorded the base as its
+            # head (#135/7720779625). Nothing beyond base exists to retain.
+            require(not row["integration"] and not row["recovery"], "retain work or proof")
+            row = dict(row, phase="active", head=None, reply=None)
         require(not any(row[k] for k in ("head", "reply", "integration", "recovery")),
                 "retain work or proof")
         if row["phase"] == "taken" and row["launch"] is None:
