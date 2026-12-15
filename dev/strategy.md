@@ -17,6 +17,8 @@ Work can overlap whenever its recorded prerequisites permit. The [Templates join
 
 At the second-team rehearsal, distinguish a usable workflow from a usable machine. The queued [Workspace environments](projects/workspace-environments/plan.md) proposal would compare installed tools, sources and skill ownership across workspaces. Keep it outside current milestones and close it if the existing work covers the cases.
 
+The queued [agent test feedback](projects/agent-test-feedback/plan.md) proposal would verify what a fresh team actually does with a handover, then replay the same scenario after a correction. It adds no release gate.
+
 ## What a team gets to choose
 
 | Choice | Where a change belongs | Upgrade behaviour |
