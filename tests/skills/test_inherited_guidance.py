@@ -41,11 +41,13 @@ PACKAGE_DOCUMENTS = {
     "workstreams/hand-over", "workstreams/workspace-setup", "workstreams/milestones",
     "workstreams/release-lane-delivery",
     "workstreams/release-qualification",
+    "workstreams/declare-a-command",
 }
 PACKAGE_SKILLS = {
     "otto-leader", "otto-manager", "otto-orchestrator", "otto-worker",
     "otto-stand-up", "otto-find-workstream", "otto-improve", "otto-iterate",
     "otto-merge", "otto-plan", "otto-amend-plan", "otto-queue-sweep",
+    "otto-declare-a-command",
 }
 DECLARATION = """version = 1
 [workspace]
