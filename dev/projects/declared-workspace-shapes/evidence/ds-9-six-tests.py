@@ -2,14 +2,12 @@ import importlib.util, json, os, shutil, subprocess, sys
 from pathlib import Path
 
 spec = importlib.util.spec_from_file_location(
-    "r11proof",
-    "/private/tmp/bhm-ds9-work/dev/projects/declared-workspace-shapes/evidence/r1-1-proof.py")
+    "r11proof", str(Path(__file__).resolve().with_name("ds-9-rehearsal.py")))
 M = importlib.util.module_from_spec(spec); spec.loader.exec_module(M)
 
-SCRATCH = Path("/private/tmp/bhm-ds9-six-scratch")
-WITNESS = Path.home() / "ember/worktrees/marketing-witness"
+SCRATCH = Path(os.environ.get("DS9_SCRATCH", "/tmp/ds9-v050-six-scratch"))
 OLD_PIN = "2c444949cf8a691431345c2199ca7df08ca8b65c"
-CAND_HEAD = "959e16b37017b73bcdff4e5152e1b3153fe517db"
+CAND_HEAD = "31249c4d46c88c55825c4fba2be005d4b02bbcd2"  # exact v0.5.0 release base
 env = dict(os.environ)
 for k in ("PYTHONPATH", "PYTHONHOME", "PIP_TARGET", "PIP_PREFIX", "PIP_ROOT", "PIP_USER"):
     env.pop(k, None)
@@ -17,7 +15,15 @@ env.update({"PIP_DISABLE_PIP_VERSION_CHECK": "1", "PIP_NO_INDEX": "1", "SOURCE_D
 
 if SCRATCH.exists(): shutil.rmtree(SCRATCH)
 SCRATCH.mkdir(parents=True)
-builder = M.builder_python(SCRATCH, "/opt/homebrew/bin/python3.11", env)
+builder = M.builder_python(SCRATCH, shutil.which("python3.11") or "/opt/homebrew/bin/python3.11", env)
+WITNESS = SCRATCH / "witness"
+subprocess.run(["git", "clone", "--depth", "1",
+                "https://github.com/banodoco/astrid-marketing", str(WITNESS)],
+               cwd=SCRATCH, env=env, check=True)
+subprocess.run(["git", "fetch", "--depth", "1", "origin",
+                "ff9a8107951c5619404c9fd6dac80c02191f2b08"], cwd=WITNESS, env=env, check=True)
+subprocess.run(["git", "checkout", "ff9a8107951c5619404c9fd6dac80c02191f2b08"],
+               cwd=WITNESS, env=env, check=True)
 wheelhouse = SCRATCH / "wheelhouse"; wheelhouse.mkdir()
 old_source = SCRATCH / "old-source"; M.extract_tree(OLD_PIN, old_source, env)
 cand_source = SCRATCH / "cand-source"; M.extract_tree(CAND_HEAD, cand_source, env)
@@ -45,7 +51,7 @@ def run_tests(py, root):
 
 old_result = run_tests(old_py, old_copy)
 print("OLD six tests:", old_result, flush=True)
-json.dump({"old": old_result}, open("/private/tmp/bhm-ds9-six-result.json", "w"), indent=1)
+json.dump({"old": old_result}, open("/tmp/ds9-v050-six-result.json", "w"), indent=1)
 REPOINTED = '''
 """Front-door repoint of the six original Marketing tests (DS-9 rehearsal).
 Each test re-asserts its original semantic assertion through `otto check` /
@@ -187,5 +193,5 @@ p = subprocess.run([str(cand_py), "-m", "unittest", "tests.test_made_with_astrid
                    cwd=cand_copy, env=cand_env, capture_output=True, text=True)
 cand_result = {"exit": p.returncode, "tail": (p.stdout + p.stderr).strip().splitlines()[-4:]}
 print("CANDIDATE six tests:", cand_result, flush=True)
-json.dump({"old": old_result, "candidate": cand_result}, open("/private/tmp/bhm-ds9-six-result.json", "w"), indent=1)
+json.dump({"old": old_result, "candidate": cand_result}, open("/tmp/ds9-v050-six-result.json", "w"), indent=1)
 print("scratch kept:", SCRATCH)

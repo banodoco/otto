@@ -506,7 +506,7 @@ def patch_candidate_config(root, candidate_head):
     replacements = [
         ('commit = "2c444949cf8a691431345c2199ca7df08ca8b65c"',
          f'commit = "{candidate_head}"'),
-        ('tag = "v0.3.0"', 'tag = "v0.4.0"'),
+        ('tag = "v0.3.0"', 'tag = "v0.5.0"'),
         ('id = { source = "parent" }\n\n[kinds.project]',
          'id = { source = "parent" }\n'
          'fields = {Status = {type = "text", required = true}, '
