@@ -279,6 +279,29 @@ class EmptyRetirement(_LocalFixture):
             self.execute()
         self.assertEqual(inspect_handoffs(self.store), (self.row,))
 
+    def _set(self, **cols):
+        import sqlite3
+        db = sqlite3.connect(self.args.state_dir / "author-handoffs.sqlite3")
+        with db:
+            db.execute("UPDATE worker_handoffs SET " + ",".join(f"{k}=?" for k in cols) +
+                       " WHERE operation=?", (*cols.values(), self.row["operation"]))
+        db.close()
+
+    def test_testing_row_whose_head_is_the_base_retires_once(self):
+        self._set(phase="testing", head=self.base, reply=f"local-{self.args.reserve}-{self.base}")
+        out = self.execute()
+        self.assertEqual(out["retired"], self.row["operation"])
+        self.assertEqual(inspect_handoffs(self.store)[0]["phase"], "closed")
+
+    def test_testing_row_with_other_head_or_reply_is_retained(self):
+        for head, reply in (("c" * 40, f"local-{self.args.reserve}-{'c' * 40}"),
+                            (self.base, "local-999-" + self.base)):
+            with self.subTest(head=head, reply=reply):
+                self._set(phase="testing", head=head, reply=reply)
+                with self.assertRaisesRegex(ValueError, "retain work or proof"):
+                    self.execute()
+        self.assertEqual(inspect_handoffs(self.store)[0]["phase"], "testing")
+
     def test_never_launched_taken_row_retires_once(self):
         import sqlite3
         db = sqlite3.connect(self.args.state_dir / "author-handoffs.sqlite3")
@@ -703,7 +726,7 @@ class IntegrationBranchAndTestForms(unittest.TestCase):
     def test_task_dispatch_repairs_land_on_their_project_branch(self):
         for project, expected in (("task-dispatch-and-flow", "project/task-dispatch-and-flow"),
                                   ("organisation-templates", "project/organisation-templates"),
-                                  ("declared-transitions", "main")):
+                                  ("declared-transitions", "project/declared-transitions")):
             p = dict(project=project, row="X-1", branch=f"repair/{project}/X-1")
             self.assertEqual(dev.integration_branch(p), expected)
         self.assertEqual(dev.integration_branch(dict(project="task-dispatch-and-flow", row="X-1",
@@ -799,13 +822,21 @@ class TemplatesLandedOnBranch(unittest.TestCase):
             self.check(self.stale, f"Landed {self.landed}")
 
 
+    def test_a_repair_already_carried_to_main_has_landed(self):
+        other = dict(project="declared-transitions", row="R1.5", branch="repair/declared-transitions/R1.5")
+        git(self.root, "update-ref", "refs/remotes/origin/project/declared-transitions", self.other)
+        git(self.root, "update-ref", "refs/remotes/origin/main", self.landed)
+        dev.landed_on_branch(self.root, other, self.landed, "")
+        with self.assertRaises(dev.WorkspaceError):
+            dev.landed_on_branch(self.root, other, self.stale, "")
+
     def test_templates_repair_lands_on_its_project_branch(self):
         repair = dict(self.P, row="TM-2", branch="repair/organisation-templates/TM-2")
         self.assertEqual(dev.integration_branch(repair), "project/organisation-templates")
         self.check(self.landed, "", repair)
         self.check(self.stale, f"Landed {self.landed}", repair)
         other = dict(project="declared-transitions", row="DT-5", branch="repair/declared-transitions/DT-5")
-        self.assertEqual(dev.integration_branch(other), "main")
+        self.assertEqual(dev.integration_branch(other), "project/declared-transitions")
         self.assertEqual(dev.integration_branch(dict(other, branch="main")), "main")
 
 
@@ -863,7 +894,7 @@ class Supersede(unittest.TestCase):
 
         def reconcile(agent, *, observe_stopped, confirm_release):
             self.evidence = observe_stopped(dict(self.row)), confirm_release(None, dict(self.row))
-        self.job = Namespace(choice=Namespace(task="t/TD-5a", grant="go-1"), path=Path("/w"),
+        self.job = Namespace(choice=Namespace(task="t/TD-5a", grant="go-1", base="b" * 40), path=Path("/w"),
                              permit=Namespace(task_branch="task/task-dispatch-and-flow/TD-5a"),
                              reconcile=reconcile)
 
@@ -887,6 +918,28 @@ class Supersede(unittest.TestCase):
             self.run_it()
         self.kill.side_effect = None
         with self.assertRaisesRegex(ValueError, "PID present"):
+            self.run_it()
+
+
+class HeadlessSupersede(Supersede):
+    """A launch refused after the author committed leaves an active row with no
+    recorded head; the clone's task branch is the preserved candidate (#134/7717002647)."""
+
+    def setUp(self):
+        super().setUp()
+        self.row = dict(phase="active", head=None, reply=None, integration=None,
+                        launch="agent-pid-999999")
+
+    def test_refusals(self):
+        self.row["reply"] = "local-1-x"
+        with self.assertRaisesRegex(ValueError, "red proof"):
+            self.run_it()
+        self.row["reply"] = None
+        with patch.object(dev, "_git", return_value=self.job.choice.base):
+            with self.assertRaisesRegex(ValueError, "red proof"):
+                self.run_it()
+        self.refs["repair/task-dispatch-and-flow/TD-5a"] = "e" * 40
+        with self.assertRaisesRegex(ValueError, "not preserved"):
             self.run_it()
 
 
