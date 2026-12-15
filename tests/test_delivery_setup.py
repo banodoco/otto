@@ -51,7 +51,7 @@ class DeliverySetupTests(unittest.TestCase):
     def workspace(self, name, nested=False):
         repo = self.outer / name
         root = repo / "work" / "studio" if nested else repo
-        args = ["new", str(root), "--name", name]
+        args = ["new", str(root), "--name", name, "--template", "projects"]
         if nested:
             repo.mkdir()
             self.git(repo, "init", "-q")
@@ -71,8 +71,9 @@ class DeliverySetupTests(unittest.TestCase):
         config = root / "otto.toml"
         config.write_bytes(config.read_bytes() + b"\n# Local authored policy: retain our names.\n")
         if name == "different-studio":
-            config.write_bytes(config.read_bytes().replace(b'name = "projects"', b'name = "initiatives"')
-                               + b'\n[paths]\npipelines = "flows"\n')
+            renamed = config.read_bytes().replace(
+                b'[kinds.project]\nname = "projects"', b'[kinds.project]\nname = "initiatives"')
+            config.write_bytes(renamed + b'\n[paths]\npipelines = "flows"\n')
         self.commit(repo)
         return repo, root
 
@@ -133,6 +134,7 @@ class DeliverySetupTests(unittest.TestCase):
                 workspace = self.graph(root, "releases/current/briefs/continuing.md")
                 self.assertEqual(workspace.name, name)
                 if name == "different-studio":
+                    self.assertEqual(workspace.config.organisation.name, "projects")
                     self.assertTrue((root / "flows/delivery.toml").is_file())
                     self.assertEqual(next(k.label for k in workspace.record_kinds if k.name == "project"),
                                      "initiatives")

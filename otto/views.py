@@ -777,8 +777,7 @@ def workstream_index_views(root: Path, config, *, marker_prefix: str | None = No
         documents = discover_documents(root, config)
         roles = tuple(doc for doc in documents if doc.kind == "role"
                       and doc.root == root and doc.source_root == config.source_root)
-        shared_folder = (Path("workstreams") if config.source_root == Path("guidance")
-                          else Path("shared/workstreams"))
+        shared_folders = (Path("workstreams"), Path("shared/workstreams"))
 
         def render(root: Path, target: str, role: str | None, region: str) -> str:
             root = root.resolve()
@@ -789,14 +788,16 @@ def workstream_index_views(root: Path, config, *, marker_prefix: str | None = No
                     return quote(Path(os.path.relpath(doc.path, (root / target).parent)).as_posix(), safe="/")
                 # A workspace cannot link by a host-specific installed path.
                 return quote(doc.canonical_id, safe=":/-._~")
-            sections = role_sections(role, discover_documents(root, config), link=link)
+            sections = role_sections(role, discover_documents(root, config), link=link, root=root)
             content = sections[region] or ("None." if region in modern else "")
             return (before + f"<!-- {region}:start -->\n" + content
                     + f"\n<!-- {region}:end -->" + after)
 
-        def declaration(name: str, target: Path, folder: Path, role: str | None, region: str) -> View:
+        def declaration(name: str, target: Path, folders: tuple[Path, ...],
+                        role: str | None, region: str) -> View:
             target_name = target.as_posix()
-            return View(name, ((config.source_root / folder / "*.md").as_posix(),),
+            sources = tuple((config.source_root / folder / "*.md").as_posix() for folder in folders)
+            return View(name, sources,
                         target_name,
                         lambda root: render(root, target_name, role, region),
                         region, marker_prefix=marker_prefix)
@@ -807,14 +808,14 @@ def workstream_index_views(root: Path, config, *, marker_prefix: str | None = No
                 target = config.source_root / doc.relative
                 role = doc.relative.stem
                 views.append(declaration(f"workstream-index-{role}", target,
-                                         doc.relative.with_suffix(""), role, "workstreams"))
+                                         (doc.relative.with_suffix(""),), role, "workstreams"))
             for doc in roles:
                 target = config.source_root / doc.relative
                 role = doc.relative.stem
                 views.append(declaration(f"shared-workstream-index-{role}", target,
-                                         shared_folder, role, "shared-workstreams"))
+                                         shared_folders, role, "shared-workstreams"))
             views.append(declaration("shared-workstream-index", config.source_root / "README.md",
-                                     shared_folder, None, "shared-workstreams"))
+                                     shared_folders, None, "shared-workstreams"))
         for doc in roles:
             target = config.source_root / doc.relative
             role = doc.relative.stem
@@ -822,7 +823,8 @@ def workstream_index_views(root: Path, config, *, marker_prefix: str | None = No
             if any(contains(live, region) for region in modern):
                 for region in modern:
                     views.append(declaration(f"{region}-{role}", target,
-                                             Path("."), role, region))
+                                             (Path("."), doc.relative.with_suffix(""), *shared_folders),
+                                             role, region))
         errors = []
         for view in views:
             try:

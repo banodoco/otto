@@ -15,6 +15,8 @@
 
 Work can overlap whenever its recorded prerequisites permit. The [Templates joins](releases/organisations.md#joins-with-the-dispatch-mechanism) let guidance and catalogue work start on isolated candidates before D1 while keeping integration and qualification behind it. The schedule uses observable milestones. No calendar date, new launch or package version follows from a priority.
 
+At the second-team rehearsal, distinguish a usable workflow from a usable machine. The queued [Workspace environments](projects/workspace-environments/plan.md) proposal would compare installed tools, sources and skill ownership across workspaces. Keep it outside current milestones and close it if the existing work covers the cases.
+
 ## What a team gets to choose
 
 | Choice | Where a change belongs | Upgrade behaviour |

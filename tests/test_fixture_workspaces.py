@@ -140,7 +140,8 @@ class FixtureWorkspaceTests(unittest.TestCase):
         self.assertEqual({name: record.fields["Template"] for name, record in projects.items()},
                          {"launch-note": "standard", "try-message": "loop",
                           "standalone-note": "standard"})
-        self.assertEqual(set(discover_templates(workspace)), {"standard", "loop", "research"})
+        self.assertEqual(set(discover_templates(workspace)),
+                         {"standard", "loop", "marketing", "research"})
         self.assertEqual({path.parent.name for path in (self.root / "projects").glob("*/rounds.md")},
                          {"try-message"})
         self.assertEqual(self.invoke("views", "generate"), (0, "", ""))
