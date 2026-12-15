@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 import tomllib
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from otto import boards, cli, delivery
 from otto.config import load_workspace
@@ -85,19 +85,20 @@ class AdoptionTests(unittest.TestCase):
         self.assertEqual(config["delivery"], {
             "planning_ref": "refs/heads/main",
             "planning_origins": ["https://github.com/banodoco/otto.git", "https://github.com/banodoco/otto"]})
-        # The only tag observation here comes from the immutable M2 receipt.
-        # This previews the candidate without contacting a remote or changing the pin.
-        closure = json.loads((self.root / "releases/workspace-delivery/evidence/closure.json").read_text())
-        published, = [c["publication"] for c in closure["claims"] if "publication" in c]
-        pin = {"commit": published["tag_commit"], "tag": published["tag"]}
+        # The dev pin can advance independently of the archived M2 publication.
+        # Check the disposable copy and the offline preview against the checkout.
+        pin = tomllib.loads((SOURCE / "dev/otto.toml").read_text())["otto"]
         self.assertEqual(config["otto"], pin)
-        with patch.object(cli, "_verify_release_pin",
-                          side_effect=lambda commit, tag: self.assertEqual(dict(commit=commit, tag=tag), pin)):
+        with patch.object(cli, "_verify_release_pin") as verify:
             preview = delivery.delivery_setup(
                 self.repo, self.root, release="organisations", lane="templates", projects=PROJECTS,
                 owner="README.md", intake="agent/triage.md", candidate=True, **config["delivery"])
+        # Delivery observes the package and setup rechecks it before previewing.
+        self.assertEqual(verify.call_args_list, [call(pin["commit"], pin["tag"])] * 2)
         self.assertEqual(preview["refusals"], [])
         self.assertEqual(preview["effects"], [])
+        self.assertEqual(preview["package"]["declared_pin"], pin)
+        self.assertEqual(preview["package"]["verified_tag_commit"], pin["commit"])
         self.assertEqual(preview["package"]["qualification"], "candidate")
         views, errors = load_views(workspace)
         self.assertEqual(errors, [])
@@ -183,8 +184,12 @@ class AdoptionTests(unittest.TestCase):
                                 f"The Templates orchestrator reports at {cadence} under the accepted brief.\n")
             self.otto("skills", "build")
             changed = self.role("orchestrator")
-            self.assertIn("(otto:settings#check-in-cadence) (default)", changed)
-            self.assertIn("(workspace:otto-dev:settings#check-in-cadence) (workspace override)", changed)
+            settings_section = changed.split("## Settings you use\n", 1)[1]
+            self.assertCountEqual(
+                [line for line in settings_section.splitlines() if "#check-in-cadence)" in line],
+                ["- [Check-in cadence](otto:settings#check-in-cadence) (default)",
+                 "- [Check-in cadence](workspace:otto-dev:settings#check-in-cadence) (workspace override)"],
+            )
             self.assertIn(cadence, self.guide("workspace:otto-dev:settings"))
             self.assertEqual(plan_schedule(binding, json.loads(slots.read_text())), plan)
             self.assertEqual(plan.to_dict()["native_installation"], "unsupported")
