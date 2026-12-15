@@ -12,7 +12,7 @@
 
 **Dispatcher:** Unassigned. Proposed role `fleet-operations-manager`.
 
-**First handoff:** The release lead names the accountable sessions, records review and cost limits, then verifies FQ-0. Prepare routing and perform the offline preflight before any automated grant. Do not assign a worker to bootstrap its own authority.
+**First handoff:** The release lead names the accountable sessions, records review, capacity and time limits, then verifies FQ-0. Prepare routing and perform the offline preflight before any automated grant. Do not assign a worker to bootstrap its own authority.
 
 ## How to run it
 
@@ -34,7 +34,7 @@ The delivery graph declares membership. It does not enforce cross-project prereq
 | [Managed worker retirement](../../../projects/managed-worker-retirement/tasks.md) | RT-1 replays synthetic health signals against the [stop policy](../retirement.md). | RT-2 needs WS-3 and the reviewed identity. RT-3 needs GH-2, LB-3 and SR-2. RT-4 uses AW-3 and simulated provider outcomes. |
 | [AWS worker environment](../../../projects/aws-worker-environment/tasks.md) | AW-1 prepares the offline [AWS plan](../aws.md). | AW-2 uses the installer fixture from FQ-1. AW-3 consumes the reviewed WS-1 contract. AW-4 needs the RT-3 decision interface. |
 
-Run the independent starts in parallel when capacity permits. Use one worker per substantial outcome, with a separate verifier for joined evidence. Keep the existing DeepSeek receiver experiment as input, record its exact accepted diff and rerun its tests. The experiment has no custody of this lane. Use metered model estimates and the approved routes at dispatch.
+Run the independent starts in parallel when capacity permits. Use one worker per substantial outcome, with a separate verifier for joined evidence. Keep the existing DeepSeek receiver experiment as input, record its exact accepted diff and rerun its tests. The experiment has no custody of this lane. Use approved routes at dispatch. Capture usage for later analysis.
 
 **Critical path.** Start the consumer fixture on day one. Join cold launch with the session index for M0. M1 joins verified admission, off-machine logs, a durable work checkpoint, explicit recovery and controlled drain on the real Astrid command path. A slower receiver can hold that join. A shared read service and the first M1 rehearsal need only the board path. Finish the other expensive queries before M2. Keep paid compute off the local path.
 
@@ -42,12 +42,12 @@ Run the independent starts in parallel when capacity permits. Use one worker per
 
 - [Workspace environments](../../../projects/workspace-environments/plan.md) asks what can be prepared after a shell exists. Feed back missing capabilities to WE-1. Reuse the Astrid script now. No generic installer rewrite.
 - [Hosts and boards](../../../projects/agent-hosts-and-boards/tasks.md) supplies HB-2 read and delivery, HB-3 host lifetime, HB-4 health, HB-5 usage where available and HB-6 readiness. [Dispatch](../../../projects/task-dispatch-and-flow/tasks.md) owns admission and custody. Preserve [host handover rules](../../../hosts/README.md). [#383](https://github.com/banodoco/otto/pull/383) may change the handover.
-- Recheck [worker profiles #388](https://github.com/banodoco/otto/pull/388), [dispatch rules #391](https://github.com/banodoco/otto/pull/391) and [bounded autonomy #287](https://github.com/banodoco/otto/pull/287) before implementing any provider allowance or trigger policy. Remove any covered scope through the amendment procedure. A draft PR is not an installed dependency.
+- Recheck [worker profiles #388](https://github.com/banodoco/otto/pull/388), [dispatch rules #391](https://github.com/banodoco/otto/pull/391) and [bounded autonomy #287](https://github.com/banodoco/otto/pull/287) before implementing any provider capacity or trigger policy. Remove any covered scope through the amendment procedure. A draft PR is not an installed dependency.
 - [Astrid adoption](../../../projects/astrid-dev-adoption/plan.md) and [#389](https://github.com/banodoco/otto/pull/389) govern related consumer changes. Keep HB-9, TD-5b and SW-9 prerequisites intact where applicable. A new lane cannot move an incumbent, repin a workspace or retire an existing dispatcher.
 
 ## Lane check-in and handoff
 
-At each agreed check-in the orchestrator reconciles reservations with actual holders and provider inventory. Report the last completed milestone, open effects, spend or unknown charges, blockers and next actor. Recheck the relevant board cursors at handoff. Link each project head, proof, remaining claims and rollback. Preserve original IDs across resumes. A task row is the only progress record.
+At each agreed check-in the orchestrator reconciles reservations with actual holders and provider inventory. Report the last completed milestone, open effects, blockers and next actor. Recheck the relevant board cursors at handoff. Link each project head, proof, remaining claims and rollback. Preserve original IDs across resumes. A task row is the only progress record. Follow the [issue handoff and retrospective accounting rules](../issues.md) for SR-1, GH-2 and FQ-1c through FQ-3.
 
 Use project branches named `project/<project-slug>` from the exact agreed base at dispatch. Astrid implementation and tests stay in banodoco/astrid-dev. Work against a disposable candidate until consumer release authority is recorded. Link the exact change set to this lane. Startup owns the attempt contract, log backup owns the session tree and archive manifest, recovery owns work checkpoints, retirement owns stop decisions and AWS owns the provider calls. Qualification consumes these public interfaces. Reprove the affected joins if a shared interface changes.
 
@@ -55,7 +55,7 @@ Use project branches named `project/<project-slug>` from the exact agreed base a
 
 Follow the [retirement policy](../retirement.md) and [AWS checklist](../aws.md).
 
-Pause new grants on ambiguous custody, lost coordinator state, unavailable authorization or uncertain budget. Reconcile outstanding effects before retry. A timeout is a health signal. Require confirmed release or transfer, fresh admission and a new generation for a successor. Leave an unknown original receipt unresolved until readback establishes the outcome. Never deliver an old envelope to a successor. Drain and reconcile costs on cancellation.
+Pause new grants on ambiguous custody, lost coordinator state, unavailable authorization or unverified capacity. Reconcile outstanding effects before retry. A timeout is a health signal. Require confirmed release or transfer, fresh admission and a new generation for a successor. Leave an unknown original receipt unresolved until readback establishes the outcome. Never deliver an old envelope to a successor. Drain and verify shutdown on cancellation.
 
 ## Relationships
 

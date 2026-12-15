@@ -8,15 +8,15 @@
 
 **Prior art:** [Admission](../../../otto/dispatch_admission.py) expects an intended worker. The [OMP controller](../../../otto/hosts/omp_controller.py) owns a private 17.4.0 process and requires a stopped predecessor for resume. [Workspace environments](../workspace-environments/plan.md) owns the readiness comparison once a shell exists.
 
-**Approach:** Add an explicit fresh-start path if the selected adapter lacks one. Keep controller resume strict. Start with a Linux process driver and a fake provider. Reconcile worker profiles and allowance rules with the lane before adding settings. A workload receives scoped, expiring access to its assignment. Keep personal sign-ins and provider master credentials outside the image.
+**Approach:** Add an explicit fresh-start path if the selected adapter lacks one. Keep controller resume strict. Start with a Linux process driver and a fake provider. Reconcile worker profiles and capacity rules with the lane before adding settings. A workload receives scoped, expiring access to its assignment. Keep personal sign-ins and provider master credentials outside the image.
 
 **Challenge:** Planning review, 15 December 2026. A fresh worker has no predecessor. Accepted the recommendation to test this separately and to keep provider liability open after a worker frees its slot.
 
-**Proof and limits:** Demonstrate one launch under duplicate requests, no unauthorized start, no copied login and no second billable operation after a lost reply. Keep unsettled spend visible until cleanup is confirmed. The joined result remains unproved.
+**Proof and limits:** Demonstrate one launch under duplicate requests, no unauthorized start, no copied login and no second launch after a lost reply. Track outstanding operations until cleanup is confirmed. The joined result remains unproved.
 
 **Review rounds:** Pending — Recommend one RS1 round before two consumers depend on identity and one final round for cleanup. Record the agreed allowance before dispatch.
 
-**Run start:** Pending — No lane appointment or live change. Record the authorized scope, holder, budget and actual base at start.
+**Run start:** Pending — No lane appointment or live change. Record the authorized scope, holder, review limits and actual base at start.
 
 ## Owner decisions
 

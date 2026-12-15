@@ -20,7 +20,7 @@ Deliver repeatable infrastructure definitions, a Linux x86_64 image, preview, pr
 
 [Astrid’s EC2 recipe](https://github.com/banodoco/astrid-dev/blob/41cf5e5eeb796aeaaeba413f92ebfb6995484539/env/dev/README.md#L5-L19) assumes an existing host. [Workspace environments](../workspace-environments/plan.md) covers preparation once a shell exists. [ECS RunTask](https://docs.aws.amazon.com/AmazonECS/latest/APIReference/API_RunTask.html) documents launch tokens and eventual consistency.
 
-Choose one small AWS implementation behind the worker contract. Compare standalone tasks with existing EC2 capacity at preview. Account for fixed network, storage and logging costs before creating resources. Require an explicit deployment manifest and a no-credential local preview. Keep owned infrastructure distinct from shared dependencies.
+Choose one small AWS implementation behind the worker contract. Compare standalone tasks with existing EC2 capacity at preview. List persistent network, storage and logging resources before creating resources. Require an explicit deployment manifest and a no-credential local preview. Keep owned infrastructure distinct from shared dependencies.
 
 ## Sequence and readiness
 

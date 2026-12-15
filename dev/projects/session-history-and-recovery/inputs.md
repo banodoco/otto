@@ -16,7 +16,7 @@
 
 **Review rounds:** Pending — Recommend one final round for recovery and private data access. Join WS-1 at its existing review. Record the agreed allowance before dispatch.
 
-**Run start:** Pending — No lane appointment or live change. Record the authorized scope, holder, budget and actual base at start.
+**Run start:** Pending — No lane appointment or live change. Record the authorized scope, holder, review limits and actual base at start.
 
 ## Owner decisions
 

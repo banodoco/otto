@@ -28,11 +28,11 @@ RT-1 → RT-2 → RT-3 → RT-4 → R. Begin with synthetic observations while s
 
 ## Interfaces and handoff
 
-WS-3 owns the allowance and SR-3 owns the successor. This project returns a decision, the exact old generation, outstanding effects, checkpoint or loss evidence, provider operation IDs and an unresolved or settled cost record. The AWS driver implements the stop and readback calls. Other providers may implement the same contract.
+WS-3 owns capacity and SR-3 owns the successor. This project returns a decision, the exact old generation, outstanding effects, checkpoint or loss evidence, provider operation IDs and observed usage intervals. The AWS driver implements the stop and readback calls. Other providers may implement the same contract.
 
 ## Completion
 
-Demonstrate zero false stops in the quiet-worker suite, bounded detection of owned orphans, one logical stop per eligible attempt, no stale effect after replacement and an explicit unresolved balance on incomplete evidence. Show stopped capacity, remaining charges and time spent idle separately.
+Demonstrate zero false stops in the quiet-worker suite, bounded detection of owned orphans, one logical stop per eligible attempt, no stale effect after replacement and explicit gaps on incomplete evidence. Show stopped capacity, retained resources and time spent idle separately.
 
 ## Relationships
 

@@ -10,13 +10,13 @@
 
 **Approach:** Use a deterministic policy with an explanation for every decision. The [decision table](../../releases/managed-workers/retirement.md) distinguishes quiet, suspect, idle, expired and confirmed exit. Keep an independent absolute deadline for disposable compute. A policy-driven cancellation can interrupt work only when that consequence was explicitly accepted at launch.
 
-**Challenge:** Planning review, 15 December 2026. Accepted a separate pre-stop check under the lifecycle lock. A silent worker can be waiting on a long tool call. A stopped process can still have an outstanding provider job. Never infer task release, machine exit or zero spend from the others.
+**Challenge:** Planning review, 15 December 2026. Accepted a separate pre-stop check under the lifecycle lock. A silent worker can be waiting on a long tool call. A stopped process can still have an outstanding provider job. Never infer task release, machine exit or remote job completion from the others.
 
-**Proof and limits:** Demonstrate zero false stops in the quiet-worker suite, bounded detection of owned orphans, one logical stop per eligible attempt, no stale effect after replacement and an explicit unresolved balance on incomplete evidence. Show stopped capacity, remaining charges and time spent idle separately. The joined result remains unproved.
+**Proof and limits:** Demonstrate zero false stops in the quiet-worker suite, bounded detection of owned orphans, one logical stop per eligible attempt, no stale effect after replacement and explicit gaps on incomplete evidence. Show stopped capacity, retained resources and time spent idle separately. The joined result remains unproved.
 
-**Review rounds:** Pending — Recommend one final round for false stops, hard cancellation and cost reconciliation. Record the agreed allowance before dispatch.
+**Review rounds:** Pending — Recommend one final round for false stops, hard cancellation and inventory reconciliation. Record the agreed allowance before dispatch.
 
-**Run start:** Pending — No lane appointment or live change. Record the authorized scope, holder, budget and actual base at start.
+**Run start:** Pending — No lane appointment or live change. Record the authorized scope, holder, review limits and actual base at start.
 
 ## Owner decisions
 

@@ -16,11 +16,11 @@
 
 **Review rounds:** Pending — Recommend one final joined round before external actions. Qualify any later change to common code again. Record the agreed allowance before dispatch.
 
-**Run start:** Pending — No lane appointment or live change. Record the authorized scope, holder, budget and actual base at start.
+**Run start:** Pending — No lane appointment or live change. Record the authorized scope, holder, review limits and actual base at start.
 
 ## Owner decisions
 
-- [ ] FQ — Confirm the exact AWS candidate, account, time and spend limits and teardown owner at M3. Keep adoption separate.
+- [ ] FQ — Confirm the exact AWS candidate, account, size and time limits and teardown owner at M3. Keep adoption separate.
 
 ## Source identities
 

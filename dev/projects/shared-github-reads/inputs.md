@@ -16,7 +16,7 @@
 
 **Review rounds:** Pending — Recommend one final round focused on scope isolation and fresh confirmation. Record the agreed allowance before dispatch.
 
-**Run start:** Pending — No lane appointment or live change. Record the authorized scope, holder, budget and actual base at start.
+**Run start:** Pending — No lane appointment or live change. Record the authorized scope, holder, review limits and actual base at start.
 
 ## Owner decisions
 
