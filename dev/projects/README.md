@@ -32,7 +32,7 @@ The [workspace delivery release](../releases/workspace-delivery.md) closed with 
 
 ## Queued follow-up
 
-**[Recursive workstreams](recursive-workstreams/plan.md)** lets authors add a procedure under another procedure. Roles and workstreams list their immediate children automatically. No release or lane is allocated.
+**[Recursive workstreams](recursive-workstreams/plan.md)** lets authors add a procedure under another procedure. Roles and workstreams list their immediate children automatically. Includes adoption in Second Renaissance Man, Astrid Marketing and Astrid Dev. No release or lane is allocated.
 
 **[Workspace environments](workspace-environments/plan.md)** asks whether a particular machine can run the assigned work. Compare the host, skill and template evidence before building anything. The [Astrid handoff](astrid-dev-adoption/plan.md#environment-handoff) records which parts can move today and which must stay local. No release or lane is allocated.
 

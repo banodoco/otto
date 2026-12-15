@@ -8,7 +8,7 @@
 
 **Owner:** Unassigned
 
-**Estimate:** 4–6 person-days including tests, documentation and one review.
+**Estimate:** 8–13 person-days including three migrations and review.
 
 **Waiting on:** Implementation start and accountable session assignment.
 
@@ -29,11 +29,13 @@ Every procedure belongs to Artist. From Three.js, follow linked breadcrumbs back
 
 ## Existing work and decision
 
-Reuse [TM-5](../organisation-templates/tasks.md), the selected document inventory and its parent and child identities. Resolve folder relationships and explicit parents once. Keep specialization via `extends` independent. See [planning evidence](inputs.md#planning-evidence) for compatibility rules. Exclude execution ordering, permission inheritance, bulk moves and consumer upgrades.
+Reuse [TM-5](../organisation-templates/tasks.md), the selected document inventory and its parent and child identities. Resolve folder relationships and explicit parents once. Keep specialization via `extends` independent. See [planning evidence](inputs.md#planning-evidence) for compatibility rules. Keep execution order in authored instructions. Do not infer permissions or turn references into executable skills. Adopt the convention across all existing guidance in Second Renaissance Man, Astrid Marketing and Astrid Dev. See the [migration plan](migration.md).
+
+A leaf needs only a file. Create its matching directory on first use. Inside guidance trees, an underscore-prefixed directory such as `_examples/` or `_scripts/` holds supporting material. Never descend into it to infer workstreams. Links and intentional resource packaging still work. Apply the same rule to role-owned and shared workstreams.
 
 ## Sequence and readiness
 
-After start, pin the current base and begin [RW-1](tasks.md). Establish discovery before changing the readers. Compare legacy output before and after the change. The project is independent of release scheduling. No active lane or package publication is assumed.
+After start, pin the current base and begin [RW-1](tasks.md). Establish discovery before changing the readers. Compare legacy output before and after the change. The project is independent of release scheduling. Prepare the release after review, then migrate each consumer independently on a compatible immutable pin.
 
 ## Interfaces and handoff
 
@@ -43,4 +45,4 @@ CLI guidance and generated skills must work without editing the parent. For GitH
 
 ## Completion
 
-On a disposable Artist workspace, add Three.js, then a sibling, move one and remove both. Verify the exact lists, ancestry and search results after each change. Compare CLI, skills and refreshed Markdown, including relative links. A second refresh produces no diff. Record the candidate, commands, results, regression evidence and review disposition in [tasks](tasks.md). No live workspace edits.
+On a disposable Artist workspace, add Three.js, then a sibling, move one and remove both. Verify the exact lists, ancestry and search results after each change. Compare CLI, skills and refreshed Markdown, including relative links. A second refresh produces no diff. Record the candidate, commands, results, regression evidence and review disposition in [tasks](tasks.md). Repeat on clean checkouts of the three adopted revisions. Completion requires all three migrations landed and verified, with rollback evidence. Record any pending release or merge as outstanding.
