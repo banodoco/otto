@@ -1,0 +1,45 @@
+version = 1
+name = "project-new"
+description = "Create a standard draft pack without allocation or custody"
+arguments = [
+  { name = "project", type = "string", position = 1, required = true },
+  { name = "title", type = "string", position = 2, required = true },
+]
+
+# The local reader resolves a vacant canonical project directory and supplies
+# the three UTF-8 documents from project_template_files. Paths never come from flags.
+[state]
+reader = "software.lifecycle"
+
+[authority]
+actor = { state = "actor" }
+allowed = { state = "allowed" }
+roles = ["planner", "dispatcher", "orchestrator", "manager"]
+source = "templates/dispatch/project-new.toml#authority"
+
+[[guards]]
+id = "project-identity"
+builtin = "field-in"
+source = "templates/dispatch/project-new.toml#project-identity"
+inputs = { record = { state = "evidence" }, field = { literal = "project" }, values = [{ arg = "project" }] }
+
+[[guards]]
+id = "vacant"
+builtin = "field-in"
+source = "templates/dispatch/project-new.toml#vacant"
+inputs = { record = { state = "evidence" }, field = { literal = "occupancy" }, values = { literal = ["vacant"] } }
+
+[[effects]]
+id = "inputs"
+builtin = "record-template"
+inputs = { path = { state = "pack.inputs.path" }, template = { state = "pack.inputs.text" } }
+
+[[effects]]
+id = "tasks"
+builtin = "record-template"
+inputs = { path = { state = "pack.tasks.path" }, template = { state = "pack.tasks.text" } }
+
+[[effects]]
+id = "plan"
+builtin = "record-template"
+inputs = { path = { state = "pack.plan.path" }, template = { state = "pack.plan.text" } }

@@ -33,7 +33,9 @@ A fresh agent starts at the selected workspace's front door and configuration. U
 
 The release lead inventories the served and candidate identities, existing projects, unfinished work, outstanding issues/PRs, dependencies and user promises. Reuse accepted scope and decisions. Resolve each relevant carry or input to existing work, a bounded proposed change, deferral or a named decision; do not assume every issue belongs to the release. Use [Plan](plan.md) for a genuinely new or changed project.
 
-Prepare the release master before any work starts: intent and included scope, hard joins and cut line, evidence-backed qualification bar, required publication/adoption gates, and decisions still reserved to the owner. Group projects into lanes only where shared surfaces, pins, capacity or dependencies justify coordination. Propose the smallest useful grouping; a small release can combine lead and orchestrator explicitly. The owner accepts scope and run authority; a prepared record/branch/board is not a launched run. Record acceptance once at its canonical home and link it below. Do not ask again for an already sufficient authorization.
+Divide the release with the owner. Group projects where shared surfaces, pins, capacity or dependencies need coordination. For each boundary agree what one lane must deliver before another can proceed, who proves it and what can run independently. A small release can combine Lead and orchestrator explicitly.
+
+Record the commitment, allocation, cut line, qualification bar, publication and adoption gates and reserved decisions in the release master. Link the owner's actual scope and start decisions from each brief. If work moves between lanes, confirm the owner's authority for the move, update both briefs and [hand over](hand-over.md) the existing assignment. Preserve holders, history and review limits.
 
 Use the following homes, resolving their concrete paths and relations from the workspace's actual configuration rather than inventing file or CLI names. The opt-in [delivery composition](../../templates/delivery/README.md) provides the default `releases/<release>.md` master, `releases/<release>/briefs/<lane>.md` brief, and existing canonical project packs (`plan.md`, `inputs.md`, `tasks.md`). Honor compatible local declarations and names; a continuing lane can retain its original path. With the default delivery pipeline, `otto pipeline show delivery release:<release>` inspects declared structure, not authority or live readiness.
 
@@ -63,16 +65,11 @@ Use the accepted [workspace setup](workspace-setup.md) and [delivery composition
 
 The creator follows [Start a session](start-session.md) and prepares the actual role/workstream, selected brief/card and creator identity; place durable scope, settings and decisions in the records rather than duplicating them in prompts. Include exact run/repository/ref and board, allowed work, owner/go limits, proof owner/venue, and the return receipt. Use [boards](boards.md) for its canonical header, sender/receiver identities, message IDs, replies, cursors and authority checks. Record actual start/resume confirmation, not merely a sent prompt. Reuse existing boards and sessions on resume.
 
-| Selected host arrangement | Launch and return boundary |
-| --- | --- |
-| Owner-launched continuing manager or lane orchestrator | Creator supplies the ready-to-paste launch and actual setup/checks. Owner launches, or the named authenticated interface performs an explicitly authorized start; record the returned session and first STATUS. |
-| Manager hosting bounded Codex/Claude workers | Use the supported host binding in [Orchestrator](../roles/orchestrator.md#use-codex-from-claude-cloud) and [Manager](../roles/manager.md#steps); check the actual login, tools, scope and proof path. Host remains accountable when it owns the run; delegates return their bounded work. |
-| Codex-app manager with ChatGPT task chats | Owner opens the manager thread; manager uses the authorized account and actual desktop/browser binding, confirms the chosen mode via [session mode](start-session.md#check-session-mode) and [settings](../settings.md#chatgpt-session-modes), reserves one card, opens one fresh normal web chat and records its identity/branch. Use the workspace's named shared-browser lease; wait without holding it or opening duplicate sessions. The chat returns candidate proof on the manager's board; manager proves in its checkout when the chat lacks an executable venue. Review chats are separate read-only nonauthors only when declared. |
-| Separate Codex Cloud / other supported host | Use the actual environment binding and [board liveness procedure](boards.md#check-ins-and-liveness). Verify start, read/write/return and any claimed wake path end to end; Git access or a session URL alone proves neither. |
+Resolve the actual host, model and effort through [session bindings](start-session.md#resolve-bindings), the [run binding reference](start-session/run-bindings.md) and [settings](../settings.md). Keep provider instructions with the selected host. Confirm [session mode](start-session.md#check-session-mode), permissions, capacity, exclusive use of shared resources and the proof venue. A delegate without an executable venue returns its candidate to the named proof owner. Use [board liveness](boards.md#check-ins-and-liveness) to verify delivery, response and any claimed wake path. For unsupported starts or wakes, report BLOCKED and name the manual receiver, session, brief, ref and exact next action.
 
-Bind actual model IDs and effort through [resolve bindings](start-session.md#resolve-bindings), the [run binding reference](start-session/run-bindings.md) and workspace [settings](../settings.md), never from a guessed route name. The host-specific mechanics, account permissions, cadence, chat cap, lease, exact tool arguments and proof commands belong to the selected binding/settings or environment reference, not release-wide defaults. The Codex-app start/resume handoff includes verifying that the prompt reached the intended chat and recording its response; a sent comment, scheduler tick or browser click alone is not delivery. An unavailable host/mode/tool or unverified unattended wake produces a precise BLOCKED and authorized manual launch/resume instructions (role, current brief, session/ref and exact message). Continue foreground work if supported; do not invent an executor or claim unattended operation.
+The Lead hands the assigned orchestrator the accepted release, current brief, delegation, membership, board cursor and proof and host bindings. Verify the orchestrator's first STATUS or exact blocker. The orchestrator passes the same evidence and narrower scope to the receiver named in the brief and verifies the response.
 
-For the lane startup itself, the lead gives the assigned orchestrator the accepted release and canonical lane brief, actual delegation, membership, board/cursor and proof/host bindings. The orchestrator returns its observed first STATUS or exact BLOCKED to the lead; no duplicate lead or lane writer. The orchestrator then assigns each eligible project to its single accountable manager with the same evidence chain and a narrower scoped launch; each manager returns its observed first STATUS or blocker. For a combined role, record the combined responsibility in one actual session. A new task is a further bounded handoff, not a new run.
+Where the brief assigns one dispatcher across projects, it performs the delegated manager duties below for all of them. The orchestrator issues scoped grants within its delegation. Only the dispatcher handles worker starts on that route. Do not start parallel managers or infer a grant from readiness. Otherwise use each project's single accountable manager. A new task is a bounded handoff within the run.
 
 The manager dispatches only a ready card: one outcome, exact repo/branch/base, allowed and excluded scope, dependencies and proof, limits, actual holder/session and return board. Reserve before launch, verify the holder's first STATUS and access. A worker follows its [role](../roles/worker.md) and [Iterate](iterate.md) where applicable, cuts the configured task branch from the accepted exact base or resumes the existing verified branch, adds commits only, and reports adjacent changes only if expressly allowed. Stop on a different head, custody conflict or prohibited edit. No author merges, ticks task progress, starts another card or commissions the project's review.
 
@@ -93,7 +90,61 @@ For project handoff, reconcile accepted tasks, dependencies, completion and revi
 
 ### 5. Check in, resume and replace
 
-Lead, orchestrator and continuing manager follow the agreed [check-in procedure](check-in.md#report-by-role) and [cadence settings](../settings.md#check-in-cadence) and [board procedure](boards.md#read-by-cursor). Read current governing records and boards by cursor, reconcile every assigned item's actual head, holds, reservations, checks and responses; act once, record the cursor and outstanding decisions. Workers post milestones, not an extra recurring loop. Distinguish a slow task from an environment failure, a quiet session from a stopped one, and an unconfirmed relay from delivery. Resolve the cause where it lives; follow the accepted liveness threshold and capacity rules, not a new polling engine.
+Use [Check in](check-in.md#report-by-role) and [message routing](coordination.md#message-routing). The [hourly default](../settings.md#check-in-cadence) guides continuing roles. The accepted run binding supplies the actual cadence and end condition. Reading or changing guidance schedules nothing. Workers report milestones.
+
+Read the release, lane and relevant project boards [by cursor](boards.md#read-by-cursor). Compare the last report with current decisions, holds, task rows, reservations, actual heads and proof. Report what changed, the cause or next diagnostic for a block, action taken, next actor and trigger, with links to evidence and the last processed cursors. Keep grants and addressed requests separate from STATUS. A routine update cannot authorise work or settle an ask.
+
+#### Lead check-in
+
+1. **Check every lane.** Compare promised handoffs with landings since the last report. Check competing reservations, changed dependencies and missing proof against the cut line. At wider checkpoints reconsider which outcome is most at risk and whether the evidence still covers it.
+2. **Act across lanes.** Resolve ordering and ownership within delegation. Record one ruling in the master with the affected lanes, exact prerequisite, next actor and verification trigger. Address the affected orchestrators through the agreed route. Take a changed promise, new permission or unapproved cost to the owner with a recommendation.
+3. **Verify the effect.** At the trigger inspect the supplier's actual integrated revision and proof, then the consumer's execution branch, readiness and dispatcher disposition. Check that the collision or wait cleared for the right holder. An acknowledgment alone leaves the dependency unresolved. If the check fails, keep dependent work stopped, name who can clear the remaining cause and when to check again.
+
+#### Lane check-in
+
+Run the **hourly parallelism pass** from the accepted brief at the agreed cadence. The orchestrator checks changed rows and immediate consumers on the actual execution branches. Before a grant or [amendment](amend-plan.md), [check the assignment](packet-dispatch.md#check-the-assignment-before-dispatch) including prerequisites, route, proof, capacity and [shared writers](packet-dispatch.md#dependencies-and-shared-writers). Resolve local waits and advance disjoint, independently authorised work. Distinguish authorised, started, proved and landed work by the respective receipts.
+
+When a dependency is overdue, inspect the original request, replies and delivery evidence. If still unanswered, send **one addressed follow-up** to the responsible receiver with `reply_to` set to the original message ID. Give the missing result, impact, proposed action and next trigger. Check for that follow-up before retrying an uncertain send. If still blocked at the next check-in, link the same thread and route the unresolved cross-lane decision to the Lead. Keep the wait visible without repeating the request or relaunching the worker.
+
+#### Dispatcher reconciliation
+
+At each check-in and before reporting idle, reconcile **all assigned projects**, including siblings of a stopped project. Compare the brief and canonical tasks on the accepted revision with each execution branch. Match every grant and amendment to the task, base, allowed paths, holds, reservation, holder and attempt in the shared journal. Check actual processes and receipts. Give each grant one disposition with evidence and next actor. Account for reservations with missing or superseded grants too. Stop disputed effects and return discrepancies to the orchestrator.
+
+On reread retain the holder, attempt and consumed review rounds, including a HOLD. A replay creates no new grant, worker or review round. Reconcile uncertain delivery against the same journal before acting. A clone without that authority stays read-only. Report pushed, tested and landed heads separately.
+
+#### Quiet lane
+
+The last report showed a proof run in progress. At the next check-in its log has advanced on the same head, no decision is due and the dispatcher finds no independent grant waiting. Keep the holder. A one-line STATUS with the run link, next result due and processed cursor suffices. Send no request. If the session itself misses a report, [check its activity](check-in.md#recover-a-quiet-session) before intervening.
+
+#### Overdue dependency
+
+The client lane asked the data lane for the schema landing needed by the import project. The agreed checkpoint passed. The orchestrator checks the missing landing and the unanswered thread. It sends this single illustrative reply on the original board.
+
+```text
+run: example
+message_id: 5d96d163-c62d-4025-9d0c-08aee3b6ea31
+from: client-orchestrator
+from_session: example-client
+to: data-orchestrator
+to_session: example-data
+type: REQUEST
+reply_to: 664138a6-17a6-4d93-b697-60193b94a258
+
+The schema landing is overdue. Import proof is blocked. Please link the revision 2
+landing and compatibility result or identify the blocker by the next check-in.
+```
+
+The orchestrator advances the independent documentation project under its existing grant. The dispatcher accounts for both grants. Import stays blocked with its original holder. Documentation proceeds on disjoint paths. At the next slot there is still no answer. The orchestrator links the thread and asks the Lead to settle landing order, without sending a second reminder.
+
+The Lead sets the order within the agreed scope. Data must land revision 2 and prove compatibility before import resumes. At the landing the Lead checks the integrated revision and proof. If the client branch still uses revision 1, the wait remains. The orchestrator reconciles the branch with the holder. The Lead verifies the client now reads revision 2, the focused check passes and the dispatcher still shows the same reservation before reporting the dependency cleared.
+
+#### Engineering follow-up
+
+For an incident preserve the original failure, affected environment and candidate. [Diagnose and repair](green.md#diagnose-and-repair) the failing layer and repeat the affected check. A recovered fixture alone cannot prove product recovery. For a cost or performance claim [compare measurements](green.md#measure-and-reconcile-results) on an identified fixture and baseline and disclose limits.
+
+At the retrospective, trace recurring blocks to the responsible rule or capability. [Check current instructions](check-in.md#act-on-current-instructions) and find the existing task or backlog owner. Record a bounded correction with a regression case, a deferral with a trigger or a reason to decline. Route scope changes through [plan amendment](amend-plan.md).
+
+#### Resume and replace
 
 Follow [Hand over work](hand-over.md) and [preserve custody](../operating-contract.md#preserve-custody). Resume the same author/session when possible. Before replacing, the responsible creator confirms the outgoing actor cannot still write, and records the exact current task/project refs and why replacement is needed. A silent chat or unchanged branch alone is not proof of relinquished custody. If the original cannot safely be stopped or its head/custody cannot be established, wait on that scope and report the blocker.
 
@@ -101,7 +152,7 @@ Push and preserve in-flight work, or explicitly inventory local/unpushed work an
 
 ### 6. Qualify, publish or carry forward
 
-The lead receives project landing identities, integrated evidence and each remaining claim. Map each release promise to the exact candidate, evidence, verdict and accountable receiver for any missing/stale/limited result; reuse applicable project evidence and commission only missing qualification proof. Use the configured served baseline and complete required result identities where comparison is needed. Source reads, a cold prompt, a deterministic test, a real host response, an installed artifact and a verified unattended resume are different claims. An accepted documentary or task candidate does not prove a later one.
+Use [Release qualification and closure](release-qualification.md#procedure). The lead receives project landing identities, integrated evidence and each remaining claim. Map each release promise to the exact candidate, evidence, verdict and accountable receiver for any missing/stale/limited result; reuse applicable project evidence and commission only missing qualification proof. Use the configured served baseline and complete required result identities where comparison is needed. Source reads, a cold prompt, a deterministic test, a real host response, an installed artifact and a verified unattended resume are different claims. An accepted documentary or task candidate does not prove a later one.
 
 Freeze or identify the exact integrated candidate as the local bar requires. Separate project acceptance, package/release publication, installed artifact identity and actual consumer adoption. A version string, tag, reviewed PR or merged project does not establish qualification. Verify the immutable source-to-artifact mapping and actual authorized publication decision; do not move tags or consumer pins, turn on live automation, or spend without authority. Required missing/stale proof blocks qualification; explicitly record accepted limitations at the proper decision level. Use the selected workspace's accepted qualification/publication/carry procedure and guard when available; the lead remains the accountable receiver for missing claims. If the required guard or integrated proof does not exist, stop at that boundary rather than inventing a passing check or publication command. This page only hands off those decisions and evidence.
 

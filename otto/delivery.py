@@ -1,8 +1,9 @@
-"""RD-2: compose release delivery through the existing local setup boundary.
+"""Compose delivery setup and the optional software release commands.
 
 The project packs and any adopted release/lane records are inputs, not output
 of a migration. This module owns only the delivery-specific desired bytes and
-canonical selection; cli.preview_setup/apply_setup own every file effect.
+canonical selection. Setup uses cli.preview_setup/apply_setup. Finalization
+uses the transition runner and its snapshot-checked record writer.
 """
 from dataclasses import replace
 from pathlib import Path
@@ -80,13 +81,15 @@ def _record_paths(batch, refs):
     return paths
 
 
-def _new_records(workspace, batch, stage, release, lane, projects):
+def _new_records(workspace, batch, stage, release, lane, projects, *, software_release=False):
     for ref in (release, lane):
         if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", ref.id):
             raise ValueError(f"new delivery record requires a lowercase slug: {ref}")
     paths = {release: f"releases/{release.id}.md",
              lane: f"releases/{release.id}/briefs/{lane.id}.md"}
     replacements = {"release": release.id, "lane": lane.id,
+                    "draft_start": "" if software_release else "~~~markdown",
+                    "draft_end": "" if software_release else "~~~",
                     "projects": "\n".join(f"| includes-project | {ref} | included |" for ref in projects)}
     files = {}
     records, rows = list(batch.records), list(batch.relationships)
@@ -122,12 +125,13 @@ def _new_records(workspace, batch, stage, release, lane, projects):
 def delivery_setup(repo_root, workspace_root, *, release, lane, projects, owner, intake,
                    context=None, candidate=False, create_records=False,
                    reviewed_updates=None, preview_id=None,
-                   planning_origins=None, planning_ref=None):
+                   planning_origins=None, planning_ref=None, software_release=False):
     """Preview an explicit delivery selection, or apply the exact preview ID.
 
     Pass canonical identity strings, not titles. The default adopts existing
     records without regenerating them. create_records=True is only for new
-    records at the packaged paths (or a converged identical retry). Projects
+    records at the packaged paths (or a converged identical retry). Select
+    software_release=True to start the new release as a Draft. Projects
     must already exist, e.g. through templates.create_project. A changed
     otto.toml requires the caller's reviewed update in F-3's exact format.
     Context carries independently confirmed authority/custody references; this
@@ -179,7 +183,8 @@ def delivery_setup(repo_root, workspace_root, *, release, lane, projects, owner,
                 _regular_bytes(cli._setup_path(root, (Path(path).parent / name).as_posix()))
         files = {}
         if create_records:
-            batch, files = _new_records(workspace, batch, stage, release, lane, projects)
+            batch, files = _new_records(workspace, batch, stage, release, lane, projects,
+                                        software_release=software_release)
         canonical = _record_paths(batch, (release, lane, *projects))
         for ref, path in canonical.items():
             if path not in files:
@@ -229,3 +234,62 @@ def delivery_setup(repo_root, workspace_root, *, release, lane, projects, owner,
     if preview_id is not None:
         return cli.apply_setup(repo, root, files, preview_id=preview_id, **options)
     return cli.preview_setup(repo, root, files, **options)
+
+
+def software_release_transitions(workspace, *, evidence, publication):
+    """Select from transitions.register alongside the packaged delivery guards.
+
+    evidence(ref) returns a trusted StateRead of the current release-final
+    decision, approved Final SHA-256, canonical allocation, TD task states,
+    agreed bar, identities and qualification packets by milestone. The local
+    reader authenticates the cut, decision conditions, carry and receipts.
+    publication(ref, cut, receipt) verifies actual publication at the recorded
+    external locator. Only an explicit True confirms it. Neither command posts.
+    """
+    from .delivery_guards import _ref, _release_context, _verify_release
+    from .effects import record_from_template
+    from .transitions import Guard, Transition
+
+    declaration = ("transitions", "register")
+    observe = workspace.local_hook(evidence, declaration=declaration)
+    published = workspace.local_hook(publication, declaration=declaration)
+
+    def arguments(parser):
+        parser.add_argument("--release", required=True)
+        parser.add_argument("--base", required=True)
+
+    def finalize(current, args):
+        finals, records, index, sends = _release_context(current, args.base)
+        record = records[_ref(records, "release", args.release)]
+        path = record.source.path
+        if path in finals or record.fields.get("Record state") != "Draft":
+            return [f"{path}: select an editable Draft"]
+        draft = _regular_bytes(current.root / path).decode()
+        # Bind the template substitution to the live header identified by DS.
+        # The shared record writer compares the entire Draft again under lock.
+        line = record.field_locations["Record state"].line
+        lines = draft.splitlines(keepends=True)
+        if lines[line - 1].strip() != "**Record state:** Draft":
+            return [f"{path}:{line}: expected the Draft header"]
+        lines[line - 1] = lines[line - 1].replace("Draft", "Final")
+        final = "".join(lines)
+        _verify_release(current, records, index, record, final, sends, observe)
+        args.effect = record_from_template(current.root, path, final, previous=draft)
+        return []
+
+    def receipt(current, args):
+        finals, records, _, _ = _release_context(current, args.base)
+        record = records[_ref(records, "release", args.release)]
+        if record.source.path not in finals:
+            return [f"{record.ref}: supply a trusted base containing Final"]
+        if published(record.ref, record.fields["Cut"], record.fields["Publication receipt"]) is not True:
+            return [f"{record.ref}: verify the publication receipt for this cut"]
+        return []
+
+    return (
+        Transition("release-finalize", "Freeze the approved release record", arguments,
+                   guards=(Guard("release-decision", finalize),),
+                   effects=lambda current, args: (args.effect,)),
+        Transition("release-publication", "Verify publication separately from Final", arguments,
+                   guards=(Guard("publication-receipt", receipt),)),
+    )

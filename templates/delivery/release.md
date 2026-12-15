@@ -8,6 +8,20 @@
 
 **Release lead:** not assigned
 
+$draft_start
+**Record state:** Draft
+
+**Commitment:** pending
+
+**Cut line:** pending
+
+**Cut:** pending
+
+**Decision:** pending
+
+**Publication receipt:** pending
+$draft_end
+
 ## Relationships
 
 | Relation | Target | Role |
@@ -16,12 +30,38 @@
 
 ## Intent
 
-Record the accepted outcome and scope here. Organizational release identity is separate from the installed package version.
+Agree the commitment and cut line with the owner. Name the outcomes that must ship, what can move and who decides. Keep release identity separate from package versions.
+
+Software releases start in Draft. If the headers above appear as a fenced example, select the software binding before using them. Give the publication receipt a stable external location while publication is pending.
+
+For each lane link its brief and canonical projects. For each cross-lane dependency name the supplier, waiting consumer, required landing or proof, and the gate it controls.
 
 ## Rulings and readiness
 
-No owner GO, active custody or publication authority is established by this template.
+No owner GO, active custody or publication authority is established by this template. It sets no schedule. Link the actual decision, delegation, holds and accepted run binding here when available.
+
+## Lead check-in
+
+Use **Lead check-in** in `otto guidance show otto:workstreams/release-lane-delivery`. Compare each lane with the last report. Link the evidence for changes, including missed dependencies and contested reservations. Record the ruling, responsible actor, next trigger and expected result. Take changes to the commitment to the owner.
+
+At the trigger, check the landing and the consumer's readiness against the ruling. Link the result or name the remaining block and who acts next.
 
 ## Qualification and handoff
 
-Record the exact integrated candidate, evidence, remaining claims and receiving owner. Qualification is not established.
+For each promise, enter its milestone, claim, accountable receiver and requirement (`pass` or `owner-disposition`). Distinguish source checks, installed proof and live observations. Mark missing proof as pending or blocked. Link the results and limitations here. Cut identifies the exact integrated inputs, including any component or artifact pins.
+
+| Milestone | Claim | Receiver | Requirement |
+| --- | --- | --- | --- |
+
+## Carried work
+
+An outgoing row names this release under From. The receiving release shows the same row under its incoming work with its own identity under To. Use canonical references such as `task:client/T-1` or `project:client`. For an explicitly unassigned destination use `backlog` and cite its disposition under Received. Keep the continuation head, holds and reviews used against the original allowance. A row records evidence only. Use `project-move` separately for a whole-project transfer.
+
+| Item | From | To | Decision | Evidence | Remaining | Continuation | Reviews used | Received |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+
+## Final record and publication
+
+Obtain the owner's decision on the exact proposed Final bytes, cut, allocation and conditions. Close the delivery run separately. With the software binding selected, preview `otto transition release-finalize --release release:$release --base BASE --dry-run` against the trusted base. Apply the same command without `--dry-run` only with authority. Run the `release-final` check with the trusted PR base at integration.
+
+Final freezes this record. It grants no publication authority. After publication, use `otto transition release-publication --release release:$release --base BASE` with a base containing Final to verify the external receipt. Record adoption or service separately.

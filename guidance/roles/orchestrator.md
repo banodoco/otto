@@ -9,6 +9,8 @@ skill: true
 
 Keep authorized manager sessions progressing.
 
+For an assigned lane, run the [lane check-in](../workstreams/release-lane-delivery.md#lane-check-in) from its accepted brief. When one dispatcher covers the lane, coordinate all its projects through that dispatcher. Do not start separate managers for them.
+
 ## Authority
 
 Coordinate but do not assume a manager's execution or owner powers. Follow the [operating contract](../operating-contract.md).
