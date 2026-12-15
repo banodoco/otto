@@ -1,0 +1,51 @@
+# Managed workers
+
+**Release:** managed-workers
+
+**Status:** queued
+
+**Owner:** Unassigned
+
+**Release lead:** Unassigned
+
+**State:** Queued at the owner’s request on 15 December 2026. Outside the [current release order](README.md#release-order). No launch, appointments, review allocation, provider spend, package publication or consumer switch.
+
+## Outcome
+
+Give a team a way to send work from a GitHub issue to a disposable machine, inspect what the agent and its children did, and complete the task after the machine disappears. Start with Astrid Dev on Linux. Repeat the same path with Otto dev to find assumptions that belong in Astrid.
+
+The [fleet operations lane](managed-workers/briefs/fleet-operations.md) owns the joined result. It can start with disposable copies of both workspaces. Keep the existing dispatcher as the sole writer on live work. No current release waits on this proposal.
+
+## Scope and cut line
+
+The owner asked for a dedicated lane covering AWS setup, startup, issue-driven work, backups of the main thread and subagent logs, recovery and economical cleanup of idle, expired and likely dead machines. One orchestrator follows the whole outcome across seven projects. Split another lane only if a provider has its own team, schedule and independent qualification.
+
+M1 is the first usable local handover. M2 adds reusable operation and measured retirement. M3 is required to claim AWS readiness. A 50-machine production rollout, a second cloud implementation and any live Astrid version change are outside this cut. Keep the existing release order unchanged.
+
+## What counts as working
+
+| Milestone | Demonstration | Decision enabled |
+| --- | --- | --- |
+| M0 · First assignment | From a clean Linux home, prepare the selected Astrid sources twice, admit one intended worker, start a fresh private OMP process and correlate its native ID to the issue. Refuse a wrong role and an exhausted allowance before launch. | Debug setup and handoff without cloud access. |
+| M1 · First local pilot | Two isolated workers and a real OMP child. A receives a trusted request. B stays busy. Stop A after the durable receipt and checkpoint. Restore its main and child logs in a fresh home using the verified backup. Reconcile ownership, explicitly hand over unfinished work, admit a replacement and accept one result. Replay the old delivery and a late completion. Neither may affect B or the new holder. | A useful local pilot. Include the installer, receiver, checkpoints, authoritative task readback and cost record. |
+| M2 · Reusable candidate | Repeat the critical path on Otto dev with only workspace configuration changed. Simulate 50 concurrent workers, shared and distinct reads, a coordinator restart, a provider outage and simultaneous stop. Verify per-scope isolation, bounded demand, zero false idle stops, recovery of owned orphans and an explicit balance for unresolved charges. | Decide whether to qualify a particular immutable candidate for a cloud trial. |
+| M3 · Cloud proof | In one approved AWS account, deploy the reviewed stack and run two tasks with a hard spend and time limit, kill one, restore on a fresh machine, drain both and reconcile provider resources. Report actuals separately from estimates. | Qualifies that provider and image only. A 10-worker step and then 50 require evidence and a limit for each. |
+
+M0–M2 use local fixtures for GitHub, model and provider infrastructure with real Otto and OMP processes for the joined rehearsal. A simulated participant is not an OMP process. Preserve counts for each in the evidence. Report M3 as pending until a real trial. The local milestone may ship as a rehearsal independently. A claim of end-to-end cloud operation requires M3.
+
+## Boundaries and owner choices
+
+- **Otto** owns the reusable worker lifecycle, permission checks, shared observations, session index and evidence. Use the existing dispatch, host, delivery and safe-send contracts. Keep provider drivers replaceable. Start with one coordinator on persistent local storage.
+- **Astrid Dev** supplies the actual setup recipe, checkout list, workspace policy and verification commands. Include the optional installer change, tests and rollback as a consumer-owned patch. The lane tracks that patch and its disposition through [consumer adoption](README.md#consumer-decisions). The incumbent remains the only live writer during shadowing.
+- **The OMP adapter** owns native session capture, child discovery and wake transport. A normal issue label can suggest work. Only a trusted, addressed board message and the relevant Otto checks can act on an assignment.
+- **Provider policy** distinguishes active slots, GitHub request budgets and monetary allowances. A worker leaving its slot does not settle a running VM or model request. Record account, region, cap, deadline, allowed identities, teardown owner and emergency stop before any paid experiment. The credit forecast grants no spend.
+
+## Qualification record
+
+For each milestone retain immutable input revisions, installation and negative controls, elapsed times, usage by model, provider operations, attempts, custody changes, delivered IDs, task readback, cleanup and evidence links. Keep raw sessions private. Record what was simulated and what failed. The release lead closes only the demonstrated scope. Report consumer rehearsal, proposed patch, deployed switch and rollback separately.
+
+## Relationships
+
+| Relation | Target | Role |
+| --- | --- | --- |
+| has-lane | lane:fleet-operations | delivery |
