@@ -3,7 +3,9 @@
 The coordinator must already be verified clean and current. This checks recorded
 dependencies, not the underlying proofs, board authority or active custody.
 """
+from collections.abc import Mapping
 from pathlib import Path
+import json
 import re
 import subprocess
 
@@ -31,6 +33,36 @@ _PREPARATION = {
     (_TM, "TM-2"): ("X", "TM-2 permits isolated preparation before D1 after Shapes R closes.", _SHAPES),
 }
 _FINDINGS = {"R": r"R[0-9]*\.[0-9]+", "RS1": r"RS1\.[0-9]+"}
+
+# Recorded owner approvals (Lead ruling #132/7738230969): host.json carries
+# `owner_approvals = {"<project>:<row>": "<#174 comment URL>"}`. The cloud
+# Lead posts as AstridPseudon, local sessions as peteromallet; both are the
+# recorded approval identities, any other author fails closed.
+_OWNER_APPROVERS = {"peteromallet", "AstridPseudon"}
+_OWNER_URL = re.compile(r"https://github\.com/banodoco/otto/issues/174#issuecomment-(\d+)")
+
+
+def _fetch_github_comment(comment_id):
+    try:
+        out = subprocess.run(
+            ["gh", "api", f"repos/banodoco/otto/issues/comments/{comment_id}"],
+            capture_output=True, text=True, timeout=20, check=True).stdout
+        comment = json.loads(out)
+        return comment["user"]["login"], comment["body"]
+    except Exception:
+        return "", ""
+
+
+def _owner_approved(project, row, approvals, fetch):
+    """True only for a recorded #174 comment by an approval identity naming the row."""
+    if not isinstance(approvals, Mapping):
+        return False
+    url = approvals.get(f"{project}:{row}")
+    match = _OWNER_URL.fullmatch(url) if isinstance(url, str) else None
+    if not match:
+        return False
+    author, body = (fetch or _fetch_github_comment)(match.group(1))
+    return author in _OWNER_APPROVERS and row in body
 
 
 def preparation_packs(project, row):
@@ -121,7 +153,9 @@ def _require_closed(cards, dep, row):
 
 
 def eligible(coord: Path, role: str, project: str, row: str, route: str, *,
-             trial_approved: bool = False) -> None:
+             trial_approved: bool = False,
+             owner_approvals: Mapping[str, str] | None = None,
+             comment_fetch=None) -> None:
     """Reject non-author work and unresolved prerequisites. Never reserve a task.
 
     The caller may set trial_approved only after verifying the pinned owner
@@ -137,7 +171,8 @@ def eligible(coord: Path, role: str, project: str, row: str, route: str, *,
             trial_approved is not True or (project, row) != ("declared-transitions", "DT-5")):
         raise ValueError("owner trial approval applies only to isolated DT-5 preparation")
     if row in _OWNER.get(project, ()) and not trial_approved:
-        raise ValueError("requires separate owner authority")
+        if not _owner_approved(project, row, owner_approvals, comment_fetch):
+            raise ValueError("requires separate owner authority")
     rule = _PREPARATION.get((project, row))
     cards = _cards(coord, project, opt_in=rule[1] if rule else None)
     card = cards.get(row)

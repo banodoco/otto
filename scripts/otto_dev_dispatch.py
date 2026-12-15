@@ -631,7 +631,8 @@ def execute(args, cfg, store, coord):
         active = any(r["operation"] == choice.grant and r["launch"] for r in inspect_handoffs(store))
         latest = current(coord, p, branch, started=active)
         check_shapes_order(coord, p)
-        eligible(coord, args.role, p["project"], p["row"], p["route"], trial_approved=witness)
+        eligible(coord, args.role, p["project"], p["row"], p["route"], trial_approved=witness,
+                         owner_approvals=cfg.get("owner_approvals"))
         if not active:
             require(f"{board}={args.reserve}" in args.seen, "reservation must be latest on project")
             checkpoint(coord, args, p)
@@ -763,7 +764,8 @@ def main():
         if "trial" not in p:
             check_test_names(coord, p["base"], p["tests"], p["paths"])
         check_shapes_order(coord, p)
-        eligible(coord, args.role, p["project"], p["row"], p["route"], trial_approved="trial" in p)
+        eligible(coord, args.role, p["project"], p["row"], p["route"], trial_approved="trial" in p,
+                    owner_approvals=live.get("owner_approvals"))
         author_environment(author_binding(p, digest, live))
         author_command(author_binding(p, digest, live), now=datetime.now(timezone.utc))
         return {"packet_sha256": digest}

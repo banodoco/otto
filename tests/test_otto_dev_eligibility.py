@@ -167,6 +167,32 @@ class EligibilityTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "owner"):
                     self.check(project, row, "X")
 
+    def test_owner_row_admitted_only_by_recorded_approval(self):
+        self.pack(DS, ("DS-9", "N", "—", OPEN))
+        key = "declared-workspace-shapes:DS-9"
+        url = "https://github.com/banodoco/otto/issues/174#issuecomment-123"
+        role = "boards-hosts-manager"
+
+        def fetch(author, body):
+            return lambda _cid: (author, body)
+
+        # Admitted: recorded #174 comment naming the row, either approval identity.
+        for author in ("peteromallet", "AstridPseudon"):
+            self.assertIsNone(eligible(
+                self.root, role, DS, "DS-9", "N",
+                owner_approvals={key: url},
+                comment_fetch=fetch(author, "DS-9 is approved")))
+        # Absent key, wrong board, unnamed row and wrong author all fail closed.
+        for approvals, comment_fetch in (
+                (None, fetch("peteromallet", "DS-9 is approved")),
+                ({}, fetch("peteromallet", "DS-9 is approved")),
+                ({key: url.replace("/174#", "/175#")}, fetch("peteromallet", "DS-9 is approved")),
+                ({key: url}, fetch("peteromallet", "approved")),
+                ({key: url}, fetch("someone-else", "DS-9 is approved"))):
+            with self.assertRaisesRegex(ValueError, "owner"):
+                eligible(self.root, role, DS, "DS-9", "N",
+                         owner_approvals=approvals, comment_fetch=comment_fetch)
+
     def test_dt5_trial_requires_verified_approval_and_normal_gates(self):
         role, project = "transitions-dispatch-manager", "declared-transitions"
         args = (self.root, role, project, "DT-5", "N")
