@@ -446,6 +446,7 @@ class FoundationAcceptanceTests(unittest.TestCase):
                 "otto:workstreams/start-session", "otto:workstreams/hand-over",
                 "otto:workstreams/check-in", "otto:roles/worker",
                 "otto:operating-contract", "otto:settings",
+                "otto:workstreams/declare-a-command",
             })
             for identity in sorted(identities):
                 record = read(populated, identity)
