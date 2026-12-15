@@ -14,7 +14,8 @@ from pathlib import Path
 
 from . import effects as fx
 from .declarations import (RecordHandle, RowHandle, _MISSING, _actor,
-                           _allowed, _field_value, _find_tables)
+                           _allowed, _canonical_role_word, _field_value,
+                           _find_tables)
 from .effects import _cell_value
 from .transitions import Effect, Gate
 
@@ -65,6 +66,8 @@ def guard(name, bound, source, actor=None):
         who = _actor(bound.get("actor"))
         allowed = _allowed(bound.get("allowed"), who)
         roles = bound.get("roles")
+        if roles:
+            roles = [_canonical_role_word(r) for r in roles]
         if who is None or allowed is None:
             return [Gate("authority-unresolved",
                          "actor could not be resolved", source)]

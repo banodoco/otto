@@ -1,0 +1,35 @@
+---
+description: Challenge a proposal before a consequential decision and record what the evidence changes.
+parent: otto:workstreams/plan
+applies_to: leader, orchestrator, manager
+---
+
+# Sense-check a proposal
+
+## When to use
+
+Use the team's planning thresholds when [planning a project](plan.md#challenge-a-proposal) or [amending an existing plan](amend-plan.md#procedure). For a consequential choice, ask a fresh reader who did not write the draft to challenge it before the decision. For a small reversible choice, record the reason briefly.
+
+## Outcome
+
+The decision maker can see which assumptions held up, which changes matter and which questions still need a ruling.
+
+## Inputs
+
+Give the reader the exact draft and baseline, the requested outcome, original evidence, accepted constraints and alternatives. Identify the changed tasks, immediate consumers, live commitments and decisions already settled. Check the [judgement binding](../settings.md#judgment-bindings) and the scope of the request.
+
+## Procedure
+
+1. Restate the outcome in the user's terms. Compare the proposal with reuse, a smaller change and leaving things alone. Identify anything that could be removed without losing the outcome.
+2. Trace the most consequential assumption to its source. Walk one real case and one failure case through the proposed change. What could pass the proposed checks while failing the user? See the [handoff example](#handoff-example).
+3. Check dependencies, ownership, proof and recovery. Identify the first affected consumer, what must wait for a decision and which independent work can continue.
+4. For each finding, cite the affected passage and evidence, explain the consequence and propose a correction or a question for the decision maker. Distinguish observed failures from uncertainties.
+5. The proposer checks each finding against the source. Record its disposition and reason with the proposal, link the changed draft and name who can resolve each open decision.
+
+## Completion
+
+A fresh reader can trace the recommendation to the draft, evidence, dispositions and remaining decisions. A planning opinion grants no permission to start. Judging delivered work follows the [declared review procedure](review.md#select-review-stop). Preserve the recorded verdict, holds and every consumed round under the [operating contract](../operating-contract.md#review-and-promotion).
+
+## Handoff example
+
+A proposal would close an assignment as soon as its author sends the result. Try a delivery where the recipient cannot open the file. The sender has a receipt, yet the next task cannot begin. Ask who verifies access, what evidence they leave and which other work can continue while access is restored.

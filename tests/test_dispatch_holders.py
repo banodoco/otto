@@ -260,7 +260,7 @@ class ImportedBehaviorTests(unittest.TestCase):
         self.assertFalse(is_stale(last_activity_at=utc("2026-12-10T10:00:00Z"),
                                   now=utc("2026-12-10T10:30:00Z"), stale_after_seconds=3600))
 
-    def test_task_ready_lane_limits_come_from_the_deployer_line(self):
+    def test_task_ready_lane_limits_come_from_the_dispatcher_line(self):
         source = DeclarationSourceMap(SRC, {})
         routes = parse_routes(FIXTURE["routes"], source)
         pools = parse_pools(FIXTURE["pools"], source, routes)

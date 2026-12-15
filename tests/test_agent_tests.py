@@ -960,8 +960,9 @@ class EmptyActorReportTests(unittest.TestCase):
 class StarterCaseTests(unittest.TestCase):
     def test_new_workspace_has_one_valid_example_case(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp) / "fresh-workspace"
-            self.assertEqual(invoke(Path(tmp), "new", str(root))[0], 0)
+            outer = Path(tmp).resolve()
+            root = outer / "fresh-workspace"
+            self.assertEqual(invoke(outer, "new", str(root), "--template", "projects")[0], 0)
             self.assertEqual(agent_tests.validate(root), [])
             cases = agent_tests.load_cases(root)
             self.assertEqual(list(cases), ["start-here"])

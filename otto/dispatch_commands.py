@@ -11,7 +11,8 @@ import json
 import re
 
 from . import boards
-from .declarations import RuleRegistry, RuleEntry, StateRead, DecisionEvidence
+from .declarations import (RuleRegistry, RuleEntry, StateRead, DecisionEvidence,
+                           _canonical_role_word)
 from .dispatch_admission import (AdmissionContext, OperationIds, PostBinding,
     card_admission, checked_post_spec, commit_admission, evaluate_admission,
     reservation_note)
@@ -42,7 +43,9 @@ def valid_token(value):
 
 
 def role(actor):
-    return actor.role_ref.rsplit("/", 1)[-1] if isinstance(actor, ActorKey) else None
+    if not isinstance(actor, ActorKey):
+        return None
+    return _canonical_role_word(actor.role_ref.rsplit("/", 1)[-1])
 
 
 def role_pair(actor):

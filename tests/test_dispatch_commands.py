@@ -932,7 +932,7 @@ class ImportedBehaviorTests(CommandAssertions, unittest.TestCase):
         self.accepted(f.claim(WORKER2, "replacement"))
         self.assertNotEqual(self.assert_custody(f, WORKER2).attempt, old)
 
-    def test_deployer_claims_only_its_plans_cards_and_cannot_start_a_review(self):
+    def test_dispatcher_claims_only_its_plans_cards_and_cannot_start_a_review(self):
         f = self.fixture()
         for actor in (ORCHESTRATOR, HOLDER_KEY):
             f.actor = actor
@@ -948,10 +948,20 @@ class ImportedBehaviorTests(CommandAssertions, unittest.TestCase):
         self.refused(g.claim(), "review start")
         self.assertEqual(g.rig.sent, [])
 
-    def test_orchestrator_claims_a_deployer_plan_card_only_as_its_own_holder(self):
+    def test_old_spelling_dispatcher_actor_keeps_the_chatless_claim(self):
+        # An actor recorded under the pre-rename role spelling is still the
+        # card's dispatcher for its own chatless claim.
+        f = self.fixture()
+        old = actor_key("actor:alpha/deployer/session-dispatch-old/g1")
+        f.set_dispatcher(old)
+        f.actor = old
+        self.accepted(f.claim(old.ref, "old-spelling"))
+        self.assert_custody(f, old, "chatless")
+
+    def test_orchestrator_claims_a_dispatcher_plan_card_only_as_its_own_holder(self):
         ContractFixtures.test_114_exact_scoped_orchestrator_self_claim(self)
 
-    def test_deployer_line_for_other_plans_leaves_this_plan_with_the_orchestrator(self):
+    def test_dispatcher_line_for_other_plans_leaves_this_plan_with_the_orchestrator(self):
         f = self.fixture()
         f.set_dispatcher(ORCHESTRATOR)
         f.actor = DISPATCHER
@@ -1263,7 +1273,7 @@ class ImportedBehaviorTests(CommandAssertions, unittest.TestCase):
         self.accepted(f.accept(decisions=[decision]))
         self.assert_done(f)
 
-    def test_lane_without_a_deployer_line_keeps_the_manager_guards(self):
+    def test_lane_without_a_dispatcher_line_keeps_the_manager_guards(self):
         f = self.fixture()
         manager = ActorKey("role:alpha/manager", "manager-a", 1)
         f.set_dispatcher(manager)
@@ -1275,9 +1285,9 @@ class ImportedBehaviorTests(CommandAssertions, unittest.TestCase):
         self.accepted(f.claim())
         self.assertEqual(self.assert_custody(f, HOLDER).reservation.actor, manager)
 
-    def test_a_deployer_named_session_on_a_manager_line_is_not_a_manager(self):
+    def test_a_dispatcher_named_session_on_a_manager_line_is_not_a_manager(self):
         f = self.fixture()
-        manager = ActorKey("role:alpha/manager", "deployer-named-manager", 1)
+        manager = ActorKey("role:alpha/manager", "dispatcher-named-manager", 1)
         f.set_dispatcher(manager)
         f.actor = DISPATCHER
         self.refused(f.claim(session=manager.session_ref), "actor-not-allowed")

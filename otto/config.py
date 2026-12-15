@@ -241,6 +241,11 @@ def read_declaration(path: Path, *, display_path: str | None = None
     except (OSError, UnicodeError) as exc:
         raise LocatedError(SourceLocation(display, 1),
                            f"cannot read {display}: {getattr(exc, 'strerror', None) or exc}") from exc
+    return parse_declaration(text, display)
+
+
+def parse_declaration(text: str, display: str = "otto.toml") -> tuple[dict, DeclarationSourceMap]:
+    """Parse proposed as well as on-disk declarations without staging a file."""
     try:
         data = tomllib.loads(text)
     except tomllib.TOMLDecodeError as exc:
@@ -301,11 +306,37 @@ class RecordKind:
     def field_bindings(self) -> Mapping[str, FieldBinding]:
         return MappingProxyType({binding.name: binding for binding in self.fields})
 
+    @property
+    def template_field(self) -> str:
+        """Use the reader's field spelling for a record template selection."""
+        return "template" if self.reader == "frontmatter" else "Template"
+
 
 @dataclass(frozen=True)
 class Pin:
     commit: str
     tag: str | None = None
+
+
+@dataclass(frozen=True)
+class OrganisationSelection:
+    """The chosen bundle has its own identity, independent of the Otto pin."""
+
+    name: str
+    version: str
+    sha256: str
+
+
+@dataclass(frozen=True)
+class EffectiveSetting:
+    value: int
+    source: str
+    default: int
+    default_source: str
+    consumer: str
+    unit: str
+    overridable: bool
+    overridden: bool
 
 
 @dataclass(frozen=True)
@@ -364,6 +395,8 @@ class WorkspaceConfig:
     issue_repository: str | None = None
     issue_inventory: tuple[str, ...] | None = None
     dispatch: DispatchRegistration | None = None
+    organisation: OrganisationSelection | None = None
+    settings: Mapping[str, EffectiveSetting] = field(default_factory=lambda: MappingProxyType({}))
 
     def __post_init__(self):
         if self.issue_inventory is not None:
@@ -974,6 +1007,29 @@ class _Validator:
                 self.fail(key + ("tag",), "otto.tag must be nonempty")
         return Pin(commit, tag)
 
+    def organisation(self, raw, bundle):
+        from .templates import organisation_bundle
+
+        key = ("organisation",)
+        fields = ("name", "version", "sha256")
+        self.table(raw, key, (*fields, "overrides"), fields)
+        name = self.string(raw["name"], key + ("name",))
+        try:
+            bundle = bundle or organisation_bundle(name)
+            selected = bundle.selection
+        except (OSError, ValueError) as exc:
+            self.fail(key + ("name",), str(exc))
+        for field in fields:
+            value = self.string(raw[field], key + (field,))
+            if value != getattr(selected, field):
+                self.fail(key + (field,), f"organisation {name!r} {field} does not match the installed catalogue")
+        overrides = self.table(raw.get("overrides", {}), key + ("overrides",))
+        try:
+            settings = bundle.resolve_settings(overrides)
+        except ValueError as exc:
+            self.fail(key + ("overrides",), str(exc))
+        return bundle, settings
+
     def export_name(self, value, key: KeyPath) -> str:
         name = self.string(value, key, nonempty=False)
         if not name.isidentifier() or keyword.iskeyword(name):
@@ -1262,12 +1318,12 @@ class _Validator:
                 self.fail(key + (name,), str(exc))
         return MappingProxyType(resolved)
 
-    def declaration(self):
+    def declaration(self, *, bundle=None):
         """Resolve the declaration without discovery or executing adapters."""
         data = self.table(self.data, (), {
             "version", "otto", "workspace", "paths", "ids", "record_kinds", "kinds",
             "relation_kinds", "adapters", "checks", "views", "transitions", "skills", "link_anchors",
-            "issues", "boards", "check_policies", "guidance", "delivery", "dispatch"},
+            "issues", "boards", "check_policies", "guidance", "delivery", "dispatch", "organisation"},
             ("version", "workspace"))
         if type(data["version"]) is not int:
             self.fail(("version",), "version must be an integer")
@@ -1285,6 +1341,10 @@ class _Validator:
             self.fail(key + ("skill_namespace",),
                       "skill namespace must be lowercase kebab-case with a trailing hyphen")
         pin = self.pin(data["otto"]) if "otto" in data else None
+        organisation, settings = None, MappingProxyType({})
+        if "organisation" in data:
+            bundle, settings = self.organisation(data["organisation"], bundle)
+            organisation = bundle.selection
         data = self.compact_kinds(data)
         kinds = self.records(data.get("record_kinds", []))
         ids = self.ids(data.get("ids", {}), kinds)
@@ -1296,6 +1356,13 @@ class _Validator:
         replacements = self.table(guidance.get("replacements", {}), ("guidance", "replacements"))
         pairs = tuple((source, self.string(target, ("guidance", "replacements", source)))
                       for source, target in replacements.items())
+        if organisation:
+            for source, target in pairs:
+                if source not in bundle.entry.replaceable:
+                    self.fail(("guidance", "replacements", source),
+                              f"organisation {organisation.name!r} does not allow replacing {source!r}")
+            if len({target for _, target in pairs}) != len(pairs):
+                self.fail(("guidance", "replacements"), "ambiguous guidance replacement")
         skills = replace(skills, workspace_name=name, replacements=pairs,
                          declared_pin=(pin.commit, pin.tag) if pin else None)
         pattern = self.link_anchor_target_pattern()
@@ -1303,6 +1370,7 @@ class _Validator:
         issue_repository, issue_inventory = self.issue_endpoint()
         config = WorkspaceConfig(name, namespace, paths, ids, kinds, relations,
                                  pin, adapters, checks, views, skills,
+                                 organisation=organisation, settings=settings,
                                  link_anchor_target_pattern=pattern,
                                  issue_types=self.vocabulary("issues", issue_types,
                                                              ("repository", "inventory")),
@@ -1723,6 +1791,51 @@ def load_skill_config(root: Path | str) -> SkillConfig:
     config, _, _ = _read_validator(root).declaration()
     assert config.skills is not None
     return config.skills
+
+
+def upgrade_declaration(root: Path, text: str, current, proposed, pin: Pin | None):
+    """Validate both resolutions without importing workspace code or rewriting TOML.
+
+    Only simple, independently authored pin lines are editable. A full reparse
+    also proves that the edited document means exactly the requested delta.
+    """
+    data, source = parse_declaration(text)
+    before, _, _ = _Validator(root, data, source).declaration(bundle=current)
+    lines = text.splitlines(keepends=True)
+
+    def update(section, key, value):
+        if data[section][key] == value:
+            return
+        index = source.line((section, key)) - 1
+        match = re.fullmatch(rf"([ \t]*{key}[ \t]*=[ \t]*)(['\"])([^'\"\r\n]*)\2"
+                             r"([ \t]*(?:#[^\r\n]*)?\r?\n?)", lines[index])
+        if not match or match[3] != data[section][key] or not re.fullmatch(r"[a-zA-Z0-9._-]+", value):
+            raise source.error((section, key), f"upgrade needs a standalone {section}.{key} string")
+        lines[index] = match[1] + match[2] + value + match[2] + match[4]
+        data[section][key] = value
+
+    if proposed:
+        if current.selection.name != proposed.selection.name:
+            raise ValueError("upgrade cannot change the selected organisation")
+        update("organisation", "version", proposed.selection.version)
+        update("organisation", "sha256", proposed.selection.sha256)
+    if pin and pin != before.otto:
+        if before.otto is None or bool(pin.tag) != bool(before.otto.tag):
+            raise ValueError("upgrade requires compatible existing Otto pin fields")
+        update("otto", "commit", pin.commit)
+        if pin.tag:
+            update("otto", "tag", pin.tag)
+    edited = "".join(lines)
+    parsed, locations = parse_declaration(edited)
+    if parsed != data:
+        raise ValueError("upgrade would change unrelated declarations")
+    after, _, _ = _Validator(root, parsed, locations).declaration(bundle=proposed)
+    for key, setting in before.settings.items():
+        if setting.overridden and (setting.unit, setting.consumer) != (
+                after.settings[key].unit, after.settings[key].consumer):
+            raise ValueError(f"incompatible setting override {key!r}")
+    return (Workspace(root, before, source, MappingProxyType({})),
+            Workspace(root, after, locations, MappingProxyType({})), edited.encode("utf-8"))
 
 
 def load_workspace(root: Path | str, *, validate_registrations=True) -> Workspace:

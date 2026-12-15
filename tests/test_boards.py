@@ -1431,6 +1431,164 @@ class BoardReadWatchTests(unittest.TestCase):
         self.assertIn("result: <value>", err.getvalue())
         effect.assert_not_called()
 
+    # HB-2d (issue #346): GO/RESERVE/RELEASE task: must be a bare row ID.
+    _HB2D_TYPES = {
+        "GO": "The orchestrator's go.\n@body-fields: task, repository, base",
+        "RESERVE": "A manager reserves a card.\n@body-fields: task, holder, base",
+        "RELEASE": "A manager frees a slot.\n@body-fields: task, reason, branch, head",
+        "REPORT": "A report.\n@body-fields: subject, result",
+        "MERGED": "An accepted task.\n@body-fields: task, head, proof, closed",
+    }
+    _HB2D_TASKS = (
+        "| Task | Route |\n| --- | --- |\n"
+        "| HB-2d **Board writes refuse a non-bare-row task header.** | N |\n"
+        "| DS-12a **Lane work.** | N |\n"
+        "| RS1.1 **Continuation.** | X |\n"
+        "| R1.3 **Review round.** | S |\n"
+    )
+
+    def _hb2d_message(self, message_type, body):
+        return replace(parse_message(board_text()), message_type=message_type, body=body)
+
+    def _hb2d_post(self, message, known=None):
+        return boards.post_message(
+            "example/board-repo", 1, message, run="run-1", actor="author",
+            actor_session="auth-1", extra_types=self._HB2D_TYPES, task_row_ids=known)
+
+    def test_hb2d_bare_existing_row_ids_accepted_for_go_reserve_release(self):
+        known = boards.task_row_ids_from_text(self._HB2D_TASKS)
+        self.assertEqual(known, {"HB-2d", "DS-12a", "RS1.1", "R1.3"})
+        cases = (
+            ("GO", "task: HB-2d\nrepository: example/board-repo\nbase: abc123\n"),
+            ("GO", "task: RS1.1\nrepository: example/board-repo\nbase: abc123\n"),
+            ("RESERVE", "task: DS-12a\nholder: worker-1\nbase: abc123\n"),
+            ("RELEASE", "task: R1.3\nreason: superseded\nbranch: task/x\nhead: def456\n"),
+        )
+        for message_type, body in cases:
+            with self.subTest(message_type=message_type, body=body), \
+                    patch("otto.effects.logical_board_comment") as effect:
+                self.assertIs(self._hb2d_post(self._hb2d_message(message_type, body), known),
+                              effect.return_value)
+                effect.assert_called_once()
+
+    def test_hb2d_descriptive_task_refused_naming_value_and_rule(self):
+        known = boards.task_row_ids_from_text(self._HB2D_TASKS)
+        descriptive = "Transitions GO of 11:41 UTC"
+        bodies = {
+            "GO": f"task: {descriptive}\nrepository: example/board-repo\nbase: abc123\n",
+            "RESERVE": f"task: {descriptive}\nholder: worker-1\nbase: abc123\n",
+            "RELEASE": f"task: {descriptive}\nreason: done\nbranch: task/x\nhead: def456\n",
+        }
+        for message_type, body in bodies.items():
+            message = self._hb2d_message(message_type, body)
+            with self.subTest(message_type=message_type), \
+                    patch("otto.effects.logical_board_comment") as effect:
+                with self.assertRaises(BoardFormatError) as raised:
+                    self._hb2d_post(message, known)
+                self.assertIn(descriptive, str(raised.exception))
+                self.assertIn("bare row ID", str(raised.exception))
+                self.assertIn("tasks.md", str(raised.exception))
+                effect.assert_not_called()
+            with self.subTest(message_type=message_type, path="format"):
+                with self.assertRaises(BoardFormatError) as raised:
+                    format_message(message, extra_types=self._HB2D_TYPES)
+                self.assertIn(descriptive, str(raised.exception))
+                self.assertIn("bare row ID", str(raised.exception))
+
+    def test_hb2d_empty_nonexistent_and_unverified_task_refused(self):
+        known = boards.task_row_ids_from_text(self._HB2D_TASKS)
+        cases = (
+            ("task: \nrepository: example/board-repo\nbase: abc123\n", known, "is empty"),
+            ("task: HB-99\nrepository: example/board-repo\nbase: abc123\n", known,
+             "does not name an existing task row"),
+            ("task: HB-2d\nrepository: example/board-repo\nbase: abc123\n", None,
+             "no existing task row IDs were supplied"),
+        )
+        for body, rows, diagnostic in cases:
+            with self.subTest(body=body, rows=rows), \
+                    patch("otto.effects.logical_board_comment") as effect:
+                with self.assertRaises(BoardFormatError) as raised:
+                    self._hb2d_post(self._hb2d_message("GO", body), rows)
+                self.assertIn(diagnostic, str(raised.exception))
+                self.assertIn("bare row ID", str(raised.exception))
+                effect.assert_not_called()
+
+    def test_hb2d_types_without_a_task_field_are_unchanged(self):
+        descriptive = "Transitions GO of 11:41 UTC"
+        cases = (
+            ("REPORT", f"subject: {descriptive}\nresult: ok\n"),
+            ("MERGED", f"task: {descriptive}\nhead: def456\nproof: tests\nclosed: yes\n"),
+        )
+        for message_type, body in cases:
+            with self.subTest(message_type=message_type), \
+                    patch("otto.effects.logical_board_comment") as effect:
+                self.assertIs(self._hb2d_post(self._hb2d_message(message_type, body), None),
+                              effect.return_value)
+                effect.assert_called_once()
+
+    def _hb2d_cli_root(self):
+        root = Path(self.tmp.name) / "hb2d-cli"
+        (root / "projects" / "alpha").mkdir(parents=True)
+        (root / "projects" / "beta").mkdir(parents=True)
+        declarations = "".join(
+            f'{name} = "{text.replace(chr(10), chr(92) + "n")}"\n'
+            for name, text in self._HB2D_TYPES.items())
+        (root / "otto.toml").write_text(
+            'version = 1\n[workspace]\nname = "sample"\nskill_namespace = "sample-"\n'
+            f'[boards.types]\n{declarations}', encoding="utf-8")
+        (root / "projects" / "alpha" / "tasks.md").write_text(
+            "| Task | Route |\n| --- | --- |\n| HB-2d **Board writes.** | N |\n",
+            encoding="utf-8")
+        (root / "projects" / "beta" / "tasks.md").write_text(
+            "| Task | Route |\n| --- | --- |\n| DS-12a **Lane work.** | N |\n",
+            encoding="utf-8")
+        return root
+
+    def _hb2d_cli_raw(self, task_value):
+        return ("run: run-1\nmessage_id: m-1\nfrom: author\nfrom_session: auth-1\n"
+                "to: manager\nto_session: mgr-1\ntype: GO\nreply_to: none\n\n"
+                f"task: {task_value}\nrepository: example/board-repo\nbase: abc123\n")
+
+    def test_hb2d_cli_post_refuses_descriptive_and_other_project_task(self):
+        from otto.cli import main
+        root = self._hb2d_cli_root()
+        path = root / "message.txt"
+        base = ["--root", str(root), "board", "post", "--repo", "example/board-repo",
+                "--issue", "1", "--run", "run-1", "--actor", "author",
+                "--actor-session", "auth-1", "--message-file", str(path)]
+        for task_value, extra in (
+                ("Transitions GO of 11:41 UTC", []),
+                ("HB-99", []),
+                ("DS-12a", ["--project", "alpha"])):
+            with self.subTest(task_value=task_value, extra=extra):
+                path.write_text(self._hb2d_cli_raw(task_value), encoding="utf-8")
+                with patch("otto.effects.logical_board_comment") as effect, \
+                        redirect_stderr(io.StringIO()) as err:
+                    code = main([*base, *extra])
+                self.assertEqual(code, 1)
+                self.assertIn(task_value, err.getvalue())
+                self.assertIn("bare row ID", err.getvalue())
+                effect.assert_not_called()
+
+    def test_hb2d_cli_post_accepts_bare_existing_task_in_named_project(self):
+        from otto.cli import main
+        root = self._hb2d_cli_root()
+        path = root / "message.txt"
+        base = ["--root", str(root), "board", "post", "--repo", "example/board-repo",
+                "--issue", "1", "--run", "run-1", "--actor", "author",
+                "--actor-session", "auth-1", "--message-file", str(path)]
+        for task_value, extra in (("HB-2d", ["--project", "alpha"]), ("DS-12a", [])):
+            with self.subTest(task_value=task_value, extra=extra):
+                path.write_text(self._hb2d_cli_raw(task_value), encoding="utf-8")
+                with patch("otto.effects.logical_board_comment") as effect, \
+                        redirect_stdout(io.StringIO()):
+                    effect.return_value.apply.return_value = object()
+                    effect.return_value.confirmed_result.return_value = {
+                        "url": "https://example.test/c/1"}
+                    code = main([*base, *extra])
+                self.assertEqual(code, 0)
+                effect.assert_called_once()
+
     def test_hb2c_cli_read_exposes_original_and_edit_provenance(self):
         from otto.cli import main
         transport = FakeTransport({1: issue(1, 2)}, {1: [
