@@ -12,7 +12,7 @@
 
 **Challenge:** Planning review, 15 December 2026. Accepted the distinction between resuming an existing holder and admitting a successor. Recover explicit unfinished work while leaving the original delivery bound to its first recipient.
 
-**Proof and limits:** Kill a parent during upload. Restore the last complete checkpoint on a new host, recover child lineage, identify the lost interval and accept a single result after confirmed transfer. Refuse late writes and cross-assignment reads. The joined result remains unproved.
+**Proof and limits:** Kill a parent during upload. Restore the last complete checkpoint on a new host, recover child lineage, identify the lost interval and accept a single result after confirmed transfer. Refuse late writes and cross-assignment reads. Demonstrate that a replacement can find the verified checkpoint from a scoped issue link without exposing a private archive. The joined result remains unproved.
 
 **Review rounds:** Pending — Recommend one final round for recovery and private data access. Join WS-1 at its existing review. Record the agreed allowance before dispatch.
 

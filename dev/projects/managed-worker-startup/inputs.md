@@ -10,7 +10,7 @@
 
 **Approach:** Add an explicit fresh-start path if the selected adapter lacks one. Keep controller resume strict. Start with a Linux process driver and a fake provider. Reconcile worker profiles and capacity rules with the lane before adding settings. A workload receives scoped, expiring access to its assignment. Keep personal sign-ins and provider master credentials outside the image.
 
-**Challenge:** Planning review, 15 December 2026. A fresh worker has no predecessor. Accepted the recommendation to test this separately and to keep provider liability open after a worker frees its slot.
+**Challenge:** Planning review, 15 December 2026. A fresh worker has no predecessor. Accepted the recommendation to test this separately and to track active provider operations until exit is confirmed.
 
 **Proof and limits:** Demonstrate one launch under duplicate requests, no unauthorized start, no copied login and no second launch after a lost reply. Track outstanding operations until cleanup is confirmed. The joined result remains unproved.
 

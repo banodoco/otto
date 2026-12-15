@@ -20,7 +20,7 @@ The [fleet operations lane](managed-workers/briefs/fleet-operations.md) owns the
 
 The owner asked for a dedicated lane covering AWS setup, startup, issue-driven work, backups of the main thread and subagent logs, recovery and economical cleanup of idle, expired and likely dead machines. One orchestrator follows the whole outcome across seven projects. Split another lane only if a provider has its own team, schedule and independent qualification.
 
-M1 is the first usable local handover. M2 adds reusable operation and measured retirement. M3 is required to claim AWS readiness. A 50-machine production rollout, a second cloud implementation and any live Astrid version change are outside this cut. Keep the existing release order unchanged.
+M1 is the first usable local handover from a GitHub issue. The optional offline report can follow M1 independently. No milestone waits for billing. M2 adds reusable operation and measured retirement. M3 is required to claim AWS readiness. A 50-machine production rollout, a second cloud implementation and any live Astrid version change are outside this cut. Keep the existing release order unchanged.
 
 ## What counts as working
 

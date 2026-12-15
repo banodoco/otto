@@ -14,7 +14,7 @@
 
 ## Outcome and scope
 
-Index workspace, issue, task, attempt, generation, parent and child IDs, model, observed usage, status and checkpoint location. Persist the work needed for a handover alongside a private session archive. Link only an authorized summary from the issue.
+Index workspace, issue, task, attempt, generation, parent and child IDs, model, observed usage, status and checkpoint location. Persist the work needed for a handover alongside a private session archive. Prepare a portable [issue handoff](../../releases/managed-workers/issues.md) for the existing board writer. Resolve the issue link to authorized history after a worker is lost.
 
 ## Existing work and decision
 
@@ -24,7 +24,7 @@ Consume the [log backup](../session-log-backup/plan.md) manifest and keep sessio
 
 ## Sequence and readiness
 
-SR-1 → SR-2 → SR-3 → R. See the [cards and checks](tasks.md). Start only under a recorded assignment.
+SR-1 → SR-2 → SR-3 and SR-4 in parallel → R. See the [cards and checks](tasks.md). Start only under a recorded assignment.
 
 ## Interfaces and handoff
 
@@ -32,7 +32,7 @@ Publish complete immutable checkpoint manifests with base revision, work delta, 
 
 ## Completion
 
-Kill a parent during upload. Restore the last complete checkpoint on a new host, recover child lineage, identify the lost interval and accept a single result after confirmed transfer. Refuse late writes and cross-assignment reads.
+Kill a parent during upload. Restore the last complete checkpoint on a new host, recover child lineage, identify the lost interval and accept a single result after confirmed transfer. Refuse late writes and cross-assignment reads. Demonstrate that a replacement can find the verified checkpoint from a scoped issue link without exposing a private archive.
 
 ## Relationships
 

@@ -14,7 +14,7 @@
 
 ## Outcome and scope
 
-Deliver working consumer code and tests in a reviewable banodoco/astrid-dev change set alongside a separate Otto integration fixture. Cover install, doctor, assignment, worker execution, authenticated reads, parent and child backups, recovery, cancellation, acceptance and rollback. Preserve default behavior when disabled. Use Otto dev as a second witness.
+Deliver working consumer code and tests in a reviewable banodoco/astrid-dev change set alongside a separate Otto integration fixture. Cover install, doctor, assignment, worker execution, authenticated reads, parent and child backups, recovery, cancellation, acceptance and rollback. Preserve default behavior when disabled. Use Otto dev as a second witness. The surviving controller prepares the existing board check-in. An optional offline report can read private evidence after a run ends.
 
 ## Existing work and decision
 
@@ -24,7 +24,7 @@ Start from the [mapped reuse points](../../releases/managed-workers/reuse.md). R
 
 ## Sequence and readiness
 
-FQ-0 → FQ-1 → FQ-1a and FQ-1b in parallel → FQ-1c → FQ-2 → FQ-3 and FQ-4 → R → FQ-5. Keep M3 outside the local pilot. See the [cards and checks](tasks.md). Start only under a recorded assignment.
+FQ-0 → FQ-1 → FQ-1a and FQ-1b in parallel → FQ-1c → FQ-2 → FQ-3 and FQ-4 → R → FQ-5. FQ-3a is a separate follow-up after FQ-2. It does not hold R or M3. Keep M3 outside the local pilot. See the [cards and checks](tasks.md). Start only under a recorded assignment.
 
 ## Interfaces and handoff
 
