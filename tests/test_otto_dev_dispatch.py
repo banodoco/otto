@@ -425,6 +425,31 @@ class PreparationPackets(unittest.TestCase):
                         with self.assertRaises(ValueError):
                             dev.current(*args, started=True)
 
+    def test_started_card_proves_after_a_disjoint_parallel_landing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            git(root, "init", "-q", "-b", "main")
+            main = commit(root, "README.md", "main")
+            git(root, "update-ref", "refs/remotes/origin/main", main)
+            branch = "project/" + SW
+            base = commit(root, "a.py", "a")
+            packet = dict(project=SW, row="SW-3", branch=branch, base=base, paths=["b.py"])
+            args = (root, packet, "task/" + SW + "/SW-3")
+            git(root, "checkout", "-q", "--detach", main)
+            for file, ok in (("c.py", True), ("b.py", False)):
+                git(root, "checkout", "-q", "--detach", base)
+                tip = commit(root, file, "parallel")
+                git(root, "update-ref", "refs/remotes/origin/" + branch, tip)
+                git(root, "checkout", "-q", "--detach", main)
+                with patch.object(dev, "remote_refs", return_value={"main": main, branch: tip}):
+                    with self.assertRaises(ValueError):
+                        dev.current(*args)
+                    if ok:
+                        self.assertEqual(dev.current(*args, started=True), tip)
+                    else:
+                        with self.assertRaises(ValueError):
+                            dev.current(*args, started=True)
+
     def test_project_base_must_have_current_preparation_packs(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()

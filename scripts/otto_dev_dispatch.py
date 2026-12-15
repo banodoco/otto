@@ -120,6 +120,17 @@ def check_test_names(source, base, tests, paths):
                          + (f"; did you mean {hints[0]}" if hints else ""))
 
 
+def moved_disjointly(coord, p, tip):
+    """A started author may finish after a parallel card on the same project
+    branch has landed (#135/7727839537). Its proof stands when the branch only
+    moved forward from the packet base and touched none of the packet's paths;
+    the head then integrates by merge. Admission still needs tip == base."""
+    if subprocess.run(["git", "merge-base", "--is-ancestor", p["base"], tip],
+                      cwd=coord, capture_output=True).returncode:
+        return False
+    return not _git(coord, "diff", "--name-only", p["base"], tip, "--", *p["paths"])
+
+
 def current(coord, p, task_branch, *, started=False):
     base = p["branch"]
     tips = remote_refs(coord, base, task_branch)
@@ -132,8 +143,9 @@ def current(coord, p, task_branch, *, started=False):
     else:
         source, tip = coord, tips.get(base)
         require(tips.get("main") == _git(coord, "rev-parse", "HEAD") ==
-                _git(coord, "rev-parse", "origin/main") and tip == p["base"] ==
+                _git(coord, "rev-parse", "origin/main") and tip ==
                 _git(coord, "rev-parse", "refs/remotes/origin/" + base)
+                and (tip == p["base"] or started and moved_disjointly(coord, p, tip))
                 and task_branch not in tips, "stale coordinator, moving base or existing task branch")
     packs = [f"dev/projects/{name}/tasks.md" for name in preparation_packs(p["project"], p["row"])]
     if packs:
