@@ -32,6 +32,8 @@ The [workspace delivery release](../releases/workspace-delivery.md) closed with 
 
 ## Queued follow-up
 
+**[Agent test feedback](agent-test-feedback/plan.md)** would extend the existing case runner where a handover needs observed actions and a fresh replay after a correction. The proposal has no release or lane allocation.
+
 **[Workspace environments](workspace-environments/plan.md)** asks whether a particular machine can run the assigned work. Compare the host, skill and template evidence before building anything. The [Astrid handoff](astrid-dev-adoption/plan.md#environment-handoff) records which parts can move today and which must stay local. No release or lane is allocated.
 
 **Proposed.** After the shared template proves itself, [independent organisation templates](independent-organisation-templates/plan.md) would demonstrate a locally authored template and a fork that works without its original template. The [programmatic dispatcher proposal #304](https://github.com/banodoco/otto/pull/304) and [bounded autonomy draft #287](https://github.com/banodoco/otto/pull/287) are separate draft PRs. The [approved development handoff](https://github.com/banodoco/otto/issues/174#issuecomment-7652672524) uses the installed dispatcher while its upstream PR remains open. Neither draft adds a project to the current lane queues.
