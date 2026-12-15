@@ -1,0 +1,111 @@
+version = 1
+name = "review-start"
+description = "Record the independent round reserved for this exact review stop and range"
+arguments = [
+  { name = "project", type = "string", position = 1, required = true },
+  { name = "task", type = "string", position = 2, required = true },
+]
+
+# The workspace review ledger owns the reservation, independence and budget.
+# This projection never starts a reviewer or allocates another round.
+[state]
+reader = "software.lifecycle"
+
+[authority]
+actor = { state = "actor" }
+allowed = { state = "allowed" }
+roles = ["dispatcher", "orchestrator", "manager"]
+source = "templates/dispatch/review-start.toml#authority"
+
+[[bindings]]
+name = "project"
+kind = "record"
+record_kind = "project"
+id = { arg = "project" }
+
+[[bindings]]
+name = "card"
+kind = "row"
+owner = "project"
+file = "tasks.md"
+header = ["Task / outcome", "Route", "Depends on", "Scope", "Focused proof", "Progress"]
+key_columns = ["Task / outcome"]
+key_mode = "task-id"
+key = [{ arg = "task" }]
+
+[[guards]]
+id = "project-identity"
+builtin = "field-in"
+source = "templates/dispatch/review-start.toml#project-identity"
+inputs = { record = { state = "evidence" }, field = { literal = "project" }, values = [{ arg = "project" }] }
+
+[[guards]]
+id = "task-identity"
+builtin = "field-in"
+source = "templates/dispatch/review-start.toml#task-identity"
+inputs = { record = { state = "evidence" }, field = { literal = "task" }, values = [{ arg = "task" }] }
+
+[[guards]]
+id = "reserved-project"
+builtin = "field-in"
+source = "templates/dispatch/review-start.toml#reserved-project"
+inputs = { record = { state = "evidence" }, field = { literal = "project" }, values = [{ state = "request.project" }] }
+
+[[guards]]
+id = "reserved-task"
+builtin = "field-in"
+source = "templates/dispatch/review-start.toml#reserved-task"
+inputs = { record = { state = "evidence" }, field = { literal = "task" }, values = [{ state = "request.row" }] }
+
+[[guards]]
+id = "current-source"
+builtin = "field-in"
+source = "templates/dispatch/review-start.toml#current-source"
+inputs = { record = { state = "evidence" }, field = { literal = "source" }, values = [{ state = "source" }] }
+
+[[guards]]
+id = "reviewer"
+builtin = "field-in"
+source = "templates/dispatch/review-start.toml#reviewer"
+inputs = { record = { state = "evidence" }, field = { literal = "reviewer" }, values = [{ state = "request.reviewer" }] }
+
+[[guards]]
+id = "round"
+builtin = "field-in"
+source = "templates/dispatch/review-start.toml#round"
+inputs = { record = { state = "evidence" }, field = { literal = "round" }, values = [{ state = "request.round" }] }
+
+[[guards]]
+id = "base"
+builtin = "field-in"
+source = "templates/dispatch/review-start.toml#base"
+inputs = { record = { state = "evidence" }, field = { literal = "base" }, values = [{ state = "request.base" }] }
+
+[[guards]]
+id = "head"
+builtin = "field-in"
+source = "templates/dispatch/review-start.toml#head"
+inputs = { record = { state = "evidence" }, field = { literal = "head" }, values = [{ state = "request.head" }] }
+
+[[guards]]
+id = "current-head"
+builtin = "field-in"
+source = "templates/dispatch/review-start.toml#current-head"
+inputs = { record = { state = "evidence" }, field = { literal = "head" }, values = [{ state = "head" }] }
+
+[[guards]]
+id = "reservation"
+builtin = "field-present"
+source = "templates/dispatch/review-start.toml#reservation"
+inputs = { record = { state = "evidence" }, field = { literal = "reservation" } }
+
+[[guards]]
+id = "unspent"
+builtin = "field-in"
+source = "templates/dispatch/review-start.toml#unspent"
+inputs = { record = { binding = "card" }, field = { literal = "Progress" }, values = { literal = ["[ ]"] } }
+
+[[effects]]
+id = "reserve"
+builtin = "update-row"
+inputs = { target = { binding = "card" }, values = { Progress = { state = "evidence.record.fields.reservation" } } }

@@ -7,7 +7,7 @@ skill: true
 
 ## Responsibility
 
-No generic rule yet.
+For a release, agree the lane split with the owner and use the [Lead check-in](../workstreams/release-lane-delivery.md#lead-check-in) to resolve cross-lane dependencies and verify the result.
 
 ## Authority
 
@@ -27,9 +27,9 @@ Report tested changes, decisions and blocks.
 
 - **Judge results.** Accept a submission or name its rework; landed work shows in `tasks.md`, not a second checklist.
 
-- **Tell an environment block from slow work.** At each check-in, compare every plan and packet with the last. Work that has not moved is blocked by the work or by the environment: a session that cannot push, start, resume or be woken; a missing tool, credential or permission; CI capacity. Fix an environment cause where it lives (the setup, the access, the skill) or bring the owner the exact step. Never dispatch into the same wall again.
+- **Distinguish a quiet run from a block.** Compare each plan and packet with the last report. Check activity, expected waits and the next due result before intervening. If tools, access, wake support or capacity prevent progress, fix the cause within your delegation or bring the owner the exact step.
 
-- **Decide once, at decision level.** Rule with the condition and the next step attached, so the next move needs no second message from you. Pre-authorize a merge on a stated result rather than asking to see the result. Settle the question in front of you; don't redesign the process mid-run.
+- **Decide once.** State the condition, next actor and next step within your delegation. Check the resulting evidence at the agreed trigger without requiring a second approval.
 
 ## Standby Lead
 

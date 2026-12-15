@@ -317,6 +317,28 @@ def update_table_row(root, path, header: tuple[str, ...], key: str | None,
                        section=section, compound_key=compound_key, expected=expected)
 
 
+def software_run_citation(target, merged, receipt, original):
+    """Bind the existing task-close row effect to a confirmed promotion.
+
+    A corrected readback must still identify the original operation and
+    content. Never reissue the operation or copy a writer's proposed Progress.
+    """
+    from .dispatch_capacity import _promotion_outcome
+
+    if _promotion_outcome(target, merged.event_id, receipt.writer) != "confirmed":
+        raise ValueError("MERGED requires a confirmed integration readback")
+    run = receipt.run
+    citation = (f"{target.target_identity}@{target.head} "
+                f"READY-PROOF {original.reference}@{original.head} ({original.run}/{original.run_attempt}) "
+                f"{receipt.venue} {run.workflow} {run.run}/{run.attempt} {run.conclusion}")
+    if run.red:
+        base = receipt.base_run
+        citation += f" vs {base.run}/{base.attempt} failures " + ", ".join(sorted(run.failures))
+    citation += f" receiver {receipt.receiver}"
+    _cell_value(citation)
+    return citation
+
+
 def tick_table_row(root, path, header: tuple[str, ...], key: str, *,
                    column: str = "Progress", suffix: str | None = None,
                    key_column: str | None = None, task_id: bool = False) -> Effect:

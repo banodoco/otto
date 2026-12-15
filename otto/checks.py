@@ -9,6 +9,7 @@ import posixpath
 import re
 from urllib.parse import unquote
 
+from .lifecycle import COMPLETION_ASSESSMENT
 from .markdown import read_text, markdown_heading_anchors
 
 
@@ -194,6 +195,315 @@ def _body(context):
     if context.event:
         return json.loads(context.event.read_text(encoding='utf-8')).get('pull_request', {}).get('body') or ''
     return ''
+
+
+# Software template only. Workspaces opt in from their checks.register factory.
+def software_decision_checks(workspace, *, assess, reviews, approvals):
+    """Bind the software PR checks to three named local readers.
+
+    assess(check, record, before, after, body) returns a Record of verified
+    evidence for this ref, or raises ValueError with the local objection.
+    before/after map document names to text. The binding owns body syntax,
+    materiality, reasoning, source verification and pending decision identity.
+    For a non-material edit to an existing gap it may return None. A gap
+    retirement has an empty after mapping. Mark unresolved planning items
+    with pending and give the actual next-decision.
+
+    reviews(ref, documents) reads the declared stops and authenticated ledger
+    projections as {row: (limit, ((receipt, ReviewRequest or ReviewReport), ...))}.
+    Include reservations and every independent round, including HOLDs.
+
+    approvals(context) returns the required decisions from trusted policy,
+    keyed by (purpose, RecordRef). Each StateRead supplies the current DT
+    decision, subject, purpose, actor, allowed actors and approved Git head.
+    A missing/withdrawn decision remains required, with MissingDecision.
+    The binding resolves provider identity and supersession on each read.
+    No review stop or approval is implicit in a route or a PR body.
+    """
+    def local(name):
+        return workspace.local_hook(name, declaration=("checks", "register"))
+
+    assess, reviews, approvals = local(assess), local(reviews), local(approvals)
+
+    def entry(name, description):
+        def run(context):
+            try:
+                if (context.root.resolve() != workspace.root or not context.base
+                        or bool(context.event) == bool(context.body_file)):
+                    raise ValueError("supply the workspace, trusted base and one PR body source")
+                body = _body(context)
+                if not isinstance(body, str):
+                    raise ValueError("expected a text PR body")
+                return _software_findings(workspace, context, name, body, assess, reviews, approvals)
+            except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+                return [f"cannot verify {name}: {exc}"]
+        return Check(name, "pr", description, run)
+
+    return (
+        entry(COMPLETION_ASSESSMENT, "Check integrated completion and linked gap dispositions"),
+        entry("gap-boundary", "Check the problem, intended result and independent closure"),
+        entry("planning-evidence", "Check planning sources, decisions and testable completion"),
+        entry("review-budget", "Preserve agreed review stops and consumed rounds"),
+        entry("current-approval", "Check current authority on the approved record bytes"),
+    )
+
+
+def _removed_sources(workspace, kind, tracked, subjects):
+    directory = workspace.paths[kind.root].relative_to(workspace.root)
+    present = {item.source.path for item in subjects}
+    for path in sorted(tracked - present):
+        if Path(path).is_relative_to(directory):
+            relative = Path(path).relative_to(directory)
+            if any(_matches(relative, pattern) for pattern in kind.files):
+                yield path
+
+
+def _software_changes(workspace, base, batch, name):
+    """Yield the affected canonical records and the two document versions."""
+    from . import records, templates
+    from .ids import RecordRef, SourceLocation, identity_from_path
+
+    root = workspace.root
+    # Compare against a pinned tree, never executing an adapter from history.
+    # Include additions outside the index and records absent from the candidate.
+    tracked = set(templates._git(root, "ls-tree", "-r", "--name-only", "-z",
+                                 base, "--", ".").split("\0"))
+    changed = set(templates._git(root, "diff", "--relative", "--no-renames",
+                                 "--name-only", "-z", base, "--", ".").split("\0"))
+    kind = "gap" if name == "gap-boundary" else "project"
+    subjects = [item for item in batch.records if item.ref.kind == kind]
+    declaration = next((k for k in workspace.record_kinds if k.name == kind), None)
+    if declaration is None:
+        return
+    removed = set()
+    if name in ("review-budget", "gap-boundary"):
+        removed = set(_removed_sources(workspace, declaration, tracked, subjects))
+        for path in sorted(removed):
+            ref = RecordRef(kind, identity_from_path(kind, workspace.ids[kind], path))
+            subjects.append(records.Record(ref, SourceLocation(path, 1)))
+
+    for record in subjects:
+        path = record.source.path
+        files = templates.COMMON if kind == "project" else (Path(path).name,)
+        paths = {file: Path(path).with_name(file).as_posix() for file in files}
+        if path not in removed and all(p in tracked and p not in changed for p in paths.values()):
+            continue
+        after = {} if path in removed else {
+            file: records._read_source(workspace, p) for file, p in paths.items()}
+        before = {file: templates._git(root, "cat-file", "blob", f"{base}:./{p}")
+                  for file, p in paths.items() if p in tracked}
+        yield declaration, record, before, after
+
+
+def _software_findings(workspace, context, name, body, assess, reviews, approvals):
+    from . import lifecycle, records, templates
+    from .delivery_guards import _project_done, _state
+
+    base = templates._base_commit(workspace.root, context.base)
+    context = replace(context, base=base)
+    batch = records.load_records(workspace)
+    if name == "current-approval":
+        return _approval_errors(workspace, context, batch, approvals)
+
+    errors = []
+    for declaration, record, before, after in _software_changes(workspace, base, batch, name):
+        location = f"{record.source.path}:{record.source.line}"
+        try:
+            if name == "review-budget":
+                if not after:
+                    raise ValueError("restore the project and its review history")
+                if not _review_amended(record.ref, before, after, reviews):
+                    continue
+                required = ["amendment"]
+            elif name == COMPLETION_ASSESSMENT:
+                needs = lifecycle.requiring(COMPLETION_ASSESSMENT)
+                status = "status" if declaration.reader == "frontmatter" else "Status"
+                state = batch.category(record.ref, status) or _state(record)
+                if state not in needs:
+                    continue
+                old_status, _, gaps = _previous_project(declaration, record, before)
+                if old_status in needs:
+                    continue
+                errors.extend(_project_done(workspace, replace(record, status=state)))
+                gaps.update(str(row.target) for row in batch.relationships
+                            if row.source == record.ref and row.target.kind == "gap")
+                required = ["landing", "focused-proof", "remaining-claims", "review-disposition",
+                            *sorted(gaps or {"gap-disposition"})]
+            elif name == "planning-evidence":
+                if not _planning_changed(declaration, record, before, after):
+                    continue
+                required = ["prior-art", "approach", "decision-source", "challenge", "completion"]
+            else:
+                required = ["problem", "intended-result", "closure", "boundary"]
+            evidence = assess(name, record, before, after, body)
+            if evidence is None and name == "gap-boundary" and before and after:
+                continue
+            if not body.strip():
+                raise ValueError("supply the PR assessment")
+            if not isinstance(evidence, records.Record) or evidence.ref != record.ref:
+                raise ValueError(f"supply verified evidence for {record.ref}")
+            if name == "planning-evidence" and "pending" in evidence.fields:
+                required.append("next-decision")
+            _require_evidence(evidence, required)
+            if name == "review-budget":
+                amendment = evidence.fields["amendment"]
+                if amendment not in body:
+                    raise ValueError("disclose the authorised review amendment in the PR body")
+                errors.extend(_approval_errors(workspace, context, batch, approvals,
+                                               required=(record.ref, amendment)))
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
+            errors.append(f"{location}: {record.ref}: {exc}")
+    return errors
+
+
+def _previous_project(kind, record, before):
+    """Use the record reader's metadata and edges, including removed gap links."""
+    from . import records
+    if "plan.md" not in before:
+        return None, None, set()
+    text, path = before["plan.md"], record.source.path
+    live = records._live_lines(text)
+    fields, locations, offset = {}, {}, 0
+    if kind.reader == "frontmatter":
+        fields, locations, offset = records._frontmatter(text, path)
+    _, title = records._title(live, offset, path)
+    records._header_fields(live, title, path, fields, locations)
+    rows = records._relationship_rows(text, live, path, record.ref, title)
+    key = "status" if offset else "Status"
+    status = fields.get(key, "")
+    binding = kind.field_bindings.get(key)
+    category = binding.categories.get(status) if binding else None
+    return (category or status.strip().lower(), locations.get(key),
+            {str(row.target) for row in rows if row.target.kind == "gap"})
+
+
+def _planning_changed(kind, record, before, after):
+    from .templates import read_task_rows
+
+    def scope(documents):
+        return tuple(replace(row, progress="", line=0)
+                     for row in read_task_rows(documents.get("tasks.md", "")))
+
+    if before.get("inputs.md") != after["inputs.md"] or scope(before) != scope(after):
+        return True
+    if before.get("plan.md") == after["plan.md"]:
+        return False
+    # A status-only transition has its own gates. Do not require the author
+    # to restate unchanged planning decisions just to record completion.
+    _, previous, _ = _previous_project(kind, record, before)
+    if previous is None or record.status_location != previous:
+        return True
+    old, new = before["plan.md"].splitlines(), after["plan.md"].splitlines()
+    line = previous.line
+    return old[:line - 1] != new[:line - 1] or old[line:] != new[line:]
+
+
+def _require_evidence(record, required):
+    from .builtins import guard
+    from .declarations import RecordHandle
+    from .delivery_guards import PLACEHOLDERS
+    from .markdown import is_placeholder
+
+    source = record.source.path
+    handle = RecordHandle("evidence", record.ref, source, "", record)
+    for field in required:
+        value = record.fields.get(field)
+        if (guard("field-present", {"record": handle, "field": field}, source)
+                or not isinstance(value, str)
+                or is_placeholder(value, PLACEHOLDERS | {"todo", "placeholder"})):
+            raise ValueError(f"supply verified {field} evidence")
+
+
+def _review_amended(ref, before, after, reviews):
+    from .dispatch_review import MultiRepositoryReviewRequest, ReviewReport, ReviewRequest
+
+    def ledger(documents):
+        stops = reviews(ref, documents)
+        receipts = set()
+        for row, (limit, rounds) in stops.items():
+            if (not isinstance(row, str) or not row.strip()
+                    or type(limit) is not int or not isinstance(rounds, tuple)
+                    or len(rounds) > limit):
+                raise ValueError(f"{row}: expected a finite allowance covering all rounds")
+            for number, (receipt, result) in enumerate(rounds, 1):
+                request = result
+                if isinstance(result, ReviewReport):
+                    result.evidence(receipt)
+                    request = result.request
+                if (not isinstance(request, (ReviewRequest, MultiRepositoryReviewRequest))
+                        or (request.project, request.row, request.round) != (ref.id, row, number)
+                        or not isinstance(receipt, str) or not receipt.strip() or receipt in receipts):
+                    raise ValueError(f"{row}: reconcile the original review reservation")
+                receipts.add(receipt)
+        return stops
+
+    old = ledger(before) if before else {}
+    new = ledger(after)
+    for row, (_, history) in old.items():
+        current = new.get(row, (0, ()))[1]
+        for index, (receipt, result) in enumerate(history):
+            if index < len(current):
+                key, updated = current[index]
+                if isinstance(updated, ReviewReport) and not isinstance(result, ReviewReport):
+                    updated = updated.request
+                if key == receipt and updated == result:
+                    continue
+            raise ValueError(f"{row}: restore the original consumed review round {index + 1}")
+    def allowances(stops):
+        return {row: limit for row, (limit, _) in stops.items()}
+
+    return bool(before) and allowances(old) != allowances(new)
+
+
+def _approval_errors(workspace, context, batch, approvals, required=None):
+    from .builtins import guard
+    from .declarations import DecisionEvidence, StateRead
+    from .delivery_guards import _present, _sha
+    from .templates import COMMON
+
+    def observe():
+        # Capture immutable identities before resolving any approved content.
+        observed = {}
+        for (purpose, ref), state in approvals(context).items():
+            if not isinstance(state, StateRead) or state.findings:
+                raise ValueError(f"{ref}: reconcile the required {purpose} decision")
+            values = state.values
+            decision = values.get("decision")
+            actor, head = values.get("actor"), values.get("head")
+            if (not isinstance(decision, DecisionEvidence) or decision.found is not True
+                    or not _present(decision.evidence) or values.get("subject") != ref
+                    or not _present(purpose) or values.get("purpose") != purpose
+                    or not _present(actor) or guard("actor-allowed", values, str(ref))
+                    or not _sha(head)):
+                raise ValueError(f"{ref}: obtain current authorised {purpose} approval "
+                                 "on the exact head")
+            observed[purpose, ref] = (decision.evidence, actor, head)
+        return observed
+
+    decisions = observe()
+    if required:
+        ref, amendment = required
+        if decisions.get(("review-budget", ref), (None,))[0] != amendment:
+            return [f"{ref}: supply the owner's current review budget amendment"]
+    records = {record.ref: record for record in batch.records}
+    errors = []
+    boundaries = []
+    for (purpose, ref), (_, _, head) in decisions.items():
+        if ref not in records:
+            errors.append(f"{ref}: restore the approved record")
+            continue
+        path = Path(records[ref].source.path)
+        paths = [path.with_name(name) for name in COMMON] if ref.kind == "project" else [path]
+        boundaries.append((purpose, paths, GrandfatherBoundary.from_base(workspace.root, head, paths)))
+    # Resolve the original immutable blobs first. Recheck mutable authority,
+    # then compare the actual merge bytes after the last external observation.
+    if decisions != observe():
+        errors.append("approval changed during verification, obtain a current decision")
+    for purpose, paths, approved in boundaries:
+        for source in paths:
+            if approved.requires_check(source):
+                errors.append(f"{source}: {purpose} approval does not cover these bytes")
+    return errors
 
 
 def skill_config(workspace):
