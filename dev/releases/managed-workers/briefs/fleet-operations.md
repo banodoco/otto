@@ -22,9 +22,11 @@ The delivery graph declares membership. It does not enforce cross-project prereq
 
 ## Projects and joins
 
+[Implementation sources and reuse decisions](../reuse.md) identify components to adapt, tests to borrow and boundaries to retain. Verify the installed revision at dispatch. The Astrid implementation is owned by FQ-1 through FQ-1c and FQ-2. A separate consumer release controls landing and rollout.
+
 | Project | Start independently | Required evidence before the join |
 | --- | --- | --- |
-| [Fleet qualification](../../../projects/fleet-qualification/tasks.md) | FQ-0 proves dispatch readiness. FQ-1 defines the failing consumer journey and installer patch. | FQ-2 needs WS-3, GH-2, LB-4 and SR-3 plus their applicable reviews on one candidate. FQ-3 needs GH-3, its review and RT-3. FQ-4 needs the AW-4 and RT-4 reviews. FQ-5 needs the release lead’s live trial grant. |
+| [Astrid implementation and qualification](../../../projects/fleet-qualification/tasks.md) | FQ-0 proves dispatch readiness. FQ-1 prepares the real Astrid install and fixture. | FQ-1a needs WS-2 and GH-2. FQ-1b needs WS-3, LB-3 and SR-2. FQ-1c needs SR-3 and RT-3. FQ-2 requires the startup, backup and recovery reviews plus the joined Astrid implementation. FQ-3 needs GH-3 and its review. FQ-4 needs the AW-4 and RT-4 reviews. FQ-5 needs the live trial grant. |
 | [Managed worker startup](../../../projects/managed-worker-startup/tasks.md) | WS-1 resolves the cold-start path against a disposable Otto assignment. | WS-2 consumes the reviewed attempt identity. WS-3 supplies a stopped-worker fixture and a bounded model route. |
 | [Shared GitHub reads](../../../projects/shared-github-reads/tasks.md) | GH-1 reproduces the request burst and maps the bypasses. | GH-2 needs a receiver revision that passes shutdown and same-session resume on the selected host. GH-3 can run against a simulated receiver. |
 | [Main and subagent log backup](../../../projects/session-log-backup/tasks.md) | LB-1 inventories existing local and remote capture on both OMP versions. | LB-2 uses the reviewed worker identity. LB-3 and LB-4 use disposable storage. The live S3 restoration test belongs to FQ-5. |
@@ -34,7 +36,7 @@ The delivery graph declares membership. It does not enforce cross-project prereq
 
 Run the independent starts in parallel when capacity permits. Use one worker per substantial outcome, with a separate verifier for joined evidence. Keep the existing DeepSeek receiver experiment as input, record its exact accepted diff and rerun its tests. The experiment has no custody of this lane. Use metered model estimates and the approved routes at dispatch.
 
-**Critical path.** Start the consumer fixture on day one. Join cold launch with the session index for M0. The longest dependency into M1 is verified admission, a durable checkpoint and explicit recovery. A slower receiver can hold that join. A shared read service and the first M1 rehearsal need only the board path. Finish the other expensive queries before M2. Keep paid compute off the local path.
+**Critical path.** Start the consumer fixture on day one. Join cold launch with the session index for M0. M1 joins verified admission, off-machine logs, a durable work checkpoint, explicit recovery and controlled drain on the real Astrid command path. A slower receiver can hold that join. A shared read service and the first M1 rehearsal need only the board path. Finish the other expensive queries before M2. Keep paid compute off the local path.
 
 ## Existing work that stays with its owners
 
@@ -47,7 +49,7 @@ Run the independent starts in parallel when capacity permits. Use one worker per
 
 At each agreed check-in the orchestrator reconciles reservations with actual holders and provider inventory. Report the last completed milestone, open effects, spend or unknown charges, blockers and next actor. Recheck the relevant board cursors at handoff. Link each project head, proof, remaining claims and rollback. Preserve original IDs across resumes. A task row is the only progress record.
 
-Use project branches named `project/<project-slug>` from the exact agreed base at dispatch. The consumer patch stays in Astrid. Startup owns the attempt contract, log backup owns the session tree and archive manifest, recovery owns work checkpoints, retirement owns stop decisions and AWS owns the provider calls. Qualification consumes these public interfaces. Reprove the affected joins if a shared interface changes.
+Use project branches named `project/<project-slug>` from the exact agreed base at dispatch. Astrid implementation and tests stay in banodoco/astrid-dev. Work against a disposable candidate until consumer release authority is recorded. Link the exact change set to this lane. Startup owns the attempt contract, log backup owns the session tree and archive manifest, recovery owns work checkpoints, retirement owns stop decisions and AWS owns the provider calls. Qualification consumes these public interfaces. Reprove the affected joins if a shared interface changes.
 
 ## Stop and recovery
 

@@ -32,7 +32,7 @@ The [workspace delivery release](../releases/workspace-delivery.md) closed with 
 
 ## Queued follow-up
 
-[Fleet operations](../releases/managed-workers/briefs/fleet-operations.md) groups [managed worker startup](managed-worker-startup/plan.md), [shared GitHub reads](shared-github-reads/plan.md), [main and subagent log backup](session-log-backup/plan.md), [session history and recovery](session-history-and-recovery/plan.md), [managed worker retirement](managed-worker-retirement/plan.md), [AWS worker environment](aws-worker-environment/plan.md) and [fleet qualification](fleet-qualification/plan.md). The [release](../releases/managed-workers.md) uses Astrid as the first integration case. Adoption stays in the consumer release.
+[Fleet operations](../releases/managed-workers/briefs/fleet-operations.md) groups [managed worker startup](managed-worker-startup/plan.md), [shared GitHub reads](shared-github-reads/plan.md), [main and subagent log backup](session-log-backup/plan.md), [session history and recovery](session-history-and-recovery/plan.md), [managed worker retirement](managed-worker-retirement/plan.md), [AWS worker environment](aws-worker-environment/plan.md) and [Astrid Dev implementation and qualification](fleet-qualification/plan.md). The [release](../releases/managed-workers.md) uses Astrid as the first integration case. Adoption stays in the consumer release.
 
 **[Workspace environments](workspace-environments/plan.md)** asks whether a particular machine can run the assigned work. Compare the host, skill and template evidence before building anything. The [Astrid handoff](astrid-dev-adoption/plan.md#environment-handoff) records which parts can move today and which must stay local. No release or lane is allocated.
 

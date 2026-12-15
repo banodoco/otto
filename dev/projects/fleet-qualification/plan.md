@@ -1,8 +1,8 @@
-# Fleet qualification with Astrid Dev
+# Astrid Dev implementation and fleet qualification
 
-**Project:** Fleet qualification with Astrid Dev
+**Project:** Astrid Dev implementation and fleet qualification
 
-**Goal:** Demonstrate the full issue-to-result workflow on Astrid Dev and a second workspace, then qualify one cloud environment.
+**Goal:** Implement the opt-in workflow in astrid-dev, demonstrate issue-to-result on that real consumer and Otto dev, then qualify AWS.
 
 **Status:** queued
 
@@ -14,25 +14,25 @@
 
 ## Outcome and scope
 
-Own the runnable consumer fixture, actual installer integration proposal, failure tests and first provider trial. Keep the fixture in Otto and the opt-in installer change in an Astrid-owned patch. Exercise the same worker interface with Otto dev. Defer a general multi-cloud provisioner.
+Deliver working consumer code and tests in a reviewable banodoco/astrid-dev change set alongside a separate Otto integration fixture. Cover install, doctor, assignment, worker execution, authenticated reads, parent and child backups, recovery, cancellation, acceptance and rollback. Preserve default behavior when disabled. Use Otto dev as a second witness.
 
 ## Existing work and decision
 
 [Astrid setup](https://github.com/banodoco/astrid-dev/tree/41cf5e5eeb796aeaaeba413f92ebfb6995484539/env/dev) and [the adoption project](../astrid-dev-adoption/plan.md) already separate preparation and consumer rollout. The isolated issue-channel prototype includes an opt-in hook and a real Astrid plan-claim fixture. Its host and board tests do not establish worker replacement.
 
-Begin with a failing joined test. Run the exact Astrid setup, doctor, plan claim and addressed request on disposable copies. Preserve the existing default install and check how the current pin behaves. Prove an immutable compatible candidate separately. Provide the patch, readback, rollback and remaining holds to the consumer owner.
+Start from the [mapped reuse points](../../releases/managed-workers/reuse.md). Reuse Astrid’s guarded task flow and proof return. A plan claim binds a manager to a board. Starting a worker requires a separate authorized card and confirmed holder. Add a managed execution route without changing the existing provider checks or starting another dispatcher.
 
 ## Sequence and readiness
 
-FQ-0 → FQ-1 → FQ-2 → FQ-3 → R → FQ-5, with FQ-4 joining at R. Keep M3 outside the local pilot. See the [cards and checks](tasks.md). Start only under a recorded assignment.
+FQ-0 → FQ-1 → FQ-1a and FQ-1b in parallel → FQ-1c → FQ-2 → FQ-3 and FQ-4 → R → FQ-5. Keep M3 outside the local pilot. See the [cards and checks](tasks.md). Start only under a recorded assignment.
 
 ## Interfaces and handoff
 
-Record both package IDs, image digest, adapter revision, installer diff, machine identities, attempt history, final task evidence and cleanup. The consumer handoff names the owner and destination for each patch. For affected command families include at least a full day of shadow comparison, resolved differences and tested revert before the owner’s switch decision.
+Attach the Astrid base and candidate revisions, change set, both package IDs, image digest, adapter revision, machine identities, attempt history, final task evidence and cleanup. Link the consumer review and adoption disposition. For affected command families include at least a full day of shadow comparison, resolved differences and tested revert before the owner’s switch decision.
 
 ## Completion
 
-Show M0–M2 locally. Record cloud qualification separately with real resource cleanup. Report the exact Astrid adoption disposition even if deferred. A consumer switch needs its own release evidence.
+M1 requires a reproducible Astrid implementation and a completed task after replacement. M2 requires independent reproduction in Otto dev. An outstanding consumer code change keeps the implementation open. Report real AWS qualification and the consumer’s live rollout separately. A deferred rollout cannot count as adoption.
 
 ## Relationships
 
