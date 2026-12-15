@@ -33,7 +33,15 @@ None required for current releases. The owner chooses whether to allocate any re
 
 Planning baselines are [Otto af373cc](https://github.com/banodoco/otto/tree/af373cc3b80f2a203cffab0395aa11b9b544c154) and [Astrid a23c7318](https://github.com/banodoco/astrid-dev/tree/a23c731832b4e007f82c386b97073b233210c92d). Otto dev declares v0.4.0 at `6587318b`. Astrid declares `bea16be4`. Refresh both, the actual installed versions and destination ownership before any comparison.
 
-On 15 December, a dry run against the same directory accepted Astrid's existing links and refused Otto dev's attempt at the foreign `otto-find-workstream` link. The trees also share `otto-stand-up`. This was Astrid's pinned wrapper and an editable Otto source checkout. It was not a comparison of two released wheels. Reproduce in temporary roots before proposing changes. The refusal protects an existing owner.
+### Reproduce the shared skill conflict
+
+On 15 December, the existing machine accepted Astrid's skill preview and refused the sibling Otto dev preview. To exclude stale state, repeat with two fresh destinations and the declared source pins. The disposable rehearsal used Otto workspace `5300ff4` with engine `6587318b` and Astrid workspace `59dafdcb` with engine `bea16be4`. Both skill builds passed.
+
+1. From each workspace root, use its own pinned interpreter and run `skills build` through `python3 -m otto.cli` in Otto's `dev/` or `python3 scripts/astrid_dev.py` in Astrid.
+2. Install the first set with `skills install --destination DIR` into an empty real directory. Record every link target. Run the other workspace's `skills install --dry-run --destination DIR` against the same directory.
+3. Reverse the order with a new empty directory. Compare every original target after each preview.
+
+Both first installs exited 0. Both second previews exited 1 on the foreign `otto-find-workstream` symlink. Every prior target was unchanged. Both trees also publish `otto-stand-up`. Refusal correctly protects the first owner. WE-1 should check whether explicit separate destinations already meet the need before proposing composition. This comparison used pinned source trees, without a live agent discovery check or packaged upgrade.
 
 ## References
 
