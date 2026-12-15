@@ -28,7 +28,7 @@ LB-1 → LB-2 → LB-3 → LB-4 → R. Keep local storage proof independent of t
 
 ## Interfaces and handoff
 
-Emit one versioned manifest per run attempt with host, workspace, issue, task, generation, root, parent, child, spawn call, model, timestamps, expected streams, byte ranges, sequence, hashes, missing files and last verified upload. Export a restricted lookup by issue, run, machine or child ID. SR-1 consumes these references. RT-3 receives the final flush receipt or an explicit loss record. Restoring evidence never activates a session or acquires custody.
+Emit one versioned manifest per run attempt with host, workspace, issue, task, generation, root, parent, child, launch ID, spawn call and slot, brief digest, requested and observed models, timestamps, expected streams, byte ranges, sequence, hashes, missing files and last verified upload. Export a restricted lookup by issue, run, machine or child ID. SR-1 consumes these references. RT-3 receives the final flush receipt or an explicit loss record. Restoring evidence never activates a session or acquires custody.
 
 ## Completion
 

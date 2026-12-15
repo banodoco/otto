@@ -12,6 +12,8 @@
 
 **Dispatcher:** Unassigned. Proposed role `fleet-operations-manager`.
 
+**Default start path:** [Programmatic dispatch](../dispatch.md) for all seven projects by owner decision, 16 December 2026. A grant and named dispatcher are still required. Existing projects outside this lane retain their assignments.
+
 **First handoff:** The release lead names the accountable sessions, records review, capacity and time limits, then verifies FQ-0. Prepare routing and perform the offline preflight before any automated grant. Do not assign a worker to bootstrap its own authority.
 
 ## How to run it
@@ -26,11 +28,11 @@ The delivery graph declares membership. It does not enforce cross-project prereq
 
 | Project | Start independently | Required evidence before the join |
 | --- | --- | --- |
-| [Astrid implementation and qualification](../../../projects/fleet-qualification/tasks.md) | FQ-0 proves dispatch readiness. FQ-1 prepares the real Astrid install and fixture. | FQ-1a needs WS-2 and GH-2. FQ-1b needs WS-3, LB-3 and SR-2. FQ-1c needs SR-3, SR-4 and RT-3. FQ-2 requires the startup, backup and recovery reviews plus the joined Astrid implementation. FQ-3 needs GH-3 and its review. FQ-3a can use the completed FQ-2 fixtures independently of FQ-3 and FQ-4. FQ-4 needs the AW-4 and RT-4 reviews. FQ-5 needs the live trial grant. |
-| [Managed worker startup](../../../projects/managed-worker-startup/tasks.md) | WS-1 resolves the cold-start path against a disposable Otto assignment. | WS-2 consumes the reviewed attempt identity. WS-3 supplies a stopped-worker fixture and a bounded model route. |
+| [Astrid implementation and qualification](../../../projects/fleet-qualification/tasks.md) | FQ-0 proves dispatch readiness. FQ-1 prepares the real Astrid install and fixture. | FQ-1a needs WS-2 and GH-2. FQ-1b needs WS-3a, LB-3, SR-1a and SR-2. FQ-1c needs SR-3, SR-4 and RT-3. FQ-2 requires the startup, backup and recovery reviews plus the joined Astrid implementation. FQ-3 needs GH-3 and its review. FQ-3a can use the completed FQ-2 fixtures independently of FQ-3 and FQ-4. FQ-4 needs the AW-4 and RT-4 reviews. FQ-5 needs the live trial grant. |
+| [Managed worker startup](../../../projects/managed-worker-startup/tasks.md) | WS-1 resolves the cold-start path against a disposable Otto assignment. | WS-1a renders the reviewed assignment. WS-2 verifies the first prompt. WS-3a binds helper grants to the same authority. |
 | [Shared GitHub reads](../../../projects/shared-github-reads/tasks.md) | GH-1 reproduces the request burst and maps the bypasses. | GH-2 needs a receiver revision that passes shutdown and same-session resume on the selected host. GH-3 can run against a simulated receiver. |
 | [Main and subagent log backup](../../../projects/session-log-backup/tasks.md) | LB-1 inventories existing local and remote capture on both OMP versions. | LB-2 uses the reviewed worker identity. LB-3 and LB-4 use disposable storage. The live S3 restoration test belongs to FQ-5. |
-| [Session history and recovery](../../../projects/session-history-and-recovery/tasks.md) | SR-1 maps a sample manifest to an assignment. | SR-2 joins the approved WS-1 identity and LB-3 manifest. SR-3 consumes LB-4 restore evidence, the WS-2 launch receipt and GH-2 original delivery receipt. SR-4 uses the SR-2 checkpoint and GH-2 replay fixture to prepare the next check-in. |
+| [Session history and recovery](../../../projects/session-history-and-recovery/tasks.md) | SR-1 maps a sample manifest to an assignment. SR-1a joins LB-2 lifecycle evidence to the WS-3a helper receipt. | SR-2 joins the approved WS-1 identity and LB-3 manifest. SR-3 consumes LB-4 restore evidence, the WS-2 launch receipt and GH-2 original delivery receipt. SR-4 uses the SR-2 checkpoint and GH-2 replay fixture to prepare the next check-in. |
 | [Managed worker retirement](../../../projects/managed-worker-retirement/tasks.md) | RT-1 replays synthetic health signals against the [stop policy](../retirement.md). | RT-2 needs WS-3 and the reviewed identity. RT-3 needs GH-2, LB-3 and SR-2. RT-4 uses AW-3 and simulated provider outcomes. |
 | [AWS worker environment](../../../projects/aws-worker-environment/tasks.md) | AW-1 prepares the offline [AWS plan](../aws.md). | AW-2 uses the installer fixture from FQ-1. AW-3 consumes the reviewed WS-1 contract. AW-4 needs the RT-3 decision interface. |
 
@@ -47,7 +49,7 @@ Run the independent starts in parallel when capacity permits. Use one worker per
 
 ## Lane check-in and handoff
 
-At each agreed check-in the orchestrator reconciles reservations with actual holders and provider inventory. Report the last completed milestone, open effects, blockers and next actor. Recheck the relevant board cursors at handoff. Link each project head, proof, remaining claims and rollback. Preserve original IDs across resumes. A task row is the only progress record. Follow the [issue handoff and retrospective accounting rules](../issues.md) for GH-2, SR-1, SR-4 and FQ-1b through FQ-3a.
+At each agreed check-in the orchestrator reconciles reservations with actual holders and provider inventory. Report the last completed milestone, open effects, blockers and next actor. Recheck the relevant board cursors at handoff. Link each project head, proof, remaining claims and rollback. Preserve original IDs across resumes. A task row is the only progress record. Use the [managed worker brief and delegation rules](../dispatch.md) for every launch. Follow the [issue handoff and retrospective accounting rules](../issues.md) for GH-2, SR-1, SR-4 and FQ-1b through FQ-3a.
 
 Use project branches named `project/<project-slug>` from the exact agreed base at dispatch. Astrid implementation and tests stay in banodoco/astrid-dev. Work against a disposable candidate until consumer release authority is recorded. Link the exact change set to this lane. Startup owns the attempt contract, log backup owns the session tree and archive manifest, recovery owns work checkpoints, retirement owns stop decisions and AWS owns the provider calls. Qualification consumes these public interfaces. Reprove the affected joins if a shared interface changes.
 

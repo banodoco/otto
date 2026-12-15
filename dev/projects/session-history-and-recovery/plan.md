@@ -24,7 +24,7 @@ Consume the [log backup](../session-log-backup/plan.md) manifest and keep sessio
 
 ## Sequence and readiness
 
-SR-1 → SR-2 → SR-3 and SR-4 in parallel → R. See the [cards and checks](tasks.md). Start only under a recorded assignment.
+SR-1 → SR-2 → SR-3 and SR-4 in parallel → R. SR-1a follows SR-1 independently and joins R. See the [cards and checks](tasks.md). Start only under a recorded assignment.
 
 ## Interfaces and handoff
 

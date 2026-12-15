@@ -14,7 +14,7 @@
 
 ## Outcome and scope
 
-Prepare a worker identity before launch. Bind it to one workspace, assignment, role, attempt and generation. After confirmed admission, start a private OMP process and verify its native session before reporting ready. Return a refusal or a recoverable unknown when the evidence is incomplete.
+Use [programmatic dispatch by default](../../releases/managed-workers/dispatch.md) for new managed projects. Render a self-contained assignment from verified evidence. Prepare a worker identity before launch. Bind it to one workspace, assignment, role, attempt and generation. After confirmed admission, start a private OMP process and verify its native session before reporting ready. Return a refusal or a recoverable unknown when the evidence is incomplete.
 
 ## Existing work and decision
 
@@ -24,7 +24,7 @@ Add an explicit fresh-start path if the selected adapter lacks one. Keep control
 
 ## Sequence and readiness
 
-WS-1 → RS1 → WS-2 → WS-3 → R. See the [cards and checks](tasks.md). Start only under a recorded assignment.
+WS-1 → RS1 → WS-1a → WS-2 → WS-3 → WS-3a → R. See the [cards and checks](tasks.md). Start only under a recorded assignment.
 
 ## Interfaces and handoff
 

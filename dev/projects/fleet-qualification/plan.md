@@ -2,7 +2,7 @@
 
 **Project:** Astrid Dev implementation and fleet qualification
 
-**Goal:** Implement the opt-in workflow in astrid-dev, demonstrate issue-to-result on that real consumer and Otto dev, then qualify AWS.
+**Goal:** Implement the managed workflow in astrid-dev, demonstrate issue-to-result on that real consumer and Otto dev, then qualify AWS.
 
 **Status:** queued
 
@@ -14,7 +14,7 @@
 
 ## Outcome and scope
 
-Deliver working consumer code and tests in a reviewable banodoco/astrid-dev change set alongside a separate Otto integration fixture. Cover install, doctor, assignment, worker execution, authenticated reads, parent and child backups, recovery, cancellation, acceptance and rollback. Preserve default behavior when disabled. Use Otto dev as a second witness. The surviving controller prepares the existing board check-in. An optional offline report can read private evidence after a run ends.
+Deliver working consumer code and tests in a reviewable banodoco/astrid-dev change set alongside a separate Otto integration fixture. Cover install, doctor, assignment, worker execution, authenticated reads, parent and child backups, recovery, cancellation, acceptance and rollback. Use [programmatic dispatch](../../releases/managed-workers/dispatch.md) as the default after managed enrollment. Preserve unrelated profiles and live assignments. Use Otto dev as a second witness. The surviving controller prepares the existing board check-in. An optional offline report can read private evidence after a run ends.
 
 ## Existing work and decision
 
