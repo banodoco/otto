@@ -5,6 +5,7 @@ not choose an origin, release name, package publication policy or M1/M2 gate.
 Otto dev retains its existing adapter until a released reader permits cutover.
 """
 from dataclasses import dataclass, replace
+from hashlib import sha256
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING
@@ -579,15 +580,15 @@ def _receipt(value):
         return False
 
 
-def _qualification_policy(text, *, required=True):
-    tables = [rows for header, _, rows in _tables(text) if header == QUALIFICATION_HEADER]
+def _claim_table(text, header, *, required=True):
+    tables = [rows for columns, _, rows in _tables(text) if columns == header]
     if not tables and not required:
         return {}
     if len(tables) != 1:
         raise ValueError("expected one release qualification claim table")
     claims = {}
     for line, cells in tables[0]:
-        if len(cells) != len(QUALIFICATION_HEADER):
+        if len(cells) != len(header):
             raise ValueError(f"qualification table line {line}: malformed claim")
         gate, claim, receiver, requirement = cells
         if (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", gate)
@@ -601,6 +602,11 @@ def _qualification_policy(text, *, required=True):
         rows[claim] = (receiver, requirement)
     if not claims:
         raise ValueError("qualification claim table is empty")
+    return claims
+
+
+def _qualification_policy(text, *, required=True):
+    claims = _claim_table(text, QUALIFICATION_HEADER, required=required)
     for gate, rows in claims.items():
         if any(rows.get(claim, ("", ""))[1] != "pass"
                for claim in ("candidate-build", "installed-package")):
@@ -1046,3 +1052,228 @@ def software_close_state(session, lifecycle, bindings, read_receipt, read_result
         findings.append(Gate("software-closure", str(exc), source,
                              step="resolve the accepted task and its original READY-PROOF"))
     return StateRead(values, tuple(findings))
+
+
+# Software release selection. The operational delivery status and the record's
+# Draft/Final lifecycle are separate, as are finality and actual publication.
+MILESTONES = ("Milestone", *QUALIFICATION_HEADER[1:])
+CARRY = ("Item", "From", "To", "Decision", "Evidence", "Remaining",
+         "Continuation", "Reviews used", "Received")
+
+
+def _final_paths(workspace, base):
+    """Enumerate the base's release sources even after deletion or a glob change."""
+    from .checks import GrandfatherBoundary
+    from .config import _Validator
+    from .records import _header_fields, _title
+    from .templates import _base_commit, _matches
+
+    root = workspace.root
+    commit = _base_commit(root, base)
+    # Read only data from history. Never import the base workspace's adapter.
+    raw = tomllib.loads(_git(root, "cat-file", "blob", f"{commit}:./otto.toml").decode())
+    validator = _Validator(root, raw, workspace.source_map)
+    data = validator.compact_kinds(raw)
+    kinds = validator.records(data.get("record_kinds", []))
+    kind = next((k for k in kinds if k.name == "release"), None)
+    if kind is None:
+        return set()
+    if kind.reader != "headers":
+        raise ValueError("software releases require declared Markdown headers")
+    directory = Path(data["paths"][kind.root])
+    finals = {}
+    for entry in _git(root, "ls-tree", "-r", "-z", commit, "--", ".").split(b"\0"):
+        if not entry:
+            continue
+        meta, name = entry.split(b"\t", 1)
+        path = Path(name.decode())
+        if not path.is_relative_to(directory):
+            continue
+        relative = path.relative_to(directory).as_posix()
+        if not any(_matches(relative, pattern) for pattern in kind.files):
+            continue
+        mode, _, oid = meta.split()
+        if mode not in (b"100644", b"100755"):
+            raise ValueError(f"{path}: expected a regular base release")
+        content = _git(root, "cat-file", "blob", oid.decode())
+        live = _live_lines(content.decode())
+        _, title = _title(live, 0, str(path))
+        fields = {}
+        _header_fields(live, title, str(path), fields, {})
+        if fields.get("Record state") == "Final":
+            finals[str(path)] = sha256(content).hexdigest()
+    boundary = GrandfatherBoundary(root, finals)
+    for path in sorted(finals):
+        if boundary.requires_check(path) or path not in workspace.sources["release"]:
+            raise ValueError(f"{path}: restore the immutable Final record at its original path")
+    return set(finals)
+
+
+def _carry_rows(workspace, records, index):
+    """Join both directions on the original identity, without moving any work."""
+    from .dispatch_types import canonical_task
+    from .tables import select_table
+
+    sends, receives = {}, {}
+    for ref, record in records.items():
+        if ref.kind != "release" or "Record state" not in record.fields:
+            continue
+        table = select_table(_read(workspace, record.source.path), owner=record,
+                             table="carry", heading="Carried work", header=CARRY)
+        for row in table.rows:
+            cells = row.cells
+            item, source, target = (cells[key] for key in CARRY[:3])
+            if not all(_present(value) for value in cells.values()):
+                raise ValueError(f"{row.source}: incomplete carry evidence for {item}")
+            sender = _ref(records, "release", source)
+            receiver = None if target == "backlog" else _ref(records, "release", target)
+            if sender == receiver or ref not in (sender, receiver):
+                raise ValueError(f"{row.source}: invalid carry direction for {item}")
+            if item.startswith("task:"):
+                project_id, task = canonical_task(item)[5:].split("/")
+                project = _ref(records, "project", "project:" + project_id)
+                if sum(r.task_id == task and r.well_formed
+                       for r in _tasks(workspace, records[project])) != 1:
+                    raise ValueError(f"{row.source}: expected one canonical {item}")
+            else:
+                project = _ref(records, "project", item)
+            if not any(edge.target == project for lane in index.outgoing(sender, "has-lane")
+                       for edge in index.outgoing(lane.target, "includes-project")):
+                raise ValueError(f"{sender}: unallocated carry {item}")
+            rows = sends if ref == sender else receives
+            key = sender, item
+            if key in rows:
+                raise ValueError(f"{ref}: duplicate carry for {item} from {sender}")
+            rows[key] = cells
+    for key in sorted(sends.keys() | receives.keys()):
+        outgoing, incoming = sends.get(key), receives.get(key)
+        if outgoing is not None and outgoing["To"] == "backlog" and incoming is None:
+            continue
+        if outgoing != incoming:
+            raise ValueError(f"{key[0]}: reconcile outgoing and incoming carry for {key[1]}")
+    return sends
+
+
+def _release_allocation(workspace, records, index, ref, sends, tasks):
+    """Check release-scoped disposition without declaring a carried project done."""
+    from .dispatch_types import TaskState, canonical_task
+
+    allocation = {}
+    for lane in index.outgoing(ref, "has-lane"):
+        for edge in index.outgoing(lane.target, "includes-project"):
+            project = records[edge.target]
+            if str(project.ref) in allocation:
+                raise ValueError(f"{ref}: multiple allocations for {project.ref}")
+            rows = _tasks(workspace, project)
+            if not rows or any(not row.well_formed or not row.task_id for row in rows):
+                raise ValueError(f"{project.ref}: reconcile canonical task rows")
+            ids = {canonical_task(f"task:{project.ref.id}/{row.task_id}") for row in rows}
+            if len(ids) != len(rows):
+                raise ValueError(f"{project.ref}: duplicate allocated task")
+            allocation[str(project.ref)] = (str(lane.target), ids)
+            whole = (ref, str(project.ref)) in sends
+            carried = {item for item in ids if (ref, item) in sends}
+            if whole and carried:
+                raise ValueError(f"{project.ref}: overlapping project and task carry")
+            for item in sorted(ids):
+                state = tasks.get(item)
+                if not isinstance(state, TaskState) or state.task != item:
+                    raise ValueError(f"{item}: missing task custody evidence")
+                if state.lifecycle == "done":
+                    if not state.terminal_evidence or item in carried:
+                        raise ValueError(f"{item}: reconcile terminal evidence and carry")
+                elif not whole and item not in carried:
+                    raise ValueError(f"{item}: missing terminal evidence or carry")
+            if not (whole or carried) or _state(project) == "done":
+                errors = _project_done(workspace, project)
+                if errors:
+                    raise ValueError(", ".join(errors))
+    if not allocation:
+        raise ValueError(f"{ref}: missing lane allocation")
+    allocated = set(allocation)
+    for _, ids in allocation.values():
+        allocated.update(ids)
+    for (_, item), row in sends.items():
+        if row["To"] == str(ref) and item not in allocated:
+            raise ValueError(f"{ref}: allocate incoming carry {item}")
+    return allocation
+
+
+def _verify_release(workspace, records, index, record, final, sends, observe):
+    from .builtins import guard
+    from .declarations import DecisionEvidence, StateRead
+
+    ref, fields = record.ref, record.fields
+    if _state(record) not in {"closed", "done", "released", "published"}:
+        raise ValueError(f"{ref}: close the delivery run before Final")
+    for field in ("Commitment", "Cut line", "Cut", "Decision", "Publication receipt"):
+        if not _present(fields.get(field)):
+            raise ValueError(f"{ref}: supply {field}")
+    if fields.get("Release") != ref.id:
+        raise ValueError(f"{ref}: reconcile the declared release identity")
+    policy = _claim_table(final, MILESTONES)
+    state = observe(ref)
+    if not isinstance(state, StateRead) or state.findings:
+        raise ValueError(f"{ref}: reconcile release evidence and authority")
+    values = state.values
+    decision = values.get("decision")
+    if (not isinstance(decision, DecisionEvidence) or decision.found is not True
+            or decision.evidence != fields["Decision"] or values.get("subject") != ref
+            or values.get("purpose") != "release-final" or not _present(values.get("actor"))
+            or guard("actor-allowed", values, str(ref))
+            or values.get("approved_sha256") != sha256(final.encode()).hexdigest()):
+        raise ValueError(f"{ref}: obtain current authorised approval on the exact Final bytes")
+    allocation = _release_allocation(workspace, records, index, ref, sends, values["tasks"])
+    if allocation != values.get("allocation"):
+        raise ValueError(f"{ref}: reconcile the approved allocation")
+    if values.get("bar") != policy:
+        raise ValueError(f"{ref}: restore the agreed qualification bar")
+    for gate, claims in policy.items():
+        identity = values.get("identities", {}).get(gate, {})
+        if (identity.get("release") != str(ref) or identity.get("gate") != gate
+                or identity.get("cut") != fields["Cut"]):
+            raise ValueError(f"{ref}: stale cut for {gate}")
+        packet = values.get("packets", {}).get(gate, {})
+        errors = _qualification_claims(claims, identity, packet)
+        if errors:
+            raise ValueError(f"{ref} {gate}: " + ", ".join(errors))
+
+
+def _release_context(workspace, base):
+    if not delivery_selected(workspace):
+        raise ValueError("select the packaged delivery guards and canonical lane pipeline")
+    kind = next(k for k in workspace.record_kinds if k.name == "release")
+    binding = kind.field_bindings.get("Record state")
+    if (kind.reader != "headers" or binding is None
+            or binding.categories != {"Draft": "waiting", "Final": "done"}):
+        raise ValueError("select the software release headers in templates/delivery/declarations.toml")
+    finals = _final_paths(workspace, base)
+    records, index = _graph(workspace)
+    errors = _invariants(workspace, records, index)
+    if errors:
+        raise ValueError(", ".join(errors))
+    sends = _carry_rows(workspace, records, index)
+    return finals, records, index, sends
+
+
+def software_release_checks(workspace, *, evidence):
+    """Select from checks.register alongside the packaged delivery checks."""
+    from .delivery import _regular_bytes
+
+    observe = workspace.local_hook(evidence, declaration=("checks", "register"))
+
+    def run(context):
+        try:
+            if not context.base or context.root.resolve() != workspace.root:
+                raise ValueError("supply the workspace and trusted release base")
+            finals, records, index, sends = _release_context(workspace, context.base)
+            for ref, record in records.items():
+                if (ref.kind == "release" and record.fields.get("Record state") == "Final"
+                        and record.source.path not in finals):
+                    final = _regular_bytes(workspace.root / record.source.path).decode()
+                    _verify_release(workspace, records, index, record, final, sends, observe)
+            return []
+        except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
+            return [f"cannot verify release: {exc}"]
+
+    return (Check("release-final", "pr", "Protect Final records and verify new decisions", run),)
