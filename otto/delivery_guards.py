@@ -4,8 +4,10 @@ The workspace's committed declaration binds planning trust. The package does
 not choose an origin, release name, package publication policy or M1/M2 gate.
 Otto dev retains its existing adapter until a released reader permits cutover.
 """
+from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 import json
 import os
@@ -20,7 +22,12 @@ from .markdown import named_field_matches
 from .records import load_records, _live_lines
 from .relationships import RelationshipIndex, RelationshipSchema
 from .templates import PACKAGE_ROOT, _tables, check_pack_shape, read_task_rows
-from .transitions import Guard, Transition
+from .transitions import Decision, Gate, Guard, Transition
+
+if TYPE_CHECKING:
+    from .declarations import ConfirmedResult
+    from .dispatch_capacity import PromotionTarget
+    from .dispatch_decisions import RunObservation
 
 
 def validate_planning_trust(raw):
@@ -760,3 +767,282 @@ def register_transitions(workspace):
                    arguments=_arguments(QUALIFICATION_ARGS),
                    guards=(Guard("exact-qualification", inspect_qualification),)),
     )
+
+
+# Selected by a software.lifecycle reader only. These observations come from
+# the workspace's trusted sources, never from command arguments or board prose.
+@dataclass(frozen=True)
+class SoftwareBinding:
+    checkout: Path
+    origin: str
+    task_branch: str
+    target: "PromotionTarget"
+    venue: str
+    workflow: str
+    checks: tuple[str, ...]
+    reviewed_head: str | None = None
+
+
+@dataclass(frozen=True)
+class MergedProof:
+    """One repository in the independently resolved MERGED receipt."""
+    closure: str
+    task: str
+    attempt: str
+    submission: str
+    venue: str
+    writer: "ConfirmedResult"
+    run: "RunObservation"
+    receiver: str
+    claims_left: tuple[str, ...]
+    base_run: "RunObservation | None" = None
+    decisions: tuple[str, ...] = ()
+
+
+def software_draft(snapshot, task, binding, number, observation):
+    """Check a workspace's normalized draft PR read against this held attempt."""
+    state = snapshot.tasks.get(task)
+    target = binding.target
+    if (state is None or state.lifecycle != "open" or state.holder is None
+            or state.readiness != "HELD" or state.reservation is None or state.possible_writer
+            or type(number) is not int or number < 1):
+        raise ValueError("draft requires an exact active reservation and pull request")
+    if state.proof is not None:
+        rows = [r for r in state.proof.data["repositories"] if r["repository"].lower() == target.repository]
+        if len(rows) != 1 or (rows[0]["branch"], rows[0]["head"]) != (binding.task_branch, target.head):
+            raise ValueError("draft differs from the current READY-PROOF")
+    elif state.reservation.data["repository"].lower() != target.repository:
+        raise ValueError("draft repository is not covered by the reservation")
+    expected = dict(identity=snapshot.identity, task=task, attempt=state.attempt,
+                    holder=state.holder.ref, number=number, repository=target.repository,
+                    head_repository=target.repository, branch=binding.task_branch,
+                    head=target.head, base_branch=target.branch, base=target.expected_head,
+                    state="open", draft=True)
+    if (observation != expected or observation["draft"] is not True
+            or type(observation["number"]) is not int):
+        raise ValueError("stale or unrelated draft observation")
+
+
+def _software_landing(binding, original):
+    """Inspect only local, previously fetched objects in the bound repository."""
+    root, target = binding.checkout, binding.target
+    origin = _git(root, "remote", "get-url", "origin").decode().strip()
+    if not _present(binding.origin) or origin != binding.origin:
+        raise ValueError("wrong integration repository")
+    ref = "refs/heads/" + target.branch
+    _git(root, "check-ref-format", ref)
+    tip = _git(root, "rev-parse", "--verify", ref + "^{commit}").decode().strip()
+    if not _sha(tip):
+        raise ValueError("missing integration branch tip")
+    for ancestor, descendant in ((original.base, original.head), (original.head, target.head),
+                                 (target.expected_head, target.head), (target.head, tip)):
+        try:
+            _git(root, "merge-base", "--is-ancestor", ancestor, descendant)
+        except ValueError as exc:
+            raise ValueError(f"{ancestor} is not a verified ancestor of {descendant}") from exc
+
+    def tree(commit):
+        if not _sha(commit):
+            raise ValueError("missing exact reviewed commit")
+        value = _git(root, "rev-parse", "--verify", commit + "^{tree}").decode().strip()
+        if not _sha(value):
+            raise ValueError("missing commit tree")
+        return value
+
+    if binding.reviewed_head is not None and tree(binding.reviewed_head) != tree(target.head):
+        raise ValueError("integrated tree differs from the reviewed tree")
+    if original.run_head != original.head:
+        if (original.source_equal is not True or tuple(original.run_parents) != (original.head,)
+                or tree(original.head) != tree(original.run_head)
+                or _git(root, "show", "-s", "--format=%P", original.run_head).decode().split() != [original.head]):
+            raise ValueError("original run is not an unchanged proof-only child")
+    if target.head != original.head:
+        return tuple(_git(root, "show", "-s", "--format=%P", target.head).decode().split())
+    return ()
+
+
+def software_run(invocation, port, binding, run, head, read_results):
+    """Read the actual test IDs between two independent metadata observations.
+
+    read_results returns the run identity observed on the result source and
+    the complete inventory as (test ID, outcome) pairs, including skips.
+    """
+    from .dispatch_decisions import RunObservation, exact_run
+
+    repo = binding.target.repository
+    if (binding.venue not in ("local", "hosted") or not _present(binding.workflow)
+            or not isinstance(run, RunObservation) or not _present(run.run) or run.run.lower() == "latest"
+            or not exact_run(run, repo, head, run.run, run.attempt, binding.workflow)):
+        raise ValueError("missing completed run for the selected repository, workflow and head")
+    key = (invocation, repo, run.run, run.attempt)
+    if port.run(*key) != run:
+        raise ValueError("run metadata does not match the cited attempt")
+    observed, results = read_results(binding.venue, run)
+    if observed != run:
+        raise ValueError("focused results belong to a different run attempt")
+    outcomes = {}
+    for test, outcome in results:
+        if not _present(test) or test in outcomes or outcome not in ("pass", "fail"):
+            raise ValueError("duplicate, skipped or unknown focused test result")
+        outcomes[test] = outcome
+    if (not outcomes or len(outcomes) != len(binding.checks) or set(outcomes) != set(binding.checks)
+            or {k for k, v in outcomes.items() if v == "fail"} != set(run.failures)
+            or not (run.green or run.red)):
+        raise ValueError("incomplete or contradictory focused test results")
+    if port.run(*key) != run:
+        raise ValueError("run metadata changed while reading results")
+    return run
+
+
+def _software_ruling(session, receipt, kind, subject):
+    from .declarations import DecisionEvidence
+    from .dispatch_decisions import match_decision
+    from .dispatch_ports import DecisionAuthorityPort, command_port
+
+    if subject is None:
+        raise ValueError(f"evidence does not support {kind}")
+    authority = command_port(session.ports, session.invocation, "decision_authority", DecisionAuthorityPort)
+    result = match_decision(kind, subject, receipt.decisions, invocation=session.invocation,
+                            snapshot=session.snapshot, manifest=session.ports.manifest, authority=authority)
+    if not isinstance(result, DecisionEvidence) or not result.found:
+        return Decision(kind, f"missing exact {kind} ruling", receipt.closure,
+                        deciding_role="orchestrator", step="record the scoped decision for this run")
+    return None
+
+
+def _software_repository(session, port, merged, proof, binding, receipt, read_results):
+    from .dispatch_commands import proof_receipt, repository_gate
+    from .dispatch_decisions import exact_run, forward_subject, no_new_failures_subject
+    from .effects import software_run_citation
+
+    target = binding.target
+    repo = target.repository
+    row = next(r for r in proof.data["repositories"] if r["repository"].lower() == repo)
+    original, event = proof_receipt(session, port, row)
+    if (event.ref != proof.ref or original.branch != binding.task_branch
+            or not _present(original.reference) or not _present(original.run) or original.run.lower() == "latest"
+            or original.workflow != binding.workflow or original.branch == target.branch):
+        raise ValueError("READY-PROOF differs from the bound submission")
+    submitted = port.run(session.invocation, repo, original.run, original.run_attempt)
+    if (type(original.run_attempt) is not int
+            or not exact_run(submitted, repo, original.run_head, original.run, original.run_attempt, original.workflow)
+            or submitted.conclusion != row["conclusion"] or not (submitted.green or submitted.red)):
+        raise ValueError("missing original READY-PROOF run or changed conclusion")
+    if (not isinstance(receipt, MergedProof) or receipt.closure != session.state.terminal_evidence
+            or receipt.task != session.task or receipt.attempt != merged.attempt
+            or receipt.submission != original.reference or receipt.venue != binding.venue
+            or receipt.claims_left != proof.data["claims_left"] or not _present(receipt.receiver)):
+        raise ValueError("MERGED receipt does not cover this attempt, venue, submission and claims")
+    if receipt.run is not None and (receipt.run.run, receipt.run.attempt) == (original.run, original.run_attempt):
+        raise ValueError("submission alone does not establish integrated proof")
+    parents = _software_landing(binding, original)
+    run = software_run(session.invocation, port, binding, receipt.run, target.head, read_results)
+    findings = []
+    if target.head != original.head:
+        subject = forward_subject(session.task, repository_gate("proof-binding", repo), merged.attempt,
+                                  repo, run, target.expected_head, original.head, parents, original.reference)
+        findings.append(_software_ruling(session, receipt, "forward-proof", subject))
+    if run.red:
+        base = software_run(session.invocation, port, binding, receipt.base_run,
+                            target.expected_head, read_results)
+        subject = no_new_failures_subject(session.task, repository_gate("proof-result", repo),
+                                          merged.attempt, run, base)
+        findings.append(_software_ruling(session, receipt, "no-new-failures", subject))
+    citation = software_run_citation(target, merged, receipt, original)
+    return citation, [item for item in findings if item]
+
+
+def _software_events(session, bindings):
+    state = session.state
+    if (state is None or state.lifecycle != "done" or state.reservation is None or state.card is None
+            or not _present(state.terminal_evidence)):
+        raise ValueError("missing accepted TD closure and reservation")
+    events = [e for e in session.snapshot.events
+              if e.task == state.task and e.attempt == state.reservation.attempt]
+    terminals = [e for e in events if e.kind == "merged"]
+    proofs = [e for e in events if e.kind == "proof"]
+    if len(terminals) != 1 or not proofs or proofs[-1].ref not in terminals[0].causes:
+        raise ValueError("MERGED must cite the current typed READY-PROOF")
+    merged, proof = terminals[0], proofs[-1]
+    boards = {e.ref.logical_board for e in (state.reservation, proof, merged)}
+    if (not all(session.snapshot.coverage[b].complete for b in boards)
+            or any(f.blocking and (f.task == state.task or f.task is None and f.board in boards)
+                   for f in session.snapshot.findings)):
+        raise ValueError("incomplete or disputed dispatch evidence")
+    if (merged.data["verified_closure_receipt"] != state.terminal_evidence
+            or proof.actor.ref != merged.subject):
+        raise ValueError("unrelated MERGED and READY-PROOF events")
+    targets = {b.target.repository: b.target for b in bindings}
+    primary = state.reservation.data["repository"].lower()
+    members = merged.data.get("repositories")
+    if (len(targets) != len(bindings) or primary not in targets
+            or targets[primary].head != merged.data["head"]
+            or sorted(r["repository"].lower() for r in proof.data["repositories"]) != sorted(targets)):
+        raise ValueError("incomplete or unrelated repository set")
+    if members is None:
+        if len(targets) != 1:
+            raise ValueError("multi-repository MERGED needs every integration target")
+    elif (len(members) != len(targets)
+          or {r["repository"].lower(): (r["branch"], r["head"]) for r in members}
+          != {repo: (t.branch, t.head) for repo, t in targets.items()}):
+        raise ValueError("MERGED repositories differ from the selected integration targets")
+    return merged, proof
+
+
+def software_close_state(session, lifecycle, bindings, read_receipt, read_results):
+    """Enrich SW-2's StateRead with the existing task-close invocation and TD snapshot.
+
+    The workspace binds the review disposition, source and actor as usual.
+    It resolves immutable receipt references by (closure, repository). TD
+    remains the authority for holder history and terminal closure. Only the
+    selected task-close declaration can project the resulting Progress.
+    """
+    from .declarations import StateRead
+
+    findings = list(lifecycle.findings)
+    source = "templates/dispatch/task-close.toml#integrated-proof"
+    values = dict(lifecycle.values)
+    try:
+        invocation = session.invocation
+        args = invocation.arguments
+        task_ref = f"task:{args['project']}/{args['task']}"
+        # SW-2 takes project and row separately. TD consumes their canonical TaskRef.
+        session = replace(session, invocation=replace(invocation, arguments={**args, "task": task_ref}))
+        merged, proof = _software_events(session, bindings)
+        state = session.state
+        handle = values["evidence"]
+        fields = dict(handle.record.fields)
+        identity = {"project": args["project"], "task": args["task"], "closure": state.terminal_evidence,
+                    "attempt": merged.attempt, "landing": merged.data["head"], "proof-head": merged.data["head"]}
+        if (str(handle.ref) != session.project or handle.record.ref != handle.ref
+                or any(fields.get(k, v) != v for k, v in identity.items())):
+            raise ValueError("lifecycle evidence conflicts with the accepted task or landing")
+        if not _present(fields.get("reason")) or fields["reason"].strip().lower() == "not recorded":
+            raise ValueError("missing recorded review disposition")
+        port = session.ports.read_proofs(session.invocation)
+        citations = []
+        for binding in bindings:
+            repo = binding.target.repository
+            try:
+                if values["required_review"] == "ACCEPT" and not binding.reviewed_head:
+                    raise ValueError("missing exact reviewed head")
+                receipt = read_receipt(state.terminal_evidence, repo)
+                citation, issues = _software_repository(session, port, merged, proof, binding, receipt, read_results)
+                citations.append(citation)
+                findings.extend(issues)
+            except (ValueError, KeyError, TypeError, AttributeError, OSError) as exc:
+                findings.append(Gate("software-proof", f"{repo} {exc}", source,
+                                     step="supply exact integration and focused results"))
+        if not findings:
+            remaining = ", ".join(proof.data["claims_left"]) or "none"
+            progress = (f"[x] [MERGED]({state.terminal_evidence}) {fields['review']} — {fields['reason']} "
+                        + " • ".join(citations) + f" • remaining claims {remaining}")
+            fields.update(identity)
+            fields.update({"progress": progress, "focused-proof": " • ".join(citations),
+                           "remaining-claims": remaining})
+            values.update(task=state, merged=merged,
+                          evidence=replace(handle, record=replace(handle.record, fields=fields)))
+    except (ValueError, KeyError, TypeError, AttributeError, OSError) as exc:
+        findings.append(Gate("software-closure", str(exc), source,
+                             step="resolve the accepted task and its original READY-PROOF"))
+    return StateRead(values, tuple(findings))
