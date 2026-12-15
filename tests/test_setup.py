@@ -76,6 +76,12 @@ class SetupTests(unittest.TestCase):
         result = json.loads(self.ok("new", root, "--apply", preview["preview_id"]))
         self.assertEqual(result["status"], "applied")
         self.assertEqual(set(result["completed"]), {e["path"] for e in preview["effects"]})
+        # TM-1 §§4.1–4.2. Fresh setup supplies direction alone. The project
+        # declaration and intake scaffold require a deliberate selection.
+        workspace = load_workspace(root)
+        self.assertIsNone(workspace.config.organisation)
+        self.assertNotIn("project", {kind.name for kind in workspace.record_kinds})
+        self.assertFalse((root / ".github/ISSUE_TEMPLATE/intake.md").exists())
         self.assertEqual(self.invoke("--root", root, "check"), (0, "", ""))
         before = self.snapshot(root)
         failed = self.invoke("new", root)
@@ -84,7 +90,7 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(self.snapshot(root), before)
 
         off = self.outer / "off"
-        self.ok("new", off, "--without-vision")
+        self.ok("new", off, "--template", "projects", "--without-vision")
         self.assertFalse((off / "vision").exists())
         self.assertFalse((off / "vision.md").exists())
         self.assertEqual(self.invoke("--root", off, "check"), (0, "", ""))
@@ -94,7 +100,7 @@ class SetupTests(unittest.TestCase):
         repo = self.repo(self.outer / "nested-repo")
         workspace = repo / "work" / "notes"
         before = self.snapshot(repo)
-        args = ("new", workspace, "--repo-root", repo)
+        args = ("new", workspace, "--template", "projects", "--repo-root", repo)
         preview = json.loads(self.ok(*args, "--preview"))
         self.assertEqual(self.snapshot(repo), before)
         self.assertEqual(preview["repository_root"], str(repo))
@@ -118,12 +124,12 @@ class SetupTests(unittest.TestCase):
         foreign.write_bytes(b"our authored issue intake")
         before = self.snapshot(repo)
         workspace = repo / "notes"
-        code, out, err = self.invoke("new", workspace, "--repo-root", repo, "--preview")
+        args = ("new", workspace, "--template", "projects", "--repo-root", repo)
+        code, out, err = self.invoke(*args, "--preview")
         self.assertEqual(code, 1, (out, err))
         preview = json.loads(out)
         self.assertTrue(preview["refusals"])
-        code, out, err = self.invoke("new", workspace, "--repo-root", repo,
-                                     "--apply", preview["preview_id"])
+        code, out, err = self.invoke(*args, "--apply", preview["preview_id"])
         self.assertEqual(code, 1, (out, err))
         self.assertEqual(json.loads(out)["status"], "refused")
         self.assertFalse(workspace.exists())
@@ -143,13 +149,12 @@ class SetupTests(unittest.TestCase):
             return real_run(argv, **kwargs)
 
         with patch("otto.cli.subprocess.run", side_effect=advertised):
-            failed = self.invoke("new", workspace, "--repo-root", repo, "--ci",
-                                 "--pin-commit", "3" * 40, "--pin-tag", tag)
+            new = ("new", workspace, "--template", "projects", "--repo-root", repo, "--ci")
+            failed = self.invoke(*new, "--pin-commit", "3" * 40, "--pin-tag", tag)
             self.assertEqual(failed[0], 1, failed)
             self.assertIn("incorrect Otto release pin", failed[2])
             self.assertFalse(workspace.exists())
-            args = ("new", workspace, "--repo-root", repo, "--ci",
-                    "--pin-commit", commit, "--pin-tag", tag)
+            args = (*new, "--pin-commit", commit, "--pin-tag", tag)
             preview = json.loads(self.ok(*args, "--preview"))
             self.assertEqual(preview["package"]["verified_tag_commit"], commit)
             self.assertEqual(preview["package"]["qualification"], "candidate")
@@ -176,7 +181,7 @@ class SetupTests(unittest.TestCase):
 
     def populated(self):
         root = self.outer / "populated"
-        self.ok("new", root)
+        self.ok("new", root, "--template", "projects")
         self.git(root, "init", "-q")
         # A local project, historical receipt, and hold remain entirely owned
         # by the caller. This fixture does not enroll or authorize a delivery.
@@ -384,7 +389,7 @@ class SetupTests(unittest.TestCase):
     def test_nested_contribution_join_explicit_update_preserves_local_intake(self):
         repo = self.repo(self.outer / "contribution")
         root = repo / "work"
-        self.ok("new", root, "--repo-root", repo)
+        self.ok("new", root, "--template", "projects", "--repo-root", repo)
         intake = repo / ".github/ISSUE_TEMPLATE/intake.md"
         intake.write_bytes(b"our authored issue intake and vocabulary\n")
         config = root / "otto.toml"

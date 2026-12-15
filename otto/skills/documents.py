@@ -87,6 +87,14 @@ class AgentDocument:
     replaced_by: str | None = None
     package_version: str | None = None
     declared_pin: tuple[str, str | None] | None = None
+    extends: str | None = None
+    extension_chain: tuple[str, ...] = ()
+    children: tuple[str, ...] = ()
+    masked_sha256: str | None = None
+
+    @property
+    def extends_id(self) -> str | None:
+        return self.extension_chain[0] if self.extension_chain else None
 
     @property
     def canonical_id(self) -> str:
@@ -112,11 +120,15 @@ class AgentDocument:
         return self.namespace + self.path.stem if self.skill else None
 
 
-def _kind(relative: Path, source_root: Path) -> str:
+def _kind(relative: Path, sections: list[str], metadata: dict[str, str]) -> str:
     parts = relative.parts
-    if (source_root == Path("guidance") and len(parts) == 2
-            and parts[0] == "workstreams"):
-        return "workstream"
+    if len(parts) == 2 and parts[0] == "workstreams":
+        # A plain supporting note in the flat layout has no procedure
+        # structure. Even a partial procedure must pass all five checks.
+        if (set(sections).intersection(_SECTION_NAMES["workstream"])
+                or metadata.keys() & {"parent", "extends", "applies_to"}):
+            return "workstream"
+        return "reference"
     if len(parts) == 2 and parts[0] == "roles":
         return "role"
     if ((len(parts) == 3 and parts[0] == "roles")
@@ -162,8 +174,8 @@ def parse_document(root: Path, path: Path, config: SkillConfig, *,
     raw = path.read_bytes()
     source_text = raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
     metadata, body = frontmatter(source_text)
-    if set(metadata) - {"description", "skill", "parent", "applies_to"}:
-        raise ValueError("only description, optional skill, parent and applies_to metadata are supported")
+    if set(metadata) - {"description", "skill", "parent", "extends", "applies_to"}:
+        raise ValueError("only description, optional skill, parent, extends and applies_to metadata are supported")
     description = metadata.get("description", "")
     if (not description or len(description) > 240
             or description != description.strip()
@@ -190,14 +202,17 @@ def parse_document(root: Path, path: Path, config: SkillConfig, *,
     title = lines[0] if lines else ""
     if not title.startswith("# ") or not title[2:].strip():
         raise ValueError("document must start with a nonempty # title")
-    kind = _kind(relative, config.source_root)
+    actual = headings(body, 2)
+    kind = _kind(relative, actual, metadata)
     parent = metadata.get("parent")
     if parent is not None and (kind != "workstream" or parent != parent.strip()):
         raise ValueError(f"{relative}: parent must be one workstream identity")
+    extends = metadata.get("extends")
+    if extends is not None and (kind != "workstream" or extends != extends.strip()):
+        raise ValueError(f"{relative}: extends must name one workstream identity")
     audience = _audience(metadata["applies_to"]) if "applies_to" in metadata else ()
     if audience and (kind != "workstream" or relative.parts[0] == "roles"):
         raise ValueError(f"{relative}: applies_to is only for shared workstreams")
-    actual = headings(body, 2)
     cursor = 0
     for required in _SECTION_NAMES.get(kind, ()):
         try:
@@ -216,7 +231,7 @@ def parse_document(root: Path, path: Path, config: SkillConfig, *,
     return AgentDocument(path, relative, title[2:].strip(), description,
                          body, kind, flag == "true", config.namespace,
                          origin, root, config.source_root, sha256(raw).hexdigest(), source_text,
-                         parent=parent, applies_to=audience,
+                         parent=parent, extends=extends, applies_to=audience,
                          package_version=__version__ if origin == "otto" else None,
                          declared_pin=config.declared_pin)
 
@@ -359,7 +374,8 @@ def _lookup(documents: tuple[AgentDocument, ...], identity: str) -> AgentDocumen
 
 
 
-def qualified_source_target(documents: tuple[AgentDocument, ...], identity: str) -> Path:
+def qualified_source_target(documents: tuple[AgentDocument, ...], identity: str, *,
+                            workspace: tuple[str, Path] | None = None) -> Path:
     """Resolve an exact original document or a contained resource of its origin.
 
     Resource targets are links to supporting files, not effective guidance rows.
@@ -371,6 +387,8 @@ def qualified_source_target(documents: tuple[AgentDocument, ...], identity: str)
     if matches:
         raise ValueError(f"ambiguous guidance link {identity!r}")
     origins = {doc.origin: doc.root for doc in documents}
+    if workspace:
+        origins[workspace[0]] = workspace[1].resolve()
     for origin, root in origins.items():
         prefix = origin + ":resource/"
         if not identity.startswith(prefix):
@@ -432,7 +450,8 @@ def discover_documents(root: Path, config: SkillConfig, *,
         claimed.add(target)
     for source, target in replacements.items():
         by_id[source] = replace(by_id[source], replaced_by=target)
-        by_id[target] = replace(by_id[target], replaces=source)
+        by_id[target] = replace(by_id[target], replaces=source,
+                                masked_sha256=by_id[source].content_sha256)
     effective = tuple(doc for doc in by_id.values() if doc.effective)
 
     roles: dict[str, str] = {}
@@ -461,7 +480,18 @@ def discover_documents(root: Path, config: SkillConfig, *,
         if original_id is not None:
             raise ValueError(f"copied inherited guidance: {doc.canonical_id} duplicates {original_id}")
 
+    streams = tuple(doc for doc in effective if doc.kind == "workstream")
+
+    def resolve(doc: AgentDocument, relation: str, identity: str) -> AgentDocument:
+        target = _lookup(tuple(by_id.values()) if ":" in identity else streams, identity)
+        selected = by_id[target.replaced_by or target.canonical_id]
+        if selected.kind != "workstream":
+            raise ValueError(f"{doc.canonical_id}: {relation} is not an effective workstream")
+        return selected
+
     edges: dict[str, str] = {}
+    extensions: dict[str, str] = {}
+    children: dict[str, list[str]] = {}
     for doc in effective:
         if doc.kind == "workstream" and doc.owner is not None:
             if doc.owner not in roles:
@@ -475,21 +505,35 @@ def discover_documents(root: Path, config: SkillConfig, *,
         unknown = set(doc.applies_to) - roles.keys()
         if unknown:
             raise ValueError(f"{doc.canonical_id}: unknown roles in applies_to: {', '.join(sorted(unknown))}")
-        if doc.parent is None:
-            continue
-        if ":" in doc.parent:
-            parent = _lookup(tuple(by_id.values()), doc.parent)
-            parent = by_id[parent.replaced_by] if parent.replaced_by else parent
-        else:
-            parent = _lookup(tuple(item for item in effective if item.kind == "workstream"),
-                             doc.parent)
-        if not parent.effective or parent.kind != "workstream":
-            raise ValueError(f"{doc.canonical_id}: parent is not an effective workstream")
-        edges[doc.canonical_id] = parent.canonical_id
+        if doc.parent:
+            parent = resolve(doc, "parent", doc.parent)
+            edges[doc.canonical_id] = parent.canonical_id
+            children.setdefault(parent.canonical_id, []).append(doc.canonical_id)
+        if doc.extends:
+            base = resolve(doc, "extends", doc.extends)
+            if base.owner is not None and base.owner != doc.owner:
+                raise ValueError(f"{doc.canonical_id}: extends crosses role ownership")
+            extensions[doc.canonical_id] = base.canonical_id
     for child, parent in edges.items():
         if child == parent or parent in edges:
             raise ValueError(f"{child}: self, cyclic or nested parent {parent}; only one level is allowed")
         by_id[child] = replace(by_id[child], parent_id=parent)
+    for parent, members in children.items():
+        by_id[parent] = replace(by_id[parent], children=tuple(sorted(members)))
+
+    # Specialization is independent of grouping. Resolve only selected edges,
+    # including self-edges created by a whole-document replacement.
+    for start in extensions:
+        chain = []
+        seen = {start}
+        node = start
+        while node in extensions:
+            node = extensions[node]
+            if node in seen:
+                raise ValueError(f"{start}: cyclic extends through {node}")
+            seen.add(node)
+            chain.append(node)
+        by_id[start] = replace(by_id[start], extension_chain=tuple(chain))
 
     for binding in role_bindings(effective):
         unknown = set(binding.roles) - roles.keys()
@@ -512,6 +556,9 @@ def document_provenance(doc: AgentDocument) -> dict:
         "verified_commit": None, "content_sha256": doc.content_sha256,
         "replaces": doc.replaces, "replaced_by": doc.replaced_by,
         "parent": doc.parent, "parent_id": doc.parent_id,
+        "children": list(doc.children), "masked_sha256": doc.masked_sha256,
+        "extends": doc.extends, "extends_id": doc.extends_id,
+        "extension_chain": list(doc.extension_chain),
         "applies_to": list(doc.applies_to),
     }
 
@@ -520,14 +567,19 @@ def read_document(root: Path, config: SkillConfig, identity: str) -> AgentDocume
     inventory = discover_documents(root, config, include_replaced=True)
     doc = _lookup(inventory, identity)
     from .builder import _rewrite_links
+    if doc.kind == "role" and doc.effective:
+        from otto.workstreams import render_role_document
+        doc = replace(doc, body=render_role_document(doc, inventory, root=Path(root)))
     _rewrite_links(doc, doc.root, inventory=inventory)
     return doc
 
 
 def validate_documents(root: Path, config: SkillConfig) -> list[str]:
     """One fail-closed validation entry for repository checks."""
+    from otto.workstreams import guidance_uses
     try:
-        discover_documents(root, config)
+        inventory = discover_documents(root, config, include_replaced=True)
+        guidance_uses(Path(root), config, inventory)
     except (OSError, UnicodeError, ValueError) as exc:
         return [f"agent documents: {exc}"]
     return []

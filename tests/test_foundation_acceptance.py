@@ -21,7 +21,8 @@ import zipfile
 
 from otto import __version__
 from test_starter_upgrade import (FRONT_DOOR_SETUP, LOCAL_FRONT_DOOR_RULE, PRE_F6_START,
-                                  digest, exercise_pre_f6_front_door, snapshot)
+                                  PROJECT_PROBE, digest, exercise_pre_f6_front_door,
+                                  seed_pre_catalogue_declaration, snapshot)
 
 
 SOURCE = Path(__file__).resolve().parents[1]
@@ -232,7 +233,7 @@ class FoundationAcceptanceTests(unittest.TestCase):
 
             assets = install(new_wheel, new_sha, __version__)
             engineering = scratch / "engineering"
-            run(otto, "new", engineering, "--name", "engineering")
+            run(otto, "new", engineering, "--name", "engineering", "--template", "projects")
             local_engineer(engineering)
             shutil.copytree(checkout / "tests/fixtures/foundation/agent-tests/cases",
                             engineering / "agent-tests/cases", dirs_exist_ok=True)
@@ -252,7 +253,8 @@ class FoundationAcceptanceTests(unittest.TestCase):
             run("git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
                 "commit", "-qm", "scratch repository", cwd=repo)
             studio = repo / "work" / "notes"
-            run(otto, "new", studio, "--repo-root", repo, "--without-vision", "--name", "studio")
+            run(otto, "new", studio, "--repo-root", repo, "--without-vision", "--name", "studio",
+                "--template", "projects")
             self.assertEqual(note.read_bytes(), b"Keep caller bytes.\r\n")
             self.assertFalse((studio / "vision").exists())
             self.assertTrue((repo / ".github/ISSUE_TEMPLATE/intake.md").is_file())
@@ -380,7 +382,8 @@ class FoundationAcceptanceTests(unittest.TestCase):
             # synthetic older package's three stated inputs differ.
             self.assertEqual(install(old_wheel, old_sha, OLD_VERSION), assets)
             populated = scratch / "populated"
-            run(otto, "new", populated, "--name", "populated")
+            run(otto, "new", populated, "--name", "populated", "--template", "projects")
+            seed_pre_catalogue_declaration(self, populated)
             # The older package is synthetic; seed the exact historical
             # pre-retirement front door before authoring or generation.
             write(populated, "agent/start.md", PRE_F6_START + LOCAL_FRONT_DOOR_RULE)
@@ -398,8 +401,14 @@ class FoundationAcceptanceTests(unittest.TestCase):
             installed(populated, "skills", "install", "--destination", old_destination)
             installed_links = snapshot(old_destination)
             frozen, local = snapshot(populated), authored(populated)
+            expected = {"selected": False,
+                        "projects": ["project:historical-loop", "project:historical-standard"]}
+            self.assertEqual(json.loads(run(python, "-I", "-c", PROJECT_PROBE, cwd=populated).stdout),
+                             expected)
             self.assertEqual(install(new_wheel, new_sha, __version__), assets)
             self.assertEqual(snapshot(populated), frozen, "pin installation modified workspace")
+            self.assertEqual(json.loads(run(python, "-I", "-c", PROJECT_PROBE, cwd=populated).stdout),
+                             expected)
             current = read(populated, "otto:stand-up")
             self.assertIn(CURRENT_GUIDANCE, current["source"])
             self.assertNotEqual(current["content_sha256"], old_record["content_sha256"])

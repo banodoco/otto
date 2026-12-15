@@ -77,8 +77,26 @@ class StarterWheelTests(unittest.TestCase):
                 "assert importlib.metadata.version('banodoco-otto') == otto.__version__")
             self.assertEqual(run(otto, "--version").strip(), "otto " + __version__)
 
+            empty = scratch / "empty-workspace"
+            run(otto, "new", empty)
+            self.assertEqual(run(otto, "check", cwd=empty), "")
+            run(python, "-I", "-c",
+                "from otto.config import load_workspace; "
+                "assert load_workspace('.').config.organisation is None", cwd=empty)
+            for relative in ("README.md", "agent/start.md", "agent/stand-up.md",
+                             "vision.md", "vision/summary.md", "gaps/templates/gap.md"):
+                self.assertTrue((empty / relative).is_file(), relative)
+            for relative in ("projects", "agent-tests", "agent/triage.md", ".github", ".generated"):
+                self.assertFalse((empty / relative).exists(), relative)
+
             workspace = scratch / "new-workspace"
-            run(otto, "new", workspace, "--name", "wheel-workspace")
+            run(otto, "new", workspace, "--name", "wheel-workspace", "--template", "projects")
+            run(python, "-I", "-c",
+                "from otto.config import load_workspace; "
+                "from otto.templates import organisation_selection; "
+                "assert load_workspace('.').config.organisation == organisation_selection('projects')",
+                cwd=workspace)
+            self.assertFalse((workspace / "projects/templates").exists())
             for filename in expected:
                 relative = Path(filename).relative_to("otto/starter")
                 self.assertTrue((workspace / relative).is_file(), filename)
@@ -138,7 +156,13 @@ class StarterWheelTests(unittest.TestCase):
             # Exercise the actual delivery setup and guard registry in this same
             # clean install. Only the test fixture is copied, never a dev adapter.
             fixture = scratch / "delivery_guard_fixture.py"
-            shutil.copyfile(SOURCE / "tests/test_delivery_guards.py", fixture)
+            # The delivery fixture creates project packs. Select the starter
+            # for that workspace only, leaving its plain-workspace control empty.
+            guard_source = (SOURCE / "tests/test_delivery_guards.py").read_text(encoding="utf-8")
+            creation = 'cli.main(["new", str(self.root), "--name", "different-studio",'
+            self.assertEqual(guard_source.count(creation), 1)
+            fixture.write_text(guard_source.replace(creation, creation + ' "--template", "projects",'),
+                               encoding="utf-8")
             identity = run(python, "-I", "-c", """
 import hashlib, importlib.metadata, json, sys
 from pathlib import Path

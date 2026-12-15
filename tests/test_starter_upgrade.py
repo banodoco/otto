@@ -25,12 +25,16 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 
 from skills.empty_package import empty_package, isolated_child
 import venv
 
 from otto import __version__
+from otto.config import load_workspace
+from otto.records import load_records
+from otto.templates import create_project
 
 
 SOURCE = Path(__file__).resolve().parents[1]
@@ -84,6 +88,33 @@ def digest(entries):
             hasher.update(len(value).to_bytes(8, "big"))
             hasher.update(value)
     return hasher.hexdigest()
+
+
+def seed_pre_catalogue_declaration(test, root):
+    """Model the pre-TM-2 starter before populating either synthetic old wheel."""
+    path = root / "otto.toml"
+    original = path.read_bytes()
+    declared = tomllib.loads(original.decode())
+    test.assertEqual(declared.pop("organisation")["name"], "projects")
+    test.assertIn("project", declared["kinds"])
+    # The synthetic wheels use today's new command. A historical workspace
+    # owned its project kind without pinning the old catalogue's resources.
+    legacy = original.split(b"\n[organisation]\n", 1)[0]
+    test.assertEqual(tomllib.loads(legacy.decode()), declared)
+    path.write_bytes(legacy)
+
+
+PROJECT_PROBE = """
+import json
+from otto.config import load_workspace
+from otto.records import load_records
+workspace = load_workspace(".")
+print(json.dumps({
+    "selected": workspace.config.organisation is not None,
+    "projects": sorted(str(r.ref) for r in load_records(workspace).records
+                       if r.ref.kind == "project"),
+}))
+"""
 
 
 BOARD_PROBE = """
@@ -333,6 +364,35 @@ def exercise_pre_f6_front_door(test, root, candidate_starter, invoke):
 
 
 class StarterUpgradeTests(unittest.TestCase):
+    def test_engine_pin_change_preserves_unenrolled_project_workspace(self):
+        # TM-1 §4.2. An existing local declaration is independent of the
+        # fresh starter. Exercise a pin edit separately from the wheel swap.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            declaration = root / "otto.toml"
+            local = ('version = 1\n[workspace]\nname = "studio"\nskill_namespace = "studio-"\n'
+                     '[kinds.project]\nname = "initiatives"\nfolder = "initiatives"\n'
+                     '[otto]\ncommit = "{commit}"\n')
+            (root / "initiatives").mkdir()
+            declaration.write_text(local.format(commit="1" * 40), encoding="utf-8")
+            before = load_workspace(root)
+            self.assertEqual(before.config.otto.commit, "1" * 40)
+            self.assertIsNone(before.config.organisation)
+            pack = create_project(before, "existing")
+            (pack / "evidence.txt").write_bytes(b"Local receipt.\r\n")
+            authored = snapshot(pack)
+
+            updated = local.format(commit="2" * 40)
+            declaration.write_text(updated, encoding="utf-8")
+            after = load_workspace(root)
+            self.assertEqual(after.config.otto.commit, "2" * 40)
+            self.assertIsNone(after.config.organisation)
+            self.assertEqual(after.record_kinds, before.record_kinds)
+            self.assertEqual([str(record.ref) for record in load_records(after).records],
+                             ["project:existing"])
+            self.assertEqual(declaration.read_text(encoding="utf-8"), updated)
+            self.assertEqual(snapshot(pack), authored)
+
     def replace_once(self, path, old, new):
         # Preserve source bytes/newlines; the package inputs are LF in Git
         # and a text-mode checkout on Windows may use CRLF.
@@ -444,7 +504,8 @@ class StarterUpgradeTests(unittest.TestCase):
 
             old_guidance = install(old_pin, OLD_VERSION, cwd=scratch)
             workspace = scratch / "workspace"
-            run(otto, "new", workspace, "--name", "upgrade-workspace")
+            run(otto, "new", workspace, "--name", "upgrade-workspace", "--template", "projects")
+            seed_pre_catalogue_declaration(self, workspace)
 
             def write(relative, content):
                 target = workspace / relative
@@ -462,10 +523,10 @@ class StarterUpgradeTests(unittest.TestCase):
                 target = workspace / filename
                 write(filename, target.read_bytes() + tail.encode("utf-8"))
             project = workspace / "projects/sample"
-            shutil.copytree(workspace / "projects/templates/project", project)
-            self.replace_once(project / "plan.md", "# Project name", "# Sample delivery")
-            self.replace_once(project / "plan.md", "**Project:** Project name",
-                              "**Project:** Sample delivery")
+            run(python, "-I", "-c",
+                "from otto.config import load_workspace; from otto.templates import create_project; "
+                "create_project(load_workspace('.'), 'sample', title='Sample delivery')",
+                cwd=workspace)
             self.replace_once(project / "plan.md", "**Status:** queued", "**Status:** active")
             self.replace_once(project / "plan.md", "**Owner:** Unassigned", "**Owner:** Fixture owner")
             self.replace_once(project / "inputs.md", "## Owner decisions",
@@ -520,6 +581,9 @@ class StarterUpgradeTests(unittest.TestCase):
                 return documents
 
             old_docs = guidance(old_guidance, old_source)
+            expected = {"selected": False, "projects": ["project:sample"]}
+            self.assertEqual(json.loads(run(python, "-I", "-c", PROJECT_PROBE, cwd=workspace).stdout),
+                             expected)
             self.assertIn(OLD_STAND_UP.encode(), old_docs["stand-up.md"])
             self.assertIn(OLD_WORKER.encode(), old_docs["roles/worker.md"])
             old_check = run(otto, "check", cwd=workspace)
@@ -557,6 +621,8 @@ class StarterUpgradeTests(unittest.TestCase):
             new_guidance = install(new_pin, __version__, cwd=workspace)
             self.assertEqual(new_guidance.resolve(), old_guidance.resolve())
             self.assertEqual(snapshot(workspace), authored, "pin installation modified workspace")
+            self.assertEqual(json.loads(run(python, "-I", "-c", PROJECT_PROBE, cwd=workspace).stdout),
+                             expected)
             new_docs = guidance(new_guidance, candidate_source)
             self.assertIn(STAND_UP.encode(), new_docs["stand-up.md"])
             self.assertIn(WORKER.encode(), new_docs["roles/worker.md"])

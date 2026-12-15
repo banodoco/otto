@@ -45,7 +45,7 @@ class DeliveryGuardsTests(unittest.TestCase):
         output, error = io.StringIO(), io.StringIO()
         with redirect_stdout(output), redirect_stderr(error):
             code = cli.main(["new", str(self.root), "--name", "different-studio",
-                             "--repo-root", str(self.repo)])
+                             "--template", "projects", "--repo-root", str(self.repo)])
         self.assertEqual(code, 0, (output.getvalue(), error.getvalue()))
         self.assertFalse(any(c.id.startswith("delivery-")
                              for c in workspace_registry(load_workspace(self.root))))
