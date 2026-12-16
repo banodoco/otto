@@ -310,7 +310,9 @@ def discover_tree(root, *, version, enrolled_roots):
 
 
 # ---------------------------------------------------------------------------
-# Native pack contract (LB-3 implements; LB-1 pins the decision).
+# Simulated pack contract. These tests do not exercise the OMP CLI.
+# A separate disposable 19.6.1 pack and unpack passed. Missing attachments,
+# live-writer behavior and the 17.4.0 fallback need real executable checks.
 # ---------------------------------------------------------------------------
 
 class NativePackUnsupported(RuntimeError):
@@ -329,7 +331,7 @@ class PackManifest:
     missing: tuple
 
 
-def native_pack(session_path, *, version, writer_stopped, references=()):
+def simulated_pack(session_path, *, version, writer_stopped, references=()):
     if version == OMP_17_4_0:
         raise NativePackUnsupported("OMP 17.4.0 lacks the native session pack command")
     if not writer_stopped:
@@ -518,23 +520,23 @@ class NativePackTest(_Fixture):
 
     def test_pack_on_a_stopped_writer_is_complete(self):
         path = self._session()
-        manifest = native_pack(path, version=OMP_19_6_1, writer_stopped=True)
+        manifest = simulated_pack(path, version=OMP_19_6_1, writer_stopped=True)
         self.assertTrue(manifest.complete)
         self.assertEqual(manifest.missing, ())
 
     def test_pack_refuses_a_live_writer(self):
         path = self._session()
         with self.assertRaises(WriterNotReleased):
-            native_pack(path, version=OMP_19_6_1, writer_stopped=False)
+            simulated_pack(path, version=OMP_19_6_1, writer_stopped=False)
 
     def test_pack_refuses_a_partial_tail_even_when_stopped(self):
         path = self._session(partial=True)
         with self.assertRaises(WriterNotReleased):
-            native_pack(path, version=OMP_19_6_1, writer_stopped=True)
+            simulated_pack(path, version=OMP_19_6_1, writer_stopped=True)
 
     def test_pack_reports_missing_blobs_as_incomplete(self):
         path = self._session()
-        manifest = native_pack(path, version=OMP_19_6_1, writer_stopped=True,
+        manifest = simulated_pack(path, version=OMP_19_6_1, writer_stopped=True,
                                references=[self.root / "absent.blob"])
         self.assertFalse(manifest.complete)
         self.assertEqual(len(manifest.missing), 1)
@@ -542,7 +544,7 @@ class NativePackTest(_Fixture):
     def test_17_4_requires_the_fallback(self):
         path = self._session()
         with self.assertRaises(NativePackUnsupported):
-            native_pack(path, version=OMP_17_4_0, writer_stopped=True)
+            simulated_pack(path, version=OMP_17_4_0, writer_stopped=True)
         # The fallback is the reused native reader, which still works on 17.4.0.
         header, _ = read_with_existing_collector(path, path.stem)
         self.assertEqual(header["id"], path.stem)
