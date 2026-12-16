@@ -140,6 +140,22 @@ class DispatcherGuardTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     guard(args)
 
+    def test_unwired_fleet_role_refuses_programmatic_calls_before_registry_write(self):
+        guard = runpy.run_path(str(SCRIPT))["guard"]
+        for action in ("bind", "status", "check", "transfer", "resume"):
+            args = type("Args", (), dict(action=action, state_dir=self.root / "new", role="fleet-operations-manager",
+                                         generation=0, pid=42, session=self.session, handoff="fixture"))()
+            with self.assertRaisesRegex(ValueError, "identity and custody gate"):
+                guard(args)
+            self.assertFalse(args.state_dir.exists())
+        args.role, args.action = "unknown-role", "bind"
+        with self.assertRaisesRegex(ValueError, "unknown dispatcher role or action"):
+            guard(args)
+        args.role, args.action = ROLE, "unknown-action"
+        with self.assertRaisesRegex(ValueError, "unknown dispatcher role or action"):
+            guard(args)
+        self.assertFalse(args.state_dir.exists())
+
     def test_explicit_session_id_is_detected_but_prompt_text_is_not(self):
         sessions = runpy.run_path(str(SCRIPT))["omp_sessions"]
         self.assertEqual(sessions("?", ["omp", "--session-id", self.session]), {self.session})

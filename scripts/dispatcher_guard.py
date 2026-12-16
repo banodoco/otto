@@ -16,6 +16,7 @@ import sys
 from uuid import UUID
 
 ROLES = ("transitions-dispatch-manager", "boards-hosts-manager", "templates-dispatcher")
+FLEET_ROLE = "fleet-operations-manager"
 
 
 def session_id(value):
@@ -78,6 +79,12 @@ def processes():
 
 
 def guard(args):
+    # Fleet is not yet wired to the owned-child RPC identity check.  Reject
+    # direct Python calls as well as CLI use until that boundary exists.
+    if args.role == FLEET_ROLE:
+        raise ValueError("Fleet identity and custody gate is not connected")
+    if args.role not in ROLES or args.action not in ("bind", "status", "check", "transfer", "resume"):
+        raise ValueError("unknown dispatcher role or action")
     directory = args.state_dir
     if not directory.is_absolute():
         raise ValueError("use one shared absolute --state-dir")
