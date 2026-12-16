@@ -24,6 +24,8 @@ The initial pack has 43 rows across seven projects. There are 33 worker tasks, e
 
 The offline test uses the real local capacity store and a simulated board. It loses a claim acknowledgement, reopens the store, checks that the remaining slot stays unavailable, reconciles the original message and has a disposable subprocess hash the received GH-1 draft. This tests the delivery boundary only. It never completes a card or starts a model.
 
+The 16 December independent sizing pass puts 13 workers on N, 19 on X and one on S. FQ-1b consumes tested interfaces on N. Keep its prerequisites. Escalate if a new ordering or recovery decision is needed. Treat this as a sizing decision only. No model has been qualified by these counts.
+
 ## Prepare the requested bindings
 
 Use the [workspace default](../../managed-models.toml) for new managed permits. Inspect `--role N`, `X`, `S` or `completion_reviewer` separately. Apply the permit fragment to a new Astrid permit only. Keep the approved limits, ledger, grants and proof checks. Compare resolved roles on both hosts and freeze them before admission. Never retrofit an existing permit.
