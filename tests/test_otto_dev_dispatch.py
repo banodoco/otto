@@ -115,8 +115,9 @@ class MetaSwitch(_LocalFixture):
     route = "N"
 
     def test_missing_route_access_creates_no_handoff_or_author_directory(self):
-        with patch.dict(os.environ, {"HOME": str(self.args.state_dir)}, clear=True):
-            with self.assertRaisesRegex(RuntimeError, "Meta author access"):
+        with patch.dict(os.environ, {"HOME": str(self.args.state_dir),
+                                     "OTTO_DEEPSEEK_BASE_URL": "https://deepseek.example/v1"}, clear=True):
+            with self.assertRaisesRegex(RuntimeError, "Modal access unavailable"):
                 self.execute()
         self.assertEqual(list(inspect_handoffs(self.store)), [])
         self.assertFalse((self.args.state_dir / "author-2").exists())
@@ -125,9 +126,11 @@ class MetaSwitch(_LocalFixture):
     def test_meta_binding_only_reaches_stub_author_and_never_its_proof(self):
         self.worker.return_value = python(
             "import os; from pathlib import Path; "
-            "assert os.environ.get('META_API_KEY') == 'author-fixture'; "
+            "assert os.environ.get('MODAL_PROXY_TOKEN') == 'author-fixture'; "
+            "assert 'META_API_KEY' not in os.environ; "
             "assert 'OTHER' not in os.environ; Path('result').write_text('pass')")
-        with patch.dict(os.environ, {"META_API_KEY": "author-fixture", "OTHER": "private"}):
+        with patch.dict(os.environ, {"MODAL_PROXY_TOKEN": "author-fixture", "OTHER": "private",
+                                     "OTTO_DEEPSEEK_BASE_URL": "https://deepseek.example/v1"}):
             result = self.execute()
         self.assertNotIn("author-fixture", json.dumps(result))
         self.assertNotIn("author-fixture", repr(inspect_handoffs(self.store)))

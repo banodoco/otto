@@ -19,33 +19,31 @@ NOW = datetime(2026, 12, 12, tzinfo=timezone.utc)
 
 class AuthorRoutes(unittest.TestCase):
     def setUp(self):
-        self.enterContext(patch.dict(os.environ, {"OTTO_MODAL_BASE_URL": "https://modal.example/v1"}))
+        self.enterContext(patch.dict(os.environ, {"OTTO_MODAL_BASE_URL": "https://modal.example/v1", "OTTO_DEEPSEEK_BASE_URL": "https://deepseek.example/v1"}))
         self.binary = self.enterContext(patch("otto_dev_routes.shutil.which",
                                               side_effect=lambda name: "/mock/" + name))
         self.version = self.enterContext(patch("otto_dev_routes.subprocess.check_output",
             side_effect=lambda argv, **_: VERSIONS[Path(argv[0]).name] + "\n"))
 
-    def test_only_meta_authors_receive_their_host_binding(self):
-        with patch.dict(os.environ, {"META_API_KEY": "fixture-only", "OTHER": "private",
+    def test_only_deepseek_authors_receive_their_host_binding(self):
+        with patch.dict(os.environ, {"MODAL_PROXY_TOKEN": "fixture-only", "OTHER": "private",
+                                     "OTTO_DEEPSEEK_BASE_URL": "https://deepseek.example/v1",
                                      "LANG": "C"}, clear=True):
             self.assertEqual(author_environment("N"),
-                             {"LANG": "C", "META_API_KEY": "fixture-only"})
+                             {"LANG": "C", "MODAL_PROXY_TOKEN": "fixture-only"})
             self.assertEqual(author_environment("S"), {"LANG": "C"})
             for route in ("", "T", "R"):
                 with self.assertRaises(ValueError):
                     author_environment(route)
             self.assertNotIn("fixture-only", repr(author_command("N", now=NOW)))
 
-    def test_cold_host_refuses_before_work_and_login_is_left_to_muse(self):
-        with tempfile.TemporaryDirectory() as tmp, patch.dict(
-                os.environ, {"HOME": tmp, "META_API_KEY": "  "}, clear=True):
-            with self.assertRaisesRegex(RuntimeError, "hold before reservation"):
+    def test_deepseek_missing_binding_stops_early(self):
+        with patch.dict(os.environ, {"OTTO_DEEPSEEK_BASE_URL": "https://deepseek.example/v1"}, clear=True):
+            with self.assertRaisesRegex(RuntimeError, "Modal access"):
                 author_environment("N")
-            login = Path(tmp) / ".config/muse/auth.json"
-            login.parent.mkdir(parents=True)
-            login.touch()
-            with patch.object(Path, "open", side_effect=AssertionError("read login")):
-                self.assertEqual(author_environment("N"), {"HOME": tmp})
+        with patch.dict(os.environ, {"MODAL_PROXY_TOKEN": "fixture token"}, clear=True):
+            with self.assertRaisesRegex(RuntimeError, "endpoint"):
+                author_environment("N")
 
     def test_modal_and_astra_are_distinct_and_sandboxed(self):
         for route, model in (("X", "zai-org/GLM-5.4"), ("S", "gpt-6.3-astra")):
@@ -67,14 +65,15 @@ class AuthorRoutes(unittest.TestCase):
                 self.assertIn('model_reasoning_effort="high"', cmd)
                 self.assertNotIn("modal", repr(cmd).lower())
 
-    def test_modal_is_scoped_to_x_and_never_appears_in_argv(self):
+    def test_modal_bindings_scoped_to_x_and_n_and_never_in_argv(self):
         with patch.dict(os.environ, {"OTTO_MODAL_BASE_URL": "https://modal.example/v1/",
-                                     "MODAL_PROXY_TOKEN": "fixture-only",
-                                     "META_API_KEY": "fixture-ember"}, clear=True):
+                                     "OTTO_DEEPSEEK_BASE_URL": "https://deepseek.example/v1/",
+                                     "MODAL_PROXY_TOKEN": "fixture-only"}, clear=True):
             self.assertEqual(author_environment("X"), {"MODAL_PROXY_TOKEN": "fixture-only"})
-            for route in ("S", "N"):
-                self.assertNotIn("MODAL_PROXY_TOKEN", author_environment(route))
+            self.assertEqual(author_environment("N"), {"MODAL_PROXY_TOKEN": "fixture-only"})
+            self.assertNotIn("MODAL_PROXY_TOKEN", author_environment("S"))
             self.assertNotIn("fixture-only", repr(author_command("X", now=NOW)))
+            self.assertNotIn("fixture-only", repr(author_command("N", now=NOW)))
 
     def test_modal_missing_or_invalid_binding_stops_early(self):
         for endpoint in ("", "http://example.org/v1", "https://user@example.org/v1",
@@ -86,43 +85,39 @@ class AuthorRoutes(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "Modal access"):
                 author_environment("X")
 
-    def test_standard_ember_until_exact_boundary(self):
-        stop = datetime(2026, 12, 15, 23, 59, tzinfo=timezone(timedelta(hours=-8)))
-        cmd = author_command("N", now=stop - timedelta(microseconds=1))
-        self.assertEqual(cmd[:8], ("/mock/muse", "exec", "--provider", "meta",
-                         "--model", "muse-ember-1.1", "--contributor-mode", "off"))
+    def test_deepseek_n_resolves_without_cutoff(self):
+        far = datetime(2100, 1, 1, tzinfo=timezone.utc)
+        cmd = author_command("N", now=far)
+        self.assertEqual(cmd[:6], ("/mock/codex", "--ask-for-approval", "never", "exec",
+                         "--ignore-user-config", "--model"))
+        self.assertEqual(cmd[6], "deepseek-ai/DeepSeek-V4.1-Flash-1214")
+        self.assertIn('model_provider="modal-deepseek"', cmd)
         self.assertNotIn("--yolo", cmd)
-        self.assertEqual(cmd[cmd.index("--workspace") + 1], ".")
-        for t in (stop, stop.astimezone(timezone.utc) + timedelta(seconds=1)):
-            with self.assertRaisesRegex(ValueError, "cutoff"):
-                author_command("N", now=t)
         self.assertEqual(self.version.call_count, 1)
 
     @unittest.skipUnless(os.name == "posix", "local author hosts use POSIX")
-    def test_gated_meta_cli_receives_separate_prompt_and_no_inherited_key(self):
+    def test_gated_codex_cli_receives_separate_prompt_and_no_inherited_key(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
-            fake = root / "muse"
+            fake = root / "codex"
             fake.write_text("#!/bin/sh\n" + """
-test "$2" = "--provider" || exit 2
+if test "$1" = "--version"; then echo "codex-cli 0.177.1"; exit 0; fi
 test -z "$META_API_KEY" || exit 3
-while test "$1" != "--prompt-file" && test "$#" -gt 0; do shift; done
-test "$#" -gt 1 || exit 4
 case "$*" in
-  *--api-key-stdin*) test "$(cat)" = "fixture-only" || exit 5 ;;
-  *) exit 6 ;;
+  *deepseek-ai/DeepSeek-V4.1-Flash-1214*) ;;
+  *) exit 2 ;;
 esac
-cat "$2"
+cat
 """)
             fake.chmod(0o700)
             self.binary.side_effect = None
             self.binary.return_value = str(fake)
             packet = root / "prompt"
             packet.write_text("verified instructions")
-            # Exercise the transport independently of the real wall clock.
-            with patch("otto_dev_routes.META_STOP", datetime(2100, 1, 1, tzinfo=timezone.utc)):
-                cmd = author_command("N", now=NOW, prompt_file=packet)
-            with patch.dict(os.environ, {"META_API_KEY": "fixture-only"}):
+            cmd = author_command("N", now=NOW, prompt_file=packet)
+            with patch.dict(os.environ, {"META_API_KEY": "fixture-only",
+                                          "MODAL_PROXY_TOKEN": "fixture-only",
+                                          "OTTO_DEEPSEEK_BASE_URL": "https://deepseek.example/v1"}):
                 result = subprocess.run((sys.executable, "-I", "-c", _GATE, *cmd),
                                         env=author_environment("N"), input=b"1",
                                         capture_output=True, timeout=10)
@@ -141,9 +136,9 @@ cat "$2"
         with self.assertRaisesRegex(RuntimeError, "unexpected codex"):
             author_command("X", now=NOW)
         self.binary.side_effect = None
-        for bad in (None, "./muse"):
+        for bad in (None, "./codex"):
             self.binary.return_value = bad
-            with self.assertRaisesRegex(RuntimeError, "missing absolute muse"):
+            with self.assertRaisesRegex(RuntimeError, "missing absolute codex"):
                 author_command("N", now=NOW)
 
     @unittest.skipUnless(os.name == "posix", "local author hosts use POSIX")
