@@ -1,0 +1,29 @@
+version = 1
+name = "task-release"
+description = "Guarded dispatch release using exact typed evidence"
+arguments = [
+  { name = "task", type = "string", position = 1, required = true },
+  { name = "session", type = "string", flags = ["--session"], required = true },
+  { name = "holder", type = "string", flags = ["--holder"], required = true },
+  { name = "attempt", type = "string", flags = ["--attempt"], required = true },
+  { name = "reason", type = "string", flags = ["--reason"], required = true },
+  { name = "transfer", type = "boolean", flags = ["--transfer"], default = false },
+  { name = "retirement-decision", type = "string", flags = ["--retirement-decision"], default = "" },
+  { name = "request", type = "string", flags = ["--request"], required = true },
+]
+[state]
+reader = "dispatch.command"
+[authority]
+actor = { state = "actor" }
+allowed = { state = "allowed" }
+roles = ["dispatcher", "orchestrator", "manager"]
+source = "dispatch.command"
+[[guards]]
+id = "command-gates"
+rule = "dispatch.command-gates"
+source = "dispatch.command"
+inputs = {}
+[[effects]]
+id = "guarded-effects"
+rule = "dispatch.command-effects"
+inputs = {}

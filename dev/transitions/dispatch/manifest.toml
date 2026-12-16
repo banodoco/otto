@@ -1,0 +1,456 @@
+version = 1
+[bindings]
+source = "transitions/dispatch/manifest.toml"
+cards = "otto-dev.cards"
+actors = "otto-dev.actors"
+authority = "otto-dev.authority"
+boards = "otto-dev.boards"
+proofs = "otto-dev.proofs"
+capacity_observer = "otto-dev.capacity"
+command_store = "otto-dev.command-store"
+command_inputs = "otto-dev.command-inputs"
+projection = "otto-dev.projection"
+promotion = "otto-dev.promotion"
+decision_authority = "otto-dev.decision-authority"
+[scope]
+source = "transitions/dispatch/manifest.toml"
+workspace = "workspace:otto-dev"
+release_lane_relation = "has-lane"
+lane_project_relation = "includes-project"
+task_owner_binding = "otto-dev.owner"
+[[forms]]
+id = "reserved"
+source = "transitions/dispatch/manifest.toml"
+board_type = "RESERVED"
+event_kind = "reserved"
+schema = "dispatch.reserved-form"
+formatter = "dispatch.reserved-format"
+[[forms]]
+id = "started"
+source = "transitions/dispatch/manifest.toml"
+board_type = "STARTED"
+event_kind = "started"
+schema = "dispatch.started-form"
+formatter = "dispatch.started-format"
+[[forms]]
+id = "progress"
+source = "transitions/dispatch/manifest.toml"
+board_type = "PROGRESS"
+event_kind = "progress"
+schema = "dispatch.progress-form"
+formatter = "dispatch.progress-format"
+[[forms]]
+id = "proof"
+source = "transitions/dispatch/manifest.toml"
+board_type = "PROOF"
+event_kind = "proof"
+schema = "dispatch.proof-form"
+formatter = "dispatch.proof-format"
+[[forms]]
+id = "blocked"
+source = "transitions/dispatch/manifest.toml"
+board_type = "BLOCKED"
+event_kind = "blocked"
+schema = "dispatch.blocked-form"
+formatter = "dispatch.blocked-format"
+[[forms]]
+id = "answered"
+source = "transitions/dispatch/manifest.toml"
+board_type = "ANSWER"
+event_kind = "answered"
+schema = "dispatch.answered-form"
+formatter = "dispatch.answered-format"
+[[forms]]
+id = "resume-requested"
+source = "transitions/dispatch/manifest.toml"
+board_type = "RESUME"
+event_kind = "resume-requested"
+schema = "dispatch.resume-requested-form"
+formatter = "dispatch.resume-requested-format"
+[[forms]]
+id = "resume-admitted"
+source = "transitions/dispatch/manifest.toml"
+board_type = "ADMIT"
+event_kind = "resume-admitted"
+schema = "dispatch.resume-admitted-form"
+formatter = "dispatch.resume-admitted-format"
+[[forms]]
+id = "delivery-observed"
+source = "transitions/dispatch/manifest.toml"
+board_type = "DELIVERY"
+event_kind = "delivery-observed"
+schema = "dispatch.delivery-observed-form"
+formatter = "dispatch.delivery-observed-format"
+[[forms]]
+id = "nudge"
+source = "transitions/dispatch/manifest.toml"
+board_type = "NUDGE"
+event_kind = "nudge"
+schema = "dispatch.nudge-form"
+formatter = "dispatch.nudge-format"
+[[forms]]
+id = "released"
+source = "transitions/dispatch/manifest.toml"
+board_type = "RELEASED"
+event_kind = "released"
+schema = "dispatch.released-form"
+formatter = "dispatch.released-format"
+[[forms]]
+id = "merged"
+source = "transitions/dispatch/manifest.toml"
+board_type = "TASK-MERGED"
+event_kind = "merged"
+schema = "dispatch.merged-form"
+formatter = "dispatch.merged-format"
+[[forms]]
+id = "terminal-record-confirmed"
+source = "transitions/dispatch/manifest.toml"
+board_type = "TERMINAL"
+event_kind = "terminal-record-confirmed"
+schema = "dispatch.terminal-record-confirmed-form"
+formatter = "dispatch.terminal-record-confirmed-format"
+[[forms]]
+id = "decision-recorded"
+source = "transitions/dispatch/manifest.toml"
+board_type = "DECISION"
+event_kind = "decision-recorded"
+schema = "dispatch.decision-recorded-form"
+formatter = "dispatch.decision-recorded-format"
+[[forms]]
+id = "decision-revoked"
+source = "transitions/dispatch/manifest.toml"
+board_type = "REVOKED"
+event_kind = "decision-revoked"
+schema = "dispatch.decision-revoked-form"
+formatter = "dispatch.decision-revoked-format"
+[[forms]]
+id = "scope-ask-opened"
+source = "transitions/dispatch/manifest.toml"
+board_type = "REQUEST"
+event_kind = "scope-ask-opened"
+schema = "dispatch.scope-ask-opened-form"
+formatter = "dispatch.scope-ask-opened-format"
+[[forms]]
+id = "scope-fault-opened"
+source = "transitions/dispatch/manifest.toml"
+board_type = "TOOL-FAULT"
+event_kind = "scope-fault-opened"
+schema = "dispatch.scope-fault-opened-form"
+formatter = "dispatch.scope-fault-opened-format"
+[[forms]]
+id = "scope-ask-resolved"
+source = "transitions/dispatch/manifest.toml"
+board_type = "DECISION"
+event_kind = "scope-ask-resolved"
+schema = "dispatch.scope-ask-resolved-form"
+formatter = "dispatch.scope-ask-resolved-format"
+[[forms]]
+id = "scope-fault-resolved"
+source = "transitions/dispatch/manifest.toml"
+board_type = "DONE"
+event_kind = "scope-fault-resolved"
+schema = "dispatch.scope-fault-resolved-form"
+formatter = "dispatch.scope-fault-resolved-format"
+[[statuses]]
+id = "unheld"
+source = "transitions/dispatch/manifest.toml"
+terminal = false
+next_mover = "dispatch.context-mover"
+charge = "dispatch.context-charge"
+[[statuses]]
+id = "unstarted"
+source = "transitions/dispatch/manifest.toml"
+terminal = false
+next_mover = "dispatch.context-mover"
+charge = "dispatch.context-charge"
+[[statuses]]
+id = "active"
+source = "transitions/dispatch/manifest.toml"
+terminal = false
+next_mover = "dispatch.context-mover"
+charge = "dispatch.context-charge"
+[[statuses]]
+id = "blocked"
+source = "transitions/dispatch/manifest.toml"
+terminal = false
+next_mover = "dispatch.context-mover"
+charge = "dispatch.context-charge"
+[[statuses]]
+id = "proof"
+source = "transitions/dispatch/manifest.toml"
+terminal = false
+next_mover = "dispatch.context-mover"
+charge = "dispatch.context-charge"
+[[statuses]]
+id = "resume-waiting"
+source = "transitions/dispatch/manifest.toml"
+terminal = false
+next_mover = "dispatch.context-mover"
+charge = "dispatch.context-charge"
+[[statuses]]
+id = "resume-admitted"
+source = "transitions/dispatch/manifest.toml"
+terminal = false
+next_mover = "dispatch.context-mover"
+charge = "dispatch.context-charge"
+[[statuses]]
+id = "released"
+source = "transitions/dispatch/manifest.toml"
+terminal = false
+next_mover = "dispatch.context-mover"
+charge = "dispatch.context-charge"
+[[statuses]]
+id = "nudged"
+source = "transitions/dispatch/manifest.toml"
+terminal = false
+next_mover = "dispatch.context-mover"
+charge = "dispatch.context-charge"
+[[statuses]]
+id = "chatless"
+source = "transitions/dispatch/manifest.toml"
+terminal = false
+next_mover = "dispatch.context-mover"
+charge = "dispatch.context-charge"
+[[statuses]]
+id = "done"
+source = "transitions/dispatch/manifest.toml"
+terminal = true
+next_mover = "dispatch.context-mover"
+charge = "dispatch.context-charge"
+[[moves]]
+id = "move-0"
+source = "transitions/dispatch/manifest.toml"
+event = "reserved"
+from = ["unheld", "released"]
+to = "unstarted"
+guard = "dispatch.reserve-worker"
+[[moves]]
+id = "move-1"
+source = "transitions/dispatch/manifest.toml"
+event = "reserved"
+from = ["unheld", "released"]
+to = "chatless"
+guard = "dispatch.reserve-chatless"
+[[moves]]
+id = "move-2"
+source = "transitions/dispatch/manifest.toml"
+event = "started"
+from = ["unstarted"]
+to = "active"
+guard = "dispatch.move-authorized"
+[[moves]]
+id = "move-3"
+source = "transitions/dispatch/manifest.toml"
+event = "blocked"
+from = ["unstarted", "active", "blocked", "proof", "resume-waiting", "resume-admitted", "nudged", "chatless"]
+to = "blocked"
+guard = "dispatch.move-authorized"
+[[moves]]
+id = "move-4"
+source = "transitions/dispatch/manifest.toml"
+event = "proof"
+from = ["unstarted", "active", "blocked", "proof", "resume-waiting", "resume-admitted", "nudged", "chatless"]
+to = "proof"
+guard = "dispatch.move-authorized"
+[[moves]]
+id = "move-5"
+source = "transitions/dispatch/manifest.toml"
+event = "answered"
+from = ["blocked", "proof"]
+to = "resume-waiting"
+guard = "dispatch.move-authorized"
+[[moves]]
+id = "move-6"
+source = "transitions/dispatch/manifest.toml"
+event = "resume-requested"
+from = ["blocked", "proof"]
+to = "resume-waiting"
+guard = "dispatch.move-authorized"
+[[moves]]
+id = "move-7"
+source = "transitions/dispatch/manifest.toml"
+event = "resume-admitted"
+from = ["resume-waiting"]
+to = "resume-admitted"
+guard = "dispatch.move-authorized"
+[[moves]]
+id = "move-8"
+source = "transitions/dispatch/manifest.toml"
+event = "progress"
+from = ["active", "nudged", "resume-admitted"]
+to = "active"
+guard = "dispatch.move-authorized"
+[[moves]]
+id = "move-9"
+source = "transitions/dispatch/manifest.toml"
+event = "progress"
+from = ["chatless"]
+to = "chatless"
+guard = "dispatch.move-authorized"
+[[moves]]
+id = "move-10"
+source = "transitions/dispatch/manifest.toml"
+event = "nudge"
+from = ["active", "nudged"]
+to = "nudged"
+guard = "dispatch.move-authorized"
+[[moves]]
+id = "move-11"
+source = "transitions/dispatch/manifest.toml"
+event = "released"
+from = ["unstarted", "active", "blocked", "proof", "resume-waiting", "resume-admitted", "nudged", "chatless"]
+to = "released"
+guard = "dispatch.move-authorized"
+[[moves]]
+id = "move-12"
+source = "transitions/dispatch/manifest.toml"
+event = "merged"
+from = ["unstarted", "active", "blocked", "proof", "resume-waiting", "resume-admitted", "nudged", "chatless"]
+to = "done"
+guard = "dispatch.move-authorized"
+[[moves]]
+id = "move-13"
+source = "transitions/dispatch/manifest.toml"
+event = "terminal-record-confirmed"
+from = ["unheld", "released", "unstarted", "active", "blocked", "proof", "resume-waiting", "resume-admitted", "nudged", "chatless"]
+to = "done"
+guard = "dispatch.move-authorized"
+[readiness]
+source = "transitions/dispatch/manifest.toml"
+rules = []
+condition_decision = "condition-confirmed"
+[[decision_kinds]]
+id = "condition-confirmed"
+source = "transitions/dispatch/manifest.toml"
+resolver = "dispatch.condition-confirmed"
+allowed_gate_ids = ["readiness/manual-1"]
+authority = "dispatch.condition-authority"
+[[decision_kinds]]
+id = "no-new-failures"
+source = "transitions/dispatch/manifest.toml"
+resolver = "dispatch.no-new-failures"
+allowed_gate_ids = ["proof-result/banodoco/otto"]
+authority = "otto-dev.command-authority"
+[[decision_kinds]]
+id = "forward-proof"
+source = "transitions/dispatch/manifest.toml"
+resolver = "dispatch.forward-proof"
+allowed_gate_ids = ["proof-binding/banodoco/otto"]
+authority = "otto-dev.command-authority"
+[[decision_kinds]]
+id = "holder-chain"
+source = "transitions/dispatch/manifest.toml"
+resolver = "dispatch.holder-chain"
+allowed_gate_ids = ["proof-author/banodoco/otto"]
+authority = "otto-dev.command-authority"
+[[decision_kinds]]
+id = "claims-carried"
+source = "transitions/dispatch/manifest.toml"
+resolver = "dispatch.claims-carried"
+allowed_gate_ids = ["claims/banodoco/otto"]
+authority = "otto-dev.command-authority"
+[[decision_kinds]]
+id = "known-red"
+source = "transitions/dispatch/manifest.toml"
+resolver = "dispatch.known-red"
+allowed_gate_ids = ["proof-result/banodoco/otto"]
+authority = "otto-dev.command-authority"
+[known_red]
+source = "transitions/dispatch/manifest.toml"
+record_binding = "otto-dev.known-red"
+steward = "actor:transitions-dispatch/orchestrator/01a25cfd-cf2a-7000-be7e-5353971b4a59/g1"
+matcher = "dispatch.known-red"
+
+[cadence]
+source = "transitions/dispatch/manifest.toml"
+slot_table = "otto-dev.slots"
+[[routes]]
+id = "ember"
+source = "transitions/dispatch/manifest.toml"
+host = "owner-computer"
+account = "ember"
+model_binding = "muse-ember"
+allowed_work = ["build"]
+capabilities = ["write", "repository:banodoco/otto"]
+limit = "unlimited"
+state = "available"
+fallback = "ember"
+
+[[pools]]
+id = "pool:ember"
+source = "transitions/dispatch/manifest.toml"
+routes = ["ember"]
+limit = "unlimited"
+coordinator_binding = "otto-dev.coordinator"
+store = "state/dispatch-capacity"
+custody_lock_dir = "state/dispatch-custody"
+lane_limits = { "lane:transitions-and-dispatch" = "unlimited" }
+new_starts_per_slot = { "lane:transitions-and-dispatch" = "unlimited" }
+[[signals]]
+id = "task-start"
+source = "transitions/dispatch/manifest.toml"
+predicate = "dispatch.task-start-predicate"
+subject_key = "dispatch.task-subject"
+owner = "dispatcher"
+clear = "dispatch.task-started"
+action = "admit-ready-work"
+[signals.due]
+seconds = 3600
+[[signals]]
+id = "owner-task-start"
+source = "transitions/dispatch/manifest.toml"
+predicate = "dispatch.owner-task-start-predicate"
+subject_key = "dispatch.task-subject"
+owner = "owner"
+clear = "dispatch.owner-task-started"
+action = "start-owner-task"
+[signals.due]
+seconds = 3600
+[[signals]]
+id = "known-red-expired"
+source = "transitions/dispatch/manifest.toml"
+predicate = "dispatch.known-red-expired-predicate"
+subject_key = "dispatch.task-subject"
+owner = "role:transitions-dispatch/manager"
+clear = "dispatch.known-red-repaired"
+action = "repair-known-red"
+[signals.due]
+seconds = 3600
+[[obligations]]
+id = "task-start-duty"
+source = "transitions/dispatch/manifest.toml"
+signal = "task-start"
+owner = "dispatcher"
+clear = "dispatch.task-started"
+action = "admit-ready-work"
+escalation = []
+[obligations.due]
+seconds = 3600
+[[obligations]]
+id = "owner-task-start-duty"
+source = "transitions/dispatch/manifest.toml"
+signal = "owner-task-start"
+owner = "owner"
+clear = "dispatch.owner-task-started"
+action = "start-owner-task"
+escalation = []
+[obligations.due]
+seconds = 3600
+[[obligations]]
+id = "known-red-expiry-duty"
+source = "transitions/dispatch/manifest.toml"
+signal = "known-red-expired"
+owner = "role:transitions-dispatch/manager"
+clear = "dispatch.known-red-repaired"
+action = "repair-known-red"
+escalation = []
+[obligations.due]
+seconds = 3600
+[[views]]
+id = "pulse"
+source = "transitions/dispatch/manifest.toml"
+scope = "lane:transitions-and-dispatch"
+window_seconds = 10800
+metrics = ["starts", "proofs"]
+signals = ["task-start", "owner-task-start", "known-red-expired"]
+owed_by = "dispatcher"
