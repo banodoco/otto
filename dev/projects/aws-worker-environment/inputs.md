@@ -14,7 +14,7 @@
 
 **Proof and limits:** From an empty fixture produce a reproducible plan, apply twice without duplication, survive partial creation and destroy only the intended resources. Lose a launch reply and find the same task. During a coordinator outage the independent expiry path remains effective. Prove real AWS behavior separately through M3. The joined result remains unproved.
 
-**Review rounds:** Pending — Recommend one final round for workload identity, bounded runtime and cleanup. Record the agreed allowance before dispatch.
+**Review rounds:** One independent final R round focused on workload identity, bounded runtime and cleanup. Use a fresh read-only `completion_reviewer` for each verdict; the N row is evidence collection only. Allocation authorized by the owner's [standing direction](https://github.com/banodoco/otto/issues/174#issuecomment-7758921957); a reservation and the normal readiness checks are still required.
 
 **Run start:** Pending — No lane appointment or live change. Record the authorized scope, holder, review limits and actual base at start.
 
