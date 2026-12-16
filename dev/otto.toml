@@ -12,6 +12,22 @@ tag = "v0.5.0"
 name = "otto-dev"
 skill_namespace = "otto-dev-"
 
+# Publish Otto development roles and procedures under the workspace namespace.
+[guidance.replacements]
+"otto:roles/leader" = "workspace:otto-dev:roles/leader"
+"otto:roles/manager" = "workspace:otto-dev:roles/manager"
+"otto:roles/orchestrator" = "workspace:otto-dev:roles/orchestrator"
+"otto:roles/worker" = "workspace:otto-dev:roles/worker"
+"otto:workstreams/check-in" = "workspace:otto-dev:shared/workstreams/check-in"
+"otto:workstreams/green" = "workspace:otto-dev:shared/workstreams/green"
+"otto:workstreams/hand-over" = "workspace:otto-dev:shared/workstreams/hand-over"
+"otto:workstreams/improve" = "workspace:otto-dev:shared/workstreams/improve"
+"otto:workstreams/iterate" = "workspace:otto-dev:shared/workstreams/iterate"
+"otto:workstreams/merge" = "workspace:otto-dev:shared/workstreams/merge"
+"otto:workstreams/plan" = "workspace:otto-dev:shared/workstreams/plan"
+"otto:workstreams/release-qualification" = "workspace:otto-dev:shared/workstreams/release-qualification"
+"otto:workstreams/start-session" = "workspace:otto-dev:shared/workstreams/start-session"
+
 [kinds.vision]
 # The direction lives in one Markdown file; its stem is the default ID.
 name = "vision"

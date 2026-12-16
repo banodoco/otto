@@ -69,10 +69,36 @@ class AdoptionTests(unittest.TestCase):
         return output.getvalue()
 
     def role(self, name):
-        return (self.skills / f"otto-{name}/SKILL.md").read_text()
+        return (self.skills / f"otto-dev-{name}/SKILL.md").read_text()
 
     def guide(self, identity):
         return read_document(self.root, load_workspace(self.root).skill_config, identity).body
+
+    def test_workspace_skills_and_role_discovery(self):
+        # Keep the Astrid entry points usable without an Astrid checkout.
+        roles = {"leader", "orchestrator", "manager", "worker", "planner", "optimiser"}
+        procedures = {
+            "bugfix", "create-an-agent-test", "create-or-update-role",
+            "create-or-update-workstream", "gap", "gpu-validate", "green",
+            "improve", "iterate", "land", "merge", "plan",
+            "prepare-a-development-environment", "release", "scope-release",
+            "sense-check", "start-session", "take-a-role", "triage",
+        }
+        for name in roles | procedures | {"start", "stand-up"}:
+            with self.subTest(skill=name):
+                self.assertIn(f"name: otto-dev-{name}\n", self.role(name))
+        self.assertFalse((self.skills / "otto-dev-dispatcher").exists())
+        shared = "workspace:otto-dev:shared/workstreams/"
+        for role in roles | {"dispatcher"}:
+            with self.subTest(role=role):
+                rows = json.loads(self.otto("workstreams", "--role", role, "--json"))["workstreams"]
+                found = {row["canonical_id"] for row in rows}
+                self.assertTrue({shared + name for name in procedures} <= found)
+                self.assertEqual({row["owner"] for row in rows}, {None, role})
+                for source in (self.root / "agent/roles" / role).glob("*.md"):
+                    self.assertIn(f"workspace:otto-dev:roles/{role}/{source.stem}", found)
+        self.assertIn(shared + "assess-task-difficulty", self.role("planner"))
+        self.assertNotIn("workspace:otto-dev:roles/planner/", self.role("worker"))
 
     def test_setup_preview_and_repeat_leave_no_record_or_view_changes(self):
         self.assertFalse((SOURCE / "dev/delivery.py").exists())
@@ -85,17 +111,20 @@ class AdoptionTests(unittest.TestCase):
         self.assertEqual(config["delivery"], {
             "planning_ref": "refs/heads/main",
             "planning_origins": ["https://github.com/banodoco/otto.git", "https://github.com/banodoco/otto"]})
-        # The only tag observation here comes from the immutable M2 receipt.
-        # This previews the candidate without contacting a remote or changing the pin.
+        # M2 attests the historical publication. Otto dev subsequently moved
+        # to v0.5.0. Keep both identities independently pinned in this offline
+        # rehearsal. CI verifies the live tag against dev/otto.toml.
         closure = json.loads((self.root / "releases/workspace-delivery/evidence/closure.json").read_text())
         published, = [c["publication"] for c in closure["claims"] if "publication" in c]
-        pin = {"commit": published["tag_commit"], "tag": published["tag"]}
+        self.assertEqual((published["tag"], published["tag_commit"]),
+                         ("v0.4.0", "6587318bf07f201d215f6ca859b29c3777e3d076"))
+        pin = {"commit": "31249c4d46c88c55825c4fba2be005d4b02bbcd2", "tag": "v0.5.0"}
         self.assertEqual(config["otto"], pin)
         with patch.object(cli, "_verify_release_pin",
                           side_effect=lambda commit, tag: self.assertEqual(dict(commit=commit, tag=tag), pin)):
             preview = delivery.delivery_setup(
                 self.repo, self.root, release="organisations", lane="templates", projects=PROJECTS,
-                owner="README.md", intake="agent/triage.md", candidate=True, **config["delivery"])
+                owner="README.md", intake="agent/shared/workstreams/triage.md", candidate=True, **config["delivery"])
         self.assertEqual(preview["refusals"], [])
         self.assertEqual(preview["effects"], [])
         self.assertEqual(preview["package"]["qualification"], "candidate")
@@ -163,7 +192,8 @@ class AdoptionTests(unittest.TestCase):
         role = self.role("orchestrator")
         self.assertIn("(otto:settings#check-in-cadence)", role)
         self.assertIn("Hourly.", self.guide("otto:settings").split("## Check-in cadence")[1].split("##")[0])
-        self.assertNotIn("(workspace override)", role)
+        self.assertNotIn("workspace:otto-dev:settings#check-in-cadence", role)
+        self.assertIn("(otto:settings#check-in-cadence) (default and effective)", role)
         brief = (self.root / "releases/organisations/briefs/templates.md").read_text()
         row, = [line for line in brief.splitlines() if line.startswith("| `templates-orchestrator`")]
         cadence = row.split("|")[2].strip()
@@ -184,7 +214,7 @@ class AdoptionTests(unittest.TestCase):
             self.otto("skills", "build")
             changed = self.role("orchestrator")
             self.assertIn("(otto:settings#check-in-cadence) (default)", changed)
-            self.assertIn("(workspace:otto-dev:settings#check-in-cadence) (workspace override)", changed)
+            self.assertIn("(workspace:otto-dev:settings#check-in-cadence) (effective workspace override)", changed)
             self.assertIn(cadence, self.guide("workspace:otto-dev:settings"))
             self.assertEqual(plan_schedule(binding, json.loads(slots.read_text())), plan)
             self.assertEqual(plan.to_dict()["native_installation"], "unsupported")
@@ -196,12 +226,18 @@ class AdoptionTests(unittest.TestCase):
         self.assertEqual(self.role("orchestrator"), role)
 
     def test_generated_lane_handoff_and_competing_clone(self):
-        for role, anchor in (("orchestrator", "lane-check-in"), ("leader", "lead-check-in")):
+        guide = self.guide("otto:workstreams/release-lane-delivery")
+        # Local skills link by package identity. The pinned release predates
+        # these subsections, so verify their named targets against source.
+        for role, section, procedure in (
+                ("orchestrator", "Lane check-in", "lane-orchestrator"),
+                ("leader", "Lead check-in", "run-a-lead-check-in")):
             skill = self.role(role)
-            self.assertIn(f"(repo/guidance/workstreams/release-lane-delivery.md#{anchor})", skill)
+            self.assertIn(f"**{section}** in [Release and lane delivery](otto:workstreams/release-lane-delivery)", skill)
+            self.assertIn(f"#### {section}\n", guide)
+            self.assertIn(f"(repo/agent/roles/{role}/{procedure}.md)", skill)
             self.assertIn("(otto:workstreams/release-lane-delivery)", skill)
             self.assertIn("(otto:workstreams/coordination)", skill)
-        guide = self.guide("otto:workstreams/release-lane-delivery")
         self.assertIn("(coordination.md#message-routing)", guide)
         self.assertIn("(check-in.md#report-by-role)", guide)
         self.assertIn("one addressee", self.guide("otto:workstreams/coordination"))

@@ -73,6 +73,24 @@ Where the brief assigns one dispatcher across projects, it performs the delegate
 
 The manager dispatches only a ready card: one outcome, exact repo/branch/base, allowed and excluded scope, dependencies and proof, limits, actual holder/session and return board. Reserve before launch, verify the holder's first STATUS and access. A worker follows its [role](../roles/worker.md) and [Iterate](iterate.md) where applicable, cuts the configured task branch from the accepted exact base or resumes the existing verified branch, adds commits only, and reports adjacent changes only if expressly allowed. Stop on a different head, custody conflict or prohibited edit. No author merges, ticks task progress, starts another card or commissions the project's review.
 
+#### Programmatic dispatch
+
+New managed projects default to programmatic dispatch. Keep existing assignments and unmanaged workflows unchanged. An authorized exception names the sole starter in the brief. If the assigned dispatcher, permit, role binding or holder check is missing, hold the affected work. A timer, issue or manual request can prompt a check but cannot grant a start.
+
+1. **Check both schedules.** The orchestrator verifies the latest release and lane decisions, then [proves its own wake](check-in.md#prove-resume). Separately inspect the worker host's schedule, last pass and shared journal. Record each next fire and stop condition. Mark an unobserved wake as unverified. If a controller already owns the queue, check its next receipt without enabling a second timer or running a competing pass.
+2. **Supervise the first authorized pass.** For a new controller, preview the queue and verify the permit on the assigned host. An empty queue can bypass the permit check. Have the dispatcher start one eligible task under the existing grant. Recheck capacity, reservation and base at activation. Record the attempt before sending the brief. Verify the holder's first STATUS even after a successful command.
+3. **Check outcomes on every wake.** Read replies and [reconcile all projects](#dispatcher-reconciliation), including unresolved proof older than the reporting window. Match each active holder to a process or outstanding handoff. Explain idle slots by capacity pool. Escalate a missed pass or lost delivery to the responsible lead with the last good receipt, affected tasks and next check. Follow up on the same thread.
+
+On takeover, [transfer custody](#resume-and-replace) before rearming. Inspect the old host and journal for an uncertain send. Retain the same session and attempt on resume. Link an authorized retry or replacement to its predecessor under a new attempt ID.
+
+#### Managed worker brief
+
+Apply the [workspace defaults](../settings.md#route-model-families) for a new managed run. Include the resolved role instructions. When the profile delegates X and S work, direct those authors to give most separable implementation, investigation and tests to approved N helpers. The parent owns hard decisions, integration and proof. Respect the helper grant and record any shortfall. Resolve each review through `completion_reviewer` even if evidence gathering is N.
+
+Give the worker the bounded card above, the creator and reply destination, commit and stop rules, and any helper limits. Include the relevant role and lane instructions at fixed revisions or verify access from the worker host. Resolve provider, model and effort from the approved binding. A route alone cannot determine effort.
+
+Keep the exact brief, digest, source revisions and requested binding private. During rehearsal verify the brief in the first model request to a controlled provider and repeat on retry. For live work distinguish a rendered brief, host acceptance, an observed request and the worker's reply. Record the observed model and any fallback privately. Mark missing evidence unknown.
+
 ### 4. Receive, integrate and close a task
 
 The worker uses [candidate handoff](hand-over.md#candidate-handoff), pushes the candidate and returns a canonical addressed READY-PROOF with task, repository, branch, full head/base/tree, diff scope and adjacent edits (or none), actual focused commands/exits/IDs and durable results, limitations and `claims left:` (none or each outstanding claim). If the proof cannot run, say exactly what was not run and why, with the named proof owner; a connector-only candidate is not executable proof. The worker stops at submission. On a blocker, return the actual failure, attempts and next needed decision.
