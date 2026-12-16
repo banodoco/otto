@@ -14,7 +14,7 @@
 
 **Proof and limits:** Demonstrate one launch under duplicate requests, no unauthorized start, no copied login and no second launch after a lost reply. Track outstanding operations until cleanup is confirmed. The joined result remains unproved.
 
-**Review rounds:** Pending — Recommend one RS1 round before two consumers depend on identity and one final round for cleanup. Record the agreed allowance before dispatch.
+**Review rounds:** One independent RS1 round before identity consumers depend on it, and one independent final R round for cleanup. Use a fresh read-only `completion_reviewer` for each verdict; the N row is evidence collection only. Allocation authorized by the owner's [standing direction](https://github.com/banodoco/otto/issues/174#issuecomment-7758921957); a reservation and the normal readiness checks are still required.
 
 **Run start:** Pending — No lane appointment or live change. Record the authorized scope, holder, review limits and actual base at start.
 

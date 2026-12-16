@@ -14,7 +14,7 @@
 
 **Proof and limits:** M1 requires a reproducible Astrid implementation and a completed task after replacement. M2 requires independent reproduction in Otto dev. An outstanding consumer code change keeps the implementation open. Report real AWS qualification and the consumer’s live rollout separately. A deferred rollout cannot count as adoption. The joined result remains unproved.
 
-**Review rounds:** Pending — Recommend one final joined round before external actions. Qualify any later change to common code again. Record the agreed allowance before dispatch.
+**Review rounds:** One independent final joined R round before external actions; qualify later changes to shared code again. Use a fresh read-only `completion_reviewer` for each verdict; the N row is evidence collection only. Allocation authorized by the owner's [standing direction](https://github.com/banodoco/otto/issues/174#issuecomment-7758921957); a reservation and the normal readiness checks are still required.
 
 **Run start:** Pending — No lane appointment or live change. Record the authorized scope, holder, review limits and actual base at start.
 

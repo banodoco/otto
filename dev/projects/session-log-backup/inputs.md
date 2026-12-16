@@ -14,7 +14,7 @@
 
 **Proof and limits:** On two clean Linux homes run concurrent main sessions, two children and a nested child. Lose one machine mid-write. Reconstruct the tree elsewhere with all complete records through the last acknowledged manifest, correct parentage and bounded or reported loss. Deny a different assignment access. Separate archive completeness from ability to resume. The joined result remains unproved.
 
-**Review rounds:** Pending — Recommend one final round for restore integrity, retention and sensitive data. Record the agreed allowance before dispatch.
+**Review rounds:** One independent final R round focused on restore integrity, retention and sensitive data. Use a fresh read-only `completion_reviewer` for each verdict; the N row is evidence collection only. Allocation authorized by the owner's [standing direction](https://github.com/banodoco/otto/issues/174#issuecomment-7758921957); a reservation and the normal readiness checks are still required.
 
 **Run start:** Pending — No lane appointment or live change. Record the authorized scope, holder, review limits and actual base at start.
 
