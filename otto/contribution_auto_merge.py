@@ -1,18 +1,20 @@
-"""CA-4: pinned, read-only planning request inspection.
+"""Pinned planning inspection and the SW-6 disposable auto-merge effect.
 
-RS1-F1 is a hard boundary, not a feature flag. This module has no enable,
-disable, merge, or retry effect. Outstanding requests belong to their operator.
-CA-2 remains the sole eligibility policy and bounded GitHub evidence reader.
+GitHub remains read-only under RS1-F1. Only a disposable venue can stage a
+conditional request and settle it under its own protected branch rules.
+CA-2 owns eligibility. Existing requests stay with their operators.
 """
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
+from functools import partial
 import json
 import os
 from pathlib import Path
 import re
 from typing import Callable
 from urllib.parse import quote
+from uuid import uuid4
 
 from . import cli
 from .config import Workspace, _read_validator
@@ -22,6 +24,8 @@ from .contribution import (
 )
 from .effects import _api
 from .records import load_records
+from .send import Credentials, Destination
+from .transitions import Effect, Guard, Transition, run_transition
 
 
 @dataclass(frozen=True)
@@ -45,6 +49,7 @@ class RequestObservation:
     owner_id: int | None = None
     owner_login: str | None = None
     current: bool = False
+    request_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -56,6 +61,10 @@ class Inspection:
     disposition: str
     activation: str = "disabled by RS1-F1"
     required_gates: str = "not qualified; required checks and independent reviews remain authoritative"
+    author: tuple[int, str] | None = None
+    permission: str | None = None
+    checks: tuple[tuple[str, str], ...] = ()
+    reviews: tuple[tuple[str, str, str | None], ...] = ()
 
 
 def _request(pr, actor):
@@ -76,7 +85,10 @@ def _request(pr, actor):
     state = ("owned" if actor is not None and kind == "Bot"
              and (user_id, login) == (actor.user_id, actor.login)
              else "foreign" if actor is not None else "unclassified")
-    return RequestObservation(state, user_id, login, True)
+    ticket = data.get("id") if data.get("merge_method") == "squash" else None
+    if not isinstance(ticket, str) or not re.fullmatch(r"[0-9a-f]{32}", ticket):
+        ticket = None
+    return RequestObservation(state, user_id, login, True, ticket)
 
 
 def _receipt(identity, status, reason, observation):
@@ -105,7 +117,7 @@ def _read_only(request):
     return get
 
 
-def _check_destination(target, get):
+def _check_destination(target, get, *, expected_commit=None):
     prefix = f"/repos/{target.repository}"
     if _repo(get(prefix)) != (target.repository_id, target.repository):
         raise EvidenceError("configured repository identity mismatch")
@@ -114,7 +126,7 @@ def _check_destination(target, get):
     if (not isinstance(ref, dict) or ref.get("ref") != branch
             or not isinstance(ref.get("object"), dict)
             or ref["object"].get("type") != "commit"
-            or _sha(ref["object"].get("sha")) != target.source_commit):
+            or _sha(ref["object"].get("sha")) != (expected_commit or target.source_commit)):
         raise EvidenceError("trusted base branch moved or is unavailable")
 
 
@@ -158,12 +170,21 @@ def inspect_pull(target: Target, number: int, *, request: Callable,
         permission_path = f"{prefix}/collaborators/{quote(first['user']['login'], safe='')}/permission"
         permission = get(permission_path)
         _verified_author(first, permission)
-        decision = _inspect(target, get, number, identity)
+        # CA-2 checks its own pair of reads. Bind those reads to the outer
+        # observation too, including a temporary change and restoration.
+        def consistent_get(path):
+            value = get(path)
+            if path == endpoint and _snapshot(value) != first_snapshot:
+                raise EvidenceError("PR snapshot changed during inspection")
+            if path == permission_path and value != permission:
+                raise EvidenceError("author permission changed during inspection")
+            return value
+
+        decision = _inspect(target, consistent_get, number, identity)
 
         # A failed middle inspection is not permission to reconcile a stale
         # owner. Try to observe the current request even when CA-2 returned error.
-        observation = RequestObservation(observation.state, observation.owner_id,
-                                         observation.owner_login, False)
+        observation = replace(observation, current=False)
         final_attempted = True
         last = get(endpoint)
         last_identity = _identity(last)
@@ -178,16 +199,15 @@ def inspect_pull(target: Target, number: int, *, request: Callable,
                 latest_permission["permission"], latest_permission["user"]["id"], latest_permission["user"]["login"]):
             return _receipt(identity, "error", "author permission changed during inspection", observation)
         _check_destination(target, get)
-        # CA-2 reason is a policy observation, never qualification of protected
-        # checks or a release. No effect is constructed even on eligibility.
-        return _receipt(identity, decision.status, decision.reason, observation)
+        return replace(_receipt(identity, decision.status, decision.reason, observation),
+                       author=decision.author, permission=permission["permission"],
+                       checks=decision.checks, reviews=decision.reviews)
     except (ValueError, KeyError, TypeError, AttributeError, OSError, RuntimeError) as exc:
         # If authorization/source failed before the final observation, attempt
         # exactly one fresh owner read on the same target. No retry after an
         # unavailable final read, and no effect in either case.
         if not final_attempted and identity is not None and _exact_target(target, identity, number):
-            observation = RequestObservation(observation.state, observation.owner_id,
-                                             observation.owner_login, False)
+            observation = replace(observation, current=False)
             try:
                 current = get(endpoint)
                 current_identity = _identity(current)
@@ -199,6 +219,117 @@ def inspect_pull(target: Target, number: int, *, request: Callable,
         reason = (str(exc) if isinstance(exc, EvidenceError)
                   else "incomplete, changed or invalid inspection evidence")
         return _receipt(identity, "error", reason, observation)
+
+
+def auto_merge(target: Target, number: int, *, expected_head: str, actor: PlanningActor,
+               required_checks: tuple[str, ...], venue, enabled=False, dry_run=False):
+    """Rehearse a single squash auto-merge on a disposable, transactional venue.
+
+    The venue supplies authenticated actor, policy, protections and scoped GETs.
+    Its transaction stages a request only if absent. Normal exit lets the venue
+    settle it through mandatory checks and independent reviews on that exact
+    revision. Any competing change or exception must discard the tentative
+    request. Nothing may remain armed. Readback is keyed by attempt, including
+    after lost acknowledgements. A provider with only a head precondition
+    cannot implement this contract. No GitHub writer is bound here.
+    """
+    # Setup imports PlanningActor. Reuse its settings guard after module load.
+    from .contribution_setup import _settings_holds
+
+    def observe(source, ticket=None):
+        if (source.disposable is not True or source.actor != actor
+                or source.target != target or source.settings != settings):
+            raise EvidenceError("venue, actor or trusted policy changed")
+        report = inspect_pull(target, number, request=source.request, actor=actor)
+        expected = (RequestObservation("absent", current=True) if ticket is None else
+                    RequestObservation("owned", actor.user_id, actor.login, True, ticket))
+        if report.request != expected:
+            raise EvidenceError("preserve existing or uncertain request")
+        if (report.policy_status != "eligible" or report.identity is None
+                or report.identity.head_sha != expected_head or report.author is None):
+            raise EvidenceError("exact head or current contribution eligibility unavailable")
+        # CA-2 rejects unsuccessful observations but an empty list can pass.
+        # This is only a preflight. The venue still enforces the actual rules.
+        if any(report.checks.count((name, "success")) != 1 for name in required_checks):
+            raise EvidenceError("required check missing or ambiguous on inspected head")
+        if sum(state == "APPROVED" and sha == expected_head
+               for _, state, sha in report.reviews) < settings.required_reviews:
+            raise EvidenceError("required review missing on inspected head")
+        return report
+
+    def guard(workspace, args):
+        nonlocal settings, inspected
+        if enabled is not True or not isinstance(actor, PlanningActor):
+            return ["auto-merge disabled or dedicated actor unavailable"]
+        try:
+            _sha(expected_head)
+            settings = venue.settings
+            holds = _settings_holds(target.repository_id, target.repository, target.base_ref,
+                                    actor, required_checks, settings)
+            if holds:
+                return holds
+            inspected = observe(venue)
+            return []
+        except EvidenceError as exc:
+            return [str(exc)]
+        except Exception:
+            return ["disposable venue or trusted evidence unavailable"]
+
+    def recheck(source, ticket=None):
+        current = observe(source, ticket)
+        if (current.identity != inspected.identity or current.author != inspected.author
+                or current.permission != inspected.permission or current.checks != inspected.checks
+                or current.reviews != inspected.reviews):
+            raise EvidenceError("inspected identity, permission or evidence changed")
+
+    def needed():
+        try:
+            recheck(venue)
+        except Exception:
+            raise EvidenceError("inspection changed during preflight") from None
+        return True
+
+    def apply():
+        identity = inspected.identity
+        ticket = uuid4().hex
+        attempted = authorized = False
+        try:
+            with venue.transaction(identity) as current:
+                recheck(current)
+                attempted = True
+                current.enable_squash(identity, actor, ticket)
+                recheck(current, ticket)
+                authorized = True
+        except Exception:
+            if not attempted:
+                raise EvidenceError("current inspection or venue refused before enable") from None
+        # A timeout can follow settlement. Never retry, cancel or fall back
+        # to a direct merge. Only exact venue readback can confirm.
+        unknown = f"unconfirmed auto-merge {ticket}, operator must reconcile before retry"
+        try:
+            landed = venue.readback(identity, ticket)
+            commit = _sha(landed["merge_commit_sha"])
+            if (not authorized or landed["request_id"] != ticket or _identity(landed) != identity
+                    or landed["state"] != "closed" or landed["merged"] is not True
+                    or (_number(landed["user"]["id"]), landed["user"]["login"]) != inspected.author
+                    or landed["merged_by"] != {"id": actor.user_id, "login": actor.login, "type": "Bot"}
+                    or landed["auto_merge"] is not None or commit == identity.base_sha):
+                raise EvidenceError(unknown)
+            _check_destination(target, _read_only(venue.request), expected_commit=commit)
+        except Exception:
+            raise EvidenceError(unknown) from None
+        return f"{target.repository}#{number} {expected_head} merged as {commit}"
+
+    settings = inspected = None
+    transition = Transition(
+        "contribution-auto-merge", "Rehearse protected planning auto-merge",
+        guards=(Guard("trusted-inspection", guard),),
+        effects=lambda workspace, args: (
+            Effect(f"squash auto-merge {target.repository}#{number} at {expected_head}",
+                   "change", needed, apply),
+        ),
+    )
+    return run_transition(target.workspace, transition, dry_run=dry_run)
 
 
 def _trusted_target(repo_root, repository_id, repository, base_ref, source_commit,
@@ -254,12 +385,13 @@ def _trusted_target(repo_root, repository_id, repository, base_ref, source_commi
                   workspace_root, workspace, records, editorial_sections)
 
 
-def workflow_main(env=None, *, request=_api):
+def workflow_main(env=None, *, request=None, disposable=None):
     """Manual reusable-workflow entrypoint; fixed diagnostics, no secret output.
 
     The workflow checks out only reviewed Otto and the caller's trusted base,
     both by full SHA. It supplies its repository-scoped READ GitHub token in
-    the inspection step only. Never invoke this from a PR checkout.
+    the inspection step only. Never invoke this from a PR checkout. The
+    in-process rehearsal binding cannot be supplied by dispatch inputs.
     """
     env = os.environ if env is None else env
     try:
@@ -285,6 +417,17 @@ def workflow_main(env=None, *, request=_api):
         rules = {path: tuple(sections) for path, sections in raw.items()}
         actor_id, login = env.get("OTTO_ACTOR_ID", ""), env.get("OTTO_ACTOR_LOGIN", "")
         actor = PlanningActor(repository_id, int(actor_id), login) if actor_id or login else None
+        expected_head = env.get("OTTO_EXPECTED_HEAD", "")
+        if expected_head:
+            _sha(expected_head)
+        if disposable is not None:
+            if request is not None or disposable.disposable is not True:
+                raise EvidenceError("ambiguous rehearsal binding")
+            request = disposable.request
+        elif request is None:
+            destination = Destination("github", repository, str(repository_id), "github-actions[bot]")
+            credentials = Credentials(destination, (("token", env["GH_TOKEN"]),))
+            request = partial(_api, credentials=credentials)
         get = _read_only(request)
         remote = get(f"/repos/{repository}")
         if _repo(remote) != (repository_id, repository) or remote.get("default_branch") != base_ref:
@@ -292,13 +435,26 @@ def workflow_main(env=None, *, request=_api):
         target = _trusted_target(Path(env["GITHUB_WORKSPACE"]) / "_otto-workspace",
                                  repository_id, repository, base_ref, source_commit,
                                  env["OTTO_WORKSPACE_ROOT"], (commit, tag), rules, get)
+        if disposable is not None:
+            checks = json.loads(env["OTTO_REQUIRED_CHECKS"])
+            if not isinstance(checks, list):
+                raise EvidenceError("expected an explicit list of required checks")
+            receipt = auto_merge(target, number, expected_head=expected_head, actor=actor,
+                                 required_checks=tuple(checks), venue=disposable, enabled=True)
+            print(receipt.render())
+            return int(not receipt.ok)
         report = inspect_pull(target, number, request=request, actor=actor)
+        if expected_head and (report.identity is None or report.identity.head_sha != expected_head):
+            raise EvidenceError("inspected head differs from caller")
     except (ValueError, KeyError, TypeError, AttributeError, OSError, RuntimeError,
             cli.subprocess.CalledProcessError):
         # Do not log environment, raw Git stderr, exception text or API data.
         print("Refused: trusted caller, pin, source or scoped read evidence unavailable; planning writes disabled.")
         return 1
-    print(json.dumps(asdict(report), sort_keys=True))
+    summary = asdict(report)
+    # Keep arbitrary check names and review text out of workflow logs.
+    del summary["checks"], summary["reviews"]
+    print(json.dumps(summary, sort_keys=True))
     return int(report.policy_status == "error")
 
 
