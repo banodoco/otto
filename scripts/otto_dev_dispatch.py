@@ -720,7 +720,20 @@ def execute(args, cfg, store, coord):
         return run_cli(bound, agent, argv, started=started, timeout=3600, reply=reply,
                        env=env)
 
-    outcome, = dispatch_pass(choice.lane, [job], routes={p["route"]: run}, parallelism=1)
+    # The CLI streams JSONL. Keep the wrapper result a single trusted JSON object.
+    sys.stdout.flush()
+    sys.stderr.flush()
+    with (root / "events.jsonl").open("xb") as events, (root / "author.log").open("xb") as errors:
+        old_out, old_err = os.dup(1), os.dup(2)
+        try:
+            os.dup2(events.fileno(), 1)
+            os.dup2(errors.fileno(), 2)
+            outcome, = dispatch_pass(choice.lane, [job], routes={p["route"]: run}, parallelism=1)
+        finally:
+            os.dup2(old_out, 1)
+            os.dup2(old_err, 2)
+            os.close(old_out)
+            os.close(old_err)
     if outcome.attention:
         raise outcome.attention
     result = dict(proof=asdict(outcome.result), workspace=str(job.path))
