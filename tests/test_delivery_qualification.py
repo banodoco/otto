@@ -146,6 +146,9 @@ class QualificationTests(unittest.TestCase):
         self.write(self.root / "otto.toml", config.replace(
             json.dumps(origins), json.dumps([self.repo.as_uri()])))
         shutil.copytree(SOURCE / "dev/pipelines", self.root / "pipelines")
+        # The copied config keeps [adapters]: the dispatch-only module must
+        # exist here, or the workspace load fails on a missing adapter.
+        shutil.copy(SOURCE / "dev/dispatch_rules.py", self.root / "dispatch_rules.py")
         # Strip the [dispatch] registration from the copied otto.toml:
         # this qualification workspace is not the Otto dev workspace, so
         # it does not carry transitions/dispatch/manifest.toml or its
@@ -432,7 +435,7 @@ class QualificationTests(unittest.TestCase):
 
     def test_dev_delivery_registry_selects_packaged_guards(self):
         workspace = load_workspace(SOURCE / "dev")
-        self.assertIsNone(workspace.config.adapters)
+        self.assertEqual(workspace.config.adapters.module, "dispatch_rules.py")
         for name in ("delivery-invariants", "delivery-qualification-policy"):
             entries = [e for e in workspace_registry(workspace, listing=True) if e.id == name]
             self.assertEqual(len(entries), 1, name)

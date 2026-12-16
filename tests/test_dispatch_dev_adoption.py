@@ -1,7 +1,7 @@
 """TD-5a: Otto-dev adoption through the real dev workspace and runner.
 
 The workspace under test is a copy of this repository's own ``dev/``
-configuration: its manifest, command templates and ``delivery.py`` rules
+configuration: its manifest, command templates and ``dispatch_rules.py`` rules
 factory (``bind_dispatch_rules`` over readers bound to this repo's real
 records). Only external ports are faked: the board transport behind
 ``boards.post_message``, the capacity store's provisioned fixture, native
@@ -191,7 +191,7 @@ class State:
 
     # -- external readers -------------------------------------------------
     # Named read_* so the instance attributes cards/actors/proofs (the
-    # faked records themselves) do not shadow these methods; delivery.py's
+    # faked records themselves) do not shadow these methods; dispatch_rules.py's
     # _external() only honours a port value that is callable.
     def read_cards(self, invocation):
         return CardObservation(self.identity, self.graph, self.cards)
