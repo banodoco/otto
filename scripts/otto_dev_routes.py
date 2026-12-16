@@ -18,7 +18,7 @@ import sys
 
 # 15 December 2026, 23:59 Pacific. Refuse starts at the boundary.
 META_STOP = datetime(2026, 12, 16, 7, 59, tzinfo=timezone.utc)
-VERSIONS = {"codex": "codex-cli 0.177.1", "muse": "Muse Code 1.4.28 (1.4.28-R10562.1)"}
+VERSIONS = {"codex": "codex-cli 0.177.1", "muse": "Muse Code 1.5.0 (1.5.0-R11039.1)"}
 
 
 def _modal_endpoint() -> str:
