@@ -4,13 +4,13 @@
 
 **Goal:** Let many workers observe one issue or queue without each polling GitHub.
 
-**Status:** queued
+**Status:** active
 
-**Owner:** Unassigned
+**Owner:** `fleet-dispatcher` under `fleet-orchestrator` for the [Fleet Operations lane](../../releases/managed-workers/briefs/fleet-operations.md).
 
 **Estimate:** Size after GH-1 identifies the high-volume operations.
 
-**Waiting on:** [Lane](../../releases/managed-workers/briefs/fleet-operations.md) launch and assignment. Resolve [operating choices](inputs.md#owner-decisions) at their gates. Offline scope first.
+**Waiting on:** GH-1 measurement and integration evidence before GH-2 and GH-3. Resolve the [operating choices](inputs.md#owner-decisions) at their gates.
 
 ## Outcome and scope
 

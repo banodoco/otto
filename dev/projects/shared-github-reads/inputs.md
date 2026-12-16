@@ -16,7 +16,7 @@
 
 **Review rounds:** One independent final R round focused on scope isolation and fresh confirmation. Use a fresh read-only `completion_reviewer` for each verdict; the N row is evidence collection only. Allocation authorized by the owner's [standing direction](https://github.com/banodoco/otto/issues/174#issuecomment-7758921957); a reservation and the normal readiness checks are still required.
 
-**Run start:** Pending — No lane appointment or live change. Record the authorized scope, holder, review limits and actual base at start.
+**Run start:** 16 December 2026. The [owner handoff](https://github.com/banodoco/otto/issues/174#issuecomment-7782920746) assigned `fleet-dispatcher` one Cloud author slot. The [first empty attempt](https://github.com/banodoco/otto/issues/424#issuecomment-7783232107) closed without changes. The [new grant](https://github.com/banodoco/otto/issues/424#issuecomment-7783257458) and [reservation](https://github.com/banodoco/otto/issues/424#issuecomment-7783261616) cover GH-1 only, on route N from `b77c51d91cb7892ea12ce8ca44d3b0f257da6f05`, with a one-hour author limit and cancellation by `fleet-orchestrator`. The [GH-1 launch](https://github.com/banodoco/otto/issues/422#issuecomment-7783287666) consumed no review round. The independent final R remains available.
 
 ## Owner decisions
 
