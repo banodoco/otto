@@ -1,73 +1,41 @@
-"""GH-1 — reproduce and count the shared GitHub read paths.
+"""GH-1 measures concurrent GitHub reads with offline transports.
 
-First task of the *Shared GitHub reads* project
-(``dev/projects/shared-github-reads``). It is a measurement, not a fix: it
-reproduces the thundering herd the project exists to remove and records which
-transports already share a read and which bypass sharing entirely.
-
-Everything here is offline. No test can reach GitHub: the board reader is
-driven by an in-process fake transport and the ``gh`` CLI seam is replaced
-with a counting callable. The one subprocess seam that is exercised (the
-credential lookup) is patched.
-
-Transport inventory
-===================
-
-"Shares" means two readers with the same effective access observe one upstream
-fetch (or, when warm, one free conditional revalidation). "Bypasses" means a
-fresh upstream request per call no matter what is cached.
+Count upstream requests separately from response body downloads. Each warm
+conditional GET can save a download while still costing one request.
 
 Otto
 ----
 
-* ``otto/boards.py`` ``ConditionalBoardReader`` — per-invocation memo plus a
-  scoped conditional-GET disk cache under ``~/.cache/otto/board-read``. The
-  key is ``sha256(github.com/vnd.github+json\\0<scope>\\0<endpoint>)``, so it
-  shares across processes for one ``(scope, endpoint)`` and never across
-  scopes. Warm reads send ``If-None-Match``; a 304 is free.
-* ``otto/boards.py`` ``_gh_transport`` — the raw ``gh api --include``
-  conditional GET; no cache of its own.
-* ``otto/boards.py`` ``board_credential_scope`` — ``GH_TOKEN`` /
-  ``GITHUB_TOKEN`` / ``gh auth token`` folded to ``ctx-<sha256[:16]>``; the
-  token itself is never stored. This is the scope that partitions the cache.
-* ``otto/gh.py`` ``read`` — endpoint-only ETag cache under
-  ``~/.cache/otto/gh-etag``. Shares across processes for one exact endpoint,
-  but is *not* scoped to a credential context.
-* ``otto/gh.py`` ``checks`` / ``watch`` — the batched GraphQL rollup. There is
-  no cache: every call is a fresh ``POST``. BYPASSES sharing.
-* ``otto/effects.py`` ``_api`` — fixed-authority ``http.client`` HTTPS with a
-  Bearer token, used for board send/readback. No cache. BYPASSES sharing.
+* ``otto/boards.py`` memoizes reads per invocation. The disk cache keys
+  bodies by credential scope and exact endpoint, including the page.
+  Independent readers still revalidate each cached body via the gh CLI.
+* ``otto/gh.py`` keys its REST cache by endpoint alone. Each call revalidates.
+  Its GraphQL rollup sends a fresh POST and bypasses that cache.
+* ``otto/effects.py`` uses direct HTTPS for authoritative writes and
+  readback. These requests bypass both caches.
 
-Astrid (``astrid-dev``; inventoried read-only, not imported here)
-----------------------------------------------------------------
+Astrid Dev at 18931474058ced5bf290249859b89d5d80b3e76b
+-----------------------------------------------------
 
-* ``scripts/gh_cache.py`` ``get`` — endpoint-only ETag cache under
-  ``~/.cache/astrid-dev/gh-etag``. Same shape as ``otto/gh.py``: shares per
-  exact endpoint, not scoped to a credential.
-* ``scripts/boards.py`` ``api`` — ``GH_TOKEN`` set (or ``gh`` missing) routes
-  to ``contribution_api.request``, a direct HTTPS read with no cache, so the
-  token path BYPASSES ``gh_cache``; otherwise ``gh_cache.get``.
-* ``scripts/boards.py`` ``comments`` — paginates
-  ``/repos/.../issues/N/comments?per_page=100&page=P``; every page is its own
-  endpoint, shared only per exact page.
-* ``scripts/boards.py`` ``search_boards`` — ``/search/issues?q=...`` through
-  the same cache, but search has its own rate-limit bucket.
-* ``scripts/otto_dev.py`` ``_dev_api_send`` — a GET with no payload goes
-  through ``gh_cache.get`` when the cache is enabled and Otto's transport is
-  intact; otherwise Otto's ``_api``.
-* ``scripts/otto_dev.py`` ``_dev_reads_once`` / ``_dev_read_one`` — dedupes
-  identical GETs within one command with a shared ``Future``, and
-  ``_dev_concurrently`` overlaps independent reads (at most 16). Shares only
-  inside a single command.
-* ``scripts/otto_dev.py`` ``_dev_job_log`` — a direct
-  ``gh api .../actions/jobs/{id}/logs`` call with no cache. BYPASSES sharing.
+* ``scripts/boards.py`` sends reads through ``contribution_api.request``
+  when GH_TOKEN is set or gh is absent. Otherwise ``api`` uses
+  ``gh_cache.get`` or calls gh directly when caching is disabled.
+  ``comments`` requests each page separately. ``search_boards`` uses
+  the same adapter with a distinct search rate limit.
+* ``scripts/gh_cache.py`` caches ETags and bodies by exact endpoint.
+  Independent callers each send a conditional request on a warm read.
+* ``scripts/otto_dev.py`` routes ordinary GETs without a payload through
+  ``gh_cache`` when enabled and using the default Otto transport.
+  ``_dev_reads_once`` and ``_dev_read_once`` share a Future for identical
+  GETs within one command. ``_dev_concurrently`` uses up to eight threads
+  per executor. The shared ``_DEV_SENDS`` semaphore permits up to 16
+  concurrent sends in the process. ``_dev_job_log`` bypasses this cache.
 
-What bypasses sharing, in one line: the GraphQL rollup (``gh.checks`` /
-``gh.watch``), the direct HTTPS ``effects._api`` send/readback, and every
-``GH_TOKEN`` path that leaves ``gh_cache`` for ``contribution_api``. The REST
-paths (``otto/gh.py read``, the ``otto/boards.py`` reader, ``astrid
-gh_cache``) share per exact endpoint; only the board reader also partitions by
-credential scope.
+In an offline exercise of the pinned Astrid code with fake transports,
+50 simultaneous board readers sent 50 cold requests and 50 warm
+revalidations. With GH_TOKEN set, 50 readers went directly to the HTTPS
+adapter. In a single dashboard context, 50 identical GETs required just
+one revalidation.
 """
 from __future__ import annotations
 
@@ -137,10 +105,7 @@ class CountingTransport:
 
     def _wait(self):
         if self._barrier is not None:
-            try:
-                self._barrier.wait(timeout=30)
-            except threading.BrokenBarrierError:
-                pass
+            self._barrier.wait(timeout=30)
 
     def endpoints(self):
         return [endpoint for endpoint, _etag in self.calls]
@@ -181,10 +146,7 @@ class FakeGhRun:
 
     def _wait(self):
         if self._barrier is not None:
-            try:
-                self._barrier.wait(timeout=30)
-            except threading.BrokenBarrierError:
-                pass
+            self._barrier.wait(timeout=30)
 
 
 def run_readers(transport, cache_dir, scope, endpoint, *, count=READERS):
@@ -216,7 +178,7 @@ class SharedReadsTestCase(unittest.TestCase):
         self.addCleanup(environment.stop)
         for name in ("GH_TOKEN", "GITHUB_TOKEN"):
             os.environ.pop(name, None)
-        gh.STATS.update({"304": 0, "200": 0})
+        self.enterContext(patch.dict(gh.STATS, {"304": 0, "200": 0}))
 
 
 class BoardReaderHerdTests(SharedReadsTestCase):
