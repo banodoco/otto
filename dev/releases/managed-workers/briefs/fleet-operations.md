@@ -22,6 +22,8 @@ Use the project ID with every task ID, especially the repeated R rows. The seven
 
 ## How to run it
 
+Start with the [orchestrator handoff and offline drill](../orchestrator.md). Inspect the effective skills and controller before any assignment.
+
 Appoint one orchestrator for the joined demonstration and one dispatcher for the lane. The dispatcher checks the current upstream revisions, accepted scope, capacity, review allowance and exclusive custody before granting work. Use the existing Lead and board procedures when assigned. Record task progress only in the project packs. Publish short evidence links on the board.
 
 The delivery graph declares membership. It does not enforce cross-project prerequisites. At this planning revision Otto dev has no declared dispatch configuration and the local dispatcher guard knows only the incumbent roles. Resolve the supported dispatch path and validate it on a copy before automated grants. Check the installed dispatcher against the actor keys in [#408](https://github.com/banodoco/otto/pull/408) and the separate owner approvals in [#406](https://github.com/banodoco/otto/pull/406). A controller branch may differ from the installed version. Reconcile [#371](https://github.com/banodoco/otto/pull/371) and [#304](https://github.com/banodoco/otto/pull/304) first. Do not invent a parallel scheduler or assign another lane's identity.
