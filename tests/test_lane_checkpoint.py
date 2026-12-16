@@ -104,6 +104,19 @@ class CheckpointTests(unittest.TestCase):
                 self.assertIn("expected exactly", self.invoke("launch", task, project)["error"])
         self.assertIn("outside", self.invoke()["error"])
 
+    def test_fleet_project_choices_parse(self):
+        import uuid
+        with tempfile.TemporaryDirectory() as tmp:
+            result = subprocess.run(
+                [sys.executable, str(ROOT / "scripts/lane_checkpoint.py"),
+                 "fleet-dispatcher", "launch", "--project", "fleet-qualification",
+                 "--row", "FQ-0", "--state-dir", tmp,
+                 "--session", str(uuid.uuid4()), "--pid", "1", "--generation", "1",
+                 "--seen", "422=1", "429=1", "174=1"],
+                capture_output=True, text=True, timeout=20)
+        self.assertNotIn("invalid choice", result.stderr)
+        self.assertNotEqual(result.returncode, 2)
+
     def test_templates_rows_read_from_project_branch_when_present(self):
         self.identity.role = "templates-dispatcher"
         self.identity.session = str(uuid4())
