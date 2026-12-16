@@ -14,7 +14,7 @@
 
 **Proof and limits:** One upstream fetch per simultaneous identical cold page and scope. No cross-scope reuse, no missed change after a dropped webhook, no stale write confirmation and no duplicate wake. Measure idle demand for distinct issues too. The joined result remains unproved.
 
-**Review rounds:** Pending — Recommend one final round focused on scope isolation and fresh confirmation. Record the agreed allowance before dispatch.
+**Review rounds:** One independent final R round focused on scope isolation and fresh confirmation. Use a fresh read-only `completion_reviewer` for each verdict; the N row is evidence collection only. Allocation authorized by the owner's [standing direction](https://github.com/banodoco/otto/issues/174#issuecomment-7758921957); a reservation and the normal readiness checks are still required.
 
 **Run start:** Pending — No lane appointment or live change. Record the authorized scope, holder, review limits and actual base at start.
 

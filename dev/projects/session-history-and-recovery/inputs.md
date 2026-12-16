@@ -14,7 +14,7 @@
 
 **Proof and limits:** Kill a parent during upload. Restore the last complete checkpoint on a new host, recover child lineage, identify the lost interval and accept a single result after confirmed transfer. Refuse late writes and cross-assignment reads. Demonstrate that a replacement can find the verified checkpoint from a scoped issue link without exposing a private archive. The joined result remains unproved.
 
-**Review rounds:** Pending — Recommend one final round for recovery and private data access. Join WS-1 at its existing review. Record the agreed allowance before dispatch.
+**Review rounds:** One independent final R round focused on recovery and private data access; join WS-1 at its existing review. Use a fresh read-only `completion_reviewer` for each verdict; the N row is evidence collection only. Allocation authorized by the owner's [standing direction](https://github.com/banodoco/otto/issues/174#issuecomment-7758921957); a reservation and the normal readiness checks are still required.
 
 **Run start:** Pending — No lane appointment or live change. Record the authorized scope, holder, review limits and actual base at start.
 
