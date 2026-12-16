@@ -19,6 +19,7 @@ import tomllib
 import unittest
 
 from otto import delivery_guards as guards
+from otto import checks
 from otto.checks import Context, workspace_registry
 from otto.config import load_workspace
 from otto.templates import create_project
@@ -432,6 +433,19 @@ class QualificationTests(unittest.TestCase):
                 self.assertRefused(self.invoke(self.packet(identity), **identity),
                                    claim + ": not a claim for selected gate")
                 self.release.write_text(original)
+
+    def test_dev_workspace_passes_its_declared_shapes(self):
+        # DS-12.2: the real dev workspace's records satisfy the declared record
+        # shapes. The four checks that read those shapes run on the real workspace,
+        # through the same registry the `otto check` command runs.
+        from otto.cli import _workspace_registry
+        workspace = load_workspace(SOURCE / "dev")
+        readers = {"relationship-validity", "delivery-invariants",
+                  "delivery-qualification-policy", "declared-transitions"}
+        registry = [e for e in _workspace_registry(workspace) if e.id in readers]
+        self.assertEqual({e.id for e in registry}, readers)
+        context = Context(workspace.root)
+        self.assertEqual(checks.run_registry(context, registry, ordered=True), 0)
 
     def test_dev_delivery_registry_selects_packaged_guards(self):
         workspace = load_workspace(SOURCE / "dev")
