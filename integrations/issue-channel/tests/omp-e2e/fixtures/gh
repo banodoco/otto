@@ -1,0 +1,208 @@
+#!/usr/bin/env node
+// Test-only, offline stand-in for the GitHub CLI (`gh`).
+//
+// It never touches the network and never reads real credentials. Behaviour is
+// driven by a JSON "state" file whose path is given in $E2E_GH_STATE. Every
+// invocation is appended to $E2E_GH_LOG as one JSON line so tests can assert
+// exactly which reads the extension performed.
+//
+// Supported surface (exactly what OMP-SPEC.md allows the local transport to read):
+//   gh api user
+//   gh api [--paginate] [--slurp] repos/<owner>/<repo>/issues/<n>
+//   gh api [--paginate] [--slurp] repos/<owner>/<repo>/issues/<n>/comments
+//   gh api [--paginate] [--slurp] repos/<owner>/<repo>/issues/<n>/events
+// Leading slash and query string on the endpoint are optional. `per_page`/`page`
+// are honoured (query string or -f/--field/--raw-field/-F).
+//
+// State shape:
+//   {
+//     "user": { "login": "test-agent" },
+//     "loginFailure": { "status": 401, "message": "Bad credentials" },  // optional
+//     "issue": { ... },                       // returned for the issue endpoint
+//     "comments": [ {...}, ... ],             // comments, oldest first
+//     "events":   [ {...}, ... ],
+//     "failures": { "<endpoint-kind>": { "status": 500, "message": "..." } }
+//   }
+//
+// Exit code 97 marks an unsupported invocation so a stray call is loud, not silent.
+
+import fs from 'node:fs'
+
+const argv = process.argv.slice(2)
+
+function log(entry) {
+  const file = process.env.E2E_GH_LOG
+  if (!file) return
+  try {
+    fs.appendFileSync(file, JSON.stringify({ argv, cwd: process.cwd(), ...entry }) + '\n')
+  } catch {}
+}
+
+function readState() {
+  const file = process.env.E2E_GH_STATE
+  if (!file) return {}
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'))
+  } catch {
+    return {}
+  }
+}
+
+function fail(status, message, kind, extra) {
+  log({ kind, ok: false, status, ...extra })
+  process.stderr.write(`gh: ${message} (HTTP ${status})\n`)
+  process.exit(1)
+}
+
+// ---- gh api argument parsing -------------------------------------------------
+
+const BOOL_FLAGS = new Set(['--paginate', '--slurp', '-i', '--include'])
+const VALUE_FLAGS = new Set(['-q', '--jq', '-H', '--header', '-X', '--method', '--cache', '--input', '-f', '--field', '-F', '--raw-field', '--hostname', '--template', '-t'])
+
+function parseApiArgs(args) {
+  const positional = []
+  const params = {}
+  let paginate = false
+  let slurp = false
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]
+    if (a === '--paginate') { paginate = true; continue }
+    if (a === '--slurp') { slurp = true; continue }
+    if (BOOL_FLAGS.has(a)) continue
+    if (a.startsWith('--') && a.includes('=')) {
+      const [k, ...rest] = a.split('=')
+      if (VALUE_FLAGS.has(k)) {
+        collectParam(k, rest.join('='), params)
+        continue
+      }
+      // unknown --key=value flag: ignore
+      continue
+    }
+    if (VALUE_FLAGS.has(a)) {
+      const v = args[++i]
+      collectParam(a, v, params)
+      continue
+    }
+    if (a.startsWith('-') && a.length > 1) continue // unknown short flag, ignore
+    positional.push(a)
+  }
+  return { endpoint: positional[0] ?? '', params, paginate, slurp }
+}
+
+function collectParam(flag, value, params) {
+  if (!['-f', '--field', '-F', '--raw-field'].includes(flag)) return
+  const eq = String(value ?? '').indexOf('=')
+  if (eq === -1) return
+  params[value.slice(0, eq)] = value.slice(eq + 1)
+}
+
+function paginateArray(items, params, { paginate, slurp }) {
+  const perPage = Number(params.per_page ?? 30)
+  const startPage = Number(params.page ?? 1)
+  const size = Number.isFinite(perPage) && perPage > 0 ? perPage : 30
+  if (!paginate) {
+    const page = Number.isFinite(startPage) && startPage > 0 ? startPage : 1
+    return JSON.stringify(items.slice((page - 1) * size, page * size))
+  }
+  // Emulate GitHub's Link-header rule: a page is emitted per request, and the
+  // next page is fetched only while unread items remain (so a total that is an
+  // exact multiple of per_page does not produce a trailing empty page).
+  const pages = []
+  let offset = (Number.isFinite(startPage) && startPage > 0 ? startPage - 1 : 0) * size
+  for (;;) {
+    pages.push(items.slice(offset, offset + size))
+    offset += size
+    if (offset >= items.length) break
+    if (pages.length > 1000) break
+  }
+  if (slurp) return JSON.stringify(pages.flat())
+  // Real gh --paginate prints one JSON array per page, newline separated.
+  return pages.map(p => JSON.stringify(p)).join('\n')
+}
+
+// ---- dispatch ----------------------------------------------------------------
+
+// Host-speed hook (off by default; used by tests/omp-e2e/baseline-gate.test.mjs).
+//
+// A real OMP host can be slow to reach its first poll on a loaded machine
+// (process spawn plus the extension's own `gh` read). This hook injects that
+// latency into the fake `gh` so the harness can reproduce a slow-host timeline
+// deterministically. It never touches the network or the read-only surface:
+//   E2E_GH_DELAY_MS                  - delay every read of every kind by N ms
+//   E2E_GH_FIRST_READ_DELAY_MS       - delay the first read of each kind by N ms
+//   E2E_GH_FIRST_READ_DELAY_KINDS    - comma list the previous applies to
+function readDelayMs(kind) {
+  const every = Number(process.env.E2E_GH_DELAY_MS ?? 0)
+  if (every > 0) return every
+  const first = Number(process.env.E2E_GH_FIRST_READ_DELAY_MS ?? 0)
+  if (!(first > 0)) return 0
+  const kinds = (process.env.E2E_GH_FIRST_READ_DELAY_KINDS ?? 'comments,events,user')
+    .split(',')
+    .map(s => s.trim())
+  if (!kinds.includes(kind)) return 0
+  const counter = `${process.env.E2E_GH_LOG ?? '/dev/null'}.first-${kind}`
+  try {
+    fs.writeFileSync(counter, '1', { flag: 'wx' })
+    return first
+  } catch {
+    return 0
+  }
+}
+
+function main() {
+  if (argv[0] !== 'api') {
+    // The extension must stay read-only; any write surface is a hard failure.
+    log({ ok: false, kind: 'unsupported-non-api' })
+    process.stderr.write(`gh: this fixture only implements read-only \`gh api\` (got: ${argv.join(' ')})\n`)
+    process.exit(97)
+  }
+
+  const { endpoint, params, paginate, slurp } = parseApiArgs(argv.slice(1))
+  const clean = endpoint.replace(/^\/+/, '')
+  const [pathPart, queryPart] = clean.split('?')
+  for (const [k, v] of new URLSearchParams(queryPart ?? '')) params[k] = v
+  const parts = pathPart.split('/').filter(Boolean)
+  const delayMs = readDelayMs(parts[0] === 'user' ? 'user' : (parts[5] ?? 'issue'))
+  if (delayMs > 0) {
+    process.stderr.write(`gh: slow-host hook delaying this read by ${delayMs}ms\n`)
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delayMs)
+  }
+  const state = readState()
+
+  if (parts[0] === 'user') {
+    if (state.loginFailure) {
+      fail(state.loginFailure.status ?? 401, state.loginFailure.message ?? 'Bad credentials', 'user')
+    }
+    log({ ok: true, kind: 'user' })
+    process.stdout.write(JSON.stringify(state.user ?? { login: 'test-agent' }) + '\n')
+    return
+  }
+
+  if (parts[0] === 'repos' && parts[1] && parts[2] && parts[3] === 'issues' && parts[4]) {
+    const [owner, repo, , number] = [parts[1], parts[2], parts[3], parts[4]]
+    const kind = parts[5] ?? 'issue'
+    const key = `${owner}/${repo}#${number}`
+    if (state.failures?.[kind]) {
+      fail(state.failures[kind].status ?? 500, state.failures[kind].message ?? 'Server Error', kind, { key })
+    }
+    if (kind === 'issue') {
+      if (!state.issue) fail(404, 'Not Found', 'issue', { key })
+      log({ ok: true, kind: 'issue', key })
+      process.stdout.write(JSON.stringify(state.issue) + '\n')
+      return
+    }
+    if (kind === 'comments' || kind === 'events') {
+      const all = Array.isArray(state[kind]) ? state[kind] : []
+      const scoped = all.filter(item => item == null || item.issue === undefined || item.issue === key)
+      log({ ok: true, kind, key, count: scoped.length, paginate, slurp })
+      process.stdout.write(paginateArray(scoped, params, { paginate, slurp }) + '\n')
+      return
+    }
+  }
+
+  log({ ok: false, kind: 'unsupported-endpoint', endpoint })
+  process.stderr.write(`gh: unsupported endpoint in fixture: ${endpoint}\n`)
+  process.exit(97)
+}
+
+main()
