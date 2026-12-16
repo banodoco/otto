@@ -15,6 +15,8 @@ When running one accepted project, ask the advisor ([Orchestrate](orchestrator.m
 
 Stay inside the accepted tasks, run authority and evidence limits. Follow the [operating contract](../operating-contract.md).
 
+On a managed route, give the assigned dispatcher the [worker brief](../workstreams/release-lane-delivery.md#managed-worker-brief) and check the returned proof. A failed launch does not let you take the card yourself or start a second worker.
+
 ## Responsibilities
 
 Investigate, implement or coordinate, qualify and hand off.
