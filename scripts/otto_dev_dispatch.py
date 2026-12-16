@@ -374,6 +374,38 @@ def park_preparation(job, agent, args, coord, board, reserve, digest, p):
     return dict(parked=job.operation, task=job.choice.task, head=head, release=release["html_url"])
 
 
+def release_landed_fleet(job, agent, args, coord, board, reserve, digest, p):
+    """Release a proved Fleet author once its exact head is durably on main."""
+    require(args.role == "fleet-dispatcher", "Fleet only")
+    rows = [r for r in inspect_handoffs(job.store) if r["operation"] == job.operation]
+    require(len(rows) == 1 and rows[0]["phase"] == "proved" and rows[0]["agent"] == agent
+            and rows[0]["head"] and rows[0]["reply"] and not rows[0]["integration"],
+            "expected one proved author")
+    prior = rows[0]
+    head = prior["head"]
+    stop, release = release_pair(job, args, board, reserve, digest)
+    confirm_statement(stop, f"Preserve landed author {head}. Keep task open until prerequisites are recorded.")
+    confirm_statement(release, f"Released landed author {head} after {stop['html_url']}")
+    require(args.seen and f"{board}={args.release}" in args.seen, "read the release first")
+    status = observe(coord, args.role)
+    require(job.choice.task in status["open_tasks"] and status["tips"][str(board)] == release["html_url"],
+            "reconcile current project")
+    refs = remote_refs(coord, p["branch"], job.permit.task_branch)
+    require(refs.get("main") == status["main"] == _git(coord, "rev-parse", "origin/main"),
+            "main moved")
+    _git(coord, "merge-base", "--is-ancestor", head, "origin/main")
+    require(_git(job.path, "rev-parse", "HEAD") == head and not _git(job.path, "status", "--porcelain"),
+            "author workspace changed")
+    guard(args)
+
+    def confirmed(_, row):
+        require(row == prior, "proved author changed")
+        return release["html_url"]
+
+    job.settle(agent, confirm_release=confirmed)
+    return dict(released=job.operation, task=job.choice.task, head=head, receipt=release["html_url"])
+
+
 def retire_empty(job, agent, args, coord, board, reserve, packet_digest):
     """Observe an externally released empty author. No retry or release authority."""
     role, choice = args.role, job.choice
@@ -642,6 +674,8 @@ def execute(args, cfg, store, coord):
                            scratch=args.state_dir, limit=cfg["limit"])
     if args.operation != "launch":
         job = predecessor_binding(job, store, choice, grant, verify, args, cfg)
+    if args.operation == "release-landed":
+        return release_landed_fleet(job, agent, args, coord, board, authority(), digest, p)
     if args.operation == "retire":
         return retire_empty(job, agent, args, coord, board, authority(), digest)
     if args.operation == "park":
@@ -680,6 +714,10 @@ def execute(args, cfg, store, coord):
         return dict(closed=choice.task, release=event["html_url"])
 
     require(args.operation == "launch", "unknown operation")
+    if args.role == "fleet-dispatcher":
+        require(not any(r["task"] == choice.task and r["phase"] == "closed"
+                        and r["head"] and r["reply"] for r in inspect_handoffs(store)),
+                "retain the original proved author")
     if preparation_packs(p["project"], p["row"]):
         rows = inspect_handoffs(store)
         require(not any(r["task"] == choice.task and r["head"] for r in rows)
@@ -752,7 +790,7 @@ def shared_capacity(limit, rows):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("operation", choices=("status", "packet", "launch", "settle", "journal", "retire", "park", "reprove", "supersede"))
+    parser.add_argument("operation", choices=("status", "packet", "launch", "settle", "journal", "retire", "park", "reprove", "supersede", "release-landed"))
     parser.add_argument("--role", required=True, choices=LANES)
     parser.add_argument("--packet", type=Path)
     parser.add_argument("--session")
