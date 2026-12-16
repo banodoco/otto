@@ -14,7 +14,7 @@
 
 **Proof and limits:** Demonstrate zero false stops in the quiet-worker suite, bounded detection of owned orphans, one logical stop per eligible attempt, no stale effect after replacement and explicit gaps on incomplete evidence. Show stopped capacity, retained resources and time spent idle separately. The joined result remains unproved.
 
-**Review rounds:** Pending — Recommend one final round for false stops, hard cancellation and inventory reconciliation. Record the agreed allowance before dispatch.
+**Review rounds:** One independent final R round focused on false stops, hard cancellation and inventory reconciliation. Use a fresh read-only `completion_reviewer` for each verdict; the N row is evidence collection only. Allocation authorized by the owner's [standing direction](https://github.com/banodoco/otto/issues/174#issuecomment-7758921957); a reservation and the normal readiness checks are still required.
 
 **Run start:** Pending — No lane appointment or live change. Record the authorized scope, holder, review limits and actual base at start.
 
