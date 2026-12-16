@@ -80,8 +80,14 @@ class CheckpointTests(unittest.TestCase):
 
     def test_templates_lane_uses_only_its_project_lane_and_shared_lead(self):
         self.assertEqual(set(gate.LANES), set(gate.dispatcher_guard.ROLES))
+        # Fleet projects are lane-mapped for checkpoint/grant purposes but are
+        # outside the dispatch-mechanism review-limits PROJECTS scope.
+        fleet_projects = {"fleet-qualification", "managed-worker-startup",
+                          "shared-github-reads", "session-log-backup",
+                          "session-history-and-recovery", "managed-worker-retirement",
+                          "aws-worker-environment"}
         self.assertEqual({slug for _, projects in gate.LANES.values() for slug in projects},
-                         set(gate.review_budget.PROJECTS))
+                         set(gate.review_budget.PROJECTS) | fleet_projects)
         self.identity.role = "templates-dispatcher"
         self.identity.session = str(uuid4())
         self.processes.return_value = ({123: "new"}, {123: {self.identity.session}})
