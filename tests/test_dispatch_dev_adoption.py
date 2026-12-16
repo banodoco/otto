@@ -1,0 +1,567 @@
+"""TD-5a: Otto-dev adoption through the real dev workspace and runner.
+
+The workspace under test is a copy of this repository's own ``dev/``
+configuration: its manifest, command templates and ``dispatch_rules.py`` rules
+factory (``bind_dispatch_rules`` over readers bound to this repo's real
+records). Only external ports are faked: the board transport behind
+``boards.post_message``, the capacity store's provisioned fixture, native
+board comments, proof runs and the promotion venue. Every guard, snapshot
+reduction and command effect is production code reached through
+``otto.transitions.invoke``.
+
+Run: python3 -m unittest discover -s tests -p test_dispatch_dev_adoption.py
+"""
+import json
+import shutil
+import unittest
+from copy import deepcopy
+from dataclasses import replace
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from otto import boards
+from otto.config import load_workspace
+from otto.declarations import Invocation, RuleRegistry
+from otto.dispatch_capacity import CapacityStore, PromotionTarget
+from otto.dispatch_commands import CommandInputs, ProofReceipt, PromotionSelection
+from otto.dispatch_config import load_manifest
+from otto.dispatch_decisions import RunObservation
+from otto.dispatch_ports import (
+    CardObservation, DecisionAuthorityPort, ProofPortAdapter, PromotionPort,
+    bind_capacity_store,
+)
+from otto.dispatch_types import (
+    ActorBinding, ActorKey, BoardBinding, Card,
+    DispatchIdentity, EventRef, ScopeGraph, utc,
+)
+from otto.send import (
+    Confirmation, Credentials, Destination, SendSpec, safe_send, content_digest,
+)
+from otto.transitions import Effect, invoke
+from test_dispatch_admission import FakePromotionVenue, verified_binding
+from test_dispatch_commands import Authority
+from test_dispatch_events import CASES, FakeProofs, capacity_receipt
+
+ROOT = Path(__file__).resolve().parents[1]
+RUN = "otto-organisations-2026-12"
+BOARD = "board:task-dispatch-and-flow"
+TASK = "task:task-dispatch-and-flow/TD-5a"
+PROJECT = "project:task-dispatch-and-flow"
+LANE = "lane:transitions-and-dispatch"
+REPO = "banodoco/otto"
+BASE = "b" * 40
+HEAD = "c" * 40
+WORKFLOW = "focused"
+
+
+def actor_key(ref):
+    scope, role, session, generation = ref[6:].split("/")
+    return ActorKey("role:" + scope + "/" + role, session, int(generation[1:]))
+
+
+
+class DevTransport:
+    """NativeTransport shape, serving banodoco/otto issue 177."""
+
+    def __init__(self, comments, root):
+        self.comments = sorted(comments, key=lambda x: x["id"])
+        self.root = root
+
+    def __call__(self, endpoint, etag):
+        from otto import boards as _boards
+        if endpoint == f"/repos/banodoco/otto/issues/{self.root}":
+            return _boards.FetchResult(200, None, {"number": self.root, "body": "", "comments": len(self.comments)})
+        import re as _re
+        match = _re.fullmatch(rf"/repos/banodoco/otto/issues/{self.root}/comments\?per_page=100&page=(\d+)", endpoint)
+        if not match:
+            raise ValueError(endpoint)
+        page = int(match.group(1))
+        return _boards.FetchResult(200, None, self.comments[(page-1)*100:page*100])
+
+class FakePostTransport:
+    """Board write transport only: appends the exact native comment."""
+
+    def __init__(self, state, body):
+        self.state, self.body = state, body
+
+    def send(self, spec, attempt_id, payload, credentials, *, follow_redirects):
+        self.state.next_id += 1
+        native_id = self.state.next_id
+        self.state.native.append({
+            "id": native_id, "body": self.body,
+            "user": {"login": spec.destination.poster},
+            "created_at": "2026-12-10T11:00:00Z",
+            "updated_at": "2026-12-10T11:00:00Z"})
+        return Confirmation(
+            spec.operation_id, spec.binding_digest, attempt_id, str(native_id),
+            f"https://github.com/{spec.workspace}/issues/177#issuecomment-{native_id}")
+
+    def lookup(self, spec, attempt_id, credentials, *, known_id, reconciliation,
+               follow_redirects):
+        matches = [c for c in self.state.native if c["body"] == self.body]
+        if len(matches) != 1:
+            return None
+        native = str(matches[0]["id"])
+        return Confirmation(
+            spec.operation_id, spec.binding_digest, attempt_id, native,
+            f"https://github.com/{spec.workspace}/issues/177#issuecomment-{native}")
+
+
+class State:
+    """One faked external world behind the dev workspace's real factory."""
+
+    def __init__(self, test, workspace, manifest):
+        self.test, self.workspace, self.manifest = test, workspace, manifest
+        self.extra = workspace.config.board_type_extensions
+        self.forms = {kind: board_type
+                      for (board_type, kind) in manifest.forms._forms}
+        keys = workspace._module._dispatch_actor_keys(workspace)
+        self.manager, self.orchestrator = keys["manager"], keys["orchestrator"]
+        self.holder = ActorKey("role:transitions-dispatch/worker", "session-worker-dev", 1)
+        scopes = (LANE, PROJECT, "project:declared-transitions", "release:dispatch-mechanism")
+        self.actors = (
+            ActorBinding(self.manager, (self.manager.session_ref,), "dev-manager",
+                         "manager", self.manager.session_ref, scopes, "authority:manager"),
+            ActorBinding(self.orchestrator, (self.orchestrator.session_ref,), "dev-orchestrator",
+                         "orchestrator", self.orchestrator.session_ref, scopes, "authority:orchestrator"),
+            ActorBinding(self.holder, (self.holder.session_ref,), "dev-worker",
+                         "worker-1", self.holder.session_ref, scopes, "authority:worker-1"),
+        )
+        self.identity = DispatchIdentity(REPO, REPO, BASE, RUN,
+                                         utc("2026-12-10T11:59:00Z"), "fixture-clock")
+        self.native, self.next_id = [], 1000
+        self.cards = (self.card(),)
+        self.graph = self.make_graph()
+        self.proofs = FakeProofs()
+        self.proofs.closure_records.add((TASK, "close-1"))
+        self.runs, self.proof_refs, self.selections = {}, {}, {}
+        self.rulings, self.evidence = {}, set()
+        self.progress, self.projections = {}, []
+        self.venue = FakePromotionVenue(())
+        self.stop_receipt, self.closure = "stopped-1", "close-1"
+        self.branches = ({"repository": REPO, "branch": "task/task-dispatch-and-flow/TD-5a",
+                          "head": HEAD},)
+        self.make_store()
+
+    def card(self, *, proof_decider=None, note=""):
+        return Card(
+            TASK, "projects/task-dispatch-and-flow/tasks.md", "card-v1", "source-v1",
+            self.manager, proof_decider or self.manager, (), (), (), False, None, None,
+            "connector",
+            {"admission": {"route": "ember", "routes": ["ember"], "work": "build",
+                           "repositories": [REPO], "bases": {REPO: BASE},
+                           "holder": self.holder.ref, "worker_binding": "worker-dev/g1",
+                           "board": BOARD, "priority": 0, "row_order": 0,
+                           "project_active": True},
+             "claim_note": note})
+
+    def make_graph(self, *, with_card=True):
+        # Only tasks with a faked card are listed: the state reader's
+        # admission evaluation looks up every graph-listed task, so a
+        # card-less DT-2 listing raised KeyError instead of a refusal.
+        tasks = {PROJECT: [TASK] if with_card else [],
+                 "project:declared-transitions": []}
+        return ScopeGraph("workspace:otto-dev",
+                          {"release:dispatch-mechanism": [LANE]},
+                          {LANE: [PROJECT, "project:declared-transitions"]},
+                          tasks,
+                          {PROJECT: [LANE], "project:declared-transitions": [LANE]})
+
+    def make_store(self):
+        from otto.dispatch_capacity import CoordinatorBinding
+        root = self.workspace.root
+        guard = root / "state/dispatch-custody"
+        guard.mkdir(parents=True, exist_ok=True)
+        stat = guard.stat()
+        binding = CoordinatorBinding(
+            "workspace:otto-dev", "otto-dev.coordinator", 1, "otto-dev-owner",
+            root, guard, (stat.st_dev, stat.st_ino), root / "state/safe.sqlite3",
+            {pool: "otto-dev-store:" + pool for pool in self.manifest.pools},
+            {route: "canonical:" + route for route in self.manifest.routes},
+            {route.account: "canonical:" + route.account
+             for route in self.manifest.routes.values()})
+        self.store = CapacityStore(self.manifest, binding, extra_types=self.extra)
+        self.store.provision()
+
+    def board_binding(self):
+        return BoardBinding(BOARD, REPO, 177, RUN, PROJECT, "manager",
+                            self.manager.session_ref,
+                            tuple(a.provider_author for a in self.actors), ())
+
+    # -- external readers -------------------------------------------------
+    # Named read_* so the instance attributes cards/actors/proofs (the
+    # faked records themselves) do not shadow these methods; dispatch_rules.py's
+    # _external() only honours a port value that is callable.
+    def read_cards(self, invocation):
+        return CardObservation(self.identity, self.graph, self.cards)
+
+    def read_actors(self, invocation):
+        return self.actors
+
+    def board_readers(self, invocation):
+        return (self.board_binding(),)
+
+    def authority(self, invocation):
+        return Authority(self.actors, lambda: self.cards)
+
+    def read_proofs(self, invocation):
+        return ProofPortAdapter(
+            self.proofs.evidence, self.proofs.closure,
+            lambda inv, repository, run, attempt: self.runs.get((repository, run, attempt)),
+            lambda inv, reference, snap: self.proof_refs.get(reference))
+
+    def capacity(self, invocation):
+        from otto.dispatch_admission import AdmissionContext, ServedTick
+        from otto.dispatch_ports import SlotFact
+        slot = SlotFact("manager", 1, "td5a-slot-1", utc("2026-12-10T10:12:00Z"),
+                        None, "schedule-v1")
+        tick = ServedTick("manager", 1, "td5a-slot-1", "schedule-v1",
+                          utc("2026-12-10T10:12:00Z"), utc("2026-12-10T10:22:00Z"),
+                          self.manager, LANE, "td5a-tick-1")
+        context = AdmissionContext(self.manifest, slot, tick)
+        self.context = context
+        registry = bind_capacity_store(RuleRegistry(), self.store,
+                                       name="otto-dev.capacity",
+                                       context_for=lambda _: context)
+        return {name: entry.func for name, entry in registry.readers.items()}[
+            "otto-dev.capacity"](invocation)
+
+    def inputs(self, invocation):
+        actor = actor_key(invocation.arguments["session"])
+        return CommandInputs(actor, self.context, BOARD, self.stop_receipt,
+                             self.branches, (), self.closure, (), self.manager, {})
+
+    def store_port(self, invocation):
+        return self.store
+
+    def decision_authority(self, invocation):
+        return DecisionAuthorityPort(
+            lambda inv, ref, snap: self.rulings.get(ref),
+            lambda inv, row, snap, actor: (
+                row["decider"] == actor.ref
+                and actor in {self.orchestrator, snap.tasks[TASK].holder}),
+            lambda inv, ref, row, snap: ref in self.evidence,
+            lambda inv, cond, row, snap: cond == "fixture-satisfied")
+
+    def promotion(self, invocation):
+        def select(inv, snapshot, row, original):
+            selected = self.selections.get(row["repository"].lower())
+            if selected is not None and original is not None and original != selected.target:
+                raise ValueError("fixture selection changed from original")
+            return selected
+
+        def prepare(inv, target, event_id):
+            return self.venue.effect(target, event_id)
+
+        def post_no_effect(inv, request, snap):
+            return None
+
+        return PromotionPort(select, prepare, self.venue.readback, post_no_effect)
+
+    def projection(self, invocation):
+        def prepare(inv, task, kind, event_id, text):
+            value = (kind, event_id, text)
+
+            def apply():
+                self.progress[task] = value
+                self.projections.append(value)
+                return "projection " + task
+
+            return Effect("fixture projection " + kind, "change",
+                          lambda: self.progress.get(task) != value, apply)
+        return prepare
+
+    def known_red(self, invocation):
+        return {"entries": (), "authorized_deciders": (self.orchestrator.ref,)}
+
+    def slots(self, invocation):
+        return json.loads((self.workspace.root / "hosts" / "slots.json").read_text())
+
+    def hb_reader(self):
+        return boards.ConditionalBoardReader(
+            DevTransport(list(self.native), 177), scope="td5a-test")
+
+    def external(self):
+        return {"cards": self.read_cards, "actors": self.read_actors, "boards": self.board_readers,
+                "authority": self.authority, "proofs": self.read_proofs,
+                "capacity": self.capacity, "command_store": self.store_port,
+                "command_inputs": self.inputs, "projection": self.projection,
+                "promotion": self.promotion, "decision_authority": self.decision_authority,
+                "known_red": self.known_red, "slots": self.slots,
+                "hb_reader": self.hb_reader}
+
+    # -- faked board write port (boards.post_message boundary) ----------
+    def post_message(self, repository, root_issue, message, **kwargs):
+        sender = next(a for a in self.actors
+                      if a.header_role == message.from_role
+                      and a.header_session == message.from_session)
+        body = boards.format_message(message, extra_types=self.extra)
+        data = json.dumps({"body": body}, sort_keys=True,
+                          separators=(",", ":")).encode("ascii")
+        marker = "message_id: " + message.message_id
+        repo, poster = repository.lower(), sender.provider_author.lower()
+        spec = SendSpec(marker, repo, marker,
+                        Destination("github", f"/repos/{repo}/issues/{root_issue}/comments",
+                                    poster, poster),
+                        content_digest(data), marker)
+        return safe_send(spec, data, store=self.store.safe_send,
+                         transport=FakePostTransport(self, body),
+                         authorize_send=lambda actual, payload: actual == spec and payload == data,
+                         authorize_lookup=lambda actual, _: actual == spec,
+                         credentials=lambda dest: Credentials(dest))
+
+    # -- history ----------------------------------------------------------
+    def remap(self, value):
+        replacements = [
+            ("actor:alpha/dispatcher/session-dispatch-a/g1", self.manager.ref),
+            ("actor:alpha/worker-1/session-worker-1/g1", self.holder.ref),
+            ("actor:alpha/orchestrator/session-orch-a/g1", self.orchestrator.ref),
+            ("task:alpha/A-1", TASK),
+            ("project:alpha", PROJECT),
+            ("board:alpha", BOARD),
+            ("fixture/one", REPO),
+            ("fixture-run", RUN),
+            ("worker-1/g1", "worker-dev/g1"),
+            ("task/alpha/A-1", "task/task-dispatch-and-flow/TD-5a"),
+            ('"web"', '"ember"'),
+        ]
+        if isinstance(value, str):
+            for old, new in replacements:
+                value = value.replace(old, new)
+            return value
+        if isinstance(value, list):
+            return [self.remap(v) for v in value]
+        if isinstance(value, dict):
+            return {k: self.remap(v) for k, v in value.items()}
+        return value
+
+    def native_comments(self, events):
+        result = []
+        for event in events:
+            result.append(self.native_comment(event))
+        return result
+
+    def native_comment(self, event):
+        self.next_id += 1
+        payload = {k: deepcopy(v) for k, v in event.items() if k != "observed_source"}
+        actor = next(a for a in self.actors if a.key.ref == payload["actor"])
+        body = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+        reply_to = payload["causes"][0] if payload["causes"] else None
+        msg = boards.BoardMessage(RUN, payload["event_id"], actor.header_role, "manager",
+                                  self.forms[payload["kind"]], reply_to, body,
+                                  actor.header_session, self.manager.session_ref)
+        time = event["observed_source"]["created_at"]
+        return {"id": self.next_id, "body": boards.format_message(msg, extra_types=self.extra),
+                "user": {"login": actor.provider_author}, "created_at": time, "updated_at": time}
+
+    def history(self):
+        events = self.remap(deepcopy(CASES["E03"]["input"]["events"][:3]))
+        events[0]["data"]["route"] = "ember"
+        self.native = self.native_comments(events)
+        self.proofs = FakeProofs(extra=events)
+        self.proofs.closure_records.add((TASK, "close-1"))
+        raw = CASES["A08"]["input"]["cap_one_trace"]["durable_commit"]
+        receipt = replace(capacity_receipt(raw, outcome="unknown", attempt="reserve-a1"),
+                          task=TASK, pool="pool:ember", lane=LANE, route="ember",
+                          worker_binding="worker-dev/g1", expected_board=BOARD)
+        slot = json.dumps([LANE, "manager/g1", "prior-slot", "schedule-v1"],
+                          separators=(",", ":"))
+        with self.store.guard(TASK) as guard:
+            with self.store.pool_lock(guard, "pool:ember", TASK):
+                revision = self.store.observe_capacity(None, "pool:ember", {}).revision
+                self.store._persist(guard, "pool:ember", receipt,
+                                    fingerprint="td5a-history", kind="start",
+                                    slot=slot, revision=revision)
+        self.bind_proof_rows(events[2])
+        return events
+
+    def bind_proof_rows(self, proof):
+        targets = []
+        for row in proof["data"]["repositories"]:
+            repo, head = row["repository"], row["head"]
+            ref = row.get("receipt", row["run"])
+            self.proof_refs[ref] = ProofReceipt(
+                ref, EventRef(BOARD, proof["event_id"]), repo, row["branch"],
+                head, row["base"], row["run"], row["attempt"], WORKFLOW, head)
+            run = RunObservation(repo, row["run"], row["attempt"], WORKFLOW, head, True,
+                                 row["conclusion"], ())
+            self.runs[(repo, run.run, run.attempt)] = run
+            target = PromotionTarget(repo, "task/task-dispatch-and-flow/TD-5a",
+                                     row["base"], head)
+            self.selections[repo] = PromotionSelection(
+                target, head, True, True, (), run.run, run.attempt, WORKFLOW, head)
+            targets.append(target)
+        self.venue = FakePromotionVenue(targets)
+
+    def snapshot(self):
+        invocation = Invocation("fixture", self.workspace.root, {})
+        from otto.dispatch_state import read_dispatch
+        from otto.dispatch_ports import DispatchPorts
+        ports = DispatchPorts(
+            self.manifest, self.read_cards, self.read_actors, self.board_readers,
+            self.authority, self.read_proofs, self.observe, self.prepare,
+            self.capacity_observer(), lambda inv: (), {}, self.extra)
+        return read_dispatch(invocation, ports)
+
+    def observe(self, binding):
+        from otto.dispatch_ports import HBPort
+        hb = HBPort(self.hb_reader(), self.extra, self.manifest.forms)
+        return hb.observe(binding)
+
+    def prepare(self, board, message, sender):
+        return self.post_message(board.repository, board.root_issue, message)
+
+    def capacity_observer(self):
+        return self.capacity(Invocation("fixture", self.workspace.root, {}))
+
+    def messages(self, kind=None):
+        result = []
+        for comment in self.native:
+            message = boards.parse_message(comment["body"], extra_types=self.extra)
+            if kind is None or message.message_type == kind:
+                result.append(message)
+        return result
+
+
+class DevAdoptionTests(unittest.TestCase):
+    def setUp(self):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        shutil.copytree(ROOT / "dev", self.root, dirs_exist_ok=True)
+        self.workspace = load_workspace(self.root)
+        self.manifest = load_manifest(
+            self.root / "transitions/dispatch/manifest.toml",
+            display_path="transitions/dispatch/manifest.toml")
+        self.state = State(self, self.workspace, self.manifest)
+        self.workspace._module.DISPATCH_EXTERNAL = self.state.external()
+        self.addCleanup(setattr, self.workspace._module, "DISPATCH_EXTERNAL", None)
+
+    def call(self, command, *args, session):
+        with patch.object(boards, "post_message", self.state.post_message):
+            return invoke(self.workspace, command,
+                          (TASK, "--session", session.ref, "--request", "td5a-test", *args))
+
+    def claim(self, holder=None, operation="claim-one", session=None):
+        holder = holder or self.state.holder
+        session = session or self.state.manager
+        return self.call("task-claim", "--holder", holder.ref, "--operation", operation,
+                         session=session)
+
+    def accepted(self, receipt):
+        self.assertTrue(receipt.ok, receipt.render())
+        return receipt
+
+    def test_real_records_are_bound_not_fixtures(self):
+        module = self.workspace._module
+        module.DISPATCH_EXTERNAL = None
+        self.assertEqual(self.workspace.config.dispatch.manifest,
+                         "transitions/dispatch/manifest.toml")
+        for name, binding in self.manifest.bindings.items():
+            if name != "source":
+                self.assertTrue(binding.startswith("otto-dev."), (name, binding))
+                self.assertNotIn("fixture", binding)
+        self.assertEqual(self.manifest.scope["workspace"], "workspace:otto-dev")
+        self.assertEqual(self.manifest.scope["release_lane_relation"], "has-lane")
+        self.assertEqual(self.manifest.scope["lane_project_relation"], "includes-project")
+
+        observation = module._dispatch_cards(self.workspace)
+        tasks = {card.task for card in observation.cards}
+        self.assertIn("task:task-dispatch-and-flow/TD-5a", tasks)
+        self.assertIn("task:declared-transitions/DT-2", tasks)
+        td5a = next(c for c in observation.cards if c.task.endswith("/TD-5a"))
+        self.assertEqual(td5a.dispatcher.binding_generation, 1)
+        self.assertEqual(td5a.proof_decider, td5a.dispatcher)
+
+        actors = module._dispatch_actors(self.workspace)
+        slots = {row["role"]: row for row in
+                 json.loads((self.root / "hosts" / "slots.json").read_text())["slots"]}
+        by_role = {a.key.role_ref.rsplit("/", 1)[-1]: a for a in actors}
+        self.assertEqual(by_role["orchestrator"].key.session_ref,
+                         slots["transitions-dispatch-orchestrator"]["session"])
+        self.assertEqual(by_role["manager"].key.session_ref,
+                         slots["transitions-dispatch-manager"]["session"])
+        self.assertTrue(all(a.key.binding_generation == 1 for a in actors))
+
+        boards_by_root = {b.root_issue: b for b in module._dispatch_boards(self.workspace)}
+        self.assertEqual(set(boards_by_root), {175, 131, 177, 174})
+        self.assertEqual(boards_by_root[175].scope, "lane:transitions-and-dispatch")
+
+        proofs = module._DispatchProofs(self.workspace)
+        self.assertIn("task:task-dispatch-and-flow/TD-7", proofs.records)
+
+        duties = self.manifest.other["obligations"]
+        self.assertEqual(duties["task-start-duty"].owner, "dispatcher")
+        self.assertEqual(duties["owner-task-start-duty"].owner, "owner")
+        self.assertEqual(duties["task-start-duty"].signal, "task-start")
+        self.assertEqual(duties["owner-task-start-duty"].signal, "owner-task-start")
+        self.assertEqual(self.manifest.other["cadence"].slot_table, "otto-dev.slots")
+        self.assertEqual(self.manifest.known_red.steward, by_role["orchestrator"].key.ref)
+        self.assertEqual(self.manifest.known_red.record_binding, "otto-dev.known-red")
+        self.assertEqual(self.manifest.known_red.matcher, "dispatch.known-red")
+
+    def test_claim_then_release_through_shared_guard(self):
+        self.accepted(self.claim())
+        reserved = self.state.messages("RESERVED")
+        self.assertEqual(len(reserved), 1)
+        snapshot = self.state.snapshot()
+        state = snapshot.tasks[TASK]
+        self.assertEqual(state.holder, self.state.holder)
+        attempt = state.attempt
+        self.state.proofs.records.setdefault(("released", self.state.stop_receipt), []).append(
+            (TASK, attempt, self.state.holder.ref))
+        receipt = self.call("task-release", "--holder", self.state.holder.ref,
+                            "--attempt", attempt, "--reason", "holder exited",
+                            session=self.state.manager)
+        self.accepted(receipt)
+        self.assertEqual(len(self.state.messages("RELEASED")), 1)
+        released = self.state.snapshot().tasks[TASK]
+        self.assertIsNone(released.holder)
+
+    def test_acceptance_through_shared_guard(self):
+        self.state.history()
+        receipt = self.call("task-accept", "--attempt", "reserve-a1",
+                            session=self.state.manager)
+        self.accepted(receipt)
+        self.assertEqual(len(self.state.messages("TASK-MERGED")), 1)
+        done = self.state.snapshot().tasks[TASK]
+        self.assertEqual(done.lifecycle, "done")
+        self.assertIsNone(done.holder)
+
+    def test_release_frees_removed_rows_reservation(self):
+        self.accepted(self.claim())
+        attempt = self.state.snapshot().tasks[TASK].attempt
+        self.state.cards = ()
+        self.state.graph = self.state.make_graph(with_card=False)
+        self.state.proofs.records.setdefault(("released", self.state.stop_receipt), []).append(
+            (TASK, attempt, self.state.holder.ref))
+        receipt = self.call("task-release", "--holder", self.state.holder.ref,
+                            "--attempt", attempt, "--reason", "row removed",
+                            session=self.state.manager)
+        self.accepted(receipt)
+        self.assertEqual(len(self.state.messages("RELEASED")), 1)
+
+    def test_orchestrator_may_claim_a_card_for_itself(self):
+        self.state.cards = (self.state.card(proof_decider=self.state.orchestrator),)
+        receipt = self.claim(holder=self.state.orchestrator, operation="own",
+                             session=self.state.orchestrator)
+        self.accepted(receipt)
+        reserved = self.state.messages("RESERVED")
+        self.assertEqual(len(reserved), 1)
+        payload = json.loads(reserved[0].body.partition("\n\n")[0].removeprefix("payload: "))
+        self.assertIsNone(payload["data"]["binding"])
+        self.assertEqual(payload["data"]["holder"], self.state.orchestrator.ref)
+
+    def test_claim_note_is_kept_whole_on_the_reservation_post(self):
+        note = ("TD-5a adoption note: " + "exact words preserved; " * 40).strip()
+        self.assertGreater(len(note), 600)
+        self.state.cards = (self.state.card(note=note),)
+        self.accepted(self.claim())
+        reserved = self.state.messages("RESERVED")
+        self.assertEqual(len(reserved), 1)
+        self.assertTrue(reserved[0].body.endswith("\n\n" + note), reserved[0].body[-200:])
+
+
+if __name__ == "__main__":
+    unittest.main()
