@@ -19,6 +19,7 @@ import tomllib
 import unittest
 
 from otto import delivery_guards as guards
+from otto import checks
 from otto.checks import Context, workspace_registry
 from otto.config import load_workspace
 from otto.templates import create_project
@@ -182,13 +183,13 @@ class QualificationTests(unittest.TestCase):
                                        ("actor", "owner-disposition")))
         table += ("| M2 | m1-publication-and-ci4 | manager-one | pass |\n"
                   "| closure | m2-qualification-publication | manager-one | pass |\n")
-        self.write(self.release, "# Release\n\n**Status:** active\n\n" + table
+        self.write(self.release, "# Release\n\n**Release:** workspace-delivery\n\n**Status:** active\n\n**Owner:** manager-one\n\n**Release lead:** manager-one\n\n**Board:** 130\n\n**Package version:** 1.2.3\n\n" + table
                    + "\n<!-- qualification-receivers:start -->\n"
                    + "not yet generated\n<!-- qualification-receivers:end -->\n\n"
                    + "## Relationships\n\n" + HEADER
                    + "| has-lane | lane:continuing | delivery |\n")
         self.write(self.root / "releases/workspace-delivery/briefs/continuing.md",
-                   "# Lane\n\n**Status:** active\n\n## Relationships\n\n" + HEADER
+                   "# Lane\n\n**Lane:** continuing\n\n**Release:** workspace-delivery\n\n**Status:** active\n\n**State:** active\n\n**Go:** records\n\n**Orchestrator:** manager-one\n\n**Board:** 130\n\n## Relationships\n\n" + HEADER
                    + "| includes-project | project:first | included |\n")
         self.head = self.commit()
         self.git(self.repo, "branch", "task/first/A-1", self.head)
@@ -432,6 +433,19 @@ class QualificationTests(unittest.TestCase):
                 self.assertRefused(self.invoke(self.packet(identity), **identity),
                                    claim + ": not a claim for selected gate")
                 self.release.write_text(original)
+
+    def test_dev_workspace_passes_its_declared_shapes(self):
+        # DS-12.2: the real dev workspace's records satisfy the declared record
+        # shapes. The four checks that read those shapes run on the real workspace,
+        # through the same registry the `otto check` command runs.
+        from otto.cli import _workspace_registry
+        workspace = load_workspace(SOURCE / "dev")
+        readers = {"relationship-validity", "delivery-invariants",
+                  "delivery-qualification-policy", "declared-transitions"}
+        registry = [e for e in _workspace_registry(workspace) if e.id in readers]
+        self.assertEqual({e.id for e in registry}, readers)
+        context = Context(workspace.root)
+        self.assertEqual(checks.run_registry(context, registry, ordered=True), 0)
 
     def test_dev_delivery_registry_selects_packaged_guards(self):
         workspace = load_workspace(SOURCE / "dev")

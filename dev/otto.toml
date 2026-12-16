@@ -38,20 +38,125 @@ files = ["vision.md"]
 name = "gaps"
 files = ["gaps/*.md"]
 
+[kinds.gap.fields.Status]
+type = "lifecycle"
+required = true
+categories = { open = "waiting" }
+
+[kinds.gap.fields.Goal]
+type = "text"
+required = true
+
+[kinds.gap.fields.Assessed]
+type = "text"
+required = true
+
 [kinds.project]
 # One pack per folder (plan.md, inputs.md, tasks.md); folder name is the ID.
 name = "projects"
 folder = "projects"
+
+[kinds.project.fields.Project]
+type = "text"
+required = true
+
+# One project's Goal can be a list on the lines after the field line.
+[kinds.project.fields.Goal]
+type = "text"
+required = true
+allow_empty = true
+
+[kinds.project.fields.Status]
+type = "lifecycle"
+required = true
+categories = { queued = "waiting", active = "active", blocked = "blocked", paused = "waiting", done = "done", cancelled = "cancelled" }
+
+[kinds.project.fields.Owner]
+type = "text"
+required = true
+
+[kinds.project.fields.Estimate]
+type = "text"
+required = true
+
+[kinds.project.fields."Waiting on"]
+type = "text"
+required = true
+allow_empty = true
+
+[kinds.project.fields.Template]
+type = "text"
 
 [kinds.release]
 name = "releases"
 # Lowercase slug records; the uppercase README.md index is not a release.
 files = ["releases/[a-z0-9]*.md"]
 
+[kinds.release.fields.Release]
+type = "text"
+required = true
+
+# The state words the delivery adapter accepts for a release or lane.
+[kinds.release.fields.Status]
+type = "lifecycle"
+required = true
+categories = { queued = "waiting", draft = "waiting", prepared = "waiting", paused = "waiting", active = "active", running = "active", done = "done", closed = "done", published = "done", released = "done", historical = "done", superseded = "done", archived = "done", cancelled = "cancelled" }
+
+[kinds.release.fields.State]
+type = "text"
+
+[kinds.release.fields.Owner]
+type = "text"
+required = true
+
+[kinds.release.fields."Release lead"]
+type = "text"
+required = true
+
+[kinds.release.fields.Board]
+type = "text"
+required = true
+
+[kinds.release.fields."Package version"]
+type = "text"
+
 [kinds.lane]
 name = "lanes"
 # Supporting references stay outside briefs/; each lane has one canonical file.
 files = ["releases/*/briefs/*.md"]
+
+[kinds.lane.fields.Lane]
+type = "text"
+required = true
+
+[kinds.lane.fields.Release]
+type = "text"
+required = true
+
+[kinds.lane.fields.Status]
+type = "lifecycle"
+required = true
+categories = { queued = "waiting", draft = "waiting", prepared = "waiting", paused = "waiting", active = "active", running = "active", done = "done", closed = "done", published = "done", released = "done", historical = "done", superseded = "done", archived = "done", cancelled = "cancelled" }
+
+[kinds.lane.fields.State]
+type = "text"
+required = true
+
+[kinds.lane.fields.Go]
+type = "text"
+
+[kinds.lane.fields.Orchestrator]
+type = "text"
+required = true
+
+[kinds.lane.fields.Dispatcher]
+type = "text"
+
+[kinds.lane.fields.Reviewer]
+type = "text"
+
+[kinds.lane.fields.Board]
+type = "text"
 
 [[relation_kinds]]
 name = "bridges-gap"
