@@ -291,7 +291,14 @@ class FoundationAcceptanceTests(unittest.TestCase):
                         self.assertEqual(selection, json.loads(from_source(
                             root, "workstreams", "--role", role, "--json").stdout))
                         self.assertTrue(selection["workstreams"])
-                    self.assertEqual((root / ".generated/skills/otto-plan/repo").resolve(), assets)
+                    if root == dev:
+                        # The dev workspace replaces Otto's plan workstream with
+                        # its own, so the inherited package is masked and the
+                        # local package links to the authored workspace.
+                        self.assertFalse((root / ".generated/skills/otto-plan").exists())
+                        self.assertEqual((root / ".generated/skills/otto-dev-plan/repo").resolve(), root)
+                    else:
+                        self.assertEqual((root / ".generated/skills/otto-plan/repo").resolve(), assets)
                     self.assertEqual(authored(root), before, "discovery rewrote local source")
                     print(f"F-5 {root.name}: {len(rows)} exact source/wheel inventory rows; "
                           f"{len(common)} inherited, {len(rows) - len(common)} local")
