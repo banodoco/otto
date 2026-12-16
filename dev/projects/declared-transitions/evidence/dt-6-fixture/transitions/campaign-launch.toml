@@ -1,0 +1,114 @@
+version = 1
+name = "campaign-launch"
+description = "Confirm approved launch posts and activate only after both are recorded"
+arguments = [
+  { name = "campaign", type = "string", position = 1, required = true },
+  { name = "piece", type = "string", position = 2, required = true },
+  { name = "session", type = "string", flags = ["--session"], required = true },
+  { name = "planned", type = "string", flags = ["--planned"], required = true },
+  { name = "deliverable", type = "string", flags = ["--deliverable"], default = "creative-work", choices = ["creative-work", "making-of", "combined"] },
+  { name = "discord_channel", type = "string", flags = ["--discord-channel"], default = "scratch-discord" },
+  { name = "x_channel", type = "string", flags = ["--x-channel"], default = "scratch-x" },
+  { name = "mode", type = "string", flags = ["--mode"], choices = ["send", "reconcile"], default = "send" },
+  { name = "timezone", type = "string", flags = ["--timezone"], default = "Europe/Berlin" },
+]
+
+[state]
+reader = "marketing.launch-state"
+
+[[bindings]]
+name = "campaign"
+kind = "record"
+record_kind = "campaign"
+id = { arg = "campaign" }
+
+[[bindings]]
+name = "piece"
+kind = "record"
+record_kind = "piece"
+id = { arg = "piece" }
+
+[[bindings]]
+name = "discord-post"
+kind = "row"
+owner = "piece"
+section = "Posts"
+header = ["Deliverable", "Channel", "Planned", "Status", "Approved by", "Link"]
+key_columns = ["Deliverable", "Channel", "Planned"]
+key = [{ arg = "deliverable" }, { arg = "discord_channel" }, { arg = "planned" }]
+
+[[bindings]]
+name = "x-post"
+kind = "row"
+owner = "piece"
+section = "Posts"
+header = ["Deliverable", "Channel", "Planned", "Status", "Approved by", "Link"]
+key_columns = ["Deliverable", "Channel", "Planned"]
+key = [{ arg = "deliverable" }, { arg = "x_channel" }, { arg = "planned" }]
+
+[authority]
+actor = { state = "actor" }
+allowed = { state = "allowed_actors" }
+roles = ["owner", "producer"]
+source = "agent/start.md"
+
+[[guards]]
+id = "campaign-state"
+builtin = "field-in"
+inputs = { record = { binding = "campaign" }, field = { literal = "Status" }, values = { literal = ["proposed", "active"] } }
+source = "pipelines/campaigns.toml"
+
+[[guards]]
+id = "posts-structure"
+check = "marketing-posts"
+source = "scripts/workspace.py"
+
+[[guards]]
+id = "record-fields"
+check = "marketing-fields"
+source = "scripts/workspace.py"
+
+[[guards]]
+id = "folder-shape"
+check = "marketing-project-folders"
+source = "scripts/workspace.py"
+
+[[guards]]
+id = "exact-items-and-window"
+rule = "marketing.launch-prerequisites"
+inputs = { campaign = { binding = "campaign" }, piece = { binding = "piece" }, discord = { binding = "discord-post" }, x = { binding = "x-post" }, mode = { arg = "mode" }, caller_timezone = { arg = "timezone" }, governing_timezone = { literal = "Europe/Berlin" } }
+source = "agent/roles/producer/review-content.md#procedure"
+
+[[effects]]
+id = "send-discord"
+rule = "marketing.send-discord"
+inputs = { operation = { state = "discord_operation" }, mode = { arg = "mode" } }
+record = { target = "discord-post", values = { Status = { literal = "posted" }, Link = { result = "send-discord.url" } } }
+
+[[effects]]
+id = "views-after-discord"
+builtin = "refresh-views"
+inputs = { views = { literal = "all" } }
+requires = ["send-discord.record"]
+
+# Trial fix 3: activation and the final refresh require the two record
+# completions, not `activate`. A skipped no-result set-field (campaign already
+# active) does not count as completed, so `requires = ["activate"]` fails a
+# clean retry.
+[[effects]]
+id = "send-x"
+rule = "marketing.send-x"
+inputs = { operation = { state = "x_operation" }, mode = { arg = "mode" } }
+record = { target = "x-post", values = { Status = { literal = "posted" }, Link = { result = "send-x.url" } } }
+
+[[effects]]
+id = "activate"
+builtin = "set-field"
+inputs = { target = { binding = "campaign" }, field = { literal = "Status" }, value = { literal = "active" } }
+requires = ["send-discord.record", "send-x.record"]
+
+[[effects]]
+id = "views-after-launch"
+rule = "marketing.refresh-views"
+inputs = { views = { literal = "all" } }
+requires = ["send-discord.record", "send-x.record"]

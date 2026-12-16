@@ -4,13 +4,29 @@ version = 1
 # The released Otto this workspace is checked with. CI installs this tag;
 # a second CI job also checks it against the Otto source in this repository.
 [otto]
-commit = "6587318bf07f201d215f6ca859b29c3777e3d076"
-tag = "v0.4.0"
+commit = "31249c4d46c88c55825c4fba2be005d4b02bbcd2"
+tag = "v0.5.0"
 
 [workspace]
 # A stable lowercase name and the prefix for this workspace's local skills.
 name = "otto-dev"
 skill_namespace = "otto-dev-"
+
+# Publish Otto development roles and procedures under the workspace namespace.
+[guidance.replacements]
+"otto:roles/leader" = "workspace:otto-dev:roles/leader"
+"otto:roles/manager" = "workspace:otto-dev:roles/manager"
+"otto:roles/orchestrator" = "workspace:otto-dev:roles/orchestrator"
+"otto:roles/worker" = "workspace:otto-dev:roles/worker"
+"otto:workstreams/check-in" = "workspace:otto-dev:shared/workstreams/check-in"
+"otto:workstreams/green" = "workspace:otto-dev:shared/workstreams/green"
+"otto:workstreams/hand-over" = "workspace:otto-dev:shared/workstreams/hand-over"
+"otto:workstreams/improve" = "workspace:otto-dev:shared/workstreams/improve"
+"otto:workstreams/iterate" = "workspace:otto-dev:shared/workstreams/iterate"
+"otto:workstreams/merge" = "workspace:otto-dev:shared/workstreams/merge"
+"otto:workstreams/plan" = "workspace:otto-dev:shared/workstreams/plan"
+"otto:workstreams/release-qualification" = "workspace:otto-dev:shared/workstreams/release-qualification"
+"otto:workstreams/start-session" = "workspace:otto-dev:shared/workstreams/start-session"
 
 [kinds.vision]
 # The direction lives in one Markdown file; its stem is the default ID.
@@ -71,6 +87,16 @@ per_target = "any"
 # checks that archive, publication identities, candidate version and carry.
 # The common preflight alone cannot qualify an Otto package or authorize a move.
 
+# TD-5a: the dispatch-only workspace adapter. Transition rules need an adapter;
+# this one holds only the dispatch rules factory and its real-record readers.
+# Workspace delivery stays closed (SW-8): no delivery logic returns.
+[adapters]
+module = "dispatch_rules.py"
+
+[transitions]
+directory = "transitions"
+rules = "register_rules"
+
 [boards.types]
 # Optional final @body-fields line declares a canonical field: value block.
 # Types without this line retain the unchecked body contract.
@@ -84,6 +110,26 @@ RELEASE = "A manager frees a task's slot without a merge.\n@body-fields: task, r
 REVIEW = "A manager starts a declared review round, naming base, head and reviewer."
 READY-REPORT = "A report-only chat pushed its report and stopped."
 PREFLIGHT-COMPLETE = "A manager's launch preflight finished, including the board round trip."
+# Typed dispatch event forms (TD-5a manifest). Plain descriptions only: the
+# dispatch loader refuses a declared @body-fields form other than payload, and
+# the legacy human forms above keep their field blocks.
+RESERVED = "A guarded dispatch reservation event carrying its typed payload."
+STARTED = "A guarded dispatch start event carrying its typed payload."
+PROGRESS = "A guarded dispatch progress event carrying its typed payload."
+PROOF = "A guarded dispatch proof event carrying its typed payload."
+ANSWER = "A guarded dispatch answer event carrying its typed payload."
+RESUME = "A guarded dispatch resume request carrying its typed payload."
+ADMIT = "A guarded dispatch resume admission carrying its typed payload."
+DELIVERY = "A guarded dispatch delivery observation carrying its typed payload."
+NUDGE = "A guarded dispatch nudge event carrying its typed payload."
+RELEASED = "A guarded dispatch release event carrying its typed payload."
+TASK-MERGED = "A guarded dispatch merged event carrying its typed payload."
+TERMINAL = "A guarded dispatch terminal record event carrying its typed payload."
+REVOKED = "A guarded dispatch decision revocation carrying its typed payload."
+TOOL-FAULT = "A guarded dispatch tool fault carrying its typed payload."
+
+[dispatch]
+manifest = "transitions/dispatch/manifest.toml"
 
 
 [delivery]

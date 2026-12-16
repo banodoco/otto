@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "transport": "local",
+  "issue": "owner/repo#42",
+  "name": "manager",
+  "mode": "comments",
+  "from": "alice",
+  "trusted": ["alice"],
+  "pollSeconds": 30
+}

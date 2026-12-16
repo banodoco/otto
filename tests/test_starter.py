@@ -1,9 +1,9 @@
 """TP-2: new workspaces and the live, adapter-free README view."""
 from contextlib import redirect_stderr, redirect_stdout
+import hashlib
 import io
 import re
 from pathlib import Path
-import shutil
 import tempfile
 import unittest
 
@@ -13,7 +13,9 @@ from otto import __version__
 from otto.cli import main
 from otto.config import load_workspace
 from otto.records import load_records
-from otto.templates import PACKAGE_ROOT, starter_files, vision_summary_view
+from otto.templates import (PACKAGE_ROOT, create_project, organisation_selection,
+                            project_template_files, starter_files, vision_summary_view,
+                            workspace_files)
 from otto import views
 
 
@@ -40,12 +42,10 @@ class StarterTests(unittest.TestCase):
         self.assertEqual(result[0], 0, result)
 
     def project(self, name, status, decisions):
-        pack = self.root / "projects" / name
-        shutil.copytree(self.root / "projects/templates/project", pack)
+        pack = create_project(load_workspace(self.root), name)
         plan = pack / "plan.md"
         plan.write_text(plan.read_text(encoding="utf-8").replace(
-            "# Project name", "# " + name).replace(
-                "**Status:** queued", "**Status:** " + status), encoding="utf-8")
+            "**Status:** queued", "**Status:** " + status), encoding="utf-8")
         inputs = pack / "inputs.md"
         text = inputs.read_text(encoding="utf-8")
         start = text.index("## Owner decisions")
@@ -61,8 +61,9 @@ class StarterTests(unittest.TestCase):
         return body, before, after
 
     def test_new_copies_resources_and_records_version_without_checkout(self):
-        self.new()
+        self.new("--template", "projects")
         workspace = load_workspace(self.root)
+        self.assertEqual(workspace.config.organisation, organisation_selection("projects"))
         self.assertEqual(workspace.name, "my-workspace")
         self.assertEqual(workspace.skill_namespace, "my-workspace-")
         self.assertIsNone(workspace.config.adapters)
@@ -70,15 +71,20 @@ class StarterTests(unittest.TestCase):
                          {"vision"})
         self.assertEqual((self.root / "otto-version.txt").read_text(encoding="utf-8"),
                          __version__ + "\n")
-        config_lines = (self.root / "otto.toml").read_text(encoding="utf-8").splitlines()
+        config = (self.root / "otto.toml").read_text(encoding="utf-8")
+        config_lines = config.partition("[organisation]")[0].rstrip().splitlines()
         self.assertTrue(20 <= len(config_lines) <= 30, config_lines)
         for path in ("README.md", "vision.md", "gaps/templates/gap.md",
                      "projects/README.md", "agent/start.md", ".gitignore"):
             self.assertTrue((self.root / path).is_file(), path)
+        self.assertFalse((self.root / "projects/templates").exists())
+        pack = project_template_files(workspace)
+        provenance = pack["inputs.md"].decode("utf-8")
         for name in ("plan.md", "inputs.md", "tasks.md"):
-            self.assertEqual(
-                (self.root / "projects/templates/project" / name).read_bytes(),
-                (PACKAGE_ROOT / "templates/project" / name).read_bytes())
+            source = (PACKAGE_ROOT / "templates/project" / name).read_text(encoding="utf-8")
+            digest = hashlib.sha256(source.encode("utf-8")).hexdigest()
+            self.assertIn(f"Otto package: templates/project/{name}; UTF-8 text sha256 {digest}",
+                          provenance)
         self.assertEqual(self.command("check"), (0, "", ""))
         result = self.command("skills", "build")
         self.assertEqual(result[0], 0, result)
@@ -122,7 +128,7 @@ class StarterTests(unittest.TestCase):
         self.assertFalse(self.root.exists())
 
     def test_decision_resolution_refreshes_only_now_region(self):
-        self.new()
+        self.new("--template", "projects")
         readme = self.root / "README.md"
         text = readme.read_text(encoding="utf-8")
         readme.write_text(text.replace("## Direction", "## Direction\n\nMy own direction.")
@@ -169,7 +175,7 @@ class StarterTests(unittest.TestCase):
         self.assertEqual(self.command("check"), (0, "", ""))
 
     def test_malformed_now_marker_reports_error_without_rewrite(self):
-        self.new()
+        self.new("--template", "projects")
         readme = self.root / "README.md"
         text = readme.read_text(encoding="utf-8").replace("<!-- block:now:end -->", "")
         readme.write_text(text, encoding="utf-8")
@@ -192,9 +198,10 @@ class StarterTests(unittest.TestCase):
                          "# My own README\n\nNo generated block.\n")
 
 
-    def write_selected_starter(self, **selection):
+    def write_selected_starter(self, *, vision=True):
         self.root.mkdir()
-        for relative, content in starter_files(**selection).items():
+        selection = organisation_selection("projects")
+        for relative, content in workspace_files(selection, vision=vision).items():
             path = self.root / relative
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(content)

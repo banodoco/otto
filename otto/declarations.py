@@ -13,6 +13,7 @@ import inspect
 import re
 import stat
 from dataclasses import dataclass, field
+from enum import Enum, auto
 from pathlib import Path
 from types import MappingProxyType
 from typing import Mapping
@@ -845,6 +846,18 @@ def _result_fields_for(decl: Declaration, effect_id: str, registry: RuleRegistry
     return ()
 
 
+def _result_refs(value, key=()):
+    if isinstance(value, dict):
+        if set(value) == {"result"} and isinstance(value["result"], str):
+            yield value, key
+        elif set(value) != {"literal"}:
+            for name, child in value.items():
+                yield from _result_refs(child, key + (name,))
+    elif isinstance(value, list):
+        for index, child in enumerate(value):
+            yield from _result_refs(child, key + (index,))
+
+
 def validate_declarations(workspace: Workspace, declarations) -> tuple:
     """Registry/collision validation. Loads trusted factories, runs no rule."""
     errors: list[LocatedError] = []
@@ -900,22 +913,12 @@ def validate_declarations(workspace: Workspace, declarations) -> tuple:
                 elif not _arity(registry.effects[nm].func, 2):
                     fail(key + ("rule",), f"effect rule {nm!r} must accept (context, inputs)")
             # result references must name declared result fields
-            def check_refs(value, k):
-                if isinstance(value, dict) and set(value) == {"result"}:
-                    ref = value["result"]
-                    if isinstance(ref, str) and "." in ref:
-                        eid, fld = ref.split(".", 1)
-                        if fld not in _result_fields_for(decl, eid, registry):
-                            fail(k, f"effect {eid!r} declares no result field {fld!r}")
-                elif isinstance(value, dict):
-                    for kk, vv in value.items():
-                        check_refs(vv, k + (kk,))
-                elif isinstance(value, list):
-                    for j, vv in enumerate(value):
-                        check_refs(vv, k + (j,))
-            check_refs(e.get("inputs") or {}, key + ("inputs",))
-            if "record" in e:
-                check_refs(e["record"].get("values") or {}, key + ("record", "values"))
+            for value, k in _result_refs(e, key):
+                ref = value["result"]
+                if "." in ref:
+                    eid, fld = ref.split(".", 1)
+                    if fld not in _result_fields_for(decl, eid, registry):
+                        fail(k, f"effect {eid!r} declares no result field {fld!r}")
     if reg is not None and reg.register is not None:
         try:
             from .transitions import workspace_registry as _legacy
@@ -993,6 +996,12 @@ def _resolve_map(mapping, env):
     return out
 
 
+def _canonical_role_word(value):
+    """Map the pre-rename role spelling to the current one when reading."""
+    word = str(value)
+    return "dispatcher" if word.strip().lower() == "deployer" else word
+
+
 def _actor(value):
     if value is _MISSING or value is None:
         return None
@@ -1001,16 +1010,17 @@ def _actor(value):
         session = value.get("session", "")
         if role is None:
             return None
-        return (str(role), str(session or ""))
+        return (_canonical_role_word(role), str(session or ""))
     if isinstance(value, (list, tuple)):
         if not value:
             return None
-        return (str(value[0]), str(value[1]) if len(value) > 1 else "")
+        return (_canonical_role_word(value[0]),
+                str(value[1]) if len(value) > 1 else "")
     if isinstance(value, str):
         if ":" in value:
             role, session = value.split(":", 1)
-            return (role, session)
-        return (value, "")
+            return (_canonical_role_word(role), session)
+        return (_canonical_role_word(value), "")
     return None
 
 
@@ -1206,7 +1216,22 @@ def _builtin_effects(workspace, decl, entry, bound, env, source):
     return effects, True
 
 
-def _confirmed_values(effect, result_fields, applied_item=None):
+def _effect_needed(effect: Effect) -> bool:
+    needed = effect.needed()
+    if type(needed) is not bool:
+        raise ValueError("effect probe must return a bool")
+    return needed
+
+
+class _Outcome(Enum):
+    VERIFIED = auto()
+    CONFIRMED = auto()
+    UNNEEDED = auto()
+    INCOMPLETE = auto()
+
+
+def _confirmed_values(effect, result_fields):
+    # An apply receipt is for display only, never evidence of confirmation.
     getter = getattr(effect, "confirmed_result", None)
     values = {}
     if callable(getter):
@@ -1220,12 +1245,6 @@ def _confirmed_values(effect, result_fields, applied_item=None):
             values.update(dict(got))
         elif isinstance(got, str) and "url" in result_fields:
             values["url"] = got
-    if applied_item is not None and "url" in result_fields and "url" not in values:
-        values["url"] = applied_item
-        if "number" in result_fields:
-            m = re.search(r"/issues/(\d+)", applied_item)
-            if m:
-                values["number"] = m.group(1)
     return values or None
 
 
@@ -1364,7 +1383,7 @@ def invoke_declared(workspace: Workspace, decl: Declaration, argv=(), *,
         allowed_val = _resolve(auth.get("allowed"), env)
         actor = _actor(actor_val)
         allowed = _allowed(allowed_val, actor)
-        roles = list(auth.get("roles") or [])
+        roles = [_canonical_role_word(r) for r in list(auth.get("roles") or [])]
         if actor is None or allowed is None:
             findings.append(Gate("authority-unresolved",
                                  "authority actor or allowed set could not be resolved",
@@ -1496,104 +1515,98 @@ def invoke_declared(workspace: Workspace, decl: Declaration, argv=(), *,
                        findings=all_findings)
     if errors:
         return Receipt(decl.name, is_dry, tuple(checked), errors=tuple(errors))
-    # Preflight every effect before applying any.
-    pending_by_id: dict[str, list] = {}
-    skipped: list[str] = []
-    results: dict[str, dict] = {}
+    # Preflight every effect before applying any. This snapshot is only a preview.
+    planned_changes, planned_posts = [], []
+    preview_skipped: list[str] = []
     for item in prepared:
-        pending = []
+        pending = False
         for eff in item["effects"]:
             try:
-                needed = eff.needed()
-                if type(needed) is not bool:
-                    raise ValueError("effect probe must return a bool")
+                needed = _effect_needed(eff)
             except Exception as exc:
                 errors.append(f"{eff.name}: cannot inspect effect: {exc}")
                 continue
             if needed:
-                pending.append(eff)
+                pending = True
+                (planned_changes if eff.kind == "change" else planned_posts).append(eff.name)
             else:
-                skipped.append(eff.name)
-                vals = _confirmed_values(eff, item["result_fields"])
-                if vals:
-                    results[item["id"]] = vals
-        pending_by_id[item["id"]] = pending
+                preview_skipped.append(eff.name)
+        if "record" in item["spec"] and pending:
+            planned_changes.append(f"{item['id']}.record")
     if errors:
-        return Receipt(decl.name, is_dry, tuple(checked), skipped=tuple(skipped),
+        return Receipt(decl.name, is_dry, tuple(checked), skipped=tuple(preview_skipped),
                        errors=tuple(errors))
     if is_dry:
-        planned_changes, planned_posts = [], []
-        for item in prepared:
-            for eff in pending_by_id[item["id"]]:
-                (planned_changes if eff.kind == "change" else planned_posts).append(eff.name)
-            if "record" in item["spec"] and pending_by_id[item["id"]]:
-                planned_changes.append(f"{item['id']}.record")
         return Receipt(decl.name, True, tuple(checked), planned_changes=tuple(planned_changes),
-                       planned_posts=tuple(planned_posts), skipped=tuple(skipped))
+                       planned_posts=tuple(planned_posts), skipped=tuple(preview_skipped))
     # Apply in declared order; record sub-effects follow their producer.
     changed: list[str] = []
     posted: list[str] = []
-    completed: set[str] = set(results.keys())
-    recorded: set[str] = set()
+    skipped: list[str] = []
+    results: dict[str, dict] = {}
+    outcomes: dict[str, _Outcome] = {}
     env["results"] = results
     for item in prepared:
         for req in item["spec"].get("requires") or []:
-            if req.endswith(".record"):
-                if req[:-len(".record")] not in recorded:
-                    errors.append(f"{item['id']}: required effect {req!r} did not complete")
-            elif req not in completed:
-                # Producer skipped-without-confirmation cannot satisfy requires.
-                if req not in results:
-                    errors.append(f"{item['id']}: required effect {req!r} did not complete")
+            if outcomes.get(req) not in (_Outcome.VERIFIED, _Outcome.CONFIRMED):
+                errors.append(f"{item['id']}: required effect {req!r} did not complete")
+        for ref, _ in _result_refs(item["spec"].get("inputs")):
+            if _resolve(ref, env) is _MISSING:
+                errors.append(f"{item['id']}: confirmed result {ref['result']!r} unavailable")
         if errors:
             break
-        applied_item = None
-        failed = False
-        for eff in pending_by_id[item["id"]]:
+        outcome = _Outcome.VERIFIED if item["effects"] else _Outcome.UNNEEDED
+        confirmed = None
+        for eff in item["effects"]:
+            # Earlier writes can make an initially current target stale or vice versa.
             try:
-                got = eff.apply()
+                needed = _effect_needed(eff)
+                got = eff.apply() if needed else None
             except Exception as exc:
                 errors.append(f"{eff.name}: application failed; inspect its target before retry "
                               f"(it may have changed): {exc}")
-                failed = True
                 break
             if got is None:
                 skipped.append(eff.name)
-                vals = _confirmed_values(eff, item["result_fields"])
-                if vals:
-                    results[item["id"]] = vals
-                    completed.add(item["id"])
-                continue
-            if not isinstance(got, str) or not got.strip():
+            elif not isinstance(got, str) or not got.strip():
                 errors.append(f"{eff.name}: effect must return a nonempty receipt item or None")
-                failed = True
                 break
-            (changed if eff.kind == "change" else posted).append(got)
-            applied_item = got
-            vals = _confirmed_values(eff, item["result_fields"], applied_item=got)
+            vals = _confirmed_values(eff, item["result_fields"])
             if vals:
-                results[item["id"]] = vals
-            completed.add(item["id"])
-        if failed:
+                confirmed = vals
+            elif callable(getattr(eff, "confirmed_result", None)):
+                # Reconciliation can be a change. It still needs confirmation.
+                outcome = _Outcome.INCOMPLETE
+                if got is not None:
+                    errors.append(f"{eff.name}: outbound operation returned no confirmed result")
+                break
+            elif eff.kind == "post":
+                # Legacy posts report receipts but expose no confirmed values.
+                outcome = _Outcome.INCOMPLETE
+            elif needed and got is None and outcome is _Outcome.VERIFIED:
+                # A bare no-op is weaker than a probe verifying the target.
+                outcome = _Outcome.UNNEEDED
+            if got is not None:
+                (changed if eff.kind == "change" else posted).append(got)
+        if errors:
             break
-        if not pending_by_id[item["id"]]:
-            vals = results.get(item["id"])
-            if vals:
-                completed.add(item["id"])
+        # A tuple publishes completion and results only if every member finished.
+        if outcome is _Outcome.VERIFIED and confirmed:
+            outcome = _Outcome.CONFIRMED
+            results[item["id"]] = confirmed
+        outcomes[item["id"]] = outcome
         # Record confirmed result into its target binding.
         if "record" in item["spec"]:
             rec = item["spec"]["record"]
-            vals_env = dict(env)
-            vals_env["results"] = results
             resolved_values = {}
             missing_ref = False
             for fname, fref in (rec.get("values") or {}).items():
-                fval = _resolve(fref, vals_env)
+                fval = _resolve(fref, env)
                 if fval is _MISSING:
                     missing_ref = True
                 else:
                     resolved_values[fname] = fval
-            if missing_ref:
+            if missing_ref or outcome is not _Outcome.CONFIRMED:
                 errors.append(f"{item['id']}.record: confirmed result could not be resolved; "
                               "inspect the producer outcome before retry")
                 break
@@ -1618,8 +1631,7 @@ def invoke_declared(workspace: Workspace, decl: Declaration, argv=(), *,
                     (changed if reff.kind == "change" else posted).append(got)
             if rec_failed:
                 break
-            recorded.add(item["id"])
-            completed.add(item["id"])
+            outcomes[f"{item['id']}.record"] = _Outcome.VERIFIED
     return Receipt(decl.name, False, tuple(checked), changed=tuple(changed),
                    posted=tuple(posted), skipped=tuple(skipped), errors=tuple(errors))
 

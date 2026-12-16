@@ -13,16 +13,20 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          fetch-depth: 2
+          fetch-depth: 0
           persist-credentials: false
       - name: Compare the proposed merge to its trusted base
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
+          EVENT_BASE: ${{ github.event.pull_request.base.sha }}
           MERGE: ${{ github.sha }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$MERGE"
-          test "$(git rev-parse HEAD^1)" = "$BASE"
+          # GitHub builds MERGE on the base branch's current tip, but the
+          # event's base.sha stays where the PR last changed base. Use the
+          # merge's first parent, which may only be at or after that sha.
+          BASE="$(git rev-parse HEAD^1)"
+          git merge-base --is-ancestor "$EVENT_BASE" "$BASE"
           guard=scripts/check_review_limits.py
           git cat-file -e "$MERGE:$guard"
           if git cat-file -e "$BASE:$guard"; then

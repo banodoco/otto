@@ -14,7 +14,7 @@
 
 ## Outcome and scope
 
-astrid-dev runs lanes on a *deployer*: one session per lane that claims cards, admits worker chats, accepts their proofs and releases dead ones, in place of one manager session per project ([astrid-dev Plan 127](https://github.com/banodoco/astrid-dev/tree/379d61682c0dcaa710fa494f2bd4dafb3a8e419a/plans/127-task-deployer)). The commands live in astrid-dev's `scripts/otto_dev.py`. This project makes the general parts Otto mechanism.
+astrid-dev runs lanes on a *dispatcher*: one session per lane that claims cards, admits worker chats, accepts their proofs and releases dead ones, in place of one manager session per project ([astrid-dev Plan 127](https://github.com/banodoco/astrid-dev/tree/379d61682c0dcaa710fa494f2bd4dafb3a8e419a/plans/127-task-deployer)). The commands live in astrid-dev's `scripts/otto_dev.py`. This project makes the general parts Otto mechanism.
 
 1. **Events.** Each typed board post becomes one event: its time, its scope (the plan board it is on), the task, the holder and the kind (claimed, started, proof, blocked, answered, merged, released). Every reader below works from this one stream. In astrid-dev the parsing lives in two places that drifted apart (`_dev_holder_states` and `task flow`'s `flow_stats`).
    - **Checked when written.** A post is checked against its type when it is written. A post that does not match is refused at the post, with the form it should take; readers stay strict and never learn another spelling. About 25 of astrid-dev's 176 tooling changes from 5 to 8 December taught a reader another spelling of the same fact ([inputs](inputs.md#planning-evidence), principle 1).
@@ -75,7 +75,7 @@ astrid-dev runs lanes on a *deployer*: one session per lane that claims cards, a
    - **Flags are obligations.** Each pulse flag is declared as an obligation with its owner: `IDLE SLOTS` the dispatcher's, `EMPTY QUEUE` and `PROOF WAITING` the orchestrator's, `NO CLOSE` the lead's. So a check-in acts on its queue rather than reading boards.
 9. **Adoption and migration.** Otto dev's lanes can run on it, and astrid-dev moves onto Otto's commands and deletes its own copies of:
    - holder states (`_dev_holder_states`) and `task ready --held`;
-   - admission: `task ready --free`, the lane Deployer line's limits and the shared account limit, with blocked chats not counted as open;
+   - admission: `task ready --free`, the lane Dispatcher line's limits and the shared account limit, with blocked chats not counted as open;
    - `task claim --holder`, `task accept` and `task release`;
    - `task flow` and `task pulse`;
    - the fixes listed in items 2 and 6, which become declared rules and their fixtures;
@@ -83,7 +83,7 @@ astrid-dev runs lanes on a *deployer*: one session per lane that claims cards, a
    - new `task queue` scope/role views under item 8. TD-1a found no queue command at the exact astrid-dev source pin; TD-6b builds it, so there is no old queue implementation to delete or claim parity with;
    - their tests in `scripts/test_dev_transitions.py`, which carry over as Otto's behavioural cases.
 
-   The deployer role and tick pages stay in astrid-dev as local guidance and point at the Otto commands.
+   The dispatcher role and tick pages stay in astrid-dev as local guidance and point at the Otto commands.
 
 Out of scope: opening worker chats (a host adapter's job), reviews, and the worker's own procedure.
 

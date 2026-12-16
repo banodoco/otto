@@ -34,6 +34,7 @@ All of this works without astrid-dev's scripts.
      - retiring an old binding before a replacement takes custody.
    - **Posts checked when written.** `otto board post` refuses a post that does not match its message type and names the form it should take, so readers stay strict ([task dispatch and flow](../task-dispatch-and-flow/plan.md), item 1). About 25 of astrid-dev's tooling changes from 5 to 8 December 2026 taught a reader another spelling of the same fact. astrid-dev's `boards.py post` already refuses an unknown type.
    - **Cheap reads.** An unchanged read costs nothing, through a conditional-request cache, and a command reads each endpoint once ([astrid-dev #3016](https://github.com/banodoco/astrid-dev/pull/3016), [#3452](https://github.com/banodoco/astrid-dev/pull/3452)). A 30-minute check-in reads many boards in its slot.
+   - **Proof found by plan and card across the chain.** A card's MERGED, READY-PROOF and closure evidence is resolved by plan and card across every issue in the plan's board chain, not just the current board: R1.1 continuations and earlier boards from lane or release moves, linked forward the same way. A merged records PR that ticks the card counts as evidence. Still exactly one matching marker overall, and a duplicate across the chain is refused. Reads are cached (HB-2a).
    - The read and watch path stays independent of the transition engine.
    - Absorbs astrid-dev's [Plan 119, board message delivery](https://github.com/banodoco/astrid-dev/tree/01f781b2c9154b354cdaf1b26e63c85056bf7782/plans/119-board-message-delivery), which is queued and unassigned but is Otto mechanism.
 2. **A host adapter contract.**
@@ -44,9 +45,9 @@ All of this works without astrid-dev's scripts.
      - whether a session has git and proves locally, or proves by a hosted run ([astrid-dev #3522](https://github.com/banodoco/astrid-dev/pull/3522));
      - whether the host can schedule a recurring check-in at a given time;
      - whether the session shares a browser with others, so it uses the browser only in its own tick;
-     - **how late the host starts a scheduled tick.** Antigravity fires a `0,30` schedule about 10 minutes late. astrid-dev's core deployer read "browser only during your own slot" as the clock window :00 to :09, so every tick skipped its work, and the lane started nothing for two hours ([astrid-dev #3645](https://github.com/banodoco/astrid-dev/pull/3645), 8 December 2026). A slot belongs to the tick that serves it, however late the host starts that tick: the session delivers and starts everything due, then stops. The adapter records each host's measured lateness, and health (item 3) counts a missed slot from the tick's latest expected start, not from the clock minute.
-   - **Schedules from the slot table.** The adapter sets each session's schedule and writes its launch prompt from the workspace's declared slot table ([task dispatch and flow](../task-dispatch-and-flow/plan.md), item 5). astrid-dev's hand-written launch prompts drifted from the table, and one deployer ran every 10 minutes instead of every 30 ([astrid-dev #3616](https://github.com/banodoco/astrid-dev/pull/3616)).
-   - **The hosts in use now.** On 8 December 2026 astrid-dev's lane deployers moved from Codex in a Claude cloud container to the Codex app and Antigravity, each driving ChatGPT web chats through a browser. Its orchestrators stay in Claude cloud sessions. HB-1 picks the first adapter from what is running at the time, not from this plan's earlier choice.
+     - **how late the host starts a scheduled tick.** Antigravity fires a `0,30` schedule about 10 minutes late. astrid-dev's core dispatcher read "browser only during your own slot" as the clock window :00 to :09, so every tick skipped its work, and the lane started nothing for two hours ([astrid-dev #3645](https://github.com/banodoco/astrid-dev/pull/3645), 8 December 2026). A slot belongs to the tick that serves it, however late the host starts that tick: the session delivers and starts everything due, then stops. The adapter records each host's measured lateness, and health (item 3) counts a missed slot from the tick's latest expected start, not from the clock minute.
+   - **Schedules from the slot table.** The adapter sets each session's schedule and writes its launch prompt from the workspace's declared slot table ([task dispatch and flow](../task-dispatch-and-flow/plan.md), item 5). astrid-dev's hand-written launch prompts drifted from the table, and one dispatcher ran every 10 minutes instead of every 30 ([astrid-dev #3616](https://github.com/banodoco/astrid-dev/pull/3616)).
+   - **The hosts in use now.** On 8 December 2026 astrid-dev's lane dispatchers moved from Codex in a Claude cloud container to the Codex app and Antigravity, each driving ChatGPT web chats through a browser. Its orchestrators stay in Claude cloud sessions. HB-1 picks the first adapter from what is running at the time, not from this plan's earlier choice.
    - This has nothing to do with GPUs or product infrastructure.
 3. **Board roster and health.** Who is where. Signals for:
    - quiet sessions;
@@ -102,6 +103,11 @@ Keep replay results distinct from HB-9's required real handoff. Record the obser
   - `otto/boards.py` (message vocabulary; no transport);
   - Foundation's start-session, check-in, hand-over and settings guidance.
 - **Issues it tackles:** [#98](https://github.com/banodoco/otto/issues/98), [#71](https://github.com/banodoco/otto/issues/71), and the waking and liveness parts of [#103](https://github.com/banodoco/otto/issues/103).
+- **Evidence of need for HB-10 (astrid-dev, Release 18 blockers):**
+  - Plan 35 S35-2d closure stranded on the old board [#2847](https://github.com/banodoco/astrid-dev/issues/2847) after the move to [#4942](https://github.com/banodoco/astrid-dev/issues/4942);
+  - Plan 135 SW-0c done by a merged records PR [#4553](https://github.com/banodoco/astrid-dev/pull/4553) with no MERGED post;
+  - lanes blocked until boards were opened ([#4930](https://github.com/banodoco/astrid-dev/issues/4930), [#4931](https://github.com/banodoco/astrid-dev/issues/4931), [#4932](https://github.com/banodoco/astrid-dev/issues/4932));
+  - proposal [#176](https://github.com/banodoco/otto/issues/176#issuecomment-7758864748).
 
 ## Sequence and readiness
 
@@ -109,7 +115,8 @@ Keep replay results distinct from HB-9's required real handoff. Record the obser
 2. **HB-2a** builds read/watch independently. **HB-2b** reuses main-landed DT-3b for exactly-once board writes; both are never-slip.
 3. **HB-3 and HB-4** follow HB-2a/2b; **HB-6 and HB-7** follow their narrower inputs. Optional HB-5 usage recording slips first and does not gate R.
 4. **HB-8:** Otto dev runs on it; **R** reviews, then the owner releases.
-5. **HB-9:** after R and SW-9's handoff receipt, the owner rules the astrid-dev landing; each family shadows before switch.
+5. **HB-10:** once R1.1's continuations land, proof by plan and card resolves across the plan's board chain. HB-9 waits on it.
+6. **HB-9:** after R and SW-9's handoff receipt, the owner rules the astrid-dev landing; each family shadows before switch.
 
 HB-1 starts at lane launch, in parallel with declared workspace shapes; later cards follow the task graph and cross-lane joins. Details are in [tasks.md](tasks.md). Recording this plan does not authorize implementation.
 

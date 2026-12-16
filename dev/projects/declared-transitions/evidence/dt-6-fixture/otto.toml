@@ -1,0 +1,96 @@
+# Otto declaration schema version; the installed package version is separate.
+version = 1
+
+# The Otto release this workspace is written for. CI installs this tag.
+[otto]
+commit = "2c444949cf8a691431345c2199ca7df08ca8b65c"
+tag = "v0.3.0"
+
+[workspace]
+name = "astrid-marketing"
+skill_namespace = "astrid-marketing-"
+
+# Record kinds. The table key is the stable kind; `name` is our word for it.
+
+[kinds.piece]
+# One editorial production (including a Made with Astrid package): projects/<slug>/README.md.
+name = "piece"
+files = ["projects/*/README.md"]
+id = { source = "parent" }
+
+[kinds.project]
+# Work measured in rounds or steps: projects/<slug>/plan.md with inputs.md and
+# tasks.md (Otto's common pack). Loop projects add rounds.md and say
+# **Template:** loop. A project folder holds either a piece or a pack, not both.
+name = "project"
+folder = "projects"
+
+[kinds.series]
+# A recurring format: what we make, length, voice, tone, default channels.
+name = "series"
+files = ["series/*/README.md"]
+id = { source = "parent" }
+
+[kinds.channel]
+# A destination: platform, owner, handle, specs, who may post.
+name = "channel"
+files = ["channels/[a-z]*.md"]
+
+[kinds.campaign]
+# An optional, dated push toward the goal.
+name = "campaign"
+files = ["campaigns/[a-z]*.md"]
+
+# Relations. Links point one way, upward: a piece or project names its series,
+# channels and campaign in its header; a series names its default channels.
+# scripts/workspace.py turns those header lines into these typed edges, so
+# `otto check` fails when a named series, channel or campaign does not exist.
+
+[[relation_kinds]]
+name = "in-series"
+sources = ["piece"]
+targets = ["series"]
+roles = ["member"]
+per_source = "at-most-one"
+per_target = "any"
+
+[[relation_kinds]]
+name = "on-channel"
+sources = ["piece"]
+targets = ["channel"]
+roles = ["planned"]
+per_source = "any"
+per_target = "any"
+
+[[relation_kinds]]
+name = "in-campaign"
+sources = ["piece", "project"]
+targets = ["campaign"]
+roles = ["included"]
+per_source = "at-most-one"
+per_target = "any"
+
+[[relation_kinds]]
+name = "defaults-to"
+sources = ["series"]
+targets = ["channel"]
+roles = ["default"]
+per_source = "any"
+per_target = "any"
+
+# Declared commands (DT-6 trial): one TOML file per command, named rules in the adapter.
+[transitions]
+directory = "transitions"
+rules = "register_transition_rules"
+
+# Workspace code: the header-line reader, local checks and generated views.
+[adapters]
+module = "scripts/workspace.py"
+records = "load_header_links"
+
+[checks]
+register = "register_checks"
+
+[views]
+register = "register_views"
+hint = "run otto views generate"

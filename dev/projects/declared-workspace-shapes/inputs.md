@@ -37,6 +37,8 @@ No claim about live sends, consent or concurrency.
 
 **R1.1/R1.2/R1.4 closures (12 December 2026):** R1.1 closed by actual-witness 17/17 byte parity (evidence/r1-1.md, dispatcher rerun #130/7646124577); R1.2 closed by exact 131-tuple parity (evidence/r1-2.md, #579 at releases/16.md:153); R1.4 closed by shallow baseline fetch ported to the project test file with project baseline a98b7b77 preserved and shallow full discovery 1170 OK (#130/7645718989). R1.3 remains open pending shared D1 candidate identity repeat (version alignment merged c05ae93).
 
+**R1.3 closure (13 December 2026):** proved on the shared D1 candidate (Lead proof https://github.com/banodoco/otto/issues/176#issuecomment-7664256192: candidate `0045114a` tree `0a1999f0`, wheel SHA-256 f546d4897389a7908b183a6f5e77061bc0a975246a3202fc72b94c73cc55c04d, RECORD 4003a1b3edf2c486acb0335f344cbb3ea8a0fd7821c919656aecdcc12d13b55c, installed RECORD 96f9c6e69b713a3b969f2b6010844d913b3a41f8ea4a7be58a168626928345b9; tag v0.5.0 absent, v0.4.0 unchanged; no full-suite or release claim). Recorded by dispatcher per orchestrator GO #130/7664265194; shapes-side alignment itself merged at `c05ae93`.
+
 **Run start:** running since 10 December 2026, under the [boards-and-hosts lane brief](../../releases/dispatch-mechanism/briefs/boards-and-hosts.md) of the [dispatch mechanism release](../../releases/dispatch-mechanism.md), on the owner's launch message. Accountable: `boards-hosts-manager` (board [#130](https://github.com/banodoco/otto/issues/130); run-start link [lane brief](../../releases/dispatch-mechanism/briefs/boards-and-hosts.md)); advisor: `boards-hosts-orchestrator`, session `omp-local-boards-hosts-orchestrator-20261210`.
 
 ## Owner decisions

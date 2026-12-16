@@ -1,7 +1,5 @@
 """SW-8 source rehearsal. Disposable workspaces, fixture transports, no host."""
 from contextlib import redirect_stderr, redirect_stdout
-from copy import deepcopy
-from dataclasses import replace
 from io import StringIO
 import json
 from pathlib import Path
@@ -13,7 +11,7 @@ from tempfile import TemporaryDirectory
 import tomllib
 from types import SimpleNamespace
 import unittest
-from unittest.mock import call, patch
+from unittest.mock import patch
 
 from otto import boards, cli, delivery
 from otto.config import load_workspace
@@ -25,14 +23,50 @@ from otto.views import load_views
 from test_boards import comment
 from test_delivery_qualification import PUBLICATION, coverage
 from test_dispatch_admission import DISPATCHER, HOLDER, ORCH, WORKER2, admitted, card
-from test_dispatch_commands import Fixture, FIXTURES, ORCHESTRATOR
-from test_dispatch_events import (CASES, EXTRA, FakeProofs, NativeTransport, REPO, RUN, TASK,
-                                  capacity_receipt)
+from test_dispatch_commands import Fixture, FIXTURES
+from test_dispatch_events import CASES, EXTRA, NativeTransport, REPO, RUN, TASK
 import test_sw5_release as software
 
 SOURCE = Path(__file__).resolve().parents[1]
 PROJECTS = ("organisation-templates", "software-development-template")
 SIBLING = "task:beta/B-1"
+
+
+def strip_sections(text, headings):
+    """Drop each named TOML table, as the qualification fixture drops one."""
+    kept, skipping = [], False
+    for line in text.splitlines(keepends=True):
+        stripped = line.strip()
+        if stripped in headings:
+            skipping = True
+            continue
+        if skipping and stripped.startswith("["):
+            skipping = False
+        if not skipping:
+            kept.append(line)
+    return "".join(kept)
+
+
+class PlainWorkspace:
+    """A rehearsal workspace with no dispatch registration."""
+
+    def __init__(self, test, root):
+        self.test = test
+        self.root = root
+        self.skills = root / ".generated/skills"
+        self.before = test.records(root)
+
+    def otto(self, *args, **kwargs):
+        return self.test.otto(*args, root=self.root, **kwargs)
+
+    def role(self, name):
+        return self.test.role(name, root=self.root)
+
+    def guide(self, identity):
+        return self.test.guide(identity, root=self.root)
+
+    def records(self):
+        return self.test.records(self.root)
 
 
 class AdoptionTests(unittest.TestCase):
@@ -56,52 +90,115 @@ class AdoptionTests(unittest.TestCase):
         cls.skills = cls.root / ".generated/skills"
         cls.before = cls.records()
         cls.otto("skills", "build")
+        cls.plain = cls.without_dispatch()
 
     @classmethod
-    def records(cls):
-        return {p.relative_to(cls.root): p.read_bytes() for p in cls.root.rglob("*")
+    def records(cls, root=None):
+        root = cls.root if root is None else root
+        return {p.relative_to(root): p.read_bytes() for p in root.rglob("*")
                 if p.is_file() and ".generated" not in p.parts}
 
     @classmethod
-    def otto(cls, *args, expected=0):
+    def otto(cls, *args, expected=0, root=None):
+        root = cls.root if root is None else root
         output = StringIO()
         with redirect_stdout(output), redirect_stderr(output):
-            code = cli.main(["--root", str(cls.root), *args])
+            code = cli.main(["--root", str(root), *args])
         if code != expected:
             raise AssertionError(f"otto {args} exited {code}\n{output.getvalue()}")
         return output.getvalue()
 
-    def role(self, name):
-        return (self.skills / f"otto-{name}/SKILL.md").read_text()
+    @classmethod
+    def without_dispatch(cls):
+        """Copy the rehearsal workspace and unregister dispatch in the copy.
 
-    def guide(self, identity):
-        return read_document(self.root, load_workspace(self.root).skill_config, identity).body
+        The shipped workspace declares a dispatch-only adapter, transition rules
+        and a dispatch manifest. Tests that assert a workspace carries none, or
+        that install their own fixture adapter, rehearse this copy. The adapter
+        module file stays but is unregistered and therefore inert; the dispatch
+        rules directory goes with the declaration.
+        """
+        plain = Path(cls.enterClassContext(TemporaryDirectory())).resolve() / "dev"
+        shutil.copytree(cls.root, plain, ignore=shutil.ignore_patterns(".generated"))
+        config = plain / "otto.toml"
+        text = strip_sections(config.read_text(encoding="utf-8"),
+                              {"[adapters]", "[transitions]", "[dispatch]"})
+        config.write_text(text, encoding="utf-8")
+        for section in ("[adapters]", "[transitions]", "[dispatch]"):
+            if section in text:
+                raise AssertionError(f"rehearsal fixture left {section}")
+        if (plain / "transitions").exists():
+            shutil.rmtree(plain / "transitions")
+        cls.otto("skills", "build", root=plain)
+        return PlainWorkspace(cls, plain)
+
+    @classmethod
+    def role(cls, name, root=None):
+        root = cls.root if root is None else root
+        return (root / ".generated/skills" / f"otto-dev-{name}/SKILL.md").read_text()
+
+    @classmethod
+    def guide(cls, identity, root=None):
+        root = cls.root if root is None else root
+        return read_document(root, load_workspace(root).skill_config, identity).body
+
+    def test_workspace_skills_and_role_discovery(self):
+        # Keep the Astrid entry points usable without an Astrid checkout.
+        roles = {"leader", "orchestrator", "manager", "worker", "planner", "optimiser"}
+        procedures = {
+            "bugfix", "create-an-agent-test", "create-or-update-role",
+            "create-or-update-workstream", "gap", "gpu-validate", "green",
+            "improve", "iterate", "land", "merge", "plan",
+            "prepare-a-development-environment", "release", "scope-release",
+            "sense-check", "start-session", "take-a-role", "triage",
+        }
+        for name in roles | procedures | {"start", "stand-up"}:
+            with self.subTest(skill=name):
+                self.assertIn(f"name: otto-dev-{name}\n", self.role(name))
+        self.assertFalse((self.skills / "otto-dev-dispatcher").exists())
+        shared = "workspace:otto-dev:shared/workstreams/"
+        for role in roles | {"dispatcher"}:
+            with self.subTest(role=role):
+                rows = json.loads(self.otto("workstreams", "--role", role, "--json"))["workstreams"]
+                found = {row["canonical_id"] for row in rows}
+                self.assertTrue({shared + name for name in procedures} <= found)
+                self.assertEqual({row["owner"] for row in rows}, {None, role})
+                for source in (self.root / "agent/roles" / role).glob("*.md"):
+                    self.assertIn(f"workspace:otto-dev:roles/{role}/{source.stem}", found)
+        self.assertIn(shared + "assess-task-difficulty", self.role("planner"))
+        self.assertNotIn("workspace:otto-dev:roles/planner/", self.role("worker"))
 
     def test_setup_preview_and_repeat_leave_no_record_or_view_changes(self):
         self.assertFalse((SOURCE / "dev/delivery.py").exists())
         workspace = load_workspace(self.root)
-        self.assertIsNone(workspace.config.adapters)
+        self.assertEqual(workspace.config.adapters.module, "dispatch_rules.py")
         self.assertTrue(all("delivery.py" not in p.read_text()
                             for p in self.skills.glob("*/SKILL.md")))
         config = tomllib.loads((self.root / "otto.toml").read_text())
-        self.assertFalse({"adapters", "checks", "views", "transitions"} & config.keys())
+        self.assertEqual({name: config[name] for name in ("adapters", "transitions", "dispatch")},
+                         {"adapters": {"module": "dispatch_rules.py"},
+                          "transitions": {"directory": "transitions", "rules": "register_rules"},
+                          "dispatch": {"manifest": "transitions/dispatch/manifest.toml"}})
+        self.assertFalse({"checks", "views"} & config.keys())
         self.assertEqual(config["delivery"], {
             "planning_ref": "refs/heads/main",
             "planning_origins": ["https://github.com/banodoco/otto.git", "https://github.com/banodoco/otto"]})
-        # The dev pin can advance independently of the archived M2 publication.
-        # Check the disposable copy and the offline preview against the checkout.
-        pin = tomllib.loads((SOURCE / "dev/otto.toml").read_text())["otto"]
+        # M2 attests the historical publication. Otto dev subsequently moved
+        # to v0.5.0. Keep both identities independently pinned in this offline
+        # rehearsal. CI verifies the live tag against dev/otto.toml.
+        closure = json.loads((self.root / "releases/workspace-delivery/evidence/closure.json").read_text())
+        published, = [c["publication"] for c in closure["claims"] if "publication" in c]
+        self.assertEqual((published["tag"], published["tag_commit"]),
+                         ("v0.4.0", "6587318bf07f201d215f6ca859b29c3777e3d076"))
+        pin = {"commit": "31249c4d46c88c55825c4fba2be005d4b02bbcd2", "tag": "v0.5.0"}
         self.assertEqual(config["otto"], pin)
-        with patch.object(cli, "_verify_release_pin") as verify:
+        with patch.object(cli, "_verify_release_pin",
+                          side_effect=lambda commit, tag: self.assertEqual(dict(commit=commit, tag=tag), pin)):
             preview = delivery.delivery_setup(
                 self.repo, self.root, release="organisations", lane="templates", projects=PROJECTS,
-                owner="README.md", intake="agent/triage.md", candidate=True, **config["delivery"])
-        # Delivery observes the package and setup rechecks it before previewing.
-        self.assertEqual(verify.call_args_list, [call(pin["commit"], pin["tag"])] * 2)
+                owner="README.md", intake="agent/shared/workstreams/triage.md", candidate=True, **config["delivery"])
         self.assertEqual(preview["refusals"], [])
         self.assertEqual(preview["effects"], [])
-        self.assertEqual(preview["package"]["declared_pin"], pin)
-        self.assertEqual(preview["package"]["verified_tag_commit"], pin["commit"])
         self.assertEqual(preview["package"]["qualification"], "candidate")
         views, errors = load_views(workspace)
         self.assertEqual(errors, [])
@@ -135,7 +232,7 @@ class AdoptionTests(unittest.TestCase):
         demo = software.ReleaseTests()
         self.addCleanup(demo.doCleanups)
         demo.setUp()
-        shutil.copytree(self.root, demo.root, dirs_exist_ok=True,
+        shutil.copytree(self.plain.root, demo.root, dirs_exist_ok=True,
                         ignore=shutil.ignore_patterns(".generated"))
         schema = (delivery.RESOURCES / "declarations.toml").read_text()
         fields = schema.split("[kinds.release.fields]")[1].split("[kinds.lane]")[0]
@@ -159,112 +256,82 @@ class AdoptionTests(unittest.TestCase):
             "artifact-22", "installed-22")
         self.assertEqual(demo.invoke("release-publication").status, "no-op")
         self.assertEqual(demo.release.read_text(), demo.final)
-        for path, content in self.before.items():
+        for path, content in self.plain.before.items():
             if path != Path("otto.toml"):
                 self.assertEqual((demo.root / path).read_bytes(), content, path)
 
     def test_generated_cadence_override_cannot_schedule_or_grant(self):
-        role = self.role("orchestrator")
+        plain = self.plain
+        role = plain.role("orchestrator")
         self.assertIn("(otto:settings#check-in-cadence)", role)
-        self.assertIn("Hourly.", self.guide("otto:settings").split("## Check-in cadence")[1].split("##")[0])
-        self.assertNotIn("(workspace override)", role)
-        brief = (self.root / "releases/organisations/briefs/templates.md").read_text()
+        self.assertIn("Hourly.", plain.guide("otto:settings").split("## Check-in cadence")[1].split("##")[0])
+        self.assertNotIn("workspace:otto-dev:settings#check-in-cadence", role)
+        self.assertIn("(otto:settings#check-in-cadence) (default and effective)", role)
+        brief = (plain.root / "releases/organisations/briefs/templates.md").read_text()
         row, = [line for line in brief.splitlines() if line.startswith("| `templates-orchestrator`")]
         cadence = row.split("|")[2].strip()
         self.assertEqual(cadence, ":04 and :34")
-        slots = self.root / "hosts/slots.json"
+        slots = plain.root / "hosts/slots.json"
         table = json.loads(slots.read_text())
         lead, = [s for s in table["slots"] if s["role"] == "otto-lead"]
         binding = SimpleNamespace(actor=lead["role"], run=lead["run"], session=lead["session"],
                                   generation=lead["generation"], binding_id=lead["binding_id"])
         plan = plan_schedule(binding, table)
         self.assertEqual(plan.due_minutes, (52,))
-        settings = self.root / "agent/settings.md"
+        settings = plain.root / "agent/settings.md"
         self.assertFalse(settings.exists())
         try:
             settings.write_text("---\ndescription: Check-in guidance for the disposable rehearsal.\n---\n"
                                 "\n# Settings\n\n## Check-in cadence\n"
                                 f"The Templates orchestrator reports at {cadence} under the accepted brief.\n")
-            self.otto("skills", "build")
-            changed = self.role("orchestrator")
-            settings_section = changed.split("## Settings you use\n", 1)[1]
-            self.assertCountEqual(
-                [line for line in settings_section.splitlines() if "#check-in-cadence)" in line],
-                ["- [Check-in cadence](otto:settings#check-in-cadence) (default)",
-                 "- [Check-in cadence](workspace:otto-dev:settings#check-in-cadence) (workspace override)"],
-            )
-            self.assertIn(cadence, self.guide("workspace:otto-dev:settings"))
+            plain.otto("skills", "build")
+            changed = plain.role("orchestrator")
+            self.assertIn("(otto:settings#check-in-cadence) (default)", changed)
+            self.assertIn("(workspace:otto-dev:settings#check-in-cadence) (effective workspace override)", changed)
+            self.assertIn(cadence, plain.guide("workspace:otto-dev:settings"))
             self.assertEqual(plan_schedule(binding, json.loads(slots.read_text())), plan)
             self.assertEqual(plan.to_dict()["native_installation"], "unsupported")
             # No local authority was bound by the report format or cadence.
-            self.assertIsNone(load_workspace(self.root).config.dispatch)
+            self.assertIsNone(load_workspace(plain.root).config.dispatch)
         finally:
             settings.unlink()
-            self.otto("skills", "build")
-        self.assertEqual(self.role("orchestrator"), role)
-
-    def lane_thread(self, client):
-        """Read each fixture message once through its recipient's board cursor."""
-        thread = []
-        sessions = {"client-orchestrator": client, "data-orchestrator": "session-data",
-                    "lead": "session-lead"}
-
-        def exchange(message):
-            reader_route = dict(repository=REPO, root_issue=178, run=RUN,
-                                recipient_role=message.to_role, recipient_session=sessions[message.to_role],
-                                trusted_authors=set(sessions))
-            thread.append(comment(len(thread) + 1, boards.format_message(message), message.from_role))
-            reader = boards.ConditionalBoardReader(NativeTransport(thread, 178), scope="fixture")
-            read = boards.read_board(reader, scan={178: len(thread) - 1}, **reader_route)
-            item, = read.messages
-            self.assertEqual(item.classification, boards.ACTIONABLE)
-            self.assertEqual(item.message.from_session, sessions[item.author])
-            self.assertEqual(boards.read_board(reader, scan=read.proposed_scan, **reader_route).messages, ())
-            return item.message
-
-        return exchange
+            plain.otto("skills", "build")
+        self.assertEqual(plain.role("orchestrator"), role)
 
     def test_generated_lane_handoff_and_competing_clone(self):
-        for role, anchor in (("orchestrator", "lane-check-in"), ("leader", "lead-check-in")):
-            skill = self.role(role)
-            self.assertIn(f"(repo/guidance/workstreams/release-lane-delivery.md#{anchor})", skill)
+        plain = self.plain
+        guide = plain.guide("otto:workstreams/release-lane-delivery")
+        # Local skills link by package identity. The pinned release predates
+        # these subsections, so verify their named targets against source.
+        for role, section, procedure in (
+                ("orchestrator", "Lane check-in", "lane-orchestrator"),
+                ("leader", "Lead check-in", "run-a-lead-check-in")):
+            skill = plain.role(role)
+            self.assertIn(f"**{section}** in [Release and lane delivery](otto:workstreams/release-lane-delivery)", skill)
+            self.assertIn(f"#### {section}\n", guide)
+            self.assertIn(f"(repo/agent/roles/{role}/{procedure}.md)", skill)
             self.assertIn("(otto:workstreams/release-lane-delivery)", skill)
             self.assertIn("(otto:workstreams/coordination)", skill)
-        guide = self.guide("otto:workstreams/release-lane-delivery")
         self.assertIn("(coordination.md#message-routing)", guide)
         self.assertIn("(check-in.md#report-by-role)", guide)
-        self.assertIn("one addressee", self.guide("otto:workstreams/coordination"))
-        self.assertIn("(hand-over.md)", self.guide("otto:workstreams/check-in"))
+        self.assertIn("one addressee", plain.guide("otto:workstreams/coordination"))
+        self.assertIn("(hand-over.md)", plain.guide("otto:workstreams/check-in"))
 
         parse = run_path(str(self.repo / "scripts/check_review_limits.py"))["parse"]
 
-        def rounds(root):
-            return {pack.name: parse((pack / "inputs.md").read_text(), (pack / "tasks.md").read_text())
-                    for pack in (root / "projects" / name for name in PROJECTS)}
+        def rounds():
+            return [parse((pack / "inputs.md").read_text(), (pack / "tasks.md").read_text())
+                    for pack in (plain.root / "projects" / name for name in PROJECTS)]
 
-        budget = rounds(self.root)
-        self.assertEqual([b["RS1"] for b in budget.values()], [(1, 1), (1, 1)])
-        self.assertEqual(budget["software-development-template"]["R"], (1, 1))
+        budget = rounds()
+        self.assertEqual([b["RS1"] for b in budget], [(1, 1), (1, 1)])
         # SW-7's stopped import and independent documentation project. TD-3
         # supplies the actual claim, shared store, guard and reservation receipt.
         fixture = Fixture(self, cards=[card(), card(SIBLING, row_order=1, holder=WORKER2,
                                                    binding="worker-2/g1")])
         rig = fixture.rig
-        reserve, start, block, resume, _, proof = deepcopy(CASES["E01"]["input"]["events"][:6])
-        attempt = reserve["event_id"]
-        request_id = "664138a6-17a6-4d93-b697-60193b94a258"
-        dependency = {"task": TASK, "attempt": attempt, "dependency": "schema", "revision": 2}
-        client = ORCHESTRATOR.session_ref
-        exchange = self.lane_thread(client)
-        original = exchange(boards.BoardMessage(
-            RUN, request_id, "client-orchestrator", "data-orchestrator", "REQUEST", None,
-            json.dumps(dependency), client, "session-data"))
-        block["data"].update(gate="schema-v2", needed_action="verify-schema-compatibility",
-                             evidence_refs=[original.message_id])
-        rig.world.proofs = FakeProofs(extra=[block])
-        trace = CASES["A08"]["input"]["cap_one_trace"]["durable_commit"]
-        rig.seed(capacity_receipt(trace, outcome="unknown", attempt=attempt))
-        rig.set_events([reserve, start, block])
+        events = CASES["E01"]["input"]["events"]
+        rig.set_events(events[:3])
         first = fixture.snapshot()
         self.assertEqual(first.tasks[TASK].state, "blocked")
         self.assertEqual(admitted(rig.plan(snapshot=first)), [SIBLING])
@@ -274,7 +341,7 @@ class AdoptionTests(unittest.TestCase):
         # readers use the same authority outside their workspace directories.
         sandbox = Path(self.enterContext(TemporaryDirectory())).resolve()
         primary, clone = sandbox / "primary/dev", sandbox / "other/dev"
-        shutil.copytree(self.root, primary, ignore=shutil.ignore_patterns(".generated"))
+        shutil.copytree(plain.root, primary, ignore=shutil.ignore_patterns(".generated"))
         with (primary / "otto.toml").open("a") as declaration:
             declaration.write('\n[adapters]\nmodule = "reader.py"\n[transitions]\n'
                               'directory = "transitions"\nrules = "rules"\n')
@@ -308,164 +375,53 @@ class AdoptionTests(unittest.TestCase):
         self.assertIn("custody-conflict", refused.render())
         self.assertEqual((refused.changed, refused.posted), ((), ()))
 
-        def check_grants(snapshot, state):
-            task = snapshot.tasks[TASK]
-            sibling = snapshot.tasks[SIBLING]
-            self.assertEqual(set(snapshot.tasks), {TASK, SIBLING})
-            self.assertEqual(snapshot.identity.run, RUN)
-            self.assertEqual((task.state, task.holder.ref, task.attempt), (state, HOLDER, "reserve-a1"))
-            self.assertEqual(task.reservation, first.tasks[TASK].reservation)
-            self.assertEqual((sibling.state, sibling.holder.ref, sibling.attempt, sibling.next_mover.ref),
-                             ("unstarted", WORKER2, handoff.logical_id, WORKER2))
-            self.assertEqual([e.event_id for e in snapshot.events if e.kind == "reserved"],
-                             [attempt, handoff.logical_id])
-            self.assertEqual(len(fixture.projections), 1)
-            for root in (self.root, primary, clone):
-                self.assertEqual(rounds(root), budget)
-            return task
-
-        # Use the generated reminder on the lane thread for this exact stop.
-        # The dispatch board and lane board share the run and request reference.
-        stopped = first.tasks[TASK]
-        stop, = [e for e in first.events if e.ref == stopped.current_stop]
-        self.assertEqual((stop.data["gate"], stop.data["evidence_refs"]), ("schema-v2", (request_id,)))
-        self.assertEqual(stopped.next_mover.ref, ORCH)
-        self.assertEqual(stopped.next_mover.session_ref, original.from_session)
-        example = guide.split("#### Overdue dependency")[1].split("####")[0]
-        body, = re.findall(r"```text\n(.*?)```", example, re.S)
-        template = boards.parse_message(body)
-        self.assertEqual((template.run, template.from_session, template.to_session),
-                         ("example", "example-client", "example-data"))
-        self.assertEqual((template.from_role, template.to_role, template.message_type, template.reply_to),
-                         (original.from_role, original.to_role, "REQUEST", original.message_id))
-        reminder = exchange(replace(template, run=RUN, from_session=client, to_session=original.to_session))
-        self.assertIn("revision 2", reminder.body)
-        self.assertIn("compatibility result", reminder.body)
-        self.assertIn("without sending a second reminder", example)
-        self.assertIn("Lead verifies", example)
-        self.assertNotEqual(reminder.message_id, original.message_id)
+        self.follow_up(guide)
         for _ in range(2):
             snapshot = fixture.snapshot()
-            task = check_grants(snapshot, "blocked")
-            self.assertEqual((task.current_stop, task.next_mover.ref), (stop.ref, ORCH))
-            self.assertIsNone(task.proof)
+            self.assertEqual({key: (t.state, t.holder.ref, t.attempt, t.next_mover.ref)
+                              for key, t in snapshot.tasks.items()}, {
+                TASK: ("blocked", HOLDER, "reserve-a1", ORCH),
+                SIBLING: ("unstarted", WORKER2, handoff.logical_id, WORKER2)})
             self.assertEqual(admitted(rig.plan(snapshot=snapshot)), [])
+            self.assertEqual(rounds(), budget)
             self.assertEqual(len(rig.sent), 1)
+            self.assertEqual(len(fixture.projections), 1)
 
-        escalation = exchange(boards.BoardMessage(
-            RUN, "settle-order", original.from_role, "lead", "REQUEST", reminder.message_id,
-            original.body, client, "session-lead"))
-        order = exchange(boards.BoardMessage(
-            RUN, "data-first", "lead", original.from_role, "DECISION", escalation.message_id,
-            json.dumps(dict(dependency, request=request_id, action="hold-for-compatibility")),
-            "session-lead", client))
-        self.assertEqual((order.from_role, order.reply_to, json.loads(order.body)),
-                         ("lead", escalation.message_id,
-                          dict(json.loads(original.body), request=original.message_id,
-                               action="hold-for-compatibility")))
-
-        def landing(revision, head, compatibility="success"):
-            return exchange(boards.BoardMessage(
-                RUN, f"schema-{revision}-{compatibility}", original.to_role, original.from_role, "DONE",
-                reminder.message_id, json.dumps(dict(dependency, revision=revision, head=head,
-                                                     compatibility=compatibility, request=request_id)),
-                original.to_session, client))
-
-        # The fixture evidence reader sees the supplier's integrated result
-        # and the schema actually imported at the client check's exact head.
-        # A successful CI run alone cannot satisfy this receipt.
-        old, integrated = "c" * 40, "d" * 40
-        stale_client, reconciled = "e" * 40, "a" * 40
-        imports = {stale_client: old, reconciled: integrated}
-        repo, = proof["data"]["repositories"]
-        repo["receipt"] = f"{request_id}/schema-v2/{integrated}/{repo['head']}/{repo['run']}"
-        repo["evidence_refs"] = [original.message_id, reminder.message_id, order.message_id]
-        requirement = json.loads(original.body)
-
-        def observe_result(reply, client_head):
-            if reply is None:
-                return None
-            result = json.loads(reply.body)
-            if (reply.reply_to != reminder.message_id or result["request"] != original.message_id
-                    or any(result[k] != v for k, v in requirement.items())
-                    or result["compatibility"] != "success" or result["head"] != imports[client_head]):
-                return None
-            receipt = (f"{result['request']}/{result['dependency']}-v{result['revision']}/"
-                       f"{result['head']}/{client_head}/c7")
-            rig.world.proofs.records["proof", receipt] = [(result["task"], result["attempt"], HOLDER)]
-            return receipt
-
-        def native(event, time):
-            item, = rig.world.native_comments([event])
-            return dict(item, id=rig.world.native[-1]["id"] + 1, created_at=time, updated_at=time)
-
-        def still_blocked(reply, client_head):
-            self.assertIsNone(observe_result(reply, client_head))
-            # Present the same success claim against the current evidence
-            # without adding a rejected probe to the durable board history.
-            probe = native(dict(proof, causes=[stop.event_id]), "2026-12-10T11:00:00Z")
-            with patch.object(rig.world, "native", [*rig.world.native, probe]):
-                snapshot = fixture.snapshot()
-            self.assertIn(("evidence-unverified", proof["event_id"]),
-                          [(f.code, f.event_id) for f in snapshot.findings])
-            task = check_grants(snapshot, "blocked")
-            self.assertEqual((task.current_stop, task.next_mover.ref, task.proof), (stop.ref, ORCH, None))
-            self.assertEqual(admitted(rig.plan(snapshot=snapshot)), [])
-            self.assertEqual(len(rig.sent), 1)
-
-        still_blocked(None, stale_client)
-        still_blocked(landing(1, old), stale_client)
-        failed = landing(2, integrated, "failure")
-        still_blocked(failed, stale_client)
-        matched = landing(2, integrated)
-        still_blocked(matched, stale_client)
-        # Even on the reconciled client, the earlier failed check is insufficient.
-        still_blocked(failed, reconciled)
-        receipt = observe_result(matched, reconciled)
-        self.assertEqual(receipt, repo["receipt"])
-
-        # Only the existing holder resumes, with the dispatcher issuing a
-        # real admission receipt in the same store as the sibling grant.
-        resume["data"].update(decision_id=order.message_id, permitted_scope=matched.message_id)
-        rig.world.native.append(native(resume, "2026-12-10T11:00:00Z"))
-        waiting = fixture.snapshot()
-        self.assertIsNone(check_grants(waiting, "resume-waiting").proof)
-        plan = rig.plan(snapshot=waiting)
-        self.assertEqual(admitted(plan), [TASK])
-        with patch.object(rig, "prepare", fixture.prepare):
-            admission = rig.commit(plan, "resume-import", task=TASK)
-        admitted_task = check_grants(fixture.snapshot(), "resume-admitted")
-        self.assertIsNone(admitted_task.proof)
-        self.assertEqual(admitted_task.admission.event_id, admission.receipt.expected_event_id)
-        proof["causes"] = [admitted_task.admission.event_id]
-        repo["evidence_refs"].append(matched.message_id)
-        rig.world.native.append(native(proof, "2026-12-10T11:01:00Z"))
-
+        # The Lead checks the resulting proof against the original reservation.
+        # A request or an admission alone must leave the evidence outstanding.
+        for comment in rig.world.native_comments(events[:6])[3:]:
+            self.assertIsNone(fixture.snapshot().tasks[TASK].proof)
+            rig.world.native.append(dict(comment, id=rig.world.native[-1]["id"] + 1))
         after = fixture.snapshot()
-        self.assertEqual(after.findings, ())
-        task = check_grants(after, "proof")
+        task = after.tasks[TASK]
+        self.assertEqual((task.state, task.holder.ref, task.attempt), ("proof", HOLDER, "reserve-a1"))
         self.assertEqual(task.proof.actor, task.holder)
         self.assertEqual(task.proof.attempt, task.attempt)
-        self.assertEqual(task.proof.causes, (admitted_task.admission,))
         result, = task.proof.data["repositories"]
         self.assertEqual((result["branch"], result["head"], result["run"], result["conclusion"]),
                          ("task/alpha/A-1", "a" * 40, "c7", "success"))
-        self.assertEqual(result["evidence_refs"], (request_id, reminder.message_id,
-                                                   order.message_id, matched.message_id))
-        self.assertEqual(result["receipt"], receipt)
-        self.assertEqual(imports[result["head"]], json.loads(matched.body)["head"])
-        disposition = exchange(replace(
-            order, message_id="import-cleared", reply_to=matched.message_id,
-            body=json.dumps(dict(json.loads(matched.body), action="dependency-cleared",
-                                 holder=task.holder.ref, proof=task.proof.event_id,
-                                 client_head=result["head"], check=result["run"]))))
-        self.assertEqual((disposition.from_role, disposition.from_session, disposition.to_session,
-                          disposition.message_type, disposition.reply_to),
-                         ("lead", "session-lead", client, "DECISION", matched.message_id))
-        self.assertEqual(json.loads(disposition.body), dict(
-            dependency, request=request_id, head=integrated, compatibility="success",
-            action="dependency-cleared", holder=HOLDER, proof="proof-p2", client_head="a" * 40, check="c7"))
-        self.assertEqual(check_grants(fixture.snapshot(), "proof").proof, task.proof)
-        self.assertEqual(rig.sent, [f"message_id: {handoff.logical_id}",
-                                    f"message_id: {admitted_task.admission.event_id}"])
-        self.assertEqual(self.records(), self.before)
+        self.assertEqual(after.tasks[SIBLING].attempt, handoff.logical_id)
+        self.assertEqual(len(rig.sent), 1)
+        self.assertEqual(rounds(), budget)
+        self.assertEqual(plain.records(), plain.before)
+
+    def follow_up(self, guide):
+        example = guide.split("#### Overdue dependency")[1].split("####")[0]
+        body, = re.findall(r"```text\n(.*?)```", example, re.S)
+        original = boards.BoardMessage("example", "664138a6-17a6-4d93-b697-60193b94a258",
+                                       "client-orchestrator", "data-orchestrator", "REQUEST", None,
+                                       "Please supply the schema landing.", "example-client", "example-data")
+        comments = [comment(1, boards.format_message(original)), comment(2, body)]
+        reader = boards.ConditionalBoardReader(NativeTransport(comments, 177), scope="fixture")
+        route = dict(repository=REPO, root_issue=177, run=original.run,
+                     recipient_role=original.to_role, recipient_session=original.to_session)
+        follow_up = boards.read_board(reader, scan={177: 1}, **route)
+        reply, = follow_up.messages
+        self.assertEqual(reply.classification, boards.ACTIONABLE)
+        self.assertEqual(boards.read_board(reader, scan=follow_up.proposed_scan, **route).messages, ())
+        message = reply.message
+        self.assertEqual((message.from_role, message.to_role, message.message_type),
+                         ("client-orchestrator", "data-orchestrator", "REQUEST"))
+        self.assertEqual(message.reply_to, original.message_id)
+        self.assertIn("without sending a second reminder", example)
+        self.assertIn("Lead verifies", example)

@@ -57,6 +57,9 @@ flowchart TD
 
 ## Beyond the current releases
 
+- **[Managed workers](managed-workers.md)** has one queued [fleet operations lane](managed-workers/briefs/fleet-operations.md) for recoverable issue-driven work. Start with a two-worker Astrid rehearsal and repeat in Otto dev. Unscheduled. No change to release order, current capacity or consumer decisions.
+
+- **[Workspace environments](../projects/workspace-environments/plan.md)** is a proposed follow-up for the next Templates planning pass. Compare HB-3/4/6, TM-4/5 and SW-7/8 evidence with the fresh SW-10 run when available. Resolve any remaining gaps in machine preparation separately. This adds no dependency to D1, D2, T1 or Astrid's rollout. See the [consumer split](../projects/astrid-dev-adoption/plan.md#environment-handoff).
 - **Proposed after the shared template is proven.** [Independent organisation templates](../projects/independent-organisation-templates/plan.md) would let teams author their own local model or maintain a fork independently. This work has no release assignment and does not gate T1.
 - **Deferred by the owner on 8 December.** Revisit [workspace management](../projects/workspace-management/plan.md), [guided organisation design](../projects/guided-organisation-design/plan.md) and [external template distribution (TM-6)](../projects/organisation-templates/tasks.md) when there are more than about three workspaces. All three remain outside any release.
 

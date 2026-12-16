@@ -8,7 +8,7 @@
 
 **Owner:** POM
 
-**Release lead:** `otto-lead`, assigned by the owner on 11 December 2026 to local Codex session `01a266a8-eb22-7473-9da7-e8481d46a161`. The [outgoing OMP Lead released the role and cancelled its hourly schedule](https://github.com/banodoco/otto/issues/174#issuecomment-7633545314). The [incoming Lead acknowledged the transfer](https://github.com/banodoco/otto/issues/174#issuecomment-7633564116) at main `4b569fd5c6adadea06e66164f805c4b4fd104973`. The owner retains all existing holds. The original launch instructions below are historical.
+**Release lead:** `otto-lead`, appointed by the owner on 13 December 2026 to cloud Claude Code session `session_011EzfW3AaaEnc8tuH4AHCG4`. The [outgoing Codex Lead (`01a266a8-eb22-7473-9da7-e8481d46a161`) released the role and deleted its schedules](https://github.com/banodoco/otto/issues/174#issuecomment-7665162612). The [incoming Lead acknowledged sole custody](https://github.com/banodoco/otto/issues/174#issuecomment-7665248891) at main `b64d2060daf264c224157d8b37f7580b28068f9f`. Only the Lead moved: the three orchestrators and dispatchers stay on the owner's computer. The owner retains all existing holds. The original launch instructions below are historical.
 
 **Board:** [#174](https://github.com/banodoco/otto/issues/174), active for the owner-launched Lead.
 

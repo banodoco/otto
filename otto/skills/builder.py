@@ -329,11 +329,22 @@ def render_skill(doc: AgentDocument, root: Path, *, config: SkillConfig | None =
                  inventory: tuple[AgentDocument, ...] | None = None) -> str:
     if not doc.skill or doc.skill_name is None:
         raise ValueError(f"{doc.relative}: not opted in as a skill")
-    from dataclasses import replace
-    content = _rewrite_links(doc, doc.root or Path(root).resolve(), inventory=inventory)
-    if doc.origin == "otto" and doc.kind == "role" and inventory is not None:
-        from otto.workstreams import render_role_document
-        content = render_role_document(replace(doc, body=content), inventory)
+    if doc.kind in {"role", "workstream"}:
+        from otto.config import load_skill_config
+        from otto.workstreams import render_guidance
+        root = Path(root).resolve()
+        if config is None and (root / "otto.toml").is_file():
+            config = load_skill_config(root)
+        if config is None:
+            config = SkillConfig(doc.namespace, doc.source_root, Path(".generated/skills"))
+        if inventory is None:
+            inventory = discover_documents(root, config, include_replaced=True)
+            doc = documents._lookup(inventory, doc.canonical_id)
+        if not doc.effective or not doc.skill:
+            raise ValueError(f"{doc.canonical_id}: not a selected skill")
+        content = render_guidance(doc, inventory, root, config, portable=False)
+    else:
+        content = _rewrite_links(doc, doc.root or Path(root).resolve(), inventory=inventory)
     header = ""
     if doc.origin == "otto":
         header = f"<!-- Generated from {doc.canonical_id}; Otto {doc.package_version}. -->\n\n"

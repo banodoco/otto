@@ -2022,7 +2022,7 @@ class AcceptanceRequestRecoveryCases(unittest.TestCase):
 
 
 class ImportedBehaviorTests(unittest.TestCase):
-    def test_task_ready_lane_and_free_read_the_deployer_line_end_to_end(self):
+    def test_task_ready_lane_and_free_read_the_dispatcher_line_end_to_end(self):
         rig = Rig(self, raw=raw_manifest(starts=1))
         args = cli._parser().parse_args(["task", "ready", "lane:alpha", "--free", "--json"])
         self.assertTrue(args.free)

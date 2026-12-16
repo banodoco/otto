@@ -9,6 +9,8 @@ Read the [workspace README](../README.md), [vision](../vision.md) and [strategy]
 
 For the four workspace delivery projects, start with the [release master](../releases/workspace-delivery.md), then its [lane brief](../releases/workspace-delivery/briefs/workspace-delivery.md) and pinned execution bootstrap. They bind the complete release → lane → project → task workflow to Otto paths, boards, branches and proof. Delivery RD-7 reruns the completed import/adoption on these existing projects. The owner carried the bootstrap's retirement to the organisations release's SW-7 (6 December 2026), which retires it only after equivalent inherited guidance and handoff proof.
 
+New managed projects inherit the [managed model defaults](../managed-models.toml). From the Otto root, run `python3 -B -m otto.managed_models --root dev` before preparing the run. Use the [Fleet Operations procedure](../releases/managed-workers/orchestrator.md) for the Astrid handoff.
+
 ## What lives here
 
 The direction says where we are going; a gap says what is in the way. A project has a bounded outcome; its plan explains the approach and its tasks divide up the work. An issue brings something to our attention; a board carries messages between sessions. A grouping, such as a campaign or release, connects projects around a larger outcome only when needed.
@@ -17,21 +19,17 @@ Read [otto.toml](../otto.toml) for the actual names and paths of the records. Th
 
 Our local names are plan → plan; task → task; issue → issue; board → board; grouping → release, with lanes coordinating projects. Tasks remain cards inside canonical project packs. A release can be prepared before its lanes; a declared lane needs a release and projects, while unassigned backlog projects remain valid. Full active-run and qualification guards are delivery-project work; the current graph check proves structure only.
 
-Use [triage](triage.md) for issue intake. Keep decisions and task progress in their project files; a board can point to them but is not their home. Refresh the README's now view with `otto views generate` after changing records.
+Use [triage](shared/workstreams/triage.md) for issue intake. Keep decisions and task progress in their project files; a board can point to them but is not their home. Refresh the README's now view with `otto views generate` after changing records.
 
 For a proposed change to an existing project, follow [the strategy’s amendment procedure](../strategy.md#keep-plans-usable-as-work-changes). When the installed pin predates the skill, read `guidance/workstreams/amend-plan.md` at the accepted Otto repository revision.
 
 ## Get the guidance
 
-Otto's shared roles, workstreams, glossary and operating contract come with the installed Otto version. Read them there. To locate them even without an Otto checkout, run this with Python from the environment in which Otto is installed:
+Read the [operating contract](otto:operating-contract), [settings](otto:settings) and [role directory](README.md). Use [Take a role](shared/workstreams/take-a-role.md) to resolve an assignment or [Start a session](shared/workstreams/start-session.md) to brief a new holder. Preserve the governing release, lane and any explicitly bound execution procedure.
 
-~~~sh
-python3 -c 'from otto.templates import PACKAGE_ROOT; print(PACKAGE_ROOT / "guidance")'
-~~~
+For new work, [assess the gap](shared/workstreams/gap.md), [plan a project](shared/workstreams/plan.md) or [scope a release](shared/workstreams/scope-release.md). For an existing change, [prepare the checkout](shared/workstreams/prepare-a-development-environment.md), [iterate](shared/workstreams/iterate.md) and [verify the result](shared/workstreams/green.md). For the setup interview, use [Stand-up](stand-up.md).
 
-Read `stand-up.md` in that directory for the interview, `principles.md` for the reasons behind the rules, `operating-contract.md` for the rules, `glossary.md` for terms, the appropriate document under `roles/` for your assigned role, and its linked procedures under `workstreams/`. Follow links relative to the actual guidance files, not this workspace.
-
-For this workspace's local agent documents, run `otto skills build` from the workspace. If authorized to install them for your agent, run `otto skills install --destination <directory>` with its actual skill directory. You can instead read the local source files under the configured agent source root (initially `agent/`) or read the generated `SKILL.md` directly when the agent does not list it. `otto workstreams --role <role> --search <words>` searches the effective inherited and configured local guidance. No installation or role change is implied by reading these files.
+From the Otto repository root run `python3 -m otto.cli --root dev guidance list` for the installed and local inventory, or `python3 -m otto.cli --root dev workstreams --role worker` with the assigned role. Use `guidance show` with a qualified identity to read a specific document. The [catalogue](README.md) explains skill publication and discovery.
 
 ## The rules also apply to non-code work
 

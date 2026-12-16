@@ -32,6 +32,10 @@ The [workspace delivery release](../releases/workspace-delivery.md) closed with 
 
 ## Queued follow-up
 
+[Fleet operations](../releases/managed-workers/briefs/fleet-operations.md) groups [managed worker startup](managed-worker-startup/plan.md), [shared GitHub reads](shared-github-reads/plan.md), [main and subagent log backup](session-log-backup/plan.md), [session history and recovery](session-history-and-recovery/plan.md), [managed worker retirement](managed-worker-retirement/plan.md), [AWS worker environment](aws-worker-environment/plan.md) and [Astrid Dev implementation and qualification](fleet-qualification/plan.md). The [release](../releases/managed-workers.md) uses Astrid as the first integration case. Adoption stays in the consumer release.
+
+**[Workspace environments](workspace-environments/plan.md)** asks whether a particular machine can run the assigned work. Compare the host, skill and template evidence before building anything. The [Astrid handoff](astrid-dev-adoption/plan.md#environment-handoff) records which parts can move today and which must stay local. No release or lane is allocated.
+
 **Proposed.** After the shared template proves itself, [independent organisation templates](independent-organisation-templates/plan.md) would demonstrate a locally authored template and a fork that works without its original template. The [programmatic dispatcher proposal #304](https://github.com/banodoco/otto/pull/304) and [bounded autonomy draft #287](https://github.com/banodoco/otto/pull/287) are separate draft PRs. The [approved development handoff](https://github.com/banodoco/otto/issues/174#issuecomment-7652672524) uses the installed dispatcher while its upstream PR remains open. Neither draft adds a project to the current lane queues.
 
 **Deferred.** [Workspace management](workspace-management/plan.md) would show due and blocked work across workspaces. [Guided organisation design](guided-organisation-design/plan.md) would help a team choose a structure from its actual work. External template distribution remains deferred as [TM-6 in organisation templates](organisation-templates/tasks.md).

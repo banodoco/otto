@@ -164,7 +164,7 @@ roles = ["manager"]
 source = "test/authority.md#note-set"
 ```
 
-With fixture state `actor = (manager, sess-2)`, `allowed_actors = [(manager, sess-1)]`: Gate `authority-denied` located at `test/authority.md#note-set` and the declaration, exit 1, **zero writes or posts**. A role outside `roles` (e.g. `(deployer, sess-1)` against the same block) is the same Gate. With fixture state reporting no actor, the Gate is `authority-unresolved` instead, with the same zero-effect outcome.
+With fixture state `actor = (manager, sess-2)`, `allowed_actors = [(manager, sess-1)]`: Gate `authority-denied` located at `test/authority.md#note-set` and the declaration, exit 1, **zero writes or posts**. A role outside `roles` (e.g. `(dispatcher, sess-1)` against the same block) is the same Gate. With fixture state reporting no actor, the Gate is `authority-unresolved` instead, with the same zero-effect outcome.
 
 **Trace C — valid recorded actor.** The same declaration with `actor = (manager, sess-1)`: the actor is in `allowed_actors` and its role is in `roles`, so the authority step passes; the `set-note` effect preflights and applies once, the receipt exits 0, and a retry is the existing idempotent no-op.
 
@@ -412,7 +412,7 @@ key_mode = "task-id"
 [authority]
 actor = { state = "actor" }
 allowed = { state = "allowed_actors" }
-roles = ["manager", "deployer", "orchestrator"]
+roles = ["manager", "dispatcher", "orchestrator"]
 source = "agent/roles/manager/chatgpt-chats.md#start"
 
 [[guards]]
@@ -598,7 +598,7 @@ key_mode = "task-id"
 [authority]
 actor = { state = "actor" }
 allowed = { state = "allowed_actors" }
-roles = ["manager", "deployer", "orchestrator"]
+roles = ["manager", "dispatcher", "orchestrator"]
 source = "agent/shared/workstreams/close-task.md#steps"
 
 [[guards]]
@@ -612,7 +612,7 @@ id = "holder-and-review-stop"
 rule = "dev.accept-holder"
 inputs = { card = { binding = "card" } }
 satisfied_by = ["dev.earlier-holder"]
-source = "agent/roles/deployer.md#authority"
+source = "agent/roles/dispatcher.md#authority"
 
 [[guards]]
 id = "proof-and-all-repositories"

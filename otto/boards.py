@@ -4,7 +4,7 @@ Parsing only describes a message. It does not authenticate a sender, grant
 permission to act, deduplicate messages, or implement a mailbox transport.
 """
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 import hashlib
@@ -133,6 +133,90 @@ def validate_body_form(message: "BoardMessage", *,
     return fields
 
 
+# HB-2d (issue #346): GO, RESERVE and RELEASE name their task in the body
+# form's `task:` field. Descriptive text there ("Transitions GO of 11:41
+# UTC") cannot be matched to a lane, so a write must refuse it and name the
+# bare-row-ID rule instead.
+_TASK_FIELD_TYPES = frozenset({"GO", "RESERVE", "RELEASE"})
+_BARE_TASK_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9]*(?:[.-][A-Za-z0-9]+)*")
+_TASK_RULE = ("task: must hold one bare row ID of an existing task row in the "
+              "named project's tasks.md (for example 'HB-2d'); descriptive text "
+              "belongs in the body prose")
+
+
+def _refuse_task_value(message_type: str, value: str, detail: str):
+    raise BoardFormatError(f"{message_type} task {value!r} {detail}: {_TASK_RULE}")
+
+
+def _declared_task_value(message: "BoardMessage", extra_types) -> str | None:
+    """The canonical block's task value for a task-bearing type, else None."""
+    if message.message_type not in _TASK_FIELD_TYPES:
+        return None
+    form = body_form_registry(extra_types).get(message.message_type)
+    if form is None or "task" not in form.required_fields:
+        return None
+    if not isinstance(message.body, str):
+        return None
+    for line in message.body.splitlines():
+        if not line.strip():
+            break
+        name, sep, value = line.partition(":")
+        if sep and name == "task":
+            return value.strip()
+    return None
+
+
+def validate_task_field(message: "BoardMessage", fields: Mapping[str, str] | None,
+                        known_task_ids: Iterable[str] | None) -> str | None:
+    """Refuse a GO/RESERVE/RELEASE whose task is not a bare existing row ID.
+
+    Message types without a task field are unchanged. `known_task_ids` are
+    the row IDs read from the named project's tasks.md at write time; when
+    none are supplied a task-bearing write cannot be verified and refuses.
+    """
+    if message.message_type not in _TASK_FIELD_TYPES or fields is None or "task" not in fields:
+        return None
+    value = fields["task"]
+    if not value:
+        _refuse_task_value(message.message_type, value, "is empty")
+    if not _BARE_TASK_ID.fullmatch(value):
+        _refuse_task_value(message.message_type, value, "is not a bare row ID")
+    if known_task_ids is None:
+        _refuse_task_value(message.message_type, value,
+                           "cannot be verified because no existing task row IDs were supplied")
+    if value not in set(known_task_ids):
+        _refuse_task_value(message.message_type, value,
+                           "does not name an existing task row")
+    return value
+
+
+def task_row_ids_from_text(text: str) -> set[str]:
+    """Row IDs from the first cell of each task table row in a tasks.md text."""
+    ids = set()
+    for line in text.splitlines():
+        if not line.lstrip().startswith("|"):
+            continue
+        cells = line.split("|")
+        if len(cells) < 3:
+            continue
+        cell = cells[1].strip().lstrip("*`").strip()
+        token = cell.split(maxsplit=1)[0].rstrip("*`") if cell else ""
+        if token and token not in {"Task", "Unit"} and _BARE_TASK_ID.fullmatch(token):
+            ids.add(token)
+    return ids
+
+
+def collect_task_row_ids(paths: Iterable[Path | str]) -> set[str]:
+    """Existing row IDs read from the given tasks.md files at write time."""
+    ids = set()
+    for path in paths:
+        try:
+            ids.update(task_row_ids_from_text(Path(path).read_text(encoding="utf-8")))
+        except OSError:
+            continue
+    return ids
+
+
 # One header layout for both serialization and parsing. The session fields
 # retain the routing information used by existing multi-session mailboxes.
 _HEADER = (
@@ -230,6 +314,14 @@ def format_message(message: BoardMessage, *, extra_types: Mapping[str, str] | No
     _validate_header(header, extra_types)
     if not isinstance(message.body, str):
         raise BoardFormatError("board message body must be text")
+    # HB-2d: a present task value on GO/RESERVE/RELEASE must at least be a
+    # bare row ID; existence against the named project is checked on post.
+    task_value = _declared_task_value(message, extra_types)
+    if task_value is not None:
+        if not task_value:
+            _refuse_task_value(message.message_type, task_value, "is empty")
+        if not _BARE_TASK_ID.fullmatch(task_value):
+            _refuse_task_value(message.message_type, task_value, "is not a bare row ID")
     return "\n".join(f"{key}: {value}" for key, value in header.items()) + "\n\n" + message.body
 
 
@@ -238,7 +330,8 @@ def format_message(message: BoardMessage, *, extra_types: Mapping[str, str] | No
 def post_message(repository: str, issue: int, message: BoardMessage, *,
                  run: str, actor: str, actor_session: str,
                  extra_types: Mapping[str, str] | None = None,
-                 reconcile: bool = False, logical_board: str | None = None):
+                 reconcile: bool = False, logical_board: str | None = None,
+                 task_row_ids: Iterable[str] | None = None):
     """Prepare a checked logical board comment with a stable message ID.
 
     The caller supplies its authorized exact board/run and actor binding;
@@ -252,7 +345,8 @@ def post_message(repository: str, issue: int, message: BoardMessage, *,
     _validate_header_value("expected actor", actor)
     _validate_header_value("expected actor session", actor_session)
     body = format_message(message, extra_types=extra_types)
-    validate_body_form(message, extra_types=extra_types)
+    fields = validate_body_form(message, extra_types=extra_types)
+    validate_task_field(message, fields, task_row_ids)
     if message.run != run:
         raise BoardFormatError("board post run must match the authorized run")
     if message.from_role != actor or message.from_session != actor_session:
@@ -687,6 +781,63 @@ def resolve_segments(reader: ConditionalBoardReader, *, repository: str,
         predecessor, current = current, forward["issue"]
 
 
+def resolve_plan_segments(reader: ConditionalBoardReader, *, repository: str,
+                          root_issue: int, run: str,
+                          logical_board: str | None = None,
+                          ) -> tuple[tuple[int, dict], ...]:
+    """Return the plan's whole board chain, earliest to latest.
+
+    `resolve_segments` walks successors from the configured root, so it finds
+    R1.1 cap continuations. A lane or release move instead leaves the earlier
+    board linked forward to the new root: walk exact predecessor links back to
+    it and verify each reciprocal successor link. Both directions use the
+    same cached reader, so no segment is fetched twice.
+    """
+    forward = resolve_segments(reader, repository=repository, root_issue=root_issue,
+                               run=run, logical_board=logical_board)
+    segments = list(forward)
+    visited = {number for number, _ in segments}
+    board = logical_board
+    if board is None:
+        for _, issue in segments:
+            link = _continuation_link(issue.get("body"), "successor")
+            if link is not None:
+                board = link["board"]
+                break
+    earliest, issue = segments[0]
+    while True:
+        back = _continuation_link(issue.get("body"), "predecessor")
+        if back is None:
+            return tuple(segments)
+        if len(segments) >= _MAX_SEGMENTS:
+            raise BoardReadError("board continuation chain is unreasonably long")
+        if back["repository"] != repository or back["run"] != run:
+            raise BoardReadError("continuation link jumps repository or run")
+        if board is None:
+            board = back["board"]
+        elif back["board"] != board:
+            raise BoardReadError("continuation link jumps logical board")
+        target = back["issue"]
+        if target in visited:
+            raise BoardReadError(f"board continuation cycle at issue {target}")
+        earlier = reader.get_issue(repository, target)
+        if (not isinstance(earlier.get("comments"), int)
+                or isinstance(earlier.get("comments"), bool)
+                or earlier["comments"] < 0):
+            raise BoardReadError(
+                f"board issue {repository}#{target} has no comment count")
+        forward_link = _continuation_link(earlier.get("body"), "successor")
+        if (forward_link is None or forward_link["repository"] != repository
+                or forward_link["issue"] != earliest or forward_link["run"] != run
+                or forward_link["board"] != board):
+            raise BoardReadError(
+                f"earlier board {repository}#{target} does not link forward to "
+                f"{repository}#{earliest}")
+        visited.add(target)
+        segments.insert(0, (target, earlier))
+        earliest, issue = target, earlier
+
+
 @dataclass(frozen=True)
 class BoardRead:
     messages: tuple[ClassifiedComment, ...]
@@ -785,8 +936,8 @@ def read_board(reader: ConditionalBoardReader, *, repository: str, root_issue: i
                   else _DEFAULT_ACTIONABLE_TYPES)
     informational = (frozenset(informational_types) if informational_types is not None
                      else _INFORMATIONAL_TYPES)
-    segments = resolve_segments(reader, repository=repository, root_issue=root_issue,
-                                run=run, logical_board=logical_board)
+    segments = resolve_plan_segments(reader, repository=repository, root_issue=root_issue,
+                                     run=run, logical_board=logical_board)
     if (set(scan) | set(watermark)) - {n for n, _ in segments}:
         raise BoardReadError("board cursor names an issue outside the verified continuation chain")
     messages, proposed, seen = [], {}, 0
@@ -890,8 +1041,8 @@ def capture_watermark(reader: ConditionalBoardReader, *, repository: str,
     """Pre-launch watermark (section 5.2 step 1): the highest comment ID per
     segment now. Save this with the intended binding before launch; a first
     STATUS after launch must confirm the binding without resetting it."""
-    segments = resolve_segments(reader, repository=repository, root_issue=root_issue,
-                                run=run, logical_board=logical_board)
+    segments = resolve_plan_segments(reader, repository=repository, root_issue=root_issue,
+                                     run=run, logical_board=logical_board)
     watermark = {}
     for segment, _issue in segments:
         highest = 0

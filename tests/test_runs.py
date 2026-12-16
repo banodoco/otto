@@ -38,9 +38,11 @@ class RunTests(unittest.TestCase):
         (self.repo / "custody.md").write_text("# Fixture custody\n", encoding="utf-8")
         self.commit()
         output, error = io.StringIO(), io.StringIO()
+        # TM-1 §4. Runs inspect an existing delivery. Its projects must
+        # already be declared before delivery setup can select their packs.
         with redirect_stdout(output), redirect_stderr(error):
             code = cli.main(["new", str(self.root), "--name", "different-studio",
-                             "--repo-root", str(self.repo)])
+                             "--template", "projects", "--repo-root", str(self.repo)])
         self.assertEqual(code, 0, (output.getvalue(), error.getvalue()))
         for project in ("first", "second"):
             create_project(load_workspace(self.root), project, template="standard")

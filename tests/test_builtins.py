@@ -83,11 +83,21 @@ class BuiltinTests(unittest.TestCase):
         self.assertEqual([g.code for g in
                           builtins.guard("actor-allowed", bound, "src")],
                          ["authority-denied"])
-        bound["actor"] = ("deployer", "sess-1")
-        bound["allowed"] = [("deployer", "sess-1")]
+        bound["actor"] = ("dispatcher", "sess-1")
+        bound["allowed"] = [("dispatcher", "sess-1")]
         self.assertEqual([g.code for g in
                           builtins.guard("actor-allowed", bound, "src")],
                          ["authority-denied"])
+        # The pre-rename spelling in received text reads as the same role,
+        # whichever side of the comparison it arrives on.
+        legacy = {"actor": ("deployer", "sess-1"),
+                  "allowed": [("dispatcher", "sess-1")],
+                  "roles": ["dispatcher"]}
+        self.assertEqual(builtins.guard("actor-allowed", legacy, "src"), [])
+        legacy["actor"] = ("dispatcher", "sess-1")
+        legacy["allowed"] = [("deployer", "sess-1")]
+        legacy["roles"] = ["deployer"]
+        self.assertEqual(builtins.guard("actor-allowed", legacy, "src"), [])
         bound2 = {"actor": None, "allowed": [], "roles": ["manager"]}
         self.assertEqual([g.code for g in
                           builtins.guard("actor-allowed", bound2, "src")],

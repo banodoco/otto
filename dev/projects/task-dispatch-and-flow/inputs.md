@@ -23,10 +23,10 @@
 - [#3408](https://github.com/banodoco/astrid-dev/pull/3408): a reservation for a removed row could not be released;
 - [#3409](https://github.com/banodoco/astrid-dev/pull/3409): a holder's own start ACK was never read.
 
-**Live faults, 8 December 2026:** the first day with all three astrid-dev lanes on deployers. Each fault was fixed with a test that failed on main:
+**Live faults, 8 December 2026:** the first day with all three astrid-dev lanes on dispatchers. Each fault was fixed with a test that failed on main:
 - [#3598](https://github.com/banodoco/astrid-dev/pull/3598): accept refused a proof written under an earlier holder, and a run on the orchestrator's forward-merge;
 - [#3603](https://github.com/banodoco/astrid-dev/pull/3603): a board RELEASE of main's holder did not free the card for `task ready`, `--free` or `task claim`;
-- [#3605](https://github.com/banodoco/astrid-dev/pull/3605): a row that runs on the owner's computer was offered to a deployer that cannot run it;
+- [#3605](https://github.com/banodoco/astrid-dev/pull/3605): a row that runs on the owner's computer was offered to a dispatcher that cannot run it;
 - [#3606](https://github.com/banodoco/astrid-dev/pull/3606): a landing refused for lack of permission was handed to another session instead of stopping at READY-PROOF;
 - [#3618](https://github.com/banodoco/astrid-dev/pull/3618): a card held for two slots with the orchestrator's move pending kept its slot, and a role that missed two of its slots read as healthy for two hours;
 - [#3631](https://github.com/banodoco/astrid-dev/pull/3631): accept refused a red proof that the orchestrator's forward-merge had since repaired, so four finished cards waited.
@@ -58,9 +58,9 @@
    Item 5.
 4. **Time is declared slots, and fixed slots beat adaptive cadence.** Adaptive cadence ([#3182](https://github.com/banodoco/astrid-dev/pull/3182), [#3389](https://github.com/banodoco/astrid-dev/pull/3389)) gave way to fixed staggered 30-minute slots with nothing in between ([#3392](https://github.com/banodoco/astrid-dev/pull/3392), [#3616](https://github.com/banodoco/astrid-dev/pull/3616)):
    - faster ticks competed for the one browser and the one account;
-   - launch prompts written by hand drifted from the slot table, and one deployer ran every 10 minutes.
+   - launch prompts written by hand drifted from the slot table, and one dispatcher ran every 10 minutes.
 
-   Quiet is now measured in missed slots (#3618). A slot belongs to the tick that serves it, however late the host starts it. Antigravity starts ticks about 10 minutes late, and a deployer that read its slot as a clock window skipped every tick ([#3645](https://github.com/banodoco/astrid-dev/pull/3645)). Item 5, with HB-3 and HB-4.
+   Quiet is now measured in missed slots (#3618). A slot belongs to the tick that serves it, however late the host starts it. Antigravity starts ticks about 10 minutes late, and a dispatcher that read its slot as a clock window skipped every tick ([#3645](https://github.com/banodoco/astrid-dev/pull/3645)). Item 5, with HB-3 and HB-4.
 5. **Acceptance is evidence about an exact commit against a named base, by test id.** The bar is no new failures, never all green ([#2920](https://github.com/banodoco/astrid-dev/pull/2920), [#3405](https://github.com/banodoco/astrid-dev/pull/3405)). The proof may come from:
    - an earlier holder, or a forward-merge (#3598, #3631);
    - one proof per repository ([#3310](https://github.com/banodoco/astrid-dev/pull/3310));

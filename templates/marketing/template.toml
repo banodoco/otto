@@ -1,0 +1,7 @@
+# Project work within a marketing workspace uses the common pack. The
+# linked procedure carries the workspace declarations and piece bindings.
+# Repeated work selects the existing loop manifest instead.
+version = 1
+name = "marketing"
+workstream = "templates/marketing/guidance.md#procedure"
+documents = []

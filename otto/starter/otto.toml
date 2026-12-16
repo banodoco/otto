@@ -8,6 +8,8 @@ files = ["vision.md"]
 [kinds.gap]
 name = "gaps"
 files = ["gaps/*.md"]
+fields = { Status = { type = "lifecycle", required = true, categories = { open = "waiting" } } }
 [kinds.project]
 name = "projects"
 folder = "projects"
+fields = { Project = { type = "text", required = true }, Goal = { type = "text", required = true }, Status = { type = "lifecycle", required = true, categories = { queued = "waiting", active = "active", blocked = "blocked", paused = "waiting", done = "done", cancelled = "cancelled" } }, Owner = { type = "text", required = true }, Estimate = { type = "text", required = true }, "Waiting on" = { type = "text", required = true, allow_empty = true }, Template = { type = "text" } }
