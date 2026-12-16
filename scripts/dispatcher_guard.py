@@ -29,9 +29,23 @@ def omp_sessions(tty, argv):
     if not argv or Path(argv[0]).name != "omp":
         return set()
     sessions = set()
-    for flag, value in zip(argv, argv[1:]):
-        if flag in ("--resume", "--session", "-r"):
-            sessions.add(Path(value).stem.split("_")[-1])
+    for index, flag in enumerate(argv):
+        if flag == "--":
+            break
+        if flag == "--session-id" and index + 1 < len(argv):
+            value = argv[index + 1]
+        elif flag.startswith("--session-id="):
+            value = flag.split("=", 1)[1]
+        elif flag in ("--resume", "--session", "-r") and index + 1 < len(argv):
+            sessions.add(Path(argv[index + 1]).stem.split("_")[-1])
+            continue
+        else:
+            continue
+        try:
+            if str(UUID(value)) == value:
+                sessions.add(value)
+        except (ValueError, AttributeError):
+            continue
     if tty not in ("?", "??", "-") and Path(tty).name == tty:
         record = Path.home() / ".omp" / "agent" / "terminal-sessions" / tty
         try:
