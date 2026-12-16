@@ -10,7 +10,7 @@
 
 **Estimate:** Size after GH-1 identifies the high-volume operations.
 
-**Waiting on:** GH-1 measurement and integration evidence before GH-2 and GH-3. Resolve the [operating choices](inputs.md#owner-decisions) at their gates.
+**Waiting on:** FQ-0 readback and GH-1 integration. GH-2 also needs the receiver shutdown and resume checks. GH-3 can use the [GH-1 measurements](https://github.com/banodoco/otto/issues/424#issuecomment-7784691800) after integration. Resolve the [operating choices](inputs.md#owner-decisions) at their gates.
 
 ## Outcome and scope
 
