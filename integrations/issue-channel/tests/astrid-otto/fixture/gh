@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+"""Read-only `gh` stand-in for the current-Otto board reader.
+
+Answers the exact invocation Otto's ``boards._gh_transport`` uses::
+
+    gh api --hostname github.com --include -H "Accept: application/vnd.github+json" \
+        [-H "If-None-Match: <etag>"] <endpoint>
+
+It serves ``GET /repos/<owner>/<repo>/issues/<n>`` and
+``GET /repos/<owner>/<repo>/issues/<n>/comments`` from the shared fake-GitHub
+JSON state (``WF3_FAKE_GH_STATE``) written by the Astrid Dev fixture. It is
+read-only: any mutating method, another host, or another repository exits
+non-zero. Conditional GETs honour the entity tag.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import sys
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+
+def _emit(status: int, etag: str | None, payload=None) -> None:
+    head = [f"HTTP/2.0 {status}"]
+    if etag:
+        head.append(f'ETag: "{etag}"')
+    head.append("Content-Type: application/json; charset=utf-8")
+    body = "" if payload is None else json.dumps(payload)
+    sys.stdout.write("\n".join(head) + "\n\n" + body)
+    raise SystemExit(0)
+
+
+def _etag(payload) -> str:
+    return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
+
+
+def main() -> int:
+    args = sys.argv[1:]
+    if args[:3] != ["api", "--hostname", "github.com"]:
+        sys.stderr.write("fake-gh: unexpected invocation\n")
+        return 2
+    include = False
+    if_none_match = None
+    endpoint = None
+    index = 3
+    while index < len(args):
+        token = args[index]
+        if token == "--include":
+            include = True
+        elif token == "-H":
+            index += 1
+            header = args[index]
+            name, _, value = header.partition(":")
+            if name.strip().lower() == "if-none-match":
+                if_none_match = value.strip().strip('"')
+        elif token == "--method":
+            sys.stderr.write("fake-gh: only GET is supported\n")
+            return 2
+        else:
+            endpoint = token
+        index += 1
+    if not include or endpoint is None:
+        sys.stderr.write("fake-gh: only the --include GET form is supported\n")
+        return 2
+
+    target = urlsplit(endpoint)
+    if target.netloc or not target.path.startswith("/repos/"):
+        sys.stderr.write(f"fake-gh: unsupported endpoint {endpoint}\n")
+        return 2
+    segments = target.path.removeprefix("/repos/").split("/")
+    if len(segments) < 3 or not all(segments[:2]):
+        sys.stderr.write(f"fake-gh: unsupported repository path {target.path}\n")
+        return 2
+    repository = f"{segments[0]}/{segments[1]}"
+    remainder = "/".join(segments[2:])
+
+    state = json.loads(Path(os.environ["WF3_FAKE_GH_STATE"]).read_text(encoding="utf-8"))
+    query = parse_qs(target.query)
+    page = int(query.get("page", ["1"])[0])
+    size = int(query.get("per_page", ["100"])[0])
+
+    issue_match = re.fullmatch(r"issues/(\d+)", remainder)
+    comments_match = re.fullmatch(r"issues/(\d+)/comments", remainder)
+    if issue_match:
+        number = int(issue_match[1])
+        issue = next((item for item in state["issues"] if item["number"] == number), None)
+        if issue is None:
+            _emit(404, None, {"message": "Not Found"})
+        comments = state.get("comments", {}).get(str(number), [])
+        payload = {
+            "number": number,
+            "title": issue.get("title"),
+            "body": issue.get("body"),
+            "state": issue.get("state", "open"),
+            "html_url": issue.get("html_url") or f"https://github.com/{repository}/issues/{number}",
+            "comments": len(comments),
+            "repository_url": f"https://api.github.com/repos/{repository}",
+        }
+    elif comments_match:
+        number = int(comments_match[1])
+        comments = state.get("comments", {}).get(str(number), [])
+        payload = comments[(page - 1) * size:page * size]
+    else:
+        sys.stderr.write(f"fake-gh: unsupported endpoint {endpoint}\n")
+        return 2
+
+    etag = _etag(payload)
+    if if_none_match == etag:
+        _emit(304, etag, None)
+    _emit(200, etag, payload)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

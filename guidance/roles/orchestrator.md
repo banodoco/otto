@@ -11,6 +11,8 @@ Keep authorized manager sessions progressing.
 
 For an assigned lane, run the [lane check-in](../workstreams/release-lane-delivery.md#lane-check-in) from its accepted brief. When one dispatcher covers the lane, coordinate all its projects through that dispatcher. Do not start separate managers for them.
 
+For managed projects, [start and supervise the dispatcher](../workstreams/release-lane-delivery.md#programmatic-dispatch). Verify your own wake and the worker host's next pass separately.
+
 ## Authority
 
 Coordinate but do not assume a manager's execution or owner powers. Follow the [operating contract](../operating-contract.md).
