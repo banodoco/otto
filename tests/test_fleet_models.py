@@ -21,7 +21,8 @@ class ManagedModels(unittest.TestCase):
         data = fleet.snapshot()
         self.assertEqual(data["managed_profile"], "modal-v1")
         self.assertFalse(data["live_authority"])
-        self.assertIn("Release lead unassigned", data["holds"])
+        self.assertNotIn("Release lead unassigned", data["holds"])
+        self.assertIn("lead preflight FQ-0 open", data["holds"])
         self.assertEqual(permit_fragment(self.profile), {"managed_profile": "modal-v1"})
         adapter = data["cards"]["task:fleet-qualification/FQ-1b"]
         self.assertEqual(adapter["requested"]["role"], "N")
