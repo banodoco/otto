@@ -6,7 +6,7 @@
 
 **Status:** queued
 
-**State:** Queued for a single end-to-end run by owner request, 15 December 2026. Setup only. No active reservation, worker appointment, live board or cloud account.
+**State:** Queued for a single end-to-end run by owner request, 15 December 2026. Coordination boards exist for setup; there is no active reservation, worker appointment or cloud account.
 
 **Advisor:** The [release advisory lead](../../managed-workers.md), `otto-lead`. Send focused exceptions with evidence and a recommendation. Routine sequencing stays with the orchestrator. Keep independent verdicts separate.
 
@@ -21,6 +21,22 @@
 ## Separate worker tasks from review stops
 
 Use the project ID with every task ID, especially the repeated R rows. The seven R rows and startup RS1 are independent review stops. Their N route covers evidence collection only. Bind the independent `completion_reviewer` for the verdict, record the exact revision and findings, and exclude those eight rows from worker grants. FQ-0 belongs to the release lead. An unassigned role, unavailable dispatcher or unresolved dependency holds the affected work. No implicit manual fallback is allowed.
+
+## Coordination boards
+
+Lead: [#174](https://github.com/banodoco/otto/issues/174). Lane: [#422](https://github.com/banodoco/otto/issues/422).
+
+| Project | Board |
+| --- | --- |
+| managed-worker-startup | [#423](https://github.com/banodoco/otto/issues/423) |
+| shared-github-reads | [#424](https://github.com/banodoco/otto/issues/424) |
+| session-log-backup | [#425](https://github.com/banodoco/otto/issues/425) |
+| session-history-and-recovery | [#426](https://github.com/banodoco/otto/issues/426) |
+| managed-worker-retirement | [#427](https://github.com/banodoco/otto/issues/427) |
+| aws-worker-environment | [#428](https://github.com/banodoco/otto/issues/428) |
+| fleet-qualification | [#429](https://github.com/banodoco/otto/issues/429) |
+
+These are setup records, not grants. Bind the actual sessions and read cursors before dispatch; a board's existence does not establish a dispatcher wake or reservation.
 
 ## How to run it
 
