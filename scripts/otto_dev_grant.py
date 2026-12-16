@@ -12,12 +12,15 @@ from uuid import UUID
 _TD = "transitions-dispatch-manager"
 _HB = "boards-hosts-manager"
 _TM = "templates-dispatcher"
+_FL = "fleet-dispatcher"
 _ORCHESTRATORS = {
     _TM: ("templates-orchestrator", "01a2673b-17db-7000-ae63-eccd12037efb"),
     _TD: ("transitions-dispatch-orchestrator", "01a25cfd-cf2a-7000-be7e-5353971b4a59"),
     _HB: ("boards-hosts-orchestrator", "01a25cfd-ed6c-7000-a818-81eec1cb2184"),
+    _FL: ("fleet-orchestrator", "claude-cloud session_011EzfW3AaaEnc8tuH4AHCG4"),
 }
-_BOARDS = {131: _TD, 177: _TD, 130: _HB, 132: _HB, 134: _TM, 135: _TM}
+_BOARDS = {131: _TD, 177: _TD, 130: _HB, 132: _HB, 134: _TM, 135: _TM,
+           422: _FL, 423: _FL, 424: _FL, 425: _FL, 426: _FL, 427: _FL, 428: _FL, 429: _FL}
 _LABEL = " (OMP session on the owner's computer; no public session URL)"
 _FIELDS = {"run", "message_id", "from", "from_session", "to", "to_session",
            "type", "task", "route", "base", "packet_sha256", "reply_to"}
