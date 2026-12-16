@@ -51,6 +51,32 @@ class VerifyGrant(unittest.TestCase):
             go, reserve, args = pair(board)
             self.assertIsNone(verify_grant(go, reserve, **args))
 
+    def test_fleet_role_admitted_on_fleet_boards_only(self):
+        fleet_session = "01a27000-0000-7000-8000-000000000001"
+        orch = "boards-hosts-manager"
+        source = HB_SESSION
+        expected = dict(board=423, role="fleet-dispatcher", session=fleet_session,
+                        task="R.4", route="X", base="a" * 40, packet="b" * 64)
+
+        def comment(ident, kind, sender, to, origin, destination, reply=""):
+            when = f"2026-12-16T13:13:0{ident}Z"
+            body = (f"run: otto-organisations-2026-12\nmessage_id: f{ident}\nfrom: {sender}\n"
+                    f"from_session: {origin}\nto: {to}\nto_session: {destination}\ntype: {kind}\n"
+                    f"task: R.4\nroute: X\nbase: {'a'*40}\npacket_sha256: {'b'*64}{reply}"
+                    f"\n\nDispatch per assignment.\n\nSigned: {sender}\n")
+            return dict(id=ident, created_at=when, updated_at=when,
+                        user={"login": "peteromallet"},
+                        issue_url="https://api.github.com/repos/banodoco/otto/issues/423",
+                        html_url=f"https://github.com/banodoco/otto/issues/423#issuecomment-{ident}",
+                        body=body)
+
+        go = comment(1, "GO", orch, "fleet-dispatcher", source, fleet_session)
+        reserve = comment(2, "RESERVE", "fleet-dispatcher", orch, fleet_session, source,
+                          "\nreply_to: " + go["html_url"])
+        self.assertIsNone(verify_grant(go, reserve, **expected))
+        with self.assertRaisesRegex(ValueError, "wrong lane or board"):
+            verify_grant(go, reserve, **{**expected, "board": 130})
+
     def test_rejects_bad_envelopes(self):
         go, reserve, args = pair()
         for row in (go, reserve):

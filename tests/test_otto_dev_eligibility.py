@@ -167,6 +167,13 @@ class EligibilityTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "owner"):
                     self.check(project, row, "X")
 
+    def test_fleet_lane_admits_its_projects_only(self):
+        fleet = "fleet-qualification"
+        self.pack(fleet, ("FQ-0", "X", "—", OPEN))
+        self.assertIsNone(self.check(fleet, "FQ-0", "X"))
+        with self.assertRaisesRegex(ValueError, "assigned lane"):
+            eligible(self.root, "boards-hosts-manager", fleet, "FQ-0", "X")
+
     def test_owner_row_admitted_only_by_recorded_approval(self):
         self.pack(DS, ("DS-9", "N", "—", OPEN))
         key = "declared-workspace-shapes:DS-9"

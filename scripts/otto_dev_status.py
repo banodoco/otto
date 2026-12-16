@@ -13,7 +13,8 @@ from scripts.otto_dev_watch import summarize
 
 _SCOPES = {175: ("dispatch-mechanism", "transitions-and-dispatch"),
            176: ("dispatch-mechanism", "boards-and-hosts"),
-           133: ("organisations", "templates")}
+           133: ("organisations", "templates"),
+           422: ("managed-workers", "fleet-operations")}
 
 
 def _read(coord, numbers):

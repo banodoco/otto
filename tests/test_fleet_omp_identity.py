@@ -1,5 +1,6 @@
 """Disposable OMP RPC identity probe; sends no prompt or assignment."""
 import json
+from argparse import Namespace
 import os
 from pathlib import Path
 import selectors
@@ -59,6 +60,15 @@ class FleetOMPIdentity(unittest.TestCase):
                 _, sessions = dispatcher_guard.processes()
                 self.assertEqual([pid for pid, ids in sessions.items() if session in ids], [proc.pid])
                 self.assertEqual(sessions[proc.pid], {session})
+                args = Namespace(role="fleet-dispatcher", action="bind", state_dir=root,
+                                 pid=proc.pid, session=session, generation=0)
+                binding = dispatcher_guard.guard(args)
+                args.action = "check"
+                args.generation = binding["generation"]
+                self.assertEqual(dispatcher_guard.guard(args)["session"], session)
+                args.role, args.action, args.generation = "boards-hosts-manager", "bind", 0
+                with self.assertRaisesRegex(ValueError, "already bound"):
+                    dispatcher_guard.guard(args)
             finally:
                 if proc.poll() is None:
                     proc.terminate()

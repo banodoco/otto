@@ -15,7 +15,8 @@ import subprocess
 import sys
 from uuid import UUID
 
-ROLES = ("transitions-dispatch-manager", "boards-hosts-manager", "templates-dispatcher")
+ROLES = ("transitions-dispatch-manager", "boards-hosts-manager", "templates-dispatcher", "fleet-dispatcher")
+# The planning alias is not a second registry identity for fleet-dispatcher.
 FLEET_ROLE = "fleet-operations-manager"
 
 
@@ -79,8 +80,7 @@ def processes():
 
 
 def guard(args):
-    # Fleet is not yet wired to the owned-child RPC identity check.  Reject
-    # direct Python calls as well as CLI use until that boundary exists.
+    # Never bind the planning alias, including on direct Python calls.
     if args.role == FLEET_ROLE:
         raise ValueError("Fleet identity and custody gate is not connected")
     if args.role not in ROLES or args.action not in ("bind", "status", "check", "transfer", "resume"):
