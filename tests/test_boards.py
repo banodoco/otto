@@ -295,6 +295,39 @@ class BoardReadWatchTests(unittest.TestCase):
         with self.assertRaisesRegex(BoardReadError, "run"):
             self.read(cross)
 
+    def test_plan_chain_includes_earlier_boards_from_a_move(self):
+        first = ("otto-board-continuation: successor=example/board-repo#2 "
+                 "board=board-x run=run-1\nfirst board")
+        second = ("otto-board-continuation: predecessor=example/board-repo#1 "
+                  "board=board-x run=run-1\n"
+                  "otto-board-continuation: successor=example/board-repo#3 "
+                  "board=board-x run=run-1\nsecond board")
+        third = ("otto-board-continuation: predecessor=example/board-repo#2 "
+                 "board=board-x run=run-1\ncurrent board")
+        transport = FakeTransport(
+            {1: issue(1, 1, first), 2: issue(2, 0, second), 3: issue(3, 0, third)},
+            {1: [comment(1, board_text("m-old"))], 2: [], 3: []})
+        result = self.read(transport, root_issue=3, logical_board="board-x")
+        self.assertEqual(result.segments, (1, 2, 3))
+        self.assertEqual([(m.segment_issue, m.comment_id) for m in result.messages],
+                         [(1, 1)])
+        segments = boards.resolve_plan_segments(
+            self.reader(transport), repository="example/board-repo", root_issue=3,
+            run="run-1", logical_board="board-x")
+        self.assertEqual(tuple(number for number, _ in segments), (1, 2, 3))
+        self.assertEqual([issue["body"] for _, issue in segments],
+                         [first, second, third])
+
+    def test_plan_chain_requires_reciprocal_forward_links(self):
+        second = ("otto-board-continuation: predecessor=example/board-repo#1 "
+                  "board=board-x run=run-1\nsecond board")
+        transport = FakeTransport({1: issue(1, 0, "unlinked"), 2: issue(2, 0, second)},
+                                 {1: [], 2: []})
+        with self.assertRaisesRegex(BoardReadError, "does not link forward"):
+            boards.resolve_plan_segments(
+                self.reader(transport), repository="example/board-repo", root_issue=2,
+                run="run-1", logical_board="board-x")
+
     def test_unchanged_read_uses_conditional_cache(self):
         transport = FakeTransport({1: issue(1, 1)}, {1: [comment(1, board_text("m-1"))]})
         first = self.read(transport)

@@ -5,6 +5,7 @@ from pathlib import Path
 from contextlib import redirect_stdout, redirect_stderr
 import io
 import json
+import re
 import tomllib
 import subprocess
 import tempfile
@@ -12,10 +13,12 @@ import unittest
 from unittest.mock import patch
 
 from otto import cli, delivery_guards
+from otto.boards import BoardMessage, ConditionalBoardReader, FetchResult, format_message
 from otto.checks import Context, workspace_registry
 from otto.delivery import delivery_setup
 from otto.config import load_workspace
-from otto.templates import create_project
+from otto.delivery_guards import resolve_card_evidence
+from otto.templates import create_project, read_task_rows
 from otto.transitions import Effect, invoke, run_transition, workspace_registry as transitions
 
 
@@ -543,3 +546,175 @@ def transitions(workspace):
             workspace_registry(workspace)
         with self.assertRaisesRegex(ValueError, "check/transition name clash: delivery-invariants"):
             transitions(workspace)
+
+
+class CardEvidenceTests(unittest.TestCase):
+    """HB-10: card evidence resolves across a plan's whole board chain."""
+
+    EXTRA = {
+        "MERGED": "An accepted task.\n@body-fields: task, head, proof, closed",
+        "READY-PROOF": ("A bounded candidate.\n@body-fields: repository, branch, head, "
+                        "base, tests run, claims left"),
+    }
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="otto-card-evidence-")
+        self.addCleanup(self.tmp.cleanup)
+        self.cache = Path(self.tmp.name) / "cache"
+
+    def reader(self, transport):
+        return ConditionalBoardReader(transport, scope="evidence", cache_dir=self.cache)
+
+    def issue(self, number, comments, body="board"):
+        return {"number": number, "comments": comments, "body": body}
+
+    def comment(self, comment_id, body):
+        return {"id": comment_id, "body": body, "user": {"login": "worker"},
+                "html_url": f"https://example.test/c/{comment_id}",
+                "created_at": "2026-12-16T10:00:00Z",
+                "updated_at": "2026-12-16T10:00:00Z"}
+
+    def merged(self, card, *, identity="a" * 40, plan="140", task=None, marker=True):
+        body = f"task: {task or card}\nhead: abcdef\nproof: tests run\nclosed: yes"
+        if marker:
+            body += f"\n\n<!-- otto:plan:{plan}:task:{card}:merge:{identity} -->"
+        message = BoardMessage("run-1", f"m-{card}", "worker", "manager", "MERGED",
+                               None, body)
+        return format_message(message, extra_types=self.EXTRA)
+
+    def ready(self, card):
+        body = ("repository: example/plan-repo\nbranch: task/140/HB-10\nhead: abcdef\n"
+                "base: main\ntests run: yes\nclaims left: none\n\n"
+                f"READY-PROOF {card} candidate ready.")
+        message = BoardMessage("run-1", f"m-ready-{card}", "worker", "manager",
+                               "READY-PROOF", None, body)
+        return format_message(message, extra_types=self.EXTRA)
+
+    def resolve(self, transport, **changes):
+        kwargs = dict(repository="example/plan-repo", root_issue=2, run="run-1",
+                      plan="140", card="HB-10", logical_board="plan-x",
+                      extra_types=self.EXTRA)
+        kwargs.update(changes)
+        return resolve_card_evidence(self.reader(transport), **kwargs)
+
+    def lane_move(self):
+        old = ("otto-board-continuation: successor=example/plan-repo#2 "
+               "board=plan-x run=run-1\nmoved for the release")
+        new = ("otto-board-continuation: predecessor=example/plan-repo#1 "
+               "board=plan-x run=run-1\ncontinued here")
+        return FakeBoardTransport(
+            {1: self.issue(1, 1, old), 2: self.issue(2, 0, new)},
+            {1: [self.comment(11, self.merged("HB-10"))], 2: []})
+
+    def test_lane_move_resolves_evidence_on_the_earlier_board(self):
+        transport = self.lane_move()
+        evidence = self.resolve(transport)
+        self.assertEqual((evidence.kind, evidence.plan, evidence.card,
+                          evidence.segment_issue, evidence.comment_id,
+                          evidence.identity, evidence.closed),
+                         ("MERGED", "140", "HB-10", 1, 11, "a" * 40, "yes"))
+
+    def test_cap_continuation_resolves_evidence(self):
+        first = ("otto-board-continuation: successor=example/plan-repo#2 "
+                 "board=plan-x run=run-1\n")
+        second = ("otto-board-continuation: predecessor=example/plan-repo#1 "
+                  "board=plan-x run=run-1\n")
+        transport = FakeBoardTransport(
+            {1: self.issue(1, 1, first), 2: self.issue(2, 1, second)},
+            {1: [self.comment(10, format_message(BoardMessage(
+                "run-1", "m-status", "worker", "manager", "STATUS", None, "working")))],
+             2: [self.comment(9001, self.merged("HB-10"))]})
+        evidence = self.resolve(transport, root_issue=1)
+        self.assertEqual((evidence.kind, evidence.segment_issue, evidence.comment_id),
+                         ("MERGED", 2, 9001))
+
+    def test_records_pr_tick_resolves_without_a_board_read(self):
+        rows = read_task_rows(
+            "| Task | Progress |\n| --- | --- |\n"
+            "| HB-10 | [x] [MERGED](https://example.test/pull/7) |\n")
+        transport = FakeBoardTransport({}, {})
+        evidence = self.resolve(transport, task_rows=rows)
+        self.assertEqual((evidence.kind, evidence.card, evidence.url),
+                         ("RECORDS", "HB-10", "https://example.test/pull/7"))
+        self.assertEqual(transport.requests, [])
+
+    def test_ready_proof_resolves_when_no_merge_exists(self):
+        old = ("otto-board-continuation: successor=example/plan-repo#2 "
+               "board=plan-x run=run-1\n")
+        new = ("otto-board-continuation: predecessor=example/plan-repo#1 "
+               "board=plan-x run=run-1\n")
+        transport = FakeBoardTransport(
+            {1: self.issue(1, 1, old), 2: self.issue(2, 0, new)},
+            {1: [self.comment(11, self.ready("HB-10"))], 2: []})
+        evidence = self.resolve(transport)
+        self.assertEqual((evidence.kind, evidence.segment_issue, evidence.comment_id),
+                         ("READY-PROOF", 1, 11))
+
+    def test_merged_task_field_resolves_without_a_marker(self):
+        transport = FakeBoardTransport(
+            {1: self.issue(1, 1, "board")},
+            {1: [self.comment(11, self.merged("HB-10", marker=False))]})
+        evidence = self.resolve(transport, root_issue=1)
+        self.assertEqual((evidence.kind, evidence.identity, evidence.closed),
+                         ("MERGED", None, "yes"))
+
+    def test_duplicate_marker_across_the_chain_refuses(self):
+        old = ("otto-board-continuation: successor=example/plan-repo#2 "
+               "board=plan-x run=run-1\n")
+        new = ("otto-board-continuation: predecessor=example/plan-repo#1 "
+               "board=plan-x run=run-1\n")
+        transport = FakeBoardTransport(
+            {1: self.issue(1, 1, old), 2: self.issue(2, 1, new)},
+            {1: [self.comment(11, self.merged("HB-10", identity="a" * 40))],
+             2: [self.comment(12, self.merged("HB-10", identity="b" * 40))]})
+        with self.assertRaisesRegex(ValueError, "2 MERGED markers"):
+            self.resolve(transport)
+
+    def test_duplicate_marker_in_one_post_refuses(self):
+        body = self.merged("HB-10").rstrip("\n") + (
+            f"\n<!-- otto:plan:140:task:HB-10:merge:{'c' * 40} -->")
+        transport = FakeBoardTransport(
+            {1: self.issue(1, 1, "board")}, {1: [self.comment(11, body)]})
+        with self.assertRaisesRegex(ValueError, "duplicate MERGED markers"):
+            self.resolve(transport, root_issue=1)
+
+    def test_chain_reads_stay_cached(self):
+        transport = self.lane_move()
+        first = self.resolve(transport)
+        transport.requests.clear()
+        reader = self.reader(transport)
+        second = resolve_card_evidence(
+            reader, repository="example/plan-repo", root_issue=2, run="run-1",
+            plan="140", card="HB-10", logical_board="plan-x", extra_types=self.EXTRA)
+        self.assertEqual(second, first)
+        self.assertGreater(reader.stats["requests"], 0)
+        self.assertEqual(reader.stats["cache_hits"], reader.stats["requests"])
+        self.assertTrue(all(etag == '"v1"' for _endpoint, etag in transport.requests))
+
+
+class FakeBoardTransport:
+    """Conditional GitHub GETs over issue and comment fixtures; no network."""
+
+    def __init__(self, issues, comments):
+        self.issues, self.comments = issues, comments
+        self.requests = []
+        self.etags = {}
+
+    def __call__(self, endpoint, etag):
+        self.requests.append((endpoint, etag))
+        current = self.etags.get(endpoint, '"v1"')
+        if etag is not None and etag == current:
+            return FetchResult(304, current, None)
+        return FetchResult(200, current, self._payload(endpoint))
+
+    def _payload(self, endpoint):
+        match = re.fullmatch(r"/repos/[^/]+/[^/]+/issues/(\d+)", endpoint)
+        if match:
+            return dict(self.issues[int(match.group(1))])
+        match = re.fullmatch(
+            r"/repos/[^/]+/[^/]+/issues/(\d+)/comments\?per_page=100&page=(\d+)", endpoint)
+        if match:
+            items = self.comments[int(match.group(1))]
+            page = int(match.group(2))
+            return [dict(item) for item in items[(page - 1) * 100:page * 100]]
+        raise AssertionError(f"unexpected endpoint {endpoint}")

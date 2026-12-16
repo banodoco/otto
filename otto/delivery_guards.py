@@ -4,6 +4,7 @@ The workspace's committed declaration binds planning trust. The package does
 not choose an origin, release name, package publication policy or M1/M2 gate.
 Otto dev retains its existing adapter until a released reader permits cutover.
 """
+from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
@@ -13,6 +14,7 @@ import re
 import subprocess
 import tomllib
 
+from .boards import BoardFormatError, read_board, validate_body_form
 from .checks import Check, LINK
 from .config import load_workspace, read_declaration
 from .ids import RecordRef
@@ -411,6 +413,115 @@ def _task_ready(workspace, project, task):
         if len(found) != 1 or not found[0].progress.startswith("[x]"):
             errors.append(f"{project.ref}: task {task} dependency {dependency} is not complete")
     return errors
+
+
+_MERGE_IDENTITY = re.compile(
+    r"[0-9a-f]{40}|proof-only|landed:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+@[0-9a-f]{40}")
+_CARD_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+
+
+@dataclass(frozen=True)
+class CardEvidence:
+    """One resolved MERGED, READY-PROOF or records-tick observation for a card."""
+
+    kind: str
+    plan: str
+    card: str
+    segment_issue: int | None = None
+    comment_id: int | None = None
+    url: str | None = None
+    identity: str | None = None
+    closed: str | None = None
+
+
+def _card_id(value, label):
+    if not isinstance(value, str) or not _CARD_ID.fullmatch(value):
+        raise ValueError(f"{label} must be a bare plan/card id")
+    return value
+
+
+def _merge_identity(body, plan, card):
+    """The merge marker's identity for exactly this plan and card, or None."""
+    prefix = f"<!-- otto:plan:{plan}:task:{card}:merge:"
+    found = []
+    for line in body.splitlines():
+        if line.startswith(prefix) and line.endswith(" -->"):
+            identity = line[len(prefix):-len(" -->")]
+            if _MERGE_IDENTITY.fullmatch(identity):
+                found.append(identity)
+    if len(found) > 1:
+        raise ValueError(f"card {card} has duplicate MERGED markers in one board post")
+    return found[0] if found else None
+
+
+def _records_merge_url(progress):
+    for match in LINK.finditer(progress):
+        if match.group(0).startswith("[MERGED]("):
+            return match.group(1)
+    return None
+
+
+def _ready_proof_names(body, card):
+    return re.search(rf"(?m)^READY-PROOF {re.escape(card)}(?=[ \t]|$)", body) is not None
+
+
+def resolve_card_evidence(reader, *, repository, root_issue, run, plan, card,
+                          logical_board=None, task_rows=(), extra_types=None):
+    """Resolve one card's MERGED, READY-PROOF or closure evidence.
+
+    The search covers every issue in the plan's board chain: R1.1
+    continuation successors and predecessors, plus earlier boards from lane
+    or release moves linked forward with `otto-board-continuation` markers.
+    A ticked task row whose Progress links a MERGED records PR is evidence
+    even when no board carries a marker. Otherwise a MERGED post must name
+    the card by its marker or `task:` field; exactly one such post may exist
+    across the chain, and duplicates refuse. READY-PROOF posts are returned
+    only when no MERGED evidence exists.
+
+    Reads use the caller's conditional reader: the chain is resolved and
+    paged once per invocation and cached per endpoint. `extra_types` is the
+    workspace's board type extensions; MERGED and READY-PROOF are
+    workspace-declared types.
+    """
+    plan = _card_id(plan, "plan")
+    card = _card_id(card, "card")
+    for row in task_rows:
+        if (row.well_formed and row.task_id == card
+                and row.progress.startswith("[x]")):
+            url = _records_merge_url(row.progress)
+            if url is not None:
+                return CardEvidence("RECORDS", plan, card, url=url)
+    observed = read_board(reader, repository=repository, root_issue=root_issue,
+                          run=run, logical_board=logical_board,
+                          recipient_role="manager", recipient_session=None,
+                          extra_types=extra_types)
+    merged, ready = [], []
+    for item in observed.messages:
+        message = item.message
+        if message is None or message.run != run:
+            continue
+        if message.message_type == "MERGED":
+            try:
+                fields = validate_body_form(message, extra_types=extra_types) or {}
+            except BoardFormatError:
+                continue
+            identity = _merge_identity(message.body, plan, card)
+            if identity is None and fields.get("task") != card:
+                continue
+            merged.append(CardEvidence(
+                "MERGED", plan, card, item.segment_issue, item.comment_id,
+                item.url, identity, fields.get("closed")))
+        elif message.message_type == "READY-PROOF":
+            if _ready_proof_names(message.body, card):
+                ready.append(CardEvidence(
+                    "READY-PROOF", plan, card, item.segment_issue,
+                    item.comment_id, item.url))
+    if len(merged) > 1:
+        raise ValueError(
+            f"card {card} has {len(merged)} MERGED markers across the plan board chain")
+    if merged:
+        return merged[0]
+    return ready[-1] if ready else None
 
 
 def _live_scopes(workspace, records, index, selected):
