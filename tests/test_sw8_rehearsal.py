@@ -1,5 +1,6 @@
 """SW-8 source rehearsal. Disposable workspaces, fixture transports, no host."""
 from contextlib import redirect_stderr, redirect_stdout
+from hashlib import sha256
 from io import StringIO
 import json
 from pathlib import Path
@@ -142,6 +143,33 @@ class AdoptionTests(unittest.TestCase):
             declaration.write("\n[kinds.release.fields]" + fields)
             declaration.write("\n[adapters]\nmodule = \"binding.py\"\n"
                               "[transitions]\nregister = \"commands\"\n[checks]\nregister = \"checks\"\n")
+        # DS-12's dev shapes require headers the SW-5 template records
+        # predate. Supply them only to this sandbox's fixture records;
+        # winter's approved Final bytes follow its supplied Draft.
+        def supplied(path, anchor, replacement):
+            content = path.read_text()
+            self.assertIn(anchor, content)
+            path.write_text(content.replace(anchor, replacement, 1))
+            return path.read_text()
+
+        demo.draft = supplied(
+            demo.release, "**Release lead:** not assigned\n",
+            "**Release lead:** not assigned\n\n**Board:** not assigned\n\n"
+            "**Package version:** not selected\n")
+        demo.final = demo.draft.replace("**Record state:** Draft", "**Record state:** Final")
+        demo.values["approved_sha256"] = sha256(demo.final.encode()).hexdigest()
+        supplied(
+            demo.next, "**Status:** queued\n\n**Record state:** Draft\n",
+            "**Release:** 17\n\n**Status:** queued\n\n**Owner:** not assigned\n\n"
+            "**Release lead:** not assigned\n\n**Board:** not assigned\n\n"
+            "**Package version:** not selected\n\n**Record state:** Draft\n")
+        supplied(
+            demo.root / "releases/winter/briefs/apps.md",
+            "**Status:** closed\n\n**Orchestrator:** not assigned\n\n"
+            "**Dispatcher:** not assigned\n",
+            "**Status:** closed\n\n**State:** closed\n\n**Go:** not given\n\n"
+            "**Orchestrator:** not assigned\n\n**Dispatcher:** not assigned\n\n"
+            "**Board:** not assigned\n")
         demo.workspace = load_workspace(demo.root)
         demo.workspace._module.decisions[software.REF] = StateRead(demo.values)
         demo.base = demo.snapshot()
