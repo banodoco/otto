@@ -913,6 +913,11 @@ def serve_controller(store, executable="omp"):
                                                 raise ControllerError("a prior controller process may still exist; teardown is not proven")
                                         response, stop_server = {"ok": True, "result": True}, True
                                     else:
+                                        if op == "identity" and (not isinstance(req.get("binding"), dict)
+                                                or not {"binding_id", "adapter_id", "generation", "run", "actor",
+                                                        "session", "governing_owner", "native_id", "native_url"}
+                                                <= req["binding"].keys()):
+                                            raise ControllerError("complete exact identity binding required")
                                         b = Binding.from_dict(req["binding"])
                                         args = req.get("args", {})
                                         if not isinstance(args, dict):
@@ -1037,7 +1042,8 @@ class OmpControllerAdapter(HostAdapter):
         result = self._call("identity", binding, nonce=nonce)
         expected = {"nonce": nonce, "binding_id": binding.binding_id, "run": binding.run,
                     "actor": binding.actor, "generation": binding.generation, "session": binding.session}
-        if (not isinstance(result, dict) or any(result.get(k) != v for k, v in expected.items())
+        if (not isinstance(result, dict) or set(result) != set(expected) | {"pid", "launch_id", "live"}
+                or any(result.get(k) != v for k, v in expected.items())
                 or type(result.get("generation")) is not int or result.get("live") is not True
                 or type(result.get("pid")) is not int or result["pid"] <= 0
                 or not isinstance(result.get("launch_id"), str)
