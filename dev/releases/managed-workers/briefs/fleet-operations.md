@@ -16,6 +16,10 @@
 
 **First handoff:** The release lead names the accountable sessions, records review, capacity and time limits, then verifies FQ-0. Prepare routing and perform the offline preflight before any automated grant. Do not assign a worker to bootstrap its own authority.
 
+## Separate worker tasks from review stops
+
+Use the project ID with every task ID, especially the repeated R rows. The seven R rows and startup RS1 are independent review stops. Their N route covers evidence collection only. Bind the independent `completion_reviewer` for the verdict, record the exact revision and findings, and exclude those eight rows from worker grants. FQ-0 belongs to the release lead. An unassigned role, unavailable dispatcher or unresolved dependency holds the affected work. No implicit manual fallback is allowed.
+
 ## How to run it
 
 Appoint one orchestrator for the joined demonstration and one dispatcher for the lane. The dispatcher checks the current upstream revisions, accepted scope, capacity, review allowance and exclusive custody before granting work. Use the existing Lead and board procedures when assigned. Record task progress only in the project packs. Publish short evidence links on the board.
