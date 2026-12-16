@@ -6,9 +6,11 @@
 
 **Owner:** Unassigned
 
-**Release lead:** Unassigned
+**Release lead:** Unassigned for operational activation.
 
-**State:** Queued at the owner’s request on 15 December 2026. Outside the [current release order](README.md#release-order). No launch, appointments, review allocation, provider spend, package publication or consumer switch.
+**Advisory lead:** The owner assigned the existing [`otto-lead`](https://github.com/banodoco/otto/issues/174#issuecomment-7665248891) on 16 December 2026 for advice across all seven projects. Confirm the current holder on [board #174](https://github.com/banodoco/otto/issues/174) before asking for a decision. Route cross-project design, custody conflicts and FQ-0 compatibility questions there. This grants no launch, review, spend or release authority.
+
+**State:** Queued at the owner’s request on 15 December 2026. Outside the [current release order](README.md#release-order). No launch, operational appointments, review allocation, provider spend, package publication or consumer switch.
 
 ## Outcome
 
