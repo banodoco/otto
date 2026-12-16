@@ -21,7 +21,7 @@ FQ = "task:fleet-qualification/"
 class FleetOperations(unittest.TestCase):
     def test_graph_excludes_review_and_trial_and_preserves_joins(self):
         rows = fleet.plan()
-        self.assertEqual(len(rows), 43)
+        self.assertEqual(len(rows), 44)
         self.assertEqual(rows[fleet.REPORT]["dependencies"], [FQ + "FQ-2"])
         self.assertEqual(set(rows[FQ + "FQ-2"]["dependencies"]), {
             FQ + "FQ-1c", "task:managed-worker-startup/R", "task:session-log-backup/R",
@@ -29,6 +29,10 @@ class FleetOperations(unittest.TestCase):
         self.assertIn("task:session-log-backup/LB-3", rows[FQ + "FQ-1b"]["dependencies"])
         self.assertIn("task:shared-github-reads/GH-2", rows[FQ + "FQ-1a"]["dependencies"])
         self.assertEqual(rows[WS]["dependencies"], [fleet.PREFLIGHT])
+        self.assertTrue(rows[fleet.PREFLIGHT]["done"])
+        self.assertEqual(rows[FQ + "FQ-0.1"]["dependencies"], [fleet.PREFLIGHT])
+        self.assertEqual(rows[FQ + "FQ-1"]["dependencies"], [FQ + "FQ-0.1"])
+        self.assertFalse(rows[FQ + "FQ-0.1"]["done"])
         for item in rows.values():
             item["done"] = True
         for key in (fleet.PREFLIGHT, fleet.TRIAL, "task:managed-worker-startup/RS1",
@@ -47,7 +51,7 @@ class FleetOperations(unittest.TestCase):
         self.assertEqual(fleet.snapshot(), before)
         self.assertTrue(all(demo["cards"][k]["kind"] == "worker"
                             for k in demo["worker_candidates"]))
-        self.assertEqual(sum(demo["worker_routes"].values()), 33)
+        self.assertEqual(sum(demo["worker_routes"].values()), 34)
 
     def test_first_wave_lost_ack_and_readback(self):
         # Consume real card text. Only this fixture simulates a completed lead
