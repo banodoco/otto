@@ -781,6 +781,63 @@ def resolve_segments(reader: ConditionalBoardReader, *, repository: str,
         predecessor, current = current, forward["issue"]
 
 
+def resolve_plan_segments(reader: ConditionalBoardReader, *, repository: str,
+                          root_issue: int, run: str,
+                          logical_board: str | None = None,
+                          ) -> tuple[tuple[int, dict], ...]:
+    """Return the plan's whole board chain, earliest to latest.
+
+    `resolve_segments` walks successors from the configured root, so it finds
+    R1.1 cap continuations. A lane or release move instead leaves the earlier
+    board linked forward to the new root: walk exact predecessor links back to
+    it and verify each reciprocal successor link. Both directions use the
+    same cached reader, so no segment is fetched twice.
+    """
+    forward = resolve_segments(reader, repository=repository, root_issue=root_issue,
+                               run=run, logical_board=logical_board)
+    segments = list(forward)
+    visited = {number for number, _ in segments}
+    board = logical_board
+    if board is None:
+        for _, issue in segments:
+            link = _continuation_link(issue.get("body"), "successor")
+            if link is not None:
+                board = link["board"]
+                break
+    earliest, issue = segments[0]
+    while True:
+        back = _continuation_link(issue.get("body"), "predecessor")
+        if back is None:
+            return tuple(segments)
+        if len(segments) >= _MAX_SEGMENTS:
+            raise BoardReadError("board continuation chain is unreasonably long")
+        if back["repository"] != repository or back["run"] != run:
+            raise BoardReadError("continuation link jumps repository or run")
+        if board is None:
+            board = back["board"]
+        elif back["board"] != board:
+            raise BoardReadError("continuation link jumps logical board")
+        target = back["issue"]
+        if target in visited:
+            raise BoardReadError(f"board continuation cycle at issue {target}")
+        earlier = reader.get_issue(repository, target)
+        if (not isinstance(earlier.get("comments"), int)
+                or isinstance(earlier.get("comments"), bool)
+                or earlier["comments"] < 0):
+            raise BoardReadError(
+                f"board issue {repository}#{target} has no comment count")
+        forward_link = _continuation_link(earlier.get("body"), "successor")
+        if (forward_link is None or forward_link["repository"] != repository
+                or forward_link["issue"] != earliest or forward_link["run"] != run
+                or forward_link["board"] != board):
+            raise BoardReadError(
+                f"earlier board {repository}#{target} does not link forward to "
+                f"{repository}#{earliest}")
+        visited.add(target)
+        segments.insert(0, (target, earlier))
+        earliest, issue = target, earlier
+
+
 @dataclass(frozen=True)
 class BoardRead:
     messages: tuple[ClassifiedComment, ...]
@@ -879,8 +936,8 @@ def read_board(reader: ConditionalBoardReader, *, repository: str, root_issue: i
                   else _DEFAULT_ACTIONABLE_TYPES)
     informational = (frozenset(informational_types) if informational_types is not None
                      else _INFORMATIONAL_TYPES)
-    segments = resolve_segments(reader, repository=repository, root_issue=root_issue,
-                                run=run, logical_board=logical_board)
+    segments = resolve_plan_segments(reader, repository=repository, root_issue=root_issue,
+                                     run=run, logical_board=logical_board)
     if (set(scan) | set(watermark)) - {n for n, _ in segments}:
         raise BoardReadError("board cursor names an issue outside the verified continuation chain")
     messages, proposed, seen = [], {}, 0
@@ -984,8 +1041,8 @@ def capture_watermark(reader: ConditionalBoardReader, *, repository: str,
     """Pre-launch watermark (section 5.2 step 1): the highest comment ID per
     segment now. Save this with the intended binding before launch; a first
     STATUS after launch must confirm the binding without resetting it."""
-    segments = resolve_segments(reader, repository=repository, root_issue=root_issue,
-                                run=run, logical_board=logical_board)
+    segments = resolve_plan_segments(reader, repository=repository, root_issue=root_issue,
+                                     run=run, logical_board=logical_board)
     watermark = {}
     for segment, _issue in segments:
         highest = 0
