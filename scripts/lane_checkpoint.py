@@ -24,6 +24,10 @@ LANES = {
     "boards-hosts-manager": (176, {"agent-hosts-and-boards": 132, "declared-workspace-shapes": 130}),
     "transitions-dispatch-manager": (175, {"declared-transitions": 131, "task-dispatch-and-flow": 177}),
     "templates-dispatcher": (133, {"organisation-templates": 134, "software-development-template": 135}),
+    "fleet-dispatcher": (422, {"fleet-qualification": 429, "managed-worker-startup": 423,
+                              "shared-github-reads": 424, "session-log-backup": 425,
+                              "session-history-and-recovery": 426, "managed-worker-retirement": 427,
+                              "aws-worker-environment": 428}),
 }
 
 PROJECT_BRANCH_TASKS = {"organisation-templates", "software-development-template"}
@@ -148,7 +152,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("role", choices=dispatcher_guard.ROLES)
     parser.add_argument("operation", choices=("launch", "resume", "promote", "review"))
-    parser.add_argument("--project", choices=review_budget.PROJECTS, required=True)
+    parser.add_argument("--project", choices=sorted({slug for _, projects in LANES.values() for slug in projects}), required=True)
     parser.add_argument("--row", required=True)
     parser.add_argument("--state-dir", type=Path, required=True)
     parser.add_argument("--session", type=dispatcher_guard.session_id, required=True)
