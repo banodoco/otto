@@ -85,11 +85,14 @@ class AdoptionTests(unittest.TestCase):
         self.assertEqual(config["delivery"], {
             "planning_ref": "refs/heads/main",
             "planning_origins": ["https://github.com/banodoco/otto.git", "https://github.com/banodoco/otto"]})
-        # The only tag observation here comes from the immutable M2 receipt.
-        # This previews the candidate without contacting a remote or changing the pin.
+        # M2 attests the historical publication. Otto dev subsequently moved
+        # to v0.5.0. Keep both identities independently pinned in this offline
+        # rehearsal. CI verifies the live tag against dev/otto.toml.
         closure = json.loads((self.root / "releases/workspace-delivery/evidence/closure.json").read_text())
         published, = [c["publication"] for c in closure["claims"] if "publication" in c]
-        pin = {"commit": published["tag_commit"], "tag": published["tag"]}
+        self.assertEqual((published["tag"], published["tag_commit"]),
+                         ("v0.4.0", "6587318bf07f201d215f6ca859b29c3777e3d076"))
+        pin = {"commit": "31249c4d46c88c55825c4fba2be005d4b02bbcd2", "tag": "v0.5.0"}
         self.assertEqual(config["otto"], pin)
         with patch.object(cli, "_verify_release_pin",
                           side_effect=lambda commit, tag: self.assertEqual(dict(commit=commit, tag=tag), pin)):
@@ -163,7 +166,8 @@ class AdoptionTests(unittest.TestCase):
         role = self.role("orchestrator")
         self.assertIn("(otto:settings#check-in-cadence)", role)
         self.assertIn("Hourly.", self.guide("otto:settings").split("## Check-in cadence")[1].split("##")[0])
-        self.assertNotIn("(workspace override)", role)
+        self.assertNotIn("workspace:otto-dev:settings#check-in-cadence", role)
+        self.assertIn("(otto:settings#check-in-cadence) (default and effective)", role)
         brief = (self.root / "releases/organisations/briefs/templates.md").read_text()
         row, = [line for line in brief.splitlines() if line.startswith("| `templates-orchestrator`")]
         cadence = row.split("|")[2].strip()
@@ -184,7 +188,7 @@ class AdoptionTests(unittest.TestCase):
             self.otto("skills", "build")
             changed = self.role("orchestrator")
             self.assertIn("(otto:settings#check-in-cadence) (default)", changed)
-            self.assertIn("(workspace:otto-dev:settings#check-in-cadence) (workspace override)", changed)
+            self.assertIn("(workspace:otto-dev:settings#check-in-cadence) (effective workspace override)", changed)
             self.assertIn(cadence, self.guide("workspace:otto-dev:settings"))
             self.assertEqual(plan_schedule(binding, json.loads(slots.read_text())), plan)
             self.assertEqual(plan.to_dict()["native_installation"], "unsupported")
