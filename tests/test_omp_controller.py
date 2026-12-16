@@ -216,6 +216,41 @@ class ControllerTransportTest(unittest.TestCase):
         return self.store.record_schedule_absence(b.binding_id, b.generation, b.governing_owner,
             b.governing_owner, b.session, observed_at=time.time(), evidence="fixture: independently verified absence", absent=True)
 
+    def test_fresh_identity_requires_exact_owned_live_session(self):
+        b = self.binding()
+        self.start(b)
+        nonce = str(uuid.uuid4())
+        log = self.path(b).with_suffix(".requests")
+        before = [json.loads(line) for line in log.read_text().splitlines()]
+        identity = self.adapter.identity(b, nonce)
+        self.adapter.identity(b, str(uuid.uuid4()))
+        record = self.process(b)
+        self.assertEqual(identity, {"nonce": nonce, "binding_id": b.binding_id, "run": b.run,
+                                    "actor": b.actor, "generation": b.generation, "session": b.session,
+                                    "pid": record["pid"], "launch_id": record["launch_id"], "live": True})
+        requests = [json.loads(line) for line in self.path(b).with_suffix(".requests").read_text().splitlines()]
+        self.assertEqual(len(requests), len(before) + 2)
+        self.assertEqual([r["type"] for r in requests[-2:]], ["get_state", "get_state"])
+        self.assertNotEqual(requests[-2]["id"], requests[-1]["id"])
+        self.assertEqual(self.prompts(b), [])
+        with self.assertRaises(controller.ControllerError):
+            self.adapter.identity(Binding.from_dict(b.to_dict() | {"generation": b.generation + 1}), nonce)
+        for changes in ({"actor": ""}, {"generation": True}):
+            with self.assertRaises(controller.ControllerError):
+                self.adapter.identity(Binding.from_dict(b.to_dict() | changes), nonce)
+        with self.assertRaises(controller.ControllerError):
+            self.adapter.identity(b, "not-a-uuid")
+        with patch.object(self.adapter, "_call", return_value=identity | {"nonce": str(uuid.uuid4())}):
+            with self.assertRaises(controller.ControllerError):
+                self.adapter.identity(b, nonce)
+        self.mode(b, "wrong-session")
+        with self.assertRaises(controller.ControllerError):
+            self.adapter.identity(b, str(uuid.uuid4()))
+        self.mode(b, "normal")
+        self.assertEqual(self.adapter.stop(b).status, DeliveryStatus.ACCEPTED)
+        with self.assertRaises(controller.ControllerError):
+            self.adapter.identity(b, str(uuid.uuid4()))
+
     def test_exact_live_predecessor_refusal_and_wrong_target(self):
         b = self.binding()
         predecessor = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(10)"])
