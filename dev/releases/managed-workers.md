@@ -6,6 +6,8 @@
 
 **Owner:** Unassigned
 
+**Board:** [Fleet operations #422](https://github.com/banodoco/otto/issues/422).
+
 **Release lead:** Unassigned for operational activation.
 
 **Advisory lead:** The owner assigned the existing [`otto-lead`](https://github.com/banodoco/otto/issues/174#issuecomment-7665248891) on 16 December 2026 for advice across all seven projects. Confirm the current holder on [board #174](https://github.com/banodoco/otto/issues/174) before asking for a decision. Route cross-project design, custody conflicts and FQ-0 compatibility questions there. This grants no launch, review, spend or release authority.
