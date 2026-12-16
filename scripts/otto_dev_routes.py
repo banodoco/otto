@@ -17,13 +17,20 @@ import sys
 
 
 # 15 December 2026, 23:59 Pacific. Refuse starts at the boundary.
-META_STOP = datetime(2026, 12, 16, 7, 59, tzinfo=timezone.utc)
 VERSIONS = {"codex": "codex-cli 0.177.1", "muse": "Muse Code 1.5.0 (1.5.0-R11039.1)"}
 
 
 def _modal_endpoint() -> str:
     # Host configuration only. No board, packet or model supplied endpoint.
     url = os.environ.get("OTTO_MODAL_BASE_URL", "").rstrip("/")
+    if not re.fullmatch(r"https://[a-zA-Z0-9.-]+/v1", url):
+        raise RuntimeError("expected approved Modal HTTPS /v1 endpoint; hold before reservation")
+    return url
+
+
+def _deepseek_endpoint() -> str:
+    # Host configuration only, from OMP's modal-deepseek provider entry.
+    url = os.environ.get("OTTO_DEEPSEEK_BASE_URL", "").rstrip("/")
     if not re.fullmatch(r"https://[a-zA-Z0-9.-]+/v1", url):
         raise RuntimeError("expected approved Modal HTTPS /v1 endpoint; hold before reservation")
     return url
@@ -45,16 +52,11 @@ def author_environment(route: str) -> dict[str, str]:
             raise RuntimeError("Modal access unavailable in this launcher; hold before reservation")
         env["MODAL_PROXY_TOKEN"] = token
     elif route == "N":
-        key = os.environ.get("META_API_KEY", "")
-        if key.strip():
-            # A single bounded stdin write must fit before the CLI is exec'd.
-            if len(key.encode()) > select.PIPE_BUF or any(c.isspace() for c in key):
-                raise RuntimeError("invalid Meta author binding")
-            env["META_API_KEY"] = key
-        else:
-            home = Path(env.get("HOME", ""))
-            if not home.is_absolute() or not (home / ".config/muse/auth.json").is_file():
-                raise RuntimeError("Meta author access unavailable in this launcher; hold before reservation")
+        _deepseek_endpoint()
+        token = os.environ.get("MODAL_PROXY_TOKEN", "")
+        if not token or any(c.isspace() for c in token):
+            raise RuntimeError("Modal access unavailable in this launcher; hold before reservation")
+        env["MODAL_PROXY_TOKEN"] = token
     return env
 
 
@@ -80,7 +82,7 @@ with open(path, 'rb') as packet:
     if hashlib.file_digest(packet, 'sha256').hexdigest() != digest:
         sys.exit('author packet changed')
     packet.seek(0)
-    key = os.environ.pop("META_API_KEY", "") if deadline else ""
+    key = ""
     if key:
         read_end, write_end = os.pipe()
         payload = key.encode()
@@ -107,7 +109,7 @@ def author_command(route: str, *, now: datetime,
     """Build fresh author argv, reading stdin or a pinned host packet for run_cli."""
     if not isinstance(now, datetime) or now.utcoffset() is None:
         raise ValueError("expected an aware dispatch timestamp")
-    if route in ("X", "S"):
+    if route in ("X", "N", "S"):
         codex = _binary("codex")
         if route == "X":
             model = ("--model", "zai-org/GLM-5.4",
@@ -117,18 +119,19 @@ def author_command(route: str, *, now: datetime,
                      "-c", 'model_providers.modal.wire_api="responses"',
                      "-c", 'model_providers.modal.env_key="MODAL_PROXY_TOKEN"',
                      "-c", 'shell_environment_policy.exclude=["MODAL_PROXY_TOKEN"]')
+        elif route == "N":
+            model = ("--model", "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+                     "-c", 'model_provider="modal-deepseek"',
+                     "-c", 'model_providers.modal-deepseek.name="Modal DeepSeek"',
+                     "-c", f'model_providers.modal-deepseek.base_url="{_deepseek_endpoint()}"',
+                     "-c", 'model_providers.modal-deepseek.wire_api="responses"',
+                     "-c", 'model_providers.modal-deepseek.env_key="MODAL_PROXY_TOKEN"',
+                     "-c", 'shell_environment_policy.exclude=["MODAL_PROXY_TOKEN"]')
         else:
             model = ("--model", "gpt-6.3-astra", "-c", 'model_reasoning_effort="high"')
         command = (codex, "--ask-for-approval", "never", "exec",
                    "--ignore-user-config", *model,
                    "--sandbox", "workspace-write", "--json", "-")
-    elif route == "N":
-        if now >= META_STOP:
-            raise ValueError("Meta spending cutoff reached")
-        command = (_binary("muse"), "exec", "--provider", "meta", "--model",
-                   "muse-ember-1.1", "--contributor-mode", "off", "--workspace", ".",
-                   "--worktree", "off", "--max-model-steps", "80",
-                   "--prompt-file", "/dev/stdin", "--json")
     else:
         raise ValueError("unsupported ordinary author route")
     if prompt_file is None:
@@ -139,7 +142,7 @@ def author_command(route: str, *, now: datetime,
     packet = path.read_bytes()
     if not packet.strip():
         raise ValueError("empty author packet")
-    deadline = str(META_STOP.timestamp()) if route == "N" else ""
+    deadline = ""
     return (sys.executable, "-I", "-c", _PACKET, str(path),
             sha256(packet).hexdigest(), deadline, *command)
 
