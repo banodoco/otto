@@ -45,7 +45,7 @@ Read the [release register](releases/README.md) for dependencies and the [Lead b
 
 ## Intake
 
-Ideas, bugs and friction arrive as [issues on banodoco/otto](https://github.com/banodoco/otto/issues), triaged by [agent/triage.md](agent/triage.md). Friction from Otto's first real workspaces is issues #37 to #42.
+Ideas, bugs and friction arrive as [issues on banodoco/otto](https://github.com/banodoco/otto/issues), triaged by [the triage workstream](agent/shared/workstreams/triage.md). Friction from Otto's first real workspaces is issues #37 to #42.
 
 ## Owner and authority
 
@@ -57,7 +57,7 @@ From this folder: `otto skills build` first (a fresh clone fails `otto check` un
 
 ## Front door
 
-Start with [the agent front door](agent/start.md). It describes how to work in this folder. The project templates are under [projects](projects/README.md).
+Start with [the agent front door](agent/start.md). The [role and workstream directory](agent/README.md) explains how to find the right procedure. The project templates are under [projects](projects/README.md).
 
 The now block reflects active projects and open decisions using the [project record conventions](projects/README.md). Regenerate it with `otto views generate` after editing sources. The rest of this README is yours to edit.
 

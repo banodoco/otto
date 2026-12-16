@@ -69,10 +69,36 @@ class AdoptionTests(unittest.TestCase):
         return output.getvalue()
 
     def role(self, name):
-        return (self.skills / f"otto-{name}/SKILL.md").read_text()
+        return (self.skills / f"otto-dev-{name}/SKILL.md").read_text()
 
     def guide(self, identity):
         return read_document(self.root, load_workspace(self.root).skill_config, identity).body
+
+    def test_workspace_skills_and_role_discovery(self):
+        # Keep the Astrid entry points usable without an Astrid checkout.
+        roles = {"leader", "orchestrator", "manager", "worker", "planner", "optimiser"}
+        procedures = {
+            "bugfix", "create-an-agent-test", "create-or-update-role",
+            "create-or-update-workstream", "gap", "gpu-validate", "green",
+            "improve", "iterate", "land", "merge", "plan",
+            "prepare-a-development-environment", "release", "scope-release",
+            "sense-check", "start-session", "take-a-role", "triage",
+        }
+        for name in roles | procedures | {"start", "stand-up"}:
+            with self.subTest(skill=name):
+                self.assertIn(f"name: otto-dev-{name}\n", self.role(name))
+        self.assertFalse((self.skills / "otto-dev-dispatcher").exists())
+        shared = "workspace:otto-dev:shared/workstreams/"
+        for role in roles | {"dispatcher"}:
+            with self.subTest(role=role):
+                rows = json.loads(self.otto("workstreams", "--role", role, "--json"))["workstreams"]
+                found = {row["canonical_id"] for row in rows}
+                self.assertTrue({shared + name for name in procedures} <= found)
+                self.assertEqual({row["owner"] for row in rows}, {None, role})
+                for source in (self.root / "agent/roles" / role).glob("*.md"):
+                    self.assertIn(f"workspace:otto-dev:roles/{role}/{source.stem}", found)
+        self.assertIn(shared + "assess-task-difficulty", self.role("planner"))
+        self.assertNotIn("workspace:otto-dev:roles/planner/", self.role("worker"))
 
     def test_setup_preview_and_repeat_leave_no_record_or_view_changes(self):
         self.assertFalse((SOURCE / "dev/delivery.py").exists())
@@ -98,7 +124,7 @@ class AdoptionTests(unittest.TestCase):
                           side_effect=lambda commit, tag: self.assertEqual(dict(commit=commit, tag=tag), pin)):
             preview = delivery.delivery_setup(
                 self.repo, self.root, release="organisations", lane="templates", projects=PROJECTS,
-                owner="README.md", intake="agent/triage.md", candidate=True, **config["delivery"])
+                owner="README.md", intake="agent/shared/workstreams/triage.md", candidate=True, **config["delivery"])
         self.assertEqual(preview["refusals"], [])
         self.assertEqual(preview["effects"], [])
         self.assertEqual(preview["package"]["qualification"], "candidate")
@@ -200,12 +226,18 @@ class AdoptionTests(unittest.TestCase):
         self.assertEqual(self.role("orchestrator"), role)
 
     def test_generated_lane_handoff_and_competing_clone(self):
-        for role, anchor in (("orchestrator", "lane-check-in"), ("leader", "lead-check-in")):
+        guide = self.guide("otto:workstreams/release-lane-delivery")
+        # Local skills link by package identity. The pinned release predates
+        # these subsections, so verify their named targets against source.
+        for role, section, procedure in (
+                ("orchestrator", "Lane check-in", "lane-orchestrator"),
+                ("leader", "Lead check-in", "run-a-lead-check-in")):
             skill = self.role(role)
-            self.assertIn(f"(repo/guidance/workstreams/release-lane-delivery.md#{anchor})", skill)
+            self.assertIn(f"**{section}** in [Release and lane delivery](otto:workstreams/release-lane-delivery)", skill)
+            self.assertIn(f"#### {section}\n", guide)
+            self.assertIn(f"(repo/agent/roles/{role}/{procedure}.md)", skill)
             self.assertIn("(otto:workstreams/release-lane-delivery)", skill)
             self.assertIn("(otto:workstreams/coordination)", skill)
-        guide = self.guide("otto:workstreams/release-lane-delivery")
         self.assertIn("(coordination.md#message-routing)", guide)
         self.assertIn("(check-in.md#report-by-role)", guide)
         self.assertIn("one addressee", self.guide("otto:workstreams/coordination"))
