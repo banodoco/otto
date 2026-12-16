@@ -15,7 +15,7 @@ import subprocess
 import sys
 from uuid import UUID
 
-ROLES = ("transitions-dispatch-manager", "boards-hosts-manager", "templates-dispatcher")
+ROLES = ("transitions-dispatch-manager", "boards-hosts-manager", "templates-dispatcher", "fleet-dispatcher")
 
 
 def session_id(value):
