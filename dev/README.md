@@ -16,6 +16,7 @@ Start with the [strategy](strategy.md) and [release map](releases/README.md) to 
 - [Declared transitions](projects/declared-transitions/plan.md)
 - [Declared workspace shapes](projects/declared-workspace-shapes/plan.md)
 - [Organisation templates](projects/organisation-templates/plan.md)
+- [Shared GitHub reads](projects/shared-github-reads/plan.md)
 - [Software development template](projects/software-development-template/plan.md)
 - [Task dispatch and flow](projects/task-dispatch-and-flow/plan.md)
 

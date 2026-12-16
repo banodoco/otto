@@ -4,19 +4,19 @@
 
 **Release:** [managed-workers](../../managed-workers.md)
 
-**Status:** queued
+**Status:** active
 
-**State:** Queued for a single end-to-end run by owner request, 15 December 2026. Coordination boards exist for setup; there is no active reservation, worker appointment or cloud account.
+**State:** The [owner handoff](https://github.com/banodoco/otto/issues/174#issuecomment-7782920746) assigned Fleet execution to Cloud on 16 December 2026. The [GH-1 launch](https://github.com/banodoco/otto/issues/422#issuecomment-7783287666) exercised one local author slot. Check the current journal before assigning work.
 
 **Advisor:** The [release advisory lead](../../managed-workers.md), `otto-lead`. Send focused exceptions with evidence and a recommendation. Routine sequencing stays with the orchestrator. Keep independent verdicts separate.
 
-**Orchestrator:** Unassigned. Proposed role `fleet-operations-orchestrator`.
+**Orchestrator:** `fleet-orchestrator`, the owner-directed Codex session named in the [owner handoff](https://github.com/banodoco/otto/issues/174#issuecomment-7782920746).
 
-**Dispatcher:** Unassigned. Proposed role `fleet-operations-manager`.
+**Dispatcher:** `fleet-dispatcher` on the [Cloud host](https://github.com/banodoco/otto/issues/422#issuecomment-7782963019) for all seven projects. The previous dispatcher [reported zero open effects](https://github.com/banodoco/otto/issues/422#issuecomment-7782343537) and holds no Fleet assignments.
 
 **Default start path:** [Programmatic dispatch](../dispatch.md) for all seven projects by owner decision, 16 December 2026. A grant and named dispatcher are still required. Existing projects outside this lane retain their assignments.
 
-**First handoff:** The release lead names the accountable sessions, records review, capacity and time limits, then verifies FQ-0. Prepare routing and perform the offline preflight before any automated grant. Do not assign a worker to bootstrap its own authority.
+**First handoff:** The [starter ruling](https://github.com/banodoco/otto/issues/174#issuecomment-7773367090) permits read-only, records and authoring assignments while `otto-lead` retains FQ-0 readback. The RPC identity and Fleet reader checks still gate connecting to or controlling a live managed worker. Each author receives a separate grant, reservation, deadline and return channel.
 
 ## Separate worker tasks from review stops
 
