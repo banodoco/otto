@@ -9,6 +9,8 @@ Read the [workspace README](../README.md), [vision](../vision.md) and [strategy]
 
 For the four workspace delivery projects, start with the [release master](../releases/workspace-delivery.md), then its [lane brief](../releases/workspace-delivery/briefs/workspace-delivery.md) and pinned execution bootstrap. They bind the complete release → lane → project → task workflow to Otto paths, boards, branches and proof. Delivery RD-7 reruns the completed import/adoption on these existing projects. The owner carried the bootstrap's retirement to the organisations release's SW-7 (6 December 2026), which retires it only after equivalent inherited guidance and handoff proof.
 
+New managed projects inherit the [managed model defaults](../managed-models.toml). From the Otto root, run `python3 -B -m otto.managed_models --root dev` before preparing the run. Use the [Fleet Operations procedure](../releases/managed-workers/orchestrator.md) for the Astrid handoff.
+
 ## What lives here
 
 The direction says where we are going; a gap says what is in the way. A project has a bounded outcome; its plan explains the approach and its tasks divide up the work. An issue brings something to our attention; a board carries messages between sessions. A grouping, such as a campaign or release, connects projects around a larger outcome only when needed.

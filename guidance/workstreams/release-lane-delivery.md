@@ -85,6 +85,8 @@ On takeover, [transfer custody](#resume-and-replace) before rearming. Inspect th
 
 #### Managed worker brief
 
+Apply the [workspace defaults](../settings.md#route-model-families) for a new managed run. Include the resolved role instructions. When the profile delegates X and S work, direct those authors to give most separable implementation, investigation and tests to approved N helpers. The parent owns hard decisions, integration and proof. Respect the helper grant and record any shortfall. Resolve each review through `completion_reviewer` even if evidence gathering is N.
+
 Give the worker the bounded card above, the creator and reply destination, commit and stop rules, and any helper limits. Include the relevant role and lane instructions at fixed revisions or verify access from the worker host. Resolve provider, model and effort from the approved binding. A route alone cannot determine effort.
 
 Keep the exact brief, digest, source revisions and requested binding private. During rehearsal verify the brief in the first model request to a controlled provider and repeat on retry. For live work distinguish a rendered brief, host acceptance, an observed request and the worker's reply. Record the observed model and any fallback privately. Mark missing evidence unknown.
