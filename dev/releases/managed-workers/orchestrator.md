@@ -12,6 +12,8 @@ In a clean trusted Otto source checkout with Python 3.11 or newer, run the follo
 python3 -B -m otto.cli --root dev skills build
 python3 -B -m otto.cli --root dev check
 python3 -B -m otto.cli --root dev pipeline show delivery lane:fleet-operations
+python3 -B -m otto.managed_models --root dev
+python3 -B -m otto.managed_models --root dev --permit-fragment
 python3 -B scripts/fleet_operations.py
 python3 -B scripts/fleet_operations.py --rehearse --brief task:shared-github-reads/GH-1
 python3 -B scripts/lane_checkpoint.py fleet-operations-manager inspect --repo . --project managed-worker-startup --row RS1
@@ -21,6 +23,14 @@ python3 -B -m unittest discover -s tests -p 'test_fleet*.py'
 The initial pack has 43 rows across seven projects. There are 33 worker tasks, eight independent review stops, one lead preflight and one separate AWS trial. `--json` includes the cross-project prerequisites and open predecessors. `--rehearse` assumes FQ-0 for planning only. A draft contains no live authority. In the initial rehearsal the worker candidates are WS-1, GH-1, LB-1, SR-1, RT-1, AW-1 and FQ-1. Read the actual table again before assigning. Match project-qualified IDs, including each R.
 
 The offline test uses the real local capacity store and a simulated board. It loses a claim acknowledgement, reopens the store, checks that the remaining slot stays unavailable, reconciles the original message and has a disposable subprocess hash the received GH-1 draft. This tests the delivery boundary only. It never completes a card or starts a model.
+
+## Prepare the requested bindings
+
+Use the [workspace default](../../managed-models.toml) for new managed permits. Inspect `--role N`, `X`, `S` or `completion_reviewer` separately. Apply the permit fragment to a new Astrid permit only. Keep the approved limits, ledger, grants and proof checks. Compare resolved roles on both hosts and freeze them before admission. Never retrofit an existing permit.
+
+N runs through Modal and OMP. For X verify the private `GLM_MODEL` deployment serves GLM-5.4 via Modal. X and S require a supervisor capable of the Astrid `--native-parent` handoff. Give both the resolved DeepSeek delegation instruction and bounded helper capacity. Hold unavailable bindings. Use a fresh read-only Astra High reviewer at every review stop, including RS1. Never queue a review as a worker.
+
+Consult the [assigned advisor](../managed-workers.md) for design or custody exceptions. Routine progress, dependencies and reconciliation belong to the orchestrator. The advisor cannot activate this lane through that assignment.
 
 ## Resolve FQ-0 before any worker start
 

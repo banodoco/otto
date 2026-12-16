@@ -14,6 +14,8 @@ if __package__:
 else:
     from fleet_tasks import BRIEF, LANE, ROLE, inventory
 
+from otto.managed_models import assignment, instructions, load_profile
+
 ROOT = Path(__file__).resolve().parents[1]
 SCOPE = f"lane:{LANE}"
 PREFLIGHT = "task:fleet-qualification/FQ-0"
@@ -80,24 +82,28 @@ def pending(cards, key, *, rehearsal=False):
             if not cards[dep]["done"] and not (rehearsal and dep == PREFLIGHT)]
 
 
-def brief(cards, key, *, rehearsal=False):
+def brief(cards, key, *, rehearsal=False, profile=None):
     card = cards[key]
     if card["kind"] != "worker" or card["done"] or pending(cards, key, rehearsal=rehearsal):
         raise ValueError("only an open worker card with satisfied planning dependencies can be previewed")
+    if profile is None:
+        profile = load_profile(ROOT / "dev")
+    request = assignment(profile, kind=card["kind"], route=card["route"])
     guidance = ("Use N for ordinary subtasks and justify X against a specific hard problem. "
                 "Delegate independent work within the parent grant. Record parent and child "
                 "session IDs, observed models, fallback and evidence. Keep integration with the parent.")
     text = "\n".join(("DRAFT ONLY. No reservation or permission to start.", key,
-                      card["title"], f"Route: {card['route']}", f"Scope: {card['scope']}",
+                      card["title"], f"Route: {card['route']}", instructions(request), f"Scope: {card['scope']}",
                       f"Proof: {card['proof']}", guidance,
                       "Before delivery bind the run, exact repository and base, allowed paths, "
                       "exclusions, branch, holder, generation, attempt, model, proof argv, limits "
                       "and return board. Stop on lost custody. Return READY-PROOF with remaining claims."))
-    return {"text": text, "draft_sha256": hashlib.sha256(text.encode()).hexdigest()}
+    return {"requested": request, "text": text, "draft_sha256": hashlib.sha256(text.encode()).hexdigest()}
 
 
 def snapshot(repo=ROOT, *, rehearsal=False, task=None):
     cards = plan(repo)
+    profile = load_profile(repo / "dev")
     config = tomllib.loads((repo / "dev/otto.toml").read_text())
     release = (repo / "dev/releases/managed-workers.md").read_text()
     lane = (repo / BRIEF).read_text()
@@ -115,8 +121,9 @@ def snapshot(repo=ROOT, *, rehearsal=False, task=None):
     for key, card in cards.items():
         missing = pending(cards, key, rehearsal=rehearsal)
         status[key] = dict(kind=card["kind"], route=card["route"], done=card["done"],
-                           waiting_for=missing, dependencies=card["dependencies"])
-    result = dict(scope=SCOPE, dispatcher=ROLE, mode="rehearsal" if rehearsal else "inspection",
+                           waiting_for=missing, dependencies=card["dependencies"],
+                           requested=assignment(profile, kind=card["kind"], route=card["route"]))
+    result = dict(scope=SCOPE, managed_profile=profile["name"], dispatcher=ROLE, mode="rehearsal" if rehearsal else "inspection",
                   simulated=[PREFLIGHT] if rehearsal and not cards[PREFLIGHT]["done"] else [],
                   live_authority=False, holds=holds,
                   project_count=len({r["project"] for r in cards.values()}),
@@ -126,7 +133,7 @@ def snapshot(repo=ROOT, *, rehearsal=False, task=None):
                                      and not v["done"] and not v["waiting_for"]],
                   cards=status)
     if task:
-        result["brief"] = brief(cards, task, rehearsal=rehearsal)
+        result["brief"] = brief(cards, task, rehearsal=rehearsal, profile=profile)
     return result
 
 
@@ -144,6 +151,7 @@ def main():
         print(json.dumps(data, indent=2, sort_keys=True))
     else:
         print(f"{data['mode']} only | {data['project_count']} projects | {len(data['cards'])} cards")
+        print("Requested profile:", data["managed_profile"])
         print("Kinds", data["counts"], "worker routes", data["worker_routes"])
         print("No live authority. Holds:", ", ".join(data["holds"]) or "check the active controller")
         print("Simulated:", data["simulated"])

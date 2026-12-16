@@ -8,6 +8,8 @@
 
 **State:** Queued for a single end-to-end run by owner request, 15 December 2026. Setup only. No active reservation, worker appointment, live board or cloud account.
 
+**Advisor:** The [release advisory lead](../../managed-workers.md), `otto-lead`. Send focused exceptions with evidence and a recommendation. Routine sequencing stays with the orchestrator. Keep independent verdicts separate.
+
 **Orchestrator:** Unassigned. Proposed role `fleet-operations-orchestrator`.
 
 **Dispatcher:** Unassigned. Proposed role `fleet-operations-manager`.

@@ -20,7 +20,9 @@ A minute other than :30, unless the governing run binds an explicit schedule. Ve
 
 ## Route model families
 
-These capability bands, not exact model identities, have one family table. Use the newest available model of that family through the run's actual bindings; see [resolve bindings](workstreams/start-session.md#resolve-bindings).
+For new managed runs in a workspace with `managed-models.toml`, select its default profile unless the owner chose another. Resolve N, X, S and the independent completion reviewer before admission. Freeze the choice in the accepted run. Keep accepted assignments intact. A missing or incompatible selected binding is a hold. See [resolve bindings](workstreams/start-session.md#resolve-bindings).
+
+For routes outside a managed profile use this family table through the run's actual bindings.
 
 Default model for each route, using the newest available model of that family:
 
