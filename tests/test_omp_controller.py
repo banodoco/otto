@@ -16,7 +16,7 @@ import time
 import unittest
 import uuid
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from otto.hosts import Binding, BindingStore, get_adapter
 from otto.hosts.base import DeliveryStatus, LivenessStatus, RestartBudget
@@ -262,6 +262,24 @@ class ControllerTransportTest(unittest.TestCase):
         self.assertEqual(self.adapter.stop(b).status, DeliveryStatus.ACCEPTED)
         with self.assertRaises(controller.ControllerError):
             self.adapter.identity(b, str(uuid.uuid4()))
+
+    def test_identity_refuses_child_exit_or_changed_launch_after_rpc(self):
+        b = self.binding()
+        child = Mock()
+        child.child.pid = 12345
+        child.child.poll.return_value = 0
+        launch_id = uuid.uuid4().hex
+        record = {"identity": controller._identity(b), "phase": "ready", "pid": child.child.pid,
+                  "supervisor_pid": os.getpid(), "launch_id": launch_id, "receipt": launch_id}
+        core = controller.ControllerHost(self.store)
+        with patch.object(core, "_current", return_value=b), patch.object(core, "_process", return_value=(child, {})), \
+             patch.object(core, "_record", return_value=record):
+            with self.assertRaisesRegex(controller.ControllerError, "changed during identity read"):
+                core.identity(b, str(uuid.uuid4()))
+            child.child.poll.return_value = None
+            record["receipt"] = uuid.uuid4().hex
+            with self.assertRaisesRegex(controller.ControllerError, "changed during identity read"):
+                core.identity(b, str(uuid.uuid4()))
 
     def test_exact_live_predecessor_refusal_and_wrong_target(self):
         b = self.binding()
