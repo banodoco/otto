@@ -2,11 +2,11 @@
 
 **Project:** Adopt the workspace delivery release in astrid-dev
 
-**Goal:** astrid-dev runs on the released Otto from this release: it uses Otto's inherited foundation, release and lane workflow, contribution automation and validation, and it no longer carries its own copies of anything generic.
+**Goal:** Adopt the released foundation, contribution automation and validation in astrid-dev. Account for each retained local copy and hand off the later release and lane transfer to SW-9.
 
 **Status:** queued
 
-**Run:** inside astrid-dev's own releases, from its Release 18 (owner, 8 December 2026). It is no longer an Otto release: AD-2a, AD-RC, AD-2b, AD-3 and AD-G land as astrid-dev changes through astrid-dev's PRs, and astrid-dev switches to the [dispatch mechanism](../../releases/dispatch-mechanism.md#adoption)'s commands one family at a time. AD-4 moved to the software development template's SW-9. Nothing has been changed in astrid-dev yet. See the [release order](../../releases/README.md#release-order).
+**Run:** inside astrid-dev's own releases, from its Release 18 (owner, 8 December 2026). It is no longer an Otto release: AD-2a, AD-RC, AD-2b, AD-3 and AD-G land as astrid-dev changes through astrid-dev's PRs, and astrid-dev switches to the [dispatch mechanism](../../releases/dispatch-mechanism.md#adoption)'s commands one family at a time. AD-4 moved to the software development template's SW-9. See the [release order](../../releases/README.md#release-order).
 
 **Owner:** POM; manager `otto-adoption-manager`. Cards are dispatched by the lead to Claude workers ([D2, D3](inputs.md#owner-decisions)).
 
@@ -14,7 +14,7 @@
 
 **Waiting on:**
 - M2 is released as Otto v0.4.0 (`6587318b`), and Otto dev is pinned to it.
-- astrid-dev's Release 18 is cut, so its changes land in one astrid-dev release.
+- Check the [Release 18 pause and cut](https://github.com/banodoco/astrid-dev/blob/main/releases/18.md) before scheduling. At the 15 December review the release was paused and uncut. Its Lead creates the adoption pack at the authorised cut.
 - AD-2b waits for AD-RC.
 - Some copies wait for Otto capabilities that v0.4.0 lacks; AD-G files them as issues.
 
@@ -29,14 +29,14 @@ Included, one adoption per project:
   - its run-contract overlay goes, leaving only local laws, setting values and local workstreams in the [operating layer](../complete-workspace-foundation/evidence/operating-layer.md);
   - its generic copies of roles, workstreams, session start, setup and templates are deleted in favour of the inherited ones, keeping only what is genuinely local;
   - generated role sections replace copied tables.
-- **Release and lane delivery:** astrid-dev's releases, lanes and plans run on the inherited workflow and its guards. Its live release, lane and plan state is transferred in place, the same way RD-7 transfers Otto dev, and a second run changes nothing.
+- **Later release and lane delivery:** SW-9 owns the transfer and its repeat-run proof after T1. Keep the current bindings until then.
 - **Contribution automation:** astrid-dev's planning auto-merge, review intake, issue intake and claim workflows are replaced by Otto's configured automation. Local copies are deleted only once equivalent guarantees are proved.
 - **Change-aware validation:** astrid-dev's adoption of the selector stays where it is, in validation [CI-4](../change-aware-validation/tasks.md), so it is not planned twice. This project's completion joins its result.
 - **Final state:**
   - astrid-dev is on the released package;
-  - no local Python remains for the functions the four accepted projects actually ship;
+  - no local Python remains for functions adopted in this scope;
   - its agent tests pass on their original behavioural expectations;
-  - every generic file those projects replace is deleted, with no redirect or stub.
+  - every generic file replaced in this scope is deleted. Track the six approved exceptions through AD-G.
 
   Commands that declared transitions will cover stay with that project's DT-5, DT-7 and DT-8.
 
@@ -48,13 +48,13 @@ Out of scope:
 
 ## Existing work and decision
 
-astrid-dev pins Otto v0.2.0 at `3518cfad`, behind v0.3.0. It carries about 26,000 lines of Python in 100 scripts, 53 agent documents, five GitHub workflows and its own project, release and gap templates. Its Plans 114 (declare structure once), 117 (workflow CLI) and 119 (board message delivery) already move parts of this onto Otto. [Inputs](inputs.md) records the sources, the alternatives and the owner's choice.
+The original inventory found astrid-dev on Otto v0.2.0 at `3518cfad`. It recorded about 26,000 lines of Python in 100 scripts, 53 agent documents, five GitHub workflows and its own project, release and gap templates. Its Plans 114 (declare structure once), 117 (workflow CLI) and 119 (board message delivery) already move parts of this onto Otto. [Inputs](inputs.md) records the sources, the alternatives and the owner's choice.
 
 Until now, consumer adoption was a coordinated pin bump left to astrid-dev's owners after the release. Only validation's CI-4 planned a real Dev adoption. That leaves the release able to close while astrid-dev still runs the old copies. The owner set the outcome; the shape is the planner's choice. One adoption project, with one task per Otto project, makes adoption part of what "done" means and gives the integrated consumer result, and the work after M2, one owner. It avoids five separate consumer steps that nobody owns.
 
 ## Sequence and readiness
 
-AD-1 starts with the other inventories, because what astrid-dev carries shapes what each project must provide. Each adoption task then waits for its project's accepted outcome and a released, immutable package that contains that accepted work. astrid-dev never pins a branch or an unreleased wheel. The lane brief records these as external joins.
+Refresh the AD-1 inventory at the Astrid cut. Reconcile the [environment handoff](#environment-handoff) with the actual installed pin and current assignments. Each adoption task then waits for its project's accepted outcome and a released, immutable package that contains that accepted work. astrid-dev never pins a branch or an unreleased wheel. The lane brief records these as external joins.
 
 | Task | Starts after |
 |---|---|
@@ -62,14 +62,21 @@ AD-1 starts with the other inventories, because what astrid-dev carries shapes w
 | AD-RC (run-contract homes and mapping) | AD-2a |
 | AD-2b (rest of the foundation) | AD-RC |
 | AD-3 (contribution) | AD-2a's pin merge |
-| AD-4 (delivery) | AD-2a, and Otto dev's own RD-7 transfer, which proves the method first |
 | AD-G (Otto gaps) | any time |
-| AD-5 | AD-2b, AD-3, AD-4, AD-G and CI-4 |
+| AD-5 | AD-2b, AD-3, AD-G and CI-4 |
 
-- **Landing windows.** Under owner decision [D1](inputs.md#owner-decisions), adoption PRs land at any time except during an Astrid release freeze. They are coordinated with the owners of Plans 114, 117 and 119. AD-1 checks which live release, lane and plan state AD-4's proof can use.
+- **Landing windows.** Under owner decision [D1](inputs.md#owner-decisions), adoption PRs land at any time except during an Astrid release freeze. Recheck overlapping work before landing. [Plan 114](https://github.com/banodoco/astrid-dev/blob/main/plans/114-dev-declares-its-structure-once/plan.md) was cancelled. Preserve its landed changes.
 - **Merging.** Changes under `agent/` follow owner decision [D5](inputs.md#owner-decisions): the lead merges at exact head with all hosted CI green.
 
 See [tasks.md](tasks.md). Recording this plan authorizes no implementation, pin change or tag.
+
+## Environment handoff
+
+The [Astrid inventory](https://github.com/banodoco/astrid-dev/pull/4805) extends the comparison baseline. Use the existing task boundaries and review budgets.
+
+- **Foundation.** Compare per-root skills through AD-2a. Follow AD-RC and AD-2b for inherited guidance with a verified home. Preserve the workspace's source selection, role checks and editable product setup.
+- **Remaining gaps.** AD-G retains the six exceptions in [D4](inputs.md#owner-decisions). Record retained setup scripts with their reasons at AD-5. Send any additional shared capability gap to the proposed [Workspace environments](../workspace-environments/plan.md) comparison. It neither expands the exceptions nor blocks AD-5.
+- **Later switch.** Only after Otto dev proof and a released pin containing a needed change, the Astrid owner can schedule a separate comparison and tested revert in an authorised release. Retire the duplicate with the equivalent replacement. Record installed skill ownership, automatic discovery and real product behaviour separately.
 
 ## Interfaces and handoff
 
@@ -83,14 +90,10 @@ See [tasks.md](tasks.md). Recording this plan authorizes no implementation, pin 
   - a tracking issue on astrid-dev that links them;
   - the record of each deleted copy and its inherited replacement;
   - agent-test run sheets.
-- **Feeds the organisations release** ([master](../../releases/organisations.md), paused). That release's P3 milestone waits for this plan, and its cards plan around it:
-  - **No single gate** (owner, 8 December 2026). astrid-dev adopts the [dispatch mechanism](../../releases/dispatch-mechanism.md#adoption) one command family at a time, shadow then switch ([otto#168](https://github.com/banodoco/otto/issues/168)). AD-4 moved to the software development template's SW-9, so astrid-dev adopts the release and lane workflow once, from the template. DS-10 and DS-11 follow the same family rule.
-  - **AD-4's receipt is HB-9's input.** It lists the handoff scripts and boards as they stand after the transfer.
-  - **AD-RC and AD-G feed SW-1,** which decides what goes into the software development template.
-    - AD-RC's mapping marks each rule that Otto dev also uses as a template candidate, so astrid-dev does not move it twice.
-    - Each AD-G issue names the organisations card expected to close it.
-  - **AD-5's pin** may be the package DT-7 publishes. Either way, the pin needs the owner's go.
-  - **Order.** This plan finishes before the release's single astrid-dev cutover, so the two never edit astrid-dev at the same time.
+- **Related transfers** follow the [current release order](../../releases/README.md#consumer-decisions).
+  - Each [dispatch family](../../releases/dispatch-mechanism.md#adoption) moves independently after shadow comparison, disposition of differences, tested revert and owner approval ([#168](https://github.com/banodoco/otto/issues/168)).
+  - After T1, SW-9 incorporates the former AD-4 and supplies HB-9's handoff receipt. Coordinate overlapping edits without imposing a single cutover.
+  - Bring unresolved rule mappings from AD-RC and AD-G to the Templates lane for comparison with the accepted software contract. They do not reopen SW-1.
 - **Ownership.** Otto owns this plan. astrid-dev owns its own files, local rules and merges.
 - **Problems found.** A defect found during adoption becomes an Otto issue, fixed in Otto and received by the next pin bump. It is never patched in a local copy ([layer rule](../../../guidance/workstreams/building-on-otto.md)).
 
@@ -104,5 +107,5 @@ See [tasks.md](tasks.md). Recording this plan authorizes no implementation, pin 
 - **Nothing generic left.**
   - For every generic file AD-1 listed as replaced by an accepted project, astrid-dev has deleted it or recorded why it is genuinely local. Nothing links to a deleted file.
   - No local Python remains for a function those projects ship. Each remaining script is local, with a reason, or is named in declared transitions' DT-8.
-- **Live state.** The live release, lane and plan state moved in place. A second run of the transfer changes nothing.
+- **Live state.** Existing holders and records survive each change. SW-9 owns proof of the later release and lane transfer.
 - **Negative cases.** A deliberately reintroduced copy of an inherited rule fails astrid-dev's check, and an unreleased pin is refused. AD-1 names the check that enforces each; one that does not exist yet is labelled proposed work, with its owning project, before it becomes a closure gate.

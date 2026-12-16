@@ -23,6 +23,8 @@ A **worker** owns a bounded assignment; see [Authority](#authority) for the owne
 
 1. Read the assigned task card under that authority: outcome, permitted repository/paths, starting commit, proof, limits and manager contact.
 
+   For a [managed worker brief](../workstreams/release-lane-delivery.md#managed-worker-brief), confirm the assignment, base and reply destination in your first STATUS. Report a missing instruction or mismatched assignment before writing.
+
 2. For a code change, use [Iterate](../workstreams/iterate.md). For other tasks, use the relevant shared workstream. Do not invent a second implementation workflow.
 
 3. Verify the change using the task's focused checks; report exact SHA, PR/commit, results, failures and what remains uncertain. Escalate real blockers to the assigning manager and continue independent authorized work.

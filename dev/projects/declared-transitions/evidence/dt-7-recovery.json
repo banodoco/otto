@@ -1,0 +1,74 @@
+{
+  "task": "DT-7",
+  "released_wheel": {
+    "file": "banodoco_otto-0.5.0-py3-none-any.whl",
+    "sha256": "9fe7ab55091ebd5fc30fc7f9185fd74aef2326834e9231cf74eec6e02266e3d4",
+    "tag": "v0.5.0",
+    "tag_commit": "31249c4d46c88c55825c4fba2be005d4b02bbcd2",
+    "tag_tree": "287113498a9322fe536df8e1d8e30f2f23faaf5e",
+    "rebuild_verified": {
+      "python": "3.13 (fresh venv)",
+      "setuptools": "84.2.1",
+      "command": "SOURCE_DATE_EPOCH=1700000000 python -m pip wheel --no-build-isolation --no-deps",
+      "umask": "022",
+      "digest_matches_record": true,
+      "note": "Earlier mismatch b3573e3dbbd0de4f66ce728478a563d18d7099982da655c7fe7dda7469d20343 was umask 077 zip entry modes (600) in the dispatcher shell."
+    }
+  },
+  "consumers": {
+    "astrid": {
+      "workspace": "astrid-dev",
+      "repository_main_at_read": "eea37e3e77cfceb5fec91bf197a5364adeab34b1",
+      "pin": {
+        "commit": "bea16be4712545516aba154361527b965ca00f13",
+        "tag_field": null,
+        "contained_in_otto_tag": "v0.4.0",
+        "config_path": "otto.toml [otto] (repository root)"
+      },
+      "declarations_on_main": {
+        "form": "legacy registrations",
+        "registration": "[transitions] register = \"register_dev_transitions\" in otto.toml; implementations in scripts/otto_dev.py",
+        "transitions_directory_on_main": null
+      },
+      "declarations_in_private_trial": [
+        "transitions/task-claim.toml",
+        "transitions/task-accept.toml",
+        "transitions/task-close.toml"
+      ],
+      "recovery": "Restore [otto] commit to the previous pin in otto.toml (one line); declarations revert to the legacy registrations already on main. Trial declarations are private and unlanded; landing them and any pin change stay with the owner."
+    },
+    "marketing": {
+      "workspace": "astrid-marketing",
+      "fixture": "dev/projects/declared-transitions/evidence/dt-6-fixture (DT-6 trial workspace)",
+      "pin": {
+        "commit": "2c444949cf8a691431345c2199ca7df08ca8b65c",
+        "tag": "v0.3.0",
+        "config_path": "otto.toml [otto] commit/tag"
+      },
+      "declarations_held": [
+        "transitions/campaign-launch.toml"
+      ],
+      "recovery": "Restore [otto] commit/tag to the previous pin in the fixture otto.toml (one line pair); removing the declaration file reverts the workspace to no campaign-launch declaration. The fixture is disposable; the owner lands any real consumer pin."
+    }
+  },
+  "smoke_results_on_released_wheel": {
+    "wheel_sha256_used": "9fe7ab55091ebd5fc30fc7f9185fd74aef2326834e9231cf74eec6e02266e3d4",
+    "astrid_bounded_rerun": {
+      "bound": "timeout 45m",
+      "exit": 124,
+      "ran_line": null,
+      "last_test_in_flight": "DevWorkflowTransitionsTests.test_accept_shares_exact_primary_run_for_secondary_repository",
+      "fail_error_results_in_partial_log": 12,
+      "note": "Bounded evidence only; no suite pass claimed. See dt-7.md."
+    },
+    "marketing_harness": {
+      "assertions": 16,
+      "failures": 0,
+      "venue": "tag worktree (in-repo fixture)"
+    },
+    "confirmed_result_cases": {
+      "with_confirmation": "launch Friday: both rows posted, campaign active, exit 0",
+      "without_confirmation": "x not-sent hook: exit 1, discord posted, x row approved-unposted, campaign proposed"
+    }
+  }
+}

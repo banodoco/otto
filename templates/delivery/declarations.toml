@@ -2,6 +2,16 @@
 name = "releases"
 files = ["releases/[a-z0-9]*.md"]
 
+# Software release headers. Optional on legacy and queued delivery records.
+# Record finality is independent of operational Status and publication.
+[kinds.release.fields]
+"Record state" = { categories = { Draft = "waiting", Final = "done" } }
+Commitment = { type = "text" }
+"Cut line" = { type = "text" }
+Cut = { type = "text" }
+Decision = { type = "text" }
+"Publication receipt" = { type = "text" }
+
 [kinds.lane]
 name = "lanes"
 files = ["releases/*/briefs/*.md"]

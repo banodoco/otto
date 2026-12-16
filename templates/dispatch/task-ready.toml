@@ -1,0 +1,15 @@
+version = 1
+name = "task-ready"
+description = "Inspect the current dispatch snapshot for a project-qualified task"
+arguments = [
+  { name = "task", type = "string", position = 1, required = true },
+]
+
+[state]
+reader = "dispatch.snapshot"
+
+[[guards]]
+id = "task-ready"
+rule = "dispatch.task-ready"
+source = "dispatch.snapshot"
+inputs = { task = { arg = "task" } }

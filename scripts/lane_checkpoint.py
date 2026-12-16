@@ -4,6 +4,9 @@ Run immediately before the named action, including after a long proof. Supply
 the last comment actually read on each board as NUMBER=ID. Never copy a tip
 into --seen without reading the intervening posts. No action or reservation
 is performed. A current checkpoint cannot grant a GO or reviewer launch.
+
+For the queued fleet lane only, inspect a local card without a live binding:
+fleet-operations-manager inspect --repo PATH --project SLUG --row ID.
 """
 import argparse
 import json
@@ -107,6 +110,8 @@ def next_step(args):
 
 
 def checkpoint(args):
+    if args.role not in LANES:
+        raise ValueError("no live board mapping for this dispatcher")
     lane, projects = LANES[args.role]
     if args.project not in projects:
         raise ValueError("project outside the assigned lane")
@@ -130,7 +135,37 @@ def checkpoint(args):
     return {"current": True, "seen": seen, "next": instruction}
 
 
+def inspect_fleet(argv):
+    if __package__:
+        from . import fleet_tasks
+    else:
+        import fleet_tasks
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("role", choices=(fleet_tasks.ROLE,))
+    parser.add_argument("operation", choices=("inspect",))
+    parser.add_argument("--repo", type=Path, required=True)
+    parser.add_argument("--project", required=True)
+    parser.add_argument("--row", required=True)
+    args = parser.parse_args(argv)
+    result = dict(operation="inspect", current=False, review_launch=False, role=args.role,
+                  project=args.project, row=args.row,
+                  next="Plan only. No live binding, reservation, review or launch is authorized.")
+    try:
+        cards = fleet_tasks.inventory(args.repo)
+        card = next((c for c in cards if (c["project"], c["task"]) == (args.project, args.row)), None)
+        if card is None:
+            raise ValueError("no such fleet project and task pair")
+        result.update(card)
+    except (OSError, ValueError) as exc:
+        result["error"] = str(exc)
+    print(json.dumps(result))
+    return int("error" in result)
+
+
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if len(argv) >= 2 and argv[1] == "inspect":
+        return inspect_fleet(argv)
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("role", choices=dispatcher_guard.ROLES)
     parser.add_argument("operation", choices=("launch", "resume", "promote", "review"))

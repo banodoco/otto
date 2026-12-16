@@ -1,0 +1,122 @@
+version = 1
+name = "project-claim"
+description = "Recheck the current plan and record the authorised project holder"
+arguments = [
+  { name = "project", type = "string", position = 1, required = true },
+]
+
+# Re-read the same planning evidence as project-ready. The workspace supplies
+# the scoped actor, permissions and accountable holder from the actual start.
+[state]
+reader = "software.lifecycle"
+
+[authority]
+actor = { state = "actor" }
+allowed = { state = "allowed" }
+roles = ["dispatcher", "orchestrator", "manager"]
+source = "templates/dispatch/project-claim.toml#authority"
+
+[[bindings]]
+name = "project"
+kind = "record"
+record_kind = "project"
+id = { arg = "project" }
+
+[[guards]]
+id = "project-state"
+builtin = "field-in"
+source = "templates/dispatch/project-claim.toml#project-state"
+inputs = { record = { binding = "project" }, field = { literal = "Status" }, values = { literal = ["queued"] } }
+
+[[guards]]
+id = "pack-shape"
+check = "pack-shape"
+source = "templates/dispatch/project-claim.toml#pack-shape"
+
+[[guards]]
+id = "project-identity"
+builtin = "field-in"
+source = "templates/dispatch/project-claim.toml#project-identity"
+inputs = { record = { state = "evidence" }, field = { literal = "project" }, values = [{ arg = "project" }] }
+
+[[guards]]
+id = "current-source"
+builtin = "field-in"
+source = "templates/dispatch/project-claim.toml#current-source"
+inputs = { record = { state = "evidence" }, field = { literal = "source" }, values = [{ state = "source" }] }
+
+[[guards]]
+id = "scope"
+builtin = "field-present"
+source = "templates/dispatch/project-claim.toml#scope"
+inputs = { record = { state = "evidence" }, field = { literal = "scope" } }
+
+[[guards]]
+id = "prior-art"
+builtin = "field-present"
+source = "templates/dispatch/project-claim.toml#prior-art"
+inputs = { record = { state = "evidence" }, field = { literal = "prior-art" } }
+
+[[guards]]
+id = "completion"
+builtin = "field-present"
+source = "templates/dispatch/project-claim.toml#completion"
+inputs = { record = { state = "evidence" }, field = { literal = "completion" } }
+
+[[guards]]
+id = "dependencies"
+builtin = "field-present"
+source = "templates/dispatch/project-claim.toml#dependencies"
+inputs = { record = { state = "evidence" }, field = { literal = "dependencies" } }
+
+[[guards]]
+id = "focused-proof"
+builtin = "field-present"
+source = "templates/dispatch/project-claim.toml#focused-proof"
+inputs = { record = { state = "evidence" }, field = { literal = "focused-proof" } }
+
+[[guards]]
+id = "test-inventory"
+builtin = "field-present"
+source = "templates/dispatch/project-claim.toml#test-inventory"
+inputs = { record = { state = "evidence" }, field = { literal = "test-inventory" } }
+
+[[guards]]
+id = "review-rounds"
+builtin = "field-present"
+source = "templates/dispatch/project-claim.toml#review-rounds"
+inputs = { record = { state = "evidence" }, field = { literal = "review-rounds" } }
+
+[[guards]]
+id = "unassigned"
+builtin = "field-in"
+source = "templates/dispatch/project-claim.toml#unassigned"
+inputs = { record = { binding = "project" }, field = { literal = "Owner" }, values = { literal = ["Unassigned"] } }
+
+[[guards]]
+id = "run-start"
+builtin = "field-present"
+source = "templates/dispatch/project-claim.toml#run-start"
+inputs = { record = { state = "evidence" }, field = { literal = "run-start" } }
+
+[[guards]]
+id = "board"
+builtin = "field-present"
+source = "templates/dispatch/project-claim.toml#board"
+inputs = { record = { state = "evidence" }, field = { literal = "board" } }
+
+[[guards]]
+id = "holder"
+builtin = "field-present"
+source = "templates/dispatch/project-claim.toml#holder"
+inputs = { record = { state = "evidence" }, field = { literal = "holder" } }
+
+[[effects]]
+id = "owner"
+builtin = "set-field"
+inputs = { target = { binding = "project" }, field = { literal = "Owner" }, value = { state = "evidence.record.fields.holder" } }
+
+[[effects]]
+id = "status"
+builtin = "set-field"
+inputs = { target = { binding = "project" }, field = { literal = "Status" }, value = { literal = "active" } }

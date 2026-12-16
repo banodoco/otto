@@ -139,7 +139,7 @@ release-lane-delivery may adopt the facility for a specific shared operation if 
    - with fake transports it confirms both sends, records them on the piece's Posts rows, refreshes views, and activates only once every required send is confirmed;
    - a partial failure (Discord sent, X failed) reconciles on Saturday without a new send;
    - a lost acknowledgement, a restart before the record write and two independent callers never double-send;
-   - one owner-approved live send to a scratch Discord destination succeeds;
+   - one owner-approved live send to a scratch Discord destination succeeds. Amended by the owner on 15 December: no live send is made for 0.5.0, which makes no live-send claim, and this proof is deferred until a workspace needs outbound sends ([#174, 7736181118](https://github.com/banodoco/otto/issues/174#issuecomment-7736181118));
    - a hand-edited invalid record still fails `otto check`.
 5. **Release and adoption:** R accepts the integrated candidate, or closes at its limit with blocking rows done. After the owner's tag, the published identity is verified, both consumers pin it and re-run their smoke tests, and the previous pin stays available for recovery.
 

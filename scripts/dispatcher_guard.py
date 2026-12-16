@@ -64,6 +64,8 @@ def processes():
 
 
 def guard(args):
+    if args.role not in ROLES:
+        raise ValueError("role has no live dispatcher binding policy")
     directory = args.state_dir
     if not directory.is_absolute():
         raise ValueError("use one shared absolute --state-dir")

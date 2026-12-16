@@ -1,0 +1,439 @@
+"""Source exercise of the selected software declarations, using TD's offline ports.
+
+The workspace supplies authenticated observations through its DT state reader.
+These fixtures stand in for local evidence, never for a guard or a writer.
+Catalogue installation and verification of external receipts are separate proof.
+"""
+from dataclasses import replace
+from hashlib import sha256
+from pathlib import Path
+import unittest
+
+from otto.config import load_workspace
+from otto.declarations import (RecordHandle, RuleEntry, StateRead, discover,
+                               validate_declarations)
+from otto.delivery import RESOURCES
+from otto.delivery_guards import CURRENT, _graph, _project_done
+from otto.dispatch_review import ReviewReport, ReviewRequest
+from otto.dispatch_state import task_ready_predicate
+from otto.dispatch_views import readiness_view
+from otto.ids import RecordRef, SourceLocation
+from otto.records import Record, load_records
+from otto.templates import create_project, project_template_files, read_task_rows
+from otto.transitions import Decision, Gate, invoke
+from test_dispatch_admission import DISPATCHER, HOLDER, card
+from test_dispatch_commands import Fixture, HOLDER_KEY
+from test_dispatch_events import TASK
+
+
+SOFTWARE = (
+    "project-new", "project-ready", "project-claim", "project-complete",
+    "project-move", "review-start", "review-verdict", "task-new",
+    "task-ready", "task-close",
+)
+CUSTODY = ("task-claim", "task-accept", "task-release")
+TABLE = "| Relation | Target | Role |\n| --- | --- | --- |\n"
+REASON = "No intermediate stop applies under the accepted plan"
+HEAD = "a" * 40
+
+
+class SoftwareWorkspace(Fixture):
+    def __init__(self, test):
+        super().__init__(test, cards=[card()])
+        self.root = self.rig.root
+        self.pack = self.root / "projects/alpha"
+        self.tasks = self.pack / "tasks.md"
+        self.facts = {"project": "alpha"}
+        self.allowed = ["dispatcher:session"]
+        self.actor_session = "dispatcher:session"
+        self.required_review = "no-review"
+        self.request = None
+        self.report = None
+        self.head = HEAD
+        self.findings = ()
+        (self.root / "projects").mkdir()
+        (self.root / "pipelines").mkdir()
+        (self.root / "pipelines/delivery.toml").write_bytes(
+            (RESOURCES / "delivery.toml").read_bytes())
+        (self.root / "releases").mkdir()
+        with (self.root / "otto.toml").open("a") as config:
+            config.write('[kinds.project]\nname = "projects"\nfolder = "projects"\n')
+            config.write((RESOURCES / "declarations.toml").read_text())
+        self.refresh()
+
+    def select(self):
+        for name in SOFTWARE:
+            path = Path("transitions", name + ".toml")
+            (self.root / path).write_bytes((RESOURCES.parent / "dispatch" / path.name).read_bytes())
+        self.refresh()
+
+    def refresh(self):
+        self.workspace = load_workspace(self.root)
+
+    def registry(self):
+        registry = super().registry()
+        return replace(registry,
+            readers={**registry.readers, "software.lifecycle": RuleEntry(self.observe)},
+            predicates={**registry.predicates, "dispatch.task-ready": RuleEntry(task_ready_predicate)})
+
+    def revision(self):
+        return sha256(b"\0".join((self.pack / name).read_bytes()
+                       for name in ("plan.md", "inputs.md", "tasks.md"))).hexdigest()
+
+    def observe(self, invocation):
+        # Local inputs are data. DT compares them with the current source, exact
+        # bindings and TD terminal fact on every invocation, including dry runs.
+        fields = dict(self.facts)
+        findings = list(self.findings)
+        values = dict(actor=self.actor_session, allowed=self.allowed,
+                      project_ref="project:alpha", head=self.head, review_reason=REASON,
+                      required_review=self.required_review, open_progress="[ ]",
+                      request=self.request, report=self.report)
+        if invocation.command == "project-new":
+            files = project_template_files(invocation.workspace, title=invocation.arguments["title"])
+            values["pack"] = {Path(path).stem: {
+                "path": str((self.pack / path).relative_to(self.root)),
+                "text": content.decode()} for path, content in files.items()}
+            fields["occupancy"] = "occupied" if self.pack.exists() else "vacant"
+        else:
+            values["source"] = self.revision()
+        if invocation.command == "task-new":
+            values["brief"] = self.brief_revision()
+            rows = read_task_rows(self.tasks.read_text())
+            fields["matches"] = str(sum(r.task_id == invocation.arguments["task"] for r in rows))
+        if invocation.command == "project-move":
+            records, index = _graph(invocation.workspace)
+            memberships = index.incoming(RecordRef("project", "alpha"), "includes-project")
+            fields["current-lanes"] = str(sum(records[e.source].status in CURRENT for e in memberships))
+        if invocation.command == "project-complete":
+            project = next(r for r in invocation.records if str(r.ref) == values["project_ref"])
+            errors = _project_done(invocation.workspace, replace(project, status="done"))
+            fields["completion-errors"] = str(len(errors))
+            findings.extend(Gate("incomplete", message, project.source.path,
+                                 step="reconcile the original project rows") for message in errors)
+        if invocation.command == "task-close":
+            snapshot = self.snapshot()
+            task = "task:alpha/" + invocation.arguments["task"]
+            values["task"] = snapshot.tasks.get(task)
+            values["merged"] = next((e for e in snapshot.events
+                                     if e.task == task and e.kind == "merged"), None)
+            fields["progress"] = (f"[x] [MERGED]({fields['closure']}) "
+                                  f"{fields['review']} — {fields['reason']}")
+        record = Record(RecordRef("project", "alpha"), SourceLocation("projects/alpha/inputs.md", 1),
+                        fields=fields)
+        values["evidence"] = RecordHandle("evidence", record.ref, record.source.path,
+                                           "fixture-receipt", record)
+        return StateRead(values, tuple(findings))
+
+    def brief_revision(self):
+        release = self.root / "releases/current.md"
+        lane = self.root / "releases/current/briefs/alpha.md"
+        return sha256(release.read_bytes() + b"\0" + lane.read_bytes()).hexdigest()
+
+    def governing_lane(self, release, lane, status, project):
+        folder = self.root / "releases" / release / "briefs"
+        folder.mkdir(parents=True)
+        (self.root / f"releases/{release}.md").write_text(
+            f"# Release\n\n**Status:** {status}\n\n## Relationships\n\n"
+            f"{TABLE}| has-lane | lane:{lane} | delivery |\n")
+        path = folder / f"{lane}.md"
+        path.write_text(f"# Lane\n\n**Status:** {status}\n\n## Relationships\n\n"
+                        f"{TABLE}| includes-project | project:{project} | included |\n")
+        self.refresh()
+        return path
+
+
+class LifecycleTests(unittest.TestCase):
+    def setUp(self):
+        self.fx = SoftwareWorkspace(self)
+        self.fx.select()
+
+    def run_command(self, name, *args, dry_run=False):
+        self.fx.refresh()
+        return invoke(self.fx.workspace, name, args, dry_run=dry_run)
+
+    def success(self, receipt):
+        self.assertTrue(receipt.ok, receipt.render())
+        return receipt
+
+    def refused(self, receipt, code, source=None):
+        self.assertEqual(receipt.status, "refused", receipt.render())
+        self.assertFalse(receipt.changed or receipt.posted or receipt.errors)
+        self.assertIn(code, {g.code for g in receipt.findings}, receipt.render())
+        for finding in receipt.findings:
+            self.assertTrue(finding.source, receipt.render())
+            self.assertIn(finding.source, receipt.render())
+        if source:
+            if source.startswith("#"):
+                source = f"templates/dispatch/{receipt.transition}.toml{source}"
+            self.assertIn((code, source), {(g.code, g.source) for g in receipt.findings},
+                          receipt.render())
+
+    def draft(self):
+        self.success(self.run_command("project-new", "alpha", "A test project"))
+        self.fx.refresh()
+
+    def plan(self, task="A-1 Build"):
+        self.draft()
+        f = self.fx
+        f.tasks.write_text(f.tasks.read_text().replace("| | | | | | |",
+            f"| {task} | N | — | lib | test build | [ ] |"))
+        f.facts.update({"scope": "lib", "prior-art": "existing interface",
+                        "completion": "consumer loads", "dependencies": "no prerequisites",
+                        "focused-proof": "test build", "test-inventory": "unit tests",
+                        "review-rounds": "one final round", "source": f.revision()})
+
+    def activate(self):
+        self.plan()
+        f = self.fx
+        f.facts.update({"run-start": "start-1", "board": "board:alpha", "holder": "manager-1"})
+        self.success(self.run_command("project-claim", "alpha"))
+        f.facts["source"] = f.revision()
+
+    def test_explicit_selection_and_missing_local_reader(self):
+        f = SoftwareWorkspace(self)
+        self.assertEqual({d.name for d in discover(f.workspace)[0]}, set(CUSTODY))
+        f.select()
+        declarations, errors = discover(f.workspace)
+        self.assertFalse(errors)
+        self.assertEqual({d.name for d in declarations}, set(SOFTWARE + CUSTODY))
+        self.assertFalse(validate_declarations(f.workspace, declarations))
+        # A guard ID stays locatable across edits to the surrounding TOML.
+        for declaration in declarations:
+            if declaration.state_reader == "software.lifecycle":
+                path = f"templates/dispatch/{declaration.name}.toml"
+                for guard in declaration.guards:
+                    self.assertEqual(guard["source"], f"{path}#{guard['id']}")
+                if declaration.effects:
+                    self.assertEqual(declaration.authority["source"], f"{path}#authority")
+        # Unbound DT workspace has no implicit software authority or fallback.
+        f.registry = lambda: super(SoftwareWorkspace, f).registry()
+        result = invoke(f.workspace, "project-new", ("alpha", "Example"))
+        self.assertIn("transitions/project-new.toml:", result.errors[0])
+        self.assertIn("unknown state reader", result.errors[0])
+        self.assertFalse(f.pack.exists())
+
+    def test_draft_is_discoverable_and_conflicts_are_located(self):
+        f = self.fx
+        preview = self.success(self.run_command("project-new", "alpha", "Draft", dry_run=True))
+        self.assertEqual(len(preview.planned_changes), 3)
+        self.assertFalse(f.pack.exists())
+        self.draft()
+        records = load_records(f.workspace).records
+        self.assertEqual([(str(r.ref), r.status) for r in records], [("project:alpha", "queued")])
+        self.assertEqual(records[0].fields["Owner"], "Unassigned")
+        before = f.revision()
+        self.refused(self.run_command("project-new", "alpha", "Replace"), "field-in-denied")
+        self.refused(self.run_command("project-ready", "alpha"), "field-missing")
+        self.assertEqual(before, f.revision())
+        self.assertFalse(f.rig.sent)
+
+    def test_readiness_is_current_and_cannot_grant_a_start(self):
+        self.plan()
+        f = self.fx
+        before = f.revision()
+        self.success(self.run_command("project-ready", "alpha"))
+        self.refused(self.run_command("project-claim", "alpha"), "field-missing")
+        f.findings = (Decision("pending-scope", "Scope awaits the owner's choice",
+                               "projects/alpha/inputs.md#owner-decisions", deciding_role="owner",
+                               step="record the accepted scope"),)
+        self.refused(self.run_command("project-ready", "alpha"), "pending-scope",
+                     "projects/alpha/inputs.md#owner-decisions")
+        f.findings = ()
+        f.facts.update({"run-start": "start-1", "board": "board:alpha", "holder": "manager-1"})
+        f.allowed = []
+        self.refused(self.run_command("project-claim", "alpha"), "authority-denied")
+        self.assertEqual(before, f.revision())
+        f.allowed = ["dispatcher:session"]
+        f.tasks.write_text(f.tasks.read_text().replace("test build", "test upgrade"))
+        for name in ("project-ready", "project-claim"):
+            self.refused(self.run_command(name, "alpha"), "field-in-denied",
+                         "#current-source")
+        f.facts["source"] = f.revision()
+        self.success(self.run_command("project-claim", "alpha"))
+        self.assertIn("**Owner:** manager-1", (f.pack / "plan.md").read_text())
+        f.facts["source"] = f.revision()
+        self.refused(self.run_command("project-claim", "alpha"), "field-in-denied", "#project-state")
+        self.assertFalse(f.rig.sent)
+
+    def insert_task(self):
+        self.activate()
+        f = self.fx
+        lane = f.governing_lane("current", "alpha", "active", "alpha")
+        f.facts.update(task="A-2", outcome="A-2 Check consumers", route="N",
+                       lane="alpha", depends="A-1", proof="test import", brief=f.brief_revision())
+        args = ("task-new", "alpha", "A-2", "alpha")
+        self.refused(self.run_command(*args), "field-missing", "#amendment")
+        release = f.root / "releases/current.md"
+        release.write_text(release.read_text() + "\n## Rulings\n\nRuling 2 adds alpha/A-2.\n")
+        lane.write_text(lane.read_text() + "\n## Scope\n\nInclude alpha/A-2 under ruling 2.\n")
+        f.facts["amendment"] = "release and lane ruling 2"
+        self.refused(self.run_command(*args), "field-in-denied", "#accepted-brief")
+        f.facts["brief"] = f.brief_revision()
+        membership = lane.read_bytes()
+        self.success(self.run_command(*args))
+        f.facts["source"] = f.revision()
+        f.facts["outcome"] = "A-2 Duplicate under a new title"
+        self.refused(self.run_command(*args), "field-in-denied", "#unused-id")
+        self.assertEqual(membership, lane.read_bytes())
+        rows = read_task_rows(f.tasks.read_text())
+        self.assertEqual([(r.task_id, r.progress) for r in rows], [("A-1", "[ ]"), ("A-2", "[ ]")])
+        self.assertFalse(f.rig.sent)
+
+        # Feed the actual inserted row and dependency to TD's existing card port.
+        added = rows[1]
+        new = "task:alpha/" + added.task_id
+        world = f.rig.world
+        world.cards += (replace(card(new, row_order=1),
+            source=f"projects/alpha/tasks.md:{added.line}",
+            dependencies=("task:alpha/" + added.depends_on,)),)
+        world.graph = replace(world.graph, project_tasks={"project:alpha": (TASK, new)})
+        world.observation = replace(world.observation, cards=world.cards, scope=world.graph)
+        return new, added.line
+
+    def test_amendment_keeps_the_ordinary_readiness_and_custody_gates(self):
+        new, line = self.insert_task()
+        f = self.fx
+        snap = f.snapshot()
+        for scope in ("project:alpha", "lane:alpha"):
+            self.assertEqual([(r.task, r.readiness) for r in readiness_view(snap, scope)],
+                             [(TASK, "READY"), (new, "WAITING")])
+        self.assertIsNone(snap.tasks[new].holder)
+        self.refused(self.run_command("task-ready", new), "task-not-ready",
+                     f"projects/alpha/tasks.md:{line}")
+        self.refused(self.run_command("task-claim", new, "--session", DISPATCHER.ref,
+                     "--holder", HOLDER, "--request", "fixture", "--operation", "added"),
+                     "task-not-ready")
+        self.success(self.run_command("task-ready", TASK))
+        f.actor = HOLDER_KEY
+        self.refused(f.claim(), "actor-not-allowed")
+        self.assertFalse(f.rig.sent)
+        f.actor = DISPATCHER
+        self.success(f.claim())
+        state = f.snapshot().tasks[TASK]
+        self.assertEqual(state.holder, HOLDER_KEY)
+        self.refused(f.claim(operation="another"), "custody-conflict")
+        self.refused(f.release(attempt="another"), "stale-attempt")
+        self.success(f.release(attempt=state.attempt))
+        self.assertIsNone(f.snapshot().tasks[TASK].holder)
+
+    def test_inserted_work_is_claimable_after_its_dependency_lands(self):
+        new, _ = self.insert_task()
+        f = self.fx
+        f.history()
+        self.success(f.accept())
+        self.success(self.run_command("task-ready", new))
+        self.success(self.run_command("task-claim", new, "--session", DISPATCHER.ref,
+                     "--holder", HOLDER, "--request", "fixture", "--operation", "added"))
+        self.assertEqual(f.snapshot().tasks[new].holder, HOLDER_KEY)
+
+    def test_close_only_repairs_the_accepted_projection_and_keeps_the_reason(self):
+        self.activate()
+        f = self.fx
+        f.history()
+        f.facts.update({"task": "A-1", "landing": HEAD, "proof-head": HEAD,
+                        "closure": f.closure, "review": "no-review", "reason": REASON,
+                        "remaining-claims": "none", "attempt": "reserve-a1"})
+        args = ("task-close", "alpha", "A-1")
+        before = f.tasks.read_bytes()
+        self.refused(self.run_command(*args), "field-in-denied", "#accepted-terminal")
+        self.refused(f.accept(attempt="wrong"), "stale-attempt")
+        self.success(f.accept())
+        self.assertEqual(f.snapshot().tasks[TASK].terminal_evidence, f.closure)
+        self.refused(f.claim(), "task-closed")
+        f.required_review = "ACCEPT"
+        self.refused(self.run_command(*args), "field-in-denied", "#review-policy")
+        f.required_review = "no-review"
+        for key, bad, code in (("reason", " ", "field-missing"),
+                               ("reason", "not recorded", "field-in-denied"),
+                               ("attempt", "old-attempt", "field-in-denied"),
+                               ("review", "not recorded", "field-in-denied"),
+                               ("proof-head", "c" * 40, "field-in-denied"),
+                               ("closure", "another", "field-in-denied")):
+            with self.subTest(key=key):
+                original = f.facts[key]
+                f.facts[key] = bad
+                self.refused(self.run_command(*args), code)
+                f.facts[key] = original
+        self.assertEqual(before, f.tasks.read_bytes())
+        self.success(self.run_command(*args))
+        self.assertEqual(read_task_rows(f.tasks.read_text())[0].progress,
+                         f"[x] [MERGED]({f.closure}) no-review — {REASON}")
+        self.refused(self.run_command(*args), "field-in-denied", "#open-projection")
+        self.assertEqual(len(f.messages("MERGED")), 1)
+        self.assertEqual(len(f.venue.applied), 1)
+        f.facts.update({"source": f.revision(), "scope-accounted": "all accepted",
+                        "review-disposition": REASON})
+        self.success(self.run_command("project-complete", "alpha"))
+        self.assertIn("**Status:** done", (f.pack / "plan.md").read_text())
+
+    def test_completion_cannot_hide_open_work(self):
+        self.activate()
+        f = self.fx
+        f.facts.update({"landing": HEAD, "scope-accounted": "all accepted",
+                        "review-disposition": REASON})
+        self.refused(self.run_command("project-complete", "alpha"), "field-in-denied",
+                     "#remaining-work")
+        self.assertIn("**Status:** active", (f.pack / "plan.md").read_text())
+
+    def test_exact_review_stop_retains_hold_and_consumed_round(self):
+        self.plan("R Final review")
+        f = self.fx
+        reservation = f"[ ] reserved 1/1 reviewer-2 {'b' * 40}..{HEAD}"
+        f.request = ReviewRequest("alpha", "R", 1, "reviewer-2", "b" * 40, HEAD)
+        f.facts.update(task="R", base="b" * 40, head=HEAD, reviewer="reviewer-2", round="1",
+                       reservation=reservation)
+        start = ("review-start", "alpha", "R")
+        verdict = ("review-verdict", "alpha", "R")
+        f.head = "c" * 40
+        self.refused(self.run_command(*start), "field-in-denied", "#current-head")
+        f.head = HEAD
+        self.success(self.run_command(*start))
+        self.assertEqual(read_task_rows(f.tasks.read_text())[0].progress, reservation)
+        f.report = ReviewReport(f.request, "HOLD", "report.md")
+        f.facts.update(source=f.revision(), verdict="HOLD", report="report.md",
+                       dispositions="fix R.1", progress=f"[x] [HOLD 1/1](report.md) fix R.1 {reservation[4:]}")
+        f.facts["reservation"] = reservation.replace("reviewer-2", "other")
+        self.refused(self.run_command(*verdict), "field-in-denied", "#same-reservation")
+        f.facts["reservation"] = reservation
+        f.report = replace(f.report, request=replace(f.request, row="RS1"))
+        self.refused(self.run_command(*verdict), "field-in-denied", "#reserved-task")
+        f.report = replace(f.report, request=f.request)
+        f.facts["verdict"] = "ACCEPT"
+        self.refused(self.run_command(*verdict), "field-in-denied", "#same-result")
+        f.facts["verdict"] = "HOLD"
+        self.success(self.run_command(*verdict))
+        f.facts.update(source=f.revision(), verdict="ACCEPT", progress="[x] [ACCEPT](other.md)")
+        self.refused(self.run_command(*verdict), "field-in-denied", "#same-reservation")
+        self.refused(self.run_command(*start), "field-in-denied", "#unspent")
+        self.assertIn("[HOLD 1/1](report.md) fix R.1", f.tasks.read_text())
+        self.assertFalse(f.rig.sent)
+
+    def test_move_needs_a_receiving_decision_and_preserves_history(self):
+        self.activate()
+        f = self.fx
+        create_project(f.workspace, "sibling")
+        old = f.governing_lane("previous", "old", "historical", "alpha")
+        active = f.governing_lane("current", "next", "active", "sibling")
+        original = old.read_bytes(), f.revision()
+        f.facts.update({"from": "old", "to": "next", "move-decision": "carry-1",
+                        "remaining-work": "A-1", "continuation": HEAD})
+        args = ("project-move", "alpha", "old", "next")
+        self.refused(self.run_command(*args), "authority-denied")
+        f.allowed = ["orchestrator:session"]
+        self.refused(self.run_command(*args), "authority-denied")
+        self.assertNotIn("project:alpha", active.read_text())
+        f.actor_session = "orchestrator:session"
+        self.refused(self.run_command(*args), "field-missing")
+        f.facts["received"] = "accepted carry-1"
+        self.success(self.run_command(*args))
+        self.assertEqual((old.read_bytes(), f.revision()), original)
+        self.assertEqual(active.read_text().count("project:alpha"), 1)
+        self.assertIn("project:sibling", active.read_text())
+        self.assertEqual({str(edge.source) for edge in load_records(f.workspace).relationships
+                          if str(edge.target) == "project:alpha"}, {"lane:old", "lane:next"})
+        other = f.governing_lane("later", "other", "active", "sibling")
+        f.facts["to"] = "other"
+        self.refused(self.run_command("project-move", "alpha", "old", "other"),
+                     "field-in-denied", "#unallocated")
+        self.assertNotIn("project:alpha", other.read_text())

@@ -73,6 +73,8 @@ Use the same author for corrections. On a repeat block, identify the policy, pro
 
 ## Context
 
+The proposed [Workspace environments comparison](../../../projects/workspace-environments/inputs.md#planning-evidence) can reuse this lane’s existing inheritance, guidance and clean-install results. It has no slot or grant in this lane. At the next planning pass, check for uncovered cases before proposing work.
+
 - **Decisions:** the [design](../../../proposals/otto-only-organisation/design.md), its [dispositions](../../../proposals/otto-only-organisation/dispositions.md), and each project's owner decisions in its `inputs.md`.
 - **Gaps this lane bridges:** [a new organisation needs a copy](../../../gaps/new-organisation-needs-a-copy.md), [no view across workspaces](../../../gaps/no-view-across-workspaces.md), [pin bump misses copies](../../../gaps/pin-bump-misses-copies.md) and [guards not in the package](../../../gaps/guards-not-in-the-package.md).
 - **Lead and lane procedures:** SW-7 brings this release's Lead and lane procedures, and fuller release and lane templates, into Otto; this release is their second witness.

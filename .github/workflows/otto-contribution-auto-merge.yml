@@ -25,6 +25,11 @@ on:
       pull_number:
         required: true
         type: string
+      expected_head:
+        description: Refuse inspection of a different candidate when a full head SHA is supplied
+        required: false
+        type: string
+        default: ''
       editorial_sections:
         required: true
         type: string
@@ -56,6 +61,7 @@ jobs:
           OTTO_CODE_TAG: ${{ inputs.otto_tag }}
           OTTO_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           OTTO_PULL_NUMBER: ${{ inputs.pull_number }}
+          OTTO_EXPECTED_HEAD: ${{ inputs.expected_head }}
         run: |
           python3 -I - <<'PY'
           import os, re, subprocess
@@ -69,6 +75,7 @@ jobs:
               and re.fullmatch(r"[0-9a-f]{40}", e["OTTO_CODE_PIN"])
               and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", e["OTTO_CODE_TAG"])
               and re.fullmatch(r"[1-9][0-9]*", e["OTTO_PULL_NUMBER"])
+              and re.fullmatch(r"(?:[0-9a-f]{40})?", e["OTTO_EXPECTED_HEAD"])
           ):
               raise SystemExit("Refused: unexpected caller identity or nonexact pin/PR number.")
           # Bootstrap the immutable release identity before importing any
@@ -117,6 +124,7 @@ jobs:
           OTTO_CODE_PIN: ${{ inputs.otto_commit }}
           OTTO_CODE_TAG: ${{ inputs.otto_tag }}
           OTTO_PULL_NUMBER: ${{ inputs.pull_number }}
+          OTTO_EXPECTED_HEAD: ${{ inputs.expected_head }}
           OTTO_EDITORIAL_SECTIONS: ${{ inputs.editorial_sections }}
           OTTO_ACTOR_ID: ${{ inputs.actor_id }}
           OTTO_ACTOR_LOGIN: ${{ inputs.actor_login }}

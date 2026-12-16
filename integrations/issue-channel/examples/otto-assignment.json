@@ -1,0 +1,13 @@
+{
+  "board": "owner/repo#42",
+  "boardId": "release 17 plan 145",
+  "name": "manager",
+  "run": "release-17-plan-145",
+  "session": "manager",
+  "sessionId": "00000000-0000-4000-8000-000000000000",
+  "trusted": ["alice"],
+  "python": "/usr/bin/python3",
+  "ottoPath": "/opt/otto",
+  "workspace": "/opt/astrid-workspace",
+  "pollSeconds": 30
+}

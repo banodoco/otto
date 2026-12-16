@@ -1,0 +1,141 @@
+version = 1
+name = "review-verdict"
+description = "Record the original verdict and report on the reserved review row"
+arguments = [
+  { name = "project", type = "string", position = 1, required = true },
+  { name = "task", type = "string", position = 2, required = true },
+]
+
+# The binding provides the ledger's authenticated ReviewReport. Its projection
+# retains the receipt, original verdict, consumed round and findings link.
+[state]
+reader = "software.lifecycle"
+
+[authority]
+actor = { state = "actor" }
+allowed = { state = "allowed" }
+roles = ["reviewer", "dispatcher", "orchestrator", "manager"]
+source = "templates/dispatch/review-verdict.toml#authority"
+
+[[bindings]]
+name = "project"
+kind = "record"
+record_kind = "project"
+id = { arg = "project" }
+
+[[bindings]]
+name = "card"
+kind = "row"
+owner = "project"
+file = "tasks.md"
+header = ["Task / outcome", "Route", "Depends on", "Scope", "Focused proof", "Progress"]
+key_columns = ["Task / outcome"]
+key_mode = "task-id"
+key = [{ arg = "task" }]
+
+[[guards]]
+id = "project-identity"
+builtin = "field-in"
+source = "templates/dispatch/review-verdict.toml#project-identity"
+inputs = { record = { state = "evidence" }, field = { literal = "project" }, values = [{ arg = "project" }] }
+
+[[guards]]
+id = "task-identity"
+builtin = "field-in"
+source = "templates/dispatch/review-verdict.toml#task-identity"
+inputs = { record = { state = "evidence" }, field = { literal = "task" }, values = [{ arg = "task" }] }
+
+[[guards]]
+id = "reserved-project"
+builtin = "field-in"
+source = "templates/dispatch/review-verdict.toml#reserved-project"
+inputs = { record = { state = "evidence" }, field = { literal = "project" }, values = [{ state = "report.request.project" }] }
+
+[[guards]]
+id = "reserved-task"
+builtin = "field-in"
+source = "templates/dispatch/review-verdict.toml#reserved-task"
+inputs = { record = { state = "evidence" }, field = { literal = "task" }, values = [{ state = "report.request.row" }] }
+
+[[guards]]
+id = "current-source"
+builtin = "field-in"
+source = "templates/dispatch/review-verdict.toml#current-source"
+inputs = { record = { state = "evidence" }, field = { literal = "source" }, values = [{ state = "source" }] }
+
+[[guards]]
+id = "reviewer"
+builtin = "field-in"
+source = "templates/dispatch/review-verdict.toml#reviewer"
+inputs = { record = { state = "evidence" }, field = { literal = "reviewer" }, values = [{ state = "report.request.reviewer" }] }
+
+[[guards]]
+id = "round"
+builtin = "field-in"
+source = "templates/dispatch/review-verdict.toml#round"
+inputs = { record = { state = "evidence" }, field = { literal = "round" }, values = [{ state = "report.request.round" }] }
+
+[[guards]]
+id = "base"
+builtin = "field-in"
+source = "templates/dispatch/review-verdict.toml#base"
+inputs = { record = { state = "evidence" }, field = { literal = "base" }, values = [{ state = "report.request.base" }] }
+
+[[guards]]
+id = "head"
+builtin = "field-in"
+source = "templates/dispatch/review-verdict.toml#head"
+inputs = { record = { state = "evidence" }, field = { literal = "head" }, values = [{ state = "report.request.head" }] }
+
+[[guards]]
+id = "current-head"
+builtin = "field-in"
+source = "templates/dispatch/review-verdict.toml#current-head"
+inputs = { record = { state = "evidence" }, field = { literal = "head" }, values = [{ state = "head" }] }
+
+[[guards]]
+id = "reservation"
+builtin = "field-present"
+source = "templates/dispatch/review-verdict.toml#reservation"
+inputs = { record = { state = "evidence" }, field = { literal = "reservation" } }
+
+[[guards]]
+id = "same-reservation"
+builtin = "field-in"
+source = "templates/dispatch/review-verdict.toml#same-reservation"
+inputs = { record = { binding = "card" }, field = { literal = "Progress" }, values = [{ state = "evidence.record.fields.reservation" }] }
+
+[[guards]]
+id = "original-verdict"
+builtin = "field-in"
+source = "templates/dispatch/review-verdict.toml#original-verdict"
+inputs = { record = { state = "evidence" }, field = { literal = "verdict" }, values = { literal = ["ACCEPT", "HOLD"] } }
+
+[[guards]]
+id = "report"
+builtin = "field-in"
+source = "templates/dispatch/review-verdict.toml#report"
+inputs = { record = { state = "evidence" }, field = { literal = "report" }, values = [{ state = "report.report" }] }
+
+[[guards]]
+id = "same-result"
+builtin = "field-in"
+source = "templates/dispatch/review-verdict.toml#same-result"
+inputs = { record = { state = "evidence" }, field = { literal = "verdict" }, values = [{ state = "report.result" }] }
+
+[[guards]]
+id = "dispositions"
+builtin = "field-present"
+source = "templates/dispatch/review-verdict.toml#dispositions"
+inputs = { record = { state = "evidence" }, field = { literal = "dispositions" } }
+
+[[guards]]
+id = "progress"
+builtin = "field-present"
+source = "templates/dispatch/review-verdict.toml#progress"
+inputs = { record = { state = "evidence" }, field = { literal = "progress" } }
+
+[[effects]]
+id = "verdict"
+builtin = "update-row"
+inputs = { target = { binding = "card" }, values = { Progress = { state = "evidence.record.fields.progress" } } }
