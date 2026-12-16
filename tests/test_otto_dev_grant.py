@@ -53,8 +53,8 @@ class VerifyGrant(unittest.TestCase):
 
     def test_fleet_role_admitted_on_fleet_boards_only(self):
         fleet_session = "01a27000-0000-7000-8000-000000000001"
-        orch = "boards-hosts-manager"
-        source = HB_SESSION
+        orch = "fleet-orchestrator"
+        source = "6b2200a5-9848-83eb-8439-f2b1b9dd5058"
         expected = dict(board=423, role="fleet-dispatcher", session=fleet_session,
                         task="R.4", route="X", base="a" * 40, packet="b" * 64)
 

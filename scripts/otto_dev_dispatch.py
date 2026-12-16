@@ -748,6 +748,7 @@ def main():
         parser.add_argument("--" + key, type=int)
     parser.add_argument("--seen", nargs=3)
     args = parser.parse_args()
+    require(args.role == "fleet-dispatcher", "Fleet-only Cloud installation")
     host = HERE
     if args.control is not None:
         # A checked maintenance build can read the original installation's

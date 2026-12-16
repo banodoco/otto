@@ -17,7 +17,7 @@ _ORCHESTRATORS = {
     _TM: ("templates-orchestrator", "01a2673b-17db-7000-ae63-eccd12037efb"),
     _TD: ("transitions-dispatch-orchestrator", "01a25cfd-cf2a-7000-be7e-5353971b4a59"),
     _HB: ("boards-hosts-orchestrator", "01a25cfd-ed6c-7000-a818-81eec1cb2184"),
-    _FL: ("boards-hosts-manager", "01a2659a-9f2c-7000-8b6b-467477da6470"),
+    _FL: ("fleet-orchestrator", "6b2200a5-9848-83eb-8439-f2b1b9dd5058"),
 }
 _BOARDS = {131: _TD, 177: _TD, 130: _HB, 132: _HB, 134: _TM, 135: _TM,
            422: _FL, 423: _FL, 424: _FL, 425: _FL, 426: _FL, 427: _FL, 428: _FL, 429: _FL}
