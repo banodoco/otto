@@ -1,0 +1,137 @@
+version = 1
+name = "project-move"
+description = "Carry an existing project from a historical lane into its accepted destination"
+arguments = [
+  { name = "project", type = "string", position = 1, required = true },
+  { name = "from", type = "string", position = 2, required = true },
+  { name = "to", type = "string", position = 3, required = true },
+]
+
+# Keep the sending allocation as history. Only the receiving membership changes.
+# The binding verifies the receiving release and decision for the continuation.
+[state]
+reader = "software.lifecycle"
+
+[authority]
+actor = { state = "actor" }
+allowed = { state = "allowed" }
+roles = ["lead", "orchestrator"]
+source = "templates/dispatch/project-move.toml#authority"
+
+[[bindings]]
+name = "project"
+kind = "record"
+record_kind = "project"
+id = { arg = "project" }
+
+[[bindings]]
+name = "from"
+kind = "record"
+record_kind = "lane"
+id = { arg = "from" }
+
+[[bindings]]
+name = "to"
+kind = "record"
+record_kind = "lane"
+id = { arg = "to" }
+
+[[bindings]]
+name = "allocation"
+kind = "row"
+owner = "from"
+header = ["Relation", "Target", "Role"]
+key_columns = ["Relation", "Target"]
+key = [{ literal = "includes-project" }, { state = "project_ref" }]
+
+[[guards]]
+id = "project-identity"
+builtin = "field-in"
+source = "templates/dispatch/project-move.toml#project-identity"
+inputs = { record = { state = "evidence" }, field = { literal = "project" }, values = [{ arg = "project" }] }
+
+[[guards]]
+id = "current-source"
+builtin = "field-in"
+source = "templates/dispatch/project-move.toml#current-source"
+inputs = { record = { state = "evidence" }, field = { literal = "source" }, values = [{ state = "source" }] }
+
+[[guards]]
+id = "delivery-invariants"
+check = "delivery-invariants"
+source = "templates/dispatch/project-move.toml#delivery-invariants"
+
+[[guards]]
+id = "project-state"
+builtin = "field-in"
+source = "templates/dispatch/project-move.toml#project-state"
+inputs = { record = { binding = "project" }, field = { literal = "Status" }, values = { literal = ["active", "queued"] } }
+
+[[guards]]
+id = "unallocated"
+builtin = "field-in"
+source = "templates/dispatch/project-move.toml#unallocated"
+inputs = { record = { state = "evidence" }, field = { literal = "current-lanes" }, values = { literal = ["0"] } }
+
+[[guards]]
+id = "original"
+builtin = "field-in"
+source = "templates/dispatch/project-move.toml#original"
+inputs = { record = { binding = "allocation" }, field = { literal = "Role" }, values = { literal = ["included"] } }
+
+[[guards]]
+id = "sent"
+builtin = "field-in"
+source = "templates/dispatch/project-move.toml#sent"
+inputs = { record = { binding = "from" }, field = { literal = "Status" }, values = { literal = ["historical", "superseded", "archived", "closed", "done", "released", "published", "cancelled"] } }
+
+[[guards]]
+id = "receiving"
+builtin = "field-in"
+source = "templates/dispatch/project-move.toml#receiving"
+inputs = { record = { binding = "to" }, field = { literal = "Status" }, values = { literal = ["active", "running"] } }
+
+[[guards]]
+id = "sending-lane"
+builtin = "field-in"
+source = "templates/dispatch/project-move.toml#sending-lane"
+inputs = { record = { state = "evidence" }, field = { literal = "from" }, values = [{ arg = "from" }] }
+
+[[guards]]
+id = "receiving-lane"
+builtin = "field-in"
+source = "templates/dispatch/project-move.toml#receiving-lane"
+inputs = { record = { state = "evidence" }, field = { literal = "to" }, values = [{ arg = "to" }] }
+
+[[guards]]
+id = "move-decision"
+builtin = "field-present"
+source = "templates/dispatch/project-move.toml#move-decision"
+inputs = { record = { state = "evidence" }, field = { literal = "move-decision" } }
+
+[[guards]]
+id = "remaining-work"
+builtin = "field-present"
+source = "templates/dispatch/project-move.toml#remaining-work"
+inputs = { record = { state = "evidence" }, field = { literal = "remaining-work" } }
+
+[[guards]]
+id = "continuation"
+builtin = "field-present"
+source = "templates/dispatch/project-move.toml#continuation"
+inputs = { record = { state = "evidence" }, field = { literal = "continuation" } }
+
+[[guards]]
+id = "received"
+builtin = "field-present"
+source = "templates/dispatch/project-move.toml#received"
+inputs = { record = { state = "evidence" }, field = { literal = "received" } }
+
+[[effects]]
+id = "receive"
+builtin = "append-row"
+[effects.inputs]
+owner = { binding = "to" }
+header = { literal = ["Relation", "Target", "Role"] }
+key_columns = { literal = ["Relation", "Target"] }
+row = { Relation = { literal = "includes-project" }, Target = { state = "project_ref" }, Role = { literal = "included" } }

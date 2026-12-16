@@ -1,11 +1,11 @@
 """Command-line entry point for Otto."""
 
 import argparse
+from dataclasses import asdict
 from pathlib import Path
 import sys
 import subprocess
 import re
-import shutil
 import json
 
 from . import __version__, agent_tests, checks, transitions, views
@@ -14,7 +14,7 @@ from .workstreams import render_workstreams, search_workstreams
 from .pipelines import list_pipelines, show_pipeline
 from .skills.builder import build_packages
 from .skills.installer import install_packages
-from .templates import PACKAGE_ROOT
+from .templates import ORGANISATION_CATALOGUE, PACKAGE_ROOT, organisation_selection, workspace_files
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -22,7 +22,7 @@ def _parser() -> argparse.ArgumentParser:
         prog="otto",
         description="An importable framework for Markdown-first organisations.",
         epilog=(
-            "Commands: new, list, check, views generate, skills build, "
+            "Commands: new, settings, upgrade, list, check, views generate, skills build, "
             "skills check, skills install, pipeline list, pipeline show, guidance list, guidance show, "
             "workstreams, agent-test, transition, gh read, gh checks."
         ),
@@ -34,6 +34,9 @@ def _parser() -> argparse.ArgumentParser:
     new = commands.add_parser("new", help="create a starter workspace")
     new.add_argument("directory", type=Path)
     new.add_argument("--name", help="workspace name (lowercase kebab-case)")
+    new.add_argument("--template", metavar="NAME",
+                     help="select an organisation template (default: none). Shipped: "
+                     + ", ".join(ORGANISATION_CATALOGUE))
     new.add_argument("--without-vision", action="store_true", help="omit the structured vision scaffold")
     new.add_argument("--repo-root", type=Path, help="existing Git repository root for a fresh nested workspace")
     new.add_argument("--pin-commit", help="exact Otto commit for a new workspace declaration")
@@ -53,6 +56,29 @@ def _parser() -> argparse.ArgumentParser:
     setup.add_argument("--candidate", action="store_true", help="allow explicitly unqualified local package evidence")
     setup.add_argument("--ci", action="store_true", help="propose a root read-only check workflow for a verified release pin")
     setup.add_argument("--apply", metavar="PREVIEW_ID", help="apply only this exact preview; default is inert preview")
+
+    commands.add_parser("settings", help="show selected guidance defaults, overrides and consumers as JSON",
+                        description="Inspect the selected guidance settings. In otto.toml, set an "
+                        "overridable key under [organisation.overrides] to a positive integer in "
+                        "the indicated unit. Remove the key to inherit the selected default.")
+    upgrade = commands.add_parser("upgrade", help="preview a pinned workspace against this Otto package",
+                                  description="Compare the selected template with this package. "
+                                  "Apply only a reviewed preview under confirmed local custody. "
+                                  "No package installation or schedule changes.")
+    upgrade.add_argument("--owner", required=True, help="workspace-relative governing owner record")
+    upgrade.add_argument("--intake", required=True, help="workspace-relative local intake record")
+    upgrade.add_argument("--authority", required=True, help="reference to the existing update decision")
+    upgrade.add_argument("--repo-root", type=Path, help="Git root (defaults to the enclosing repository)")
+    upgrade.add_argument("--protect-path", action="append", default=[], metavar="REPO_PATH")
+    upgrade.add_argument("--previous-package", type=Path,
+                         help="previous Otto package directory containing starter/ and _assets/ "
+                              "(or otto/ in a source distribution), read as data only")
+    upgrade.add_argument("--template-version", help="require this exact version in the installed catalogue")
+    upgrade.add_argument("--pin-commit", help="update an existing pin to this exact installed VCS commit")
+    upgrade.add_argument("--pin-tag", help="matching verified release tag for a tagged pin")
+    upgrade_mode = upgrade.add_mutually_exclusive_group()
+    upgrade_mode.add_argument("--preview", action="store_true", help="show all changes (default)")
+    upgrade_mode.add_argument("--apply", metavar="PREVIEW_ID", help="apply this exact preview")
 
     commands.add_parser("list", help="list workspace contents")
     guidance = commands.add_parser("guidance", help="read packaged and local guidance")
@@ -940,6 +966,223 @@ def _setup_workflow(workspace_relative: str) -> bytes:
             "      - run: otto check\n").encode("utf-8")
 
 
+def _effective_settings(config) -> dict:
+    return {"otto": asdict(config.otto) if config.otto else None,
+            "organisation": asdict(config.organisation) if config.organisation else None,
+            "settings": {key: asdict(value) for key, value in config.settings.items()},
+            "scope": "guidance only; operational limits and schedules require authorised bindings"}
+
+
+def _upgrade_inventory(workspace, bundle) -> dict:
+    from .templates import common_shape
+
+    inventory = _effective_settings(workspace.config)
+    if bundle:
+        inventory.update(entry=asdict(bundle.entry), resources=dict(bundle.resources),
+                         manifests=dict(bundle.manifests))
+        if bundle.entry.project_templates:
+            inventory["common_shape"] = asdict(common_shape(workspace, package_root=bundle.root))
+    return inventory
+
+
+def _upgrade_changes(before: dict, after: dict, current, proposed) -> list:
+    from difflib import unified_diff
+
+    changes = []
+    for section in ("otto", "organisation", "entry", "settings", "manifests", "resources"):
+        old, new = before.get(section) or {}, after.get(section) or {}
+        for key in sorted(old.keys() | new.keys()):
+            if old.get(key) == new.get(key):
+                continue
+            change = {"section": section, "key": key, "before": old.get(key), "after": new.get(key)}
+            if section == "resources":
+                change["diff"] = list(unified_diff(
+                    current.contents.get(key, "").splitlines(keepends=True),
+                    proposed.contents.get(key, "").splitlines(keepends=True),
+                    fromfile=f"before/{key}", tofile=f"after/{key}", n=2))
+            changes.append(change)
+    return changes
+
+
+def _upgrade_obligations(workspace, repo, protected):
+    """Check selected destinations and replacements without loading adapters."""
+    from .skills.builder import _assert_package_dir, _output_root, expected_packages
+    from .skills.documents import discover_documents
+    from .templates import COMMON, vision_summary_view
+
+    def require_visible(path):
+        if _setup_protected_input(repo, path, protected):
+            raise ValueError(f"protected upgrade input: {path}")
+
+    targets = {}
+    for view in vision_summary_view(workspace):
+        target = _setup_path(workspace.root, view.target)
+        require_visible(target)
+        if target.is_symlink():
+            raise ValueError(f"foreign generated target: {view.target}")
+        views._require_owned_target(view, target)
+        targets[view.target] = _setup_observe(target)
+
+    common = {}
+    if "pack_templates" in workspace.paths:
+        for name in COMMON:
+            path = workspace.paths["pack_templates"] / name
+            require_visible(path)
+            common[path.relative_to(workspace.root).as_posix()] = _setup_observe(path)
+
+    config = workspace.skill_config
+    replacements, refresh = {}, {}
+    output = _output_root(workspace.root, config)
+    if config.replacements or workspace.config.organisation:
+        agent = workspace.root / config.source_root
+        require_visible(agent)
+        for path in agent.rglob("*.md"):
+            require_visible(path)
+        if config.replacements:
+            for doc in discover_documents(workspace.root, config):
+                if doc.replaces:
+                    replacements[doc.replaces] = {"target": doc.canonical_id, "sha256": doc.content_sha256}
+        # Skills are a separate local build, never a second inherited source.
+        # Check ownership even for ignored outputs and show the expected delta.
+        require_visible(output)
+        expected = expected_packages(workspace.root, config)
+        actual = {p.name for p in output.iterdir()} if output.exists() else set()
+        for name in sorted(actual | expected.keys()):
+            directory = output / name
+            require_visible(directory)
+            for leaf in ("SKILL.md", config.marker):
+                require_visible(directory / leaf)
+            if name in actual:
+                _assert_package_dir(directory, config, stale=name not in expected)
+            for leaf, content in zip(("SKILL.md", config.marker), expected.get(name, (None, None))):
+                path = directory / leaf
+                before = _setup_observe(path)
+                previous = before["sha256"] if before else None
+                desired = _setup_hash(content.encode("utf-8")) if content is not None else None
+                if previous != desired:
+                    refresh[path.relative_to(workspace.root).as_posix()] = {
+                        "before": previous, "after": desired}
+    return {"preserved_generated_targets": targets, "retained_replacements": replacements,
+            "local_common_pack": common, "generated_refresh": refresh}
+
+
+def _upgrade_bundles(args, text, repo, protected):
+    """Resolve both ends before validating local declarations against each."""
+    from .config import parse_declaration
+    from .templates import organisation_bundle
+
+    data, source = parse_declaration(text)
+    if "organisation" not in data:
+        if args.template_version is not None:
+            raise ValueError("upgrade cannot select an organisation for an unselected workspace")
+        return None, None
+    selection = data["organisation"]
+    if not isinstance(selection, dict) or not all(
+            isinstance(selection.get(k), str) for k in ("name", "version", "sha256")):
+        raise source.error(("organisation",), "upgrade needs an exact organisation selection")
+    name = selection["name"]
+    proposed = organisation_bundle(name)
+    if args.template_version is not None and args.template_version != proposed.selection.version:
+        raise ValueError(f"unavailable organisation {name}@{args.template_version}")
+    if all(selection[k] == v for k, v in asdict(proposed.selection).items()):
+        return proposed, proposed
+
+    roots = {}
+    if args.previous_package:
+        previous = _setup_root(args.previous_package)
+        assets = previous / "_assets"
+        if assets.is_symlink():
+            raise ValueError("unsafe previous package assets")
+        if not assets.exists():
+            assets = previous.parent
+        for path in (assets / "templates", assets / "guidance", previous / "starter"):
+            if (path.is_symlink() or _setup_protected_input(repo, path, protected)
+                    or any((repo / excluded).is_relative_to(path) for excluded in protected)):
+                raise ValueError("unsafe or protected previous package")
+        roots = {"package_root": assets, "starter_root": previous / "starter"}
+    current = organisation_bundle(name, version=selection["version"], **roots)
+    if current.selection.sha256 != selection["sha256"]:
+        raise source.error(("organisation", "sha256"),
+                           "cannot resolve pinned resources; supply the matching --previous-package")
+    return current, proposed
+
+
+def _upgrade_command(args) -> int:
+    from .config import Pin, upgrade_declaration
+
+    root = _setup_root(args.root)
+    repo = _setup_root(args.repo_root or Path(_setup_git(root, "rev-parse", "--show-toplevel")))
+    if not root.is_relative_to(repo):
+        raise ValueError("workspace must be inside repository root")
+    protected = _setup_protected_paths(repo, args.protect_path)
+    declaration = _setup_path(root, "otto.toml")
+    if declaration.is_symlink() or _setup_protected_input(repo, declaration, protected):
+        raise ValueError("unsafe or protected workspace declaration")
+    identity = _setup_observe(declaration)
+    if not identity or identity["kind"] != "file":
+        raise ValueError("upgrade requires an existing workspace declaration")
+    raw = declaration.read_bytes()
+    if _setup_hash(raw) != identity["sha256"]:
+        raise ValueError("workspace declaration changed during upgrade")
+    text = raw.decode("utf-8")
+    current, proposed = _upgrade_bundles(args, text, repo, protected)
+
+    if args.pin_tag is not None and args.pin_commit is None:
+        raise ValueError("--pin-tag requires --pin-commit")
+    pin = Pin(args.pin_commit, args.pin_tag) if args.pin_commit is not None else None
+    before, after, edited = upgrade_declaration(root, text, current, proposed, pin)
+    if not after.config.otto and edited != raw:
+        raise ValueError("upgrade requires an exact Otto commit in the workspace declaration")
+    package = _setup_package()
+    installed = package["installed_vcs_commit"]
+    if pin and installed != pin.commit:
+        raise ValueError("--pin-commit requires matching installed Otto VCS provenance")
+    if installed and (not after.config.otto or installed != after.config.otto.commit):
+        raise ValueError("installed Otto contradicts workspace pin; select the exact --pin-commit")
+    if pin and pin.tag:
+        package = _setup_package(asdict(pin), candidate=False)
+
+    obligations = _upgrade_obligations(after, repo, protected)
+    old, new = _upgrade_inventory(before, current), _upgrade_inventory(after, proposed)
+    if proposed:
+        if proposed.entry.project_templates and not any(
+                kind.name == "project" and kind.pack for kind in after.record_kinds):
+            raise ValueError("incompatible organisation selection requires a project pack kind")
+        if old.get("common_shape") != new.get("common_shape"):
+            raise ValueError("incompatible common pack headings or task table require a separate migration")
+        for name, manifest in current.manifests.items():
+            target = proposed.manifests.get(name)
+            if not target or any(manifest.get(k) != target.get(k) for k in ("kind", "documents")):
+                raise ValueError(f"incompatible template {name!r} requires a separate record migration")
+    context = {"operation": "upgrade", "before": old, "after": new,
+               "previous_resources": str(current.root) if current else None,
+               "proposed_resources": str(proposed.root) if proposed else None,
+               "declaration": identity, "authority": args.authority,
+               "requested_template_version": args.template_version,
+               "changes": _upgrade_changes(old, new, current, proposed),
+               "retained_overrides": {
+                   key: {"value": setting.value,
+                         "default_changed": setting.default != before.config.settings[key].default}
+                   for key, setting in after.config.settings.items() if setting.overridden},
+               "proof_after_apply": ["otto settings",
+                                     *(["otto skills build"] if obligations["generated_refresh"] else []),
+                                     "otto check"],
+               **obligations}
+    relative = declaration.relative_to(repo).as_posix()
+    files = {relative: edited} if edited != raw else {}
+    updates = {relative: {"before": identity, "owner": args.owner,
+                          "authority": args.authority}} if files else {}
+    options = dict(owner=args.owner, intake=args.intake, package=package, context=context,
+                   reviewed_updates=updates, protected_paths=protected)
+    if args.apply is None:
+        result = preview_setup(repo, root, files, **options)
+        print(json.dumps(result, indent=2))
+        return int(bool(result["refusals"]))
+    result = apply_setup(repo, root, files, preview_id=args.apply, **options)
+    print(json.dumps(result, indent=2))
+    return int(result["status"] not in ("applied", "no-op"))
+
+
 def _setup_command(args) -> int:
     import tomllib
     root, repo = _setup_root(args.root), _setup_root(args.repo_root)
@@ -985,13 +1228,14 @@ def _setup_command(args) -> int:
 
 
 def _new_workspace(directory: Path, name: str | None, *, vision: bool = True,
+                   template: str | None = None,
                    preview_only: bool = False, preview_id: str | None = None,
                    repo_root: Path | None = None, pin_commit: str | None = None,
                    pin_tag: str | None = None, ci: bool = False) -> int:
     """Create a fresh workspace without a checkout or adapter."""
     import os
     import tempfile
-    from .templates import starter_files
+    from .skills.builder import expected_packages
 
     target = _setup_root(directory)
     if name is None:
@@ -1006,21 +1250,34 @@ def _new_workspace(directory: Path, name: str | None, *, vision: bool = True,
     repo = _setup_root(repo_root) if repo_root is not None else target
     if not target.is_relative_to(repo):
         raise ValueError("workspace must be within its repository root")
-    if bool(pin_commit) != bool(pin_tag):
+    selection = organisation_selection(template) if template is not None else None
+    if (pin_commit is None) != (pin_tag is None):
         raise ValueError("supply both --pin-commit and --pin-tag")
-    pin = {"commit": pin_commit, "tag": pin_tag} if pin_commit and pin_tag else None
+    pin = {"commit": pin_commit, "tag": pin_tag} if pin_commit is not None else None
     package = _setup_package(pin, candidate=True)
+    installed = package["installed_vcs_commit"]
+    if installed is not None:
+        if not isinstance(installed, str) or not re.fullmatch(r"[0-9a-f]{40}", installed):
+            raise ValueError("invalid installed Otto commit")
+        if pin and pin_commit != installed:
+            raise ValueError("Otto release pin contradicts the installed VCS commit")
+        pin_commit = installed
     if ci and not package["verified_tag_commit"]:
         raise ValueError("CI setup requires an exact verified release pin")
     if repo != target:
         _setup_source(repo)  # Refuse the wrong Git root before generating.
-    files = dict(starter_files(vision=vision))
+    files = workspace_files(selection, vision=vision)
     files["otto.toml"] = (files["otto.toml"].decode("utf-8")
                           .replace('name = "workspace"', f'name = "{name}"')
                           .replace('skill_namespace = "workspace-"', f'skill_namespace = "{name}-"')
                           .encode("utf-8"))
-    if pin:
-        files["otto.toml"] += (f'\n[otto]\ncommit = "{pin_commit}"\ntag = "{pin_tag}"\n').encode("utf-8")
+    if pin_commit:
+        files["otto.toml"] += f'\n[otto]\ncommit = "{pin_commit}"\n'.encode()
+        if pin_tag:
+            files["otto.toml"] += f'tag = "{pin_tag}"\n'.encode()
+    else:
+        print("Unpinned candidate. Supply --pin-commit and --pin-tag for reproducible creation.",
+              file=sys.stderr)
     # Generate the exact candidate in scratch, without a live skill install.
     # Relative workspace links and absolute package resource links keep their
     # meaning after publication; the scratch directory itself is not recorded.
@@ -1028,15 +1285,16 @@ def _new_workspace(directory: Path, name: str | None, *, vision: bool = True,
         stage = Path(directory).resolve()
         for relative, content in sorted(files.items()):
             _setup_create(stage, relative, content)
-        shutil.copytree(PACKAGE_ROOT / "templates" / "project",
-                        stage / "projects" / "templates" / "project")
         (stage / "otto-version.txt").write_text(__version__ + "\n", encoding="utf-8")
         workspace = load_workspace(stage)
         declared, errors = views.load_views(workspace)
         if errors:
             raise ValueError("; ".join(errors))
         views.sync(stage, declared)
-        build_packages(stage, workspace.skill_config)
+        if selection:
+            build_packages(stage, workspace.skill_config)
+        else:
+            expected_packages(stage, workspace.skill_config)
         proposed_files = {}
         for path in sorted(stage.rglob("*")):
             relative = path.relative_to(stage).as_posix()
@@ -1055,7 +1313,8 @@ def _new_workspace(directory: Path, name: str | None, *, vision: bool = True,
             proposed_files[".github/workflows/otto-workspace.yml"] = _setup_workflow(
                 target.relative_to(repo).as_posix())
         options = dict(owner=None, intake=None, package=package, fresh=True,
-                       context={"name": name, "vision": vision, "owner_go": "not established"})
+                       context={"name": name, "vision": vision, "owner_go": "not established",
+                                "organisation": asdict(selection) if selection else None})
         preview = preview_setup(repo, target, proposed_files, **options)
         if preview_only:
             print(json.dumps(preview, indent=2, sort_keys=True))
@@ -1409,10 +1668,9 @@ def _dispatch(args, workspace) -> int:
 
 
 def _guidance(args) -> int:
-    from dataclasses import replace
     from .skills.documents import discover_documents, document_provenance, _lookup, qualified_source_target
-    from .skills.builder import _rewrite_links
-    from .workstreams import render_role_document
+    from .skills.builder import _real_anchors
+    from .workstreams import guidance_uses, render_guidance, selected_settings
 
     config = load_skill_config(args.root)
     inventory = discover_documents(args.root, config, include_replaced=True)
@@ -1424,19 +1682,42 @@ def _guidance(args) -> int:
             for record in records:
                 status = "effective" if record["effective"] else "replaced"
                 print(f"{record['id']} [{status}; {record['kind']}] — {record['title']}")
+                if record["replaces"]:
+                    print(f"  Masks {record['replaces']} at SHA-256 {record['masked_sha256']}")
         return 0
-    # Supporting Markdown resources linked by a guidance document are
-    # readable through the same explicit origin and contained target rule.
+    # Follow the same qualified links emitted by roles and workstreams.
     from urllib.parse import unquote
-    identity = (args.identity if any(doc.canonical_id == args.identity for doc in inventory)
-                else unquote(args.identity))
+    address, separator, fragment = args.identity.partition("#")
+    identity, query, mode = address.partition("?")
+    identity, fragment = unquote(identity), unquote(fragment)
+    if query:
+        if identity != "otto:settings" or mode != "effective" or not fragment:
+            raise ValueError(f"unknown guidance link {args.identity!r}")
+        setting = selected_settings(args.root).get(fragment)
+        if setting is None:
+            raise ValueError(f"unknown selected setting {fragment!r}")
+        if args.json:
+            print(json.dumps({"id": args.identity, **asdict(setting)}, indent=2))
+        else:
+            print(f"{fragment} — {setting.value} {setting.unit} from {setting.source}")
+            print(f"Default {setting.default} {setting.unit} from {setting.default_source}")
+            print(f"Guidance for {setting.consumer}. Actual schedules require a run binding.")
+        return 0
     if ":resource/" in identity and not any(doc.canonical_id == identity for doc in inventory):
         from hashlib import sha256
-        target = qualified_source_target(inventory, identity)
-        if not target.is_file() or target.suffix.lower() != ".md":
-            raise ValueError(f"guidance show needs a Markdown resource: {identity}")
+        target = qualified_source_target(inventory, identity, workspace=(
+            f"workspace:{config.workspace_name}", args.root))
+        allowed = target.suffix.lower() == ".md"
+        if target.suffix == ".toml":
+            # Only follow declaration backlinks, never arbitrary TOML files.
+            uses = guidance_uses(args.root, config, inventory)
+            allowed = any(use.source == identity for rows in uses.values() for use in rows)
+        if not target.is_file() or not allowed:
+            raise ValueError(f"guidance show needs a Markdown resource or linked declaration: {identity}")
         raw = target.read_bytes()
         source = raw.decode("utf-8")
+        if separator and fragment not in _real_anchors(source):
+            raise ValueError(f"missing heading in {args.identity}")
         origin, path = identity.split(":resource/", 1)
         record = {"id": identity, "origin": origin, "path": path, "kind": "resource",
                   "content_sha256": sha256(raw).hexdigest(), "source": source}
@@ -1448,12 +1729,11 @@ def _guidance(args) -> int:
             print(source, end="" if source.endswith("\n") else "\n")
         return 0
     doc = _lookup(inventory, identity)
-    effective = tuple(item for item in inventory if item.effective)
-    # Keep both the authored source and the derived role view available. Links
-    # are resolved from the actual source before rendering cross-origin IDs.
+    # Keep the authored source separate from generated navigation.
     original = doc.source_text
-    portable = _rewrite_links(doc, doc.root, portable=True, inventory=inventory)
-    body = render_role_document(replace(doc, body=portable), effective)
+    body = render_guidance(doc, inventory, args.root, config, portable=True)
+    if separator and fragment not in _real_anchors(body):
+        raise ValueError(f"missing heading in {args.identity}")
     if args.json:
         print(json.dumps({**document_provenance(doc), "source": original,
                           "body": body}, ensure_ascii=False, indent=2))
@@ -1799,11 +2079,19 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "new":
             return _new_workspace(args.directory, args.name, vision=not args.without_vision,
+                                  template=args.template,
                                   preview_only=args.preview, preview_id=args.apply,
                                   repo_root=args.repo_root, pin_commit=args.pin_commit,
                                   pin_tag=args.pin_tag, ci=args.ci)
         if args.command == "setup":
             return _setup_command(args)
+        if args.command == "settings":
+            from .config import _read_validator
+            config, _, _ = _read_validator(args.root).declaration()
+            print(json.dumps(_effective_settings(config), indent=2))
+            return 0
+        if args.command == "upgrade":
+            return _upgrade_command(args)
         if args.command == "list" and args.root.is_dir():
             try:
                 (args.root / "otto.toml").lstat()

@@ -1,15 +1,16 @@
 """Read-only, role-aware discovery of authored agent workstreams."""
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 import json
 from pathlib import Path
 import re
+from urllib.parse import quote
 from xml.etree import ElementTree as ET
 
 from .markdown import section
 from .skills import SkillConfig
-from .skills.documents import AgentDocument, discover_documents, role_bindings
+from .skills.documents import AgentDocument, discover_documents, role_bindings, package_resource_root
 
 
 @dataclass(frozen=True)
@@ -30,6 +31,11 @@ class Workstream:
     package_version: str | None = None
     content_sha256: str = ""
     replaces: str | None = None
+    extends: str | None = None
+    extends_id: str | None = None
+    extension_chain: tuple[str, ...] = ()
+    children: tuple[str, ...] = ()
+    masked_sha256: str | None = None
 
 
 @dataclass(frozen=True)
@@ -90,6 +96,7 @@ def select_workstreams(documents: tuple[AgentDocument, ...], *,
     """One role selector for CLI search and generated role navigation."""
     if shared_only and (all_roles or not include_shared):
         raise ValueError("shared-only conflicts with all-roles or no-shared")
+    documents = tuple(doc for doc in documents if doc.effective)
     roles = {doc.relative.stem for doc in documents if doc.kind == "role"}
     if role is not None and role not in roles:
         raise ValueError(f"unknown role {role!r}; available: {', '.join(sorted(roles)) or '(none)'}")
@@ -120,7 +127,8 @@ def select_workstreams(documents: tuple[AgentDocument, ...], *,
                                 path, owner, category, doc.canonical_id, doc.origin,
                                 doc.parent, doc.parent_id, doc.applies_to,
                                 doc.skill, doc.skill_name, doc.package_version, doc.content_sha256,
-                                doc.replaces)
+                                doc.replaces, doc.extends, doc.extends_id, doc.extension_chain,
+                                doc.children, doc.masked_sha256)
         # Keep the existing query ranking. For equal relevance, parent and
         # child share one key and the parent precedes its children.
         parent_path = by_id[doc.parent_id].source_path if doc.parent_id else path
@@ -166,9 +174,16 @@ def render_workstreams(result: SearchResult, format: str = "text") -> str:
                 "package-version": _xml_safe(item.package_version or ""),
                 "content-sha256": item.content_sha256,
                 "replaces": _xml_safe(item.replaces or ""),
+                "masked-sha256": item.masked_sha256 or "",
+                "extends": _xml_safe(item.extends or ""),
+                "extends-id": _xml_safe(item.extends_id or ""),
             })
             ET.SubElement(node, "title").text = _xml_safe(item.title)
             ET.SubElement(node, "description").text = _xml_safe(item.description)
+            for identity in item.extension_chain:
+                ET.SubElement(node, "base").text = _xml_safe(identity)
+            for identity in item.children:
+                ET.SubElement(node, "child").text = _xml_safe(identity)
         ET.indent(root, space="  ")
         return ET.tostring(root, encoding="unicode") + "\n"
     if format == "text":
@@ -176,6 +191,9 @@ def render_workstreams(result: SearchResult, format: str = "text") -> str:
             f"[{item.scope}: {item.owner or 'shared'}] {item.title}\n"
             f"  {item.description}\n  {item.path} ({item.canonical_id})\n"
             + (f"  Parent: {item.parent_id}\n" if item.parent_id else "")
+            + (f"  Extends: {' → '.join(item.extension_chain)}\n" if item.extension_chain else "")
+            + (f"  Children: {', '.join(item.children)}\n" if item.children else "")
+            + (f"  Masks {item.replaces} ({item.masked_sha256})\n" if item.replaces else "")
             for item in result.workstreams
         )
     raise ValueError(f"unknown workstream output format {format!r}")
@@ -185,17 +203,47 @@ def _label(title: str) -> str:
     return re.sub(r"([\\\[\]])", r"\\\1", title)
 
 
-def role_sections(role: str | None, documents: tuple[AgentDocument, ...], *, link=None) -> dict[str, str]:
+def _link(identity: str) -> str:
+    return quote(identity, safe=":/-._~")
+
+
+def _workspace_data(root: Path) -> dict:
+    from .config import _read_validator
+    return _read_validator(root).data if (root / "otto.toml").is_file() else {}
+
+
+def selected_settings(root: Path):
+    """Use the same catalogue resolver as settings and the upgrade preview."""
+    from .templates import organisation_bundle
+    selection = _workspace_data(root).get("organisation")
+    if not selection:
+        return {}
+    # During upgrade the source files still carry the previous pin. The
+    # caller has validated the selection against the proposed distribution.
+    bundle = organisation_bundle(selection["name"])
+    return bundle.resolve_settings(selection.get("overrides", {}))
+
+
+def _chain(doc: AgentDocument, by_id, link) -> str:
+    return " → ".join(f"[{_label(by_id[key].title)}]({link(by_id[key])})"
+                      for key in doc.extension_chain)
+
+
+def role_sections(role: str | None, documents: tuple[AgentDocument, ...], *, link=None,
+                  root: Path | None = None) -> dict[str, str]:
     """Render role attention and the selected workstream graph without assigning a role."""
-    from urllib.parse import quote
     by_id = {doc.canonical_id: doc for doc in documents if doc.effective}
     result = select_workstreams(tuple(by_id.values()), role=role)
     if link is None:
-        link = lambda doc: quote(doc.canonical_id, safe=":/-._~")
+        link = lambda doc: _link(doc.canonical_id)
 
     def row(item: Workstream, *, describe=True) -> str:
         doc = by_id[item.canonical_id]
         value = f"[{_label(item.title)}]({link(doc)})"
+        if doc.extension_chain:
+            value += " extends " + _chain(doc, by_id, link)
+        if doc.replaces:
+            value += f" (masks [{_label(doc.replaces)}]({_link(doc.replaces)}) at {doc.masked_sha256})"
         return value + (f" — {item.description}" if describe else "")
 
     def grouped(items: list[Workstream], *, describe=True) -> str:
@@ -227,16 +275,31 @@ def role_sections(role: str | None, documents: tuple[AgentDocument, ...], *, lin
     binds = ["- " + row(item, describe=False) for item in result.workstreams
              if item.owner is None and role in item.applies_to]
     settings = []
+    selected = selected_settings(root) if root is not None else {}
     for binding in bindings:
         if role not in binding.roles:
             continue
         target = link(binding.document) + "#" + binding.anchor
         entry = f"- [{_label(binding.title)}]({target})"
-        if binding.kind == "setting" and sum(
-                other.kind == "setting" and other.anchor == binding.anchor
-                and role in other.roles for other in bindings) > 1:
-            entry += " (default)" if binding.document.origin == "otto" else " (workspace override)"
-        (settings if binding.kind == "setting" else binds).append(entry)
+        if binding.kind == "clause":
+            binds.append(entry)
+            continue
+        default = binding.document.origin == "otto"
+        setting = selected.get(binding.anchor)
+        if setting and default:
+            effective = f"otto:settings?effective#{binding.anchor}"
+            entry += (f" (default {setting.default} {setting.unit}, "
+                      f"[effective {setting.value} {setting.unit}]({effective})"
+                      f" from `{setting.source}`, [used here]({setting.consumer}))")
+        elif setting:
+            entry += " (workspace guidance only, see the selected value above)"
+        elif default:
+            overridden = any(other.kind == "setting" and other.anchor == binding.anchor
+                             and other.document.origin != "otto" for other in bindings)
+            entry += " (default)" if overridden else " (default and effective)"
+        else:
+            entry += " (effective workspace override)"
+        settings.append(entry)
     own = [item for item in result.workstreams if item.owner == role]
     shared = [item for item in result.workstreams if item.owner is None]
     return {"workstreams": grouped(own),
@@ -246,23 +309,206 @@ def role_sections(role: str | None, documents: tuple[AgentDocument, ...], *, lin
             "settings-you-use": "\n".join(settings)}
 
 
-def render_role_document(document: AgentDocument, inventory: tuple[AgentDocument, ...]) -> str:
-    """A read-time role view; never writes into an installed resource tree."""
+def render_role_document(document: AgentDocument, inventory: tuple[AgentDocument, ...],
+                         *, root: Path | None = None) -> str:
+    """Replace even legacy lists at read time. Never use a saved list as input."""
+    from .markdown import _heading_spans
+    from .views import _blank_fences, _index_parts
+
     if document.kind != "role" or not document.effective:
         return document.body
-    sections = role_sections(document.relative.stem, inventory)
+    sections = role_sections(document.relative.stem, inventory, root=root)
     body = document.body.rstrip("\n")
-    for region, title in (("your-workstreams", "Your workstreams"),
+    legacy = False
+    for region, title in (("workstreams", None), ("shared-workstreams", None),
+                          ("your-workstreams", "Your workstreams"),
                           ("also-binds-you", "Also binds you"),
                           ("settings-you-use", "Settings you use")):
         start, end = f"<!-- {region}:start -->", f"<!-- {region}:end -->"
         content = sections[region] or "None."
-        if start in body or end in body:
-            if body.count(start) != 1 or body.count(end) != 1 or body.index(start) > body.index(end):
-                raise ValueError(f"{document.canonical_id}: invalid {region} markers")
-            before, rest = body.split(start, 1)
-            _, after = rest.split(end, 1)
-            body = before + start + "\n" + content + "\n" + end + after
-        else:
-            body += f"\n\n## {title}\n\n{content}"
+        visible = _blank_fences(body)
+        if start in visible or end in visible:
+            before, after = _index_parts(visible, document.canonical_id, region)
+            body = (body[:len(before)] + start + "\n" + content + "\n" + end
+                    + body[len(body) - len(after):])
+            legacy |= title is None
+        elif title:
+            # A pasted read-time page has headings but no view markers.
+            spans = _heading_spans(body, 2)
+            matches = [i for i, span in enumerate(spans) if span[0] == title]
+            if len(matches) > 1:
+                raise ValueError(f"{document.canonical_id}: duplicate {title} section")
+            if matches:
+                i = matches[0]
+                following = spans[i + 1][1] if i + 1 < len(spans) else len(body)
+                body = body[:spans[i][1]] + f"## {title}\n\n{content}\n\n" + body[following:]
+            elif not (legacy and region == "your-workstreams"):
+                body += f"\n\n## {title}\n\n{content}"
     return body + "\n"
+
+
+@dataclass(frozen=True, order=True)
+class GuidanceUse:
+    kind: str
+    name: str
+    source: str
+    rule: str
+
+
+def guidance_uses(root: Path, config: SkillConfig, inventory: tuple[AgentDocument, ...]
+                  ) -> dict[str, tuple[GuidanceUse, ...]]:
+    """Index data declarations only. Do not import adapters or execute registrations."""
+    from . import agent_tests, declarations, templates
+    from .config import read_declaration
+    from .ids import SourceLocation
+    from .skills.builder import _real_anchors
+
+    root = root.resolve()
+    data = _workspace_data(root)
+    package = package_resource_root().resolve()
+    local = f"workspace:{config.workspace_name}"
+    by_id = {doc.canonical_id: doc for doc in inventory}
+    by_path = {doc.path: doc for doc in inventory}
+    sources = {doc.root / doc.source_root for doc in inventory} | {root / config.source_root}
+    uses: dict[str, set[GuidanceUse]] = {}
+
+    def add(kind, name, source, ref, owner=root):
+        if not isinstance(ref, str) or not ref.strip():
+            raise ValueError(f"{source}: expected a rule source")
+        identity, sep, anchor = ref.partition("#")
+        if identity.startswith(("otto:", "workspace:")):
+            doc = by_id.get(identity)
+            if doc is None:
+                raise ValueError(f"{source}: missing guidance identity {identity!r}")
+        else:
+            path = owner / identity
+            doc = by_path.get(path)
+            if doc is None:
+                # A guard can cite a policy outside the guidance inventory.
+                if path.suffix == ".md" and any(path.is_relative_to(folder) for folder in sources):
+                    raise ValueError(f"{source}: missing guidance source {ref!r}")
+                return
+        selected = by_id[doc.replaced_by or doc.canonical_id]
+        if sep and anchor not in _real_anchors(selected.body):
+            raise ValueError(f"{source}: missing heading {anchor!r} in {selected.canonical_id}")
+        if selected.kind != "workstream":
+            if kind == "Template":
+                raise ValueError(f"{source}: {ref!r} is not a workstream")
+            return
+        rule = selected.canonical_id + sep + anchor
+        use = GuidanceUse(kind, name, source, rule)
+        for key in (selected.canonical_id, *selected.extension_chain):
+            uses.setdefault(key, set()).add(use)
+
+    # Read the same shallow manifest paths as TM-3, without triggering its
+    # command/check factories or recursively discovering guidance.
+    selection = data.get("organisation")
+    entry = templates.ORGANISATION_CATALOGUE[selection["name"]] if selection else None
+    for owner, folder, origin in (
+        (package, package / "templates", "otto"),
+        (root, root / data.get("paths", {}).get("templates", "templates"), local),
+    ):
+        if origin == local and folder == package / "templates":
+            continue
+        where = SourceLocation(folder.name, 1)
+        for path in templates._manifest_paths(owner, folder, origin, where):
+            if origin == "otto" and entry and path.parent.name not in entry.project_templates:
+                continue
+            manifest, _ = read_declaration(path)
+            source = f"{origin}:resource/{path.relative_to(owner).as_posix()}"
+            if not isinstance(manifest.get("workstream"), str) or manifest.get("name") != path.parent.name:
+                raise ValueError(f"{source}: expected a named template and workstream")
+            add("Template", manifest["name"], source, manifest["workstream"], owner)
+
+    commands, errors = declarations.discover_declarations(
+        root, data.get("transitions", {}).get("directory"))
+    if errors:
+        raise errors[0]
+    for command in commands:
+        source = f"{local}:resource/{command.path}"
+        if command.authority:
+            add("Command", command.name, source, command.authority["source"])
+        for rule in command.guards:
+            add("Command", command.name, source, rule["source"])
+    cases = root / agent_tests.CASES_DIR
+    if any(p.is_symlink() for p in (cases, *cases.parents) if p != root and p.is_relative_to(root)):
+        raise ValueError(f"unsafe agent-test directory: {cases}")
+    if any(path.is_symlink() for path in cases.glob("*.md")):
+        raise ValueError(f"unsafe agent-test link under {cases}")
+    for case in agent_tests.load_cases(root).values():
+        source = f"{local}:resource/{case.path.relative_to(root).as_posix()}"
+        for ref in case.covers:
+            add("Agent test", case.id, source, ref)
+    return {key: tuple(sorted(rows)) for key, rows in uses.items()}
+
+
+def _child_list(body: str, children: dict[str, str]) -> str:
+    """Collect whole-child links in one list in the derived page only.
+
+    Keep the wording in the prose. Anchors, replaced originals, supporting
+    examples and code are independent of grouping and keep their links.
+    """
+    from .skills.builder import _active_lines, _LINK, _mask_code_spans
+
+    lines = body.splitlines(keepends=True)
+    visible = "".join(line if live else re.sub(r"[^\n]", " ", line)
+                      for line, live in zip(lines, _active_lines(lines)))
+    parts = []
+    start = 0
+    for match in _LINK.finditer(_mask_code_spans(visible)):
+        if match[2] in children and match[1].startswith("["):
+            parts.append(body[start:match.start()])
+            parts.append(body[match.start(1) + 1:match.end(1) - 1])
+            start = match.end()
+    parts.append(body[start:].rstrip("\n"))
+    rows = [f"- [{_label(title)}]({target})" for target, title in children.items()]
+    return "".join(parts) + "\n\n## Child workstreams\n\n" + "\n".join(rows) + "\n"
+
+
+def render_guidance(document: AgentDocument, inventory: tuple[AgentDocument, ...],
+                    root: Path, config: SkillConfig, *, portable: bool) -> str:
+    """Render selected navigation without redirecting authored links."""
+    from .skills.builder import _rewrite_links
+
+    if document.kind == "role":
+        document = replace(document, body=render_role_document(document, inventory, root=root))
+    body = _rewrite_links(document, document.root or root, portable=portable, inventory=inventory)
+    if document.replaced_by:
+        return (f"**Superseded.** Use the [selected document]({_link(document.replaced_by)}). "
+                "This original is for inspection only.\n\n" + body)
+    if document.replaces:
+        body = (f"**Whole-document replacement.** This masks the "
+                f"[inherited default]({_link(document.replaces)}) at SHA-256 "
+                f"`{document.masked_sha256}`. Check upstream changes against local work. "
+                "Current decisions, holds and spent review rounds still apply.\n\n" + body)
+    if document.kind != "workstream":
+        return body
+
+    by_id = {doc.canonical_id: doc for doc in inventory}
+
+    def link(doc: AgentDocument) -> str:
+        return _link(doc.canonical_id)
+
+    if document.children:
+        children = {}
+        for key in document.children:
+            child = by_id[key]
+            target = link(child)
+            if not portable and child.root == document.root:
+                target = "repo/" + quote(child.source_path, safe="/")
+            children[target] = child.title
+        body = _child_list(body, children)
+    if document.extension_chain:
+        body += "\n## Extends\n\n" + _chain(document, by_id, link) + "\n"
+    if document.parent_id:
+        parent = by_id[document.parent_id]
+        body += f"\nParent workstream — [{_label(parent.title)}]({link(parent)})\n"
+    uses = guidance_uses(root, config, inventory).get(document.canonical_id, ())
+    if uses:
+        body += "\n## Used by\n\n"
+        for use in uses:
+            identity, sep, anchor = use.rule.partition("#")
+            rule = _link(identity) + sep + quote(anchor)
+            body += (f"- {use.kind} [{_label(use.name)}]({_link(use.source)})"
+                     f" — [{_label(use.rule)}]({rule})\n")
+    return body

@@ -37,15 +37,18 @@ PACKAGE_DOCUMENTS = {
     "roles/leader", "roles/manager", "roles/orchestrator", "roles/worker",
     "workstreams/boards", "workstreams/building-on-otto", "workstreams/find-workstream",
     "workstreams/improve", "workstreams/iterate", "workstreams/merge", "workstreams/packet-dispatch",
-    "workstreams/plan", "workstreams/amend-plan", "workstreams/queue-sweep", "workstreams/review", "workstreams/start-session",
+    "workstreams/plan", "workstreams/amend-plan", "workstreams/sense-check",
+    "workstreams/queue-sweep", "workstreams/review", "workstreams/start-session",
     "workstreams/hand-over", "workstreams/workspace-setup", "workstreams/milestones",
     "workstreams/release-lane-delivery",
     "workstreams/release-qualification",
+    "workstreams/declare-a-command",
 }
 PACKAGE_SKILLS = {
     "otto-leader", "otto-manager", "otto-orchestrator", "otto-worker",
     "otto-stand-up", "otto-find-workstream", "otto-improve", "otto-iterate",
     "otto-merge", "otto-plan", "otto-amend-plan", "otto-queue-sweep",
+    "otto-declare-a-command",
 }
 DECLARATION = """version = 1
 [workspace]

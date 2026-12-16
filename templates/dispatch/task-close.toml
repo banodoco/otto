@@ -1,0 +1,143 @@
+version = 1
+name = "task-close"
+description = "Reconcile a lagging progress row against the verified TD terminal receipt"
+arguments = [
+  { name = "project", type = "string", position = 1, required = true },
+  { name = "task", type = "string", position = 2, required = true },
+]
+
+# The workspace resolves the exact TD task and its accepted event from one
+# snapshot. The verified projection includes the evidence link and disposition.
+# This repair has no promotion, custody or sending effect.
+[state]
+reader = "software.lifecycle"
+
+[authority]
+actor = { state = "actor" }
+allowed = { state = "allowed" }
+roles = ["dispatcher", "orchestrator", "manager"]
+source = "templates/dispatch/task-close.toml#authority"
+
+[[bindings]]
+name = "project"
+kind = "record"
+record_kind = "project"
+id = { arg = "project" }
+
+[[bindings]]
+name = "card"
+kind = "row"
+owner = "project"
+file = "tasks.md"
+header = ["Task / outcome", "Route", "Depends on", "Scope", "Focused proof", "Progress"]
+key_columns = ["Task / outcome"]
+key_mode = "task-id"
+key = [{ arg = "task" }]
+
+[[guards]]
+id = "project-identity"
+builtin = "field-in"
+source = "templates/dispatch/task-close.toml#project-identity"
+inputs = { record = { state = "evidence" }, field = { literal = "project" }, values = [{ arg = "project" }] }
+
+[[guards]]
+id = "task-identity"
+builtin = "field-in"
+source = "templates/dispatch/task-close.toml#task-identity"
+inputs = { record = { state = "evidence" }, field = { literal = "task" }, values = [{ arg = "task" }] }
+
+[[guards]]
+id = "current-source"
+builtin = "field-in"
+source = "templates/dispatch/task-close.toml#current-source"
+inputs = { record = { state = "evidence" }, field = { literal = "source" }, values = [{ state = "source" }] }
+
+[[guards]]
+id = "open-projection"
+builtin = "field-in"
+source = "templates/dispatch/task-close.toml#open-projection"
+inputs = { record = { binding = "card" }, field = { literal = "Progress" }, values = [{ state = "open_progress" }] }
+
+[[guards]]
+id = "closure"
+builtin = "field-present"
+source = "templates/dispatch/task-close.toml#closure"
+inputs = { record = { state = "evidence" }, field = { literal = "closure" } }
+
+[[guards]]
+id = "accepted-terminal"
+builtin = "field-in"
+source = "templates/dispatch/task-close.toml#accepted-terminal"
+inputs = { record = { state = "evidence" }, field = { literal = "closure" }, values = [{ state = "task.terminal_evidence" }] }
+
+[[guards]]
+id = "same-attempt"
+builtin = "field-in"
+source = "templates/dispatch/task-close.toml#same-attempt"
+inputs = { record = { state = "evidence" }, field = { literal = "attempt" }, values = [{ state = "merged.attempt" }] }
+
+[[guards]]
+id = "same-closure"
+builtin = "field-in"
+source = "templates/dispatch/task-close.toml#same-closure"
+inputs = { record = { state = "evidence" }, field = { literal = "closure" }, values = [{ state = "merged.data.verified_closure_receipt" }] }
+
+[[guards]]
+id = "landing"
+builtin = "field-in"
+source = "templates/dispatch/task-close.toml#landing"
+inputs = { record = { state = "evidence" }, field = { literal = "landing" }, values = [{ state = "merged.data.head" }] }
+
+[[guards]]
+id = "integrated-proof"
+builtin = "field-in"
+source = "templates/dispatch/task-close.toml#integrated-proof"
+inputs = { record = { state = "evidence" }, field = { literal = "proof-head" }, values = [{ state = "evidence.record.fields.landing" }] }
+
+[[guards]]
+id = "focused-proof"
+builtin = "field-present"
+source = "templates/dispatch/task-close.toml#focused-proof"
+inputs = { record = { state = "evidence" }, field = { literal = "focused-proof" } }
+
+[[guards]]
+id = "remaining-claims"
+builtin = "field-present"
+source = "templates/dispatch/task-close.toml#remaining-claims"
+inputs = { record = { state = "evidence" }, field = { literal = "remaining-claims" } }
+
+[[guards]]
+id = "review-policy"
+builtin = "field-in"
+source = "templates/dispatch/task-close.toml#review-policy"
+inputs = { record = { state = "evidence" }, field = { literal = "review" }, values = [{ state = "required_review" }] }
+
+[[guards]]
+id = "disposition"
+builtin = "field-in"
+source = "templates/dispatch/task-close.toml#disposition"
+inputs = { record = { state = "evidence" }, field = { literal = "review" }, values = { literal = ["ACCEPT", "no-review"] } }
+
+[[guards]]
+id = "reason"
+builtin = "field-present"
+source = "templates/dispatch/task-close.toml#reason"
+inputs = { record = { state = "evidence" }, field = { literal = "reason" } }
+
+[[guards]]
+id = "recorded-reason"
+builtin = "field-in"
+source = "templates/dispatch/task-close.toml#recorded-reason"
+inputs = { record = { state = "evidence" }, field = { literal = "reason" }, values = [{ state = "review_reason" }] }
+
+[[guards]]
+id = "progress"
+builtin = "field-present"
+source = "templates/dispatch/task-close.toml#progress"
+inputs = { record = { state = "evidence" }, field = { literal = "progress" } }
+
+[[effects]]
+id = "repair-progress"
+builtin = "update-row"
+purpose = "fix"
+inputs = { target = { binding = "card" }, values = { Progress = { state = "evidence.record.fields.progress" } } }

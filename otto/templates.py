@@ -1,4 +1,4 @@
-"""Template declarations, fresh pack creation and project pack shape checks.
+"""Record templates, fresh project pack creation and instance shape checks.
 
 The inventory is data, not executable guidance. The package root is injectable
 for tests and for the distribution resource locator; workspace manifests never
@@ -7,11 +7,13 @@ override package manifests. Historical adapters are never imported.
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 import errno
 import hashlib
 import html
+import json
 from fnmatch import fnmatchcase
+from functools import cached_property
 import os
 from pathlib import Path, PurePosixPath
 import posixpath
@@ -27,7 +29,8 @@ from urllib.parse import quote
 
 from . import __version__, markdown
 from .checks import Context, LINK
-from .config import Workspace, _path_reason, load_workspace, read_declaration
+from .config import (EffectiveSetting, OrganisationSelection, RecordKind, Workspace,
+                     _path_reason, load_workspace, read_declaration)
 from .git import git_result
 from .ids import LocatedError, RecordRef, SourceLocation, identity_from_path
 from .records import Record, RecordBatch, _live_lines, _read_source, load_records
@@ -78,6 +81,9 @@ class TemplateManifest:
     location: SourceLocation
     source: Path
     owner: Path
+    kind: str = "project"
+    commands: tuple[str, ...] = ()
+    checks: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -225,9 +231,74 @@ def _string(value, key, label, source):
     return value
 
 
+class _TemplateBindings:
+    """Resolve dependencies once per discovery, without invoking their actions."""
+
+    def __init__(self, workspace: Workspace):
+        self.workspace = workspace
+        self.kinds = {kind.name for kind in workspace.record_kinds}
+
+    @cached_property
+    def checks(self):
+        from .cli import _workspace_registry
+        return {entry.id for entry in _workspace_registry(self.workspace)}
+
+    @cached_property
+    def commands(self):
+        from . import declarations, transitions
+        names = {entry.name for entry in transitions.workspace_registry(self.workspace)}
+        declared, _ = declarations.discover(self.workspace)
+        if declared:
+            errors = declarations.validate_declarations(self.workspace, declared)
+            paths = {entry.path for entry in declared}
+            invalid = set()
+            for error in errors:
+                if error.source.path not in paths:
+                    # A registry failure cannot be attributed to just one command.
+                    raise error
+                invalid.add(error.source.path)
+            names.update(entry.name for entry in declared if entry.path not in invalid)
+        return names
+
+    @cached_property
+    def guidance(self):
+        from .skills.documents import discover_documents
+        docs = discover_documents(self.workspace.root, self.workspace.skill_config,
+                                  include_replaced=True)
+        return {doc.canonical_id: doc for doc in docs}
+
+
+def _dependencies(data, key, source, name, bindings):
+    values = data.get(key, [])
+    if not isinstance(values, list):
+        raise source.error((key,), f"{key} must be an array of names")
+    seen = set()
+    label = key[:-1]
+    for index, value in enumerate(values):
+        where = (key, index)
+        _string(value, where, label, source)
+        if value in seen:
+            raise source.error(where, f"template {name}: duplicate {label} {value!r}")
+        seen.add(value)
+        try:
+            available = bindings.commands if key == "commands" else bindings.checks
+        except (OSError, ValueError) as exc:
+            raise source.error(where, f"template {name}: cannot resolve {label} {value!r}: {exc}") from exc
+        if value not in available:
+            raise source.error(where, f"template {name}: unknown {label} {value!r}")
+    return tuple(values)
+
+
 def load_manifest(path: Path, owner_root: Path, template_root: Path, *,
-                  owner_label: str = "workspace root") -> TemplateManifest:
-    """Load and validate one manifest and its referenced authored sources."""
+                  owner_label: str = "workspace root", workspace: Workspace | None = None
+                  ) -> TemplateManifest:
+    """Load one manifest. Explicit kinds need the consuming workspace's registries."""
+    bindings = _TemplateBindings(workspace) if workspace is not None else None
+    return _load_manifest(path, owner_root, template_root, owner_label, bindings)
+
+
+def _load_manifest(path: Path, owner_root: Path, template_root: Path, owner_label: str,
+                   bindings: _TemplateBindings | None) -> TemplateManifest:
     owner_root = Path(owner_root).resolve()
     template_root = Path(template_root)
     path = Path(path)
@@ -247,7 +318,8 @@ def load_manifest(path: Path, owner_root: Path, template_root: Path, *,
     if len(path.relative_to(template_root).parts) != 2 or path.name != "template.toml":
         _error(location, "template manifests must be one level below the template root")
     data, source = read_declaration(path, display_path=location.path)
-    _table(data, (), "template", {"version", "name", "workstream", "documents"},
+    _table(data, (), "template", {"version", "name", "kind", "workstream", "documents",
+                                  "commands", "checks"},
            ("version", "name", "workstream"), source)
     if type(data["version"]) is not int:
         raise source.error(("version",), "version must be an integer")
@@ -259,11 +331,35 @@ def load_manifest(path: Path, owner_root: Path, template_root: Path, *,
     if name != path.parent.name:
         raise source.error(("name",), f"template name {name!r} does not match directory {path.parent.name!r}")
 
+    # Only the original project schema can omit kind. Installed legacy packs
+    # remain available even in a workspace that hasn't selected projects.
+    if "kind" in data:
+        kind = _string(data["kind"], ("kind",), "kind", source)
+        if bindings is None:
+            raise source.error(("kind",), f"template {name}: workspace required to resolve kind")
+        if kind not in bindings.kinds:
+            raise source.error(("kind",), f"template {name}: unknown record kind {kind!r}")
+    else:
+        kind = "project"
+        for key in ("commands", "checks"):
+            if key in data:
+                raise source.error((key,), f"template {name}: missing required key 'kind'")
+
     reference = _string(data["workstream"], ("workstream",), "workstream", source)
     address, separator, anchor = reference.partition("#")
     where = source.location(("workstream",))
-    workstream = _relative(owner_root, address, where,
-                           f"template {name}: workstream must resolve inside {owner_label}")
+    if address.startswith(("otto:", "workspace:")):
+        try:
+            guidance = bindings.guidance if bindings else {}
+        except (OSError, ValueError) as exc:
+            raise source.error(("workstream",), f"cannot resolve workstream {address}: {exc}") from exc
+        doc = guidance.get(address)
+        if doc is None or doc.kind != "workstream":
+            _error(where, f"template {name}: unknown workstream {address!r}")
+        workstream = guidance[doc.replaced_by or address].path
+    else:
+        workstream = _relative(owner_root, address, where,
+                               f"template {name}: workstream must resolve inside {owner_label}")
     if workstream.suffix != ".md":
         _error(where, f"template {name}: workstream must name a Markdown document")
     if not _file(workstream, where):
@@ -274,11 +370,16 @@ def load_manifest(path: Path, owner_root: Path, template_root: Path, *,
         if not anchor or anchor not in anchors:
             _error(where, f"template {name}: workstream anchor does not exist: {reference}")
 
+    commands = _dependencies(data, "commands", source, name, bindings)
+    checks = _dependencies(data, "checks", source, name, bindings)
     raw_documents = data.get("documents", [])
     if not isinstance(raw_documents, list):
         raise source.error(("documents",), "documents must be an array of tables")
+    if kind != "project" and not raw_documents:
+        raise source.error(("documents",) if "documents" in data else ("kind",),
+                           f"template {name}: {kind} requires at least one document")
     documents = []
-    seen = set(COMMON)
+    seen = set(COMMON) if kind == "project" else set()
     manifest_directory = path.parent.resolve()
     for index, entry in enumerate(raw_documents):
         key = ("documents", index)
@@ -287,13 +388,17 @@ def load_manifest(path: Path, owner_root: Path, template_root: Path, *,
         _table(entry, key, "documents", {"path", "source", "headings", "task_reference_field"},
                ("path", "source", "headings"), source)
         document_path = _string(entry["path"], key + ("path",), "documents.path", source)
-        # A pack-relative path is validated lexically here and against the
-        # actual pack's resolved root when the document is checked.
-        if _path_reason(document_path, allow_dot=False):
+        # As in declared tables, "." means the record source itself (e.g.
+        # gaps/<slug>.md). Other paths name files beside it or below it.
+        own_source = kind != "project" and document_path == "."
+        if _path_reason(document_path, allow_dot=own_source):
             raise source.error(key + ("path",), f"template {name}: documents.path must resolve inside pack root")
         normalized = PurePosixPath(document_path).as_posix()
         if normalized in seen:
             raise source.error(key + ("path",), f"template {name}: duplicate or common document path {normalized!r}")
+        if any(normalized.startswith(other + "/") or other.startswith(normalized + "/")
+               for other in seen):
+            raise source.error(key + ("path",), f"template {name}: conflicting document path {normalized!r}")
         seen.add(normalized)
         example = _string(entry["source"], key + ("source",), "documents.source", source)
         where = source.location(key + ("source",))
@@ -306,6 +411,9 @@ def load_manifest(path: Path, owner_root: Path, template_root: Path, *,
             raise source.error(key + ("headings",), f"template {name}: headings must be nonempty unique strings")
         field = None
         if "task_reference_field" in entry:
+            if kind != "project":
+                raise source.error(key + ("task_reference_field",),
+                                   f"template {name}: task_reference_field requires a project pack")
             field = _string(entry["task_reference_field"], key + ("task_reference_field",),
                             "documents.task_reference_field", source)
         if not _file(example_path, where):
@@ -318,7 +426,8 @@ def load_manifest(path: Path, owner_root: Path, template_root: Path, *,
             _error(where, f"template {name}: document source {example} {message}")
         documents.append(DocumentRequirement(normalized, example_path, tuple(required), field))
     return TemplateManifest(name, workstream, anchor if separator else None,
-                            tuple(documents), source.location(("name",)), path, owner_root)
+                            tuple(documents), source.location(("name",)), path, owner_root,
+                            kind, commands, checks)
 
 
 def _manifest_paths(owner: Path, root: Path, label: str, location: SourceLocation):
@@ -367,6 +476,7 @@ def discover_templates(workspace: Workspace, *, package_root: Path = PACKAGE_ROO
                        ) -> Mapping[str, TemplateManifest]:
     package_root = Path(package_root).resolve()
     inventory = {}
+    bindings = _TemplateBindings(workspace)
     roots = (
         (package_root, package_root / "templates", "package root", SourceLocation("templates", 1)),
         (workspace.root, workspace.paths["templates"], "workspace root",
@@ -374,7 +484,7 @@ def discover_templates(workspace: Workspace, *, package_root: Path = PACKAGE_ROO
     )
     for owner, root, label, where in roots:
         for path in _manifest_paths(owner, root, label, where):
-            manifest = load_manifest(path, owner, root, owner_label=label)
+            manifest = _load_manifest(path, owner, root, label, bindings)
             if manifest.name in inventory:
                 _error(manifest.location, f"duplicate template name {manifest.name!r}")
             inventory[manifest.name] = manifest
@@ -398,7 +508,7 @@ def _field_rows(text: str, field: str):
     return header, fenced, body
 
 
-def _selection(text: str, source: SourceLocation) -> TemplateSelection:
+def _header_selection(text: str, source: SourceLocation, kind: str) -> TemplateSelection | None:
     header, fenced, body = _field_rows(text, "Template")
     if len(header) > 1:
         _error(SourceLocation(source.path, header[1][0]), "duplicate Template field")
@@ -408,21 +518,49 @@ def _selection(text: str, source: SourceLocation) -> TemplateSelection:
         if not value:
             _error(location, "empty Template field")
         if not NAME.fullmatch(value):
-            _error(location, f"unknown project template '{value}'")
+            _error(location, f"unknown {kind} template '{value}'")
         return TemplateSelection(value, True, location)
     if fenced:
         _error(SourceLocation(source.path, fenced[0][0]), "Template declaration is inside a fenced block")
     if body:
-        _error(SourceLocation(source.path, body[0][0]), "Template must be in the project header")
-    return TemplateSelection("standard", False, source)
+        _error(SourceLocation(source.path, body[0][0]), f"Template must be in the {kind} header")
+    return None
+
+
+def _selection(text: str, source: SourceLocation) -> TemplateSelection:
+    return _header_selection(text, source, "project") or TemplateSelection("standard", False, source)
+
+
+def _selected_manifest(templates, name, kind, location) -> TemplateManifest:
+    if not isinstance(name, str) or name not in templates:
+        _error(location, f"unknown {kind} template {name!r}")
+    manifest = templates[name]
+    if manifest.kind != kind:
+        _error(location, f"template {name!r} is for {manifest.kind}, expected {kind}")
+    return manifest
 
 
 def select_template(text: str, source: SourceLocation,
-                    templates: Mapping[str, TemplateManifest]) -> TemplateSelection:
-    selection = _selection(text, source)
-    if selection.name not in templates:
-        _error(selection.location, f"unknown project template {selection.name!r}")
+                    templates: Mapping[str, TemplateManifest], *,
+                    kind: str = "project") -> TemplateSelection | None:
+    selection = (_selection(text, source) if kind == "project"
+                 else _header_selection(text, source, kind))
+    if selection is not None:
+        _selected_manifest(templates, selection.name, kind, selection.location)
     return selection
+
+
+def _record_selection(workspace: Workspace, kind: RecordKind, record: Record) -> TemplateSelection | None:
+    """Use the bound value and location, including DS-2's per-record header scope."""
+    field = kind.template_field
+    if kind.reader == "headers" and field not in kind.field_bindings:
+        # Undeclared headers retain only the first occurrence in Record.fields
+        # and omit indented selectors that are valid Markdown.
+        text = _read_source(workspace, record.source.path)
+        return _header_selection(text, record.source, kind.name)
+    if field not in record.fields:
+        return None
+    return TemplateSelection(record.fields[field], True, record.field_locations.get(field, record.source))
 
 
 def _cells(line: str) -> tuple[str, ...] | None:
@@ -772,9 +910,9 @@ def _historical(workspace: Workspace, packs: tuple[Record, ...], commit: str
     return found
 
 
-def _pack_errors(workspace: Workspace, source: SourceLocation,
-                 manifest: TemplateManifest, shape: CommonShape, *,
-                 strict_tasks: bool = False) -> list[LocatedError]:
+def _record_errors(workspace: Workspace, source: SourceLocation,
+                   manifest: TemplateManifest, shape: CommonShape | None = None, *,
+                   strict_tasks: bool = False) -> list[LocatedError]:
     errors = []
     authored = PurePosixPath(source.path).parent
     pack = (workspace.root / authored).resolve()
@@ -804,26 +942,33 @@ def _pack_errors(workspace: Workspace, source: SourceLocation,
             errors.append(LocatedError(SourceLocation((authored / name).as_posix(), line),
                                        f"{prefix}: {name} {message}"))
 
-    for name, required in (("plan.md", shape.plan_headings), ("inputs.md", shape.inputs_headings)):
-        heading_errors(name, document(name, True), required, "common pack")
-    tasks = document("tasks.md", True)
-    if tasks is not None:
-        header = next(_tables(tasks), None)
-        if header is None:
-            errors.append(LocatedError(source, "common pack: no task table; start the file's first table with the template's header row."))
-        elif header[0] != shape.task_header:
-            errors.append(LocatedError(SourceLocation((authored / "tasks.md").as_posix(), header[1]),
-                                       "common pack: the first table's header row differs from the template's; copy it exactly."))
+    ids = Counter()
+    if shape is not None:
+        for name, required in (("plan.md", shape.plan_headings), ("inputs.md", shape.inputs_headings)):
+            heading_errors(name, document(name, True), required, "common pack")
+        tasks = document("tasks.md", True)
+        if tasks is not None:
+            header = next(_tables(tasks), None)
+            if header is None:
+                errors.append(LocatedError(source, "common pack: no task table; start the file's first table with the template's header row."))
+            elif header[0] != shape.task_header:
+                errors.append(LocatedError(SourceLocation((authored / "tasks.md").as_posix(), header[1]),
+                                           "common pack: the first table's header row differs from the template's; copy it exactly."))
 
-    rows = read_task_rows(tasks, shape.task_header) if tasks is not None else ()
-    # Legacy template references only recognized IDs beginning with a letter.
-    # Report consumers and the starter also accept numeric-leading IDs.
-    ids = Counter(row.task_id for row in rows if row.well_formed and row.task_id is not None
-                  and (strict_tasks or row.task_id[0].isalpha()))
-    if strict_tasks:
-        errors.extend(_task_contract_errors(rows, (authored / "tasks.md").as_posix(), ids))
+        rows = read_task_rows(tasks, shape.task_header) if tasks is not None else ()
+        # Legacy template references only recognized IDs beginning with a letter.
+        # Report consumers and the starter also accept numeric-leading IDs.
+        ids.update(row.task_id for row in rows if row.well_formed and row.task_id is not None
+                   and (strict_tasks or row.task_id[0].isalpha()))
+        if strict_tasks:
+            errors.extend(_task_contract_errors(rows, (authored / "tasks.md").as_posix(), ids))
+    seen = set()
     for requirement in manifest.documents:
-        name = requirement.path
+        name = PurePosixPath(source.path).name if requirement.path == "." else requirement.path
+        if name in seen:
+            errors.append(LocatedError(source, f"template {manifest.name}: duplicate document path {name!r}"))
+            continue
+        seen.add(name)
         text = document(name, False)
         if text is None:
             continue
@@ -842,7 +987,7 @@ def _pack_errors(workspace: Workspace, source: SourceLocation,
 def check_pack_shape(workspace: Workspace, records: RecordBatch | Iterable[Record], *,
                      base: str | None = None, package_root: Path = PACKAGE_ROOT,
                      base_packs: Mapping[RecordRef, BasePack] | None = None) -> list[str]:
-    """Check starter packs, explicit opt-ins and new packs.
+    """Check explicit record selections, starter packs and new project packs.
 
     Compact kinds using Otto's common pack follow the starter task contract
     even in a snapshot. Workspace-owned common packs and legacy declarations
@@ -851,9 +996,10 @@ def check_pack_shape(workspace: Workspace, records: RecordBatch | Iterable[Recor
     A supplied base_packs is the complete prior inventory from a fixture or
     trusted adapter. In PR context the Git revision must still be available.
     """
-    kinds = {kind.name for kind in workspace.record_kinds if kind.pack}
-    packs = tuple(record for record in (records.records if isinstance(records, RecordBatch) else records)
-                  if record.ref.kind in kinds)
+    kinds = {kind.name: kind for kind in workspace.record_kinds}
+    current = records.records if isinstance(records, RecordBatch) else tuple(records)
+    packs = tuple(record for record in current
+                  if record.ref.kind in kinds and kinds[record.ref.kind].pack)
     errors: list[LocatedError] = []
     try:
         commit = _base_commit(workspace.root, base) if base is not None else None
@@ -868,12 +1014,36 @@ def check_pack_shape(workspace: Workspace, records: RecordBatch | Iterable[Recor
     except LocatedError as exc:
         return [str(exc)]
 
+    template_kinds = {manifest.kind for manifest in templates.values()}
     selected = []
-    for record in packs:
+    for record in current:
+        kind = kinds.get(record.ref.kind)
+        if kind is None:
+            continue
         try:
-            text = _read_source(workspace, record.source.path)
-            source = SourceLocation(record.source.path, _h1(text))
-            selection = _selection(text, source)
+            if kind.pack and kind.name == "project":
+                # Legacy projects diagnose even a fenced or body-only selector.
+                text = _read_source(workspace, record.source.path)
+                source = SourceLocation(record.source.path, _h1(text))
+                selection = _selection(text, source)
+            else:
+                # Leave unrelated records alone in workspaces with no template
+                # for this kind. Still diagnose an explicit wrong-kind selection.
+                if (not kind.pack and kind.name not in template_kinds
+                        and kind.template_field not in record.fields):
+                    continue
+                source = record.source
+                selection = _record_selection(workspace, kind, record)
+            if selection is None:
+                if not kind.pack:
+                    continue
+                # A pre-existing pack declaration still opts into the common
+                # shape when it has no explicit record template.
+                selection = TemplateSelection("standard", False, source)
+            if selection.explicit and kind.name != "project":
+                manifest = _selected_manifest(templates, selection.name, kind.name, selection.location)
+                errors.extend(_record_errors(workspace, source, manifest))
+                continue
             previous = history.get(record.ref) if history is not None else None
             if not selection.explicit and previous is not None:
                 old = _selection(previous.text, SourceLocation(previous.path, _h1(previous.text)))
@@ -884,9 +1054,8 @@ def check_pack_shape(workspace: Workspace, records: RecordBatch | Iterable[Recor
                 and "pack_templates" not in workspace.paths
             )
             if strict_tasks or selection.explicit or (history is not None and previous is None):
-                if selection.name not in templates:
-                    _error(selection.location, f"unknown project template {selection.name!r}")
-                selected.append((source, templates[selection.name], strict_tasks))
+                manifest = _selected_manifest(templates, selection.name, "project", selection.location)
+                selected.append((source, manifest, strict_tasks))
         except LocatedError as exc:
             errors.append(exc)
 
@@ -897,8 +1066,8 @@ def check_pack_shape(workspace: Workspace, records: RecordBatch | Iterable[Recor
             errors.append(exc)
         else:
             for source, manifest, strict_tasks in selected:
-                errors.extend(_pack_errors(workspace, source, manifest, shape,
-                                           strict_tasks=strict_tasks))
+                errors.extend(_record_errors(workspace, source, manifest, shape,
+                                             strict_tasks=strict_tasks))
     errors.sort(key=lambda error: (error.source.path, error.source.line, error.message))
     return [str(error) for error in errors]
 
@@ -971,9 +1140,7 @@ def project_template_files(workspace: Workspace, template: str = "standard", *,
             ord(char) < 32 or ord(char) == 127 for char in title):
         raise ValueError("project title must be a nonempty single line")
     inventory = discover_templates(workspace, package_root=package_root)
-    if not isinstance(template, str) or template not in inventory:
-        _error(SourceLocation("otto.toml", 1), f"unknown project template {template!r}")
-    manifest = inventory[template]
+    manifest = _selected_manifest(inventory, template, "project", SourceLocation("otto.toml", 1))
     shape = common_shape(workspace, package_root=package_root)
     owner, directory, _ = _common_source(workspace, package_root)
     installed = Path(package_root).resolve()
@@ -1070,6 +1237,161 @@ def create_project(workspace: Workspace, folder: str, *, template: str = "standa
     return target
 
 
+@dataclass(frozen=True)
+class GuidanceSetting:
+    """A positive quantity for a reader of a named procedure, never a host binding."""
+
+    anchor: str
+    default: int
+    unit: str
+    consumer: str
+    overridable: bool = True
+
+
+@dataclass(frozen=True)
+class OrganisationTemplate:
+    version: str
+    project_templates: tuple[str, ...]
+    starter_paths: tuple[str, ...]
+    settings: tuple[GuidanceSetting, ...] = ()
+    replaceable: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class OrganisationBundle:
+    selection: OrganisationSelection
+    entry: OrganisationTemplate
+    root: Path
+    resources: Mapping[str, str]
+    contents: Mapping[str, str]
+    manifests: Mapping[str, dict]
+
+    def resolve_settings(self, overrides: Mapping) -> Mapping[str, EffectiveSetting]:
+        definitions = {setting.anchor: setting for setting in self.entry.settings}
+        for key in overrides:
+            if key not in definitions or not definitions[key].overridable:
+                raise ValueError(f"unavailable setting override {key!r} in "
+                                 f"{self.selection.name}@{self.selection.version}")
+        result = {}
+        for key, definition in definitions.items():
+            explicit = key in overrides
+            value = overrides.get(key, definition.default)
+            if type(value) is not int or value <= 0:
+                raise ValueError(f"setting {key!r} requires a positive integer in {definition.unit}")
+            origin = f"{self.selection.name}@{self.selection.version}:otto:settings#{key}"
+            result[key] = EffectiveSetting(
+                value, f"otto.toml:organisation.overrides.{key}" if explicit else origin,
+                definition.default, origin, definition.consumer, definition.unit,
+                definition.overridable, explicit)
+        return MappingProxyType(result)
+
+
+# Only the existing Foundation project workflow is ready for selection.
+# Record manifests are dependencies of a bundle, never organisation names.
+_PROJECTS_V1 = OrganisationTemplate(
+    version="1",
+    project_templates=("standard", "loop"),
+    starter_paths=(
+        "projects/README.md", "agent/triage.md", ".github/ISSUE_TEMPLATE/intake.md",
+        "agent-tests/README.md", "agent-tests/golden-path.md",
+        "agent-tests/cases/start-here.md", "agent-tests/runs/TEMPLATE.md",
+    ),
+    settings=(
+        GuidanceSetting("check-in-cadence", 60, "minutes", "otto:workstreams/check-in#report-by-role"),
+        GuidanceSetting("status-size", 10, "lines", "otto:workstreams/check-in#report-by-role"),
+    ),
+    replaceable=("otto:workstreams/plan", "otto:workstreams/iterate"),
+)
+ORGANISATION_CATALOGUE = MappingProxyType({"projects": _PROJECTS_V1})
+# Only known, shipped descriptions can interpret an earlier pin. Old package
+# bytes may be supplied for comparison, never as executable catalogue code.
+_HISTORICAL_ENTRIES = MappingProxyType({("projects", "1"): _PROJECTS_V1})
+_STARTER_ROOT = Path(__file__).resolve().parent / "starter"
+_BASE_PATHS = (".gitignore", "otto.toml", "README.md", "agent/start.md",
+               "agent/stand-up.md", "gaps/templates/gap.md", "vision.md")
+_VISION_PATHS = (
+    ("subject.md", "vision/templates/subject.md"),
+    ("aspiration.md", "vision/templates/aspiration.md"),
+    ("pillars.md", "vision/pillars/README.md"),
+    ("principles.md", "vision/principles/README.md"),
+    ("gap.md", "gaps/templates/gap.md"),
+)
+
+
+def organisation_selection(name: str, *, package_root: Path | None = None,
+                           starter_root: Path | None = None) -> OrganisationSelection:
+    """Resolve a shipped name and bind its resources independently of install location."""
+    return organisation_bundle(name, package_root=package_root, starter_root=starter_root).selection
+
+
+def organisation_bundle(name: str, *, package_root: Path | None = None,
+                        starter_root: Path | None = None,
+                        version: str | None = None) -> OrganisationBundle:
+    entry = ORGANISATION_CATALOGUE.get(name)
+    if entry is None:
+        raise ValueError(f"unknown organisation template {name!r}; choose from {', '.join(ORGANISATION_CATALOGUE)}")
+    if version is not None and version != entry.version:
+        entry = _HISTORICAL_ENTRIES.get((name, version))
+        if entry is None:
+            raise ValueError(f"unavailable pinned organisation {name}@{version}")
+    root = (package_root or PACKAGE_ROOT).resolve()
+    starter = (starter_root or _STARTER_ROOT).resolve()
+    resources = {f"starter/{path}": starter / path for path in (*_BASE_PATHS, *entry.starter_paths)}
+    for path in ("guidance/stand-up.md", "guidance/operating-contract.md", "guidance/settings.md"):
+        resources[path] = root / path
+    for source, _ in _VISION_PATHS:
+        resources[f"templates/vision/{source}"] = root / "templates/vision" / source
+    for source in COMMON:
+        resources[f"templates/project/{source}"] = root / "templates/project" / source
+    for template in entry.project_templates:
+        manifest = load_manifest(root / "templates" / template / "template.toml",
+                                 root, root / "templates", owner_label="package root")
+        for path in (manifest.source, manifest.workstream, *(doc.source for doc in manifest.documents)):
+            resources[path.relative_to(root).as_posix()] = path
+    consumers = set()
+    for setting in entry.settings:
+        match = re.fullmatch(r"otto:(workstreams/[a-z0-9-]+)#([a-z0-9-]+)", setting.consumer)
+        if not match or not NAME.fullmatch(setting.anchor):
+            raise ValueError(f"invalid guidance setting {setting.anchor!r} or consumer")
+        relative = f"guidance/{match[1]}.md"
+        resources[relative] = root / relative
+        consumers.add(relative)
+    if len({s.anchor for s in entry.settings}) != len(entry.settings):
+        raise ValueError("ambiguous organisation setting")
+
+    # TM-2's projects@1 pin covered exactly the original resource list.
+    # Bind the additional consumers and the complete manifest on new versions.
+    legacy = name == "projects" and entry == _PROJECTS_V1
+    digest = hashlib.sha256()
+    identities, contents = {}, {}
+    for relative, path in sorted(resources.items()):
+        if path.resolve() != path or not path.is_file():
+            raise ValueError(f"missing or unsafe organisation resource: {relative}")
+        raw = path.read_bytes()
+        contents[relative] = raw.decode("utf-8")
+        identity = hashlib.sha256(raw)
+        identities[relative] = identity.hexdigest()
+        if not legacy or relative not in consumers:
+            digest.update(relative.encode("utf-8") + b"\0" + identity.digest())
+    if not legacy:
+        digest.update(json.dumps(asdict(entry), sort_keys=True).encode("utf-8"))
+    defaults = markdown.markdown_heading_anchors(contents["guidance/settings.md"])
+    for setting in entry.settings:
+        procedure, anchor = setting.consumer.removeprefix("otto:").split("#")
+        text = contents[f"guidance/{procedure}.md"]
+        headings = markdown.markdown_heading_anchors(text)
+        section = next((title for level, title, slug in headings if level == 2 and slug == anchor), None)
+        if (not any(level == 2 and slug == setting.anchor for level, _, slug in defaults)
+                or not section or f"(../settings.md#{setting.anchor})" not in markdown.section_by_heading(
+                    text, section)):
+            raise ValueError(f"unavailable setting {setting.anchor!r} or consumer {setting.consumer}")
+    manifests = {key: tomllib.loads(contents[f"templates/{key}/template.toml"])
+                 for key in entry.project_templates}
+    return OrganisationBundle(OrganisationSelection(name, entry.version, digest.hexdigest()), entry, root,
+                              MappingProxyType(identities), MappingProxyType(contents),
+                              MappingProxyType(manifests))
+
+
 _VISION_DECLARATIONS = """
 [kinds.pillar]
 name = "pillars"
@@ -1099,13 +1421,17 @@ def starter_files(*, vision: bool = True, package_root: Path = PACKAGE_ROOT,
     and declarations through F-3's preview/apply, not through this function's
     own state or an automatic action.
     """
-    if type(vision) is not bool:
-        raise ValueError("vision selection must be a boolean")
-    starter = (Path(__file__).resolve().parent / "starter" if starter_root is None
-               else Path(starter_root).resolve())
+    starter = _STARTER_ROOT if starter_root is None else Path(starter_root).resolve()
     files = {path.relative_to(starter).as_posix(): path.read_bytes()
              for path in sorted(starter.rglob("*"))
              if path.is_file() and "__pycache__" not in path.parts and path.suffix != ".pyc"}
+    _select_vision(files, vision, package_root, projects=True)
+    return MappingProxyType(files)
+
+
+def _select_vision(files: dict[str, bytes], vision: bool, package_root: Path, *, projects: bool) -> None:
+    if type(vision) is not bool:
+        raise ValueError("vision selection must be a boolean")
 
     def change(path: str, old: str, new: str) -> None:
         text = files[path].decode("utf-8")
@@ -1115,13 +1441,7 @@ def starter_files(*, vision: bool = True, package_root: Path = PACKAGE_ROOT,
 
     if vision:
         resources = Path(package_root).resolve() / "templates" / "vision"
-        for source, target in (
-            ("subject.md", "vision/templates/subject.md"),
-            ("aspiration.md", "vision/templates/aspiration.md"),
-            ("pillars.md", "vision/pillars/README.md"),
-            ("principles.md", "vision/principles/README.md"),
-            ("gap.md", "gaps/templates/gap.md"),
-        ):
+        for source, target in _VISION_PATHS:
             files[target] = (resources / source).read_bytes()
         files["vision.md"] += (
             "\n## Pillars and driving principles\n\n"
@@ -1135,10 +1455,12 @@ def starter_files(*, vision: bool = True, package_root: Path = PACKAGE_ROOT,
     else:
         del files["vision.md"]
         config = files["otto.toml"].decode("utf-8")
-        config, count = re.subn(r"(?ms)^\[kinds\.vision\]\n.*?(?=^\[)", "", config)
+        config, count = re.subn(r"(?ms)^\[kinds\.vision\]\n.*?(?=^\[|\Z)", "", config)
         if count != 1:
             raise ValueError("starter otto.toml: expected one vision declaration")
         files["otto.toml"] = config.encode("utf-8")
+        if not projects:
+            return
         change("README.md", "The [vision](vision.md) records where we are going. Use ", "Use ")
         change("agent/start.md", ", its [vision](../vision.md) and the project", " and the project")
         change("agent/start.md",
@@ -1150,7 +1472,58 @@ def starter_files(*, vision: bool = True, package_root: Path = PACKAGE_ROOT,
         change("agent-tests/cases/start-here.md",
                "Read the workspace README, then its vision and the relevant project.",
                "Read the workspace README and the relevant project.")
-    return MappingProxyType(files)
+
+
+def workspace_files(selection: OrganisationSelection | None, *, vision: bool = True) -> dict[str, bytes]:
+    """Project the Foundation resources for fresh creation only."""
+    paths = _BASE_PATHS
+    if selection:
+        paths += ORGANISATION_CATALOGUE[selection.name].starter_paths
+    files = {path: (_STARTER_ROOT / path).read_bytes() for path in paths}
+    _select_vision(files, vision, PACKAGE_ROOT, projects=selection is not None)
+    if selection:
+        files["otto.toml"] += (
+            f'\n[organisation]\nname = "{selection.name}"\nversion = "{selection.version}"\n'
+            f'sha256 = "{selection.sha256}"\n'
+        ).encode()
+        return files
+
+    # Leave only the direction declarations. The project front door, Now
+    # markers, intake and behavioural fixtures all assume a project pack.
+    config, count = re.subn(rb"(?ms)^\[kinds\.project\]\n.*?(?=^\[|\Z)", b"", files["otto.toml"])
+    if count != 1:
+        raise ValueError("starter otto.toml: expected one project declaration")
+    # As in a clean checkout, check still renders the skill sources and
+    # checks any existing output. Don't generate role packages on first use.
+    files["otto.toml"] = config + b"\n[check_policies.skill-packages-current]\nallow_missing_output = true\n"
+    direction = "Write the [vision](vision.md) and review its [summary](vision/summary.md). " if vision else ""
+    files["README.md"] = (
+        "# Workspace\n\n## Direction\n\n" + direction +
+        "Use the [gap template](gaps/templates/gap.md) to record obstacles.\n\n"
+        "Start with [the agent guide](agent/start.md) and the [stand-up interview](agent/stand-up.md). "
+        "Run `otto check` to verify the workspace. [otto-version.txt](otto-version.txt) records "
+        "the version used at creation. See [otto.toml](otto.toml) for the source pin, if available.\n\n"
+        "## Choosing a template\n\n"
+        "This workspace starts without an organisation template. See `otto new --help` for "
+        "installed choices. To inspect the project workflow later, run "
+        "`otto new example --template projects --preview` with an unused path. "
+        "Review the proposed declarations and files before adopting them. "
+        "Changing Otto versions leaves the choice with you.\n"
+    ).encode()
+    files["agent/start.md"] = b"""---
+description: Find the workspace direction, stand-up interview and common rules.
+skill: true
+---
+
+# Start here
+
+Read the [workspace README](../README.md), [declaration](../otto.toml) and
+[stand-up guide](stand-up.md). Use `otto guidance show otto:operating-contract`
+for authority, proof and handoff requirements and `otto guidance show otto:settings`
+for defaults. Inspect available guidance with `otto guidance list`.
+Reading guidance assigns no roles and gives no permission to start work.
+"""
+    return files
 
 
 def vision_summary_view(workspace: Workspace):

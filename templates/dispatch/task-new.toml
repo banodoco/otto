@@ -1,0 +1,161 @@
+version = 1
+name = "task-new"
+description = "Insert an authorised amendment in the active project without assigning custody"
+arguments = [
+  { name = "project", type = "string", position = 1, required = true },
+  { name = "task", type = "string", position = 2, required = true },
+  { name = "lane", type = "string", position = 3, required = true },
+]
+
+# The accepted amendment supplies the card, including its task ID. The reader
+# resolves the execution branch, release and brief before exposing those fields.
+[state]
+reader = "software.lifecycle"
+
+[authority]
+actor = { state = "actor" }
+allowed = { state = "allowed" }
+roles = ["dispatcher", "orchestrator", "manager"]
+source = "templates/dispatch/task-new.toml#authority"
+
+[[bindings]]
+name = "project"
+kind = "record"
+record_kind = "project"
+id = { arg = "project" }
+
+[[bindings]]
+name = "lane"
+kind = "record"
+record_kind = "lane"
+id = { arg = "lane" }
+
+[[bindings]]
+name = "allocation"
+kind = "row"
+owner = "lane"
+header = ["Relation", "Target", "Role"]
+key_columns = ["Relation", "Target"]
+key = [{ literal = "includes-project" }, { state = "project_ref" }]
+
+[[guards]]
+id = "delivery-invariants"
+check = "delivery-invariants"
+source = "templates/dispatch/task-new.toml#delivery-invariants"
+
+[[guards]]
+id = "pack-shape"
+check = "pack-shape"
+source = "templates/dispatch/task-new.toml#pack-shape"
+
+[[guards]]
+id = "project-state"
+builtin = "field-in"
+source = "templates/dispatch/task-new.toml#project-state"
+inputs = { record = { binding = "project" }, field = { literal = "Status" }, values = { literal = ["active"] } }
+
+[[guards]]
+id = "project-identity"
+builtin = "field-in"
+source = "templates/dispatch/task-new.toml#project-identity"
+inputs = { record = { state = "evidence" }, field = { literal = "project" }, values = [{ arg = "project" }] }
+
+[[guards]]
+id = "task-identity"
+builtin = "field-in"
+source = "templates/dispatch/task-new.toml#task-identity"
+inputs = { record = { state = "evidence" }, field = { literal = "task" }, values = [{ arg = "task" }] }
+
+[[guards]]
+id = "current-source"
+builtin = "field-in"
+source = "templates/dispatch/task-new.toml#current-source"
+inputs = { record = { state = "evidence" }, field = { literal = "source" }, values = [{ state = "source" }] }
+
+[[guards]]
+id = "accepted-brief"
+builtin = "field-in"
+source = "templates/dispatch/task-new.toml#accepted-brief"
+inputs = { record = { state = "evidence" }, field = { literal = "brief" }, values = [{ state = "brief" }] }
+
+[[guards]]
+id = "active-lane"
+builtin = "field-in"
+source = "templates/dispatch/task-new.toml#active-lane"
+inputs = { record = { binding = "lane" }, field = { literal = "Status" }, values = { literal = ["active", "running"] } }
+
+[[guards]]
+id = "included"
+builtin = "field-in"
+source = "templates/dispatch/task-new.toml#included"
+inputs = { record = { binding = "allocation" }, field = { literal = "Role" }, values = { literal = ["included"] } }
+
+[[guards]]
+id = "named-lane"
+builtin = "field-in"
+source = "templates/dispatch/task-new.toml#named-lane"
+inputs = { record = { state = "evidence" }, field = { literal = "lane" }, values = [{ arg = "lane" }] }
+
+[[guards]]
+id = "unused-id"
+builtin = "field-in"
+source = "templates/dispatch/task-new.toml#unused-id"
+inputs = { record = { state = "evidence" }, field = { literal = "matches" }, values = { literal = ["0"] } }
+
+[[guards]]
+id = "amendment"
+builtin = "field-present"
+source = "templates/dispatch/task-new.toml#amendment"
+inputs = { record = { state = "evidence" }, field = { literal = "amendment" } }
+
+[[guards]]
+id = "review-rounds"
+builtin = "field-present"
+source = "templates/dispatch/task-new.toml#review-rounds"
+inputs = { record = { state = "evidence" }, field = { literal = "review-rounds" } }
+
+[[guards]]
+id = "outcome"
+builtin = "field-present"
+source = "templates/dispatch/task-new.toml#outcome"
+inputs = { record = { state = "evidence" }, field = { literal = "outcome" } }
+
+[[guards]]
+id = "route"
+builtin = "field-present"
+source = "templates/dispatch/task-new.toml#route"
+inputs = { record = { state = "evidence" }, field = { literal = "route" } }
+
+[[guards]]
+id = "depends"
+builtin = "field-present"
+source = "templates/dispatch/task-new.toml#depends"
+inputs = { record = { state = "evidence" }, field = { literal = "depends" } }
+
+[[guards]]
+id = "scope"
+builtin = "field-present"
+source = "templates/dispatch/task-new.toml#scope"
+inputs = { record = { state = "evidence" }, field = { literal = "scope" } }
+
+[[guards]]
+id = "proof"
+builtin = "field-present"
+source = "templates/dispatch/task-new.toml#proof"
+inputs = { record = { state = "evidence" }, field = { literal = "proof" } }
+
+[[effects]]
+id = "insert"
+builtin = "append-row"
+[effects.inputs]
+owner = { binding = "project" }
+file = { literal = "tasks.md" }
+header = { literal = ["Task / outcome", "Route", "Depends on", "Scope", "Focused proof", "Progress"] }
+key_columns = { literal = ["Task / outcome"] }
+[effects.inputs.row]
+"Task / outcome" = { state = "evidence.record.fields.outcome" }
+Route = { state = "evidence.record.fields.route" }
+"Depends on" = { state = "evidence.record.fields.depends" }
+Scope = { state = "evidence.record.fields.scope" }
+"Focused proof" = { state = "evidence.record.fields.proof" }
+Progress = { literal = "[ ]" }

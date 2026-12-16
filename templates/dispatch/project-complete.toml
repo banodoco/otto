@@ -1,0 +1,80 @@
+version = 1
+name = "project-complete"
+description = "Reconcile the landed project and its reviewed task results"
+arguments = [
+  { name = "project", type = "string", position = 1, required = true },
+]
+
+# The binding supplies the accepted scope and completion evidence at the
+# current revision, including the package delivery completion preflight.
+[state]
+reader = "software.lifecycle"
+
+[authority]
+actor = { state = "actor" }
+allowed = { state = "allowed" }
+roles = ["dispatcher", "orchestrator", "manager"]
+source = "templates/dispatch/project-complete.toml#authority"
+
+[[bindings]]
+name = "project"
+kind = "record"
+record_kind = "project"
+id = { arg = "project" }
+
+[[guards]]
+id = "project-state"
+builtin = "field-in"
+source = "templates/dispatch/project-complete.toml#project-state"
+inputs = { record = { binding = "project" }, field = { literal = "Status" }, values = { literal = ["active"] } }
+
+[[guards]]
+id = "project-identity"
+builtin = "field-in"
+source = "templates/dispatch/project-complete.toml#project-identity"
+inputs = { record = { state = "evidence" }, field = { literal = "project" }, values = [{ arg = "project" }] }
+
+[[guards]]
+id = "current-source"
+builtin = "field-in"
+source = "templates/dispatch/project-complete.toml#current-source"
+inputs = { record = { state = "evidence" }, field = { literal = "source" }, values = [{ state = "source" }] }
+
+[[guards]]
+id = "pack-shape"
+check = "pack-shape"
+source = "templates/dispatch/project-complete.toml#pack-shape"
+
+[[guards]]
+id = "delivery-invariants"
+check = "delivery-invariants"
+source = "templates/dispatch/project-complete.toml#delivery-invariants"
+
+[[guards]]
+id = "landing"
+builtin = "field-in"
+source = "templates/dispatch/project-complete.toml#landing"
+inputs = { record = { state = "evidence" }, field = { literal = "landing" }, values = [{ state = "head" }] }
+
+[[guards]]
+id = "review-disposition"
+builtin = "field-present"
+source = "templates/dispatch/project-complete.toml#review-disposition"
+inputs = { record = { state = "evidence" }, field = { literal = "review-disposition" } }
+
+[[guards]]
+id = "scope-accounted"
+builtin = "field-present"
+source = "templates/dispatch/project-complete.toml#scope-accounted"
+inputs = { record = { state = "evidence" }, field = { literal = "scope-accounted" } }
+
+[[guards]]
+id = "remaining-work"
+builtin = "field-in"
+source = "templates/dispatch/project-complete.toml#remaining-work"
+inputs = { record = { state = "evidence" }, field = { literal = "completion-errors" }, values = { literal = ["0"] } }
+
+[[effects]]
+id = "status"
+builtin = "set-field"
+inputs = { target = { binding = "project" }, field = { literal = "Status" }, value = { literal = "done" } }
