@@ -33,6 +33,43 @@ PROJECTS = ("organisation-templates", "software-development-template")
 SIBLING = "task:beta/B-1"
 
 
+def strip_sections(text, headings):
+    """Drop each named TOML table, as the qualification fixture drops one."""
+    kept, skipping = [], False
+    for line in text.splitlines(keepends=True):
+        stripped = line.strip()
+        if stripped in headings:
+            skipping = True
+            continue
+        if skipping and stripped.startswith("["):
+            skipping = False
+        if not skipping:
+            kept.append(line)
+    return "".join(kept)
+
+
+class PlainWorkspace:
+    """A rehearsal workspace with no dispatch registration."""
+
+    def __init__(self, test, root):
+        self.test = test
+        self.root = root
+        self.skills = root / ".generated/skills"
+        self.before = test.records(root)
+
+    def otto(self, *args, **kwargs):
+        return self.test.otto(*args, root=self.root, **kwargs)
+
+    def role(self, name):
+        return self.test.role(name, root=self.root)
+
+    def guide(self, identity):
+        return self.test.guide(identity, root=self.root)
+
+    def records(self):
+        return self.test.records(self.root)
+
+
 class AdoptionTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -54,35 +91,96 @@ class AdoptionTests(unittest.TestCase):
         cls.skills = cls.root / ".generated/skills"
         cls.before = cls.records()
         cls.otto("skills", "build")
+        cls.plain = cls.without_dispatch()
 
     @classmethod
-    def records(cls):
-        return {p.relative_to(cls.root): p.read_bytes() for p in cls.root.rglob("*")
+    def records(cls, root=None):
+        root = cls.root if root is None else root
+        return {p.relative_to(root): p.read_bytes() for p in root.rglob("*")
                 if p.is_file() and ".generated" not in p.parts}
 
     @classmethod
-    def otto(cls, *args, expected=0):
+    def otto(cls, *args, expected=0, root=None):
+        root = cls.root if root is None else root
         output = StringIO()
         with redirect_stdout(output), redirect_stderr(output):
-            code = cli.main(["--root", str(cls.root), *args])
+            code = cli.main(["--root", str(root), *args])
         if code != expected:
             raise AssertionError(f"otto {args} exited {code}\n{output.getvalue()}")
         return output.getvalue()
 
-    def role(self, name):
-        return (self.skills / f"otto-{name}/SKILL.md").read_text()
+    @classmethod
+    def without_dispatch(cls):
+        """Copy the rehearsal workspace and unregister dispatch in the copy.
 
-    def guide(self, identity):
-        return read_document(self.root, load_workspace(self.root).skill_config, identity).body
+        The shipped workspace declares a dispatch-only adapter, transition rules
+        and a dispatch manifest. Tests that assert a workspace carries none, or
+        that install their own fixture adapter, rehearse this copy. The adapter
+        module file stays but is unregistered and therefore inert; the dispatch
+        rules directory goes with the declaration.
+        """
+        plain = Path(cls.enterClassContext(TemporaryDirectory())).resolve() / "dev"
+        shutil.copytree(cls.root, plain, ignore=shutil.ignore_patterns(".generated"))
+        config = plain / "otto.toml"
+        text = strip_sections(config.read_text(encoding="utf-8"),
+                              {"[adapters]", "[transitions]", "[dispatch]"})
+        config.write_text(text, encoding="utf-8")
+        for section in ("[adapters]", "[transitions]", "[dispatch]"):
+            if section in text:
+                raise AssertionError(f"rehearsal fixture left {section}")
+        if (plain / "transitions").exists():
+            shutil.rmtree(plain / "transitions")
+        cls.otto("skills", "build", root=plain)
+        return PlainWorkspace(cls, plain)
+
+    @classmethod
+    def role(cls, name, root=None):
+        root = cls.root if root is None else root
+        return (root / ".generated/skills" / f"otto-dev-{name}/SKILL.md").read_text()
+
+    @classmethod
+    def guide(cls, identity, root=None):
+        root = cls.root if root is None else root
+        return read_document(root, load_workspace(root).skill_config, identity).body
+
+    def test_workspace_skills_and_role_discovery(self):
+        # Keep the Astrid entry points usable without an Astrid checkout.
+        roles = {"leader", "orchestrator", "manager", "worker", "planner", "optimiser"}
+        procedures = {
+            "bugfix", "create-an-agent-test", "create-or-update-role",
+            "create-or-update-workstream", "gap", "gpu-validate", "green",
+            "improve", "iterate", "land", "merge", "plan",
+            "prepare-a-development-environment", "release", "scope-release",
+            "sense-check", "start-session", "take-a-role", "triage",
+        }
+        for name in roles | procedures | {"start", "stand-up"}:
+            with self.subTest(skill=name):
+                self.assertIn(f"name: otto-dev-{name}\n", self.role(name))
+        self.assertFalse((self.skills / "otto-dev-dispatcher").exists())
+        shared = "workspace:otto-dev:shared/workstreams/"
+        for role in roles | {"dispatcher"}:
+            with self.subTest(role=role):
+                rows = json.loads(self.otto("workstreams", "--role", role, "--json"))["workstreams"]
+                found = {row["canonical_id"] for row in rows}
+                self.assertTrue({shared + name for name in procedures} <= found)
+                self.assertEqual({row["owner"] for row in rows}, {None, role})
+                for source in (self.root / "agent/roles" / role).glob("*.md"):
+                    self.assertIn(f"workspace:otto-dev:roles/{role}/{source.stem}", found)
+        self.assertIn(shared + "assess-task-difficulty", self.role("planner"))
+        self.assertNotIn("workspace:otto-dev:roles/planner/", self.role("worker"))
 
     def test_setup_preview_and_repeat_leave_no_record_or_view_changes(self):
         self.assertFalse((SOURCE / "dev/delivery.py").exists())
         workspace = load_workspace(self.root)
-        self.assertIsNone(workspace.config.adapters)
+        self.assertEqual(workspace.config.adapters.module, "dispatch_rules.py")
         self.assertTrue(all("delivery.py" not in p.read_text()
                             for p in self.skills.glob("*/SKILL.md")))
         config = tomllib.loads((self.root / "otto.toml").read_text())
-        self.assertFalse({"adapters", "checks", "views", "transitions"} & config.keys())
+        self.assertEqual({name: config[name] for name in ("adapters", "transitions", "dispatch")},
+                         {"adapters": {"module": "dispatch_rules.py"},
+                          "transitions": {"directory": "transitions", "rules": "register_rules"},
+                          "dispatch": {"manifest": "transitions/dispatch/manifest.toml"}})
+        self.assertFalse({"checks", "views"} & config.keys())
         self.assertEqual(config["delivery"], {
             "planning_ref": "refs/heads/main",
             "planning_origins": ["https://github.com/banodoco/otto.git", "https://github.com/banodoco/otto"]})
@@ -99,7 +197,7 @@ class AdoptionTests(unittest.TestCase):
                           side_effect=lambda commit, tag: self.assertEqual(dict(commit=commit, tag=tag), pin)):
             preview = delivery.delivery_setup(
                 self.repo, self.root, release="organisations", lane="templates", projects=PROJECTS,
-                owner="README.md", intake="agent/triage.md", candidate=True, **config["delivery"])
+                owner="README.md", intake="agent/shared/workstreams/triage.md", candidate=True, **config["delivery"])
         self.assertEqual(preview["refusals"], [])
         self.assertEqual(preview["effects"], [])
         self.assertEqual(preview["package"]["qualification"], "candidate")
@@ -135,7 +233,7 @@ class AdoptionTests(unittest.TestCase):
         demo = software.ReleaseTests()
         self.addCleanup(demo.doCleanups)
         demo.setUp()
-        shutil.copytree(self.root, demo.root, dirs_exist_ok=True,
+        shutil.copytree(self.plain.root, demo.root, dirs_exist_ok=True,
                         ignore=shutil.ignore_patterns(".generated"))
         schema = (delivery.RESOURCES / "declarations.toml").read_text()
         fields = schema.split("[kinds.release.fields]")[1].split("[kinds.lane]")[0]
@@ -186,64 +284,72 @@ class AdoptionTests(unittest.TestCase):
             "artifact-22", "installed-22")
         self.assertEqual(demo.invoke("release-publication").status, "no-op")
         self.assertEqual(demo.release.read_text(), demo.final)
-        for path, content in self.before.items():
+        for path, content in self.plain.before.items():
             if path != Path("otto.toml"):
                 self.assertEqual((demo.root / path).read_bytes(), content, path)
 
     def test_generated_cadence_override_cannot_schedule_or_grant(self):
-        role = self.role("orchestrator")
+        plain = self.plain
+        role = plain.role("orchestrator")
         self.assertIn("(otto:settings#check-in-cadence)", role)
-        self.assertIn("Hourly.", self.guide("otto:settings").split("## Check-in cadence")[1].split("##")[0])
+        self.assertIn("Hourly.", plain.guide("otto:settings").split("## Check-in cadence")[1].split("##")[0])
         self.assertNotIn("workspace:otto-dev:settings#check-in-cadence", role)
         self.assertIn("(otto:settings#check-in-cadence) (default and effective)", role)
-        brief = (self.root / "releases/organisations/briefs/templates.md").read_text()
+        brief = (plain.root / "releases/organisations/briefs/templates.md").read_text()
         row, = [line for line in brief.splitlines() if line.startswith("| `templates-orchestrator`")]
         cadence = row.split("|")[2].strip()
         self.assertEqual(cadence, ":04 and :34")
-        slots = self.root / "hosts/slots.json"
+        slots = plain.root / "hosts/slots.json"
         table = json.loads(slots.read_text())
         lead, = [s for s in table["slots"] if s["role"] == "otto-lead"]
         binding = SimpleNamespace(actor=lead["role"], run=lead["run"], session=lead["session"],
                                   generation=lead["generation"], binding_id=lead["binding_id"])
         plan = plan_schedule(binding, table)
         self.assertEqual(plan.due_minutes, (52,))
-        settings = self.root / "agent/settings.md"
+        settings = plain.root / "agent/settings.md"
         self.assertFalse(settings.exists())
         try:
             settings.write_text("---\ndescription: Check-in guidance for the disposable rehearsal.\n---\n"
                                 "\n# Settings\n\n## Check-in cadence\n"
                                 f"The Templates orchestrator reports at {cadence} under the accepted brief.\n")
-            self.otto("skills", "build")
-            changed = self.role("orchestrator")
+            plain.otto("skills", "build")
+            changed = plain.role("orchestrator")
             self.assertIn("(otto:settings#check-in-cadence) (default)", changed)
             self.assertIn("(workspace:otto-dev:settings#check-in-cadence) (effective workspace override)", changed)
-            self.assertIn(cadence, self.guide("workspace:otto-dev:settings"))
+            self.assertIn(cadence, plain.guide("workspace:otto-dev:settings"))
             self.assertEqual(plan_schedule(binding, json.loads(slots.read_text())), plan)
             self.assertEqual(plan.to_dict()["native_installation"], "unsupported")
             # No local authority was bound by the report format or cadence.
-            self.assertIsNone(load_workspace(self.root).config.dispatch)
+            self.assertIsNone(load_workspace(plain.root).config.dispatch)
         finally:
             settings.unlink()
-            self.otto("skills", "build")
-        self.assertEqual(self.role("orchestrator"), role)
+            plain.otto("skills", "build")
+        self.assertEqual(plain.role("orchestrator"), role)
 
     def test_generated_lane_handoff_and_competing_clone(self):
-        for role, anchor in (("orchestrator", "lane-check-in"), ("leader", "lead-check-in")):
-            skill = self.role(role)
-            self.assertIn(f"(repo/guidance/workstreams/release-lane-delivery.md#{anchor})", skill)
+        plain = self.plain
+        guide = plain.guide("otto:workstreams/release-lane-delivery")
+        # Local skills link by package identity. The pinned release predates
+        # these subsections, so verify their named targets against source.
+        for role, section, procedure in (
+                ("orchestrator", "Lane check-in", "lane-orchestrator"),
+                ("leader", "Lead check-in", "run-a-lead-check-in")):
+            skill = plain.role(role)
+            self.assertIn(f"**{section}** in [Release and lane delivery](otto:workstreams/release-lane-delivery)", skill)
+            self.assertIn(f"#### {section}\n", guide)
+            self.assertIn(f"(repo/agent/roles/{role}/{procedure}.md)", skill)
             self.assertIn("(otto:workstreams/release-lane-delivery)", skill)
             self.assertIn("(otto:workstreams/coordination)", skill)
-        guide = self.guide("otto:workstreams/release-lane-delivery")
         self.assertIn("(coordination.md#message-routing)", guide)
         self.assertIn("(check-in.md#report-by-role)", guide)
-        self.assertIn("one addressee", self.guide("otto:workstreams/coordination"))
-        self.assertIn("(hand-over.md)", self.guide("otto:workstreams/check-in"))
+        self.assertIn("one addressee", plain.guide("otto:workstreams/coordination"))
+        self.assertIn("(hand-over.md)", plain.guide("otto:workstreams/check-in"))
 
         parse = run_path(str(self.repo / "scripts/check_review_limits.py"))["parse"]
 
         def rounds():
             return [parse((pack / "inputs.md").read_text(), (pack / "tasks.md").read_text())
-                    for pack in (self.root / "projects" / name for name in PROJECTS)]
+                    for pack in (plain.root / "projects" / name for name in PROJECTS)]
 
         budget = rounds()
         self.assertEqual([b["RS1"] for b in budget], [(1, 1), (1, 1)])
@@ -263,7 +369,7 @@ class AdoptionTests(unittest.TestCase):
         # readers use the same authority outside their workspace directories.
         sandbox = Path(self.enterContext(TemporaryDirectory())).resolve()
         primary, clone = sandbox / "primary/dev", sandbox / "other/dev"
-        shutil.copytree(self.root, primary, ignore=shutil.ignore_patterns(".generated"))
+        shutil.copytree(plain.root, primary, ignore=shutil.ignore_patterns(".generated"))
         with (primary / "otto.toml").open("a") as declaration:
             declaration.write('\n[adapters]\nmodule = "reader.py"\n[transitions]\n'
                               'directory = "transitions"\nrules = "rules"\n')
@@ -325,7 +431,7 @@ class AdoptionTests(unittest.TestCase):
         self.assertEqual(after.tasks[SIBLING].attempt, handoff.logical_id)
         self.assertEqual(len(rig.sent), 1)
         self.assertEqual(rounds(), budget)
-        self.assertEqual(self.records(), self.before)
+        self.assertEqual(plain.records(), plain.before)
 
     def follow_up(self, guide):
         example = guide.split("#### Overdue dependency")[1].split("####")[0]

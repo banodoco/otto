@@ -146,6 +146,26 @@ class QualificationTests(unittest.TestCase):
         self.write(self.root / "otto.toml", config.replace(
             json.dumps(origins), json.dumps([self.repo.as_uri()])))
         shutil.copytree(SOURCE / "dev/pipelines", self.root / "pipelines")
+        # The copied config keeps [adapters]: the dispatch-only module must
+        # exist here, or the workspace load fails on a missing adapter.
+        shutil.copy(SOURCE / "dev/dispatch_rules.py", self.root / "dispatch_rules.py")
+        # Strip the [dispatch] registration from the copied otto.toml:
+        # this qualification workspace is not the Otto dev workspace, so
+        # it does not carry transitions/dispatch/manifest.toml or its
+        # bindings. Dispatch adoption in the real dev workspace is
+        # proved by the dispatch adoption tests, not by this fixture.
+        config_path = self.root / "otto.toml"
+        kept, skipping = [], False
+        for line in config_path.read_text(encoding="utf-8").splitlines(keepends=True):
+            if line.strip() == "[dispatch]":
+                skipping = True
+                continue
+            if skipping and line.strip().startswith("["):
+                skipping = False
+            if not skipping:
+                kept.append(line)
+        config_path.write_text("".join(kept), encoding="utf-8")
+        self.assertNotIn("[dispatch]", config_path.read_text(encoding="utf-8"))
         self.write(self.repo / "otto/__init__.py", '__version__ = "1.2.3"\n')
         (self.root / "projects").mkdir()
         create_project(load_workspace(self.root), "first", template="standard")
@@ -415,7 +435,7 @@ class QualificationTests(unittest.TestCase):
 
     def test_dev_delivery_registry_selects_packaged_guards(self):
         workspace = load_workspace(SOURCE / "dev")
-        self.assertIsNone(workspace.config.adapters)
+        self.assertEqual(workspace.config.adapters.module, "dispatch_rules.py")
         for name in ("delivery-invariants", "delivery-qualification-policy"):
             entries = [e for e in workspace_registry(workspace, listing=True) if e.id == name]
             self.assertEqual(len(entries), 1, name)
