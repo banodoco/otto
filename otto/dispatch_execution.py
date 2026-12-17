@@ -121,7 +121,18 @@ def execution_rows(db):
         evidence = ExitEvidence(**dict(proof_exit,descendants=(),outstanding_effects=()))
         _check_exit(row,rec['proof_sha256'],evidence)
         row['execution_receipt'] = rec['digest']
+    # Account for claims before their author enters worker_handoffs. Once taken,
+    # only the original handoff counts, including after settlement.
+    if has_inbox(db):
+        rows.extend(dict(r) for r in db.execute("""SELECT i.operation, i.allocation, i.task, i.repo,
+            i.branch, i.paths, i.phase, NULL AS head, NULL AS launch, NULL AS reply
+            FROM fleet_intake i LEFT JOIN worker_handoffs w USING(operation)
+            WHERE w.operation IS NULL"""))
     return rows
+
+
+def has_inbox(db):
+    return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='fleet_intake'").fetchone() is not None
 
 
 def inspect_execution(store):

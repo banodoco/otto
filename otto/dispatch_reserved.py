@@ -11,7 +11,7 @@ import sqlite3
 
 from .dispatch_capacity import _hash, _token
 from .dispatch_types import canonical_task, canonical_scope
-from .dispatch_execution import execution_rows, occupied
+from .dispatch_execution import execution_rows, occupied, has_inbox
 from .dispatch_workers import HandoffError, Permit, _Execution, _write
 
 
@@ -74,7 +74,20 @@ class ReservedDispatch(_Execution):
 
     def _available(self, db, grant):
         super()._available(db, grant)
-        held = occupied(execution_rows(db))
+        rows = execution_rows(db)
+        if has_inbox(db):
+            # Migration closes the old unqueued intake path. Consume only this
+            # operation's exact pending charge under the same BEGIN IMMEDIATE.
+            entry = db.execute("""SELECT * FROM fleet_intake WHERE operation=? AND phase='starting'""",
+                               (self.operation,)).fetchone()
+            if (not entry or entry["allocation"] != self.allocation or entry["task"] != self.choice.task
+                    or entry["repo"] != self.repo or entry["branch"] != grant.task_branch
+                    or tuple(json.loads(entry["paths"])) != grant.paths
+                    or entry["policy"] != grant.policy or entry["slot_limit"] != self.limit
+                    or entry["base"] != self.base or entry["route"] != self.choice.route):
+                raise HandoffError("expected the original queued operation")
+            rows = [r for r in rows if r["operation"] != self.operation]
+        held = occupied(rows)
         if held >= self.limit:
             raise HandoffError("host limit reached, retain the original assignment")
 
