@@ -10,10 +10,11 @@ Use this source-checkout pilot to run focused Python checks on authorized work w
 from otto.dispatch_stage import Check, stage
 
 # refresh_dispatch returns a new otto.dispatch_types.DispatchSnapshot each call.
-receipt = stage(checkout, private_state, Check(**approved_values), refresh=refresh_dispatch)
+receipt = stage(checkout, private_state, Check(**approved_values),
+                refresh=refresh_dispatch, expected_lane=approved_lane)
 ```
 
-Use tuples for paths, tests and remaining claims. The controller checks the original reservation, active holder, attempt, start, base, card, open dependencies and complete board coverage before and after the checks. The result is `LOCAL_TESTED`. This pilot handles a single GitHub repository and a single authenticated attempt. An unresolved writer, missing observation, stopped task or changed binding blocks this path. Otto's dev adapter currently leaves live coordinator ports unprovisioned and covers only its declared dispatch projects. This change does not enable live Fleet reservations.
+Take the exact operational lane (for example `lane:fleet-operations`) from the authenticated assignment before reading the live snapshot. Both observations must show that same sole operational owner and include the task in its scope. The receipt pins the lane. A transfer cannot clear the original attempt marker. Use tuples for paths, tests and remaining claims. The controller checks the original reservation, active holder, attempt, start, base, card, open dependencies and complete board coverage before and after the checks. The result is `LOCAL_TESTED`. This pilot handles a single GitHub repository and a single authenticated attempt. An unresolved writer, missing observation, stopped task or changed binding blocks this path. Otto's dev adapter currently leaves live coordinator ports unprovisioned and covers only its declared dispatch projects. This change does not enable live Fleet reservations.
 
 **Operator inspection.** To check an already delivered commit without a live adapter, use this private request format. Replace every placeholder and use only individually authorized unittest methods. The example uses an existing Otto test for the check mechanism. An actual task needs its own focused cases. The holder and attempt are operator labels. The result is always `LOCAL_INSPECTED` with unverified custody. This result cannot substitute for an authenticated parent receipt.
 
@@ -56,7 +57,7 @@ python3 -B scripts/fleet_operations.py --json --compare-local "$receipt" --worke
   --state-dir "$state" --candidate "$head" --inputs-sha256 "$inputs"
 ```
 
-For another workspace use `otto.dispatch_stage.compare(checkout, private_state, receipt, task=task, repository=repository, head=head, inputs_sha256=inputs)`. Only compare trusted private receipts pinned by the controller or operator. Digests detect change and do not authenticate the writer.
+For another workspace use `otto.dispatch_stage.compare(checkout, private_state, receipt, task=task, repository=repository, head=head, inputs_sha256=inputs, expected_lane=approved_lane)`. Authenticated receipts without the expected lane, including older unbound results, refuse comparison. Operator inspections have no verified lane. Only compare trusted private receipts pinned by the controller or operator. Digests detect change and do not authenticate the writer.
 
 - `same-candidate` identifies matching commit, environment and declared inputs. Reuse only the cases and behavior actually covered.
 - `verify-commit-independence` identifies an equivalent tree with different history. Check embedded revision metadata, build identity and exact-head requirements before carrying a result forward.

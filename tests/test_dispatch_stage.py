@@ -60,11 +60,12 @@ class Card(unittest.TestCase):
         return self.git("rev-parse", "HEAD")
 
     def stage(self, **changes):
-        return local.stage(self.repo, self.state, replace(self.check, **changes), refresh=self.world.read)
+        return local.stage(self.repo, self.state, replace(self.check, **changes),
+                           refresh=self.world.read, expected_lane="lane:alpha")
 
     def compare(self, pin, head, inputs="a" * 64):
         return local.compare(self.repo, self.state, pin, task=TASK, repository="fixture/one",
-                             head=head, inputs_sha256=inputs)
+                             head=head, inputs_sha256=inputs, expected_lane="lane:alpha")
 
     def test_stage_reuse_and_disjoint_integration_on_real_merge(self):
         before = self.git("show-ref")
@@ -100,6 +101,35 @@ class Joined(unittest.TestCase):
                          "verify-commit-independence")
         self.assertEqual(self.git("rev-parse", "main"), self.check.base)
 
+    def test_operational_lane_is_pinned_before_checks_and_reverified_after(self):
+        initial = self.world.read()
+        # Both lanes legitimately contain this project. Operational ownership alone changes.
+        graph = replace(initial.scope, lane_projects={"lane:alpha": ("project:alpha",),
+                                                       "lane:other": ("project:alpha",)})
+        initial = replace(initial, scope=graph)
+        moved = replace(initial, scope=replace(graph, operational_owners={"project:alpha": ("lane:other",)}))
+        with patch.object(local, "_focused") as focused:
+            with self.assertRaisesRegex(ValueError, "operational lane"):
+                local.stage(self.repo, self.state, self.check, refresh=lambda: moved, expected_lane="lane:alpha")
+            focused.assert_not_called()
+        calls = iter((initial, moved))
+        with self.assertRaisesRegex(ValueError, "operational lane"):
+            local.stage(self.repo, self.state, self.check, refresh=lambda: next(calls), expected_lane="lane:alpha")
+        self.assertFalse(list(self.state.glob("*.json")))
+        marker, = self.state.glob("*.attempt")
+        held = json.loads(marker.read_bytes())
+        self.assertEqual((held["status"], held["custody"]["lane"]), ("LOCAL_HELD", "lane:alpha"))
+        with self.assertRaisesRegex(ValueError, "existing local attempt"):
+            local.stage(self.repo, self.state, self.check, refresh=lambda: moved, expected_lane="lane:other")
+
+    def test_authenticated_receipt_requires_same_operational_lane_when_compared(self):
+        pin = self.stage()
+        self.assertEqual(self.compare(pin, self.check.head)["lane"], "lane:alpha")
+        for lane in (None, "lane:other", "project:alpha"):
+            with self.assertRaisesRegex(ValueError, "operational lane"):
+                local.compare(self.repo, self.state, pin, task=TASK, repository=self.check.repository,
+                              head=self.check.head, inputs_sha256=self.check.inputs_sha256, expected_lane=lane)
+
     def test_existing_or_moved_authority_cannot_be_substituted(self):
         initial = self.world.read()
         for change in (dict(holder="new"), dict(attempt="new"), dict(paths=("wrong/",)),
@@ -111,11 +141,11 @@ class Joined(unittest.TestCase):
                            dict(current_stop="stop"), dict(attempt="new")):
                 moved = replace(initial, tasks={TASK: replace(initial.tasks[TASK], **change)})
                 with self.assertRaises(ValueError):
-                    local.stage(self.repo, self.state, self.check, refresh=lambda: moved)
+                    local.stage(self.repo, self.state, self.check, refresh=lambda: moved, expected_lane="lane:alpha")
             focused.assert_not_called()
         calls = iter((initial, moved))
         with self.assertRaises(ValueError):
-            local.stage(self.repo, self.state, self.check, refresh=lambda: next(calls))
+            local.stage(self.repo, self.state, self.check, refresh=lambda: next(calls), expected_lane="lane:alpha")
         self.assertFalse(list(self.state.glob("*.json")))
 
     def test_reject_unexecuted_skipped_failed_or_dirty_cases(self):

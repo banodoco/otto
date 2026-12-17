@@ -19,7 +19,7 @@ import subprocess
 import sys
 import tempfile
 
-from .dispatch_types import DispatchSnapshot, canonical_task
+from .dispatch_types import DispatchSnapshot, canonical_scope, canonical_task
 
 SHA = re.compile("[0-9a-f]{40}")
 DIGEST = re.compile("[0-9a-f]{64}")
@@ -86,12 +86,22 @@ def _tree(repo, repository, head):
     return _git(repo, "rev-parse", head + "^{tree}")
 
 
-def _custody(snapshot, check):
+def _require_lane(owner, expected_lane):
+    if (not isinstance(expected_lane, str) or not expected_lane.startswith("lane:")
+            or canonical_scope(expected_lane) != owner):
+        raise ValueError("operational lane does not match the authenticated assignment")
+
+
+def _custody(snapshot, check, expected_lane):
     if not isinstance(snapshot, DispatchSnapshot):
         raise ValueError("need a fresh dispatch snapshot")
+    owner = snapshot.scope.owner(check.task)
+    _require_lane(owner, expected_lane)
+    if owner not in snapshot.scope.lane_projects or check.task not in snapshot.scope.tasks_for(owner):
+        raise ValueError("task is outside the operational lane")
     state = snapshot.tasks.get(check.task)
     if (not state or state.lifecycle != "open" or state.phase != "active" or state.state != "active"
-            or state.readiness != "HELD" or snapshot.scope.owner(check.task) is None
+            or state.readiness != "HELD"
             or not state.card or state.card.readiness_errors or state.card.progress_closed
             or state.card.gate_owner or state.card.location == "owner-computer"
             or state.card.fields.get("execution_location") == "owner-computer"
@@ -116,7 +126,7 @@ def _custody(snapshot, check):
             or admission.get("bases", {check.repository: check.base}).get(check.repository) != check.base
             or admission.get("work", "build") != "build" or admission.get("project_active", True) is not True):
         raise ValueError("reservation, coverage or product base mismatch")
-    return dict(workspace=snapshot.identity.workspace, run=snapshot.identity.run,
+    return dict(workspace=snapshot.identity.workspace, run=snapshot.identity.run, lane=owner,
                 source_sha=snapshot.identity.source_sha, card_digest=state.card.card_digest,
                 source_digest=state.card.source_digest, reservation_sha256=claim.evidence.digest,
                 board=claim.ref.logical_board, reservation=claim.event_id, started=state.started.event_id,
@@ -210,14 +220,15 @@ def _lineage(repo, state, check, custody):
     _git(repo, "merge-base", "--is-ancestor", parent["head"], check.head)
 
 
-def stage(repo, state, check: Check, *, refresh):
+def stage(repo, state, check: Check, *, refresh, expected_lane):
     """Run focused checks once under existing custody. Return a private receipt digest.
 
+    Bind expected_lane from the approved assignment before reading live state.
     The caller owns authenticated, read-only snapshot refresh and supplies a
     private shared evidence directory outside the checkout. Nothing starts a
     worker, spends from a ledger or changes the shared capacity store.
     """
-    return _validate(repo, state, check, lambda: _custody(refresh(), check), "LOCAL_TESTED")
+    return _validate(repo, state, check, lambda: _custody(refresh(), check, expected_lane), "LOCAL_TESTED")
 
 
 def inspect_local(repo, state, check: Check):
@@ -280,11 +291,13 @@ def _validate(repo, state, check, observe, status):
         return digest
 
 
-def compare(repo, state, digest, *, task, repository, head, inputs_sha256):
+def compare(repo, state, digest, *, task, repository, head, inputs_sha256, expected_lane=None):
     """Compare local evidence for a candidate. Never authorize a promotion."""
     if not DIGEST.fullmatch(inputs_sha256):
         raise ValueError("need current inputs SHA-256")
     row = _read(Path(state), digest)
+    if row["status"] == "LOCAL_TESTED":
+        _require_lane(row["custody"].get("lane"), expected_lane)
     if row["custody"]["task"] != canonical_task(task) or row["custody"]["repository"] != repository:
         raise ValueError("foreign receipt")
     if _tree(repo, repository, row["head"]) != row["tree"]:
@@ -299,7 +312,8 @@ def compare(repo, state, digest, *, task, repository, head, inputs_sha256):
             raise ValueError("invalid task receipt")
         _git(repo, "merge-base", "--is-ancestor", parent["head"], row["head"])
         _git(repo, "merge-base", "--is-ancestor", row["target"], row["head"])
-    return dict(task=task, checked_head=row["head"], candidate=head, receipt=digest, status=row["status"],
+    return dict(task=task, lane=row["custody"].get("lane"), checked_head=row["head"], candidate=head,
+                receipt=digest, status=row["status"],
                 same_tree=same_tree, same_inputs=same_inputs, exact_head=row["head"] == head,
                 tests=row["tests"], remaining=row["remaining"], live_authority=False,
                 assessment=("reassess" if not (same_tree and same_inputs) else

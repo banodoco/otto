@@ -143,7 +143,7 @@ def review_local(data, task, state, receipt, head, inputs_sha256, repo=ROOT):
     if data["cards"].get(task, {}).get("kind") != "worker":
         raise ValueError("local checks require a Fleet worker task")
     return compare(repo, state, receipt, task=task, repository="banodoco/otto",
-                   head=head, inputs_sha256=inputs_sha256)
+                   head=head, inputs_sha256=inputs_sha256, expected_lane=SCOPE)
 
 
 def main():
