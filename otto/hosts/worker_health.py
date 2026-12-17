@@ -304,6 +304,15 @@ def assess(observations: Iterable[Observation], *, now: float,
             evidence=evidence,
         )
 
+    # Conflicting independent observations are unknown, never a guess.
+    provider = latest.get(Source.PROVIDER)
+    if provider is not None and provider.state == Provider.STOPPED:
+        return _unknown(
+            "child reports running but the provider reports stopped",
+            evidence=evidence,
+            notes=("conflicting independent observations",),
+        )
+
     # Absolute deadline: only explicit launch terms permit a stop.
     deadline = latest.get(Source.DEADLINE)
     if deadline is not None and deadline.event_at is not None and now >= deadline.event_at:
@@ -339,15 +348,6 @@ def assess(observations: Iterable[Observation], *, now: float,
             reason="child is live with a tool call in progress",
             next_mover="the running tool",
             evidence=evidence,
-        )
-
-    # Conflicting independent observations are unknown, never a guess.
-    provider = latest.get(Source.PROVIDER)
-    if provider is not None and provider.state == Provider.STOPPED:
-        return _unknown(
-            "child reports running but the provider reports stopped",
-            evidence=evidence,
-            notes=("conflicting independent observations",),
         )
 
     task = latest.get(Source.TASK)
