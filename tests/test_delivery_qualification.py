@@ -187,7 +187,7 @@ class QualificationTests(unittest.TestCase):
                    + "\n<!-- qualification-receivers:start -->\n"
                    + "not yet generated\n<!-- qualification-receivers:end -->\n\n"
                    + "## Relationships\n\n" + HEADER
-                   + "| has-lane | lane:continuing | delivery |\n")
+                   + "| has-lane | lane:releases/workspace-delivery/briefs/continuing | delivery |\n")
         self.write(self.root / "releases/workspace-delivery/briefs/continuing.md",
                    "# Lane\n\n**Lane:** continuing\n\n**Release:** workspace-delivery\n\n**Status:** active\n\n**State:** active\n\n**Go:** records\n\n**Orchestrator:** manager-one\n\n**Board:** 130\n\n## Relationships\n\n" + HEADER
                    + "| includes-project | project:first | included |\n")
