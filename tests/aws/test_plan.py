@@ -173,6 +173,21 @@ class ChecklistRejections(unittest.TestCase):
                     with self.assertRaises(preview.PlanRejected):
                         preview.build_preview(bad)
 
+    def test_rejects_missing_identity_in_manifest_entries(self):
+        mutations = (
+            lambda m: m.update(permitted_repositories=[None]),
+            lambda m: m.update(model_routes=[" "]),
+            lambda m: m["image"].update(digest="not-a-digest"),
+            lambda m: m["resources"][0].update(id=""),
+            lambda m: m["resources"][0].update(kind=""),
+        )
+        for mutate in mutations:
+            with self.subTest(mutation=mutate):
+                bad = manifest()
+                mutate(bad)
+                with self.assertRaises(preview.PlanRejected):
+                    preview.build_preview(bad)
+
     def test_rejection_is_raised_by_build_preview(self):
         bad = manifest()
         bad["region"] = "ap-south-1"

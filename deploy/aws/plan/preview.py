@@ -31,6 +31,7 @@ import argparse
 import hashlib
 import json
 import math
+import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -196,7 +197,7 @@ def validate(manifest: Mapping[str, Any]) -> list[Finding]:
 
     # --- image and runtime ---------------------------------------------------
     image = _mapping(manifest.get("image"))
-    if not _text(image.get("digest")):
+    if not re.fullmatch(r"sha256:[0-9a-fA-F]{64}", _text(image.get("digest"))):
         findings.append(Finding("image.digest_missing", "image.digest", "image digest is required"))
     if not _text(image.get("repository")):
         findings.append(
@@ -222,11 +223,11 @@ def validate(manifest: Mapping[str, Any]) -> list[Finding]:
             )
         )
 
-    if not _sequence(manifest.get("model_routes")):
+    if not _sequence(manifest.get("model_routes")) or any(not _text(x) for x in _sequence(manifest.get("model_routes"))):
         findings.append(
             Finding("model_routes.missing", "model_routes", "at least one model route is required")
         )
-    if not _sequence(manifest.get("permitted_repositories")):
+    if not _sequence(manifest.get("permitted_repositories")) or any(not _text(x) for x in _sequence(manifest.get("permitted_repositories"))):
         findings.append(
             Finding(
                 "permitted_repositories.missing",
@@ -366,6 +367,10 @@ def validate(manifest: Mapping[str, Any]) -> list[Finding]:
         )
     for index, resource in enumerate(resources):
         entry = _mapping(resource)
+        for field in ("id", "kind"):
+            if not _text(entry.get(field)):
+                findings.append(Finding("resource.identity_missing", f"resources[{index}].{field}",
+                                        f"resource {field} is required"))
         ownership = _text(entry.get("ownership"))
         if ownership not in (OWNED, SHARED):
             findings.append(
