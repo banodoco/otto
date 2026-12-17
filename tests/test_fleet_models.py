@@ -22,7 +22,7 @@ class ManagedModels(unittest.TestCase):
         self.assertEqual(data["managed_profile"], "modal-v1")
         self.assertFalse(data["live_authority"])
         self.assertNotIn("Release lead unassigned", data["holds"])
-        self.assertIn("lead preflight FQ-0 open", data["holds"])
+        self.assertNotIn("lead preflight FQ-0 open", data["holds"])
         self.assertEqual(permit_fragment(self.profile), {"managed_profile": "modal-v1"})
         adapter = data["cards"]["task:fleet-qualification/FQ-1b"]
         self.assertEqual(adapter["requested"]["role"], "N")
@@ -46,7 +46,7 @@ class ManagedModels(unittest.TestCase):
                 self.assertEqual((request["provider"], request["model"]), ("modal-glm", "GLM-5.4"))
             else:
                 self.assertEqual(request["model"], "deepseek-ai/DeepSeek-V4.1-Flash-1214")
-        self.assertEqual(roles, {"N": 13, "X": 19, "S": 1, "completion_reviewer": 8})
+        self.assertEqual(roles, {"N": 14, "X": 19, "S": 1, "completion_reviewer": 8})
 
     def test_frozen_brief_includes_delegation(self):
         cards = fleet.plan()

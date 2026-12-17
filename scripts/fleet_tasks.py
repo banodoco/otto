@@ -49,7 +49,7 @@ def _kind(project, task):
         return "review"
     if project == "fleet-qualification" and task in ("FQ-0", "FQ-5"):
         return "lead" if task == "FQ-0" else "trial"
-    if not re.fullmatch(r"[A-Z]+-\d+[a-z]?", task):
+    if not re.fullmatch(r"[A-Z]+-\d+[a-z]?(?:\.\d+)?", task):
         raise ValueError(f"{project}: unrecognized row {task}")
     return "worker"
 
