@@ -155,6 +155,24 @@ class ChecklistRejections(unittest.TestCase):
 
         self.assertIn("resource.shared_deletion", codes_for(mark))
 
+    def test_rejects_nonfinite_quota_and_task_vcpu(self):
+        for value in (float("nan"), float("inf"), float("-inf")):
+            for section, field in (("quota", "available_vcpu"), ("task", "vcpu")):
+                with self.subTest(value=value, field=field):
+                    bad = manifest()
+                    bad[section][field] = value
+                    with self.assertRaises(preview.PlanRejected):
+                        preview.build_preview(bad)
+
+    def test_rejects_nonboolean_resource_flags(self):
+        for field in ("delete_on_teardown", "persist_at_zero"):
+            for value in ("false", "yes", None, 1):
+                with self.subTest(field=field, value=value):
+                    bad = manifest()
+                    bad["resources"][0][field] = value
+                    with self.assertRaises(preview.PlanRejected):
+                        preview.build_preview(bad)
+
     def test_rejection_is_raised_by_build_preview(self):
         bad = manifest()
         bad["region"] = "ap-south-1"

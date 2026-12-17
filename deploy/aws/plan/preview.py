@@ -30,6 +30,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -120,7 +121,11 @@ def _as_int(value: Any) -> int | None:
 def _as_number(value: Any) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    return float(value)
+    try:
+        number = float(value)
+    except OverflowError:
+        return None
+    return number if math.isfinite(number) else None
 
 
 def _mapping(value: Any) -> Mapping[str, Any]:
@@ -371,6 +376,12 @@ def validate(manifest: Mapping[str, Any]) -> list[Finding]:
                 )
             )
             continue
+        for field in ("persist_at_zero", "delete_on_teardown"):
+            if not isinstance(entry.get(field), bool):
+                findings.append(
+                    Finding("resource.invalid_flag", f"resources[{index}].{field}",
+                            f"{field} must be an explicit boolean")
+                )
         if ownership == SHARED and entry.get("delete_on_teardown") is True:
             findings.append(
                 Finding(
