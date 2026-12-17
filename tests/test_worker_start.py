@@ -38,7 +38,8 @@ import json
 import unittest
 from unittest.mock import patch
 
-from otto.dispatch_admission import OperationIds
+from otto.dispatch_admission import OperationIds, card_admission
+from otto.dispatch_ports import resolve_actor
 from otto.hosts import omp_controller, session_index
 from otto.hosts.base import Binding, BindingStore, DeliveryStatus
 from test_dispatch_admission import DISPATCHER, Rig, card
@@ -68,14 +69,22 @@ class _Intent:
                        governing_owner=self.governing_owner)
 
 
-def _intent(snapshot, choice, worker, host):
+def _intent(snapshot, choice, worker, host, manifest):
     """Fixture for the dispatcher checking a requested worker before launch."""
     state = snapshot.tasks[choice.task]
     event = state.reservation
     if (choice.kind != "start" or state.phase != "unstarted" or state.possible_writer
-            or event is None or state.attempt != event.event_id
+            or event is None or state.lifecycle != "open" or state.card is None
+            or state.readiness != "HELD" or state.card.dispatcher != event.actor
+            or state.attempt != event.event_id
             or state.holder != choice.holder or worker != choice.holder
             or event.data["binding"] != choice.worker_binding):
+        raise ValueError("not the current intended worker")
+    facts = card_admission(state.card, manifest)
+    if (not facts.project_active or facts.worker_binding != choice.worker_binding
+            or facts.bases.get(event.data["repository"]) != event.data["base"]
+            or resolve_actor(snapshot.actors, facts.holder,
+                             snapshot.scope.project_of(choice.task)) != worker):
         raise ValueError("not the current intended worker")
     capacity = snapshot.capacity[choice.pool]
     if not capacity.verified or not any(
@@ -99,7 +108,7 @@ def _intent(snapshot, choice, worker, host):
 def _record_intent(rig, choice, worker, host):
     """One disposable coordinator file per fixture reservation, shared by both hosts."""
     with rig.store.guard(choice.task):
-        intent = _intent(rig.snapshot(), choice, worker, host)
+        intent = _intent(rig.snapshot(), choice, worker, host, rig.manifest)
         path = rig.root / (intent.attempt_id + ".json")
         if path.exists():
             if json.loads(path.read_text()) != asdict(intent):
@@ -119,7 +128,7 @@ def _reply(intent):
 def _accept_reply(rig, choice, reply):
     """Model the activation decision with a fresh coordinator read, without effects."""
     with rig.store.guard(choice.task):
-        current = _intent(rig.snapshot(), choice, choice.holder, reply["intent"].host)
+        current = _intent(rig.snapshot(), choice, choice.holder, reply["intent"].host, rig.manifest)
         recorded = json.loads((rig.root / (current.attempt_id + ".json")).read_text())
         if recorded != asdict(current) or reply["intent"] != current:
             raise ValueError("launch intent mismatch")
@@ -177,6 +186,41 @@ class FirstLaunch(unittest.TestCase):
         with store.lifecycle_lock():
             self.assertTrue(store.first_custody_ready(binding))
         return store
+
+    def test_late_reply_is_refused_when_custody_is_conflicted(self):
+        old = self.first_intent()
+        conflicting = deepcopy(self.events[0])
+        conflicting.update(event_id="reserve-x", attempt="reserve-x")
+        conflicting["data"].update(operation_id="claim-x", admission_ticket="ticket-x")
+        conflicting["observed_source"]["created_at"] = "2026-12-10T09:00:01Z"
+        self.rig.set_events([self.events[0], conflicting])
+        snapshot = self.rig.snapshot()
+        self.assertEqual(snapshot.tasks[TASK].readiness, "CHECK")
+        self.assertTrue(any(f.blocking and f.code == "custody-conflict" for f in snapshot.findings))
+        with self.assertRaisesRegex(ValueError, "current intended worker"):
+            _accept_reply(self.rig, self.choice, _reply(old))
+
+    def test_late_reply_is_refused_when_task_or_authority_disappears(self):
+        old = self.first_intent()
+        original = self.rig.world.observation
+        for observation in (replace(original, cards=()),
+                            replace(original, cards=(replace(original.cards[0], dispatcher=None),))):
+            with self.subTest(cards=observation.cards):
+                self.rig.world.observation = observation
+                with self.assertRaisesRegex(ValueError, "current intended worker"):
+                    _accept_reply(self.rig, self.choice, _reply(old))
+        self.rig.world.observation = original
+
+    def test_late_reply_is_refused_when_card_moves_to_new_generation(self):
+        old = self.first_intent()
+        world = self.rig.world
+        previous = next(a for a in world.actors if a.key == self.worker)
+        worker = replace(self.worker, session_ref="session-replacement", binding_generation=2)
+        world.actors += (replace(previous, key=worker, header_session=worker.session_ref, aliases=()),)
+        successor = card(holder=worker.ref, binding="worker-1/g2")
+        world.observation = replace(world.observation, cards=(successor,))
+        with self.assertRaisesRegex(ValueError, "current intended worker"):
+            _accept_reply(self.rig, self.choice, _reply(old))
 
     def test_only_confirmed_reservation_supplies_attempt(self):
         self.assertEqual(self.choice.kind, "start")
