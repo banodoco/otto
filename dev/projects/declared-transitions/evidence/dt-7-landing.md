@@ -177,5 +177,16 @@ explaining change is the builder staging layout (stage at public depth,
 `bea16be4`→`31249c4d` diff in otto/skills/builder.py) — consumer test
 paths updated in the stack, no package defect. CI run 50031872961 on the
 stacked head: SUCCESS — workspace-validation, vision-consumer-contract
-and all six documentation shards pass. PRs merge together, base first,
-by the lane.
+and all six documentation shards pass.
+
+Merge order, recorded by the orchestrator at 12:33Z: the Lead ruled at
+ [#174, 7802077427](https://github.com/banodoco/otto/issues/174#issuecomment-7802077427)
+that the two pull requests merge together, base first. The base head
+`f8c7554` does not hold the third-part commits, so it fails seven checks
+on its own, among them the vision contract. It cannot go first without
+putting a red head on astrid-dev's main. The orchestrator put the choice
+to the Lead at
+ [#174, 7804570977](https://github.com/banodoco/otto/issues/174#issuecomment-7804570977)
+and again at
+ [#174, 7805376673](https://github.com/banodoco/otto/issues/174#issuecomment-7805376673).
+Nothing merges until the Lead rules on how the two land.
