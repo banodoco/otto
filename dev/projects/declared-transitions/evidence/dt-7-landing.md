@@ -118,3 +118,20 @@ PR #5028 stays at `6157b91`. Sorted as a package-candidate (STATES
 vocabulary compat) vs DT-8-scope consumer migration, posted on
 #174/7794078034 for the Lead's ruling. The `_api` credentials candidate
 (#174/7794020498) stands independently.
+
+**Addendum 2 — migration executed, remaining failures sorted (17 Dec):**
+PR #5028 heads: `6157b91` selection → `da6fb067` DT-5 adapter/test-fixture
+landing (from `b1ac3fe`, pushed first as `dt-5-trial-b1ac3fe` on
+astrid-dev; declarations excluded) → `a8a72e89` release-state migration
+(contract/current logic accepts `Released`; releases 12/13/14/16 moved;
+before/after current lists identical: open {17,18,19}, terminal
+{12,13,14,16}) → `f8c75543` frozen-record State-only exemption →
+`c93e5395` regenerated views. CI run 49974570177 on `f8c75543`:
+workspace-validation PASS; documentation shards 11 failures + 2 errors
+(all pre-canonical pipeline/format expectations, e.g. lane-summary
+rendering and authored-traversal tests) after the `_api` credentials
+fix landed; vision-consumer-contract FAIL (app parser rejects
+`Released` in the exported feed). Sorted on #174/7797117046 for the
+Lead: shard expectations are consumer migration follow-up (DT-8 scope),
+vision state vocabulary is app-side or exporter mapping. PR #5028
+unmerged at `f8c75543` pending those rulings.
