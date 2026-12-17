@@ -315,6 +315,22 @@ def _parser() -> argparse.ArgumentParser:
                                help="optional actual native scheduler readback JSON")
     host_schedule.add_argument("--json", action="store_true")
 
+    session = commands.add_parser(
+        "session", help="read-only task and session history lookup (SR-1)")
+    session_commands = session.add_subparsers(dest="session_command", required=True)
+    session_history = session_commands.add_parser(
+        "history", help="resolve a board URL, run and task to a read-only history")
+    session_history.add_argument(
+        "--manifests", type=Path, required=True,
+        help="directory of versioned archive manifests, or one JSON file")
+    session_history.add_argument(
+        "--usage", type=Path, help="private HB-5 usage store (JSONL)")
+    session_history.add_argument(
+        "--board", help="board/issue reference: a GitHub issue URL or owner/repo#number")
+    session_history.add_argument("--run", help="run identity to resolve")
+    session_history.add_argument("--task", help="task identity to resolve (exact or unique prefix)")
+    session_history.add_argument("--json", action="store_true")
+
     transition = commands.add_parser("transition", help="validate and apply a named transition")
     transition.add_argument("--dry-run", action="store_true", help="show edits and posts without applying")
     transition.add_argument("name", help="registered transition name")
@@ -2139,6 +2155,9 @@ def main(argv: list[str] | None = None) -> int:
             return _task_views_dispatch(args, workspace)
         if args.command == "host":
             return _host_command(args)
+        if args.command == "session":
+            from .hosts.session_index import run_session_command
+            return run_session_command(args)
         workspace = load_workspace(args.root, validate_registrations=False)
         return _dispatch(args, workspace)
     except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as exc:
