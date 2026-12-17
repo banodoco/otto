@@ -12,7 +12,7 @@ Release: Otto tag `v0.5.0`, commit
 `31249c4d46c88c55825c4fba2be005d4b02bbcd2`, wheel SHA-256
 `9fe7ab55091ebd5fc30fc7f9185fd74aef2326834e9231cf74eec6e02266e3d4`.
 
-## Astrid Marketing — landed green (awaiting lane merge)
+## Astrid Marketing — landed green, and merged
 
 - PR: banodoco/astrid-marketing#29, head
   `1bb5fda7cc40d278dc14b77e696da5f76ba012be`, branch `dt-7-pin-v0.5.0`
@@ -25,6 +25,10 @@ Release: Otto tag `v0.5.0`, commit
   DT-7.d diagnosis applied: no ambient interpreter shadowing in CI).
 - Recovery: restore the two pin lines (`2c444949…` / `v0.3.0`) — the
   one-line-pair reversal already named in `dt-7-recovery.json`.
+- Landed: merged to astrid-marketing `main` at 2026-12-16T23:37:26Z as
+  `41b7598`, by the Transitions orchestrator on the proof above. This
+  line and the heading were recorded after the merge; the dispatcher
+  wrote the rest of this section before it.
 
 ## astrid-dev — STOPPED on a real failure (not merged)
 
