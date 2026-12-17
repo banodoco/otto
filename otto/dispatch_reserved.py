@@ -11,6 +11,7 @@ import sqlite3
 
 from .dispatch_capacity import _hash, _token
 from .dispatch_types import canonical_task, canonical_scope
+from .dispatch_execution import execution_rows, occupied
 from .dispatch_workers import HandoffError, Permit, _Execution, _write
 
 
@@ -73,7 +74,7 @@ class ReservedDispatch(_Execution):
 
     def _available(self, db, grant):
         super()._available(db, grant)
-        held, = db.execute("SELECT COUNT(*) FROM worker_handoffs WHERE phase!='closed'").fetchone()
+        held = occupied(execution_rows(db))
         if held >= self.limit:
             raise HandoffError("host limit reached, retain the original assignment")
 
