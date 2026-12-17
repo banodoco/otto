@@ -62,6 +62,7 @@ class _Intent:
     base: str
     host: str
     operation_id: str
+    predecessor: str | None
 
     def binding(self):
         return Binding(self.host_binding, omp_controller.ADAPTER, run=self.run,
@@ -94,6 +95,17 @@ def _intent(snapshot, choice, worker, host, manifest):
             and r.verified_event_link and r.verified_event_link["event_id"] == event.event_id
             for r in capacity.receipts):
         raise ValueError("unconfirmed admission")
+    history = [e for e in snapshot.events
+               if e.run == event.run and e.task == event.task and e.kind in ("reserved", "released")]
+    if not history or history[-1].ref != event.ref:
+        raise ValueError("incomplete custody history")
+    predecessor = None
+    if len(history) > 1:
+        if (len(history) < 3 or history[-2].kind != "released"
+                or history[-3].kind != "reserved"
+                or history[-2].attempt != history[-3].event_id):
+            raise ValueError("incomplete custody history")
+        predecessor = history[-2].attempt
     board = event.evidence.native
     return _Intent(
         workspace=snapshot.scope.workspace, issue=f"{board.repository}#{board.issue}",
@@ -101,7 +113,7 @@ def _intent(snapshot, choice, worker, host, manifest):
         generation=worker.binding_generation, host_binding=choice.worker_binding,
         role=worker.role_ref, session_ref=worker.session_ref, governing_owner=event.actor.ref,
         repository=event.data["repository"], base=event.data["base"],
-        host=host, operation_id="launch-" + state.attempt,
+        host=host, operation_id="launch-" + state.attempt, predecessor=predecessor,
     )
 
 
@@ -271,11 +283,11 @@ class FirstLaunch(unittest.TestCase):
             "generation": 1, "host_binding": "worker-1/g1", "role": "role:alpha/worker-1",
             "session_ref": "session-worker-1", "governing_owner": self.events[0]["actor"],
             "repository": "fixture/one", "base": "b" * 40, "host": "host-a",
-            "operation_id": "launch-reserve-a1", "resource_id": "private-a",
+            "operation_id": "launch-reserve-a1", "predecessor": None, "resource_id": "private-a",
             "started_at": "2026-12-10T09:00:45Z", "native_id": reply["native_id"],
         })
         manifest = {k: receipt[k] for k in ("workspace", "issue", "run", "task", "attempt_id",
-                                            "generation", "host_binding", "host")}
+                                            "generation", "host_binding", "host", "predecessor")}
         manifest.update(manifest_version=1, sequence=1, session=receipt["native_id"])
         index = session_index.build_index([manifest])
         history = session_index.resolve_history(index, repo="fixture/workspace", issue=177,
@@ -331,6 +343,8 @@ class FirstLaunch(unittest.TestCase):
         self.prepare_host(new)
         self.assertEqual((new.attempt_id, new.generation), ("reserve-a2", 2))
         self.assertNotEqual(new.operation_id, old.operation_id)
+        self.assertIsNone(old.predecessor)
+        self.assertEqual(new.predecessor, old.attempt_id)
         # Host A still sees its own assignment and the reply matches its intent.
         self.assertEqual(host_a.get_binding(old.host_binding).generation, 1)
         self.rig.at("2026-12-10T10:02:00Z")
@@ -342,4 +356,5 @@ class FirstLaunch(unittest.TestCase):
                      native_id="d34743a1-ed4b-4786-87cf-da8fc371c39d")
         receipt = _accept_reply(self.rig, choice, reply)
         self.assertEqual((receipt["attempt_id"], receipt["resource_id"]), ("reserve-a2", "private-b"))
+        self.assertEqual(receipt["predecessor"], old.attempt_id)
         self.assertEqual(self.rig.snapshot().tasks[TASK].holder, worker)
