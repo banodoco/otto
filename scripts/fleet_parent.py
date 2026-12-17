@@ -13,7 +13,7 @@ import sys
 import tempfile
 import threading
 import time
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 from otto import dispatch_reserved
 from otto.dispatch_capacity import _hash
@@ -21,6 +21,7 @@ from scripts.fleet_inbox import BOARDS, LANE, ROLE, FleetInbox, dev, require
 from scripts.otto_dev_status import _check
 from scripts.fleet_owner import OwnerRecords
 from scripts.fleet_proof import preflight
+from scripts.fleet_board import verify_action, verify_approval, verify_handoff
 
 
 def check_layout(root):
@@ -113,7 +114,7 @@ class Parent:
         context = dict(run=dev.RUN, role=ROLE, dispatcher=self.identity, host_sha256=_hash(cfg))
         if self.pins.get('source') == 'owner':
             require('uid' not in self.pins, 'ambiguous authority')
-            self.read = OwnerRecords(self.root/'control/fleet-owner', owner_fd, context)
+            self.read = OwnerRecords(self.root/'control/fleet-owner', owner_fd, context, durable=True)
         else:
             require(owner_fd is None and 'source' not in self.pins, 'unknown authority')
             self.read = Readback(self.root/'control/fleet-supervisor.sock', self.pins['uid'], context)
@@ -164,6 +165,8 @@ class Parent:
     def _status(self, live):
         self._session()
         b = live['binding']
+        custody = verify_handoff(self.pins['handoff'])
+        require(custody['html_url']==b['handoff'], 'dispatcher handoff changed')
         require(b['role'] == ROLE and b['process_present'] is True and b['session_matches'] is True
                 and all(b[k] == v for k,v in self.identity.items())
                 and live['revision'] == self.cfg['revision'] and live['main'] == self.pins['base']
@@ -176,8 +179,7 @@ class Parent:
         state = self.read('authority', go=go, task=task, plan_sha256=self.plan_digest)
         pin = state['approval']
         reviewer = pin['reviewer']
-        require(str(UUID(reviewer['session'])) == reviewer['session']
-                and reviewer['session'] not in (self.session,dev._ORCHESTRATORS[ROLE][1])
+        require(reviewer['session'] not in (self.session,dev._ORCHESTRATORS[ROLE][1])
                 and reviewer['model'] == self.profile['completion_reviewer']
                 and reviewer['independent'] is True and reviewer['read_only'] is True,
                 'missing independent completion reviewer')
@@ -190,9 +192,7 @@ class Parent:
                 and state['sealed'] is True and state['budget_reserved'] is True
                 and state['route_verified'] is True, 'missing current approval or coverage')
         accepted = pin['accepted']
-        require(set(accepted) == set(card['dependencies']) and all(
-            re.fullmatch('[a-f0-9]{64}', digest) for digest in accepted.values()),
-            'missing acceptance pins')
+        verify_approval(pin,card,self.cards)
         return dict(plan=self.cards,base=pin['base'],approved_digest=pin['packet_sha256'],
                     approval=pin,routes={pin['route']},accepted=set(accepted),authority_current=True)
 
@@ -214,6 +214,8 @@ class Parent:
     def step(self):
         """One reviewed action with operator-supplied cursors. No retry on lost writes."""
         self._session()
+        if isinstance(self.read,OwnerRecords):
+            self.read.poll(self.box)
         rows = self.box.recovery()
         for go, result in self.box.results().items():
             self.client.save(self.client.RUN/f'outcome-{go}.json',
@@ -239,6 +241,7 @@ class Parent:
                 and all(type(n) is int and n > 0 and live['tips'][b] ==
                         f'https://github.com/{dev.REPO}/issues/{b}#issuecomment-{n}'
                         for b,n in seen.items()), 'stale task or cursors')
+        verify_action(action,board)
         cursors = [f'{b}={n}' for b,n in seen.items()]
         if kind == 'launch':
             self.box.launch(go,cursors)
