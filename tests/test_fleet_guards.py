@@ -39,8 +39,8 @@ class FleetGuards(unittest.TestCase):
     def test_inventory_qualifies_review_ids_and_preserves_local_dependencies(self):
         cards = fleet_tasks.inventory(self.repo)
         self.assertEqual(Counter(c["kind"] for c in cards),
-                         dict(worker=33, lead=1, review=8, trial=1))
-        self.assertEqual(len({(c["project"], c["task"]) for c in cards}), 43)
+                         dict(worker=34, lead=1, review=8, trial=1))
+        self.assertEqual(len({(c["project"], c["task"]) for c in cards}), 44)
         self.assertEqual({c["task"] for c in cards if c["kind"] == "review"}, {"R", "RS1"})
         self.assertTrue(all(c["route"] == "N" for c in cards if c["kind"] == "review"))
         fq = {card["task"]: card for card in cards if card["project"] == "fleet-qualification"}
