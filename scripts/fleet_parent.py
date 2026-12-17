@@ -1,4 +1,6 @@
 """Incumbent-only Fleet event loop. No starter, migration, transfer, or issuer."""
+from datetime import timedelta
+import fcntl
 from hashlib import sha256
 import json
 import os
@@ -74,7 +76,8 @@ print(json.dumps([plan(),profile]))
 
 class Parent:
     """One instance inside the existing, locked Cloud client, after custody checks."""
-    def __init__(self, client, writer, proc, session):
+    def __init__(self, client, writer, proc, session, lock):
+        self.lock = lock
         self.client, self.writer, self.proc, self.session = client, writer, proc, session
         self.rpc = threading.Lock()
         cfg = self.cfg = json.loads((dev.HERE/'host.json').read_text())
@@ -96,6 +99,19 @@ class Parent:
 
     def _installed(self):
         c, w = self.client, self.writer
+        lock = self.root/'run/client.lock'
+        require(not lock.is_symlink() and os.path.samestat(os.fstat(self.lock.fileno()), lock.stat()),
+                'wrong incumbent lock')
+        # A separate open must conflict. Reassert on the provided descriptor
+        # only after proving the incumbent already holds the lock.
+        with lock.open('r') as probe:
+            try:
+                fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                pass
+            else:
+                raise ValueError('client lock free')
+        fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         require(c.ROOT == self.root and c.RUN == self.root/'run' and c.COORD == self.root/'otto'
                 and c.dev is dev and w.fleet is c and c.ROLE == ROLE
                 and c.bridge() == dev.HERE/'scripts/otto_dev_dispatch.py'
@@ -117,6 +133,7 @@ class Parent:
         require(rpc['pid'] == self.proc.pid == self.identity['pid']
                 and rpc['session'] == self.session == self.identity['session']
                 and rpc['queued'] == 0 and rpc['streaming'] is False, 'dispatcher changed')
+        return rpc
 
     def _status(self, live):
         self._session()
@@ -210,7 +227,25 @@ class Parent:
         return True
 
     def run(self):
+        # A failed admission holds the operation. Loss of the incumbent itself
+        # (or the ability to save a heartbeat) stops polling altogether.
+        c = self.client
+        sequence = 0
         with self.box:
             while self.proc.poll() is None:
-                if not self.step():
-                    time.sleep(1)
+                sequence += 1
+                record = dict(pid=os.getpid(), sequence=sequence, started=c.now().isoformat(),
+                              omp=self._session(), revision=self.cfg['revision'])
+                try:
+                    record['phase'] = 'serviced' if self.step() else 'waiting'
+                except Exception as error:
+                    record.update(phase='held', reason=type(error).__name__)
+                self._session()
+                rows = self.box.recovery()
+                delay = {'serviced':0, 'waiting':1, 'held':5}[record['phase']]
+                record.update(capacity=dev.shared_capacity(self.cfg['limit'],rows.values()),
+                              finished=c.now().isoformat(),
+                              next_pass=(c.now()+timedelta(seconds=delay)).isoformat())
+                c.save(c.RUN/'status.json',record)
+                if delay:
+                    time.sleep(delay)
