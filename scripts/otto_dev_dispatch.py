@@ -298,6 +298,36 @@ def reprove(job, agent, args, store, choice):
     return dict(reproved=choice.task, head=proof.head)
 
 
+def recover_exited_author(job, agent, args, store, choice, p):
+    """Prove the retained commit of the original exited author without a new launch."""
+    rows = [r for r in inspect_handoffs(store) if r["operation"] == choice.grant]
+    require(len(rows) == 1, "expected one original reservation")
+    row = rows[0]
+    require(row["phase"] == "active" and row["agent"] == agent and row["launch"]
+            and not any(row[k] for k in ("head", "reply", "integration", "recovery")),
+            "reconcile the original author state")
+    match = re.fullmatch(re.escape(agent) + r"-pid-([1-9][0-9]*)", row["launch"])
+    require(match, "unknown original author")
+    try:
+        os.kill(int(match[1]), 0)
+    except ProcessLookupError:
+        pass
+    else:
+        raise ValueError("original author still present")
+    require(not _git(job.path, "status", "--porcelain"), "author workspace has uncommitted changes")
+    head = _git(job.path, "rev-parse", "--verify", "HEAD^{commit}")
+    require(head != choice.base and _git(job.path, "rev-parse", "HEAD^") == choice.base,
+            "expected one original author commit")
+    require(_git(job.path, "log", "-1", "--format=%s") == f"Record author work for {choice.task}",
+            "unexpected original author commit")
+    changed = _git(job.path, "diff", "--no-renames", "--name-only", "-z", choice.base, head)
+    require(changed and set(changed.split("\0")) - {""} <= set(p["paths"]),
+            "original author changed out-of-scope paths")
+    reply = f"local-{args.reserve}-{head}"
+    proof = job.prove(agent, head, reply)
+    return dict(recovered=choice.task, head=proof.head, reply=reply)
+
+
 def checkpoint(coord, args, p, *, operation="launch"):
     # Run this controller's own checkpoint, not the coordinator's copy on main:
     # the coordinator only supplies the fetched refs (#134/7681381413).
@@ -674,6 +704,9 @@ def execute(args, cfg, store, coord):
                            scratch=args.state_dir, limit=cfg["limit"])
     if args.operation != "launch":
         job = predecessor_binding(job, store, choice, grant, verify, args, cfg)
+    if args.operation == "recover-exited":
+        authority()
+        return recover_exited_author(job, agent, args, store, choice, p)
     if args.operation == "release-landed":
         return release_landed_fleet(job, agent, args, coord, board, authority(), digest, p)
     if args.operation == "retire":
@@ -790,7 +823,7 @@ def shared_capacity(limit, rows):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("operation", choices=("status", "packet", "launch", "settle", "journal", "retire", "park", "reprove", "supersede", "release-landed"))
+    parser.add_argument("operation", choices=("status", "packet", "launch", "settle", "journal", "retire", "park", "reprove", "supersede", "release-landed", "recover-exited"))
     parser.add_argument("--role", required=True, choices=LANES)
     parser.add_argument("--packet", type=Path)
     parser.add_argument("--session")
