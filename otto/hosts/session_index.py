@@ -527,6 +527,8 @@ def _select_task(candidates, selector):
 
 def _tree(attempts):
     by_launch = {attempt.launch_id: attempt.attempt_id for attempt in attempts}
+    if len(by_launch) != len(attempts):
+        raise SessionIndexError("ambiguous launch identity in task history")
     children, roots = {}, []
     for attempt in attempts:
         parent = attempt.parent_launch_id

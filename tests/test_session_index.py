@@ -337,6 +337,14 @@ class HistoryTests(unittest.TestCase):
         history = session_index.resolve_history(index, task="proj/T-1")
         self.assertEqual({a.task for a in history.attempts}, {"proj/T-1"})
 
+    def test_duplicate_launch_identity_cannot_choose_a_parent(self):
+        records = [manifest(attempt_id="a", launch_id="same"),
+                   manifest(attempt_id="b", launch_id="same"),
+                   manifest(attempt_id="c", launch_id="child", parent_launch_id="same")]
+        index = session_index.build_index(records)
+        with self.assertRaisesRegex(session_index.SessionIndexError, "ambiguous launch"):
+            session_index.resolve_history(index, task="proj/T-1", run="run-1")
+
     def test_same_task_across_runs_requires_explicit_run(self):
         records = [manifest(attempt_id="a", launch_id="a", run="run-a"),
                    manifest(attempt_id="b", launch_id="b", run="run-b")]
