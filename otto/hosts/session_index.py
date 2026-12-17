@@ -393,9 +393,19 @@ def build_index(manifest_entries, usage_events=(), *, usage_errors=()):
     for source, item in normalised:
         groups.setdefault(item["attempt_id"], []).append((source, item))
     identities = {}
+    rejected = []
     for attempt_id, records in groups.items():
+        identity = {(item["run"], item["task"], item["repo"], item["issue"])
+                    for _source, item in records}
+        sequences = [item["sequence"] for _source, item in records]
+        if len(identity) != 1 or len(sequences) != len(set(sequences)):
+            errors.append(f"conflicting manifest identity or sequence for attempt {attempt_id}")
+            rejected.append(attempt_id)
+            continue
         records.sort(key=lambda pair: pair[1]["sequence"])
         identities[attempt_id] = records[-1][1]
+    for attempt_id in rejected:
+        del groups[attempt_id]
 
     declared = {}
     for attempt_id, records in groups.items():

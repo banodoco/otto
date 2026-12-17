@@ -249,6 +249,26 @@ class DedupTests(unittest.TestCase):
         self.assertEqual(index.attempts[0].invocation_ids, ("inv-1",))
 
 
+class ManifestIdentityTests(unittest.TestCase):
+    def test_attempt_id_conflict_never_joins_history_between_tasks(self):
+        first = manifest(sequence=1, run="run-a", task="a/T-1",
+                         issue={"repo": "owner/a", "number": 1}, invocations=["old"])
+        second = manifest(sequence=2, run="run-b", task="b/T-1",
+                          issue={"repo": "owner/b", "number": 1}, invocations=["new"])
+        index = session_index.build_index([first, second])
+        self.assertTrue(index.errors)
+        self.assertEqual(index.attempts, ())
+        self.assertIsNone(index.attempt_for_invocation("old"))
+        self.assertIsNone(index.attempt_for_invocation("new"))
+
+    def test_conflicting_same_sequence_is_refused(self):
+        first = manifest(sequence=1, invocations=["a"])
+        second = manifest(sequence=1, invocations=["b"])
+        index = session_index.build_index([first, second])
+        self.assertTrue(index.errors)
+        self.assertEqual(index.attempts, ())
+
+
 class HistoryTests(unittest.TestCase):
     def setUp(self):
         self.manifests = [
