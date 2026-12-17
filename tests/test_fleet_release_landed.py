@@ -34,6 +34,15 @@ class ReleaseLanded(unittest.TestCase):
     def invoke(self):
         return dev.release_landed_fleet(self.job, "worker", self.args, "/coord", 424, {}, "digest", self.p)
 
+    def test_optional_host_role_restriction(self):
+        dev.require_host_role("fleet-dispatcher", {"allowed_roles":["fleet-dispatcher"]})
+        dev.require_host_role("boards-hosts-manager", {})
+        for invalid in ({"allowed_roles":["fleet-dispatcher"]}, {"allowed_roles":[]},
+                        {"allowed_roles":["fleet-dispatcher","fleet-dispatcher"]},
+                        {"allowed_roles":["unknown"]}):
+            with self.assertRaises(ValueError):
+                dev.require_host_role("boards-hosts-manager", invalid)
+
     def test_release_keeps_original_proof(self):
         result = self.invoke()
         self.assertEqual(result["head"], self.row["head"])

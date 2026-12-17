@@ -788,6 +788,16 @@ def shared_capacity(limit, rows):
     return {"limit": limit, "occupied": used, "available": max(0, limit - used)}
 
 
+def require_host_role(role, configuration):
+    """Restrict a configured host without changing other installations."""
+    allowed = configuration.get("allowed_roles")
+    if allowed is None:
+        return
+    require(isinstance(allowed, list) and allowed and len(set(allowed)) == len(allowed)
+            and all(isinstance(r, str) and r in LANES for r in allowed)
+            and role in allowed, "role is not allowed on this host")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("operation", choices=("status", "packet", "launch", "settle", "journal", "retire", "park", "reprove", "supersede", "release-landed"))
@@ -799,7 +809,10 @@ def main():
         parser.add_argument("--" + key, type=int)
     parser.add_argument("--seen", nargs=3)
     args = parser.parse_args()
-    require(args.role == "fleet-dispatcher", "Fleet-only Cloud installation")
+    # A host installation may constrain its roles. Maintenance-only builds
+    # have no host config and read the original host for retirement.
+    if (HERE / "host.json").is_file():
+        require_host_role(args.role, json.loads((HERE / "host.json").read_text()))
     host = HERE
     if args.control is not None:
         # A checked maintenance build can read the original installation's
