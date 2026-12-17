@@ -162,3 +162,20 @@ authored membership (1), shard 5 multipath roles (1). PR #5028 remains
 unmerged at `fa6d198` pending the Lead's sorting rulings (DT-8 consumer
 machinery migration vs TD regression rows). No further code changed
 under this packet.
+
+**Addendum 5 — DT-8 delivery migration stacked (17 Dec):** stacked PR
+banodoco/astrid-dev#5051 (head `1173cf3b655ed9a7c47d14eb22bb3ec5a3e737d1`,
+base `dt-7-pin-v0.5.0` reset to `f8c7554`) carries the third-part commits:
+exporter mapping (7ae21ce), current-release terminal superset (b44add1),
+inventory/verdict expectation updates (fa6d198), and delivery traversal
+onto the canonical path (1173cf3: `deliveries_for_goal` composes retained
+measures/addresses with includes-project/has-lane, direct includes
+accepted where no lane chain exists; multipath traverse-spy assertion
+replaced by exact-path/CLI assertions). Skill-builder crash tests pass on
+astrid-dev main `d129e74c42` (old pin, both OK) and fail only on the pin:
+explaining change is the builder staging layout (stage at public depth,
+`bea16be4`→`31249c4d` diff in otto/skills/builder.py) — consumer test
+paths updated in the stack, no package defect. CI run 50031872961 on the
+stacked head: SUCCESS — workspace-validation, vision-consumer-contract
+and all six documentation shards pass. PRs merge together, base first,
+by the lane.
