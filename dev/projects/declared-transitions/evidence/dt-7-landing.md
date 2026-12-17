@@ -151,3 +151,14 @@ candidate→release) are consumer delivery-machinery migration (DT-8
 scope) or regression candidates, sorted on #174 — not expectation
 tweaks. PR #5028 at `fa6d198` pending that ruling; nothing merged by
 the dispatcher.
+
+**Addendum 4 — CI on `fa6d198` (run 50003593883, complete):**
+workspace-validation PASS, vision-consumer-contract PASS (exporter
+mapping verified in CI), documentation shards 0/1/4 PASS (lane-flow
+current-release fix and inventory expectation update verified; _api
+adapter landing verified). Remaining failures are exactly the sorted
+group from Addendum 3: shard 2 traversal/crash tests (5), shard 3
+authored membership (1), shard 5 multipath roles (1). PR #5028 remains
+unmerged at `fa6d198` pending the Lead's sorting rulings (DT-8 consumer
+machinery migration vs TD regression rows). No further code changed
+under this packet.
