@@ -123,8 +123,8 @@ Path('tests/test_case_{n}.py').write_text('import unittest\\nclass Test(unittest
 print('child-{n}')
 """)
 
-    def readiness(self,task):
-        return dict(plan=self.plan,base=self.base,approved_digest=self.digests[task],
+    def readiness(self,task,go):
+        return dict(plan=self.plan,approval=[task,go],base=self.base,approved_digest=self.digests[task],
                     routes=self.routes,accepted=self.accepted,authority_current=True)
 
     def effects(self,choice,row,digest):
