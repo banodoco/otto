@@ -340,6 +340,50 @@ class EmptyRetirement(_LocalFixture):
         self.assertEqual(inspect_handoffs(self.store), (self.row,))
         self.worker.assert_called_once()
 
+    @unittest.skipUnless(os.name == "posix", "real registry check requires POSIX ps")
+    def test_maintenance_override_refuses_stale_dispatcher_binding(self):
+        import subprocess
+        from scripts import dispatcher_guard
+
+        control = self.args.state_dir
+        host = control / "otto-v1"
+        host.mkdir()
+        (control / "otto-current").symlink_to(host)
+        (host / "host.json").write_text(json.dumps(dict(
+            root=str(control.parent), revision="v1", limit=2,
+            index=list(self.store.binding[1:]))))
+        fake_omp = control / "omp"
+        fake_omp.symlink_to("/bin/sh")
+        process = subprocess.Popen(
+            [str(fake_omp), "-c", "read line", "--session-id", TD_SESSION],
+            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(process.stdin.close)
+        def stop():
+            if process.poll() is None:
+                process.terminate()
+                process.wait(timeout=5)
+        self.addCleanup(stop)
+        binding = dispatcher_guard.guard(Namespace(
+            action="bind", role=self.args.role, state_dir=control,
+            session=TD_SESSION, generation=0, pid=process.pid))
+        argv = ["dispatch", "retire", "--role", self.args.role,
+                "--packet", str(self.args.packet), "--go", "1", "--reserve", "2",
+                "--stop", "3", "--release", "4", "--control", str(control),
+                "--session", TD_SESSION, "--pid", str(process.pid),
+                "--generation", str(binding["generation"])]
+        cases = (("--generation", str(binding["generation"] + 1), "stale generation"),
+                 ("--session", "00000000-0000-4000-8000-000000000001",
+                  "not the current dispatcher process"))
+        with patch.object(dev, "guard", dispatcher_guard.guard):
+            for flag, value, message in cases:
+                invalid = argv.copy()
+                invalid[invalid.index(flag) + 1] = value
+                with self.subTest(flag=flag), patch.object(dev.sys, "argv", invalid):
+                    with self.assertRaisesRegex(ValueError, message):
+                        dev.main()
+                self.assertEqual(inspect_handoffs(self.store), (self.row,))
+        self.worker.assert_called_once()
+
     def test_maintenance_path_never_launches(self):
         with patch.object(dev.sys, "argv", ["dispatch", "launch", "--role", self.args.role,
                                            "--control", str(self.args.state_dir)]):
