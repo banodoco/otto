@@ -1,6 +1,7 @@
 """Local Otto development adapter for the existing three dispatcher sessions."""
 import argparse
 from dataclasses import asdict, replace
+from contextlib import closing
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
@@ -18,7 +19,7 @@ if __name__ == "__main__":
     sys.path[:0] = [str(HERE / "lib"), str(HERE)]
 
 from otto.dispatch_reserved import HandoffIndex, Reservation, ReservedDispatch
-from otto.dispatch_execution import inspect_execution, occupied, release_execution
+from otto.dispatch_execution import has_inbox, inspect_execution, occupied, release_execution
 from otto.dispatch_workers import Permit, dispatch_pass, inspect_handoffs, run_cli
 from otto import dispatch_workspace
 from otto.dispatch_workspace import WorkspaceError, _git
@@ -600,7 +601,7 @@ def fresh_preparation(p, digest, task, rows):
             and prior[0]["head"] == _TM2_RETAINED)
 
 
-MAX_AUTHORS = 6
+MAX_AUTHORS = 10
 
 
 def predecessor_binding(job, store, choice, grant, verify, args, cfg):
@@ -618,10 +619,11 @@ def predecessor_binding(job, store, choice, grant, verify, args, cfg):
     current = cfg["revision"] + "-"
     if not grant.policy.startswith(current):
         return job
+    maximum = MAX_AUTHORS if getattr(choice, "lane", None) == "lane:fleet-operations" else 6
     for prior in cfg.get("lineage", ()):
         require(type(prior) is dict and set(prior) == {"revision", "limit"}
                 and type(prior["revision"]) is str and re.fullmatch("[0-9a-z]{1,64}", prior["revision"])
-                and type(prior["limit"]) is int and 1 <= prior["limit"] <= MAX_AUTHORS,
+                and type(prior["limit"]) is int and 1 <= prior["limit"] <= maximum,
                 "invalid controller lineage")
         old = replace(grant, policy=prior["revision"] + "-" + grant.policy[len(current):])
         candidate = ReservedDispatch(store, choice, permit=old, verify=verify,
@@ -632,9 +634,10 @@ def predecessor_binding(job, store, choice, grant, verify, args, cfg):
 
 
 def replacement_guard(cfg, p, go, reserve, digest=None):
-    # Owner approval 13 Dec 18:20Z: up to 6 concurrent authors; the host file sets
-    # the live limit. The journal still refuses a shared task, branch or path.
-    require(type(cfg.get("limit")) is int and 1 <= cfg["limit"] <= MAX_AUTHORS, "host limit out of range")
+    # Fleet may admit up to ten. Other hosts keep the previous ceiling.
+    # This never raises the configured limit on an installed host.
+    maximum = MAX_AUTHORS if p["project"] in LANES["fleet-dispatcher"][1] else 6
+    require(type(cfg.get("limit")) is int and 1 <= cfg["limit"] <= maximum, "host limit out of range")
     require(cfg.get("grants_after") == "2026-12-13T02:02:11Z", "unexpected epoch")
     board_scope(p)
     if p["row"] == "SW-7":
@@ -650,7 +653,10 @@ def replacement_guard(cfg, p, go, reserve, digest=None):
                 for x in (go, reserve)), "superseded grant or reservation")
 
 
-def execute(args, cfg, store, coord, *, observe_exit=None):
+def execute(args, cfg, store, coord, *, observe_exit=None, pool=None, recheck=None):
+    if args.operation == "launch" and pool is None:
+        with closing(store._index_open()) as db:
+            require(not has_inbox(db), "use the sole Fleet intake for new launches")
     admission = replacement_guard if "grants_after" in cfg else None
     raw = args.packet.read_bytes()
     p, digest = packet(raw, args.role)
@@ -691,6 +697,8 @@ def execute(args, cfg, store, coord, *, observe_exit=None):
     def verify(_choice, _grant, launch):
         nonlocal latest
         authority()
+        if pool is not None:
+            require(recheck is not None and recheck(p, digest) is True, "Fleet readiness changed")
         active = any(r["operation"] == choice.grant and r["launch"] for r in inspect_handoffs(store))
         latest = current(coord, p, branch, started=active)
         check_shapes_order(coord, p)
@@ -787,6 +795,12 @@ def execute(args, cfg, store, coord, *, observe_exit=None):
         if witness:
             trial.check_delta(take.workspace.path, p["base"], head)
         return head, f"local-{args.reserve}-{head}"
+
+    if pool is not None:
+        require(args.role=="fleet-dispatcher" and admission and not witness and callable(observe_exit),
+                "supervised Fleet launches only")
+        return pool.submit(job, agent, argv, env=env, reply=reply, timeout=3600,
+                           read_effects=observe_exit, logs=root)
 
     def run(bound):
         return run_cli(bound, agent, argv, started=started, timeout=3600, reply=reply,
