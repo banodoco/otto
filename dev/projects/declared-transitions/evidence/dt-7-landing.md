@@ -135,3 +135,19 @@ fix landed; vision-consumer-contract FAIL (app parser rejects
 Lead: shard expectations are consumer migration follow-up (DT-8 scope),
 vision state vocabulary is app-side or exporter mapping. PR #5028
 unmerged at `f8c75543` pending those rulings.
+
+**Addendum 3 — third part executed (17 Dec, GO-06 records):** exporter now maps
+package `Released` → app term `Final` in the public feed only
+(`feed_state()` + test; vision-consumer-contract PASS on the new head).
+Expectation updates following the named intended changes: declared
+pipeline inventory (canonical stages/links replace the custom
+goal/gap pipeline), verdict refusal diagnostic (`comment unavailable`
+under the landed DT-5 adapter), lane-flow current-release selection
+(`Released` terminal — the `account cap` suffix restored by selecting
+the same current release as before). Remaining shard failures
+(traversal/membership/multipath through the retired custom pipeline, and
+the two skill-builder crash tests whose builder code is unchanged
+candidate→release) are consumer delivery-machinery migration (DT-8
+scope) or regression candidates, sorted on #174 — not expectation
+tweaks. PR #5028 at `fa6d198` pending that ruling; nothing merged by
+the dispatcher.
