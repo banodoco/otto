@@ -333,6 +333,13 @@ class EmptyRetirement(_LocalFixture):
         with self.assertRaisesRegex(ValueError, "retain work or proof"):
             self.execute()
 
+    def test_non_fleet_role_without_maintenance_override_is_refused(self):
+        with patch.object(dev.sys, "argv", ["dispatch", "retire", "--role", self.args.role]):
+            with self.assertRaisesRegex(ValueError, "Fleet-only Cloud installation"):
+                dev.main()
+        self.assertEqual(inspect_handoffs(self.store), (self.row,))
+        self.worker.assert_called_once()
+
     def test_maintenance_path_never_launches(self):
         with patch.object(dev.sys, "argv", ["dispatch", "launch", "--role", self.args.role,
                                            "--control", str(self.args.state_dir)]):
