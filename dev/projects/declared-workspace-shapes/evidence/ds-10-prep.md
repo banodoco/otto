@@ -1,110 +1,217 @@
-# DS-10 preparation — astrid-dev layer 1 (blocker record)
+# DS-10 preparation — astrid-dev layer 1 (status record)
 
-**Worker:** Otto dev author, dispatched worker (`worker-464af0f5…`), this checkout.
-**Date:** 16 December 2026.
-**Task:** `declared-workspace-shapes` / DS-10, packet `packets/r1/packet-ds10.r4.json` (orchestrator packet under otto-lead's ruling #176/7776903234).
-**Otto base (this checkout):** `c05282b8bf31851932bed1e57c630d26c1d1748d` on `task/declared-workspace-shapes/DS-10` — the tip of `project/declared-workspace-shapes` where the Otto-side note lands (equals the packet `base`; confirmed an ancestor of `HEAD`).
+**Worker:** Otto dev author, dispatched worker `worker-e745a0c8…`, this checkout.
+**Date:** 17 December 2026.
+**Task:** `declared-workspace-shapes` / DS-10, orchestrator packet under otto-lead's
+ruling #176/7776903234.
+**Otto base (this checkout):** `552f409087e535343fe9b5951e2a6ae0d67118a6` on
+`task/declared-workspace-shapes/DS-10` — equals the packet `base`.
 
-## Requested identities
+## Requested identities (re-verified this turn)
 
 | Side | Exact identity |
 | --- | --- |
-| astrid-dev witness (clone, disposable) | `banodoco/astrid-dev` main at `59bf961f45007bfe558677b3fa088438f921fdd3` |
+| astrid-dev witness (dispatcher-placed clone) | `banodoco/astrid-dev` main at `59bf961f45007bfe558677b3fa088438f921fdd3` |
 | Otto old pin (astrid-dev's declared pin) | `bea16be4712545516aba154361527b965ca00f13` — `otto 0.3.1` |
-| Otto candidate | tag `v0.5.0` → commit `31249c4d46c88c55825c4fba2be005d4b02bbcd2` — `otto 0.5.0` |
-| Otto-side note base | `c05282b8bf31851932bed1e57c630d26c1d1748d` |
-
-## Blocker — no network, so the requested clone and adoption PR cannot be produced
-
-The RS1.6 proof runs on the exact astrid-dev head `59bf961f…`, and the adoption PR opens against `banodoco/astrid-dev` main. Both need network. This dispatch sandbox is network-restricted and its escalation path is unavailable in a non-interactive run. Exact commands and results:
+| Otto candidate | tag `v0.5.0` → `31249c4d46c88c55825c4fba2be005d4b02bbcd2` — `otto 0.5.0` |
+| Otto-side note base | `552f409087e535343fe9b5951e2a6ae0d67118a6` |
 
 ```sh
-$ git ls-remote https://github.com/banodoco/astrid-dev.git HEAD
-fatal: unable to access 'https://github.com/banodoco/astrid-dev.git/': Could not resolve host: github.com
-
-$ curl -sS -o /dev/null -w 'http=%{http_code}\n' https://api.github.com/repos/banodoco/astrid-dev
-curl: (6) Could not resolve host: api.github.com
-http=000
-
-$ git ls-remote … (sandbox_permissions=require_escalated)
-Rejected("approval request failed")   # non-interactive thread rejects approval requests
+$ git -C control/ds10-witness rev-parse HEAD
+59bf961f45007bfe558677b3fa088438f921fdd3
+$ git -C control/ds10-witness log -1 --format='%H %s'
+59bf961f45007bfe558677b3fa088438f921fdd3 Release 18 deep sweep: briefs and records match the owner's paid-use and start-by-default directions (#4991)
+$ git rev-parse HEAD ; git rev-parse --abbrev-ref HEAD
+552f409087e535343fe9b5951e2a6ae0d67118a6
+task/declared-workspace-shapes/DS-10
+$ otto --version
+otto 0.3.1
 ```
 
-No `git clone`/`fetch`/`push` or `gh` call can reach GitHub from here, so the exact-head clone and the PR are blocked. **PR URL: none (blocker).**
+Wheels present locally:
 
-## Local inventory — the exact head is absent
+| Side | Path | SHA-256 |
+| --- | --- | --- |
+| old `0.3.1` | `…/Library/Caches/pip/wheels/92/44/10/6ba71c5e…/banodoco_otto-0.3.1-py3-none-any.whl` | `30dc837e7d440d7aec7a106fe2743e0682c009f96aca71ae87d708e84422e7e5` |
+| candidate `0.5.0` | `…/dispatch-1213/evidence/banodoco_otto-0.5.0-py3-none-any.whl` | `f8a023254fbf5e76efecfc1447d92ae8a087346d358ca37aea7437393d192eff` |
 
-Every astrid-dev checkout on this machine was probed for `59bf961f…` (`GIT_NO_LAZY_FETCH=1 git cat-file -e`). None contains it:
+## Status — the branch cannot be committed on the placed copy: it is read-only in this sandbox
 
-| Checkout | HEAD |
-| --- | --- |
-| `/tmp/r11-astrid` | `cf985e62d8b284733ae89fe75c70360704ce3c4f` |
-| `…/core-orchestrator/uspi-work/astrid-dev` | `22a466828828ca149950d491f1d59bba740f7694` |
-| `…/astrid-r17/fork-agent` | `0da81251b95ddadf91304bc2e442587f56be9640` |
-| `…/astrid-app-living-planet` | `549989271c9252184335c26568e61ecb85adb6ba` |
-| `…/.gemini/antigravity/scratch/astrid-dev` | `5cac998476addd89e0de800352a23cb532b81fe5` |
-| `…/.local/share/skill-sources/astrid-dev` | `c75633223d16c7cdbaa8d4a3f067d96c6fa7cdca` |
-| `…/Library/Application Support/astrid/release-17-lead/astrid-dev` | `2939a538813f3f5b17daeff32a4060eb682b7f0d` |
-| `…/Documents/Codex/2026-12-14/astrid-4790/astrid-dev` | `c48356b…` |
-| `…/astrid-r17-preserved/core-38-L9-1/candidate.bundle` | `4073be46f61ecfffcdf77aa64e0a7659a04e6f05` |
-
-All are Release 17-era (14 December 2026). None declares the `lane` record kind the card's "release and lane tables" need.
-
-## The Otto side is available locally (not the blocker)
-
-The shared checkout `…/dispatch-1213/otto` holds both the old pin `bea16be4…` and the candidate `v0.5.0` (`31249c4…`). `evidence/banodoco_otto-0.5.0-py3-none-any.whl` is present, SHA-256 `f8a023254fbf5e76efecfc1447d92ae8a087346d358ca37aea7437393d192eff`. Only the astrid-dev witness at the exact head is missing.
-
-## What was attempted (disposable copy, no live write)
-
-A disposable copy of the local astrid-dev checkout was made at `/tmp/ds10-astrid-dev2` on branch `ds10/layer1-declarations`. No live main was written. Running the ordinary front door against it fails on base incompatibility, confirming it is not the requested head:
+The dispatcher placed the exact-head clone at `control/ds10-witness`; it is clean and
+detached at the requested head, but it lies outside this worker's writable roots (the
+sandbox writes only this checkout, `/private/tmp` and the temp dir), so every write is
+refused:
 
 ```sh
-$ otto --root . check                              # installed otto 0.3.1 = the declared pin
-otto.toml:10: unknown key 'guidance' in otto.toml
-
-$ PYTHONPATH=<otto v0.5.0> python3 -m otto.cli --root . check
-ERROR delivery-guards-active: delivery guards are inactive: record kind lane not declared; …
-
-$ PYTHONPATH=<otto main> python3 -m otto.cli --root . check
-ERROR skill-packages-current: … missing heading 'live-loops' …
-ERROR dev-workstream-structure: …
-ERROR delivery-guards-active: … record kind lane not declared …
+$ touch control/ds10-witness/__ds10_probe
+touch: …/ds10-witness/__ds10_probe: Operation not permitted            # exit 1
+$ mkdir control/ds10-witness/__ds10_probe_dir
+mkdir: …/ds10-witness/__ds10_probe_dir: Operation not permitted        # exit 1
+$ git -C control/ds10-witness checkout -b ds10/layer1-declarations
+fatal: cannot lock ref 'refs/heads/ds10/layer1-declarations': unable to create directory for .git/refs/heads/ds10/layer1-declarations   # exit 128
+$ git -C control/ds10-witness commit --allow-empty -m probe
+fatal: Unable to create '…/ds10-witness/.git/index.lock': Operation not permitted   # exit 128
+$ git -C control/ds10-witness status --porcelain=v1     # (empty: unmodified)
 ```
 
-The local clone needs an Otto newer than 0.3.1 (`[guidance.replacements]`, `otto.toml:10`) but older than the `lane` kind, so it is neither the requested witness nor runnable against the requested candidate. No rehearsal on it is evidence for DS-10.
+Escalation is unavailable in this non-interactive run: a `require_escalated` write to the
+witness was auto-rejected (`Rejected("approval request failed")`). The branch
+`ds10/layer1-declarations`, its local commit and the RS1.6 proof therefore cannot be
+produced **on the placed copy** from this sandbox. This checkout's own `.git` is likewise
+read-only (`git add …` → `Unable to create …/.git/index.lock: Operation not permitted`,
+exit 128), so even this packet is left uncommitted for the dispatcher to commit.
 
-## Layer-1 scope (read from the card and the local templates; not implemented)
+## Verified finding — the layer-1 change is required for adoption, and it is a multi-day migration
 
-- **Plan headers** (`plans/*/plan.md`) and **gap headers** (`vision/gaps/*.md`) move to declared fields.
-- **Release tables** (`releases/*.md`: `State`/`Kind`/`Opened`/`Release lead`) and **lane tables** (`releases/17.md`: "Repository | Branch | Role | Cut at | State") move to declarations.
-- **The issue ledger** moves to declarations.
-- **Release `Freeze:`/`Cut:` become date fields.** Today they are free text (`releases/17.md:8` `**Freeze:** at the cut. …`; `:9` `**Cut:** not declared yet; targeted for 15 Dec 2026, …`).
-- **Rename the version header `Target milestone`** (`templates/project/plan.md:15`) so it does not clash with dated milestones.
-- **Shape readers only** — no other astrid-dev behaviour changes.
+Running the two ordinary front doors on the **unmodified** witness shows the candidate
+does not yet accept astrid-dev's current shapes:
 
-## RS1.6 proof plan (not run — blocked on the witness)
+```sh
+$ cd /private/tmp/ds10-work            # byte-identical copy of the witness at 59bf961f
+$ PYTHONPATH=<this checkout> python3 -m otto.cli check   # otto 0.5.0
+ERROR delivery-guards-active: delivery guards are inactive: record kind lane not declared; the package's delivery checks and transitions are not registered until the workspace selects the canonical declaration in templates/delivery
+candidate_exit=1
+$ /private/tmp/ds10-venv-old/bin/otto check              # otto 0.3.1
+old_exit=0
+```
 
-Mandatory, on the exact heads above, through the ordinary installed front doors (`otto check`/`views generate`), old provider disabled on the candidate, no direct provider-export calls:
+So the candidate refuses astrid-dev until astrid-dev declares the canonical delivery
+shapes: the `lane` record kind, the `has-lane` and `includes-project` relations and a
+`pipelines/delivery.toml` equal to the package's `templates/delivery/delivery.toml`
+(`otto/delivery_guards.py::_selection_problem`). astrid-dev declares `release` and
+`project` kinds and its own `pipelines/delivery.toml` (goal/gap/project/release with
+`measures`/`addresses`/`includes`), so the guard fires on the `release` kind alone.
 
-1. Old side (exact old pin, exact astrid-dev head): `skills build` / `views generate` / `check`; capture the 131 frozen memberships, catalog and status snapshot bytes.
-2. Candidate side (exact released candidate head, declarations adopted, old adapter deleted/disabled): same front doors; assert 131 memberships unchanged and catalog + status byte-identical to the old side.
-3. Re-assert all six original Marketing tests' semantic assertions through those front doors.
-4. Planted stale generated block: candidate `check` fails before generation, passes after; second generation is a byte no-op.
-5. Revert: restore old pin/config/adapter in the switched copy, regenerate with the old wheel, compare independently to the baseline (records, located edges, diagnostics, catalog, status bytes) — byte-identical; name every migration difference.
+DS-1's own record estimates DS-10 at **2–3 days** (`evidence/ds-1.md`, "DS-10, N … 2–3
+days"), and RS1.6 makes a full installed negative/revert harness mandatory. This is not a
+single-turn change.
+
+## Layer-1 scope (read from the copy at `59bf961f`)
+
+- **Plan headers.** `templates/project/plan.md` — catalog fields (`Project`, `Goal`,
+  `Status`, `Owner`, `Estimate`, `Waiting on`) plus `Start`, `Vision gaps`/`Vision role`,
+  `Contributes to closure`, and the optional `**Target milestone:**` line
+  (`templates/project/plan.md:15`). Instances: `plans/*/plan.md` (139 plan folders; 35
+  carry a `Target milestone` line — 36 files including the template).
+- **Gap headers.** `templates/gap.md` — the `**Aspiration:** … **Assessment:** …` line
+  (`templates/gap.md:3`). Instances: `vision/gaps/*.md` (24 gaps).
+- **Release tables.** `templates/release/release.md` and `releases/*.md` — `Release`,
+  `State`, `Kind`, `Release lead`, `Opened`, `Freeze`, `Cut`.
+- **Lane tables.** `templates/release/lane.md`; lane briefs at `releases/<N>/briefs/*.md`
+  (e.g. `releases/18/briefs/*.md`, `releases/17/briefs/*.md`); the `## Lanes` table in
+  `releases/*.md`. astrid-dev's lane shape (`**Releases:** 18`, `**State:**`, `**Go:**`,
+  `**Orchestrator:**`, `**Reviewer:**`, `**Board:**`) differs from the package's canonical
+  lane (`**Lane:**`, `**Release:** release:$release`, `**Status:**`, a `Relationships`
+  table), so the switch must reconcile the two.
+- **Issue ledger.** The `## Issues` tables in `releases/*.md`, read by `release_brief` and
+  emitted as `listed-in`/`frozen` memberships (`scripts/otto_dev.py:242–276`). **131
+  frozen memberships** = release 14 (`releases/14.md`, 94 rows) + release 16
+  (`releases/16.md`, 37 rows), verified by counting the `| [#N] |` rows.
+- **Freeze/Cut become date fields.** Today free text: `releases/17.md:8` `**Freeze:** =
+  Cut`; `:9` `**Cut:** 15 Dec 2026 12:00 UTC …`. The plan's declared freeze role is
+  "09:00 Europe/Berlin".
+- **Rename the version header `Target milestone`** (`templates/project/plan.md:15`) so it
+  does not clash with dated milestones.
+- **Reader switch.** `otto.toml` declares every kind with `reader = "adapter"` and
+  `[adapters] module = "scripts/otto_dev.py"` (`load_dev_records`). The adapter
+  (`scripts/otto_dev.py`, 7857 lines) plus `scripts/records.py`, `project_contract.py`,
+  `gap_relationships.py`, `release_carry.py`, `workspace.py`, `relationships.py`,
+  `vision_subject.py` own the shapes. Layer 1 moves the shapes above to declarations and
+  switches the readers — shape readers only, no other astrid-dev behaviour change. The
+  adapter currently emits no `lane` records and no `has-lane`/`includes-project` edges, so
+  the switch also has to produce those.
+- **Reference pattern.** The package's own `dev/otto.toml` + `dev/pipelines/delivery.toml`
+  + `dev/delivery.py` (DS-12) is a working canonical delivery declaration to adapt.
+
+## Prepared declarations (draft the next worker can start from)
+
+The declaration delta the guard needs in astrid-dev's `otto.toml` (mirrors the package's
+`templates/delivery/declarations.toml`; `pipelines/delivery.toml` must be replaced by the
+package's `templates/delivery/delivery.toml` byte-for-byte):
+
+```toml
+[[record_kinds]]
+name = "lane"
+root = "releases"
+files = ["*/briefs/*.md"]
+reader = "adapter"
+
+[[relation_kinds]]
+name = "has-lane"
+sources = ["release"]
+targets = ["lane"]
+roles = ["delivery"]
+per_source = "any"
+per_target = "one-or-more"
+
+[[relation_kinds]]
+name = "includes-project"
+sources = ["lane"]
+targets = ["project"]
+roles = ["included"]
+per_source = "one-or-more"
+per_target = "any"
+```
+
+## A concrete design gap the switch must resolve (found this turn)
+
+Declaring `lane` as `files = ["*/briefs/*.md"]` under the `releases` root with the
+built-in ID sources fails: astrid-dev reuses lane names across releases
+(`releases/17/briefs/openshell.md` and `releases/18/briefs/openshell.md` both exist), so a
+stem ID collides (`duplicate record identity` at `releases/18/briefs/openshell.md:1`) and a
+parent ID would collide on `briefs`. `otto/ids.py::identity_from_path` supports only
+`parent` and `stem`, so a release-scoped lane ID (`18/openshell`) is not expressible with
+the current declaration surface; the switch must either rename/rehome the colliding
+briefs, scope the lane identity through the adapter, or extend the ID source. This is a
+real part of the 2–3 days.
+
+## RS1.6 proof (mandatory for adoption; not run — needs a writable copy and 2–3 days of work)
+
+On the exact old pin/head (`bea16be4` + `59bf961f`) and the exact released candidate head
+(`v0.5.0` = `31249c4` + the switched copy), through both ordinary `otto check`/`views
+generate` front doors, old provider disabled on the candidate, no direct provider-export
+calls:
+
+1. Old side: capture the 131 frozen memberships and the catalog + status snapshot bytes.
+2. Candidate side: assert the 131 memberships unchanged and catalog + status byte-identical
+   to the old side.
+3. Re-assert all six original Marketing tests' semantic assertions through those front
+   doors.
+4. Planted stale generated block: candidate `check` fails before generation, passes after;
+   second generation is a byte no-op.
+5. Revert: restore old pin/config/adapter in the switched copy, regenerate with the old
+   wheel, compare independently to the baseline (records, located edges, diagnostics,
+   catalog, status bytes) — byte-identical; name every migration difference.
 6. List deliberate tightenings explicitly; delete or weaken no assertion.
 
-## Next steps (when network and the exact head are available)
+## Artifacts present locally (for the dispatcher)
+
+- Writable byte-identical copy of the witness at the exact head: `/private/tmp/ds10-work`
+  (`git rev-parse HEAD` → `59bf961f…`); git operations work here. (Carries only an
+  untracked `scripts/__pycache__` from running Python; no tracked file differs from the
+  witness.)
+- Old toolchain venv: `/private/tmp/ds10-venv-old` (`otto 0.3.1`).
+- Both wheels (paths/hashes above).
+- Host disk: ~9.9 GiB free (94% full); the DS-9 proof lock's floor is 15 GiB.
+
+## What the dispatcher must do
+
+The work is blocked only by the copy's location, not by network. Re-dispatch into a
+writable copy (or place the clone inside a writable root), then produce the branch and
+proof:
 
 ```sh
-git clone --filter=blob:none https://github.com/banodoco/astrid-dev.git /tmp/ds10-astrid
-cd /tmp/ds10-astrid && git checkout 59bf961f45007bfe558677b3fa088438f921fdd3
-git checkout -b ds10/layer1-declarations
-# prepare declarations + shape-reader switch; shadow, then switch
-# run the RS1.6 proof above on the exact old pin and v0.5.0
-git push -u origin ds10/layer1-declarations
+git -C <writable-copy> checkout -b ds10/layer1-declarations
+# layer 1: declare plan/gap/release/lane/issue shapes; switch the readers;
+# Freeze/Cut -> date fields; rename "Target milestone"; shadow then switch
+# run the RS1.6 proof on bea16be4 (old) and v0.5.0 31249c4 (candidate)
+git -C <writable-copy> push -u origin ds10/layer1-declarations
 gh pr create --repo banodoco/astrid-dev --base main   # do not merge; owner lands in Release 18+
 ```
 
 ## Statement
 
-No astrid-dev live main was written; the work ran in a disposable copy only. No adoption PR was opened (network blocker, recorded above). No assertion was deleted or weakened. This file is the only change in this checkout. The dispatch sandbox mounts `.git` read-only, so an in-sandbox `git commit` is refused (`Operation not permitted` on `.git/index.lock`); the file is left in the working tree for the dispatcher to commit.
+No astrid-dev live main was written; the placed copy was used read-only and is unmodified.
+No branch, commit or PR was produced (read-only placed copy; recorded above). No assertion
+was deleted or weakened. This file is the only change in this checkout, and it is left
+unstaged for the dispatcher to commit (this checkout's `.git` is read-only).
