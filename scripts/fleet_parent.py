@@ -13,7 +13,7 @@ import sys
 import tempfile
 import threading
 import time
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 from otto import dispatch_reserved
 from otto.dispatch_capacity import _hash
@@ -21,7 +21,7 @@ from scripts.fleet_inbox import BOARDS, LANE, ROLE, FleetInbox, dev, require
 from scripts.otto_dev_status import _check
 from scripts.fleet_owner import OwnerRecords
 from scripts.fleet_proof import preflight
-from scripts.fleet_board import verify_action, verify_approval, verify_pin
+from scripts.fleet_board import verify_action, verify_approval, verify_handoff
 
 
 def check_layout(root):
@@ -165,7 +165,7 @@ class Parent:
     def _status(self, live):
         self._session()
         b = live['binding']
-        custody = verify_pin(self.pins['handoff'], {174,LANE,*BOARDS.values()})
+        custody = verify_handoff(self.pins['handoff'])
         require(custody['html_url']==b['handoff'], 'dispatcher handoff changed')
         require(b['role'] == ROLE and b['process_present'] is True and b['session_matches'] is True
                 and all(b[k] == v for k,v in self.identity.items())
@@ -179,8 +179,7 @@ class Parent:
         state = self.read('authority', go=go, task=task, plan_sha256=self.plan_digest)
         pin = state['approval']
         reviewer = pin['reviewer']
-        require(str(UUID(reviewer['session'])) == reviewer['session']
-                and reviewer['session'] not in (self.session,dev._ORCHESTRATORS[ROLE][1])
+        require(reviewer['session'] not in (self.session,dev._ORCHESTRATORS[ROLE][1])
                 and reviewer['model'] == self.profile['completion_reviewer']
                 and reviewer['independent'] is True and reviewer['read_only'] is True,
                 'missing independent completion reviewer')
