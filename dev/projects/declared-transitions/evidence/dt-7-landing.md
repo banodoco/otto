@@ -108,3 +108,13 @@ after three route-X preflight refusals), executed by the dispatcher:
   Astrid Marketing's landing (#29) is merged and unaffected.
 
 Signed: transitions-dispatch-manager (records execution, merges nothing)
+
+**Addendum (invariants sorting, 17 Dec):** the four `delivery-invariants`
+errors are not a one-line consumer fix. Renaming State `Final` →
+`Released` locally clears the package invariant but breaks astrid-dev's
+own `dev-record-contracts` ("State must be Draft or Final") and flips
+release-carry semantics (16/17 errors). The trial edits were reverted;
+PR #5028 stays at `6157b91`. Sorted as a package-candidate (STATES
+vocabulary compat) vs DT-8-scope consumer migration, posted on
+#174/7794078034 for the Lead's ruling. The `_api` credentials candidate
+(#174/7794020498) stands independently.
