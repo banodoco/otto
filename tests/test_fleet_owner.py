@@ -6,8 +6,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import time
 from unittest import TestCase
+from unittest.mock import patch
 
 from scripts.fleet_owner import OwnerRecords
+from scripts.fleet_parent import check_layout
 
 
 class OwnerTests(TestCase):
@@ -84,6 +86,11 @@ class OwnerTests(TestCase):
         for fd in (named,self.sink):
             with self.assertRaisesRegex(ValueError,'private owner pipe'):
                 OwnerRecords(self.root,fd,self.context)
+
+    def test_control_and_temporary_roots_cannot_overlap(self):
+        for candidate in (self.root,self.root.parent,self.root/'control'):
+            with patch.dict(os.environ,TMPDIR=str(candidate)), self.assertRaisesRegex(ValueError,'overlaps'):
+                check_layout(self.root)
 
     def test_expired(self):
         self.record['until']=int(time.time())-1

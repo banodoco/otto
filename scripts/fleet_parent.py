@@ -23,6 +23,23 @@ from scripts.fleet_owner import OwnerRecords
 from scripts.fleet_proof import preflight
 
 
+def check_layout(root):
+    """Workspace-write also grants writable temporary roots. Keep control outside."""
+    require(root.is_absolute() and root.resolve(strict=True)==root, 'unresolved host root')
+    writable = [Path('/tmp'),Path('/var/tmp'),Path('/dev/shm')]
+    writable += [Path(os.environ[key]) for key in ('TMPDIR','TMP','TEMP','CODEX_HOME')
+                 if os.environ.get(key)]
+    if os.environ.get('HOME'):
+        writable.append(Path(os.environ['HOME'])/'.codex')
+    for candidate in writable:
+        path = candidate.resolve()
+        require(candidate.is_absolute() and not root.is_relative_to(path)
+                and not path.is_relative_to(root), 'host overlaps a writable temporary or agent root')
+    for relative in ('run','control','otto','control/fleet-owner'):
+        path = root/relative
+        require(not path.is_symlink() and path.resolve()==path, 'redirected control path')
+
+
 def _peer(connection):
     return struct.unpack('3i', connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[1]
 
@@ -107,6 +124,7 @@ class Parent:
 
     def _installed(self):
         c, w = self.client, self.writer
+        check_layout(self.root)
         lock = self.root/'run/client.lock'
         require(not lock.is_symlink() and os.path.samestat(os.fstat(self.lock.fileno()), lock.stat()),
                 'wrong incumbent lock')

@@ -323,5 +323,6 @@ print('child-{n}')
 if __name__=='__main__':
     assert __debug__ and sys.flags.isolated and os.geteuid()!=0
     assert set(os.environ) <= {'PATH','HOME','TMPDIR','LANG','LC_CTYPE','GIT_ALLOW_PROTOCOL','GIT_CONFIG_NOSYSTEM'}
-    with tempfile.TemporaryDirectory() as temp, ExitStack() as stack:
+    # Host roots must be siblings of writable temp directories.
+    with tempfile.TemporaryDirectory(dir=Path(sys.argv[1]).resolve()) as temp, ExitStack() as stack:
         exercise(Path(sys.argv[1]).resolve(),sys.argv[2],Path(temp).resolve(),stack,sys.argv[3:]==['owner'])
