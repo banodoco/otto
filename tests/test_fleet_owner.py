@@ -76,6 +76,15 @@ class OwnerTests(TestCase):
         with self.assertRaisesRegex(ValueError,'file drift'):
             self.reader('next')
 
+    def test_named_fifo_and_writer_rejected(self):
+        path=self.root/'public-inbox'
+        os.mkfifo(path)
+        named=os.open(path,os.O_RDONLY | os.O_NONBLOCK)
+        self.addCleanup(os.close,named)
+        for fd in (named,self.sink):
+            with self.assertRaisesRegex(ValueError,'private owner pipe'):
+                OwnerRecords(self.root,fd,self.context)
+
     def test_expired(self):
         self.record['until']=int(time.time())-1
         self.publish()

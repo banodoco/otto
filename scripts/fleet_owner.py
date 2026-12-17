@@ -3,6 +3,7 @@
 The existing custodian holds the write end of a private pipe. File creation alone
 never authorizes work. No new daemon, issuer, network path or privileged account.
 """
+import fcntl
 from hashlib import sha256
 import json
 import os
@@ -19,6 +20,8 @@ class OwnerRecords:
     """Consume content addresses from the trusted owner, never from an author."""
     def __init__(self, directory, source, context):
         require(type(source) is int and stat.S_ISFIFO(os.fstat(source).st_mode)
+                and fcntl.fcntl(source,fcntl.F_GETFL) & os.O_ACCMODE == os.O_RDONLY
+                and re.fullmatch(r'pipe:\[[0-9]+\]',os.readlink(f'/proc/self/fd/{source}'))
                 and not os.get_inheritable(source), 'private owner pipe required')
         self.directory, self.source, self.context = Path(directory), source, context
         self.lock = threading.Lock()

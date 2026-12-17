@@ -20,6 +20,7 @@ from otto.dispatch_capacity import _hash
 from scripts.fleet_inbox import BOARDS, LANE, ROLE, FleetInbox, dev, require
 from scripts.otto_dev_status import _check
 from scripts.fleet_owner import OwnerRecords
+from scripts.fleet_proof import preflight
 
 
 def _peer(connection):
@@ -86,6 +87,7 @@ class Parent:
         self.pins = cfg['fleet_parent']
         self._installed()
         dev.configure_proof_gate(cfg)
+        preflight()
         live = client.invoke('status')
         self.identity = {k:live['binding'][k] for k in ('session','pid','generation')}
         self._status(live)
