@@ -138,6 +138,18 @@ class ChecklistRejections(unittest.TestCase):
             codes_for(lambda m: m.__setitem__("quota", {"available_vcpu": 1, "available_memory_mib": 1024})),
         )
 
+    def test_attempt_limit_must_be_positive(self):
+        for value in (None, 0, -1, True, 1.5):
+            with self.subTest(max_attempts=value):
+                self.assertIn(
+                    "attempt_limits.missing",
+                    codes_for(lambda m, v=value: m["attempt_limits"].__setitem__("max_attempts", v)),
+                )
+        self.assertNotIn(
+            "attempt_limits.missing",
+            codes_for(lambda m: m["attempt_limits"].__setitem__("max_attempts", 1)),
+        )
+
     def test_rejects_unbounded_lifetime(self):
         for value in (None, 0, -1, preview.MAX_LIFETIME_SECONDS + 1):
             with self.subTest(max_seconds=value):

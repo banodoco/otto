@@ -237,12 +237,13 @@ def validate(manifest: Mapping[str, Any]) -> list[Finding]:
         )
 
     attempts = _mapping(manifest.get("attempt_limits"))
-    if _as_int(attempts.get("max_attempts")) is None:
+    max_attempts = _as_int(attempts.get("max_attempts"))
+    if max_attempts is None or max_attempts <= 0:
         findings.append(
             Finding(
                 "attempt_limits.missing",
                 "attempt_limits.max_attempts",
-                "attempt limits must bound the number of attempts",
+                "attempt limits must specify a positive whole number of attempts",
             )
         )
 
