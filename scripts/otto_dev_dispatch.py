@@ -18,6 +18,7 @@ if __name__ == "__main__":
     sys.path[:0] = [str(HERE / "lib"), str(HERE)]
 
 from otto.dispatch_reserved import HandoffIndex, Reservation, ReservedDispatch
+from otto.dispatch_execution import inspect_execution, occupied, release_execution
 from otto.dispatch_workers import Permit, dispatch_pass, inspect_handoffs, run_cli
 from otto import dispatch_workspace
 from otto.dispatch_workspace import WorkspaceError, _git
@@ -649,7 +650,7 @@ def replacement_guard(cfg, p, go, reserve, digest=None):
                 for x in (go, reserve)), "superseded grant or reservation")
 
 
-def execute(args, cfg, store, coord):
+def execute(args, cfg, store, coord, *, observe_exit=None):
     admission = replacement_guard if "grants_after" in cfg else None
     raw = args.packet.read_bytes()
     p, digest = packet(raw, args.role)
@@ -808,6 +809,10 @@ def execute(args, cfg, store, coord):
     if outcome.attention:
         raise outcome.attention
     result = dict(proof=asdict(outcome.result), workspace=str(job.path))
+    # Trusted supervisor hook only. Never accept self-reported exit from packet, CLI or board.
+    if observe_exit is not None:
+        result["execution_receipt"] = release_execution(
+            job, agent, outcome.result, observe_exit=observe_exit)
     if witness:
         result.update(trial=p["trial"], observed_main=latest, repeat_comparison=latest != p["base"],
                       private_only=True)
@@ -817,7 +822,7 @@ def execute(args, cfg, store, coord):
 def shared_capacity(limit, rows):
     """Report the same host-wide count used by ReservedDispatch at take."""
     require(type(limit) is int and limit > 0, "invalid host limit")
-    used = sum(row["phase"] != "closed" for row in rows)
+    used = occupied(rows)
     return {"limit": limit, "occupied": used, "available": max(0, limit - used)}
 
 
@@ -863,7 +868,7 @@ def main():
                 host == args.control / ("otto-" + cfg["revision"]), "wrong retirement host")
     store = HandoffIndex(args.state_dir / "author-handoffs.sqlite3")
     require(list(store.binding[1:]) == cfg["index"], "unexpected handoff index")
-    rows = inspect_handoffs(store)
+    rows = inspect_execution(store)
     if args.operation == "journal":
         return {"handoffs": rows, "shared_capacity": shared_capacity(cfg["limit"], rows)}
     coord = root / "otto"

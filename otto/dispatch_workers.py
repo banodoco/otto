@@ -403,7 +403,8 @@ os.execvp(sys.argv[1], sys.argv[1:])
 """
 
 
-def run_cli(job, agent, argv, *, started, env, timeout, reply, authorize_refresh=None):
+def run_cli(job, agent, argv, *, started, env, timeout, reply, authorize_refresh=None,
+            stdout=None, stderr=None, reaped=None):
     """Run a trusted CLI adapter. 'started' observes the gated process and
     records a checked start. 'reply' extracts (exact commit, evidence ref)
     from the host, never an arbitrary test command from the author.
@@ -414,7 +415,7 @@ def run_cli(job, agent, argv, *, started, env, timeout, reply, authorize_refresh
     take = job.take(agent)
     with subprocess.Popen([sys.executable, "-I", "-c", _GATE, *argv],
                           cwd=take.workspace.path, env=env, stdin=subprocess.PIPE,
-                          start_new_session=True) as child:
+                          start_new_session=True, stdout=stdout, stderr=stderr) as child:
         try:
             job.activate(agent, started(take, child.pid))
             child.stdin.write(b"1")
@@ -427,6 +428,8 @@ def run_cli(job, agent, argv, *, started, env, timeout, reply, authorize_refresh
             except ProcessLookupError:
                 pass
             raise
+    if reaped is not None:
+        reaped(take, child.pid, child.returncode)
     return job.prove(agent, *reply(take), authorize_refresh=authorize_refresh)
 
 
