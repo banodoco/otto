@@ -125,6 +125,11 @@ name = "lanes"
 # Supporting references stay outside briefs/; each lane has one canonical file.
 files = ["releases/*/briefs/*.md"]
 
+[kinds.lane.id]
+# A lane's identity is its path under its kind root, so two lanes with one
+# name in different releases stay distinct.
+source = "path"
+
 [kinds.lane.fields.Lane]
 type = "text"
 required = true

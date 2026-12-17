@@ -74,12 +74,27 @@ _IDENTITY_PATTERNS = {
     "slug": _COMPONENT_PATTERNS["slug"],
 }
 ID_PRESETS = frozenset((*_IDENTITY_PATTERNS, "regex"))
-ID_SOURCES = ("parent", "stem", "adapter")
+ID_SOURCES = ("parent", "stem", "path", "adapter")
+
+
+def _valid_path_identity(policy: IdPolicy, identity: str) -> bool:
+    """A path identity is a slash-separated run of locator components."""
+    if not _lexical_identity(identity):
+        return False
+    if policy.policy == "regex":
+        return re.fullmatch(policy.pattern, identity) is not None
+    pattern = _COMPONENT_PATTERNS[policy.policy]
+    return all(re.fullmatch(pattern, component)
+               for component in identity.split("/"))
 
 
 def validate_identity(kind: str, policy: IdPolicy, identity: str,
                       source: SourceLocation) -> str:
     """Validate an already extracted identity, including adapter-supplied IDs."""
+    if policy.source == "path":
+        if not _valid_path_identity(policy, identity):
+            raise LocatedError(source, f"invalid {kind} identity: {identity!r}")
+        return identity
     pattern = policy.pattern if policy.policy == "regex" else _IDENTITY_PATTERNS[policy.policy]
     if not _lexical_identity(identity) or not re.fullmatch(pattern, identity):
         raise LocatedError(source, f"invalid {kind} identity: {identity!r}")
@@ -94,10 +109,17 @@ def identity_from_path(kind: str, policy: IdPolicy, path: str, *, line: int = 1)
         component = source.parent.name
     elif policy.source == "stem":
         component = source.stem
+    elif policy.source == "path":
+        # The record's path under its kind root, without the file suffix.
+        component = source.with_suffix("").as_posix()
+        if not _valid_path_identity(policy, component):
+            raise LocatedError(location,
+                               f"invalid {kind} identity component {component!r} for policy {policy.policy}")
+        return component
     else:
         # This function accepts locator policies only. Adapter IDs are
         # supplied directly and use validate_identity instead.
-        raise ValueError("identity_from_path requires a parent or stem policy")
+        raise ValueError("identity_from_path requires a parent, stem or path policy")
     pattern = policy.pattern if policy.policy == "regex" else _COMPONENT_PATTERNS[policy.policy]
     match = re.fullmatch(pattern, component)
     if not match or not _lexical_identity(component):

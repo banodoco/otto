@@ -41,6 +41,29 @@ class IdentityTests(unittest.TestCase):
         self.assertEqual(resolver.source_for(ref).path, new)
         self.assertEqual(resolver.refs_at(old), ())
 
+    def test_path_source_qualifies_nested_records(self):
+        policy = IdPolicy("slug", "path")
+        first_path = "releases/18/briefs/shared.md"
+        second_path = "releases/19/briefs/shared.md"
+        first = RecordRef("lane", identity_from_path("lane", policy, first_path, line=2))
+        second = RecordRef("lane", identity_from_path("lane", policy, second_path, line=2))
+        self.assertEqual(first.id, "releases/18/briefs/shared")
+        self.assertEqual(second.id, "releases/19/briefs/shared")
+        self.assertNotEqual(first, second)
+        self.assertEqual(validate_identity("lane", policy, first.id,
+                                          SourceLocation(first_path, 2)), first.id)
+        resolver = IdResolver(((first, SourceLocation(first_path, 2)),
+                               (second, SourceLocation(second_path, 2))))
+        self.assertEqual(resolver.source_for(first).path, first_path)
+        self.assertEqual(resolver.refs_at(second_path), (second,))
+        for path in ("releases/18/Briefs/shared.md", "releases/18/briefs/Bad Slug.md"):
+            with self.subTest(path=path):
+                with self.assertRaises(LocatedError) as raised:
+                    identity_from_path("lane", policy, path, line=3)
+                self.assertEqual(str(raised.exception),
+                                 f"{path}:3: invalid lane identity component "
+                                 f"{path[:-3]!r} for policy slug")
+
     def test_adapter_preset_identity_is_not_locator_component(self):
         source = SourceLocation("items/example.md", 2)
         cases = (

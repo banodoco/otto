@@ -435,7 +435,7 @@ source = "stem"
         text = MINIMAL + RECORDS
         cases = [
             ('policy = "slug"', 'policy = "other"', "unknown ID policy 'other'"),
-            ('source = "parent"', 'source = "unknown"', "unknown ID source 'unknown'; expected parent, stem, adapter"),
+            ('source = "parent"', 'source = "unknown"', "unknown ID source 'unknown'; expected parent, stem, path, adapter"),
             ('source = "parent"', 'source = "adapter"', "ID source 'adapter' is incompatible with reader 'headers'"),
             ('policy = "slug"', 'policy = "slug"\npattern = "x"', "pattern is only valid for regex ID policy"),
         ]
