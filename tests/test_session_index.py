@@ -337,6 +337,25 @@ class HistoryTests(unittest.TestCase):
         history = session_index.resolve_history(index, task="proj/T-1")
         self.assertEqual({a.task for a in history.attempts}, {"proj/T-1"})
 
+    def test_same_task_across_runs_requires_explicit_run(self):
+        records = [manifest(attempt_id="a", launch_id="a", run="run-a"),
+                   manifest(attempt_id="b", launch_id="b", run="run-b")]
+        index = session_index.build_index(records)
+        with self.assertRaisesRegex(session_index.SessionIndexError, "ambiguous run"):
+            session_index.resolve_history(index, task="proj/T-1")
+        self.assertEqual(len(session_index.resolve_history(index, task="proj/T-1", run="run-a").attempts), 1)
+
+    def test_same_task_across_boards_requires_explicit_board(self):
+        records = [manifest(attempt_id="a", launch_id="a",
+                            issue={"repo": "owner/a", "number": 1}),
+                   manifest(attempt_id="b", launch_id="b",
+                            issue={"repo": "owner/b", "number": 1})]
+        index = session_index.build_index(records)
+        with self.assertRaisesRegex(session_index.SessionIndexError, "ambiguous board"):
+            session_index.resolve_history(index, task="proj/T-1", run="run-1")
+        self.assertEqual(len(session_index.resolve_history(index, task="proj/T-1", run="run-1",
+                         repo="owner/a", issue=1).attempts), 1)
+
     def test_ambiguous_task_prefix_is_refused(self):
         manifests = self.manifests + [
             manifest(attempt_id="att-other", launch_id="att-other",

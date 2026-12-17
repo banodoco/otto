@@ -623,6 +623,13 @@ def resolve_history(index, *, repo=None, issue=None, run=None, task=None):
         raise SessionIndexError(
             "ambiguous lookup: " + ", ".join(tasks)
             + "; narrow it with --run and --task")
+    runs = {attempt.run for attempt in candidates}
+    if len(runs) > 1:
+        raise SessionIndexError("ambiguous run; narrow the lookup with --run")
+    boards = {(attempt.repo, attempt.issue) for attempt in candidates
+              if attempt.repo is not None or attempt.issue is not None}
+    if len(boards) > 1:
+        raise SessionIndexError("ambiguous board; narrow the lookup with --board")
     attempts = tuple(candidates)
     root_attempt_id, children = _tree(attempts)
     receipts = tuple(
