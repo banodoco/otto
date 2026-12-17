@@ -19,6 +19,7 @@ from otto import dispatch_reserved
 from otto.dispatch_capacity import _hash
 from scripts.fleet_inbox import BOARDS, LANE, ROLE, FleetInbox, dev, require
 from scripts.otto_dev_status import _check
+from scripts.fleet_owner import OwnerRecords
 
 
 def _peer(connection):
@@ -76,7 +77,7 @@ print(json.dumps([plan(),profile]))
 
 class Parent:
     """One instance inside the existing, locked Cloud client, after custody checks."""
-    def __init__(self, client, writer, proc, session, lock):
+    def __init__(self, client, writer, proc, session, lock, *, owner_fd=None):
         self.lock = lock
         self.client, self.writer, self.proc, self.session = client, writer, proc, session
         self.rpc = threading.Lock()
@@ -91,7 +92,12 @@ class Parent:
         store = dispatch_reserved.HandoffIndex(self.root/'control/author-handoffs.sqlite3')
         require(list(store.binding[1:]) == cfg['index'], 'journal changed')
         context = dict(run=dev.RUN, role=ROLE, dispatcher=self.identity, host_sha256=_hash(cfg))
-        self.read = Readback(self.root/'control/fleet-supervisor.sock', self.pins['uid'], context)
+        if self.pins.get('source') == 'owner':
+            require('uid' not in self.pins, 'ambiguous authority')
+            self.read = OwnerRecords(self.root/'control/fleet-owner', owner_fd, context)
+        else:
+            require(owner_fd is None and 'source' not in self.pins, 'unknown authority')
+            self.read = Readback(self.root/'control/fleet-supervisor.sock', self.pins['uid'], context)
         require(self.read('sealed') is True, 'legacy intake or missing supervision')
         self.cards, self.profile = read_plan(client.COORD, self.pins['base'])
         self.plan_digest = _hash([self.cards,self.profile])

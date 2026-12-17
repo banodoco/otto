@@ -50,7 +50,7 @@ for line in sys.stdin:
 """
 
 
-def exercise(stage, revision, root, stack):
+def exercise(stage, revision, root, stack, owner):
     control, run, coord = root/'control', root/'run', root/'otto'
     host = control/('otto-'+revision)
     (run/'packets').mkdir(parents=True)
@@ -69,7 +69,7 @@ def exercise(stage, revision, root, stack):
     from otto.dispatch_execution import enable_execution_receipts,occupied
     from otto.dispatch_reserved import HandoffIndex
     from otto.dispatch_workers import enable_handoffs
-    from scripts.fleet_inbox import ROLE,enable_inbox
+    from scripts.fleet_inbox import ROLE,enable_inbox,reservation_body
     from test_dispatch_workspace import git
     from test_fleet_inbox import Inbox
 
@@ -120,7 +120,7 @@ def exercise(stage, revision, root, stack):
         t.packet(n)
         digest = t.digests[f'task:shared-github-reads/GH-{n}']
         shutil.copyfile(root/f'p-{n}',run/'packets'/(digest+'.json'))
-    pins = dict(uid=0,base=base)
+    pins = dict(source='owner',base=base) if owner else dict(uid=0,base=base)
     for name in ('fleet','queue_launch'):
         pins[name+'_sha256'] = sha256((root/(name+'.py')).read_bytes()).hexdigest()
     cfg = dict(root=str(root),revision=revision,limit=10,index=list(store.binding[1:]),
@@ -159,18 +159,19 @@ print('child-{n}')
     with t.assertRaisesRegex(ValueError,'client lock free'):
         fp.Parent(fleet,writer,proc,sid,lock)
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    address = control/'fleet-supervisor.sock'
-    with t.assertRaises(FileNotFoundError):
-        fp.Parent(fleet,writer,proc,sid,lock)
-    listener = stack.enter_context(socket.socket(socket.AF_UNIX,socket.SOCK_SEQPACKET))
-    listener.bind(str(address))
-    listener.listen()
-    listener.settimeout(.2)
-    with t.assertRaisesRegex(ValueError,'wrong supervisor'):
-        fp.Parent(fleet,writer,proc,sid,lock)
-    listener.accept()[0].close()
-    # The disposable server below runs as the same test UID. Production forbids this.
-    stack.enter_context(patch.object(fp,'_peer',return_value=0))
+    if not owner:
+        address = control/'fleet-supervisor.sock'
+        with t.assertRaises(FileNotFoundError):
+            fp.Parent(fleet,writer,proc,sid,lock)
+        listener = stack.enter_context(socket.socket(socket.AF_UNIX,socket.SOCK_SEQPACKET))
+        listener.bind(str(address))
+        listener.listen()
+        listener.settimeout(.2)
+        with t.assertRaisesRegex(ValueError,'wrong supervisor'):
+            fp.Parent(fleet,writer,proc,sid,lock)
+        listener.accept()[0].close()
+        # The disposable server below runs as the same test UID. Production forbids this.
+        stack.enter_context(patch.object(fp,'_peer',return_value=0))
     action = None
     reviewer = dict(session=str(uuid4()),model=profile['completion_reviewer'],independent=True,read_only=True)
     until = int(time.time())+600
@@ -204,11 +205,51 @@ print('child-{n}')
                 reply=dict(request_sha256=_hash(request),current=True,until=int(time.time())+30)
                 reply['result']=answer(request['operation'],request['query'])
                 peer.sendall(json.dumps(reply).encode())
-    worker=threading.Thread(target=supervise,daemon=True)
-    worker.start()
-    stack.callback(worker.join,2)
-    stack.callback(stop.set)
-    parent = fp.Parent(fleet,writer,proc,sid,lock)
+    kwargs = {}
+    if owner:
+        with t.assertRaisesRegex(ValueError,'owner pipe'):
+            fp.Parent(fleet,writer,proc,sid,lock)
+        directory=control/'fleet-owner'
+        directory.mkdir()
+        source, sink = os.pipe()
+        stack.callback(os.close,source)
+        stack.callback(os.close,sink)
+        kwargs['owner_fd']=source
+        context=dict(run=dev.RUN,role=ROLE,dispatcher=t.binding,host_sha256=_hash(cfg))
+        sequence=0
+        def publish():
+            nonlocal sequence
+            sequence+=1
+            approvals={}
+            for go in ids if action or sequence>1 else ():
+                task=f'task:shared-github-reads/GH-{go}'
+                item=answer('authority',dict(task=task,go=go,plan_sha256=parent.plan_digest))
+                common=dict(run=dev.RUN,task=f'GH-{go}',route='N',base=base,packet_sha256=t.digests[task])
+                body=reservation_body(common,go,sid,t.notes[go])
+                item['send']=dict(go=go,board=424,body_sha256=sha256(body.encode()).hexdigest())
+                approvals[str(go)]=item
+            raw=json.dumps(dict(context=context,sequence=sequence,sealed=True,until=until,
+                                action=action,approvals=approvals)).encode()
+            pin=sha256(raw).hexdigest()
+            (directory/(pin+'.json')).write_bytes(raw)
+            assert os.write(sink,(pin+'\n').encode())==65
+        publish()
+    else:
+        worker=threading.Thread(target=supervise,daemon=True)
+        worker.start()
+        stack.callback(worker.join,2)
+        stack.callback(stop.set)
+    parent = fp.Parent(fleet,writer,proc,sid,lock,**kwargs)
+    def step():
+        if owner:
+            publish()
+        return parent.step()
+    def proof(n):
+        if owner:
+            with t.assertRaisesRegex(ValueError,'retains execution'):
+                parent.box.futures[n].result(timeout=60)
+        else:
+            parent.box.futures[n].result(timeout=60)
     class Idle(Exception):
         pass
     with patch.object(fp.time,'sleep',side_effect=Idle), t.assertRaises(Idle):
@@ -225,23 +266,23 @@ print('child-{n}')
                     for key in flags:
                         flags[key]=not flags[key]
                         with t.assertRaisesRegex(ValueError,'approval'):
-                            parent.step()
+                            step()
                         flags[key]=not flags[key]
                     reviewer['independent']=False
                     with t.assertRaisesRegex(ValueError,'reviewer'):
-                        parent.step()
+                        step()
                     reviewer['independent']=True
                     assert not t.posted and not parent.box.recovery()
-                assert parent.step()
+                assert step()
                 action.update(kind='launch',reserve=n+100)
                 action['seen']['424']=n+100
                 if n==4:
                     original=reviewer['session']
                     reviewer['session']=str(uuid4())
                     with t.assertRaisesRegex(ValueError,'approval drift'):
-                        parent.step()
+                        step()
                     reviewer['session']=original
-                assert parent.step()
+                assert step()
                 end=time.monotonic()+15
                 while not (root/f'ready-{n}').exists():
                     if parent.box.futures[n].done():
@@ -254,28 +295,33 @@ print('child-{n}')
             action=None
             (root/'finish').touch()
             for n in ids[1:-1]:
-                parent.box.futures[n].result(timeout=60)
-            with t.assertRaisesRegex(Exception,'incomplete effect'):
-                parent.box.futures[13].result(timeout=60)
-            assert not parent.step()
+                proof(n)
+            if owner:
+                proof(13)
+            else:
+                with t.assertRaisesRegex(Exception,'incomplete effect'):
+                    parent.box.futures[13].result(timeout=60)
+            assert not step()
             assert set(parent.box.futures)=={4}
-            assert occupied(parent.box.recovery().values())==2
+            assert occupied(parent.box.recovery().values())==(10 if owner else 2)
         finally:
             (root/'finish').touch(exist_ok=True)
             (root/'last').touch(exist_ok=True)
-        parent.box.futures[4].result(timeout=30)
-        assert not parent.step()
-    with fp.Parent(fleet,writer,proc,sid,lock).box as box:
+        proof(4)
+        assert not step()
+    if owner:
+        publish()
+    with fp.Parent(fleet,writer,proc,sid,lock,**kwargs).box as box:
         rows=box.recovery()
-        assert occupied(rows.values())==1 and len(rows)==10
+        assert occupied(rows.values())==(10 if owner else 1) and len(rows)==10
         assert all(r['phase']=='proved' for r in rows.values())
         assert 'execution_receipt' not in rows['go-13']
         assert len(list(run.glob('outcome-*.json')))==10
-        print('Reopened same journal, ten proofs retained, one ambiguous exit still charged')
+        print('Reopened same journal, ten proofs retained, execution slots charged:',occupied(rows.values()))
 
 
 if __name__=='__main__':
     assert __debug__ and sys.flags.isolated and os.geteuid()!=0
     assert set(os.environ) <= {'PATH','HOME','TMPDIR','LANG','LC_CTYPE','GIT_ALLOW_PROTOCOL','GIT_CONFIG_NOSYSTEM'}
     with tempfile.TemporaryDirectory() as temp, ExitStack() as stack:
-        exercise(Path(sys.argv[1]).resolve(),sys.argv[2],Path(temp).resolve(),stack)
+        exercise(Path(sys.argv[1]).resolve(),sys.argv[2],Path(temp).resolve(),stack,sys.argv[3:]==['owner'])

@@ -23,6 +23,14 @@ LANE, BOARDS = dev.LANES[ROLE]
 require = dev.require
 
 
+def reservation_body(common,go,session,start):
+    """Render identical bytes for owner review and the original one-shot writer."""
+    issuer,sid=dev._ORCHESTRATORS[ROLE]
+    reserve=dict(common,type='RESERVE',message_id=f'fleet-reserve-{go}',to=issuer,
+                 to_session=sid,from_session=session,reply_to=start['html_url'],**{'from':ROLE})
+    return '\n'.join(f'{k}: {v}' for k,v in reserve.items())+'\n\nScoped author only.\n\nSigned: '+ROLE
+
+
 def enable_inbox(store):
     """Explicit, one-time migration by the current owner. Never install on open."""
     with _write(store) as db:
@@ -145,9 +153,7 @@ class FleetInbox:
         require(all(fields.get(k)==v for k,v in expected.items()) and issued<datetime.now(timezone.utc),
                 'unconfirmed GO')
         dev.checkpoint(self.coord,args,p)
-        reserve=dict(common,type='RESERVE',message_id=f'fleet-reserve-{go}',to=issuer,
-                     to_session=sid,from_session=args.session,reply_to=start['html_url'],**{'from':ROLE})
-        body='\n'.join(f'{k}: {v}' for k,v in reserve.items())+'\n\nScoped author only.\n\nSigned: '+ROLE
+        body=reservation_body(common,go,args.session,start)
 
         def intent():
             self._ready(p,digest,go,approval)
