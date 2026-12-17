@@ -602,6 +602,7 @@
      "property": "next_action"
     }
    ],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 102,
    "plan": "102-one-timeline-engine",
    "undetermined_reason": null,
@@ -619,7 +620,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -640,6 +641,7 @@
      "property": "next_action"
     }
    ],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 102,
    "plan": "102-one-timeline-engine",
    "undetermined_reason": null,
@@ -657,7 +659,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -673,6 +675,7 @@
   {
    "card": "RS1",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 102,
    "plan": "102-one-timeline-engine",
    "undetermined_reason": null,
@@ -690,7 +693,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -706,6 +709,7 @@
   {
    "card": "TE-3a",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 102,
    "plan": "102-one-timeline-engine",
    "undetermined_reason": null,
@@ -723,7 +727,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -739,6 +743,7 @@
   {
    "card": "TE-3",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 102,
    "plan": "102-one-timeline-engine",
    "undetermined_reason": null,
@@ -756,7 +761,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -777,6 +782,7 @@
      "property": "next_action"
     }
    ],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 102,
    "plan": "102-one-timeline-engine",
    "undetermined_reason": null,
@@ -794,7 +800,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -815,6 +821,7 @@
      "property": "next_action"
     }
    ],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 102,
    "plan": "102-one-timeline-engine",
    "undetermined_reason": null,
@@ -832,7 +839,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -848,6 +855,7 @@
   {
    "card": "TE-5a",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 102,
    "plan": "102-one-timeline-engine",
    "undetermined_reason": null,
@@ -865,7 +873,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -881,6 +889,7 @@
   {
    "card": "TE-5b",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 102,
    "plan": "102-one-timeline-engine",
    "undetermined_reason": null,
@@ -898,7 +907,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -914,6 +923,7 @@
   {
    "card": "TE-5",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 102,
    "plan": "102-one-timeline-engine",
    "undetermined_reason": null,
@@ -931,7 +941,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -947,6 +957,7 @@
   {
    "card": "R",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 102,
    "plan": "102-one-timeline-engine",
    "undetermined_reason": null,
@@ -964,7 +975,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -11155,6 +11166,7 @@
   {
    "card": "AOT-1",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 130,
    "plan": "130-adopt-open-timeline-format",
    "undetermined_reason": null,
@@ -11172,7 +11184,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -11188,6 +11200,7 @@
   {
    "card": "AOT-2",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 130,
    "plan": "130-adopt-open-timeline-format",
    "undetermined_reason": null,
@@ -11205,7 +11218,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -11221,6 +11234,7 @@
   {
    "card": "RS1",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 130,
    "plan": "130-adopt-open-timeline-format",
    "undetermined_reason": null,
@@ -11238,7 +11252,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -11254,6 +11268,7 @@
   {
    "card": "AOT-3",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 130,
    "plan": "130-adopt-open-timeline-format",
    "undetermined_reason": null,
@@ -11271,7 +11286,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -11287,6 +11302,7 @@
   {
    "card": "AOT-4a",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 130,
    "plan": "130-adopt-open-timeline-format",
    "undetermined_reason": null,
@@ -11304,7 +11320,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -11320,6 +11336,7 @@
   {
    "card": "AOT-4b",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 130,
    "plan": "130-adopt-open-timeline-format",
    "undetermined_reason": null,
@@ -11337,7 +11354,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -11353,6 +11370,7 @@
   {
    "card": "AOT-4",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 130,
    "plan": "130-adopt-open-timeline-format",
    "undetermined_reason": null,
@@ -11370,7 +11388,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -11386,6 +11404,7 @@
   {
    "card": "AOT-5a",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 130,
    "plan": "130-adopt-open-timeline-format",
    "undetermined_reason": null,
@@ -11403,7 +11422,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -11419,6 +11438,7 @@
   {
    "card": "AOT-5b",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 130,
    "plan": "130-adopt-open-timeline-format",
    "undetermined_reason": null,
@@ -11436,7 +11456,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -11452,6 +11472,7 @@
   {
    "card": "AOT-5c",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 130,
    "plan": "130-adopt-open-timeline-format",
    "undetermined_reason": null,
@@ -11469,7 +11490,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -11485,6 +11506,7 @@
   {
    "card": "AOT-5d",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 130,
    "plan": "130-adopt-open-timeline-format",
    "undetermined_reason": null,
@@ -11502,7 +11524,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -11518,6 +11540,7 @@
   {
    "card": "AOT-5",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 130,
    "plan": "130-adopt-open-timeline-format",
    "undetermined_reason": null,
@@ -11535,7 +11558,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -11556,6 +11579,7 @@
      "property": "next_action"
     }
    ],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 130,
    "plan": "130-adopt-open-timeline-format",
    "undetermined_reason": null,
@@ -11573,7 +11597,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -11594,6 +11618,7 @@
      "property": "next_action"
     }
    ],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 130,
    "plan": "130-adopt-open-timeline-format",
    "undetermined_reason": null,
@@ -11611,7 +11636,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -11632,6 +11657,7 @@
      "property": "next_action"
     }
    ],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 130,
    "plan": "130-adopt-open-timeline-format",
    "undetermined_reason": null,
@@ -11649,7 +11675,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -11665,6 +11691,7 @@
   {
    "card": "AOT-6",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 130,
    "plan": "130-adopt-open-timeline-format",
    "undetermined_reason": null,
@@ -11682,7 +11709,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -11698,6 +11725,7 @@
   {
    "card": "R",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 130,
    "plan": "130-adopt-open-timeline-format",
    "undetermined_reason": null,
@@ -11715,7 +11743,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -11731,6 +11759,7 @@
   {
    "card": "AOT-7",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 130,
    "plan": "130-adopt-open-timeline-format",
    "undetermined_reason": null,
@@ -11748,7 +11777,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -12664,6 +12693,7 @@
   {
    "card": "SW-1",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 135,
    "plan": "135-release-18-friction-sweep",
    "undetermined_reason": null,
@@ -12681,7 +12711,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -12697,6 +12727,7 @@
   {
    "card": "SW-2",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 135,
    "plan": "135-release-18-friction-sweep",
    "undetermined_reason": null,
@@ -12714,7 +12745,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -12730,6 +12761,7 @@
   {
    "card": "R",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 135,
    "plan": "135-release-18-friction-sweep",
    "undetermined_reason": null,
@@ -12747,7 +12779,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -14667,6 +14699,7 @@
      "property": "next_action"
     }
    ],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 18,
    "plan": "18-timeline-editing",
    "undetermined_reason": null,
@@ -14684,7 +14717,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -14700,6 +14733,7 @@
   {
    "card": "RS1",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 18,
    "plan": "18-timeline-editing",
    "undetermined_reason": null,
@@ -14717,7 +14751,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -14733,6 +14767,7 @@
   {
    "card": "A1",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 18,
    "plan": "18-timeline-editing",
    "undetermined_reason": null,
@@ -14750,7 +14785,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -14766,6 +14801,7 @@
   {
    "card": "A2",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 18,
    "plan": "18-timeline-editing",
    "undetermined_reason": null,
@@ -14783,7 +14819,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -14799,6 +14835,7 @@
   {
    "card": "A3",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 18,
    "plan": "18-timeline-editing",
    "undetermined_reason": null,
@@ -14816,7 +14853,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -14841,6 +14878,7 @@
      "property": "next_action"
     }
    ],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 18,
    "plan": "18-timeline-editing",
    "undetermined_reason": null,
@@ -14858,7 +14896,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -14874,6 +14912,7 @@
   {
    "card": "A4",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 18,
    "plan": "18-timeline-editing",
    "undetermined_reason": null,
@@ -14891,7 +14930,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -14907,6 +14946,7 @@
   {
    "card": "A5",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 18,
    "plan": "18-timeline-editing",
    "undetermined_reason": null,
@@ -14924,7 +14964,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -14940,6 +14980,7 @@
   {
    "card": "R",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 18,
    "plan": "18-timeline-editing",
    "undetermined_reason": null,
@@ -14957,7 +14998,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -14978,6 +15019,7 @@
      "property": "next_action"
     }
    ],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 18,
    "plan": "18-timeline-editing",
    "undetermined_reason": null,
@@ -14995,7 +15037,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -15016,6 +15058,7 @@
      "property": "next_action"
     }
    ],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 18,
    "plan": "18-timeline-editing",
    "undetermined_reason": null,
@@ -15033,7 +15076,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -15049,6 +15092,7 @@
   {
    "card": "TL-2",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 18,
    "plan": "18-timeline-editing",
    "undetermined_reason": null,
@@ -15066,7 +15110,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -15082,6 +15126,7 @@
   {
    "card": "TL-3r",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 18,
    "plan": "18-timeline-editing",
    "undetermined_reason": null,
@@ -15099,7 +15144,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -15120,6 +15165,7 @@
      "property": "next_action"
     }
    ],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 18,
    "plan": "18-timeline-editing",
    "undetermined_reason": null,
@@ -15137,7 +15183,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -15153,6 +15199,7 @@
   {
    "card": "TL-3a",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 18,
    "plan": "18-timeline-editing",
    "undetermined_reason": null,
@@ -15170,7 +15217,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -15186,6 +15233,7 @@
   {
    "card": "TL-3b",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 18,
    "plan": "18-timeline-editing",
    "undetermined_reason": null,
@@ -15203,7 +15251,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -15219,6 +15267,7 @@
   {
    "card": "TL-3c",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 18,
    "plan": "18-timeline-editing",
    "undetermined_reason": null,
@@ -15236,7 +15285,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -15252,6 +15301,7 @@
   {
    "card": "TL-3d",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 18,
    "plan": "18-timeline-editing",
    "undetermined_reason": null,
@@ -15269,7 +15319,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -15285,6 +15335,7 @@
   {
    "card": "TL-4",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 18,
    "plan": "18-timeline-editing",
    "undetermined_reason": null,
@@ -15302,7 +15353,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -15318,6 +15369,7 @@
   {
    "card": "TL-5",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 18,
    "plan": "18-timeline-editing",
    "undetermined_reason": null,
@@ -15335,7 +15387,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -15351,6 +15403,7 @@
   {
    "card": "TL-5b",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 18,
    "plan": "18-timeline-editing",
    "undetermined_reason": null,
@@ -15368,7 +15421,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -15384,6 +15437,7 @@
   {
    "card": "TL-15a",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 18,
    "plan": "18-timeline-editing",
    "undetermined_reason": null,
@@ -15401,7 +15455,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -15417,6 +15471,7 @@
   {
    "card": "TL-15b",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 18,
    "plan": "18-timeline-editing",
    "undetermined_reason": null,
@@ -15434,7 +15489,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -15450,6 +15505,7 @@
   {
    "card": "TL-6",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 18,
    "plan": "18-timeline-editing",
    "undetermined_reason": null,
@@ -15467,7 +15523,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -15483,6 +15539,7 @@
   {
    "card": "TL-7",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 18,
    "plan": "18-timeline-editing",
    "undetermined_reason": null,
@@ -15500,7 +15557,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -15516,6 +15573,7 @@
   {
    "card": "TL-8",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 18,
    "plan": "18-timeline-editing",
    "undetermined_reason": null,
@@ -15533,7 +15591,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -15549,6 +15607,7 @@
   {
    "card": "TL-9",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 18,
    "plan": "18-timeline-editing",
    "undetermined_reason": null,
@@ -15566,7 +15625,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -15582,6 +15641,7 @@
   {
    "card": "TL-10",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 18,
    "plan": "18-timeline-editing",
    "undetermined_reason": null,
@@ -15599,7 +15659,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -15615,6 +15675,7 @@
   {
    "card": "TL-11",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 18,
    "plan": "18-timeline-editing",
    "undetermined_reason": null,
@@ -15632,7 +15693,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -15648,6 +15709,7 @@
   {
    "card": "TL-12",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 18,
    "plan": "18-timeline-editing",
    "undetermined_reason": null,
@@ -15665,7 +15727,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -15681,6 +15743,7 @@
   {
    "card": "TL-13a",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 18,
    "plan": "18-timeline-editing",
    "undetermined_reason": null,
@@ -15698,7 +15761,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -15714,6 +15777,7 @@
   {
    "card": "TL-13b",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 18,
    "plan": "18-timeline-editing",
    "undetermined_reason": null,
@@ -15731,7 +15795,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -15752,6 +15816,7 @@
      "property": "next_action"
     }
    ],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 18,
    "plan": "18-timeline-editing",
    "undetermined_reason": null,
@@ -15769,7 +15834,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -15785,6 +15850,7 @@
   {
    "card": "RF",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 18,
    "plan": "18-timeline-editing",
    "undetermined_reason": null,
@@ -15802,7 +15868,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -15818,6 +15884,7 @@
   {
    "card": "EX-2",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 18,
    "plan": "18-timeline-editing",
    "undetermined_reason": null,
@@ -15835,7 +15902,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -15851,6 +15918,7 @@
   {
    "card": "EX-3",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 18,
    "plan": "18-timeline-editing",
    "undetermined_reason": null,
@@ -15868,7 +15936,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -15884,6 +15952,7 @@
   {
    "card": "EX-4",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 18,
    "plan": "18-timeline-editing",
    "undetermined_reason": null,
@@ -15901,7 +15970,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -15917,6 +15986,7 @@
   {
    "card": "R2",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 18,
    "plan": "18-timeline-editing",
    "undetermined_reason": null,
@@ -15934,7 +16004,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -16280,6 +16350,7 @@
   {
    "card": "UR-15",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 30,
    "plan": "30-update-everywhere",
    "undetermined_reason": null,
@@ -16297,7 +16368,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -16322,6 +16393,7 @@
      "property": "next_action"
     }
    ],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 30,
    "plan": "30-update-everywhere",
    "undetermined_reason": null,
@@ -16339,7 +16411,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -16364,6 +16436,7 @@
      "property": "next_action"
     }
    ],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 30,
    "plan": "30-update-everywhere",
    "undetermined_reason": null,
@@ -16381,7 +16454,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -16406,6 +16479,7 @@
      "property": "next_action"
     }
    ],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 30,
    "plan": "30-update-everywhere",
    "undetermined_reason": null,
@@ -16423,7 +16497,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -16439,6 +16513,7 @@
   {
    "card": "UR-18a",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 30,
    "plan": "30-update-everywhere",
    "undetermined_reason": null,
@@ -16456,7 +16531,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -16481,6 +16556,7 @@
      "property": "next_action"
     }
    ],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 30,
    "plan": "30-update-everywhere",
    "undetermined_reason": null,
@@ -16498,7 +16574,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -16523,6 +16599,7 @@
      "property": "next_action"
     }
    ],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 30,
    "plan": "30-update-everywhere",
    "undetermined_reason": null,
@@ -16540,7 +16617,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -16561,6 +16638,7 @@
      "property": "next_action"
     }
    ],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 30,
    "plan": "30-update-everywhere",
    "undetermined_reason": null,
@@ -16578,7 +16656,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -16594,6 +16672,7 @@
   {
    "card": "LA-3",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 30,
    "plan": "30-update-everywhere",
    "undetermined_reason": null,
@@ -16611,7 +16690,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -16632,6 +16711,7 @@
      "property": "next_action"
     }
    ],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 30,
    "plan": "30-update-everywhere",
    "undetermined_reason": null,
@@ -16649,7 +16729,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -16665,6 +16745,7 @@
   {
    "card": "LA-5",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 30,
    "plan": "30-update-everywhere",
    "undetermined_reason": null,
@@ -16682,7 +16763,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -16698,6 +16779,7 @@
   {
    "card": "LA-6",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 30,
    "plan": "30-update-everywhere",
    "undetermined_reason": null,
@@ -16715,7 +16797,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -16740,6 +16822,7 @@
      "property": "next_action"
     }
    ],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 30,
    "plan": "30-update-everywhere",
    "undetermined_reason": null,
@@ -16757,7 +16840,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -16782,6 +16865,7 @@
      "property": "next_action"
     }
    ],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 30,
    "plan": "30-update-everywhere",
    "undetermined_reason": null,
@@ -16799,7 +16883,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -22287,6 +22371,7 @@
   {
    "card": "G1",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 37,
    "plan": "37-generate-time-destination",
    "undetermined_reason": null,
@@ -22304,7 +22389,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -22320,6 +22405,7 @@
   {
    "card": "G2",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 37,
    "plan": "37-generate-time-destination",
    "undetermined_reason": null,
@@ -22337,7 +22423,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -22353,6 +22439,7 @@
   {
    "card": "G3",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 37,
    "plan": "37-generate-time-destination",
    "undetermined_reason": null,
@@ -22370,7 +22457,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -22391,6 +22478,7 @@
      "property": "next_action"
     }
    ],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 37,
    "plan": "37-generate-time-destination",
    "undetermined_reason": null,
@@ -22408,7 +22496,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -22424,6 +22512,7 @@
   {
    "card": "G5",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 37,
    "plan": "37-generate-time-destination",
    "undetermined_reason": null,
@@ -22441,7 +22530,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -22457,6 +22546,7 @@
   {
    "card": "G6",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 37,
    "plan": "37-generate-time-destination",
    "undetermined_reason": null,
@@ -22474,7 +22564,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -22503,6 +22593,7 @@
      "property": "next_action"
     }
    ],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 37,
    "plan": "37-generate-time-destination",
    "undetermined_reason": null,
@@ -22520,7 +22611,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -22536,6 +22627,7 @@
   {
    "card": "MA-1",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 37,
    "plan": "37-generate-time-destination",
    "undetermined_reason": null,
@@ -22553,7 +22645,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -30878,6 +30970,7 @@
   {
    "card": "FS-0",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 75,
    "plan": "75-fast-saving",
    "undetermined_reason": null,
@@ -30895,7 +30988,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -30911,6 +31004,7 @@
   {
    "card": "FS-1",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 75,
    "plan": "75-fast-saving",
    "undetermined_reason": null,
@@ -30928,7 +31022,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -30944,6 +31038,7 @@
   {
    "card": "CC-1",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 75,
    "plan": "75-fast-saving",
    "undetermined_reason": null,
@@ -30961,7 +31056,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -30977,6 +31072,7 @@
   {
    "card": "CC-11",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 75,
    "plan": "75-fast-saving",
    "undetermined_reason": null,
@@ -30994,7 +31090,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -31010,6 +31106,7 @@
   {
    "card": "CC-9",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 75,
    "plan": "75-fast-saving",
    "undetermined_reason": null,
@@ -31027,7 +31124,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -31048,6 +31145,7 @@
      "property": "next_action"
     }
    ],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 75,
    "plan": "75-fast-saving",
    "undetermined_reason": null,
@@ -31065,7 +31163,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -31081,6 +31179,7 @@
   {
    "card": "CC-2",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 75,
    "plan": "75-fast-saving",
    "undetermined_reason": null,
@@ -31098,7 +31197,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -31119,6 +31218,7 @@
      "property": "next_action"
     }
    ],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 75,
    "plan": "75-fast-saving",
    "undetermined_reason": null,
@@ -31136,7 +31236,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -31157,6 +31257,7 @@
      "property": "next_action"
     }
    ],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 75,
    "plan": "75-fast-saving",
    "undetermined_reason": null,
@@ -31174,7 +31275,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -31190,6 +31291,7 @@
   {
    "card": "FS-5",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 75,
    "plan": "75-fast-saving",
    "undetermined_reason": null,
@@ -31207,7 +31309,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -31232,6 +31334,7 @@
      "property": "next_action"
     }
    ],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 75,
    "plan": "75-fast-saving",
    "undetermined_reason": null,
@@ -31249,7 +31352,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -31265,6 +31368,7 @@
   {
    "card": "FS-4",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 75,
    "plan": "75-fast-saving",
    "undetermined_reason": null,
@@ -31282,7 +31386,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -31303,6 +31407,7 @@
      "property": "next_action"
     }
    ],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 76,
    "plan": "76-editing-together",
    "undetermined_reason": null,
@@ -31320,7 +31425,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -31341,6 +31446,7 @@
      "property": "next_action"
     }
    ],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 76,
    "plan": "76-editing-together",
    "undetermined_reason": null,
@@ -31358,7 +31464,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -31379,6 +31485,7 @@
      "property": "next_action"
     }
    ],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 76,
    "plan": "76-editing-together",
    "undetermined_reason": null,
@@ -31396,7 +31503,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -31417,6 +31524,7 @@
      "property": "next_action"
     }
    ],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 76,
    "plan": "76-editing-together",
    "undetermined_reason": null,
@@ -31434,7 +31542,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -31450,6 +31558,7 @@
   {
    "card": "ET-4",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 76,
    "plan": "76-editing-together",
    "undetermined_reason": null,
@@ -31467,7 +31576,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -31483,6 +31592,7 @@
   {
    "card": "ET-4b",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 76,
    "plan": "76-editing-together",
    "undetermined_reason": null,
@@ -31500,7 +31610,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -31521,6 +31631,7 @@
      "property": "next_action"
     }
    ],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 76,
    "plan": "76-editing-together",
    "undetermined_reason": null,
@@ -31538,7 +31649,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -31554,6 +31665,7 @@
   {
    "card": "ET-6",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 76,
    "plan": "76-editing-together",
    "undetermined_reason": null,
@@ -31571,7 +31683,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -31587,6 +31699,7 @@
   {
    "card": "R",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 76,
    "plan": "76-editing-together",
    "undetermined_reason": null,
@@ -31604,7 +31717,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -31963,6 +32076,7 @@
   {
    "card": "IP-1",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 80,
    "plan": "80-use-media-in-place",
    "undetermined_reason": null,
@@ -31980,7 +32094,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -31996,6 +32110,7 @@
   {
    "card": "IP-2",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 80,
    "plan": "80-use-media-in-place",
    "undetermined_reason": null,
@@ -32013,7 +32128,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -32029,6 +32144,7 @@
   {
    "card": "RS1",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 80,
    "plan": "80-use-media-in-place",
    "undetermined_reason": null,
@@ -32046,7 +32162,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -32062,6 +32178,7 @@
   {
    "card": "IP-3",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 80,
    "plan": "80-use-media-in-place",
    "undetermined_reason": null,
@@ -32079,7 +32196,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -32095,6 +32212,7 @@
   {
    "card": "IP-4",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 80,
    "plan": "80-use-media-in-place",
    "undetermined_reason": null,
@@ -32112,7 +32230,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -32128,6 +32246,7 @@
   {
    "card": "IP-5",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 80,
    "plan": "80-use-media-in-place",
    "undetermined_reason": null,
@@ -32145,7 +32264,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -32161,6 +32280,7 @@
   {
    "card": "IP-6",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 80,
    "plan": "80-use-media-in-place",
    "undetermined_reason": null,
@@ -32178,7 +32298,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -32207,6 +32327,7 @@
      "property": "next_action"
     }
    ],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 80,
    "plan": "80-use-media-in-place",
    "undetermined_reason": null,
@@ -32224,7 +32345,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -34816,6 +34937,7 @@
   {
    "card": "AG-1d",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -34833,7 +34955,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -34849,6 +34971,7 @@
   {
    "card": "AG-2",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -34866,7 +34989,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -34882,6 +35005,7 @@
   {
    "card": "AG-P1",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -34899,7 +35023,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -34915,6 +35039,7 @@
   {
    "card": "AG-P1a",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -34932,7 +35057,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -34948,6 +35073,7 @@
   {
    "card": "AG-P1b",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -34965,7 +35091,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -34981,6 +35107,7 @@
   {
    "card": "AG-P1c",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -34998,7 +35125,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -35014,6 +35141,7 @@
   {
    "card": "AG-P1d",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -35031,7 +35159,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -35047,6 +35175,7 @@
   {
    "card": "AG-P1e",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -35064,7 +35193,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -35080,6 +35209,7 @@
   {
    "card": "AG-P1f",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -35097,7 +35227,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -35113,6 +35243,7 @@
   {
    "card": "AG-P2",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -35130,7 +35261,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -35146,6 +35277,7 @@
   {
    "card": "AG-P2a",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -35163,7 +35295,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -35179,6 +35311,7 @@
   {
    "card": "AG-P2b",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -35196,7 +35329,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -35212,6 +35345,7 @@
   {
    "card": "AG-A1",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -35229,7 +35363,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -35245,6 +35379,7 @@
   {
    "card": "AG-A1d",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -35262,7 +35397,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -35278,6 +35413,7 @@
   {
    "card": "AG-A2",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -35295,7 +35431,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -35311,6 +35447,7 @@
   {
    "card": "AG-A2c",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -35328,7 +35465,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -35344,6 +35481,7 @@
   {
    "card": "AG-A3",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -35361,7 +35499,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -35377,6 +35515,7 @@
   {
    "card": "AG-A3a",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -35394,7 +35533,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -35410,6 +35549,7 @@
   {
    "card": "AG-A3b",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -35427,7 +35567,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -35443,6 +35583,7 @@
   {
    "card": "AG-A5",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -35460,7 +35601,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -35476,6 +35617,7 @@
   {
    "card": "AG-A6",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -35493,7 +35635,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -35509,6 +35651,7 @@
   {
    "card": "AG-A6d",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -35526,7 +35669,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -35542,6 +35685,7 @@
   {
    "card": "AG-A7",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -35559,7 +35703,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -35575,6 +35719,7 @@
   {
    "card": "AG-A7a",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -35592,7 +35737,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -35608,6 +35753,7 @@
   {
    "card": "AG-A7b",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -35625,7 +35771,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -35641,6 +35787,7 @@
   {
    "card": "AG-A7c",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -35658,7 +35805,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -35674,6 +35821,7 @@
   {
    "card": "AG-A7e",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -35691,7 +35839,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -35740,6 +35888,7 @@
   {
    "card": "AG-A7i",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -35757,7 +35906,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -35773,6 +35922,7 @@
   {
    "card": "AG-A8",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -35790,7 +35940,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -35806,6 +35956,7 @@
   {
    "card": "AG-A9",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -35823,7 +35974,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -35839,6 +35990,7 @@
   {
    "card": "AG-A10",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -35856,7 +36008,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -35872,6 +36024,7 @@
   {
    "card": "RS1",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -35889,7 +36042,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -35905,6 +36058,7 @@
   {
    "card": "AG-B1",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -35922,7 +36076,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -35938,6 +36092,7 @@
   {
    "card": "AG-B1d1",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -35955,7 +36110,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -35971,6 +36126,7 @@
   {
    "card": "AG-B1d2",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -35988,7 +36144,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -36004,6 +36160,7 @@
   {
    "card": "AG-B2",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -36021,7 +36178,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -36037,6 +36194,7 @@
   {
    "card": "AG-B4",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -36054,7 +36212,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -36070,6 +36228,7 @@
   {
    "card": "AG-B4a",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -36087,7 +36246,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -36103,6 +36262,7 @@
   {
    "card": "AG-B5",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -36120,7 +36280,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -36136,6 +36296,7 @@
   {
    "card": "AG-B7",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -36153,7 +36314,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -36169,6 +36330,7 @@
   {
    "card": "AG-B9",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -36186,7 +36348,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -36202,6 +36364,7 @@
   {
    "card": "AG-B10",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -36219,7 +36382,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -36235,6 +36398,7 @@
   {
    "card": "AG-B11",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -36252,7 +36416,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -36268,6 +36432,7 @@
   {
    "card": "AG-B12",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -36285,7 +36450,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -36301,6 +36466,7 @@
   {
    "card": "AG-B13",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -36318,7 +36484,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -36334,6 +36500,7 @@
   {
    "card": "AG-B14",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -36351,7 +36518,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -36400,6 +36567,7 @@
   {
    "card": "AG-B15",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -36417,7 +36585,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -36433,6 +36601,7 @@
   {
    "card": "AG-B15d",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -36450,7 +36619,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -36466,6 +36635,7 @@
   {
    "card": "AG-B16",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -36483,7 +36653,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -36499,6 +36669,7 @@
   {
    "card": "AG-B16d",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -36516,7 +36687,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -36532,6 +36703,7 @@
   {
    "card": "AG-B17",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -36549,7 +36721,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -36565,6 +36737,7 @@
   {
    "card": "AG-B17d",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -36582,7 +36755,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -36598,6 +36771,7 @@
   {
    "card": "AG-B18",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -36615,7 +36789,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -36631,6 +36805,7 @@
   {
    "card": "AG-B19",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -36648,7 +36823,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -36664,6 +36839,7 @@
   {
    "card": "AG-B20",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -36681,7 +36857,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -36697,6 +36873,7 @@
   {
    "card": "AG-B21",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -36714,7 +36891,7 @@
      "retired": false
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -36730,6 +36907,7 @@
   {
    "card": "AG-B22",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -36747,7 +36925,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -36763,6 +36941,7 @@
   {
    "card": "AG-C1",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -36780,7 +36959,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -36796,6 +36975,7 @@
   {
    "card": "AG-WC-CA26",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -36813,7 +36993,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -36829,6 +37009,7 @@
   {
    "card": "AG-WC-L20",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -36846,7 +37027,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -36862,6 +37043,7 @@
   {
    "card": "AG-WC-reg",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -36879,7 +37061,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -36895,6 +37077,7 @@
   {
    "card": "AG-WC-CA21",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -36912,7 +37095,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -36928,6 +37111,7 @@
   {
    "card": "AG-WC-CA22",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -36945,7 +37129,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -36961,6 +37145,7 @@
   {
    "card": "AG-WC-CA34",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -36978,7 +37163,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -36994,6 +37179,7 @@
   {
    "card": "AG-10",
    "differences": [],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -37011,7 +37197,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -37040,6 +37226,7 @@
      "property": "next_action"
     }
    ],
+   "holder_unknown_reason": "board unresolved at the snapshot",
    "number": 91,
    "plan": "91-agent-main-green",
    "undetermined_reason": null,
@@ -37057,7 +37244,7 @@
      "retired": true
     },
     "holder": {
-     "new": null,
+     "new": "unknown",
      "retired": null
     },
     "next_action": {
@@ -39398,7 +39585,7 @@
   {
    "card": "TE-1",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:TE-1: cross-plan dependency Plan 130 AOT-1 is missing, ambiguous or not closed",
    "next_action_retired": "blocked:Plan 130 AOT-1",
@@ -39410,7 +39597,7 @@
   {
    "card": "TE-2",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:TE-2: cross-plan dependency Plan 130 AOT-3 is missing, ambiguous or not closed",
    "next_action_retired": "blocked:TE-1",
@@ -39422,7 +39609,7 @@
   {
    "card": "RS1",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:TE-2",
    "next_action_retired": "blocked:TE-2",
@@ -39434,7 +39621,7 @@
   {
    "card": "TE-3a",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:RS1",
    "next_action_retired": "blocked:RS1",
@@ -39446,7 +39633,7 @@
   {
    "card": "TE-3",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:TE-3a",
    "next_action_retired": "blocked:TE-3a",
@@ -39458,7 +39645,7 @@
   {
    "card": "TE-4a",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:TE-4a: cross-plan dependency Plan 130 AOT-4 is missing, ambiguous or not closed",
    "next_action_retired": "blocked:TE-3",
@@ -39470,7 +39657,7 @@
   {
    "card": "TE-4",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:TE-4: cross-plan dependency Plan 130 AOT-4 is missing, ambiguous or not closed",
    "next_action_retired": "blocked:TE-3",
@@ -39482,7 +39669,7 @@
   {
    "card": "TE-5a",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:TE-4a",
    "next_action_retired": "blocked:TE-4a",
@@ -39494,7 +39681,7 @@
   {
    "card": "TE-5b",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:TE-4a",
    "next_action_retired": "blocked:TE-4a",
@@ -39506,7 +39693,7 @@
   {
    "card": "TE-5",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:TE-5a",
    "next_action_retired": "blocked:TE-5a",
@@ -39518,7 +39705,7 @@
   {
    "card": "R",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:TE-5",
    "next_action_retired": "blocked:TE-5",
@@ -40082,7 +40269,7 @@
   {
    "card": "AOT-1",
    "disposition": "needs_holder_assigned",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "claimable",
    "next_action_retired": "claimable",
@@ -40094,7 +40281,7 @@
   {
    "card": "AOT-2",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:AOT-1",
    "next_action_retired": "blocked:AOT-1",
@@ -40106,7 +40293,7 @@
   {
    "card": "RS1",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:AOT-2",
    "next_action_retired": "blocked:AOT-2",
@@ -40118,7 +40305,7 @@
   {
    "card": "AOT-3",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:RS1",
    "next_action_retired": "blocked:RS1",
@@ -40130,7 +40317,7 @@
   {
    "card": "AOT-4a",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:AOT-3",
    "next_action_retired": "blocked:AOT-3",
@@ -40142,7 +40329,7 @@
   {
    "card": "AOT-4b",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:AOT-4a",
    "next_action_retired": "blocked:AOT-4a",
@@ -40154,7 +40341,7 @@
   {
    "card": "AOT-4",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:AOT-4b",
    "next_action_retired": "blocked:AOT-4b",
@@ -40166,7 +40353,7 @@
   {
    "card": "AOT-5a",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:AOT-3",
    "next_action_retired": "blocked:AOT-3",
@@ -40178,7 +40365,7 @@
   {
    "card": "AOT-5b",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:AOT-3",
    "next_action_retired": "blocked:AOT-3",
@@ -40190,7 +40377,7 @@
   {
    "card": "AOT-5c",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:AOT-5a",
    "next_action_retired": "blocked:AOT-5a",
@@ -40202,7 +40389,7 @@
   {
    "card": "AOT-5d",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:AOT-5a",
    "next_action_retired": "blocked:AOT-5a",
@@ -40214,7 +40401,7 @@
   {
    "card": "AOT-5",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:AOT-5b",
    "next_action_retired": "blocked:AOT-5b",
@@ -40226,7 +40413,7 @@
   {
    "card": "AOT-6a",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:AOT-6a: cross-plan dependency Plan 102 R is missing, ambiguous or not closed",
    "next_action_retired": "blocked:AOT-4",
@@ -40238,7 +40425,7 @@
   {
    "card": "AOT-6b",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:AOT-6b: cross-plan dependency Plan 102 R is missing, ambiguous or not closed",
    "next_action_retired": "blocked:AOT-4",
@@ -40250,7 +40437,7 @@
   {
    "card": "AOT-6c",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:AOT-6c: cross-plan dependency Plan 102 R is missing, ambiguous or not closed",
    "next_action_retired": "blocked:AOT-4",
@@ -40262,7 +40449,7 @@
   {
    "card": "AOT-6",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:AOT-6a",
    "next_action_retired": "blocked:AOT-6a",
@@ -40274,7 +40461,7 @@
   {
    "card": "R",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:AOT-6",
    "next_action_retired": "blocked:AOT-6",
@@ -40286,7 +40473,7 @@
   {
    "card": "AOT-7",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:R",
    "next_action_retired": "blocked:R",
@@ -40346,7 +40533,7 @@
   {
    "card": "SW-1",
    "disposition": "needs_holder_assigned",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "claimable",
    "next_action_retired": "claimable",
@@ -40358,7 +40545,7 @@
   {
    "card": "SW-2",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:SW-1",
    "next_action_retired": "blocked:SW-1",
@@ -40370,7 +40557,7 @@
   {
    "card": "R",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:SW-2",
    "next_action_retired": "blocked:SW-2",
@@ -40610,7 +40797,7 @@
   {
    "card": "A0",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:expected exactly one card 'R17-0'",
    "next_action_retired": "claimable",
@@ -40622,7 +40809,7 @@
   {
    "card": "RS1",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:A0",
    "next_action_retired": "blocked:A0",
@@ -40634,7 +40821,7 @@
   {
    "card": "A1",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:RS1",
    "next_action_retired": "blocked:RS1",
@@ -40646,7 +40833,7 @@
   {
    "card": "A2",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:RS1",
    "next_action_retired": "blocked:RS1",
@@ -40658,7 +40845,7 @@
   {
    "card": "A3",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:A1",
    "next_action_retired": "blocked:A1",
@@ -40670,7 +40857,7 @@
   {
    "card": "FR-1",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:expected exactly one card 'R17-0'",
    "next_action_retired": "claimable",
@@ -40682,7 +40869,7 @@
   {
    "card": "A4",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:A3",
    "next_action_retired": "blocked:A3",
@@ -40694,7 +40881,7 @@
   {
    "card": "A5",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:A3",
    "next_action_retired": "blocked:A3",
@@ -40706,7 +40893,7 @@
   {
    "card": "R",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:A4",
    "next_action_retired": "blocked:A4",
@@ -40718,7 +40905,7 @@
   {
    "card": "TL-1",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:TL-1: cross-plan dependency Plan 63 CC-3 is missing, ambiguous or not closed",
    "next_action_retired": "blocked:Plan 63 CC-3",
@@ -40730,7 +40917,7 @@
   {
    "card": "RS1b",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:RS1b: cross-plan dependency Plan 63 R0 is missing, ambiguous or not closed",
    "next_action_retired": "blocked:TL-1",
@@ -40742,7 +40929,7 @@
   {
    "card": "TL-2",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:RS1b",
    "next_action_retired": "blocked:RS1b",
@@ -40754,7 +40941,7 @@
   {
    "card": "TL-3r",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:RS1b",
    "next_action_retired": "blocked:RS1b",
@@ -40766,7 +40953,7 @@
   {
    "card": "TL-3e",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:TL-3e: cross-plan dependency Plan 63 CC-15 is missing, ambiguous or not closed",
    "next_action_retired": "blocked:TL-3r",
@@ -40778,7 +40965,7 @@
   {
    "card": "TL-3a",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:TL-3r",
    "next_action_retired": "blocked:TL-3r",
@@ -40790,7 +40977,7 @@
   {
    "card": "TL-3b",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:TL-3r",
    "next_action_retired": "blocked:TL-3r",
@@ -40802,7 +40989,7 @@
   {
    "card": "TL-3c",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:TL-3r",
    "next_action_retired": "blocked:TL-3r",
@@ -40814,7 +41001,7 @@
   {
    "card": "TL-3d",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:TL-3r",
    "next_action_retired": "blocked:TL-3r",
@@ -40826,7 +41013,7 @@
   {
    "card": "TL-4",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:RS1b",
    "next_action_retired": "blocked:RS1b",
@@ -40838,7 +41025,7 @@
   {
    "card": "TL-5",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:RS1b",
    "next_action_retired": "blocked:RS1b",
@@ -40850,7 +41037,7 @@
   {
    "card": "TL-5b",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:TL-5",
    "next_action_retired": "blocked:TL-5",
@@ -40862,7 +41049,7 @@
   {
    "card": "TL-15a",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:RS1b",
    "next_action_retired": "blocked:RS1b",
@@ -40874,7 +41061,7 @@
   {
    "card": "TL-15b",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:TL-15a",
    "next_action_retired": "blocked:TL-15a",
@@ -40886,7 +41073,7 @@
   {
    "card": "TL-6",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:TL-3b",
    "next_action_retired": "blocked:TL-3b",
@@ -40898,7 +41085,7 @@
   {
    "card": "TL-7",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:TL-3b",
    "next_action_retired": "blocked:TL-3b",
@@ -40910,7 +41097,7 @@
   {
    "card": "TL-8",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:TL-3a",
    "next_action_retired": "blocked:TL-3a",
@@ -40922,7 +41109,7 @@
   {
    "card": "TL-9",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:TL-5",
    "next_action_retired": "blocked:TL-5",
@@ -40934,7 +41121,7 @@
   {
    "card": "TL-10",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:TL-3d",
    "next_action_retired": "blocked:TL-3d",
@@ -40946,7 +41133,7 @@
   {
    "card": "TL-11",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:TL-5",
    "next_action_retired": "blocked:TL-5",
@@ -40958,7 +41145,7 @@
   {
    "card": "TL-12",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:TL-6",
    "next_action_retired": "blocked:TL-6",
@@ -40970,7 +41157,7 @@
   {
    "card": "TL-13a",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:RS1b",
    "next_action_retired": "blocked:RS1b",
@@ -40982,7 +41169,7 @@
   {
    "card": "TL-13b",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:TL-13a",
    "next_action_retired": "blocked:TL-13a",
@@ -40994,7 +41181,7 @@
   {
    "card": "EX-P",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:EX-P: cross-plan dependency Plan 63 CC-13 is missing, ambiguous or not closed",
    "next_action_retired": "blocked:TL-3r",
@@ -41006,7 +41193,7 @@
   {
    "card": "RF",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:TL-1",
    "next_action_retired": "blocked:TL-1",
@@ -41018,7 +41205,7 @@
   {
    "card": "EX-2",
    "disposition": "needs_holder_assigned",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "claimable",
    "next_action_retired": "claimable",
@@ -41030,7 +41217,7 @@
   {
    "card": "EX-3",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:EX-2",
    "next_action_retired": "blocked:EX-2",
@@ -41042,7 +41229,7 @@
   {
    "card": "EX-4",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:EX-2",
    "next_action_retired": "blocked:EX-2",
@@ -41054,7 +41241,7 @@
   {
    "card": "R2",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:EX-2",
    "next_action_retired": "blocked:EX-2",
@@ -41150,7 +41337,7 @@
   {
    "card": "UR-15",
    "disposition": "needs_holder_assigned",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "claimable",
    "next_action_retired": "claimable",
@@ -41162,7 +41349,7 @@
   {
    "card": "UR-16a",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:UR-16a: cross-plan dependency Plan 29 UR-10: task table contains a malformed row",
    "next_action_retired": "claimable",
@@ -41174,7 +41361,7 @@
   {
    "card": "UR-16b",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:UR-16b: cross-plan dependency Plan 29 UR-11: task table contains a malformed row",
    "next_action_retired": "claimable",
@@ -41186,7 +41373,7 @@
   {
    "card": "UR-17",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:UR-17: cross-plan dependency Plan 29 UR-1: task table contains a malformed row",
    "next_action_retired": "claimable",
@@ -41198,7 +41385,7 @@
   {
    "card": "UR-18a",
    "disposition": "needs_holder_assigned",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "claimable",
    "next_action_retired": "claimable",
@@ -41210,7 +41397,7 @@
   {
    "card": "UR-18b",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:UR-18b: cross-plan dependency Plan 29 UR-9: task table contains a malformed row",
    "next_action_retired": "claimable",
@@ -41222,7 +41409,7 @@
   {
    "card": "LA-1",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:LA-1: cross-plan dependency Plan 29 UR-15: task table contains a malformed row",
    "next_action_retired": "claimable",
@@ -41234,7 +41421,7 @@
   {
    "card": "LA-2",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:expected exactly one card 'UR-15l-2'",
    "next_action_retired": "blocked:LA-1",
@@ -41246,7 +41433,7 @@
   {
    "card": "LA-3",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:LA-1",
    "next_action_retired": "blocked:LA-1",
@@ -41258,7 +41445,7 @@
   {
    "card": "LA-4",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:expected exactly one card 'UR-15l-2'",
    "next_action_retired": "blocked:Plan 30 UR-16b/UR-17",
@@ -41270,7 +41457,7 @@
   {
    "card": "LA-5",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:LA-1",
    "next_action_retired": "blocked:LA-1",
@@ -41282,7 +41469,7 @@
   {
    "card": "LA-6",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:LA-1",
    "next_action_retired": "blocked:LA-1",
@@ -41294,7 +41481,7 @@
   {
    "card": "LA-7",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:expected exactly one card 'UR-15l-2'",
    "next_action_retired": "claimable",
@@ -41306,7 +41493,7 @@
   {
    "card": "UR-R",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:LA-1",
    "next_action_retired": "claimable",
@@ -41834,7 +42021,7 @@
   {
    "card": "G1",
    "disposition": "needs_holder_assigned",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "claimable",
    "next_action_retired": "claimable",
@@ -41846,7 +42033,7 @@
   {
    "card": "G2",
    "disposition": "needs_holder_assigned",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "claimable",
    "next_action_retired": "claimable",
@@ -41858,7 +42045,7 @@
   {
    "card": "G3",
    "disposition": "needs_holder_assigned",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "claimable",
    "next_action_retired": "claimable",
@@ -41870,7 +42057,7 @@
   {
    "card": "G4",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:G4: cross-plan dependency Plan 32 T6 is missing, ambiguous or not closed",
    "next_action_retired": "blocked:G2",
@@ -41882,7 +42069,7 @@
   {
    "card": "G5",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:G4",
    "next_action_retired": "blocked:G4",
@@ -41894,7 +42081,7 @@
   {
    "card": "G6",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:G5",
    "next_action_retired": "blocked:G5",
@@ -41906,7 +42093,7 @@
   {
    "card": "R",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:G1",
    "next_action_retired": "claimable",
@@ -41918,7 +42105,7 @@
   {
    "card": "MA-1",
    "disposition": "needs_holder_assigned",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "claimable",
    "next_action_retired": "claimable",
@@ -42830,7 +43017,7 @@
   {
    "card": "FS-0",
    "disposition": "needs_holder_assigned",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "claimable",
    "next_action_retired": "claimable",
@@ -42842,7 +43029,7 @@
   {
    "card": "FS-1",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:FS-0",
    "next_action_retired": "blocked:FS-0",
@@ -42854,7 +43041,7 @@
   {
    "card": "CC-1",
    "disposition": "needs_holder_assigned",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "claimable",
    "next_action_retired": "claimable",
@@ -42866,7 +43053,7 @@
   {
    "card": "CC-11",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:CC-1",
    "next_action_retired": "blocked:CC-1",
@@ -42878,7 +43065,7 @@
   {
    "card": "CC-9",
    "disposition": "needs_holder_assigned",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "claimable",
    "next_action_retired": "claimable",
@@ -42890,7 +43077,7 @@
   {
    "card": "FS-2",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:FS-2: cross-plan dependency Plan 63 CC-4 is missing, ambiguous or not closed",
    "next_action_retired": "blocked:CC-1",
@@ -42902,7 +43089,7 @@
   {
    "card": "CC-2",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:CC-1",
    "next_action_retired": "blocked:CC-1",
@@ -42914,7 +43101,7 @@
   {
    "card": "FS-3a",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:FS-3a: cross-plan dependency Plan 63 CC-3 is missing, ambiguous or not closed",
    "next_action_retired": "blocked:FS-0",
@@ -42926,7 +43113,7 @@
   {
    "card": "FS-3b",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:FS-3b: cross-plan dependency Plan 63 CC-3 is missing, ambiguous or not closed",
    "next_action_retired": "blocked:FS-3a",
@@ -42938,7 +43125,7 @@
   {
    "card": "FS-5",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:FS-3a",
    "next_action_retired": "blocked:FS-3a",
@@ -42950,7 +43137,7 @@
   {
    "card": "FS-6",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:FS-6: cross-plan dependency Plan 63 CC-13 is missing, ambiguous or not closed",
    "next_action_retired": "claimable",
@@ -42962,7 +43149,7 @@
   {
    "card": "FS-4",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:FS-3b",
    "next_action_retired": "blocked:FS-3b",
@@ -42974,7 +43161,7 @@
   {
    "card": "ET-0",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:ET-0: cross-plan dependency Plan 63 CC-4 is missing, ambiguous or not closed",
    "next_action_retired": "blocked:Plan 63 CC-4",
@@ -42986,7 +43173,7 @@
   {
    "card": "ET-1",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:ET-1: cross-plan dependency Plan 63 CC-16 is missing, ambiguous or not closed",
    "next_action_retired": "blocked:Plan 63 CC-16",
@@ -42998,7 +43185,7 @@
   {
    "card": "ET-2",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:ET-2: cross-plan dependency Plan 63 CC-5b is missing, ambiguous or not closed",
    "next_action_retired": "blocked:Plan 63 CC-5b",
@@ -43010,7 +43197,7 @@
   {
    "card": "ET-3",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:ET-3: cross-plan dependency Plan 63 CC-5b is missing, ambiguous or not closed",
    "next_action_retired": "blocked:ET-0",
@@ -43022,7 +43209,7 @@
   {
    "card": "ET-4",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:ET-2",
    "next_action_retired": "blocked:ET-2",
@@ -43034,7 +43221,7 @@
   {
    "card": "ET-4b",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:ET-3",
    "next_action_retired": "blocked:ET-3",
@@ -43046,7 +43233,7 @@
   {
    "card": "ET-5",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:ET-5: cross-plan dependency Plan 63 CC-4b is missing, ambiguous or not closed",
    "next_action_retired": "blocked:Plan 63 CC-4b",
@@ -43058,7 +43245,7 @@
   {
    "card": "ET-6",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:ET-1",
    "next_action_retired": "blocked:ET-1",
@@ -43070,7 +43257,7 @@
   {
    "card": "R",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:ET-1",
    "next_action_retired": "blocked:ET-1",
@@ -43106,7 +43293,7 @@
   {
    "card": "IP-1",
    "disposition": "needs_holder_assigned",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "claimable",
    "next_action_retired": "claimable",
@@ -43118,7 +43305,7 @@
   {
    "card": "IP-2",
    "disposition": "needs_holder_assigned",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "claimable",
    "next_action_retired": "claimable",
@@ -43130,7 +43317,7 @@
   {
    "card": "RS1",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:IP-2",
    "next_action_retired": "blocked:IP-2",
@@ -43142,7 +43329,7 @@
   {
    "card": "IP-3",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:RS1",
    "next_action_retired": "blocked:RS1",
@@ -43154,7 +43341,7 @@
   {
    "card": "IP-4",
    "disposition": "needs_holder_assigned",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "claimable",
    "next_action_retired": "claimable",
@@ -43166,7 +43353,7 @@
   {
    "card": "IP-5",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:IP-1",
    "next_action_retired": "blocked:IP-1",
@@ -43178,7 +43365,7 @@
   {
    "card": "IP-6",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:IP-1",
    "next_action_retired": "blocked:IP-1",
@@ -43190,7 +43377,7 @@
   {
    "card": "R",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:IP-1",
    "next_action_retired": "claimable",
@@ -43574,7 +43761,7 @@
   {
    "card": "AG-1d",
    "disposition": "needs_holder_assigned",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "claimable",
    "next_action_retired": "claimable",
@@ -43586,7 +43773,7 @@
   {
    "card": "AG-2",
    "disposition": "needs_holder_assigned",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "claimable",
    "next_action_retired": "claimable",
@@ -43598,7 +43785,7 @@
   {
    "card": "AG-P1",
    "disposition": "needs_holder_assigned",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "claimable",
    "next_action_retired": "claimable",
@@ -43610,7 +43797,7 @@
   {
    "card": "AG-P1a",
    "disposition": "needs_holder_assigned",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "claimable",
    "next_action_retired": "claimable",
@@ -43622,7 +43809,7 @@
   {
    "card": "AG-P1b",
    "disposition": "needs_holder_assigned",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "claimable",
    "next_action_retired": "claimable",
@@ -43634,7 +43821,7 @@
   {
    "card": "AG-P1c",
    "disposition": "needs_holder_assigned",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "claimable",
    "next_action_retired": "claimable",
@@ -43646,7 +43833,7 @@
   {
    "card": "AG-P1d",
    "disposition": "needs_holder_assigned",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "claimable",
    "next_action_retired": "claimable",
@@ -43658,7 +43845,7 @@
   {
    "card": "AG-P1e",
    "disposition": "needs_holder_assigned",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "claimable",
    "next_action_retired": "claimable",
@@ -43670,7 +43857,7 @@
   {
    "card": "AG-P1f",
    "disposition": "needs_holder_assigned",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "claimable",
    "next_action_retired": "claimable",
@@ -43682,7 +43869,7 @@
   {
    "card": "AG-P2",
    "disposition": "needs_holder_assigned",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "claimable",
    "next_action_retired": "claimable",
@@ -43694,7 +43881,7 @@
   {
    "card": "AG-P2a",
    "disposition": "needs_holder_assigned",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "claimable",
    "next_action_retired": "claimable",
@@ -43706,7 +43893,7 @@
   {
    "card": "AG-P2b",
    "disposition": "needs_holder_assigned",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "claimable",
    "next_action_retired": "claimable",
@@ -43718,7 +43905,7 @@
   {
    "card": "AG-A1",
    "disposition": "needs_holder_assigned",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "claimable",
    "next_action_retired": "claimable",
@@ -43730,7 +43917,7 @@
   {
    "card": "AG-A1d",
    "disposition": "needs_holder_assigned",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "claimable",
    "next_action_retired": "claimable",
@@ -43742,7 +43929,7 @@
   {
    "card": "AG-A2",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:AG-A1",
    "next_action_retired": "blocked:AG-A1",
@@ -43754,7 +43941,7 @@
   {
    "card": "AG-A2c",
    "disposition": "needs_holder_assigned",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "claimable",
    "next_action_retired": "claimable",
@@ -43766,7 +43953,7 @@
   {
    "card": "AG-A3",
    "disposition": "needs_holder_assigned",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "claimable",
    "next_action_retired": "claimable",
@@ -43778,7 +43965,7 @@
   {
    "card": "AG-A3a",
    "disposition": "needs_holder_assigned",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "claimable",
    "next_action_retired": "claimable",
@@ -43790,7 +43977,7 @@
   {
    "card": "AG-A3b",
    "disposition": "needs_holder_assigned",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "claimable",
    "next_action_retired": "claimable",
@@ -43802,7 +43989,7 @@
   {
    "card": "AG-A5",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:AG-P1",
    "next_action_retired": "blocked:AG-P1",
@@ -43814,7 +44001,7 @@
   {
    "card": "AG-A6",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:AG-A6d",
    "next_action_retired": "blocked:AG-A6d",
@@ -43826,7 +44013,7 @@
   {
    "card": "AG-A6d",
    "disposition": "needs_holder_assigned",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "claimable",
    "next_action_retired": "claimable",
@@ -43838,7 +44025,7 @@
   {
    "card": "AG-A7",
    "disposition": "needs_holder_assigned",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "claimable",
    "next_action_retired": "claimable",
@@ -43850,7 +44037,7 @@
   {
    "card": "AG-A7a",
    "disposition": "needs_holder_assigned",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "claimable",
    "next_action_retired": "claimable",
@@ -43862,7 +44049,7 @@
   {
    "card": "AG-A7b",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:AG-A7a",
    "next_action_retired": "blocked:AG-A7a",
@@ -43874,7 +44061,7 @@
   {
    "card": "AG-A7c",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:AG-A7a",
    "next_action_retired": "blocked:AG-A7a",
@@ -43886,7 +44073,7 @@
   {
    "card": "AG-A7e",
    "disposition": "needs_holder_assigned",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "claimable",
    "next_action_retired": "claimable",
@@ -43898,7 +44085,7 @@
   {
    "card": "AG-A7i",
    "disposition": "needs_holder_assigned",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "claimable",
    "next_action_retired": "claimable",
@@ -43910,7 +44097,7 @@
   {
    "card": "AG-A8",
    "disposition": "needs_holder_assigned",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "claimable",
    "next_action_retired": "claimable",
@@ -43922,7 +44109,7 @@
   {
    "card": "AG-A9",
    "disposition": "needs_holder_assigned",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "claimable",
    "next_action_retired": "claimable",
@@ -43934,7 +44121,7 @@
   {
    "card": "AG-A10",
    "disposition": "needs_holder_assigned",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "claimable",
    "next_action_retired": "claimable",
@@ -43946,7 +44133,7 @@
   {
    "card": "RS1",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:AG-A8",
    "next_action_retired": "blocked:AG-A8",
@@ -43958,7 +44145,7 @@
   {
    "card": "AG-B1",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:AG-B1d1",
    "next_action_retired": "blocked:AG-B1d1",
@@ -43970,7 +44157,7 @@
   {
    "card": "AG-B1d1",
    "disposition": "needs_holder_assigned",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "claimable",
    "next_action_retired": "claimable",
@@ -43982,7 +44169,7 @@
   {
    "card": "AG-B1d2",
    "disposition": "needs_holder_assigned",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "claimable",
    "next_action_retired": "claimable",
@@ -43994,7 +44181,7 @@
   {
    "card": "AG-B2",
    "disposition": "needs_holder_assigned",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "claimable",
    "next_action_retired": "claimable",
@@ -44006,7 +44193,7 @@
   {
    "card": "AG-B4",
    "disposition": "needs_holder_assigned",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "claimable",
    "next_action_retired": "claimable",
@@ -44018,7 +44205,7 @@
   {
    "card": "AG-B4a",
    "disposition": "needs_holder_assigned",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "claimable",
    "next_action_retired": "claimable",
@@ -44030,7 +44217,7 @@
   {
    "card": "AG-B5",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:AG-A5",
    "next_action_retired": "blocked:AG-A5",
@@ -44042,7 +44229,7 @@
   {
    "card": "AG-B7",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:AG-A1",
    "next_action_retired": "blocked:AG-A1",
@@ -44054,7 +44241,7 @@
   {
    "card": "AG-B9",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:AG-A3",
    "next_action_retired": "blocked:AG-A3",
@@ -44066,7 +44253,7 @@
   {
    "card": "AG-B10",
    "disposition": "needs_holder_assigned",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "claimable",
    "next_action_retired": "claimable",
@@ -44078,7 +44265,7 @@
   {
    "card": "AG-B11",
    "disposition": "needs_holder_assigned",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "claimable",
    "next_action_retired": "claimable",
@@ -44090,7 +44277,7 @@
   {
    "card": "AG-B12",
    "disposition": "needs_holder_assigned",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "claimable",
    "next_action_retired": "claimable",
@@ -44102,7 +44289,7 @@
   {
    "card": "AG-B13",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:AG-A2",
    "next_action_retired": "blocked:AG-A2",
@@ -44114,7 +44301,7 @@
   {
    "card": "AG-B14",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:AG-A9",
    "next_action_retired": "blocked:AG-A9",
@@ -44126,7 +44313,7 @@
   {
    "card": "AG-B15",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:AG-B15d",
    "next_action_retired": "blocked:AG-B15d",
@@ -44138,7 +44325,7 @@
   {
    "card": "AG-B15d",
    "disposition": "needs_holder_assigned",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "claimable",
    "next_action_retired": "claimable",
@@ -44150,7 +44337,7 @@
   {
    "card": "AG-B16",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:AG-B16d",
    "next_action_retired": "blocked:AG-B16d",
@@ -44162,7 +44349,7 @@
   {
    "card": "AG-B16d",
    "disposition": "needs_holder_assigned",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "claimable",
    "next_action_retired": "claimable",
@@ -44174,7 +44361,7 @@
   {
    "card": "AG-B17",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:AG-B17d",
    "next_action_retired": "blocked:AG-B17d",
@@ -44186,7 +44373,7 @@
   {
    "card": "AG-B17d",
    "disposition": "needs_holder_assigned",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "claimable",
    "next_action_retired": "claimable",
@@ -44198,7 +44385,7 @@
   {
    "card": "AG-B18",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:AG-A2",
    "next_action_retired": "blocked:AG-A2",
@@ -44210,7 +44397,7 @@
   {
    "card": "AG-B19",
    "disposition": "needs_holder_assigned",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "claimable",
    "next_action_retired": "claimable",
@@ -44222,7 +44409,7 @@
   {
    "card": "AG-B20",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:AG-A2",
    "next_action_retired": "blocked:AG-A2",
@@ -44234,7 +44421,7 @@
   {
    "card": "AG-B21",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:AG-A6",
    "next_action_retired": "blocked:AG-A6",
@@ -44246,7 +44433,7 @@
   {
    "card": "AG-B22",
    "disposition": "needs_holder_assigned",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "claimable",
    "next_action_retired": "claimable",
@@ -44258,7 +44445,7 @@
   {
    "card": "AG-C1",
    "disposition": "needs_holder_assigned",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "claimable",
    "next_action_retired": "claimable",
@@ -44270,7 +44457,7 @@
   {
    "card": "AG-WC-CA26",
    "disposition": "needs_holder_assigned",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "claimable",
    "next_action_retired": "claimable",
@@ -44282,7 +44469,7 @@
   {
    "card": "AG-WC-L20",
    "disposition": "needs_holder_assigned",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "claimable",
    "next_action_retired": "claimable",
@@ -44294,7 +44481,7 @@
   {
    "card": "AG-WC-reg",
    "disposition": "needs_holder_assigned",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "claimable",
    "next_action_retired": "claimable",
@@ -44306,7 +44493,7 @@
   {
    "card": "AG-WC-CA21",
    "disposition": "needs_holder_assigned",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "claimable",
    "next_action_retired": "claimable",
@@ -44318,7 +44505,7 @@
   {
    "card": "AG-WC-CA22",
    "disposition": "needs_holder_assigned",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "claimable",
    "next_action_retired": "claimable",
@@ -44330,7 +44517,7 @@
   {
    "card": "AG-WC-CA34",
    "disposition": "needs_holder_assigned",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "claimable",
    "next_action_retired": "claimable",
@@ -44342,7 +44529,7 @@
   {
    "card": "AG-10",
    "disposition": "needs_holder_assigned",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "claimable",
    "next_action_retired": "claimable",
@@ -44354,7 +44541,7 @@
   {
    "card": "R",
    "disposition": "needs_records_normalised_first",
-   "holder_new": null,
+   "holder_new": "unknown",
    "holder_retired": null,
    "next_action_new": "blocked:AG-1d",
    "next_action_retired": "claimable",
@@ -44428,6 +44615,24 @@
   "explained: holder evidence bases differ (retired record text vs new reader board-derived, board empty locally)": 9,
   "explained: propagation of the closed/holder difference above": 106,
   "retired reader is wrong": 20
+ },
+ "holder_encoding": {
+  "cards_marked_unknown": 187,
+  "closed_cards_on_unresolved_plans_kept_null": 10,
+  "null": "No holder. Both readers report none. This is so for every closed card, and for an open card on a resolved board that records no holder.",
+  "unknown": "Holder not read. The card is open and sits on one of the ten plans whose board was unresolved at the snapshot, because its board title did not resolve and the GitHub title search timed out. No board-backed holder could be read for it. Each such card carries holder_unknown_reason.",
+  "unresolved_plans": [
+   "102-one-timeline-engine",
+   "130-adopt-open-timeline-format",
+   "135-release-18-friction-sweep",
+   "18-timeline-editing",
+   "30-update-everywhere",
+   "37-generate-time-destination",
+   "75-fast-saving",
+   "76-editing-together",
+   "80-use-media-in-place",
+   "91-agent-main-green"
+  ]
  },
  "per_property": {
   "closed": {
