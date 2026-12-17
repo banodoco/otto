@@ -69,3 +69,52 @@ Release: Otto tag `v0.5.0`, commit
   `repair/declared-transitions/DT-7`.
 
 Signed: transitions-dispatch-manager (records execution, merges nothing)
+
+## Migration addendum — astrid-dev selects the canonical declaration (17 Dec)
+
+Per Lead ruling #174/7790998739 item 1 (records GO-02 #131/7792939225
+after three route-X preflight refusals), executed by the dispatcher:
+
+- PR #5028 gained, on branch `dt-7-pin-v0.5.0` (new head
+  `6157b9163576903d9ae054cea7abf7eae1c67928`): the `lane` record kind
+  (form: root `releases`, files `*/briefs/*.md`, reader `adapter`, plus
+  its `[ids.lane]` policy `[a-z0-9][a-z0-9-]*` — lane briefs exist at
+  `releases/15/briefs/`, `releases/16/briefs/`); relations `has-lane`
+  and `includes-project` field-equal to the package's
+  `templates/delivery/declarations.toml`; and `pipelines/delivery.toml`
+  replaced with the package's own content unedited (astrid-dev's prior
+  custom pipeline file is preserved in the PR diff history). No other
+  declaration, script or test changed. The lane kind/id-policy additions
+  follow from the selection (guard requires kind `lane` declared;
+  workspace config requires an ID policy per kind).
+- CI rerun on the exact new head (run 49960870957): the
+  `delivery-guards-active` error is gone (selection accepted).
+  Remaining failures, sorted per the ruling:
+  1. `delivery-invariants` ×4 — `releases/{12,13,14,16}.md` State
+     `Final` is not in the canonical STATES vocabulary. Astrid-dev
+     configuration following from the selection; normalising those
+     four State lines is the named fix, outside this packet's named
+     files, so not done here.
+  2. Documentation-test shards (all 6; shard 0 failures=37) —
+     dry-runs fail with `_api() missing 1 required keyword-only
+     argument: 'credentials'`. Identical before the selection edits
+     (run 49932683841): follows from the pin bump itself (the 0.5.0
+     package calls consumer `_api` with a credentials kwarg the legacy
+     astrid-dev adapter lacks — the adaptation DT-5's trial made).
+     Posted on #174 at once (7794020498) as a possible TD repair row
+     vs DT-5-landing sequencing question for the Lead. No script was
+     changed under this packet.
+- PR #5028 remains unmerged at the new head pending that ruling.
+  Astrid Marketing's landing (#29) is merged and unaffected.
+
+Signed: transitions-dispatch-manager (records execution, merges nothing)
+
+**Addendum (invariants sorting, 17 Dec):** the four `delivery-invariants`
+errors are not a one-line consumer fix. Renaming State `Final` →
+`Released` locally clears the package invariant but breaks astrid-dev's
+own `dev-record-contracts` ("State must be Draft or Final") and flips
+release-carry semantics (16/17 errors). The trial edits were reverted;
+PR #5028 stays at `6157b91`. Sorted as a package-candidate (STATES
+vocabulary compat) vs DT-8-scope consumer migration, posted on
+#174/7794078034 for the Lead's ruling. The `_api` credentials candidate
+(#174/7794020498) stands independently.
