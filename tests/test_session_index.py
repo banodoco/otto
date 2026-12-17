@@ -261,6 +261,14 @@ class ManifestIdentityTests(unittest.TestCase):
         self.assertIsNone(index.attempt_for_invocation("old"))
         self.assertIsNone(index.attempt_for_invocation("new"))
 
+    def test_declared_invocation_cannot_import_another_tasks_usage(self):
+        record = manifest(invocations=["inv-1"])
+        foreign = usage_event(invocation_id="inv-1", run="foreign-run", task="other/T-1")
+        index = session_index.build_index([record], [foreign])
+        self.assertTrue(index.errors)
+        self.assertIsNone(index.attempt_for_invocation("inv-1"))
+        self.assertNotIn("inv-1", index.attempts[0].invocation_ids)
+
     def test_conflicting_same_sequence_is_refused(self):
         first = manifest(sequence=1, invocations=["a"])
         second = manifest(sequence=1, invocations=["b"])

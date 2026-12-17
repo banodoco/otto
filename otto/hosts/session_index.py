@@ -425,7 +425,16 @@ def build_index(manifest_entries, usage_events=(), *, usage_errors=()):
     for event in effective:
         invocation = event["invocation_id"]
         receipts[invocation] = event
-        if invocation in owners or any(inv == invocation for inv, _ in ambiguous):
+        if invocation in owners:
+            identity = identities[owners[invocation]]
+            if (event.get("run") != identity["run"] or event.get("task") != identity["task"]
+                    or (event.get("host_binding") and identity["host_binding"]
+                        and event["host_binding"] != identity["host_binding"])):
+                errors.append(f"usage identity conflicts with manifest for invocation {invocation}")
+                del owners[invocation]
+                ambiguous.append((invocation, ()))
+            continue
+        if any(inv == invocation for inv, _ in ambiguous):
             continue
         candidates = _join_candidates(identities, event)
         if not candidates:
