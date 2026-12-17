@@ -304,6 +304,23 @@ def assess(observations: Iterable[Observation], *, now: float,
             evidence=evidence,
         )
 
+    # Absolute deadline: only explicit launch terms permit a stop.
+    deadline = latest.get(Source.DEADLINE)
+    if deadline is not None and deadline.event_at is not None and now >= deadline.event_at:
+        if deadline.state == Deadline.AUTHORIZED:
+            return WorkerHealth(
+                HealthState.EXPIRED,
+                reason="absolute cancellation deadline reached under explicit launch terms",
+                next_mover="the independent expiry handler",
+                may_terminate=True,
+                evidence=evidence,
+            )
+        return _unknown(
+            "absolute cancellation deadline passed but no launch authorisation is recorded",
+            evidence=evidence,
+            notes=("a worker cannot authorise its own cancellation",),
+        )
+
     # A declared wait preserves the worker until its authorised deadline.
     role_wait = latest.get(Source.ROLE_WAIT)
     if role_wait is not None and role_wait.state == RoleWait.WAITING:
@@ -331,23 +348,6 @@ def assess(observations: Iterable[Observation], *, now: float,
             "child reports running but the provider reports stopped",
             evidence=evidence,
             notes=("conflicting independent observations",),
-        )
-
-    # Absolute deadline: only explicit launch terms permit a stop.
-    deadline = latest.get(Source.DEADLINE)
-    if deadline is not None and deadline.event_at is not None and now >= deadline.event_at:
-        if deadline.state == Deadline.AUTHORIZED:
-            return WorkerHealth(
-                HealthState.EXPIRED,
-                reason="absolute cancellation deadline reached under explicit launch terms",
-                next_mover="the independent expiry handler",
-                may_terminate=True,
-                evidence=evidence,
-            )
-        return _unknown(
-            "absolute cancellation deadline passed but no launch authorisation is recorded",
-            evidence=evidence,
-            notes=("a worker cannot authorise its own cancellation",),
         )
 
     task = latest.get(Source.TASK)

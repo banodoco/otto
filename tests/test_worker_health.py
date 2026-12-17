@@ -330,6 +330,23 @@ class IdleAndDeadlineTests(unittest.TestCase):
         self.assertEqual(verdict.state, HealthState.QUIET)
         self.assertFalse(verdict.may_terminate)
 
+    def test_deadline_takes_precedence_over_waits_and_tools(self):
+        for waiting in (role_wait(RoleWait.WAITING, NOW),
+                        tool(Tool.IN_PROGRESS, NOW)):
+            with self.subTest(source=waiting.source):
+                expired = assess([
+                    child(Child.RUNNING, NOW), waiting,
+                    deadline(Deadline.AUTHORIZED, NOW, NOW),
+                ], now=NOW)
+                self.assertEqual(expired.state, HealthState.EXPIRED)
+                self.assertTrue(expired.may_terminate)
+                unauthorized = assess([
+                    child(Child.RUNNING, NOW), waiting,
+                    deadline(Deadline.UNAUTHORIZED, NOW, NOW),
+                ], now=NOW)
+                self.assertEqual(unauthorized.state, HealthState.UNKNOWN)
+                self.assertFalse(unauthorized.may_terminate)
+
     def test_unauthorised_deadline_is_unknown(self):
         verdict = assess([
             child(Child.RUNNING, NOW),
