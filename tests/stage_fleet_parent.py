@@ -64,6 +64,8 @@ def exercise(stage, revision, root, stack, owner):
     import fleet
     import queue_launch as writer
     from scripts import fleet_parent as fp
+    from scripts.fleet_board import event_pin
+    from scripts.fleet_owner import publish_reviewed
     from scripts import otto_dev_dispatch as dev
     from otto.dispatch_capacity import _hash
     from otto.dispatch_execution import enable_execution_receipts,occupied
@@ -85,10 +87,17 @@ def exercise(stage, revision, root, stack, owner):
         file.write_text(body)
         file.chmod(0o700)
     os.environ['PATH'] = str(root/'bin')+':/usr/bin:/bin'
+    anchors = {}
+    for number,board in ((1,174),(2,422),(301,425),(302,422),(303,174)):
+        event=t.event(number,'Reviewed fixture receipt '+str(number))
+        for key in ('issue_url','html_url'):
+            event[key]=event[key].replace('/424','/'+str(board))
+        t.notes[number]=event
+        anchors[number]=event_pin(event,board)
     with sqlite3.connect(control/'dispatchers.sqlite3') as db:
         db.execute('CREATE TABLE bindings(role,generation,session,pid,started,handoff,PRIMARY KEY(role,generation))')
         db.execute('INSERT INTO bindings VALUES (?,?,?,?,?,?)',
-                   (ROLE,4,sid,proc.pid,'Wed Dec 16 01:02:03 2026','fixture'))
+                   (ROLE,4,sid,proc.pid,'Wed Dec 16 01:02:03 2026',t.notes[301]['html_url']))
     journal = control/'author-handoffs.sqlite3'
     journal.touch()
     store = HandoffIndex(journal)
@@ -121,6 +130,7 @@ def exercise(stage, revision, root, stack, owner):
         digest = t.digests[f'task:shared-github-reads/GH-{n}']
         shutil.copyfile(root/f'p-{n}',run/'packets'/(digest+'.json'))
     pins = dict(source='owner',base=base) if owner else dict(uid=0,base=base)
+    pins['handoff']=anchors[301]
     for name in ('fleet','queue_launch'):
         pins[name+'_sha256'] = sha256((root/(name+'.py')).read_bytes()).hexdigest()
     cfg = dict(root=str(root),revision=revision,limit=10,index=list(store.binding[1:]),
@@ -173,10 +183,10 @@ print('child-{n}')
         # The disposable server below runs as the same test UID. Production forbids this.
         stack.enter_context(patch.object(fp,'_peer',return_value=0))
     action = None
-    reviewer = dict(session=str(uuid4()),model=profile['completion_reviewer'],independent=True,read_only=True)
+    reviewer = dict(session=str(uuid4()),appointment=anchors[303],model=profile['completion_reviewer'],independent=True,read_only=True)
     until = int(time.time())+600
     flags = dict(cancelled=False,supervised=True,route_verified=True,budget_reserved=True,sealed=True)
-    accepted = {'task:fleet-qualification/FQ-0':'3'*64}
+    accepted = {'task:fleet-qualification/FQ-0':anchors[302]}
     def answer(op,q):
         if op in ('sealed','send'):
             return True
@@ -184,7 +194,7 @@ print('child-{n}')
             return action
         if op=='authority':
             task=q['task']
-            approval=dict(**q,base=base,deadline=until,route='N',model=profile['N'],
+            approval=dict(**q,go_receipt=event_pin(t.notes[q['go']],424),base=base,deadline=until,route='N',model=profile['N'],
                           packet_sha256=t.digests[task],reviewer=reviewer,accepted=accepted)
             return dict(approval=approval,**flags)
         assert op=='terminal'
@@ -231,8 +241,7 @@ print('child-{n}')
             raw=json.dumps(dict(context=context,sequence=sequence,sealed=True,until=until,
                                 action=action,approvals=approvals)).encode()
             pin=sha256(raw).hexdigest()
-            (directory/(pin+'.json')).write_bytes(raw)
-            assert os.write(sink,(pin+'\n').encode())==65
+            publish_reviewed(directory,sink,raw,pin)
         publish()
     else:
         worker=threading.Thread(target=supervise,daemon=True)
@@ -241,6 +250,8 @@ print('child-{n}')
         stack.callback(stop.set)
     parent = fp.Parent(fleet,writer,proc,sid,lock,**kwargs)
     def step():
+        if action:
+            action['readbacks']={b:event_pin(t.notes[n],int(b)) for b,n in action['seen'].items()}
         if owner:
             publish()
         return parent.step()

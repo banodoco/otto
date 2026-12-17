@@ -37,6 +37,16 @@ def enable_inbox(store):
         db.execute('SELECT digest FROM fleet_execution_receipts LIMIT 0')
         require(not db.execute("SELECT 1 FROM worker_handoffs WHERE phase!='closed'").fetchone(),
                 'drain or reconcile the original journal first')
+        db.execute("""CREATE TABLE fleet_owner_records(
+            context TEXT NOT NULL, sequence INTEGER NOT NULL CHECK(sequence>0),
+            digest TEXT NOT NULL, PRIMARY KEY(context,sequence)) WITHOUT ROWID""")
+        db.execute("""CREATE TRIGGER newer_fleet_owner BEFORE INSERT ON fleet_owner_records
+            WHEN EXISTS(SELECT 1 FROM fleet_owner_records WHERE context=NEW.context
+                         AND sequence>=NEW.sequence)
+            BEGIN SELECT RAISE(ABORT,'owner record replay'); END""")
+        for verb in ('UPDATE','DELETE'):
+            db.execute(f"""CREATE TRIGGER preserve_owner_{verb} BEFORE {verb} ON fleet_owner_records
+                BEGIN SELECT RAISE(ABORT,'retain original owner record'); END""")
         db.execute("""CREATE TABLE fleet_intake(
             operation TEXT PRIMARY KEY NOT NULL, allocation TEXT UNIQUE,
             phase TEXT NOT NULL CHECK(phase IN ('claiming','reserved','starting')),
