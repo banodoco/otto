@@ -14,6 +14,7 @@ if __package__:
 else:
     from fleet_tasks import BRIEF, LANE, ROLE, inventory
 
+from otto.dispatch_stage import compare
 from otto.managed_models import assignment, instructions, load_profile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -137,14 +138,32 @@ def snapshot(repo=ROOT, *, rehearsal=False, task=None):
     return result
 
 
+def review_local(data, task, state, receipt, head, inputs_sha256, repo=ROOT):
+    """Attach private evidence for inspection without changing any graph edge."""
+    if data["cards"].get(task, {}).get("kind") != "worker":
+        raise ValueError("local checks require a Fleet worker task")
+    return compare(repo, state, receipt, task=task, repository="banodoco/otto",
+                   head=head, inputs_sha256=inputs_sha256)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rehearse", action="store_true", help="simulate FQ-0 only, with no grants")
     parser.add_argument("--brief", metavar="task:PROJECT/ID", help="render a private draft")
     parser.add_argument("--json", action="store_true")
+    parser.add_argument("--compare-local", metavar="RECEIPT_SHA256", help="inspect only, never grants a task")
+    parser.add_argument("--worker-task", metavar="task:PROJECT/ID")
+    parser.add_argument("--state-dir", type=Path)
+    parser.add_argument("--candidate", metavar="COMMIT")
+    parser.add_argument("--inputs-sha256", metavar="DIGEST")
     args = parser.parse_args()
+    review = (args.worker_task, args.state_dir, args.compare_local, args.candidate, args.inputs_sha256)
+    if any(v is not None for v in review) and (not all(review) or args.rehearse or args.brief):
+        parser.error("compare requires worker task, state directory, receipt, candidate and inputs digest alone")
     try:
         data = snapshot(rehearsal=args.rehearse, task=args.brief)
+        if args.compare_local:
+            data["local_evidence"] = review_local(data, *review)
     except (OSError, KeyError, ValueError) as exc:
         parser.error(str(exc))
     if args.json:
@@ -158,6 +177,8 @@ def main():
         print("Dependency candidates:", *data["worker_candidates"])
         if args.brief:
             print(data["brief"]["text"])
+        if args.compare_local:
+            print("Local evidence", json.dumps(data["local_evidence"], sort_keys=True))
 
 
 if __name__ == "__main__":

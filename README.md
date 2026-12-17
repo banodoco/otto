@@ -49,3 +49,5 @@ Licence: MIT.
 ## Development
 
 See [Otto development](dev/README.md) for active work, the [strategy](dev/strategy.md) for how a development template becomes reusable, and the [release map](dev/releases/README.md) for priorities, lanes and adoption. Agents start at [AGENTS.md](AGENTS.md).
+
+For private CPU checks on an already delivered task commit or a combined candidate, see [local dispatch evidence](docs/dispatch-stage.md). Local checks preserve the existing admission and acceptance process.
