@@ -1,13 +1,26 @@
 """Pin-resolver coverage: reachable SHA passes; mutable or untrusted refs fail.
 
-Run with ``cd tests && PYTHONPATH=.. python3 -m unittest test_resolve_otto_pin.py``.
+Run with ``cd tests && python3 -m unittest test_resolve_otto_pin.py``, or CI's
+``python3 -m unittest discover -s tests``. The script is loaded by path, so
+neither a ``scripts`` package nor ``PYTHONPATH`` is required.
 """
 import subprocess
+import sys
 import tempfile
 import unittest
+from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 
-from scripts.resolve_otto_pin import CANONICAL_REMOTE, Pin, PinError, resolve_pin, resolve_pin_file
+
+ROOT = Path(__file__).resolve().parents[1]
+SPEC = spec_from_file_location("resolve_otto_pin", ROOT / "scripts/resolve_otto_pin.py")
+resolve_otto_pin = module_from_spec(SPEC)
+# The resolver's ``@dataclass`` resolves annotations through ``sys.modules``.
+sys.modules[SPEC.name] = resolve_otto_pin
+SPEC.loader.exec_module(resolve_otto_pin)
+CANONICAL_REMOTE = resolve_otto_pin.CANONICAL_REMOTE
+Pin, PinError = resolve_otto_pin.Pin, resolve_otto_pin.PinError
+resolve_pin, resolve_pin_file = resolve_otto_pin.resolve_pin, resolve_otto_pin.resolve_pin_file
 
 MAIN = "a1" * 20  # canonical main tip
 RELEASE = "b2" * 20  # commit of a release tag
