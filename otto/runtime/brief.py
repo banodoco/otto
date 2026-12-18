@@ -70,6 +70,7 @@ __all__ = [
     "LANE_ROLES",
     "COORDINATING_ROLES",
     "SAFETY_BOUNDARIES",
+    "CANONICAL_TOOLS",
     "FALLBACK_ROLES",
     "DEFAULT_COMMANDS",
     "LEAD_MACHINE_CLASS",
@@ -151,6 +152,34 @@ SAFETY_BOUNDARIES: tuple[str, ...] = (
     "Zero paid cloud trials.",
     "Zero tags, packages, releases or consumer pins (no publication of any kind).",
     "Work happens inside your isolated worktree only; never edit outside it.",
+)
+
+#: The canonical tool surface and its fail-fast rule, rendered verbatim into the
+#: contract layer of **every** role's brief (chairman, lead, orchestrator,
+#: manager, worker) so no role has to guess a command, and no role may quietly
+#: work around a broken one. The spellings are the shipped ones;
+#: :data:`DEFAULT_COMMANDS` remains the caller-overridable operator surface.
+CANONICAL_TOOLS: tuple[str, ...] = (
+    "**Board reading:** `otto board read --repo <owner/repo> --issue <N> "
+    "--tail <K>` (or `relay-cli board read <owner/repo#N> --tail <K>`) — "
+    "never a raw `gh api …?per_page=10` read.",
+    "**Board posting and activity:** one structured `CLAIM`/`STATUS` comment "
+    "per message, and every `STATUS` carries `activity: active|waiting|idle` — "
+    "declare `idle` when no actionable work remains, so the host can drain and "
+    "stop cleanly; declare `waiting` only with a verifiable dependency and its "
+    "expiry; never claim progress you cannot evidence, and never fake it over "
+    "missing telemetry.",
+    "**Role lifecycle:** `otto launch`; `otto claim --appointment <id>`; "
+    "`otto ready` for zero-token actionability.",
+    "**Durable check-ins:** on a live Linux/EC2 host, `otto schedule "
+    "{add,list,doctor}` (`systemd --user`, deliberately `Persistent=false`: a "
+    "stopped host never replays a missed timer); for a stopped EC2 host, the "
+    "central `relay-cli schedule add`.",
+    "**Fail fast on a tooling, auth or quota fault:** emit one structured "
+    "`TOOL-FAULT` escalation upward (`to: chairman`) naming the exact failing "
+    "command, its exit code and the smallest source fix — never silently "
+    "downgrade to an unauthenticated anonymous REST call, and never guess over "
+    "missing telemetry; `UNKNOWN` stays `UNKNOWN`.",
 )
 
 #: Concise built-in fallbacks used only when the caller supplies no role prose.
@@ -1394,6 +1423,11 @@ def _render_layer_contract(*, role, route, test_cmd, repo, board, lead_board, la
         "- **Stop cleanly** on exactly one terminal state: `DONE` (finished), "
         "`READY-PROOF` (change complete, proof attached) or `BLOCKED` (needs a decision).",
         "- **Report** where each project now stands and who must act next, then stop.",
+        "",
+        "**Canonical tools & fail-fast:**",
+    ])
+    lines.extend(f"  - {tool}" for tool in CANONICAL_TOOLS)
+    lines.extend([
         "",
         "**Safety boundaries — absolute:**",
     ])

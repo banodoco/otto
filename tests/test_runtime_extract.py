@@ -361,6 +361,99 @@ class BriefRenderTests(unittest.TestCase):
         self.assertEqual(rows["C1"]["deps"], "C0")
 
 
+class CanonicalToolsTests(unittest.TestCase):
+    """Every role's brief carries the canonical tool surface and its fail-fast rule.
+
+    The block is the anti-guessing contract: no role improvises a board read,
+    posts an unstructured comment, hand-rolls a scheduler, or quietly falls back
+    to an unauthenticated read when a tool is missing. It renders for every role
+    that can hold a brief, and it is identical across them.
+    """
+
+    ROLES = ("chairman", "lead", "orchestrator", "manager", "worker")
+
+    def _render(self, role: str) -> dict:
+        return render_brief(
+            role=role, project="p-alpha", task="C1",
+            tasks_text=TASKS_HEADER + "| C1 | N | — | do it | proof | [ ] |\n",
+            routing_path=DEV_ROUTING,
+        )
+
+    def test_every_role_receives_the_canonical_tools_block(self):
+        blocks = {}
+        for role in self.ROLES:
+            result = self._render(role)
+            self.assertTrue(result["ok"], (role, result.get("reasons")))
+            contract = result["layers"]["contract"]
+            self.assertIn("**Canonical tools & fail-fast:**", contract, role)
+            for tool in brief_mod.CANONICAL_TOOLS:
+                self.assertIn(tool, contract, role)
+            # The tools come before the absolute boundaries that close the layer.
+            self.assertLess(contract.index("**Canonical tools & fail-fast:**"),
+                            contract.index("**Safety boundaries — absolute:**"), role)
+            blocks[role] = contract[contract.index("**Canonical tools & fail-fast:**"):]
+        self.assertEqual(len(set(blocks.values())), 1, "the block must not vary by role")
+
+    def test_board_reads_use_the_canonical_form_never_a_raw_api_call(self):
+        contract = self._render("worker")["layers"]["contract"]
+        self.assertIn("`otto board read --repo <owner/repo> --issue <N> --tail <K>`",
+                      contract)
+        self.assertIn("`relay-cli board read <owner/repo#N> --tail <K>`", contract)
+        self.assertIn("never a raw `gh api …?per_page=10` read", contract)
+
+    def test_activity_on_every_status_is_declared_from_evidence(self):
+        contract = self._render("worker")["layers"]["contract"]
+        self.assertIn("`CLAIM`/`STATUS`", contract)
+        self.assertIn("every `STATUS` carries `activity: active|waiting|idle`", contract)
+        self.assertIn("declare `idle` when no actionable work remains", contract)
+        self.assertIn("so the host can drain and stop cleanly", contract)
+        self.assertIn("declare `waiting` only with a verifiable dependency and its "
+                      "expiry", contract)
+        self.assertIn("never claim progress you cannot evidence", contract)
+        self.assertIn("never fake it over missing telemetry", contract)
+
+    def test_scheduling_names_the_host_local_timer_and_the_central_relay(self):
+        contract = self._render("worker")["layers"]["contract"]
+        self.assertIn("`otto schedule {add,list,doctor}`", contract)
+        self.assertIn("`systemd --user`", contract)
+        self.assertIn("`Persistent=false`", contract)
+        self.assertIn("a stopped host never replays a missed timer", contract)
+        self.assertIn("for a stopped EC2 host, the central `relay-cli schedule add`",
+                      contract)
+
+    def test_lifecycle_and_escalation_are_named(self):
+        contract = self._render("worker")["layers"]["contract"]
+        for command in ("`otto launch`", "`otto claim --appointment <id>`",
+                        "`otto ready`"):
+            self.assertIn(command, contract)
+        self.assertIn("`TOOL-FAULT`", contract)
+        self.assertIn("`to: chairman`", contract)
+        self.assertIn("exit code", contract)
+        self.assertIn("smallest source fix", contract)
+        self.assertIn("never silently downgrade to an unauthenticated anonymous REST call",
+                      contract)
+        self.assertIn("`UNKNOWN` stays `UNKNOWN`", contract)
+
+    def test_the_operating_contract_states_the_same_rule_for_the_same_roles(self):
+        contract = (REPO / "guidance" / "operating-contract.md").read_text(encoding="utf-8")
+        self.assertIn("### Canonical tools and fail-fast behaviour", contract)
+        self.assertIn("<!-- applies_to: chairman, leader, orchestrator, manager, worker -->",
+                      contract)
+        for needle in ("otto board read --repo <owner/repo> --issue <N> --tail <K>",
+                       "relay-cli board read <owner/repo#N> --tail <K>",
+                       "gh api …?per_page=10",
+                       "activity: active|waiting|idle", "every** `STATUS`",
+                       "`idle` when no actionable work remains",
+                       "drain and stop cleanly",
+                       "verifiable dependency and its expiry",
+                       "otto claim --appointment <id>", "otto ready",
+                       "otto schedule {add,list,doctor}", "systemd --user",
+                       "Persistent=false", "stopped EC2 host",
+                       "relay-cli schedule add",
+                       "TOOL-FAULT", "to: chairman", "`UNKNOWN` stays `UNKNOWN`"):
+            self.assertIn(needle, contract, needle)
+
+
 class BriefDependencyTests(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
