@@ -19,6 +19,16 @@ reviewer and orchestrator launch prompt from four ordered layers:
    policy and base, the board-posting target, and the absolute safety
    boundaries.
 
+**Lead Launch Rubric (layer 2 addition).** A ``lead`` brief also renders
+:func:`render_lead_rubric` from one release page the caller read
+(:class:`ReleasePage`): the recommended machine class, the release's linked
+lanes and the mode each one runs in (``programmatic-dispatcher`` /
+``direct-worktree`` / ``frozen/read-only``), its recorded holds and conditions,
+the canonical overall brief path, and the durable central-scheduler command its
+3h check-in must live on. Every value is derived from the record; the only
+spelling that is not the caller's is the scheduler command in
+``DEFAULT_COMMANDS["schedule_add"]``, overridable like every other command.
+
 The module is workspace-neutral: it names no repository, workspace, board or
 operator path, and reads nothing beyond the observations the caller supplies.
 Core owns the mechanism; a workspace owns its role prose, its postures, its
@@ -31,6 +41,7 @@ import hashlib
 import re
 import subprocess
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import routing as _routing
@@ -61,6 +72,23 @@ __all__ = [
     "SAFETY_BOUNDARIES",
     "FALLBACK_ROLES",
     "DEFAULT_COMMANDS",
+    "LEAD_MACHINE_CLASS",
+    "LEAD_MACHINE_TYPE",
+    "LEAD_MACHINE_RUNNING_COST",
+    "LEAD_MACHINE_STOPPED_COST",
+    "LEAD_MACHINE_WAKE",
+    "LANE_RUN_MODES",
+    "CONDITION_SECTIONS",
+    "SCHEDULE_DURABILITY_NOTE",
+    "LaneRef",
+    "ReleaseLane",
+    "ReleasePage",
+    "LeadRubric",
+    "classify_lane_run_mode",
+    "parse_release_lane_refs",
+    "parse_release_conditions",
+    "build_lead_rubric",
+    "render_lead_rubric",
     "brief_sha256",
     "resolve_model",
     "parse_tasks_table",
@@ -142,6 +170,16 @@ FALLBACK_ROLES: dict[str, str] = {
         "Own the lane end-to-end: keep the never-slips work moving, unblock green\n"
         "cards, delegate, and report where each project stands and who acts next.\n"
     ),
+    "lead": (
+        "# Role: lead\n\n"
+        "Own the release end-to-end: keep its lanes moving, rule on the decisions\n"
+        "only the lead can make, and report throughput, bottlenecks and next movers.\n"
+    ),
+    "manager": (
+        "# Role: manager\n\n"
+        "Own one assignment end-to-end: judge scope and evidence, unblock its cards,\n"
+        "and deliver a verified candidate with its proof attached.\n"
+    ),
 }
 
 #: The caller's own command spellings, rendered verbatim into layer 3. Core
@@ -155,6 +193,11 @@ DEFAULT_COMMANDS: dict[str, str] = {
     ),
     "rollup": "otto progress --group-by lane",
     "digest": "otto lead-digest",
+    "schedule_add": (
+        "relay-cli schedule add --name {name} --type interval --schedule {cadence} "
+        '--action shell --command "relay-cli lead-digest --workspace {workspace} '
+        '--hours 3 --sync" --notify-on always'
+    ),
 }
 
 
@@ -832,6 +875,386 @@ def _context_summary(context: ExecutionContext | None) -> dict | None:
 
 
 # --------------------------------------------------------------------------- #
+# Lead Launch Rubric — release scope, lanes, holds and the durable schedule
+# --------------------------------------------------------------------------- #
+#: The Lead's recommended host class. A Lead supervises rather than computes, so
+#: the smallest EC2 size keeps a 24/7 Lead affordable, wakes in seconds and
+#: costs nothing while stopped. It is printed in the launch header *and* in the
+#: brief, so a Lead launch never leaves its machine class implicit.
+LEAD_MACHINE_CLASS = "small"
+LEAD_MACHINE_TYPE = "t3.small"
+LEAD_MACHINE_RUNNING_COST = "$0.50/day running 24/7"
+LEAD_MACHINE_STOPPED_COST = "$0 stopped"
+LEAD_MACHINE_WAKE = "~16s"
+
+#: How a lane is executed, and therefore what a Lead must expect of it.
+LANE_RUN_MODES: tuple[str, ...] = (
+    "programmatic-dispatcher",
+    "direct-worktree",
+    "frozen/read-only",
+)
+
+#: Release-page sections whose bullets are conditions the Lead must keep. A
+#: heading matches by exact name or by prefix, so ``Joins`` catches both
+#: ``Joins with the dispatch mechanism`` and ``Joins between lanes``.
+CONDITION_SECTIONS: tuple[str, ...] = ("Cut line", "Joins")
+
+#: Why a durable check-in cannot be an in-session ``/schedule`` on a cloud
+#: worker: ``omp -p`` runs one print-mode pass with ``--no-session`` and
+#: ``--no-extensions``, so there is no interactive session to hold the task.
+SCHEDULE_DURABILITY_NOTE = (
+    "AWS EC2 `omp -p` workers run with `--no-session --no-extensions`: there is "
+    "no interactive session, so they do NOT support the in-session `/schedule` "
+    "command. Durable 3h check-ins MUST live on the central scheduler above, "
+    "which keeps firing across session and host restarts."
+)
+
+_SLUG_RE = re.compile(r"[^a-z0-9]+")
+_LINK_RE = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
+_CODE_RE = re.compile(r"`([^`]+)`")
+
+#: A ``**Dispatcher:**`` value carrying one of these declares no dispatcher.
+_NO_DISPATCHER = ("none", "n/a", "—", "-", "no dispatcher", "not applicable",
+                  "pending", "tbd")
+#: A ``**Status:**`` value carrying one of these freezes the lane.
+_FROZEN_STATUS = ("frozen", "read-only", "readonly", "retired", "closed")
+#: A dispatcher/orchestrator value carrying one of these is declared, not started.
+_UNSTARTED = ("not yet launched", "not launched", "no session", "pending",
+              "not started", "unlaunched", "tbd")
+
+
+def _command_slug(value: str | None) -> str:
+    """A stable lowercase ``-``-joined token for a schedule name."""
+    return _SLUG_RE.sub("-", str(value or "").strip().lower()).strip("-") or "workspace"
+
+
+def _bold_field(text: str | None, key: str) -> str | None:
+    """The value of a leading ``**Key:** value`` line, or ``None``."""
+    if not text:
+        return None
+    match = re.search(r"^\*\*" + re.escape(key) + r":\*\*[ \t]*(\S.*?)[ \t]*$",
+                      text, re.MULTILINE)
+    return match.group(1).strip() if match else None
+
+
+def _sections(text: str | None) -> dict[str, list[str]]:
+    """``{heading: [body lines]}`` for each ``##`` heading (first occurrence wins)."""
+    sections: dict[str, list[str]] = {}
+    current: str | None = None
+    for line in (text or "").splitlines():
+        match = re.match(r"^##[ \t]+(.*?)[ \t]*$", line)
+        if match:
+            current = match.group(1).strip()
+            sections.setdefault(current, [])
+        elif current is not None:
+            sections[current].append(line)
+    return sections
+
+
+def _table_rows(lines: Sequence[str]) -> list[list[str]]:
+    """The data rows of the markdown table in ``lines`` (header and rule dropped)."""
+    rows = [[cell.strip() for cell in line.strip()[1:-1].split("|")]
+            for line in lines
+            if line.strip().startswith("|") and line.strip().endswith("|")
+            and len(line.strip()) > 1]
+    if len(rows) < 2:
+        return []
+    if all(re.fullmatch(r":?-{2,}:?", cell) for cell in rows[1]):
+        return rows[2:]
+    return rows[1:]
+
+
+def _link_target(cell: str | None) -> str | None:
+    match = _LINK_RE.search(cell or "")
+    return match.group(1).strip() if match else None
+
+
+def _first_code(cell: str | None) -> str | None:
+    match = _CODE_RE.search(cell or "")
+    return match.group(1).strip() if match else None
+
+
+def _as_code(value: str | None) -> str:
+    return f"`{value}`" if value else "—"
+
+
+@dataclass(frozen=True)
+class LaneRef:
+    """One lane a release page names, before its brief is read."""
+
+    lane: str
+    projects: str = ""
+    brief: str | None = None
+    board: str | None = None
+    orchestrator: str | None = None
+
+
+@dataclass(frozen=True)
+class ReleaseLane:
+    """One lane of a release, with the mode it actually runs in."""
+
+    lane: str
+    projects: str
+    run_mode: str
+    brief: str | None = None
+    board: str | None = None
+    orchestrator: str | None = None
+    note: str | None = None
+
+    def render_row(self) -> str:
+        return (f"| `{self.lane}` | {self.projects or '—'} | `{self.run_mode}` | "
+                f"{_as_code(self.brief)} | {self.board or '—'} | {self.note or '—'} |")
+
+
+@dataclass(frozen=True)
+class ReleasePage:
+    """One release page read from disk, with the lane briefs it links.
+
+    Paths are workspace-relative so the rendered brief names a document the
+    reader can open from the workspace root; the texts are what was actually
+    read, so a rendered lane row can never describe a brief that is not there.
+    """
+
+    path: str
+    text: str = ""
+    directory: str = ""
+    lane_briefs: Mapping[str, str] = field(default_factory=dict)
+    lane_texts: Mapping[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class LeadRubric:
+    """Every field the Lead Launch Rubric requires, derived from the records."""
+
+    workspace: str
+    target: str
+    release: str
+    brief_path: str | None = None
+    lanes: tuple[ReleaseLane, ...] = ()
+    holds: tuple[str, ...] = ()
+    conditions: tuple[str, ...] = ()
+    cadence: str = "3h"
+    machine_class: str = LEAD_MACHINE_CLASS
+    machine_type: str = LEAD_MACHINE_TYPE
+    machine_running: str = LEAD_MACHINE_RUNNING_COST
+    machine_stopped: str = LEAD_MACHINE_STOPPED_COST
+    machine_wake: str = LEAD_MACHINE_WAKE
+
+    @property
+    def schedule_name(self) -> str:
+        return (f"{_command_slug(self.workspace)}-{_command_slug(self.target)}"
+                f"-lead-{self.cadence}")
+
+    def schedule_command(self, template: str | None = None) -> str:
+        """The exact central-scheduler line that installs the durable 3h check-in."""
+        return (template or DEFAULT_COMMANDS["schedule_add"]).format(
+            name=self.schedule_name, workspace=_command_slug(self.workspace),
+            cadence=self.cadence)
+
+    def summary(self) -> dict:
+        """A compact, JSON-safe view of the rubric, for the result payload."""
+        return {
+            "release": self.release,
+            "brief_path": self.brief_path,
+            "machine_class": self.machine_class,
+            "machine_type": self.machine_type,
+            "lanes": [{"lane": lane.lane, "run_mode": lane.run_mode}
+                      for lane in self.lanes],
+            "holds": list(self.holds),
+            "conditions": list(self.conditions),
+            "schedule_name": self.schedule_name,
+            "schedule_command": self.schedule_command(),
+        }
+
+
+def classify_lane_run_mode(*, brief_text: str | None,
+                           orchestrator_cell: str | None = None) -> str:
+    """How one lane runs: dispatcher-driven, direct worktree, or frozen.
+
+    The lane brief is authoritative when it exists: a declared
+    ``**Dispatcher:**`` means the lane runs programmatically, a declared
+    ``**Orchestrator:**`` alone means the orchestrator works its cards directly,
+    and a frozen/read-only status means nothing runs. With no brief, the release
+    page's orchestrator cell decides, and an empty cell means nothing runs.
+    """
+    if brief_text:
+        status = (_bold_field(brief_text, "Status") or "").lower()
+        if any(marker in status for marker in _FROZEN_STATUS):
+            return "frozen/read-only"
+        dispatcher = _bold_field(brief_text, "Dispatcher")
+        if dispatcher is not None and dispatcher.strip().lower() not in _NO_DISPATCHER:
+            return "programmatic-dispatcher"
+        if _bold_field(brief_text, "Orchestrator"):
+            return "direct-worktree"
+    cell = (orchestrator_cell or "").strip()
+    if cell and cell not in ("—", "-"):
+        return ("programmatic-dispatcher" if "dispatcher" in cell.lower()
+                else "direct-worktree")
+    return "frozen/read-only"
+
+
+def _lane_note(*, brief_text: str | None, orchestrator_cell: str | None) -> str | None:
+    """``"declared; not started yet"`` when the lane is recorded but not running."""
+    values = [_bold_field(brief_text or "", "Dispatcher"),
+              _bold_field(brief_text or "", "Orchestrator"), orchestrator_cell]
+    for value in values:
+        low = (value or "").lower()
+        if any(marker in low for marker in _UNSTARTED):
+            return "declared; not started yet"
+    return None
+
+
+def parse_release_lane_refs(text: str) -> tuple[LaneRef, ...]:
+    """The lanes a release page declares, in release order.
+
+    Lane identity comes from the ``Relationships`` ``has-lane`` rows — the
+    canonical typed edge — while the ``Lanes`` table supplies each lane's
+    projects, brief, board and orchestrator cell. The Lead's own row is not a
+    lane, so it is never listed. A page with neither still yields ``()``.
+    """
+    sections = _sections(text)
+    table: dict[str, LaneRef] = {}
+    order: list[str] = []
+    for row in _table_rows(sections.get("Lanes", [])):
+        if not row or not row[0]:
+            continue
+        lane = _first_code(row[0]) or row[0].strip()
+        if not lane or lane.lower() == "lead" or lane in table:
+            continue
+        table[lane] = LaneRef(
+            lane=lane,
+            projects=row[1].strip() if len(row) > 1 else "",
+            brief=_link_target(row[2]) if len(row) > 2 else None,
+            board=_link_target(row[3]) if len(row) > 3 else None,
+            orchestrator=row[4].strip() if len(row) > 4 else None,
+        )
+        order.append(lane)
+    for row in _table_rows(sections.get("Relationships", [])):
+        if len(row) < 2 or row[0].strip() != "has-lane":
+            continue
+        lane = row[1].split(":", 1)[-1].strip()
+        if not lane or lane.lower() == "lead" or lane in table:
+            continue
+        table[lane] = LaneRef(lane=lane)
+        order.append(lane)
+    return tuple(table[lane] for lane in order)
+
+
+def parse_release_conditions(text: str) -> tuple[str, ...]:
+    """The holds and conditions a release page states, in document order.
+
+    Every bullet under a :data:`CONDITION_SECTIONS` heading is one condition,
+    with its nesting preserved so a ``Never slips`` group stays one group; the
+    page's own ``Status`` line is the release-level gate.
+    """
+    sections = _sections(text)
+    conditions: list[str] = []
+    status = _bold_field(text, "Status")
+    if status:
+        conditions.append(f"release status: {status}")
+    for name, lines in sections.items():
+        if not any(name == wanted or name.startswith(wanted)
+                   for wanted in CONDITION_SECTIONS):
+            continue
+        for line in lines:
+            stripped = line.strip()
+            if not stripped.startswith(("- ", "* ")):
+                continue
+            item = " ".join(stripped[2:].split())
+            if not item or item in conditions:
+                continue
+            depth = "  " if line[:1].isspace() else ""
+            conditions.append(f"{depth}{item}")
+    return tuple(conditions)
+
+
+def build_lead_rubric(*, workspace: str, target: str, release: str,
+                      page: ReleasePage | None, holds: Sequence[str] = (),
+                      cadence: str = "3h") -> LeadRubric:
+    """Assemble the Lead rubric from one release page and its lane briefs."""
+    if page is None:
+        return LeadRubric(workspace=workspace, target=target, release=release,
+                          lanes=(), holds=tuple(holds), conditions=(),
+                          cadence=cadence)
+    lanes = []
+    for ref in parse_release_lane_refs(page.text):
+        href = page.lane_briefs.get(ref.lane) or (
+            f"{page.directory}/{ref.brief}" if page.directory and ref.brief
+            else ref.brief)
+        lanes.append(ReleaseLane(
+            lane=ref.lane, projects=ref.projects, brief=href, board=ref.board,
+            run_mode=classify_lane_run_mode(brief_text=page.lane_texts.get(ref.lane),
+                                            orchestrator_cell=ref.orchestrator),
+            orchestrator=_first_code(ref.orchestrator) or ref.orchestrator,
+            note=_lane_note(brief_text=page.lane_texts.get(ref.lane),
+                            orchestrator_cell=ref.orchestrator)))
+    return LeadRubric(workspace=workspace, target=target, release=release,
+                      brief_path=page.path, lanes=tuple(lanes), holds=tuple(holds),
+                      conditions=parse_release_conditions(page.text), cadence=cadence)
+
+
+def _render_condition(condition: str) -> str:
+    """One hold/condition bullet, one nesting step deeper when the record nests it."""
+    return f"    - {condition.strip()}" if condition.startswith("  ") \
+        else f"  - {condition}"
+
+
+def render_lead_rubric(rubric: LeadRubric, *, schedule_template: str | None = None) -> str:
+    """The six-item Lead Launch Rubric, rendered as one scope section."""
+    lines = [
+        "## Lead Launch Rubric — all six items, from the records",
+        "",
+        f"- **(a) Recommended machine class:** `{rubric.machine_class}` "
+        f"(`{rubric.machine_type}`) — {rubric.machine_running}, "
+        f"{rubric.machine_stopped}, {rubric.machine_wake} wake.",
+        f"- **(b) Release scope:** `{rubric.release}` — {len(rubric.lanes)} linked "
+        "lane(s), each with the mode it runs in, below.",
+        "- **(c) Check-in policy:** the four bias-to-action questions in the "
+        "Check-in contract above; answer all four, then act in this pass.",
+        f"- **(d) Special holds and conditions:** {len(rubric.holds)} owner hold(s) "
+        f"and {len(rubric.conditions)} recorded condition(s), below.",
+        "- **(e) Overall brief:** "
+        + (f"`{rubric.brief_path}`" if rubric.brief_path
+           else "_(no release page resolved — point `--target` at a release record)_"),
+        f"- **(f) Durable check-in:** `{rubric.schedule_name}` on the central "
+        "scheduler — never an in-session `/schedule`, below.",
+        "",
+        "### (b) Linked lanes and how each one runs",
+        "",
+        "| Lane | Projects, in order | Runs as | Brief | Board | Note |",
+        "| --- | --- | --- | --- | --- | --- |",
+    ]
+    lines += ([lane.render_row() for lane in rubric.lanes]
+              or ["| _(no lane declared by this release page)_ | — | — | — | — | — |"])
+    lines += [
+        "",
+        "`programmatic-dispatcher` — a dispatcher launches every worker; "
+        "`direct-worktree` — the orchestrator works its cards directly; "
+        "`frozen/read-only` — nothing runs, planning only.",
+        "",
+        "### (d) Special holds and conditions",
+        "",
+    ]
+    lines += ([_render_condition(item) for item in rubric.holds]
+              + [_render_condition(item) for item in rubric.conditions]
+              or ["  - (none recorded)"])
+    lines += [
+        "",
+        "### (f) Durable 3h check-in — the central scheduler",
+        "",
+        "Install the Lead's durable check-in exactly once, on the central scheduler:",
+        "",
+        "```text",
+        rubric.schedule_command(schedule_template),
+        f"relay-cli schedule list   # confirm `{rubric.schedule_name}` is listed",
+        "```",
+        "",
+        f"  {SCHEDULE_DURABILITY_NOTE}",
+    ]
+    return "\n".join(lines).rstrip("\n") + "\n"
+
+
+# --------------------------------------------------------------------------- #
 # Layer 3 — live runtime envelope
 # --------------------------------------------------------------------------- #
 def parse_board_header(body: str) -> dict | None:
@@ -1017,6 +1440,9 @@ def render_brief(
     routing_path=None,
     workspace=None,
     env: Mapping[str, str] | None = None,
+    # Layer 2 — the Lead Launch Rubric's release page (Lead launches only).
+    release_page: ReleasePage | None = None,
+    cadence: str | None = None,
     # Layer 4 — contract.
     test_cmd: str | None = None,
     repo: str | None = None,
@@ -1145,13 +1571,23 @@ def render_brief(
                                          role_bindings=role_bindings,
                                          lane=lane, otto_dir=otto_dir))
 
+    rubric = None
+    if canonical_role(role) == "leader":
+        rubric = build_lead_rubric(
+            workspace=otto_dir, target=str(release or lane or otto_dir),
+            release=str(release or ""), page=release_page,
+            holds=owner_holds, cadence=cadence or "3h")
+        scope = (scope.rstrip("\n") + "\n\n"
+                 + render_lead_rubric(
+                     rubric, schedule_template=(commands or {}).get("schedule_add")))
     if reasons:
         return {"ok": False, "refused": True, "brief": None, "brief_sha256": None,
                 "reasons": reasons, "role": role, "route": resolved_route,
                 "model": resolved_model, "branch_policy": branch_policy,
                 "pr_base": pr_base, "task": task_info,
                 "customizations_applied": customizations, "layers": None,
-                "execution_context": _context_summary(context)}
+                "execution_context": _context_summary(context),
+                "lead_rubric": None}
 
     rulings = _parse_lead_rulings(lead_comments, header_parser=header_parser)
 
@@ -1193,4 +1629,5 @@ def render_brief(
         "customizations_applied": customizations,
         "layers": layers,
         "execution_context": _context_summary(context),
+        "lead_rubric": rubric,
     }

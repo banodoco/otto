@@ -47,6 +47,30 @@ _DEFAULT_PATHS = {
 }
 _RESERVED_PATHS = frozenset((*_DEFAULT_PATHS, "pack_templates"))
 
+# Runtime declaration (C8). A workspace declares *what* runtime it needs and an
+# operator declares *where* work runs; nothing here names a cloud account, ARN,
+# endpoint or host, so a checkout stays publishable. The capability vocabulary
+# is the one schema an image layer is validated against
+# (`deploy/aws/image/image.py`), never a second list.
+DEFAULT_ISOLATION = "dedicated"
+RUNTIME_ISOLATIONS = ("dedicated", "shared")
+DEFAULT_CHECK_IN = "3h"
+RUNTIME_CAPABILITIES = (
+    "browser",
+    "docker",
+    "gpu",
+    "network",
+    "ssm-agent",
+)
+_DURATION = re.compile(r"^[1-9]\d*[smhd]$")
+_PRIVILEGE = ("sudo", "doas", "su", "pkexec")
+
+
+def runtime_capability_schema() -> frozenset[str]:
+    """The capability vocabulary every runtime or image layer is checked against."""
+
+    return frozenset(RUNTIME_CAPABILITIES)
+
 
 @dataclass(frozen=True)
 class DeclarationSourceMap:
@@ -373,6 +397,27 @@ class DispatchRegistration:
 
 
 @dataclass(frozen=True)
+class RuntimeConfig:
+    """What runtime a workspace needs, with no cloud identifier in it.
+
+    A workspace that declares no ``[runtime]`` block resolves these defaults
+    locally; only an operator profile can move the work elsewhere.
+    """
+
+    isolation: str = DEFAULT_ISOLATION
+    capabilities: tuple[str, ...] = ()
+    git_lfs: bool = False
+    setup_cmd: str | None = None
+
+
+@dataclass(frozen=True)
+class OrchestrationConfig:
+    """How often a lane is expected to check in."""
+
+    check_in: str = DEFAULT_CHECK_IN
+
+
+@dataclass(frozen=True)
 class WorkspaceConfig:
     name: str
     skill_namespace: str
@@ -398,6 +443,11 @@ class WorkspaceConfig:
     dispatch: DispatchRegistration | None = None
     organisation: OrganisationSelection | None = None
     settings: Mapping[str, EffectiveSetting] = field(default_factory=lambda: MappingProxyType({}))
+    # The workspace's runtime need and its expected cadence (C8). Both are
+    # declarative and cloud-free; the operator's host profile selects where
+    # the work actually runs.
+    runtime: RuntimeConfig = field(default_factory=RuntimeConfig)
+    orchestration: OrchestrationConfig = field(default_factory=OrchestrationConfig)
 
     def __post_init__(self):
         if self.issue_inventory is not None:
@@ -487,6 +537,14 @@ class Workspace:
     @property
     def relation_kinds(self) -> tuple[Mapping, ...]:
         return self.config.relation_kinds
+
+    @property
+    def runtime(self) -> RuntimeConfig:
+        return self.config.runtime
+
+    @property
+    def orchestration(self) -> OrchestrationConfig:
+        return self.config.orchestration
 
     @property
     def issue_repository(self) -> str | None:
@@ -1412,7 +1470,8 @@ class _Validator:
         data = self.table(self.data, (), {
             "version", "otto", "workspace", "paths", "ids", "record_kinds", "kinds",
             "relation_kinds", "adapters", "checks", "views", "transitions", "skills", "link_anchors",
-            "issues", "boards", "check_policies", "guidance", "delivery", "dispatch", "organisation"},
+            "issues", "boards", "check_policies", "guidance", "delivery", "dispatch", "organisation",
+            "runtime", "orchestration"},
             ("version", "workspace"))
         if type(data["version"]) is not int:
             self.fail(("version",), "version must be an integer")
@@ -1471,9 +1530,71 @@ class _Validator:
                                  check_policies=self.check_policies(), transitions=transitions,
                                  issue_repository=issue_repository,
                                  issue_inventory=issue_inventory,
+                                 runtime=self.runtime_declaration(data.get("runtime", {})),
+                                 orchestration=self.orchestration_declaration(
+                                     data.get("orchestration", {})),
                                  dispatch=self.dispatch_registration(data["dispatch"], transitions)
                                  if "dispatch" in data else None)
         return config, authored, adapter_path
+
+    def runtime_declaration(self, raw) -> RuntimeConfig:
+        """Read the optional declarative ``[runtime]`` block.
+
+        The block carries no cloud identifier: it names the isolation, the
+        capability layers the workspace needs, whether it clones large files and
+        one unprivileged setup command. A workspace without the block resolves
+        the documented defaults locally.
+        """
+
+        key = ("runtime",)
+        table = self.table(raw, key, {"isolation", "capabilities", "git_lfs", "setup_cmd"})
+        isolation = DEFAULT_ISOLATION
+        if "isolation" in table:
+            isolation = self.string(table["isolation"], key + ("isolation",))
+            if isolation not in RUNTIME_ISOLATIONS:
+                self.fail(key + ("isolation",),
+                          "isolation must be " + " or ".join(RUNTIME_ISOLATIONS))
+        capabilities: tuple[str, ...] = ()
+        if "capabilities" in table:
+            location = key + ("capabilities",)
+            capabilities = self.strings(table["capabilities"], location)
+            schema = runtime_capability_schema()
+            seen: set[str] = set()
+            for index, capability in enumerate(capabilities):
+                if capability not in schema:
+                    self.fail(location + (index,),
+                              f"unknown capability {capability!r}; expected one of "
+                              + ", ".join(sorted(schema)))
+                if capability in seen:
+                    self.fail(location + (index,), f"duplicate capability {capability!r}")
+                seen.add(capability)
+        git_lfs = False
+        if "git_lfs" in table:
+            git_lfs = self.boolean(table["git_lfs"], key + ("git_lfs",))
+        setup_cmd = None
+        if "setup_cmd" in table:
+            location = key + ("setup_cmd",)
+            setup_cmd = self.string(table["setup_cmd"], location)
+            if "\n" in setup_cmd or "\r" in setup_cmd:
+                self.fail(location, "runtime.setup_cmd must be one line")
+            if setup_cmd.split()[0] in _PRIVILEGE:
+                self.fail(location, "runtime.setup_cmd must run unprivileged")
+        return RuntimeConfig(isolation=isolation, capabilities=capabilities,
+                             git_lfs=git_lfs, setup_cmd=setup_cmd)
+
+    def orchestration_declaration(self, raw) -> OrchestrationConfig:
+        """Read the optional ``[orchestration]`` block; ``check_in`` is a duration."""
+
+        key = ("orchestration",)
+        table = self.table(raw, key, {"check_in"})
+        check_in = DEFAULT_CHECK_IN
+        if "check_in" in table:
+            location = key + ("check_in",)
+            check_in = self.string(table["check_in"], location)
+            if not _DURATION.fullmatch(check_in):
+                self.fail(location,
+                          "orchestration.check_in must be a duration such as '3h' or '30m'")
+        return OrchestrationConfig(check_in=check_in)
 
     def dispatch_registration(self, raw, transitions):
         key = ("dispatch",)

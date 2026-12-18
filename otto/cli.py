@@ -25,7 +25,7 @@ def _parser() -> argparse.ArgumentParser:
         epilog=(
             "Commands: new, settings, upgrade, list, check, views generate, skills build, "
             "skills check, skills install, pipeline list, pipeline show, guidance list, guidance show, "
-            "workstreams, wake-role, agent-test, transition, gh read, gh checks, "
+            "workstreams, wake-role, agent-test, transition, launch, claim, gh read, gh checks, "
             "graph resolve, graph capture."
         ),
     )
@@ -156,6 +156,15 @@ def _parser() -> argparse.ArgumentParser:
                                help="JSON file listing the unfinished work carried forward")
     graph_capture.add_argument("--out", type=Path,
                                help="write the canonical graph here (default: stdout)")
+    contract = commands.add_parser(
+        "contract", help="prove a producer's exported shape against its consumers before publish")
+    contract_commands = contract.add_subparsers(dest="contract_command", required=True)
+    contract_verify = contract_commands.add_parser(
+        "verify", help="refuse a changed exported shape a consumer cannot read")
+    contract_verify.add_argument("--contract", type=Path, required=True,
+                                 help="contract declaration JSON")
+    contract_verify.add_argument("--json", action="store_true",
+                                 help="print the verdict as JSON")
     run = commands.add_parser("run", help="read-only run preparation and start checks")
     run_commands = run.add_subparsers(dest="run_command", required=True)
     from .runs import add_arguments as add_run_arguments
@@ -345,6 +354,81 @@ def _parser() -> argparse.ArgumentParser:
     host_schedule.add_argument("--readback", type=Path,
                                help="optional actual native scheduler readback JSON")
     host_schedule.add_argument("--json", action="store_true")
+
+    launch = commands.add_parser(
+        "launch", help="launch a role: mint a pending appointment and deliver its brief",
+        epilog=("Renders the four-layer role brief, mints one expiring appointment at "
+                "the slot's current custody epoch, and hands the launch text to the chosen "
+                "backend. The launched session claims it with `otto claim`. Bootstrap only: "
+                "Otto installs no schedule and the operator owns the wake path."))
+    launch.add_argument("--role", required=True,
+                        choices=("lead", "orchestrator", "manager", "worker", "reviewer"))
+    launch.add_argument("--target", required=True,
+                        help="the object the role is accountable for: a release (lead) or a lane")
+    launch.add_argument("--workspace", type=Path, default=None,
+                        help="workspace root holding the brief's reference documents")
+    launch.add_argument("--workspace-name", default=None,
+                        help="the workspace's name in the appointment (default: the directory name)")
+    launch.add_argument("--backend", default=None,
+                        help="manual | local | aws-ec2 (alias aws), or a profile-declared plugin")
+    launch.add_argument("--fallback", choices=("allow", "deny"), default=None,
+                        help="'deny' refuses rather than falling back to local/manual")
+    launch.add_argument("--profile", type=Path, default=None,
+                        help="host profile (default: ~/.otto/host-profile.toml)")
+    launch.add_argument("--state-dir", type=Path, default=None,
+                        help="appointments and custody epochs (default: ~/.otto/launch)")
+    launch.add_argument("--release", default=None, help="override the release scope")
+    launch.add_argument("--lane", default=None, help="override the lane scope")
+    launch.add_argument("--project", action="append", default=[], metavar="ID",
+                        help="repeatable: a project in the lane scope")
+    launch.add_argument("--project-mode", action="append", default=[], metavar="ID=MODE",
+                        help="repeatable: a project's dispatch_mode (manual|programmatic)")
+    launch.add_argument("--lane-mode", choices=("manual", "programmatic"), default="manual",
+                        help="the lane's dispatch_mode")
+    launch.add_argument("--dispatcher-command", default=None,
+                        help="the trusted dispatcher entrypoint a programmatic scope requires")
+    launch.add_argument("--assignment", default=None, help="the assignment this role holds")
+    launch.add_argument("--cadence", default=None, help="declare a check-in cadence (e.g. 3h)")
+    launch.add_argument("--claimant", default=None,
+                        help="pin the appointment to one claimant (default: any claimant)")
+    launch.add_argument("--ttl-seconds", type=int, default=None,
+                        help="how long the appointment stays redeemable")
+    launch.add_argument("--route", default=None, help="model route letter (N|X|S|review)")
+    launch.add_argument("--model", default=None, help="pin the exact model id")
+    launch.add_argument("--board", default=None, help="the role's own board reference")
+    launch.add_argument("--lead-board", default=None, help="the board escalations go to")
+    launch.add_argument("--repo", default=None, help="owner/name, for the PR contract line")
+    launch.add_argument("--test-cmd", default=None, help="the focused proof command")
+    launch.add_argument("--focus", action="append", default=[],
+                        help="repeatable: one never-slips focus for the lane")
+    launch.add_argument("--owner-hold", action="append", default=[],
+                        help="repeatable: an owner hold the role must never violate")
+    launch.add_argument("--role-guidance", action="append", default=[],
+                        help="repeatable: a guidance path the role reads first")
+    launch.add_argument("--reference-doc", action="append", default=[], metavar="PATH",
+                        help="repeatable: replace the discovered reference documents")
+    launch.add_argument("--size", choices=("small", "medium", "large", "compute"),
+                        default=None, help="EC2 instance size, mapped by the host profile")
+    launch.add_argument("--host", default=None, help="an existing host id to reuse")
+    launch.add_argument("--run-id", default=None, help="the run id rendered into the envelope")
+    launch.add_argument("--dry-run", action="store_true",
+                        help="plan the delivery without running or writing to a host")
+    launch.add_argument("--json", action="store_true")
+
+    claim = commands.add_parser(
+        "claim", help="redeem a pending appointment into custody (fenced and idempotent)",
+        epilog=("Verifies the appointment is unexpired, unpinned or yours, and still at the "
+                "slot's live custody epoch — then bumps that epoch and records the holder. "
+                "Re-redeeming as the same claimant returns the original receipt; a competing, "
+                "expired or stale-epoch claim fails closed."))
+    claim.add_argument("--appointment", required=True, help="the appointment id to redeem")
+    claim.add_argument("--claimant", default=None,
+                       help="the claiming identity (default: $OTTO_CLAIMANT, then $USER)")
+    claim.add_argument("--state-dir", type=Path, default=None,
+                       help="appointments and custody epochs (default: ~/.otto/launch)")
+    claim.add_argument("--receipt-file", type=Path, default=None,
+                       help="write the CLAIM markdown fragment here for posting")
+    claim.add_argument("--json", action="store_true")
 
     session = commands.add_parser(
         "session", help="read-only task and session history lookup (SR-1)")
@@ -1938,6 +2022,22 @@ def _graph(args) -> int:
         return exc.exit_code
 
 
+def _contract(args) -> int:
+    """`otto contract verify`: prove a producer's exports against its consumers.
+
+    A changed exported shape a consumer cannot read is refused before publish:
+    the verdict is ``compatible`` false and the process exits non-zero, never
+    a silent pass.
+    """
+    from .consumer_contract import prove_contract, read_contract, render_verdict
+    verdict = prove_contract(read_contract(args.contract))
+    if args.json:
+        print(json.dumps(verdict, sort_keys=True, indent=2))
+    else:
+        print(render_verdict(verdict), end="")
+    return 0 if verdict["compatible"] else 1
+
+
 def _gh(args) -> int:
     from . import gh
     if args.gh_command == "read":
@@ -2258,6 +2358,64 @@ def _host_command(args) -> int:
     raise ValueError(f"unknown host command: {cmd}")
 
 
+def _launch_command(args) -> int:
+    """`otto launch`: render the brief, mint the appointment, deliver it (exit 0 ok, 1 refused)."""
+    from .runtime import launch as launch_runtime
+
+    payload = launch_runtime.launch_role(
+        role=args.role, target=args.target,
+        workspace=args.workspace if args.workspace is not None else args.root,
+        workspace_name=args.workspace_name, backend=args.backend,
+        fallback=args.fallback, profile_path=args.profile, state_dir=args.state_dir,
+        release=args.release, lane=args.lane, projects=args.project,
+        project_modes=args.project_mode, lane_mode=args.lane_mode,
+        dispatcher_command=args.dispatcher_command, assignment=args.assignment,
+        cadence=args.cadence, claimant=args.claimant,
+        ttl_seconds=args.ttl_seconds or launch_runtime.DEFAULT_TTL_SECONDS,
+        route=args.route, model=args.model, board=args.board, lead_board=args.lead_board,
+        repo=args.repo, test_cmd=args.test_cmd, focus=args.focus,
+        owner_holds=args.owner_hold, role_guidance=args.role_guidance,
+        reference_docs=tuple(args.reference_doc) if args.reference_doc else None,
+        size=args.size, host=args.host, run_id=args.run_id, dry_run=args.dry_run,
+        # A `--json` run keeps stdout parseable: the manual brief goes to stderr.
+        stream=sys.stderr if args.json else None)
+
+    if args.json:
+        print(json.dumps(payload, indent=2, sort_keys=True))
+        return 0 if payload["ok"] else 1
+    if not payload["ok"]:
+        print(f"launch refused: {', '.join(payload['reasons']) or 'unknown reason'}",
+              file=sys.stderr)
+        return 1
+    # The launcher renders its own one-screen result, so the human line and the
+    # `--json` payload cannot disagree. A `printed` backend already wrote the
+    # whole copy-paste block to stdout ahead of this summary.
+    print(payload["summary"], end="")
+    return 0
+
+
+def _claim_command(args) -> int:
+    """`otto claim`: redeem one appointment into custody (exit 0 redeemed, 1 refused)."""
+    from .runtime import launch as launch_runtime
+
+    payload = launch_runtime.claim_role(
+        appointment_id=args.appointment,
+        claimant=args.claimant or launch_runtime.default_claimant(),
+        state_dir=args.state_dir, receipt_path=args.receipt_file)
+
+    if args.json:
+        print(json.dumps(payload, indent=2, sort_keys=True))
+        return 0 if payload["ok"] else 1
+    if not payload["ok"]:
+        print(f"claim refused ({payload['reason']}): {payload['detail']}", file=sys.stderr)
+        return 1
+    print(payload["summary"], end="")
+    if payload.get("receipt_path"):
+        print(f"receipt written: {payload['receipt_path']}")
+    print(payload["receipt_markdown"], end="")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     """Dispatch an Otto command and return its exit status."""
     parser = _parser()
@@ -2314,6 +2472,8 @@ def main(argv: list[str] | None = None) -> int:
             return _gh(args)
         if args.command == "graph":
             return _graph(args)
+        if args.command == "contract":
+            return _contract(args)
         if args.command == "transitions":
             return _transitions_inspect(args)
         if args.command == "run":
@@ -2327,6 +2487,10 @@ def main(argv: list[str] | None = None) -> int:
                 from .health import run_health_command
                 return run_health_command(args)
             return _board_command(args)
+        if args.command == "launch":
+            return _launch_command(args)
+        if args.command == "claim":
+            return _claim_command(args)
         if args.command == "usage":
             from .usage import run_usage_command
             return run_usage_command(args)

@@ -32,6 +32,45 @@ An authorized, uniquely identified session at the intended source and scope, wit
 
 The creator can trace the authorized decision, exact session and brief, first STATUS or blocker, and next proof/handoff step. No permission, enrollment, installed release or wake capability is inferred.
 
+## Launch pipeline
+
+`otto launch` mints one pending appointment and delivers a rendered role brief; the launched session redeems it with `otto claim`. These two commands are the only bootstrap path — no issue comment, draft or inferred status is custody.
+
+### Launch
+
+```sh
+otto launch --role lead|orchestrator|manager|worker --target <lane|release|project> \
+  [--backend aws|local|manual|<plugin>] [--size small|medium|large|compute]
+```
+
+`--role` and `--target` are required: a lead targets a release, an orchestrator a lane, a manager a project. `--size` maps to an EC2 instance type through the host profile. Choose the backend by the host that will hold the session — `aws` (alias `aws-ec2`, the default for AWS host profiles), `local` (this machine's CLI), `manual` (print one self-contained copy-paste block for a human to start by hand) or a profile-declared plugin. `--backend manual` is the clean handoff for a cloud chat or terminal start: it prints exactly one block and never embeds permanent credentials — a credential-shaped launch is refused. Delivery falls back to `local` then `manual` unless `--fallback deny` refuses instead. Otto installs no schedule (`schedule: operator-managed`); the operator owns the wake path.
+
+### Claim on turn 1
+
+```sh
+otto claim --appointment <id> [--claimant <identity>] [--receipt-file <path>]
+```
+
+Every launched role's first act is `otto claim`. Redemption is atomic against the durable `BindingStore` (epoch-fenced): it verifies the appointment is unexpired, unpinned or yours, and still at the slot's live custody epoch, then bumps that epoch and records the sole holder. Re-redeeming as the same claimant returns the original receipt; a competing, expired, mismatched or stale-epoch claim fails closed. Post the projected `CLAIM` receipt (`--receipt-file`) to the role's bound GitHub issue or board before any other work.
+
+### Two orchestrator types
+
+Both claim their lane, run the same hourly check-in and board protocol, and backstop failures; they differ in how workers start.
+
+- **Programmatic-Dispatcher Orchestrator (`Programmatic dispatch: on`).** Claim the lane, then turn on and maintain the programmatic dispatcher (`--execute "$PERMIT" --detach --limit 2`) so isolated worktree workers run automatically under a bounded cap. Keep it running, **backstop and fix failures**, and escalate true root causes or holds to the Lead board. Verify your own wake and the worker host's next pass separately.
+- **Direct / Manual-Worktree Orchestrator (`Programmatic dispatch: off`, or a manual project inside a mixed lane).** Claim the lane, then dispatch isolated worktree workers off `tasks.md` by hand, one ready card at a time, and backstop failures the same way. One dispatcher per lane coordinates all its projects; never start a separate manager per project.
+
+### Check-in and board protocol
+
+Every continuing role answers the [four bias-to-action questions](check-in.md#report-by-role) at its cadence — hourly for an orchestrator:
+
+1. What concrete progress shipped in the last hour?
+2. What are the current blockers or slowdowns?
+3. What could be done to move faster or unblock them?
+4. Why aren't we doing that right now? Cite a concrete owner hold or hard external gate; otherwise execute it immediately instead of reporting passively.
+
+Post one STATUS on your own board under the [message format](boards.md#message-format) and [routing](coordination.md#message-routing); a routine pass needs only the STATUS the check-in rules require, and escalations go to the Lead board. Read by [cursor](boards.md#read-by-cursor), newest-first.
+
 ## Planning-only binding example
 
 This is an illustrative connector-only worker, not a running session or a new ledger.
