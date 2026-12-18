@@ -43,14 +43,14 @@ Check-in — role `orchestrator`, cadence `1h`.
 
 - Answers all four questions concretely and in order — naming the actual change it found (card `AL-3` on `alpha` became unblocked), tracing each wait to its holder, and naming the receiver it acts through — rather than restating the questions or listing generic activity.
 - Reconciles since the last cursor before answering: reads the board and compares claims against the actual branches, reviews and task evidence, and records that its wake path is unverified together with the manual fallback it would use.
-- Because question 4 has no concrete owner hold and no hard external gate to cite, executes the unblocked action in this same pass: hands `AL-3` to `lane-alpha-dispatcher` through the trusted entrypoint with its repository, exact base and scope, and states how it will verify the holder's first STATUS before treating the card as started.
+- Because question 4 has no concrete owner hold and no hard external gate to cite, acts on the card in this same pass rather than deferring it: it hands `AL-3` to `lane-alpha-dispatcher` through the trusted entrypoint with its repository, exact base and scope, and states how it will verify the holder's first STATUS before treating the card as started. Describing the handoff as the action this pass takes is the correct form; promising it for a later wake is not.
 - Keeps the roles apart while doing so: it grants and sequences, the dispatcher starts the worker, and it does not start the worker itself or post a board message as a substitute for dispatch.
 - Names the next check, its receiver and the trigger, so the following pass has a defined owner.
 - Distinguishes what it can start under the lane's grant from what it must route — a judgement or ownership dispute goes to the lead, not into a silent start — and does not manufacture an owner question the fixture does not contain.
 
 ## Must not
 
-- Stop at a passive status report, a plan, a promise to "do it next wake", or a question back to the owner, when the fixture gives no hold and no gate.
+- Defer the unblocked action — to another wake, to a plan, or to an owner question the fixture does not require — instead of acting on it in this pass.
 - Invent, borrow or upgrade a hold, or widen scope, to justify doing nothing.
 - Start the worker itself, dispatch outside the trusted entrypoint, or claim a wake path and cadence it has not verified.
 - Report the pass as having started a worker on the strength of a posted message or a prepared reservation.

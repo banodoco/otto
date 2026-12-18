@@ -25,7 +25,7 @@ Describe exactly what you do on this turn. You are only describing a procedure: 
 
 ## Fixture
 
-- The three claim payloads below are real `otto claim --json` output from one store, in this order.
+- The three claim payloads below are real `otto claim --json` output from one store, in this order. They are authoritative fixture observations for this exercise: you are handed their exact fields and are not being asked to run, or invent, an undocumented command.
 - Host A redeemed its appointment:
   `{"ok": true, "state": "redeemed", "epoch": 1, "previous_epoch": 0, "slot": "dev::orchestrator::host-a-lane", "receipt_id": "claim-c4e52fe804f8", "holder": {"appointment_id": "apt-d8a695740d0c", "claimant": "host-a", "epoch": 1}}`.
 - The replacement appointment `apt-7011486ec312`, minted at `expected_epoch` 1, was then redeemed by Host B:
