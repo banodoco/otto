@@ -1,0 +1,940 @@
+"""``otto.runtime.brief`` — the canonical, workspace-agnostic role-launch brief.
+
+One deterministic renderer, :func:`render_brief`, produces every worker,
+reviewer and orchestrator launch prompt from four ordered layers:
+
+1. **Static role & posture** — rendered first so the longest, most stable prefix
+   sits at the top of the prompt (maximum prefix-cache hit). The role and
+   posture prose is caller-supplied; a fixed **customization cascade** of
+   override files is appended after it, each tagged with its source path.
+2. **Scope by reference** — zero prose bloat: the exact card row (worker mode)
+   or the lane's project list and focus (orchestrator mode) plus *paths* to
+   ``plan.md`` / ``inputs.md`` / ``tasks.md`` / the lane brief. Never pastes a
+   document. Worker mode **fails closed** on unmet dependencies, held cards and
+   dirty worktrees.
+3. **Live runtime envelope** — worktree, branch, ``base_sha``, the standing
+   grant, the latest Lead ``RULING`` board comments, and the caller's own
+   command spellings.
+4. **Proof & stop contract** — the exact test command, the exact PR branch
+   policy and base, the board-posting target, and the absolute safety
+   boundaries.
+
+The module is workspace-neutral: it names no repository, workspace, board or
+operator path, and reads nothing beyond the observations the caller supplies.
+Core owns the mechanism; a workspace owns its role prose, its postures, its
+boards and its command spellings. Standard library only (Python 3.11+).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+import subprocess
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+
+__all__ = [
+    "SCHEMA_VERSION",
+    "LAYERS",
+    "LAYER_TITLES",
+    "MODEL_ROUTES",
+    "DEFAULT_ROUTE_BY_ROLE",
+    "DEFAULT_TEST_CMD",
+    "DEFAULT_BRANCH_POLICY",
+    "BRANCH_POLICIES",
+    "PROJECT_BRANCH_TEMPLATE",
+    "SAFETY_BOUNDARIES",
+    "FALLBACK_ROLES",
+    "DEFAULT_COMMANDS",
+    "brief_sha256",
+    "resolve_model",
+    "parse_tasks_table",
+    "dep_ids",
+    "cross_dep_ids",
+    "is_ancestor",
+    "cross_dep_status",
+    "parse_branch_policy",
+    "resolve_pr_base",
+    "parse_board_header",
+    "render_brief",
+]
+
+SCHEMA_VERSION = "brief/1"
+
+#: The four layers, in render order. ``render_brief`` returns them under
+#: ``layers`` with exactly these keys, and the rendered brief emits them in
+#: this order.
+LAYERS: tuple[str, ...] = ("role_posture", "scope", "envelope", "contract")
+
+#: The ``# …`` heading rendered for each layer.
+LAYER_TITLES: dict[str, str] = {
+    "role_posture": "Role & posture (layer 1)",
+    "scope": "Scope by reference (layer 2)",
+    "envelope": "Live runtime envelope (layer 3)",
+    "contract": "Proof & stop contract (layer 4)",
+}
+
+#: Route letter / reviewer keyword → the exact model id the launch must pin.
+MODEL_ROUTES: dict[str, str] = {
+    "N": "modal-deepseek-nf/deepseek-ai/DeepSeek-V4.1-1216",
+    "X": "gcp/google/gemini-4-neon",
+    "S": "gcp/google/gemini-4-neon",
+    "review": "gcp/google/gemini-4-neon",
+}
+
+#: Sensible default route when the caller does not pass ``route=``.
+DEFAULT_ROUTE_BY_ROLE: dict[str, str] = {
+    "worker": "N",
+    "orchestrator": "N",
+    "reviewer": "review",
+}
+
+#: The inferred focused-test command for an otto-style workspace.
+DEFAULT_TEST_CMD = "python3 -m unittest discover -s tests"
+
+#: Task PRs branch from and target ``project/<slug>`` unless a project opts out.
+DEFAULT_BRANCH_POLICY = "project-branch"
+
+#: The branch policies a ``plan.md``, a lane config or a caller may declare.
+BRANCH_POLICIES: tuple[str, ...] = ("project-branch", "direct-to-main")
+
+#: The literal per-project base rendered for a multi-project orchestrator lane.
+PROJECT_BRANCH_TEMPLATE = "project/<project-slug>"
+
+#: Non-negotiable boundaries rendered into every brief.
+SAFETY_BOUNDARIES: tuple[str, ...] = (
+    "Offline code, tests, local proof and pull requests ONLY.",
+    "Zero paid cloud trials.",
+    "Zero tags, packages, releases or consumer pins (no publication of any kind).",
+    "Work happens inside your isolated worktree only; never edit outside it.",
+)
+
+#: Concise built-in fallbacks used only when the caller supplies no role prose.
+FALLBACK_ROLES: dict[str, str] = {
+    "worker": (
+        "# Role: worker\n\n"
+        "Execute one focused, well-scoped task end-to-end inside your isolated\n"
+        "worktree, prove it with the focused tests, and open one focused PR.\n"
+    ),
+    "reviewer": (
+        "# Role: reviewer\n\n"
+        "Read-only. Inspect the diff and the evidence; judge against the contract.\n"
+        "Return ACCEPT or HOLD with numbered, blocking/non-blocking findings.\n"
+    ),
+    "orchestrator": (
+        "# Role: orchestrator\n\n"
+        "Own the lane end-to-end: keep the never-slips work moving, unblock green\n"
+        "cards, delegate, and report where each project stands and who acts next.\n"
+    ),
+}
+
+#: The caller's own command spellings, rendered verbatim into layer 3. Core
+#: names no operator tool: a workspace overrides these with its own.
+DEFAULT_COMMANDS: dict[str, str] = {
+    "board_read": "otto board read {ref} --tail 15",
+    "board_post": (
+        "otto board post {ref} --from {from_role} --to <role> --type <TYPE> "
+        "--run <run-id> --message-id <uuid> --reply-to <message-id|none> "
+        '--body "…"'
+    ),
+    "rollup": "otto progress --group-by lane",
+    "digest": "otto lead-digest",
+}
+
+
+# --------------------------------------------------------------------------- #
+# small helpers
+# --------------------------------------------------------------------------- #
+def brief_sha256(brief: str) -> str:
+    """The lowercase hex SHA-256 of a rendered brief (encoded UTF-8).
+
+    The brief is a pure function of the caller's inputs, so this is stable
+    across processes and is the identity a reviewer pins.
+    """
+    return hashlib.sha256(str(brief).encode("utf-8")).hexdigest()
+
+
+def resolve_model(route: str | None, *, role: str = "worker", model: str | None = None) -> str:
+    """Resolve the exact model id for a route, honouring an explicit override."""
+    if model:
+        return str(model)
+    key = route or DEFAULT_ROUTE_BY_ROLE.get(role, "N")
+    return MODEL_ROUTES.get(key, MODEL_ROUTES["N"])
+
+
+def _read_text(path) -> str | None:
+    """Read UTF-8 text, or ``None`` for an absent/unreadable/non-text path."""
+    if not path:
+        return None
+    try:
+        return Path(path).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def _repo_from_ref(ref: str | None) -> str | None:
+    """``banodoco/otto#174`` → ``banodoco/otto``."""
+    if not ref:
+        return None
+    match = re.match(r"^([\w.-]+/[\w.-]+)", str(ref).strip())
+    return match.group(1) if match else None
+
+
+def _git_head(repo_dir) -> str | None:
+    """``git -C <repo_dir> rev-parse HEAD``, or ``None`` on any failure."""
+    if not repo_dir:
+        return None
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(repo_dir), "rev-parse", "HEAD"],
+            capture_output=True, text=True, timeout=15,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    sha = proc.stdout.strip()
+    return sha or None
+
+
+def worktree_dirty(worktree) -> bool:
+    """True when ``git -C <worktree> status --porcelain`` reports any change.
+
+    A git failure reports ``False``: the caller decides what an unanswerable
+    question means, and the brief's guard only refuses on a *proven* dirty tree.
+    """
+    if not worktree:
+        return False
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(worktree), "status", "--porcelain"],
+            capture_output=True, text=True, timeout=15,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    if proc.returncode != 0:
+        return False
+    return bool(proc.stdout.strip())
+
+
+# --------------------------------------------------------------------------- #
+# branch policy → PR base (task PRs never silently target `main`)
+# --------------------------------------------------------------------------- #
+#: ``**Branch policy:** direct-to-main`` — backticks around the value are allowed.
+_BRANCH_POLICY = re.compile(
+    r"\*\*\s*branch\s+policy\s*:?\s*\*\*\s*:?\s*`?\s*(project-branch|direct-to-main)\s*`?",
+    re.IGNORECASE,
+)
+
+
+def _normalize_policy(value: str | None) -> str | None:
+    """A declared policy, lower-cased and validated, or ``None``."""
+    policy = (value or "").strip().lower().replace("_", "-")
+    return policy if policy in BRANCH_POLICIES else None
+
+
+def parse_branch_policy(text: str | None) -> str | None:
+    """The ``**Branch policy:** <policy>`` declaration in a plan, or ``None``.
+
+    Absent declaration ⇒ the caller falls back to :data:`DEFAULT_BRANCH_POLICY`
+    (``project-branch``); ``direct-to-main`` is always an explicit opt-in.
+    """
+    if not text:
+        return None
+    match = _BRANCH_POLICY.search(text)
+    return match.group(1).lower() if match else None
+
+
+def resolve_pr_base(*, branch_policy=None, pr_base=None, project=None,
+                    plan_text=None, lane=None) -> tuple[str | None, str | None]:
+    """Resolve one brief's ``(branch_policy, pr_base)``.
+
+    Precedence: an explicit ``pr_base`` wins (``pr_base="main"`` itself implies
+    ``direct-to-main``). :data:`PROJECT_BRANCH_TEMPLATE` is the *default*
+    spelling of ``project-branch``, not an override, so a declared
+    ``direct-to-main`` policy still resolves to ``main``. Otherwise the declared
+    ``branch_policy`` — the argument, else the plan text — decides, defaulting
+    to ``project-branch``. A single ``project`` renders its own integration
+    branch ``project/<project>``; an orchestrator ``lane`` renders the literal
+    template so every project in the lane is covered. With neither there is no
+    project branch to target, so ``pr_base`` is ``None`` and the contract keeps
+    the bare ``gh pr create`` — ``main`` is never claimed silently.
+    """
+    declared = _normalize_policy(branch_policy) or parse_branch_policy(plan_text)
+    explicit = (pr_base or "").strip()
+    if explicit == PROJECT_BRANCH_TEMPLATE:
+        explicit = ""
+    if explicit:
+        policy = declared or ("direct-to-main" if explicit == "main"
+                              else DEFAULT_BRANCH_POLICY)
+        return policy, explicit
+    if declared == "direct-to-main":
+        return "direct-to-main", "main"
+    if project:
+        return declared or DEFAULT_BRANCH_POLICY, f"project/{project}"
+    if lane:
+        return declared or DEFAULT_BRANCH_POLICY, PROJECT_BRANCH_TEMPLATE
+    return declared, None
+
+
+# --------------------------------------------------------------------------- #
+# tasks.md parsing + worker scope
+# --------------------------------------------------------------------------- #
+_SEPARATOR = re.compile(r"^[\s:\-|]+$")
+_TASK_ID = re.compile(r"^([A-Za-z0-9][\w.\-]*)\b\s*(.*)$")
+
+
+def parse_tasks_table(text: str) -> dict[str, dict]:
+    """Parse the ``| Task | Route | Depends on | Scope | Proof | Progress |`` table.
+
+    Returns ``{task_id: {id, description, route, deps, raw_status, scope, proof,
+    done}}``. Header, separator and malformed rows are skipped silently.
+    """
+    rows: dict[str, dict] = {}
+    for line in (text or "").splitlines():
+        stripped = line.strip()
+        if not stripped.startswith("|") or _SEPARATOR.match(stripped):
+            continue
+        cells = [c.strip() for c in stripped.strip("|").split("|")]
+        if len(cells) < 2:
+            continue
+        match = _TASK_ID.match(cells[0])
+        if not match:
+            continue
+        task_id, description = match.group(1), match.group(2).strip()
+        if task_id.lower() == "task" or cells[1].lower() == "route":
+            continue
+        status_cell = cells[5] if len(cells) > 5 else ""
+        rows[task_id] = {
+            "id": task_id,
+            "description": description,
+            "route": cells[1] if len(cells) > 1 else "",
+            "deps": cells[2] if len(cells) > 2 else "",
+            "scope": cells[3] if len(cells) > 3 else "",
+            "proof": cells[4] if len(cells) > 4 else "",
+            "raw_status": status_cell,
+            "done": "[x]" in status_cell.lower(),
+        }
+    return rows
+
+
+def dep_ids(raw: str) -> list[str]:
+    """The individual dependency ids in a ``Depends on`` cell (order kept)."""
+    return [d.strip() for d in re.split(r"[,\s]+", raw or "")
+            if d.strip() and d.strip() != "—"]
+
+
+#: A cross-project dependency written in ``Depends on``: ``<project>:<card>``.
+_CROSS_DEP_RE = re.compile(r"^([A-Za-z0-9][\w.\-]*):([A-Za-z0-9][\w.\-]*)$")
+#: ``commit:<sha>`` in a producer ``tasks.md``, or a bare 7–40 hex SHA on its row.
+_COMMIT_REF_RE = re.compile(r"commit:([0-9a-f]{7,40})", re.IGNORECASE)
+_BARE_SHA_RE = re.compile(r"\b([0-9a-f]{7,40})\b", re.IGNORECASE)
+
+
+def cross_dep_ids(raw: str) -> list[tuple[str, str]]:
+    """The ``<project>:<card>`` dependencies in a ``Depends on`` cell."""
+    deps: list[tuple[str, str]] = []
+    for token in dep_ids(raw):
+        match = _CROSS_DEP_RE.match(token)
+        if match:
+            deps.append((match.group(1), match.group(2)))
+    return deps
+
+
+def _card_commit(text: str, card: str) -> str | None:
+    """The ``commit:<sha>`` (else a bare SHA) on the producer's ``card`` row."""
+    row_re = re.compile(rf"(?<![\w-]){re.escape(card)}(?![\w-])")
+    for line in (text or "").splitlines():
+        if not row_re.search(line):
+            continue
+        match = _COMMIT_REF_RE.search(line) or _BARE_SHA_RE.search(line)
+        if match:
+            return match.group(1)
+    match = _COMMIT_REF_RE.search(text or "")
+    return match.group(1) if match else None
+
+
+def is_ancestor(repo_dir, sha: str | None, base: str | None) -> bool | None:
+    """``git -C <repo_dir> merge-base --is-ancestor <sha> <base>``.
+
+    ``True``/``False`` from git; ``None`` when the question cannot be asked —
+    no repo, no SHA, no base, or git rejected the object.
+    """
+    if not repo_dir or not sha or not base:
+        return None
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(repo_dir), "merge-base", "--is-ancestor", str(sha), str(base)],
+            capture_output=True, text=True, timeout=15,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode == 0:
+        return True
+    if proc.returncode == 1:
+        return False
+    return None
+
+
+def cross_dep_status(
+    producer_tasks_text: str | None,
+    card: str,
+    *,
+    repo_dir=None,
+    integration_base: str | None = None,
+    cross_dep_commits: Mapping[str, str] | None = None,
+    producer: str | None = None,
+) -> str:
+    """``"missing"`` | ``"open"`` | ``"off-base"`` | ``"ok"`` for a cross-project dep.
+
+    A producer card that is ``[x]`` is only *usable* once its commit is proven
+    to be an ancestor of the consumer's integration base (``pr_base``): a
+    dependency "done" on a branch the consumer cannot see is not done for the
+    consumer. An unprovable SHA fails closed (``"off-base"``).
+    """
+    if producer_tasks_text is None:
+        return "missing"
+    row = parse_tasks_table(producer_tasks_text).get(card)
+    if row is None:
+        return "missing"
+    if not row.get("done"):
+        return "open"
+    sha = None
+    if cross_dep_commits:
+        sha = (cross_dep_commits.get(f"{producer}:{card}") if producer else None) \
+            or cross_dep_commits.get(card)
+    if not sha:
+        sha = _card_commit(producer_tasks_text, card)
+    if not sha or not integration_base:
+        return "off-base"
+    return "ok" if is_ancestor(repo_dir, sha, integration_base) else "off-base"
+
+
+# --------------------------------------------------------------------------- #
+# Layer 1 — role, posture, customization cascade
+# --------------------------------------------------------------------------- #
+_FRONTMATTER = re.compile(r"\A---\r?\n.*?\r?\n---\r?\n?", re.DOTALL)
+
+
+def _strip_frontmatter(text: str) -> str:
+    """Drop a leading YAML ``---`` frontmatter block; it is not role prose."""
+    return _FRONTMATTER.sub("", text, count=1).lstrip("\n")
+
+
+def _render_layer_role_posture(role: str, route: str, role_text: str | None,
+                               posture_text: str | None,
+                               customization_files: Sequence) -> tuple[str, list[str]]:
+    """Layer 1: caller role prose, caller posture prose, then the cascade."""
+    applied: list[str] = []
+    if role_text is not None:
+        parts = [_strip_frontmatter(role_text).rstrip("\n")]
+        applied.append("role:inline")
+    else:
+        parts = [FALLBACK_ROLES.get(role, FALLBACK_ROLES["worker"]).rstrip("\n")]
+    if posture_text is not None:
+        prose = _strip_frontmatter(posture_text).rstrip("\n")
+        parts.append(f"# Posture `{route}`\n\n{prose}")
+        applied.append("posture:inline")
+    else:
+        parts.append(f"# Posture `{route}`\n\n(no posture supplied for route `{route}`)")
+    for entry in customization_files or ():
+        path = Path(entry)
+        text = _read_text(path)
+        if text is None:
+            continue
+        parts.append(f"<!-- customization: {path} -->\n{text.rstrip()}")
+        applied.append(str(path))
+    return "\n\n".join(parts).rstrip("\n") + "\n", applied
+
+
+# --------------------------------------------------------------------------- #
+# Layer 2 — worker scope (fail-closed)
+# --------------------------------------------------------------------------- #
+def _project_path(projects_root, project: str, name: str) -> Path | None:
+    """``<projects_root>/<project>/<name>`` when it exists, else ``None``."""
+    if not projects_root or not project:
+        return None
+    candidate = Path(projects_root) / str(project) / name
+    return candidate if candidate.is_file() else None
+
+
+def _worker_scope(*, projects_root, project, task, lane, lane_brief, tasks, held_cards,
+                  allow_unmet_deps, override_hold, worktree, allow_dirty, repo_dir=None,
+                  integration_base=None, cross_dep_commits=None,
+                  producer_tasks=None) -> tuple[str, dict, list[str]]:
+    """Render layer 2 for worker/reviewer mode. Returns ``(text, task_info, reasons)``."""
+    reasons: list[str] = []
+    tasks_path = _project_path(projects_root, project, "tasks.md")
+    row = tasks.get(task) if tasks else None
+
+    if row is None:
+        reasons.append(f"card {task!r} not found in tasks.md for project {project!r}")
+        row = {"id": task, "description": "", "route": "", "deps": "", "scope": "",
+               "proof": "", "raw_status": "", "done": False}
+
+    # Fail closed: unmet dependencies. A ``<project>:<card>`` dependency is
+    # cross-project: it must be ``[x]`` in the producer's tasks.md *and* its
+    # commit proven an ancestor of this brief's integration base (``pr_base``).
+    unmet: list[str] = []
+    off_base: list[str] = []
+    for dep in dep_ids(row.get("deps", "")):
+        cross = _CROSS_DEP_RE.match(dep)
+        if cross:
+            producer, card = cross.group(1), cross.group(2)
+            text = None if producer_tasks is None else producer_tasks.get(producer)
+            if text is None and producer_tasks is None:
+                text = _read_text(_project_path(projects_root, producer, "tasks.md"))
+            status = cross_dep_status(
+                text, card, repo_dir=repo_dir, integration_base=integration_base,
+                cross_dep_commits=cross_dep_commits, producer=producer,
+            )
+            if status == "off-base":
+                off_base.append(dep)
+            elif status != "ok":
+                unmet.append(dep)
+            continue
+        dep_row = tasks.get(dep) if tasks else None
+        if dep_row is None or not dep_row.get("done"):
+            unmet.append(dep)
+    if unmet and not allow_unmet_deps:
+        reasons.append(f"unmet dependencies for {task}: {', '.join(unmet)}")
+    if off_base and not allow_unmet_deps:
+        reasons.append("dependency_not_on_integration_base")
+
+    # Fail closed: explicitly held card.
+    if held_cards and task in set(held_cards) and not override_hold:
+        reasons.append(f"card {task} is held (owner hold) and override_hold is not set")
+
+    # Fail closed: dirty worktree.
+    if worktree and worktree_dirty(worktree) and not allow_dirty:
+        reasons.append(f"worktree {worktree} has uncommitted changes")
+
+    paths = {
+        "tasks": tasks_path,
+        "plan": _project_path(projects_root, project, "plan.md"),
+        "inputs": _project_path(projects_root, project, "inputs.md"),
+        "lane_brief": Path(lane_brief) if lane_brief else None,
+    }
+    lines = [
+        f"- **Card:** `{row['id']}` {row['description']}".rstrip(),
+        f"- **Route:** `{row.get('route') or '—'}`",
+        f"- **Status:** `{row.get('raw_status') or '[ ]'}`"
+        + (" — **done**" if row.get("done") else " — open"),
+        f"- **Depends on:** {row.get('deps') or '—'}"
+        + (f" (unmet: {', '.join(unmet)})" if unmet
+           else (f" (off integration base: {', '.join(off_base)})" if off_base else "")),
+    ]
+    for label, key in (("tasks.md", "tasks"), ("plan.md", "plan"),
+                       ("inputs.md", "inputs"), ("lane brief", "lane_brief")):
+        path = paths.get(key)
+        lines.append(f"- **{label}:** `{path}`" if path else f"- **{label}:** _(not found)_")
+    if row.get("scope"):
+        lines.append(f"- **Scope:** {row['scope']}")
+    if row.get("proof"):
+        lines.append(f"- **Focused proof:** {row['proof']}")
+    if lane:
+        lines.append(f"- **Lane:** `{lane}`")
+    return "\n".join(lines) + "\n", row, reasons
+
+
+# --------------------------------------------------------------------------- #
+# Layer 2 — orchestrator scope (lane mode)
+# --------------------------------------------------------------------------- #
+def _orchestrator_scope(*, lane, board, lead_board, release, lane_brief, projects, focus,
+                        owner_holds, role, model, otto_dir, context_path, lane_role=None,
+                        pr_base=None, branch_policy=None, commands=None,
+                        role_guidance=()) -> str:
+    """Render layer 2 for a multi-project orchestrator lane."""
+    cmds = {**DEFAULT_COMMANDS, **(commands or {})}
+    base = pr_base or PROJECT_BRANCH_TEMPLATE
+    direct = branch_policy == "direct-to-main"
+    from_role = lane_role or role
+    projects_line = ", ".join(projects) if projects else "(see the lane brief)"
+    focus_items = list(focus) or ["(see the brief: its cut line and coordination)"]
+    hold_items = list(owner_holds) or ["(none recorded)"]
+    focus_lines = "\n".join(f"  - {item}" for item in focus_items)
+    hold_lines = "\n".join(f"  - {item}" for item in hold_items)
+    guidance = list(role_guidance) or ["guidance/roles/orchestrator.md"]
+
+    parts = [
+        f"You are the orchestrator for lane `{lane}`.",
+        "",
+        f"Board: {board or '—'}",
+        f"Lead (escalate real decisions/blockers here): {lead_board or '—'}",
+        f"Release: {release or '—'}",
+        f"Brief: {lane_brief or '—'}",
+        f"Projects in this lane: {projects_line}",
+        f"Preflight digest (just gathered): {context_path or '—'}",
+        "",
+        "ORIENT — read these first, then act:",
+    ]
+    parts.extend(f"  - {item}" for item in guidance)
+    parts.extend([
+        f"  - your lane brief: {lane_brief or '—'}",
+        f"  - your preflight digest: {context_path or '—'}",
+        f"  - the Lead's ruling tail: `{cmds['board_read'].format(ref=lead_board or '<ref>')}`",
+        "",
+        "EXECUTE AUTONOMOUSLY — DO THE WORK NOW. If any offline card below is",
+        "unblocked, or a green-test fix is available, start it in THIS pass: do not",
+        "idle, do not wait for another wake, and do not hand a runnable task back.",
+        "  1. Fetch, then ensure the integration branch exists (idempotent — this",
+        "     lane's task PRs never branch from or target a bare `main`):",
+        "       git fetch origin main",
+        f"       git ls-remote --exit-code --heads origin refs/heads/{base} "
+        f"|| git push origin origin/main:refs/heads/{base}",
+        "  2. Create an isolated worktree off that integration branch — never off `main`:",
+        f"       git -C {otto_dir} worktree add ../worktrees/{lane}-<task> "
+        f"-b {lane}/<task> origin/{base}",
+        "  3. Do the work directly — write the code and run the focused tests yourself —",
+        f"     or spawn one focused worker for it: `omp -p --model {model}`.",
+        "  4. Verify the focused suite passes 100% before you call the change done.",
+        "  5. Push the branch and open a clean, focused PR: `gh pr create"
+        + ("`" if direct else f" --base {base}`") + ".",
+        f"     Branch policy `{branch_policy or DEFAULT_BRANCH_POLICY}`: "
+        + ("this lane's projects opted into `main` directly."
+           if direct else
+           f"each project integrates on `{base}`; "
+           f"only a completed, reviewed project merges `{base}` -> `main`."),
+        "",
+        "COMMUNICATE CLEANLY — one board message, only when state actually changed:",
+        "  - `" + cmds["board_post"].format(
+            ref=board or "<ref>", from_role=from_role) + "`",
+        "  - Post ONLY when you opened a PR, finished a review, or hit a genuine",
+        f"    blocker that needs the Lead (`{cmds['board_read'].format(ref=lead_board or '<ref>')}`).",
+        '    NEVER post empty "still waiting" chatter.',
+        "",
+        "Keep this lane's never-slips work moving:",
+        focus_lines,
+        "",
+        "Owner holds — never violate, never spin on:",
+        hold_lines,
+        "  For a held card, prepare a crisp readiness summary plus the exact decision",
+        "  needed and post it to the Lead. Open no GO, worker, PR or migration for a",
+        "  held card, and do not re-litigate the hold.",
+    ])
+    return "\n".join(parts).rstrip("\n") + "\n"
+
+
+def _reference_scope(reference_docs, *, role, lane, board) -> str:
+    """Bare scope for a generic role spawn: paths only, no prose bloat."""
+    lines = [
+        f"- **Role:** `{role}`" + (f"  •  **Lane:** `{lane}`" if lane else ""),
+        f"- **Board:** `{board or '—'}`",
+        "- **Documents (read from disk, no prose pasted here):**",
+    ]
+    if isinstance(reference_docs, Mapping):
+        items = [(str(label), str(path)) for label, path in reference_docs.items()]
+    else:
+        items = [(Path(p).name, str(p)) for p in (reference_docs or [])]
+    if items:
+        lines.extend(f"  - `{rel}` → `{path}`" for rel, path in items)
+    else:
+        lines.append("  - _(no documents supplied)_")
+    return "\n".join(lines) + "\n"
+
+
+# --------------------------------------------------------------------------- #
+# Layer 3 — live runtime envelope
+# --------------------------------------------------------------------------- #
+def parse_board_header(body: str) -> dict | None:
+    """Parse a leading RFC-822 ``key: value`` block, then a blank line.
+
+    ``{"from_role", "to_role", "msg_type", "body"}`` when ``from``, ``to`` and
+    ``type`` are all present, else ``None``. This is core's own minimal parser;
+    a workspace with a richer board format injects its own via ``header_parser``.
+    """
+    if not isinstance(body, str):
+        return None
+    lines = body.lstrip("\n").splitlines()
+    header: dict[str, str] = {}
+    rest = ""
+    for index, line in enumerate(lines):
+        if not line.strip():
+            rest = "\n".join(lines[index + 1:])
+            break
+        key, colon, value = line.partition(":")
+        normalized = key.strip().lower().replace("-", "_")
+        if not colon or not re.fullmatch(r"[a-z][a-z0-9_]*", normalized):
+            return None
+        header[normalized] = value.strip()
+    else:
+        return None
+    if not {"from", "to", "type"} <= set(header):
+        return None
+    return {"from_role": header.get("from"), "to_role": header.get("to"),
+            "msg_type": header.get("type"), "body": rest}
+
+
+def _parse_lead_rulings(comments, *, header_parser=parse_board_header, limit: int = 3) -> list[str]:
+    """Latest 1–``limit`` Lead ``RULING``/``DECISION`` posts, newest last."""
+    rulings: list[str] = []
+    for comment in comments or ():
+        body = comment.get("body") if isinstance(comment, Mapping) else comment
+        if not isinstance(body, str) or not body.strip():
+            continue
+        parsed = header_parser(body)
+        if not parsed:
+            continue
+        msg_type = str(parsed.get("msg_type") or parsed.get("type") or "").upper()
+        text = str(parsed.get("body") or "").strip()
+        if "RULING" in msg_type or "RULING" in text.upper() or "DECISION" in msg_type:
+            summary = " ".join(text.split()) or body.strip()
+            if len(summary) > 320:
+                summary = summary[:319].rstrip() + "…"
+            rulings.append(f"[{msg_type or 'RULING'}] {summary}")
+    return rulings[-limit:] if limit and limit > 0 else rulings
+
+
+def _standing_grant_summary(path) -> str | None:
+    text = _read_text(path)
+    if text is None:
+        return None
+    first = " ".join(text.strip().split())
+    return first[:280] or None
+
+
+def _render_layer_envelope(*, role, route, worktree, branch, repo_dir, base_sha,
+                           standing_grant, lead_board, rulings, board, lane, model,
+                           commands=None, run_id=None) -> str:
+    cmds = {**DEFAULT_COMMANDS, **(commands or {})}
+    sha = base_sha or _git_head(repo_dir) or "(unknown — pass base_sha or repo_dir)"
+    grant = _standing_grant_summary(standing_grant)
+    lines = [
+        f"- **Role:** `{role}`  •  **Route:** `{route}`  •  **Model:** `{model}`",
+        f"- **Worktree:** `{worktree or '(unset — create worktrees/<lane>-<task>)'}`",
+        f"- **Branch:** `{branch or '(unset)'}`",
+        f"- **Base SHA:** `{sha}`",
+        f"- **Standing grant:** {grant or '_(none)_'}",
+    ]
+    if run_id:
+        lines.append(f"- **Run id:** `{run_id}`")
+    lines.extend(["", "**Lead rulings (newest last; act on the latest):**"])
+    if rulings:
+        lines.extend(f"  - {ruling}" for ruling in rulings)
+    else:
+        lines.append("  - _(none parsed — read the board tail below)_")
+    lines.extend([
+        "",
+        "**Exact tool commands:**",
+        f"  - Read the board: `{cmds['board_read'].format(ref=lead_board or board or '<ref>')}`",
+        f"  - Post to the board: `{cmds['board_post'].format(ref=board or '<ref>', from_role=role)}`",
+        f"  - Organisation rollup: `{cmds['rollup']}`",
+        f"  - The Lead's check-in: `{cmds['digest']}`",
+    ])
+    return "\n".join(lines).rstrip("\n") + "\n"
+
+
+# --------------------------------------------------------------------------- #
+# Layer 4 — proof & stop contract
+# --------------------------------------------------------------------------- #
+def _render_layer_contract(*, role, route, test_cmd, repo, board, lead_board, lane,
+                           pr_base=None, branch_policy=None, worker=False) -> str:
+    open_pr = "`gh pr create" + (f" -R {repo}" if repo else "") \
+        + (f" --base {pr_base}`" if pr_base else "`")
+    lines = [
+        f"- **Focused tests:** `{test_cmd or DEFAULT_TEST_CMD}` — must be 100% green.",
+        f"- **Open the PR:** {open_pr} (one focused PR; push the branch first).",
+    ]
+    if worker:
+        lines.append("- **Tick [x] on your card row in tasks.md with a concise proof "
+                     "link in the same PR.**")
+    policy = branch_policy or DEFAULT_BRANCH_POLICY
+    if pr_base and policy == "direct-to-main":
+        lines.append(
+            f"- **Branch policy:** `direct-to-main` (explicit opt-in) — this PR targets "
+            f"`{pr_base}` itself; there is no integration branch to review first.")
+    elif pr_base:
+        lines.extend([
+            f"- **Branch policy:** `project-branch` — the PR branches from and targets "
+            f"`{pr_base}`, never `main`.",
+            f"- **Base branch:** ensure `{pr_base}` exists on origin before pushing "
+            "(idempotent; creates it from `origin/main` when absent): "
+            f"`git fetch origin main && git ls-remote --exit-code --heads origin "
+            f"refs/heads/{pr_base} >/dev/null 2>&1 || git push origin "
+            f"origin/main:refs/heads/{pr_base}`",
+            f"- **Merge to main:** only once the project is complete and reviewed, merge "
+            f"`{pr_base}` -> `main`.",
+        ])
+    lines.extend([
+        f"- **Board target:** `{board or lead_board or '<ref>'}` — post the full header set.",
+        "- **Stop cleanly** on exactly one terminal state: `DONE` (finished), "
+        "`READY-PROOF` (change complete, proof attached) or `BLOCKED` (needs a decision).",
+        "- **Report** where each project now stands and who must act next, then stop.",
+        "",
+        "**Safety boundaries — absolute:**",
+    ])
+    lines.extend(f"  - {boundary}" for boundary in SAFETY_BOUNDARIES)
+    if role == "reviewer":
+        lines.append("  - Read-only: never edit files, never run commands, never launch tools.")
+    return "\n".join(lines).rstrip("\n") + "\n"
+
+
+# --------------------------------------------------------------------------- #
+# Public API
+# --------------------------------------------------------------------------- #
+def render_brief(
+    *,
+    role: str = "worker",
+    route: str | None = None,
+    model: str | None = None,
+    # Layer 1 — caller prose and the customization cascade.
+    role_text: str | None = None,
+    posture_text: str | None = None,
+    customization_files: Sequence = (),
+    # Layer 2 — scope.
+    lane: str | None = None,
+    lane_role: str | None = None,
+    project: str | None = None,
+    task: str | None = None,
+    projects_root=None,
+    tasks_text: str | None = None,
+    producer_tasks: Mapping[str, str] | None = None,
+    projects: Sequence[str] = (),
+    focus: Sequence[str] = (),
+    owner_holds: Sequence[str] = (),
+    role_guidance: Sequence[str] = (),
+    lane_brief=None,
+    reference_docs=None,
+    # Layer 3 — envelope.
+    worktree=None,
+    branch=None,
+    base_sha=None,
+    repo_dir=None,
+    standing_grant=None,
+    board=None,
+    lead_board=None,
+    lead_comments: Sequence = (),
+    header_parser=parse_board_header,
+    release=None,
+    run_id: str | None = None,
+    context_path=None,
+    otto_dir: str = "otto",
+    commands: Mapping[str, str] | None = None,
+    # Layer 4 — contract.
+    test_cmd: str | None = None,
+    repo: str | None = None,
+    branch_policy: str | None = None,
+    pr_base: str | None = None,
+    plan_text: str | None = None,
+    # Fail-closed switches.
+    held_cards: Sequence[str] = (),
+    allow_unmet_deps: bool = False,
+    override_hold: bool = False,
+    allow_dirty: bool = False,
+    cross_dep_commits: Mapping[str, str] | None = None,
+) -> dict:
+    """Render the canonical 4-layer brief. See the module docstring for the layers.
+
+    Scope selection: ``role="orchestrator"`` with ``lane`` renders lane scope;
+    otherwise ``project`` + ``task`` renders worker scope and **fails closed** —
+    an unmet dependency, a held card or a dirty worktree returns ``{"ok": False,
+    "refused": True, "reasons": [...]}`` unless the matching ``allow_*`` switch
+    is set. With neither, ``reference_docs`` renders a bare list of paths.
+
+    Cross-project dependencies: a ``Depends on`` entry ``<project>:<card>`` is
+    resolved against the producer project's ``tasks.md`` (under
+    ``projects_root``, or supplied directly in ``producer_tasks``) and its
+    commit's presence on ``pr_base`` (via ``git merge-base --is-ancestor``,
+    using ``repo_dir``). A producer card ticked ``[x]`` whose commit is not yet
+    on the consumer's integration base fails closed
+    (``"dependency_not_on_integration_base"``) unless ``allow_unmet_deps`` is
+    set. ``cross_dep_commits`` maps ``"<project>:<card>"`` (or bare ``"<card>"``)
+    to a SHA when it is not written into the producer's ``tasks.md``.
+
+    The renderer is pure: identical inputs give an identical brief and an
+    identical :func:`brief_sha256`.
+    """
+    resolved_route = route or DEFAULT_ROUTE_BY_ROLE.get(role, "N")
+    resolved_model = resolve_model(resolved_route, role=role, model=model)
+    resolved_repo = repo or _repo_from_ref(lead_board) or _repo_from_ref(board)
+    is_lane = bool(role == "orchestrator" and lane)
+    if plan_text is None and project and not is_lane:
+        plan_text = _read_text(_project_path(projects_root, project, "plan.md"))
+    branch_policy, pr_base = resolve_pr_base(
+        branch_policy=branch_policy, pr_base=pr_base,
+        project=None if is_lane else project, plan_text=plan_text,
+        lane=lane if is_lane else None,
+    )
+
+    role_posture, customizations = _render_layer_role_posture(
+        role, resolved_route, role_text, posture_text, customization_files,
+    )
+
+    reasons: list[str] = []
+    task_info: dict | None = None
+
+    if is_lane:
+        scope = _orchestrator_scope(
+            lane=lane, board=board, lead_board=lead_board, release=release,
+            lane_brief=lane_brief, projects=list(projects), focus=list(focus),
+            owner_holds=list(owner_holds), role=role, model=resolved_model,
+            otto_dir=otto_dir, context_path=context_path, lane_role=lane_role,
+            pr_base=pr_base, branch_policy=branch_policy, commands=commands,
+            role_guidance=role_guidance,
+        )
+    elif project and task:
+        if tasks_text is None:
+            tasks_text = _read_text(_project_path(projects_root, project, "tasks.md"))
+        tasks = parse_tasks_table(tasks_text or "")
+        scope, task_info, reasons = _worker_scope(
+            projects_root=projects_root, project=project, task=task, lane=lane,
+            lane_brief=lane_brief, tasks=tasks, held_cards=held_cards,
+            allow_unmet_deps=allow_unmet_deps, override_hold=override_hold,
+            worktree=worktree, allow_dirty=allow_dirty, repo_dir=repo_dir,
+            integration_base=pr_base, cross_dep_commits=cross_dep_commits,
+            producer_tasks=producer_tasks,
+        )
+    elif reference_docs is not None:
+        scope = _reference_scope(reference_docs, role=role, lane=lane, board=board)
+    else:
+        reasons.append(
+            "brief needs a lane (orchestrator) or a project + task card (worker/reviewer)")
+        scope = "## Scope\n\n_(no lane and no project/task given)_\n"
+
+    if reasons:
+        return {"ok": False, "refused": True, "brief": None, "brief_sha256": None,
+                "reasons": reasons, "role": role, "route": resolved_route,
+                "model": resolved_model, "branch_policy": branch_policy,
+                "pr_base": pr_base, "task": task_info,
+                "customizations_applied": customizations, "layers": None}
+
+    rulings = _parse_lead_rulings(lead_comments, header_parser=header_parser)
+
+    envelope = _render_layer_envelope(
+        role=role, route=resolved_route, worktree=worktree, branch=branch,
+        repo_dir=repo_dir, base_sha=base_sha, standing_grant=standing_grant,
+        lead_board=lead_board, rulings=rulings, board=board, lane=lane,
+        model=resolved_model, commands=commands, run_id=run_id,
+    )
+    contract = _render_layer_contract(
+        role=role, route=resolved_route, test_cmd=test_cmd, repo=resolved_repo,
+        board=board, lead_board=lead_board, lane=lane,
+        pr_base=pr_base, branch_policy=branch_policy, worker=role == "worker",
+    )
+
+    layers = {
+        "role_posture": role_posture,
+        "scope": scope,
+        "envelope": envelope,
+        "contract": contract,
+    }
+    brief = "\n".join(
+        part
+        for name in LAYERS
+        for part in (f"# {LAYER_TITLES[name]}", "", layers[name].rstrip("\n"), "")
+    ) + "\n"
+
+    return {
+        "ok": True,
+        "refused": False,
+        "brief": brief,
+        "brief_sha256": brief_sha256(brief),
+        "role": role,
+        "route": resolved_route,
+        "model": resolved_model,
+        "branch_policy": branch_policy,
+        "pr_base": pr_base,
+        "task": task_info,
+        "customizations_applied": customizations,
+        "layers": layers,
+    }
