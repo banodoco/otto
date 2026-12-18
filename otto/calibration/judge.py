@@ -780,6 +780,10 @@ def run_judge(
     the content digest of any materialized ``tree/`` — so a resumed run refuses to
     reuse a verdict whose packet or tree content has drifted.
     """
+    from . import providers as providers_module
+    if "/" not in model and model in providers_module.ARMS:
+        provider_name, model_name = providers_module.model_for(model)
+        model = f"{provider_name}/{model_name}"
     blind_dir = Path(blind_dir).resolve()
     out = Path(out)
     packet_specs, meta = _load_blind_dir(blind_dir, allow_run_dir=allow_run_dir)

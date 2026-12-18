@@ -586,8 +586,10 @@ class TurnRecord:
     @classmethod
     def from_mapping(cls, data: Mapping[str, Any]) -> "TurnRecord":
         known = {item.name for item in fields(cls)}
-        return cls(**{key: value for key, value in data.items() if key in known})
-
+        values = {key: value for key, value in data.items() if key in known}
+        if isinstance(values.get("attempts"), (list, tuple)):
+            values["attempts"] = len(values["attempts"])
+        return cls(**values)
     def to_dict(self) -> dict:
         return {
             "completed": self.completed,
