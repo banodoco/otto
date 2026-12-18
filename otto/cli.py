@@ -155,6 +155,15 @@ def _parser() -> argparse.ArgumentParser:
                                help="JSON file listing the unfinished work carried forward")
     graph_capture.add_argument("--out", type=Path,
                                help="write the canonical graph here (default: stdout)")
+    contract = commands.add_parser(
+        "contract", help="prove a producer's exported shape against its consumers before publish")
+    contract_commands = contract.add_subparsers(dest="contract_command", required=True)
+    contract_verify = contract_commands.add_parser(
+        "verify", help="refuse a changed exported shape a consumer cannot read")
+    contract_verify.add_argument("--contract", type=Path, required=True,
+                                 help="contract declaration JSON")
+    contract_verify.add_argument("--json", action="store_true",
+                                 help="print the verdict as JSON")
     run = commands.add_parser("run", help="read-only run preparation and start checks")
     run_commands = run.add_subparsers(dest="run_command", required=True)
     from .runs import add_arguments as add_run_arguments
@@ -1934,6 +1943,22 @@ def _graph(args) -> int:
         return exc.exit_code
 
 
+def _contract(args) -> int:
+    """`otto contract verify`: prove a producer's exports against its consumers.
+
+    A changed exported shape a consumer cannot read is refused before publish:
+    the verdict is ``compatible`` false and the process exits non-zero, never
+    a silent pass.
+    """
+    from .consumer_contract import prove_contract, read_contract, render_verdict
+    verdict = prove_contract(read_contract(args.contract))
+    if args.json:
+        print(json.dumps(verdict, sort_keys=True, indent=2))
+    else:
+        print(render_verdict(verdict), end="")
+    return 0 if verdict["compatible"] else 1
+
+
 def _gh(args) -> int:
     from . import gh
     if args.gh_command == "read":
@@ -2310,6 +2335,8 @@ def main(argv: list[str] | None = None) -> int:
             return _gh(args)
         if args.command == "graph":
             return _graph(args)
+        if args.command == "contract":
+            return _contract(args)
         if args.command == "transitions":
             return _transitions_inspect(args)
         if args.command == "run":
