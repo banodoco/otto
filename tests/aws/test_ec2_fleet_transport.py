@@ -40,7 +40,9 @@ from driver import ec2_cli  # noqa: E402  (imported from the deploy tree)
 from driver import ec2_fleet_transport as fleet  # noqa: E402
 
 LAUNCHER_DIR = ROOT / "deploy" / "aws" / "driver"
+INSTANCE_ID = "i-" + "0123456789abcdef0"
 JOB_ID = "0f" * 16
+COMMAND_ID = "1a2b3c4d" + "-0000-4000-8000-000000000000"
 REPO_URL = "https://example.invalid/otto.git"
 
 # The ARN prefix and the documentation placeholder account are assembled from
@@ -142,8 +144,8 @@ class InvocationTests(unittest.TestCase):
             return {"ok": True}
 
         transport = fleet.Ec2FleetTransport(config(), invoker=invoker)
-        transport.submit_job(instance_id="i-1", prompt=secret, model="X",
-                             minutes=30, workspace="/work")
+        transport.submit_job(instance_id=INSTANCE_ID, prompt=secret, model="X",
+                             minutes=30, workspace="home")
         self.assertEqual(seen["mode"], fleet.PAYLOAD_FILE_MODE)
         self.assertNotIn(secret, " ".join(seen["argv"]))
         self.assertIn(secret.encode(), seen["body"])
@@ -180,7 +182,7 @@ class InvocationTests(unittest.TestCase):
             transport.list_hosts()
 
     def test_repeated_calls_serialise_identically_for_a_given_payload(self):
-        payload = {"action": "status", "instance_id": "i-1"}
+        payload = {"action": "status", "instance_id": INSTANCE_ID}
         with tempfile.TemporaryDirectory() as tmp:
             first = fleet.build_invocation(config(), payload, tmp)
             second = fleet.build_invocation(config(), payload, tmp)
@@ -192,7 +194,7 @@ class ValidationTests(unittest.TestCase):
     def setUp(self):
         self.recorder = Recorder()
         self.transport = fleet.Ec2FleetTransport(config(), invoker=self.recorder)
-        self.base = dict(instance_id="i-1", model="X", minutes=30, workspace="/work")
+        self.base = dict(instance_id=INSTANCE_ID, model="X", minutes=30, workspace="home")
 
     def submit(self, **overrides):
         fields = dict(self.base)
@@ -235,6 +237,31 @@ class ValidationTests(unittest.TestCase):
         with self.assertRaises(fleet.ValidationError):
             self.submit(prompt="   ")
 
+    def test_instance_ids_must_be_well_formed(self):
+        for bad in ("i-1", "i-0dccd17a02fdcf57", "i-0dccd17a02fdcf5766", "0dccd17a02fdcf576", ""):
+            with self.assertRaises(fleet.ValidationError):
+                self.submit(instance_id=bad)
+        self.submit(instance_id=INSTANCE_ID)
+        self.assertEqual(self.recorder.last_payload["instance_id"], INSTANCE_ID)
+
+    def test_workspace_and_tool_mode_are_closed_sets(self):
+        for workspace in fleet.WORKSPACES:
+            self.submit(workspace=workspace)
+            self.assertEqual(self.recorder.last_payload["workspace"], workspace)
+        for tools in fleet.TOOL_MODES:
+            self.submit(tools=tools)
+            self.assertEqual(self.recorder.last_payload["tools"], tools)
+        for bad in ("/work", "HOME", "astrid ", ""):
+            with self.assertRaises(fleet.ValidationError):
+                self.submit(workspace=bad)
+        for bad in ("git,python", "true", "ON", "", ["git"]):
+            with self.assertRaises(fleet.ValidationError):
+                self.submit(tools=bad)
+
+    def test_minutes_are_sent_as_text_because_the_function_parses_them(self):
+        self.submit(minutes=90)
+        self.assertEqual(self.recorder.last_payload["minutes"], "90")
+
 
 class OperationTests(unittest.TestCase):
     def setUp(self):
@@ -243,36 +270,39 @@ class OperationTests(unittest.TestCase):
 
     def test_every_method_maps_to_one_named_action(self):
         self.transport.list_hosts()
-        self.transport.launch_host("otto-a", "g6.xlarge")
-        self.transport.start_host("i-1")
-        self.transport.stop_host("i-1")
-        self.transport.status("i-1")
-        self.transport.ready("i-1")
-        self.transport.submit_job(instance_id="i-1", prompt="hi", model="X",
-                                  minutes=30, workspace="/w", tools=["git", "python"])
-        self.transport.poll_result(JOB_ID, "i-1", "7")
+        self.transport.launch_host("otto-a", "t3.large")
+        self.transport.start_host(INSTANCE_ID)
+        self.transport.stop_host(INSTANCE_ID)
+        self.transport.terminate_host(INSTANCE_ID, INSTANCE_ID)
+        self.transport.status(INSTANCE_ID)
+        self.transport.ready(INSTANCE_ID)
+        self.transport.submit_job(instance_id=INSTANCE_ID, prompt="hi", model="X",
+                                  minutes=30, workspace="home", tools="on")
+        self.transport.poll_result(JOB_ID, INSTANCE_ID, COMMAND_ID)
         self.transport.messages(JOB_ID)
         self.transport.outputs(JOB_ID)
-        actions = [item["action"] for item in
-                   (json.loads(inv.payload) for inv in self.recorder.invocations)]
-        self.assertEqual(actions, [
-            "list-hosts", "launch-host", "start-host", "stop-host", "status", "ready",
-            "submit-job", "poll-result", "messages", "outputs",
+        payloads = [json.loads(inv.payload) for inv in self.recorder.invocations]
+        self.assertEqual([item["action"] for item in payloads], [
+            "list", "launch", "start", "stop", "terminate", "status", "ready",
+            "run", "result", "messages", "outputs",
         ])
+        self.assertEqual(payloads[1], {"action": "launch", "name": "otto-a",
+                                       "instance_type": "t3.large"})
+        self.assertEqual(payloads[7]["workspace"], "home")
+        self.assertEqual(payloads[8]["command_id"], COMMAND_ID)
 
-    def test_tools_are_normalised_to_a_list(self):
-        self.transport.submit_job(instance_id="i-1", prompt="hi", model="X", minutes=30,
-                                  workspace="/w", tools=None)
-        self.assertEqual(self.recorder.last_payload["tools"], [])
-        self.transport.submit_job(instance_id="i-1", prompt="hi", model="X", minutes=30,
-                                  workspace="/w", tools="git")
-        self.assertEqual(self.recorder.last_payload["tools"], ["git"])
+    def test_launch_refuses_an_unknown_size_or_a_bad_name(self):
+        with self.assertRaises(fleet.ValidationError):
+            self.transport.launch_host("otto-a", "g6.xlarge")
+        with self.assertRaises(fleet.ValidationError):
+            self.transport.launch_host("", "t3.large")
+        with self.assertRaises(fleet.ValidationError):
+            self.transport.launch_host("Otto_A", "t3.large")
 
-    def test_launch_requires_a_name_and_size(self):
+    def test_terminate_refuses_a_confirmation_that_does_not_match(self):
         with self.assertRaises(fleet.ValidationError):
-            self.transport.launch_host("", "g6.xlarge")
-        with self.assertRaises(fleet.ValidationError):
-            self.transport.launch_host("otto-a", "")
+            self.transport.terminate_host(INSTANCE_ID, "i-00000000000000000")
+        self.assertEqual(self.recorder.invocations, [])
 
 
 class ErrorTests(unittest.TestCase):
@@ -280,7 +310,7 @@ class ErrorTests(unittest.TestCase):
         recorder = Recorder({"error": {"code": "busy", "message": "no free host"}})
         transport = fleet.Ec2FleetTransport(config(), invoker=recorder)
         with self.assertRaises(fleet.FleetRefused) as caught:
-            transport.status("i-1")
+            transport.status(INSTANCE_ID)
         self.assertEqual(caught.exception.reason_code, "busy")
         self.assertIn("no free host", str(caught.exception))
 
@@ -336,8 +366,8 @@ class SubprocessTests(unittest.TestCase):
             transport = fleet.Ec2FleetTransport(
                 config(aws_bin=str(script)), env={"OTTO_AWS_ARGV_CAPTURE": str(capture)})
             prompt = "PROMPT-IN-ARGV-CHECK"
-            result = transport.submit_job(instance_id="i-1", prompt=prompt, model="X",
-                                          minutes=20, workspace="/w")
+            result = transport.submit_job(instance_id=INSTANCE_ID, prompt=prompt, model="X",
+                                          minutes=20, workspace="home")
             self.assertTrue(result["ok"])
             argv = capture.read_text(encoding="utf-8")
             self.assertNotIn(prompt, argv)
@@ -362,8 +392,8 @@ class CliTests(unittest.TestCase):
         subparsers = next(a for a in parser._actions
                           if isinstance(a, argparse._SubParsersAction))
         self.assertEqual(set(subparsers.choices), {
-            "list", "launch", "start", "stop", "status", "run",
-            "messages", "result", "reconcile-branch"})
+            "list", "launch", "start", "stop", "terminate", "status", "ready",
+            "run", "messages", "outputs", "result", "reconcile-branch"})
         for argv in (["--help"], *[[name, "--help"] for name in subparsers.choices]):
             with self.assertRaises(SystemExit) as caught:
                 with contextlib.redirect_stdout(io.StringIO()):
@@ -372,23 +402,27 @@ class CliTests(unittest.TestCase):
 
     def test_each_command_dispatches_to_its_operation(self):
         cases = [
-            (["list"], "list-hosts", None),
-            (["launch", "--name", "otto-a", "--size", "g6.xlarge"], "launch-host", None),
-            (["start", "--instance-id", "i-1"], "start-host", None),
-            (["stop", "--instance-id", "i-1"], "stop-host", None),
-            (["status", "--instance-id", "i-1"], "status", None),
+            (["list"], "list", None),
+            (["launch", "--name", "otto-loop-mgr", "--size", "t3.large"], "launch", None),
+            (["start", "--instance-id", INSTANCE_ID], "start", None),
+            (["stop", "--instance-id", INSTANCE_ID], "stop", None),
+            (["terminate", "--instance-id", INSTANCE_ID, "--confirm", INSTANCE_ID],
+             "terminate", None),
+            (["status", "--instance-id", INSTANCE_ID], "status", None),
+            (["ready", "--instance-id", INSTANCE_ID], "ready", None),
             (["messages", "--job-id", JOB_ID], "messages", None),
-            (["result", "--job-id", JOB_ID, "--instance-id", "i-1", "--command-id", "7"],
-             "poll-result", None),
-            (["run", "--instance-id", "i-1", "--prompt", "hi", "--model", "X",
-              "--minutes", "30", "--workspace", "/w", "--tools", "git,python", "--detach"],
-             "submit-job", None),
+            (["outputs", "--job-id", JOB_ID], "outputs", None),
+            (["result", "--job-id", JOB_ID, "--instance-id", INSTANCE_ID, "--command-id", COMMAND_ID],
+             "result", None),
+            (["run", "--instance-id", INSTANCE_ID, "--prompt", "hi", "--model", "X",
+              "--minutes", "30", "--workspace", "home", "--tools", "on", "--detach"],
+             "run", None),
             (["reconcile-branch", "--repo-url", REPO_URL, "--branch", "otto/task-1"],
              None, "refs/heads/otto/task-1"),
         ]
         for argv, action, git_output in cases:
             with self.subTest(argv=argv):
-                transport = self.transport({"ok": True, "state": "running"},
+                transport = self.transport({"ok": True, "status": "Success"},
                                            git_output=f"{'c' * 40}\t{git_output}\n" if git_output else "")
                 code, out, err = self.run_cli(argv, transport=transport)
                 self.assertEqual(code, 0, err)
@@ -402,12 +436,25 @@ class CliTests(unittest.TestCase):
                                  action)
 
     def test_run_detach_returns_the_job_identity(self):
-        transport = self.transport({"ok": True, "job_id": JOB_ID})
+        transport = self.transport({"ok": True, "job_id": JOB_ID, "command_id": COMMAND_ID})
         code, out, _ = self.run_cli(
-            ["run", "--instance-id", "i-1", "--prompt", "hi", "--model", "X",
-             "--minutes", "30", "--workspace", "/w", "--detach"], transport=transport)
+            ["run", "--instance-id", INSTANCE_ID, "--prompt", "hi", "--model", "X",
+             "--minutes", "30", "--workspace", "home", "--tools", "on", "--detach"],
+            transport=transport)
         self.assertEqual(code, 0)
-        self.assertEqual(json.loads(out), {"ok": True, "job_id": JOB_ID})
+        self.assertEqual(json.loads(out)["job_id"], JOB_ID)
+        self.assertEqual(json.loads(out)["command_id"], COMMAND_ID)
+
+    def test_run_without_detach_polls_until_a_terminal_status(self):
+        transport = self.transport({"ok": True, "job_id": JOB_ID, "command_id": COMMAND_ID,
+                                    "status": "Success"})
+        code, out, _ = self.run_cli(
+            ["run", "--instance-id", INSTANCE_ID, "--prompt", "hi", "--model", "X",
+             "--minutes", "30", "--workspace", "home", "--tools", "on"],
+            transport=transport)
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out)["status"], "Success")
+        self.assertEqual(json.loads(transport._invoker.invocations[-1].payload)["action"], "result")
 
     def test_missing_configuration_is_a_clean_refusal(self):
         code, out, err = self.run_cli(["list"], env={})
@@ -417,25 +464,46 @@ class CliTests(unittest.TestCase):
 
     def test_a_refused_request_exits_two(self):
         transport = self.transport({"error": {"code": "busy", "message": "no host"}})
-        code, out, err = self.run_cli(["status", "--instance-id", "i-1"], transport=transport)
+        code, out, err = self.run_cli(["status", "--instance-id", INSTANCE_ID], transport=transport)
         self.assertEqual(code, 2)
         self.assertIn("no host", err)
 
-    def test_validation_failures_exit_two(self):
+    def test_transport_validation_failures_exit_two(self):
         transport = self.transport()
         cases = [
+            ["run", "--instance-id", INSTANCE_ID, "--prompt", "hi", "--model", "X",
+             "--minutes", "5", "--workspace", "home", "--detach"],
+            ["run", "--instance-id", INSTANCE_ID, "--prompt", "hi", "--model", "X",
+             "--minutes", "30", "--workspace", "home", "--job-id", "not-hex", "--detach"],
+            ["run", "--instance-id", INSTANCE_ID, "--prompt-file", "/no/such/prompt",
+             "--model", "X", "--minutes", "30", "--workspace", "home", "--detach"],
             ["run", "--instance-id", "i-1", "--prompt", "hi", "--model", "X",
-             "--minutes", "5", "--workspace", "/w", "--detach"],
-            ["run", "--instance-id", "i-1", "--prompt", "hi", "--model", "X",
-             "--minutes", "30", "--workspace", "/w", "--job-id", "not-hex", "--detach"],
-            ["run", "--instance-id", "i-1", "--prompt-file", "/no/such/prompt",
-             "--model", "X", "--minutes", "30", "--workspace", "/w", "--detach"],
+             "--minutes", "30", "--workspace", "home", "--detach"],
+            ["run", "--instance-id", INSTANCE_ID, "--prompt", "hi", "--model", "X",
+             "--minutes", "30", "--workspace", "home", "--prompt", "   ", "--detach"],
+            ["terminate", "--instance-id", INSTANCE_ID, "--confirm", "i-00000000000000000"],
         ]
         for argv in cases:
             with self.subTest(argv=argv):
                 code, _, err = self.run_cli(argv, transport=transport)
                 self.assertEqual(code, 2)
                 self.assertTrue(err.startswith("error:"), err)
+
+    def test_arguments_outside_a_closed_set_are_refused_by_the_parser(self):
+        parser = ec2_cli.build_parser()
+        cases = [
+            ["launch", "--name", "otto-loop-mgr", "--size", "g6.xlarge"],
+            ["run", "--instance-id", INSTANCE_ID, "--prompt", "hi", "--model", "X",
+             "--minutes", "30", "--workspace", "/work", "--detach"],
+            ["run", "--instance-id", INSTANCE_ID, "--prompt", "hi", "--model", "X",
+             "--minutes", "30", "--workspace", "home", "--tools", "git,python", "--detach"],
+        ]
+        for argv in cases:
+            with self.subTest(argv=argv):
+                with self.assertRaises(SystemExit) as caught:
+                    with contextlib.redirect_stderr(io.StringIO()):
+                        parser.parse_args(argv)
+                self.assertEqual(caught.exception.code, 2)
 
 
 class SecretHygieneTests(unittest.TestCase):

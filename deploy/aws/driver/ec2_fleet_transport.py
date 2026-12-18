@@ -52,6 +52,24 @@ MAX_MINUTES = 120
 #: A job identity is 32 lowercase hexadecimal characters (``uuid4().hex``).
 JOB_ID_PATTERN = re.compile(r"\A[0-9a-f]{32}\Z")
 
+#: An EC2 instance id, as the fleet function reports and accepts it.
+INSTANCE_ID_PATTERN = re.compile(r"\Ai-[0-9a-f]{17}\Z")
+
+#: An SSM command id, the fleet function's handle on one job run.
+COMMAND_ID_PATTERN = re.compile(r"\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\Z")
+
+#: A fleet host name: a lowercase letter then up to 39 ``[a-z0-9-]``.
+NAME_PATTERN = re.compile(r"\A[a-z][a-z0-9-]{0,39}\Z")
+
+#: The instance sizes the fleet function will launch, smallest first.
+INSTANCE_TYPES = ("t3.small", "t3.medium", "t3.large", "t3.xlarge", "t3.2xlarge")
+
+#: The workspaces a job may run in: the operator home or the astrid checkout.
+WORKSPACES = ("home", "astrid")
+
+#: Whether a submitted job is given tool access.
+TOOL_MODES = ("on", "off")
+
 #: The ``aws`` binary is looked for here, in order, before falling back to PATH.
 AWS_BIN_CANDIDATES = (
     "~/.local/opt/omp-aws-cli/aws",
@@ -249,14 +267,45 @@ def _job_id(value: Any) -> str:
     return value
 
 
-def _normalise_tools(tools: Any) -> tuple[str, ...]:
-    if tools is None:
-        return ()
-    if isinstance(tools, str):
-        tools = (tools,)
-    if not isinstance(tools, Sequence):
-        raise ValidationError("tools must be a sequence of names", field="tools")
-    return tuple(_require_text(tool, "tools") for tool in tools)
+def _matching(value: Any, pattern: re.Pattern[str], field_name: str, expectation: str) -> str:
+    if not isinstance(value, str) or not pattern.match(value):
+        raise ValidationError(f"{field_name} must be {expectation}", field=field_name)
+    return value
+
+
+def _instance_id(value: Any) -> str:
+    return _matching(value, INSTANCE_ID_PATTERN, "instance_id", "an EC2 instance id such as i-0123456789abcdef0")
+
+
+def _command_id(value: Any) -> str:
+    return _matching(value, COMMAND_ID_PATTERN, "command_id", "an SSM command id")
+
+
+def _name(value: Any) -> str:
+    return _matching(
+        value, NAME_PATTERN, "name",
+        "1-40 lowercase letters, digits or hyphens, starting with a letter",
+    )
+
+
+def _choice(value: Any, allowed: Sequence[str], field_name: str) -> str:
+    if value not in allowed:
+        raise ValidationError(
+            f"{field_name} must be one of {', '.join(allowed)}", field=field_name
+        )
+    return str(value)
+
+
+def _instance_type(value: Any) -> str:
+    return _choice(value, INSTANCE_TYPES, "instance_type")
+
+
+def _workspace(value: Any) -> str:
+    return _choice(value, WORKSPACES, "workspace")
+
+
+def _tool_mode(value: Any) -> str:
+    return _choice(value, TOOL_MODES, "tools")
 
 
 class Ec2FleetTransport:
@@ -360,36 +409,54 @@ class Ec2FleetTransport:
     def list_hosts(self) -> Mapping[str, Any]:
         """List the fleet's registered worker hosts."""
 
-        return self._call("list-hosts")
+        return self._call("list")
 
-    def launch_host(self, name: str, size: str) -> Mapping[str, Any]:
-        """Create a new worker host of ``size`` and register it as ``name``."""
+    def launch_host(self, name: str, instance_type: str) -> Mapping[str, Any]:
+        """Create a worker host of ``instance_type`` and register it as ``name``.
+
+        A name is stable: launching one that is already tracked reuses its
+        instance, so retrying after a timeout never creates a second host.
+        """
 
         return self._call(
-            "launch-host",
-            name=_require_text(name, "name"),
-            size=_require_text(size, "size"),
+            "launch",
+            name=_name(name),
+            instance_type=_instance_type(instance_type),
         )
 
     def start_host(self, instance_id: str) -> Mapping[str, Any]:
         """Start a stopped worker host."""
 
-        return self._call("start-host", instance_id=_require_text(instance_id, "instance_id"))
+        return self._call("start", instance_id=_instance_id(instance_id))
 
     def stop_host(self, instance_id: str) -> Mapping[str, Any]:
-        """Stop a running worker host without terminating its storage."""
+        """Stop a running worker host, keeping its disk."""
 
-        return self._call("stop-host", instance_id=_require_text(instance_id, "instance_id"))
+        return self._call("stop", instance_id=_instance_id(instance_id))
+
+    def terminate_host(self, instance_id: str, confirm: str) -> Mapping[str, Any]:
+        """Terminate a worker host, deleting its disk.
+
+        Termination is irreversible, so ``confirm`` must repeat ``instance_id``
+        exactly; a mismatch is refused before any request leaves the machine.
+        """
+
+        instance = _instance_id(instance_id)
+        if confirm != instance:
+            raise ValidationError(
+                "confirm must repeat the instance id exactly", field="confirm"
+            )
+        return self._call("terminate", instance_id=instance)
 
     def status(self, instance_id: str) -> Mapping[str, Any]:
         """Return the provider and agent state for one host."""
 
-        return self._call("status", instance_id=_require_text(instance_id, "instance_id"))
+        return self._call("status", instance_id=_instance_id(instance_id))
 
     def ready(self, instance_id: str) -> Mapping[str, Any]:
         """Report whether one host is reachable and idle enough for a job."""
 
-        return self._call("ready", instance_id=_require_text(instance_id, "instance_id"))
+        return self._call("ready", instance_id=_instance_id(instance_id))
 
     # -- job operations ----------------------------------------------------
     def submit_job(
@@ -400,17 +467,19 @@ class Ec2FleetTransport:
         model: str,
         minutes: int,
         workspace: str,
-        tools: Sequence[str] | str | None = None,
+        tools: str = "on",
         job_id: str | None = None,
     ) -> Mapping[str, Any]:
         """Submit one bounded job and return its identity.
 
         The prompt is bounded to :data:`PROMPT_LIMIT_BYTES` UTF-8 bytes, the
-        runtime to ``10``–``120`` minutes, and the job identity to a 32-hex
-        token so a retry with the same ``job_id`` is idempotent.
+        runtime to ``10``–``120`` minutes and the job identity to a 32-hex
+        token, so a retry with the same ``job_id`` is idempotent. ``workspace``
+        selects one of :data:`WORKSPACES`; ``tools`` selects one of
+        :data:`TOOL_MODES`.
         """
 
-        instance = _require_text(instance_id, "instance_id")
+        instance = _instance_id(instance_id)
         text = _require_text(prompt, "prompt")
         encoded = text.encode("utf-8")
         if len(encoded) > PROMPT_LIMIT_BYTES:
@@ -420,14 +489,14 @@ class Ec2FleetTransport:
             )
         identity = _job_id(job_id)
         result = self._call(
-            "submit-job",
+            "run",
             instance_id=instance,
-            prompt=text,
-            model=_require_text(model, "model"),
-            minutes=_bounded_minutes(minutes),
-            workspace=_require_text(workspace, "workspace"),
-            tools=list(_normalise_tools(tools)),
             job_id=identity,
+            model=_require_text(model, "model"),
+            prompt=text,
+            minutes=str(_bounded_minutes(minutes)),
+            workspace=_workspace(workspace),
+            tools=_tool_mode(tools),
         )
         # The identity is what makes a retry idempotent, so it is always
         # reported even when the function's own reply omits it.
@@ -437,10 +506,10 @@ class Ec2FleetTransport:
         """Read the current result of a submitted job."""
 
         return self._call(
-            "poll-result",
+            "result",
+            instance_id=_instance_id(instance_id),
             job_id=_job_id(job_id),
-            instance_id=_require_text(instance_id, "instance_id"),
-            command_id=_require_text(command_id, "command_id"),
+            command_id=_command_id(command_id),
         )
 
     def messages(self, job_id: str) -> Mapping[str, Any]:
@@ -492,20 +561,26 @@ class Ec2FleetTransport:
 
 __all__ = [
     "AWS_BIN_CANDIDATES",
+    "COMMAND_ID_PATTERN",
     "ConfigError",
     "DEFAULT_REGION",
     "Ec2FleetConfig",
     "Ec2FleetTransport",
     "FleetError",
     "FleetRefused",
+    "INSTANCE_ID_PATTERN",
+    "INSTANCE_TYPES",
     "Invocation",
     "InvocationError",
     "JOB_ID_PATTERN",
     "MAX_MINUTES",
     "MIN_MINUTES",
+    "NAME_PATTERN",
     "PAYLOAD_FILE_MODE",
     "PROMPT_LIMIT_BYTES",
+    "TOOL_MODES",
     "ValidationError",
+    "WORKSPACES",
     "build_invocation",
     "canonical_payload",
     "detect_aws_bin",

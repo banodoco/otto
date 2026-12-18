@@ -30,17 +30,27 @@ on `PATH`; override with `--aws-bin` or `OTTO_AWS_BIN`.
 
 ```sh
 python3 -m deploy.aws.driver.ec2_cli list
-python3 -m deploy.aws.driver.ec2_cli launch --name otto-a --size g6.xlarge
+python3 -m deploy.aws.driver.ec2_cli launch --name otto-loop-mgr --size t3.large
 python3 -m deploy.aws.driver.ec2_cli start  --instance-id i-EXAMPLE
 python3 -m deploy.aws.driver.ec2_cli stop   --instance-id i-EXAMPLE
+python3 -m deploy.aws.driver.ec2_cli terminate --instance-id i-EXAMPLE --confirm i-EXAMPLE
 python3 -m deploy.aws.driver.ec2_cli status --instance-id i-EXAMPLE
+python3 -m deploy.aws.driver.ec2_cli ready  --instance-id i-EXAMPLE
 python3 -m deploy.aws.driver.ec2_cli run --instance-id i-EXAMPLE \
-    --prompt-file task.md --model X --minutes 30 --workspace /work --tools git,python --detach
+    --prompt-file task.md --model <provider>/<model> --minutes 30 \
+    --workspace home --tools on --detach
 python3 -m deploy.aws.driver.ec2_cli messages --job-id 0123456789abcdef0123456789abcdef
+python3 -m deploy.aws.driver.ec2_cli outputs  --job-id 0123456789abcdef0123456789abcdef
 python3 -m deploy.aws.driver.ec2_cli result --job-id 0123456789abcdef0123456789abcdef \
-    --instance-id i-EXAMPLE --command-id 7
+    --instance-id i-EXAMPLE --command-id 1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d
 python3 -m deploy.aws.driver.ec2_cli reconcile-branch --repo-url <repo-url> --branch otto/task-1
 ```
+
+Each command maps to one action on the fleet function: `list`, `launch`,
+`start`, `stop`, `terminate`, `status`, `ready`, `run`, `messages`, `outputs`
+and `result`. A job's `--workspace` is one of `home` or `astrid`, and `--tools`
+is one of `on` or `off`; instance sizes come from the same closed set the
+function accepts.
 
 Each command prints one JSON object and exits `0` on success or `2` on a
 launcher refusal.
@@ -53,8 +63,10 @@ launcher refusal.
 - **Bearer token through the environment.** `OTTO_AWS_BEARER_FILE` is read and
   passed to the child process as `OTTO_FLEET_BEARER`, never on the command line.
 - **Bounded requests.** Prompts are limited to 3000 UTF-8 bytes, runtimes to
-  10–120 minutes, and job identities to a 32-hex token, so a retry with the same
-  `job_id` is idempotent.
+  10–120 minutes, workspaces and tool modes to closed sets, and job identities
+  to a 32-hex token, so a retry with the same `job_id` is idempotent.
+- **Guarded termination.** `terminate` requires `--confirm` to repeat the
+  instance id exactly, so a destructive call cannot be a typo.
 - **Read-only reconciliation.** `reconcile_branch` runs `git ls-remote` so a
   pushed branch is found even if the worker died before uploading `$OMP_OUT`.
 - **Injectable seams.** Pass `invoker=` and `git_runner=` to exercise the whole

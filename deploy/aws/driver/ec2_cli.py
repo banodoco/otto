@@ -31,6 +31,9 @@ from typing import Any, Mapping, Sequence
 
 from .ec2_fleet_transport import (
     DEFAULT_REGION,
+    INSTANCE_TYPES,
+    TOOL_MODES,
+    WORKSPACES,
     Ec2FleetConfig,
     Ec2FleetTransport,
     FleetError,
@@ -38,7 +41,11 @@ from .ec2_fleet_transport import (
     detect_aws_bin,
 )
 
-TERMINAL_STATES = frozenset({"succeeded", "failed", "complete", "completed", "error"})
+#: Every status the fleet function reports for a finished job; anything else is
+#: still running. These are the SSM command states the controller passes through.
+TERMINAL_STATES = frozenset(
+    {"Success", "Failed", "Cancelled", "TimedOut", "Undeliverable", "Terminated"}
+)
 
 
 def _config_parser() -> argparse.ArgumentParser:
@@ -68,7 +75,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     launch = commands.add_parser("launch", parents=[config], help="Create and register a host.")
     launch.add_argument("--name", required=True, help="host name to register")
-    launch.add_argument("--size", required=True, help="instance size, for example g6.xlarge")
+    launch.add_argument("--size", required=True, choices=list(INSTANCE_TYPES),
+                        help="instance size, for example t3.large")
 
     start = commands.add_parser("start", parents=[config], help="Start a stopped host.")
     start.add_argument("--instance-id", required=True)
@@ -76,8 +84,17 @@ def build_parser() -> argparse.ArgumentParser:
     stop = commands.add_parser("stop", parents=[config], help="Stop a running host.")
     stop.add_argument("--instance-id", required=True)
 
+    terminate = commands.add_parser("terminate", parents=[config],
+                                    help="Delete a host and its disk, irreversibly.")
+    terminate.add_argument("--instance-id", required=True)
+    terminate.add_argument("--confirm", required=True, help="repeat the instance id")
+
     status = commands.add_parser("status", parents=[config], help="Show one host's state.")
     status.add_argument("--instance-id", required=True)
+
+    ready = commands.add_parser("ready", parents=[config],
+                                help="Report whether one host can take a job.")
+    ready.add_argument("--instance-id", required=True)
 
     run = commands.add_parser("run", parents=[config], help="Submit one bounded job.")
     run.add_argument("--instance-id", required=True)
@@ -86,8 +103,10 @@ def build_parser() -> argparse.ArgumentParser:
     source.add_argument("--prompt-file", help="read the prompt from this file")
     run.add_argument("--model", required=True, help="route model identifier")
     run.add_argument("--minutes", type=int, required=True, help="runtime budget, 10-120")
-    run.add_argument("--workspace", required=True, help="absolute workspace path on the host")
-    run.add_argument("--tools", default="", help="comma-separated tool names")
+    run.add_argument("--workspace", required=True, choices=list(WORKSPACES),
+                     help="where the job runs: operator home or the astrid checkout")
+    run.add_argument("--tools", default="on", choices=list(TOOL_MODES),
+                     help="whether the job is given tool access")
     run.add_argument("--job-id", default=None, help="32-hex idempotency token")
     run.add_argument("--detach", action="store_true", help="return after submit, do not poll")
     run.add_argument("--command-id", default=None, help="poll with this command id")
@@ -96,6 +115,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     messages = commands.add_parser("messages", parents=[config], help="Read a job's messages.")
     messages.add_argument("--job-id", required=True)
+
+    outputs = commands.add_parser("outputs", parents=[config], help="List a job's uploaded files.")
+    outputs.add_argument("--job-id", required=True)
 
     result = commands.add_parser("result", parents=[config], help="Read a job's result.")
     result.add_argument("--job-id", required=True)
@@ -135,14 +157,13 @@ def _read_run_prompt(args: argparse.Namespace) -> str:
 
 
 def _run(args: argparse.Namespace, fleet: Ec2FleetTransport) -> Mapping[str, Any]:
-    tools = tuple(tool for tool in (args.tools or "").split(",") if tool)
     job = fleet.submit_job(
         instance_id=args.instance_id,
         prompt=_read_run_prompt(args),
         model=args.model,
         minutes=args.minutes,
         workspace=args.workspace,
-        tools=tools,
+        tools=args.tools,
         job_id=args.job_id,
     )
     if args.detach:
@@ -154,8 +175,7 @@ def _run(args: argparse.Namespace, fleet: Ec2FleetTransport) -> Mapping[str, Any
     deadline = time.monotonic() + args.timeout
     while True:
         result = fleet.poll_result(str(job_id), args.instance_id, str(command_id))
-        state = result.get("state")
-        if state in TERMINAL_STATES or time.monotonic() >= deadline:
+        if result.get("status") in TERMINAL_STATES or time.monotonic() >= deadline:
             return result
         time.sleep(args.interval)
 
@@ -170,10 +190,16 @@ def _dispatch(args: argparse.Namespace, fleet: Ec2FleetTransport, parser: argpar
         return fleet.start_host(args.instance_id)
     if command == "stop":
         return fleet.stop_host(args.instance_id)
+    if command == "terminate":
+        return fleet.terminate_host(args.instance_id, args.confirm)
     if command == "status":
         return fleet.status(args.instance_id)
+    if command == "ready":
+        return fleet.ready(args.instance_id)
     if command == "messages":
         return fleet.messages(args.job_id)
+    if command == "outputs":
+        return fleet.outputs(args.job_id)
     if command == "result":
         return fleet.poll_result(args.job_id, args.instance_id, args.command_id)
     if command == "reconcile-branch":
