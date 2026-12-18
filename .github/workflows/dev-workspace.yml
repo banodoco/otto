@@ -33,19 +33,11 @@ jobs:
           if [ "${{ matrix.otto }}" = source ]; then
             python -m pip install ..
           else
-            read -r tag commit < <(python - <<'PY'
-          import tomllib
-          pin = tomllib.load(open("otto.toml", "rb"))["otto"]
-          print(pin["tag"], pin["commit"])
-          PY
-            )
-            refs="$(git ls-remote https://github.com/banodoco/otto "refs/tags/$tag" "refs/tags/$tag^{}")"
-            actual="$(printf '%s\n' "$refs" | awk '/\^\{\}$/ {peeled=$1} {plain=$1} END {print peeled ? peeled : plain}')"
-            if [ "$actual" != "$commit" ]; then
-              echo "dev/otto.toml pins $tag at $commit, but the tag points at ${actual:-nothing}" >&2
-              exit 1
-            fi
-            python -m pip install "banodoco-otto @ git+https://github.com/banodoco/otto@$tag"
+            # Resolve and verify the dev/otto.toml pin: a tag that must point at
+            # commit, or a bare 40-character SHA that must be reachable from
+            # canonical banodoco/otto main or a release tag.
+            ref="$(python ../scripts/resolve_otto_pin.py otto.toml)"
+            python -m pip install "banodoco-otto @ git+https://github.com/banodoco/otto@$ref"
           fi
           otto --version
       - name: Build local skills
