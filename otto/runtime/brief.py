@@ -146,6 +146,16 @@ FALLBACK_ROLES: dict[str, str] = {
         "Own the lane end-to-end: keep the never-slips work moving, unblock green\n"
         "cards, delegate, and report where each project stands and who acts next.\n"
     ),
+    "lead": (
+        "# Role: lead\n\n"
+        "Own the release end-to-end: keep its lanes moving, rule on the decisions\n"
+        "only the lead can make, and report throughput, bottlenecks and next movers.\n"
+    ),
+    "manager": (
+        "# Role: manager\n\n"
+        "Own one assignment end-to-end: judge scope and evidence, unblock its cards,\n"
+        "and deliver a verified candidate with its proof attached.\n"
+    ),
 }
 
 #: The caller's own command spellings, rendered verbatim into layer 3. Core
