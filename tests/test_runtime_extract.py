@@ -245,16 +245,28 @@ class BriefRenderTests(unittest.TestCase):
         self.assertNotEqual(first["brief_sha256"], changed["brief_sha256"])
 
     def test_route_and_model_defaults(self):
+        self.assertEqual(brief_mod.MODEL_ROUTES, {
+            "N": "modal-deepseek-nf/deepseek-ai/DeepSeek-V4.1-1216",
+            "X": "aws/us.anthropic.claude-sonnet-5-5",
+            "S": "gcp/google/gemini-4-neon",
+            "review": "aws/us.openai.gpt-6.3-astra",
+        })
         worker = self._render()
         self.assertEqual(worker["route"], "N")
-        self.assertEqual(worker["model"], brief_mod.MODEL_ROUTES["N"])
+        self.assertEqual(worker["model"],
+                         "modal-deepseek-nf/deepseek-ai/DeepSeek-V4.1-1216")
         reviewer = render_brief(role="reviewer", project="p-alpha", task="C1",
                                 tasks_text=TASKS_HEADER
                                 + "| C1 | N | — | x | y | [x] |\n")
         self.assertEqual(reviewer["route"], "review")
-        self.assertEqual(reviewer["model"], brief_mod.MODEL_ROUTES["review"])
+        self.assertEqual(reviewer["model"], "aws/us.openai.gpt-6.3-astra")
         pinned = self._render(route="X", model="custom/model-1")
         self.assertEqual(pinned["model"], "custom/model-1")
+
+    def test_default_test_cmd_is_focused_not_full_discovery(self):
+        self.assertIn("-p", brief_mod.DEFAULT_TEST_CMD)
+        self.assertNotEqual(brief_mod.DEFAULT_TEST_CMD,
+                            "python3 -m unittest discover -s tests")
 
     def test_reference_scope_needs_no_card(self):
         result = render_brief(role="worker", reference_docs={"plan": "dev/plan.md"})
