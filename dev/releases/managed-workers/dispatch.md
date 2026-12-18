@@ -2,6 +2,8 @@
 
 **Decision · 16 December 2026.** A new managed project uses programmatic dispatch by default. This applies to every project in Fleet Operations. It sets who starts the worker. A project record, GitHub event or policy default cannot itself authorize a start.
 
+**The trusted dispatcher entrypoint is a brief binding, not a launch-text quote.** A lane or project brief binds the exact entrypoint that alone may start managed root workers (for example `python3 -m otto.task.dispatch`); the launcher renders that binding into the execution-context block it prints, and a session dispatches managed work only through the entrypoint its brief binds. An entrypoint that is only quoted — from a launch text, an issue comment or a policy default — with no accepted brief binding it is a stop: show the reason and start nothing, and never substitute or invent one.
+
 ## One path into a worker
 
 1. The orchestrator grants scope and limits. The manager owns the task outcome and proof. On a dispatcher lane the dispatcher performs the delegated manager duties. An assigned dispatcher alone starts managed root workers. The parent worker may start bounded helpers within the same assignment.
