@@ -25,7 +25,8 @@ def _parser() -> argparse.ArgumentParser:
         epilog=(
             "Commands: new, settings, upgrade, list, check, views generate, skills build, "
             "skills check, skills install, pipeline list, pipeline show, guidance list, guidance show, "
-            "workstreams, wake-role, agent-test, transition, gh read, gh checks."
+            "workstreams, wake-role, agent-test, transition, gh read, gh checks, "
+            "graph resolve, graph capture."
         ),
     )
     parser.add_argument("--version", action="store_true", help="show Otto's version")
@@ -135,6 +136,26 @@ def _parser() -> argparse.ArgumentParser:
     gh_checks.add_argument("--timeout", type=float, default=1800.0, metavar="SECONDS",
                            help="stop watching after this long (default 1800)")
     gh_checks.add_argument("--json", action="store_true", help="print the rollup as JSON")
+    graph = commands.add_parser(
+        "graph", help="resolve one release's cross-repo graph from the configured remotes")
+    graph_commands = graph.add_subparsers(dest="graph_command", required=True)
+    graph_resolve = graph_commands.add_parser(
+        "resolve", help="re-read each branch head from the remote and verify ancestry")
+    graph_resolve.add_argument("--graph", type=Path, required=True,
+                               help="recorded release graph JSON")
+    graph_resolve.add_argument("--local", action="append", default=[], metavar="NAME=PATH",
+                               help="working copy to cross-check against the remote; repeatable")
+    graph_resolve.add_argument("--json", action="store_true", help="print the resolution as JSON")
+    graph_capture = graph_commands.add_parser(
+        "capture", help="record one release's exact repository/branch set from the remotes")
+    graph_capture.add_argument("--release", required=True, help="release id to record")
+    graph_capture.add_argument("--repo", action="append", default=[], required=True,
+                               metavar="NAME=URL[#BRANCH]",
+                               help="repository to record; repeat for each (default branch: main)")
+    graph_capture.add_argument("--carried", type=Path,
+                               help="JSON file listing the unfinished work carried forward")
+    graph_capture.add_argument("--out", type=Path,
+                               help="write the canonical graph here (default: stdout)")
     run = commands.add_parser("run", help="read-only run preparation and start checks")
     run_commands = run.add_subparsers(dest="run_command", required=True)
     from .runs import add_arguments as add_run_arguments
@@ -1876,6 +1897,47 @@ def _guidance(args) -> int:
     return 0
 
 
+def _parse_repo_spec(spec: str) -> dict:
+    """Parse ``NAME=URL[#BRANCH]`` (default branch ``main``)."""
+    name, sep, rest = spec.partition("=")
+    if not sep or not name or not rest:
+        raise ValueError(f"repository must be NAME=URL[#BRANCH], got {spec!r}")
+    url, hash_mark, branch = rest.partition("#")
+    return {"name": name, "url": url, "branch": branch if hash_mark else "main"}
+
+
+def _graph(args) -> int:
+    """`otto graph resolve|capture`: read-only reads against the configured remotes."""
+    from .release_graph import (GraphEnvironmentError, capture_graph, dumps, read_graph,
+                                render_resolution, resolve_graph)
+    try:
+        if args.graph_command == "capture":
+            carried = (json.loads(args.carried.read_text(encoding="utf-8"))
+                       if args.carried else [])
+            repositories = [_parse_repo_spec(spec) for spec in args.repo]
+            text = dumps(capture_graph(args.release, repositories, carried))
+            if args.out:
+                args.out.write_text(text, encoding="utf-8")
+            else:
+                print(text, end="")
+            return 0
+        local = {}
+        for spec in args.local:
+            name, sep, path = spec.partition("=")
+            if not sep or not name or not path:
+                raise ValueError(f"--local must be NAME=PATH, got {spec!r}")
+            local[name] = path
+        resolution = resolve_graph(read_graph(args.graph), local=local or None)
+        if args.json:
+            print(json.dumps(resolution, sort_keys=True, indent=2))
+        else:
+            print(render_resolution(resolution), end="")
+        return 0 if resolution["ok"] else 1
+    except GraphEnvironmentError as exc:
+        print(str(exc), file=sys.stderr)
+        return exc.exit_code
+
+
 def _gh(args) -> int:
     from . import gh
     if args.gh_command == "read":
@@ -2250,6 +2312,8 @@ def main(argv: list[str] | None = None) -> int:
             return run(args.root, args, registry_factory=_workspace_registry)
         if args.command == "gh":
             return _gh(args)
+        if args.command == "graph":
+            return _graph(args)
         if args.command == "transitions":
             return _transitions_inspect(args)
         if args.command == "run":
