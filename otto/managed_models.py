@@ -144,7 +144,8 @@ def build_parser() -> argparse.ArgumentParser:
     selection.add_argument("--route", default=None,
                            help="a route name defined in the routing file")
     selection.add_argument("--role", default=None,
-                           help="a role whose default route to resolve")
+                           help="a role whose default route to resolve (through "
+                                "defaults_by_role first)")
     parser.add_argument("--permit-fragment", action="store_true",
                         help="managed profile selector for Astrid, never a complete permit")
     return parser
@@ -153,16 +154,22 @@ def build_parser() -> argparse.ArgumentParser:
 def _selected_kind(profile, name, *, role: bool):
     """``(kind, route)`` for one CLI selection: the profile decides the binding.
 
-    A route name that the profile does not define is a configuration error, not
-    a reason to fall back to the default route — except for ``--role``, whose
-    whole purpose is the role's default.
+    ``--role`` resolves through ``defaults_by_role`` first, so a role takes the
+    default its own document declares for it (``--role reviewer`` → ``review``,
+    ``--role lead`` → the route ``lead`` maps to, usually ``lead``) and only
+    falls back to a route of the same name when no default is declared for that
+    role. Anything else that the profile does not define is a configuration
+    error, not a reason to fall back to the default route.
     """
     if name in ("reviewer", "review", "completion_reviewer"):
         return "review", None
+    if role:
+        route = profile["defaults_by_role"].get(name)
+        if route is None and name in profile["routes"]:
+            route = name
+        return "worker", route or profile["default_route"]
     if name in profile["routes"]:
         return name, None
-    if role:
-        return "worker", profile["defaults_by_role"].get(name) or profile["default_route"]
     return "worker", name
 
 

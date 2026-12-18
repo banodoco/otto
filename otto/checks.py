@@ -2190,7 +2190,12 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
         return errors + views.check_registered(workspace, selected, [])
 
     def model_routing(context):
-        from .runtime.routing import DEFAULT_FILENAME, load_routing, missing_rubric_bands
+        from .runtime.routing import (
+            DEFAULT_FILENAME,
+            REQUIRED_RUBRIC_ROUTES,
+            load_routing,
+            missing_required_routes,
+        )
         path = root / DEFAULT_FILENAME
         if not path.is_file():
             return []
@@ -2198,11 +2203,11 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
             table = load_routing(path=path)
         except (OSError, ValueError) as exc:
             return [f"{DEFAULT_FILENAME}: {exc}"]
-        missing = missing_rubric_bands(table)
+        missing = missing_required_routes(table)
         if missing:
-            return [f"{DEFAULT_FILENAME}: no route covers rubric band(s) "
-                    f"{', '.join(missing)}; name each band as a route or in a route's "
-                    f"strength field"]
+            return [f"{DEFAULT_FILENAME}: no route names rubric band(s) "
+                    f"{', '.join(missing)}; name a route for each of "
+                    f"{', '.join(REQUIRED_RUBRIC_ROUTES)}"]
         return []
 
     generic = [

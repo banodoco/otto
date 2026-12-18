@@ -6,7 +6,9 @@ Python edit. Nothing in this file asserts a vendor model literal.
 """
 from collections import Counter
 import hashlib
+import json
 from pathlib import Path
+import subprocess
 from tempfile import TemporaryDirectory
 import sys
 import unittest
@@ -223,12 +225,11 @@ class ManagedModels(unittest.TestCase):
                              "local/only-model")
             with self.assertRaises(ValueError):
                 assignment(profile, kind="review", route=None)
-            # A profile with no default route at all cannot invent one.
-            bare = load_profile(path=write_routing(tmp, "routes:\n"
-                                                        "  only:\n    model: local/only-model\n"))
-            self.assertIsNone(bare["default_route"])
-            with self.assertRaises(ValueError):
-                assignment(bare, kind="worker", route=None)
+            # A profile with no default route at all is refused outright.
+            with self.assertRaises(ValueError) as caught:
+                load_profile(path=write_routing(tmp, "routes:\n"
+                                                     "  only:\n    model: local/only-model\n"))
+            self.assertIn("default_route", str(caught.exception))
 
     def test_a_changed_file_is_a_different_permit(self):
         with TemporaryDirectory() as tmp:
@@ -263,6 +264,29 @@ class ManagedModels(unittest.TestCase):
             self.assertEqual(load_profile(tmp, "alt.yaml")["default_route"], "big")
             self.assertEqual(load_profile(tmp, str(Path(tmp) / "alt.yaml"))["default_route"], "big")
 
+
+    def test_the_cli_resolves_a_role_through_defaults_by_role(self):
+        """``--role`` never lets a route shadow a role of the same name."""
+        profile = load_profile(path=DEV_ROUTING)
+        self.assertEqual(profile["defaults_by_role"]["lead"], "lead")
+        self.assertEqual(profile["routes"]["lead"]["model"], profile["aliases"]["neon"])
+        lead = self.cli("--role", "lead")
+        self.assertEqual(lead["requested"]["model"], profile["routes"]["lead"]["model"])
+        reviewer = self.cli("--role", "reviewer")
+        self.assertEqual(reviewer["requested"]["role"],
+                         profile["defaults_by_role"]["reviewer"])
+        self.assertTrue(reviewer["requested"]["read_only"])
+        self.assertTrue(reviewer["requested"]["independent"])
+        # A programmatic fleet row still declines to name its own binding.
+        self.assertIsNone(assignment(profile, kind="lead", route="lead"))
+
+    def cli(self, *argv) -> dict:
+        result = subprocess.run(
+            [sys.executable, "-B", "-m", "otto.managed_models", "--file",
+             str(DEV_ROUTING), *argv],
+            cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
 
 if __name__ == "__main__":
     unittest.main()

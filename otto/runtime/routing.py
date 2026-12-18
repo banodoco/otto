@@ -28,10 +28,23 @@ The declared schema is::
         independent: true                # default: false
         use_for: One line of intent      # default: ""
 
-Resolution precedence for the file itself is explicit ``path`` →
+A route's ``model`` may name an alias, expanded on load. Nothing is validated
+lazily: ``default_route``, every ``defaults_by_role`` value and every
+``delegate_to`` must name a route in the same document, and one name may not be
+both a route and an alias. :data:`REQUIRED_RUBRIC_ROUTES` names the four bands
+``otto check`` insists on; any other route may be added to the YAML freely.
+
+Resolution precedence for the file itself is an explicit ``path`` →
 ``OTTO_MODEL_ROUTING`` → ``<workspace>/model-routing.yaml`` → the operator's
-``~/.omp/agent/model-routing.yaml``. Resolution fails closed: an unknown route
-or a missing file raises, and no value is silently substituted.
+``~/.omp/agent/model-routing.yaml``. An explicit path or environment variable
+that is absent fails closed; a workspace without its own file falls through to
+the agent directory. Resolution fails closed: an unknown route or a missing
+file raises, and no value is silently substituted.
+
+The same module mirrors an OMP agents directory into a ``config.yml``:
+``python3 -m otto.runtime.routing sync-omp`` maps every ``@route`` an agent
+pins, plus ``task`` from ``defaults_by_role.worker``, into the ``modelRoles``
+block and leaves every other key untouched.
 
 Standard library only (Python 3.11+); no YAML package is imported.
 """
@@ -51,8 +64,8 @@ __all__ = [
     "DEFAULT_FILENAME",
     "ENV_VAR",
     "ROUTE_FIELDS",
-    "RUBRIC_BANDS",
-    "missing_rubric_bands",
+    "REQUIRED_RUBRIC_ROUTES",
+    "missing_required_routes",
     "TRANSPORTS",
     "TOP_LEVEL_KEYS",
     "parse_routing_yaml",
@@ -68,6 +81,7 @@ __all__ = [
     "route_summary_lines",
     "format_routing_table",
     "routing_instructions",
+    "sync_omp_config",
     "main",
 ]
 
@@ -79,10 +93,11 @@ ENV_VAR = "OTTO_MODEL_ROUTING"
 
 #: The optional fields a route entry may carry; ``model`` is required.
 ROUTE_FIELDS = ("model", "effort", "transport", "delegate_to", "read_only",
-                "independent", "use_for", "strength")
+                "independent", "use_for")
 
-#: The four reasoning-strength bands ``guidance/settings.md`` names, in order.
-RUBRIC_BANDS: tuple[str, ...] = ("N", "X", "S", "T")
+#: The four rubric bands ``guidance/settings.md`` names, which every routing
+#: document must cover with a route of that name.
+REQUIRED_RUBRIC_ROUTES: tuple[str, ...] = ("N", "X", "S", "T")
 
 #: The transports a route may declare.
 TRANSPORTS = ("native", "cli")
@@ -275,8 +290,12 @@ def _text(value, *, where: str) -> str:
     return value.strip()
 
 
-def _route_entry(route: str, entry) -> dict:
-    """Validate and normalize one ``routes.<name>`` entry."""
+def _route_entry(route: str, entry, *, aliases: Mapping) -> dict:
+    """Validate and normalize one ``routes.<name>`` entry.
+
+    A ``model`` that names an alias is expanded here, so no consumer ever sees
+    a nickname where it expects a model id.
+    """
     if not isinstance(entry, Mapping):
         raise ValueError(f"routes.{route} must be a mapping of fields")
     unknown = sorted(set(entry) - set(ROUTE_FIELDS) - {"role", "provider", "model_id"})
@@ -285,6 +304,8 @@ def _route_entry(route: str, entry) -> dict:
             f"routes.{route}: unknown field(s) {', '.join(unknown)}; "
             f"expected {', '.join(ROUTE_FIELDS)}")
     model = _text(entry.get("model"), where=f"routes.{route}.model")
+    if model in aliases:
+        model = _text(aliases[model], where=f"aliases.{model}")
     effort = _text(entry.get("effort", "default"), where=f"routes.{route}.effort")
     transport = entry.get("transport", "native")
     if transport not in TRANSPORTS:
@@ -299,13 +320,6 @@ def _route_entry(route: str, entry) -> dict:
     use_for = entry.get("use_for", "")
     if not isinstance(use_for, str):
         raise ValueError(f"routes.{route}.use_for must be a string")
-    strength = entry.get("strength")
-    if strength is None:
-        strength = ""
-    elif not isinstance(strength, str) or not strength.strip():
-        raise ValueError(f"routes.{route}.strength must be a non-empty string")
-    else:
-        strength = strength.strip()
     return {
         "role": route,
         "model": model,
@@ -317,7 +331,6 @@ def _route_entry(route: str, entry) -> dict:
         "read_only": bool(entry.get("read_only", False)),
         "independent": bool(entry.get("independent", False)),
         "use_for": use_for.strip(),
-        "strength": strength,
     }
 
 
@@ -326,8 +339,14 @@ def normalize_routing(data, *, path=None, sha256: str | None = None) -> dict:
 
     Returns ``{name, path, sha256, default_route, defaults_by_role, aliases,
     routes}``. Every route entry carries ``{role, model, provider, model_id,
-    effort, transport, delegate_to, read_only, independent, use_for}``. An
-    already-normalized document passes through unchanged.
+    effort, transport, delegate_to, read_only, independent, use_for}``, with any
+    alias already expanded. An already-normalized document passes through
+    unchanged.
+
+    Everything the document references is checked here rather than later:
+    ``default_route`` is required and must name a route, as must every
+    ``defaults_by_role`` value and every ``delegate_to``, and no name may be
+    both a route and an alias.
     """
     if not isinstance(data, Mapping):
         raise ValueError("routing configuration must be a mapping")
@@ -342,9 +361,7 @@ def normalize_routing(data, *, path=None, sha256: str | None = None) -> dict:
         name = _text(name, where="name")
     elif path is not None:
         name = Path(path).stem
-    default_route = data.get("default_route")
-    if default_route is not None:
-        default_route = _text(default_route, where="default_route")
+    default_route = _text(data.get("default_route"), where="default_route")
 
     defaults_by_role = {}
     for role, value in _mapping(data.get("defaults_by_role"), where="defaults_by_role").items():
@@ -357,19 +374,31 @@ def normalize_routing(data, *, path=None, sha256: str | None = None) -> dict:
     raw_routes = _mapping(data.get("routes"), where="routes")
     if not raw_routes:
         raise ValueError("routing configuration defines no routes")
-    routes = {str(route): _route_entry(str(route), entry)
+    routes = {str(route): _route_entry(str(route), entry, aliases=aliases)
               for route, entry in raw_routes.items()}
     clash = sorted(set(routes) & _RESERVED_ROUTE_NAMES)
     if clash:
         raise ValueError(
             f"route name(s) {', '.join(clash)} collide with the routing keys "
             f"{', '.join(sorted(_RESERVED_ROUTE_NAMES))}")
-    for route, entry in routes.items():
-        target = entry["delegate_to"]
-        if target is not None and target not in routes:
+    both = sorted(set(routes) & set(aliases))
+    if both:
+        raise ValueError(
+            f"name(s) {', '.join(both)} are defined as both a route and an alias; "
+            "keep each name in exactly one of routes or aliases")
+
+    def _known(route: str, *, where: str) -> None:
+        if route not in routes:
             raise ValueError(
-                f"routes.{route}.delegate_to names unknown route {target!r}; "
+                f"{where} names unknown route {route!r}; "
                 f"available routes: {', '.join(sorted(routes))}")
+
+    _known(default_route, where="default_route")
+    for role, route in defaults_by_role.items():
+        _known(route, where=f"defaults_by_role.{role}")
+    for route, entry in routes.items():
+        if entry["delegate_to"] is not None:
+            _known(entry["delegate_to"], where=f"routes.{route}.delegate_to")
     return {
         "name": name,
         "path": str(path) if path is not None else None,
@@ -404,20 +433,18 @@ def _normalize_optional(value) -> dict | None:
     raise ValueError("routing must be a mapping, YAML text or None")
 
 
-def missing_rubric_bands(routing) -> list[str]:
-    """The rubric bands no route in ``routing`` names or covers with ``strength``.
+def missing_required_routes(routing) -> list[str]:
+    """The rubric bands ``routing`` defines no route for.
 
-    ``routing`` may be a normalized document, a raw mapping or YAML text.
-    Returns the bands of :data:`RUBRIC_BANDS` (``N``, ``X``, ``S``, ``T``), in
-    order, that are neither a route name nor any route's ``strength`` value.
+    ``routing`` may be a normalized document, a raw mapping or YAML text, or
+    ``None`` for "no routing document at all". Returns the bands of
+    :data:`REQUIRED_RUBRIC_ROUTES` (``N``, ``X``, ``S``, ``T``), in order, that
+    are not a route name in the document. A document may carry any number of
+    further routes of its own; only these four are required.
     """
     table = _normalize_optional(routing) or {}
     routes = table.get("routes") or {}
-    covered = set(routes)
-    for entry in routes.values():
-        if isinstance(entry, Mapping):
-            covered.add(str(entry.get("strength") or "").strip())
-    return [band for band in RUBRIC_BANDS if band not in covered]
+    return [band for band in REQUIRED_RUBRIC_ROUTES if band not in routes]
 
 
 # --------------------------------------------------------------------------- #
@@ -427,25 +454,28 @@ def find_routing_file(*, path=None, workspace=None, env=None) -> Path | None:
     """The first routing file that exists, in precedence order.
 
     Explicit ``path`` → ``OTTO_MODEL_ROUTING`` → ``<workspace>/model-routing.yaml``
-    → ``~/.omp/agent/model-routing.yaml``. A source that is named but absent
-    returns ``None``; a lower-precedence source is never substituted for it.
+    → ``~/.omp/agent/model-routing.yaml``.
+
+    A ``path`` or environment variable that names a file which is not there is
+    a refusal, not a hint: ``None`` is returned and no lower-precedence source
+    is substituted for it. A ``workspace`` is context rather than a named file,
+    so a workspace without its own routing file falls through to the operator's
+    agent directory instead of failing.
     """
     environ = os.environ if env is None else env
-    candidates: list[Path] = []
     if path is not None:
-        candidates.append(Path(path))
-    else:
-        from_env = environ.get(ENV_VAR)
-        if from_env:
-            candidates.append(Path(from_env))
-        elif workspace is not None:
-            candidates.append(Path(workspace) / DEFAULT_FILENAME)
-        else:
-            candidates.append(Path.home() / ".omp" / "agent" / DEFAULT_FILENAME)
-    for candidate in candidates:
+        explicit = Path(path)
+        return explicit if explicit.is_file() else None
+    from_env = environ.get(ENV_VAR)
+    if from_env:
+        named = Path(from_env)
+        return named if named.is_file() else None
+    if workspace is not None:
+        candidate = Path(workspace) / DEFAULT_FILENAME
         if candidate.is_file():
             return candidate
-    return None
+    agent_directory = Path.home() / ".omp" / "agent" / DEFAULT_FILENAME
+    return agent_directory if agent_directory.is_file() else None
 
 
 def load_routing(*, path=None, workspace=None, env=None, data=None) -> dict:
@@ -508,7 +538,6 @@ def _concrete(model: str, role: str) -> dict:
         "read_only": False,
         "independent": False,
         "use_for": "",
-        "strength": "",
     }
 
 
@@ -596,20 +625,14 @@ def format_routing_table(routing, *, title: str = "Route bindings") -> str:
     table = resolve_routing(routing=routing)
     source = table.get("path") or "in-memory routing"
     sha = table.get("sha256") or ""
-    strengths = {name: str(entry.get("strength") or "")
-                 for name, entry in table["routes"].items()}
-    bands = any(strengths.values())
-    columns = ["Route", "Model"] + (["Strength"] if bands else []) + [
-        "Effort", "Transport", "Flags", "Use for"]
+    columns = ["Route", "Model", "Effort", "Transport", "Flags", "Use for"]
     lines = [f"**{title}** — `{source}`" + (f" (sha256 `{sha[:12]}`)" if sha else ""), "",
              "| " + " | ".join(columns) + " |",
              "| " + " | ".join("---" for _ in columns) + " |"]
     for name, entry in sorted(table["routes"].items()):
         flags = ", ".join(_flags(entry)) or "—"
-        cells = [f"`{name}`", f"`{entry['model']}`"]
-        if bands:
-            cells.append(strengths[name] or "—")
-        cells += [entry["effort"], entry["transport"], flags, entry["use_for"] or "—"]
+        cells = [f"`{name}`", f"`{entry['model']}`", entry["effort"], entry["transport"],
+                 flags, entry["use_for"] or "—"]
         lines.append("| " + " | ".join(cells) + " |")
     defaults = table.get("defaults_by_role") or {}
     if defaults or table.get("default_route"):
@@ -664,19 +687,248 @@ def routing_instructions(binding, *, routing=None) -> str:
 
 
 # --------------------------------------------------------------------------- #
+# Mirroring the routing file into an OMP config
+# --------------------------------------------------------------------------- #
+def _omp_agent_dir() -> Path:
+    """The operator's OMP agent directory — built, never written out."""
+    return Path.home() / ".omp" / "agent"
+
+#: A ``model:`` line in an agent file's YAML frontmatter.
+_MODEL_LINE = re.compile(r"^model\s*:\s*(?P<rest>.*)$")
+
+#: The ``modelRoles:`` line of an OMP ``config.yml``.
+_MODEL_ROLES_LINE = re.compile(r"^(?P<indent>[ ]*)modelRoles[ ]*:[ ]*(?P<rest>.*)$")
+
+#: An ``@name`` reference inside a frontmatter ``model:`` value.
+_AT_REFERENCE = re.compile(r"@([A-Za-z0-9][A-Za-z0-9._+-]*)")
+
+#: An agent file's leading YAML frontmatter block.
+_FRONTMATTER = re.compile(r"\A---[ \t]*\n(?P<body>.*?)\n---[ \t]*(?:\n|\Z)", re.DOTALL)
+
+
+def _frontmatter_lines(text: str) -> list[str]:
+    """One agent file's YAML frontmatter as lines; ``[]`` when it has none."""
+    match = _FRONTMATTER.match(text)
+    return match.group("body").splitlines() if match else []
+
+
+def _model_references(lines: list[str]) -> list[str]:
+    """Every ``@name`` the frontmatter's ``model:`` value names.
+
+    Handles the three spellings an agent file may use: a scalar
+    (``model: "@S"``), a flow list (``model: ["@S"]``) and a block list
+    (``model:`` then ``- "@S"``).
+    """
+    references: list[str] = []
+    for index, raw in enumerate(lines):
+        match = _MODEL_LINE.match(raw.strip())
+        if match is None:
+            continue
+        rest = match.group("rest").strip()
+        if rest:
+            references.extend(_AT_REFERENCE.findall(rest))
+            continue
+        indent = len(raw) - len(raw.lstrip(" "))
+        for item in lines[index + 1:]:
+            entry = item.strip()
+            if not entry or entry.startswith("#"):
+                continue
+            if len(item) - len(item.lstrip(" ")) <= indent or not entry.startswith("-"):
+                break
+            references.extend(_AT_REFERENCE.findall(entry))
+    return references
+
+
+def referenced_routes(agents_dir, routing) -> list[str]:
+    """The route names the agent files under ``agents_dir`` pin, sorted.
+
+    Only references that name a route in ``routing`` count, so ``@task``,
+    ``@smol`` and any other OMP role keeps its own meaning.
+    """
+    routes = routing["routes"]
+    found = set()
+    for path in sorted(Path(agents_dir).glob("*.md")):
+        for name in _model_references(_frontmatter_lines(path.read_text(encoding="utf-8"))):
+            if name in routes:
+                found.add(name)
+    return sorted(found)
+
+
+def _role_value(entry: Mapping) -> str:
+    """``modelRoles`` value for one route: ``model`` or ``model:effort``."""
+    effort = str(entry.get("effort") or "default")
+    model = str(entry["model"])
+    return model if effort == "default" else f"{model}:{effort}"
+
+
+def _without_quotes(text: str) -> str:
+    """A scalar's text with any surrounding quotes removed."""
+    value = text.strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        return value[1:-1]
+    return value
+
+
+def _model_roles_block(lines: list[str]) -> tuple[int, int, int] | None:
+    """``(start, insert_at, indent)`` for the ``modelRoles:`` block, or ``None``."""
+    for index, line in enumerate(lines):
+        match = _MODEL_ROLES_LINE.match(line)
+        if match is None:
+            continue
+        rest = _strip_comment(match.group("rest")).strip()
+        if rest:
+            raise ValueError(
+                f"modelRoles in the OMP config must be a block mapping, not {rest!r}")
+        parent = len(match.group("indent"))
+        child = None
+        last = index
+        for cursor in range(index + 1, len(lines)):
+            candidate = lines[cursor]
+            if not candidate.strip() or candidate.lstrip().startswith("#"):
+                continue
+            depth = len(candidate) - len(candidate.lstrip(" "))
+            if depth <= parent:
+                break
+            if child is None:
+                child = depth
+            last = cursor
+        return index, last + 1, parent + 2 if child is None else child
+    return None
+
+
+def _apply_model_roles(text: str, managed: Mapping[str, str]) -> tuple[str, dict[str, str | None]]:
+    """Rewrite only ``managed`` keys inside ``modelRoles``; return text and old values.
+
+    Every other key, comment, blank line and section of the config is left
+    exactly as it was; managed keys that are missing are added at the end of
+    the block with the block's own indentation.
+    """
+    lines = text.splitlines()
+    current: dict[str, str | None] = dict.fromkeys(managed)
+    block = _model_roles_block(lines)
+    if block is None:
+        lines.append("modelRoles:")
+        lines += [f"  {key}: {value}" for key, value in managed.items()]
+        return "\n".join(lines) + "\n", current
+    start, insert_at, indent = block
+    pad = " " * indent
+    present: dict[str, int] = {}
+    for index in range(start + 1, insert_at):
+        line = lines[index]
+        if len(line) - len(line.lstrip(" ")) != indent:
+            continue
+        key, colon, rest = line.strip().partition(":")
+        if colon and key in managed and key not in present:
+            present[key] = index
+            current[key] = _without_quotes(_strip_comment(rest))
+    added = []
+    for key, value in managed.items():
+        if key not in present:
+            added.append(f"{pad}{key}: {value}")
+            continue
+        index = present[key]
+        comment = ""
+        rest = lines[index].partition(":")[2]
+        hash_index = rest.find("#")
+        if hash_index != -1:
+            comment = "  " + rest[hash_index:].rstrip()
+        lines[index] = f"{pad}{key}: {value}{comment}"
+    if added:
+        lines[insert_at:insert_at] = added
+    return "\n".join(lines) + "\n", current
+
+
+def sync_omp_config(*, routing=None, path=None, workspace=None, env=None, config=None,
+                    agents_dir=None, check: bool = False) -> dict:
+    """Mirror the ``@route`` references in an OMP agents directory into its config.
+
+    Exactly the ``modelRoles`` keys an agent pins as ``@route`` are managed,
+    plus ``task`` from ``defaults_by_role.worker`` when the routing document
+    names a worker default. Every other ``modelRoles`` key — ``default``,
+    ``smol``, ``slow``, ``vision``, ``designer`` — is left untouched, as is
+    every other section of the file.
+
+    ``check=True`` reports drift and writes nothing. The returned mapping
+    carries ``routing``, ``config``, ``agents_dir``, ``routes``, ``managed``,
+    ``drift`` and ``written``.
+    """
+    table = resolve_routing(routing=routing, path=path, workspace=workspace, env=env)
+    agent_root = Path(agents_dir) if agents_dir is not None else _omp_agent_dir() / "agents"
+    config_path = Path(config) if config is not None else _omp_agent_dir() / "config.yml"
+    routes = referenced_routes(agent_root, table)
+    managed = {name: _role_value(table["routes"][name]) for name in routes}
+    worker = table["defaults_by_role"].get("worker")
+    if worker:
+        managed["task"] = _role_value(table["routes"][worker])
+    text = config_path.read_text(encoding="utf-8") if config_path.is_file() else ""
+    updated, current = _apply_model_roles(text, managed)
+    drift = []
+    for key, value in managed.items():
+        before = current[key]
+        if (before or "") != value:
+            drift.append(f"modelRoles.{key}: "
+                         f"{'(missing)' if before is None else repr(before)} -> {value!r}")
+    written = bool(drift) and not check
+    if written:
+        config_path.write_text(updated, encoding="utf-8")
+    return {
+        "routing": table["name"],
+        "config": str(config_path),
+        "agents_dir": str(agent_root),
+        "routes": routes,
+        "managed": managed,
+        "drift": drift,
+        "written": written,
+    }
+
+
+# --------------------------------------------------------------------------- #
 # CLI
 # --------------------------------------------------------------------------- #
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python3 -m otto.runtime.routing",
-        description="Read model-routing.yaml: show routes or resolve one binding.")
+        description="Read model-routing.yaml: show routes, resolve one binding, "
+                    "or sync an OMP agents directory.")
+    parser.add_argument("command", nargs="?", choices=("sync-omp",), default=None,
+                        help="sync-omp: mirror the agents' @routes into the OMP config")
     parser.add_argument("--file", default=None, help=f"an explicit {DEFAULT_FILENAME}")
     parser.add_argument("--workspace", default=None,
                         help=f"a directory holding {DEFAULT_FILENAME}")
     parser.add_argument("--route", default=None, help="a route name defined in the file")
     parser.add_argument("--role", default=None, help="a role whose default route to resolve")
+    parser.add_argument("--config", default=None,
+                        help="sync-omp: the OMP config.yml to update")
+    parser.add_argument("--agents-dir", default=None,
+                        help="sync-omp: the OMP agents directory to scan")
+    parser.add_argument("--check", action="store_true",
+                        help="sync-omp: report drift and exit 1; write nothing")
     parser.add_argument("--json", action="store_true", help="print JSON, not a table")
     return parser
+
+
+def _sync_omp_command(args) -> int:
+    """``sync-omp``: update the config, or report drift under ``--check``."""
+    try:
+        result = sync_omp_config(path=args.file, workspace=args.workspace,
+                                 config=args.config, agents_dir=args.agents_dir,
+                                 check=args.check)
+    except (OSError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(result, indent=2, sort_keys=True))
+    else:
+        print(f"{result['routing']} → {result['config']} (agents {result['agents_dir']})")
+        print(f"managed modelRoles: "
+              f"{', '.join(sorted(result['managed'])) or '(none)'}")
+        for line in result["drift"]:
+            print(line)
+        if args.check:
+            print(f"{len(result['drift'])} drifted" if result["drift"] else "no drift")
+        else:
+            print("wrote the config" if result["written"] else "already current")
+    return 1 if args.check and result["drift"] else 0
 
 
 def _selected_route(table: dict, name: str) -> str:
@@ -685,9 +937,15 @@ def _selected_route(table: dict, name: str) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Print the routing table, or resolve one route; ``2`` on a refusal."""
+    """Print the routing table, resolve one route, or sync the OMP config."""
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.command == "sync-omp":
+        return _sync_omp_command(args)
+    if args.config or args.agents_dir or args.check:
+        print("error: --config, --agents-dir and --check belong to the sync-omp command",
+              file=sys.stderr)
+        return 2
     name = args.route or args.role
     try:
         table = load_routing(path=args.file, workspace=args.workspace)

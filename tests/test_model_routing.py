@@ -9,7 +9,6 @@ from __future__ import annotations
 import contextlib
 import io
 import json
-import os
 import re
 import sys
 import tempfile
@@ -19,15 +18,17 @@ from unittest.mock import patch
 from otto.runtime import routing as routing_mod
 from otto.runtime.routing import (
     ENV_VAR,
-    RUBRIC_BANDS,
+    REQUIRED_RUBRIC_ROUTES,
     find_routing_file,
     format_routing_table,
     load_routing,
-    missing_rubric_bands,
+    missing_required_routes,
     parse_routing_yaml,
+    referenced_routes,
     resolve_model,
     resolve_route,
     routing_instructions,
+    sync_omp_config,
 )
 
 from otto import checks
@@ -140,7 +141,31 @@ class ParserTests(unittest.TestCase):
 
     def test_a_delegation_must_name_a_route_in_the_same_document(self):
         with self.assertRaises(ValueError):
-            load_routing(data="routes:\n  fast:\n    model: a/b\n    delegate_to: absent\n")
+            load_routing(data="default_route: fast\nroutes:\n  fast:\n    model: a/b\n"
+                              "    delegate_to: absent\n")
+
+    def test_a_default_route_is_required_and_must_exist(self):
+        for text in ("routes:\n  fast:\n    model: a/b\n",
+                     "default_route: ''\nroutes:\n  fast:\n    model: a/b\n",
+                     "default_route: absent\nroutes:\n  fast:\n    model: a/b\n"):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                load_routing(data=text)
+        missing = load_routing(data="default_route: fast\nroutes:\n  fast:\n    model: a/b\n")
+        self.assertEqual(missing["default_route"], "fast")
+
+    def test_a_role_default_must_name_a_route_in_the_same_document(self):
+        with self.assertRaises(ValueError) as caught:
+            load_routing(data="default_route: fast\ndefaults_by_role:\n  worker: absent\n"
+                              "routes:\n  fast:\n    model: a/b\n")
+        self.assertIn("defaults_by_role.worker", str(caught.exception))
+        self.assertIn("absent", str(caught.exception))
+
+    def test_a_name_may_not_be_both_a_route_and_an_alias(self):
+        with self.assertRaises(ValueError) as caught:
+            load_routing(data="default_route: fast\n"
+                              "aliases:\n  fast: local/other\n"
+                              "routes:\n  fast:\n    model: a/b\n")
+        self.assertIn("both a route and an alias", str(caught.exception))
 
 
 class NormalizationTests(unittest.TestCase):
@@ -163,19 +188,38 @@ class NormalizationTests(unittest.TestCase):
         self.assertTrue(check["read_only"] and check["independent"])
         self.assertEqual(check["use_for"], "Independent reviews")
 
+    def test_a_route_model_that_names_an_alias_is_expanded_on_load(self):
+        table = load_routing(data="default_route: fast\n"
+                                  "aliases:\n  shortcut: vendor-a/team.model-one\n"
+                                  "routes:\n  fast:\n    model: shortcut\n")
+        fast = table["routes"]["fast"]
+        self.assertEqual(fast["model"], "vendor-a/team.model-one")
+        self.assertEqual(fast["provider"], "vendor-a")
+        self.assertEqual(fast["model_id"], "team.model-one")
+        # The same expansion happens for the files the repository ships, so no
+        # consumer ever has to know an alias from a model id.
+        for path in (DEV_ROUTING, EXAMPLE_ROUTING):
+            with self.subTest(path=path):
+                shipped = load_routing(path=path)
+                for name, entry in shipped["routes"].items():
+                    self.assertNotIn(entry["model"], shipped["aliases"], name)
+                    self.assertEqual(entry["provider"], entry["model"].split("/", 1)[0], name)
+
     def test_a_bare_model_id_has_the_default_provider(self):
-        table = load_routing(data="routes:\n  fast:\n    model: bare-model\n")
+        table = load_routing(data="default_route: fast\nroutes:\n  fast:\n    model: bare-model\n")
         self.assertEqual(table["routes"]["fast"]["provider"], "default")
         self.assertEqual(table["routes"]["fast"]["model_id"], "bare-model")
 
     def test_a_rejected_transport_is_refused(self):
         with self.assertRaises(ValueError):
-            load_routing(data="routes:\n  fast:\n    model: a/b\n    transport: carrier-pigeon\n")
+            load_routing(data="default_route: fast\nroutes:\n  fast:\n    model: a/b\n"
+                              "    transport: carrier-pigeon\n")
 
     def test_the_document_hash_is_recorded_for_a_mapping_and_for_text(self):
         from_text = load_routing(data=CUSTOM)
         self.assertEqual(len(from_text["sha256"]), 64)
-        plain = load_routing(data={"routes": {"fast": {"model": "a/b"}}})
+        plain = load_routing(data={"default_route": "fast",
+                                   "routes": {"fast": {"model": "a/b"}}})
         self.assertIsNone(plain["sha256"])
         self.assertEqual(plain["name"], None)
 
@@ -228,17 +272,42 @@ class PrecedenceTests(unittest.TestCase):
             home.mkdir()
             (home / "model-routing.yaml").write_text(self.HOME, encoding="utf-8")
             with patch.object(Path, "home", staticmethod(lambda: home)):
+                self.assertIsNone(find_routing_file(path=Path(tmp) / "missing.yaml"))
                 with self.assertRaises(FileNotFoundError):
                     load_routing(path=Path(tmp) / "missing.yaml")
+                self.assertIsNone(
+                    find_routing_file(env={ENV_VAR: str(Path(tmp) / "missing.yaml")}))
                 with self.assertRaises(FileNotFoundError):
                     load_routing(env={ENV_VAR: str(Path(tmp) / "missing.yaml")})
-                with self.assertRaises(FileNotFoundError):
-                    load_routing(workspace=Path(tmp) / "no-such-workspace", env={})
+
+    def test_a_workspace_without_its_own_file_falls_through_to_the_agent_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home = root / "home"
+            write_routing(home / ".omp" / "agent", self.HOME)
+            empty = root / "empty-workspace"
+            empty.mkdir()
+            with patch.object(Path, "home", staticmethod(lambda: home)):
+                found = find_routing_file(workspace=empty, env={})
+                self.assertEqual(found, home / ".omp" / "agent" / "model-routing.yaml")
+                self.assertEqual(resolve_model(workspace=empty, env={}), "local/home-model")
+                # A workspace that does have a file still wins.
+                owned = root / "workspace"
+                write_routing(owned, self.WORKSPACE)
+                self.assertEqual(resolve_model(workspace=owned, env={}), "local/space-model")
+                # Nothing anywhere still fails closed.
+                bare_home = root / "bare-home"
+                bare_home.mkdir()
+                with patch.object(Path, "home", staticmethod(lambda: bare_home)):
+                    self.assertIsNone(find_routing_file(workspace=empty, env={}))
+                    with self.assertRaises(FileNotFoundError):
+                        load_routing(workspace=empty, env={})
 
     def test_no_source_at_all_raises_a_named_file_error(self):
         with tempfile.TemporaryDirectory() as tmp:
             with patch.object(Path, "home", staticmethod(lambda: Path(tmp))):
                 self.assertIsNone(find_routing_file(env={}))
+                self.assertIsNone(find_routing_file(workspace=Path(tmp) / "no-such", env={}))
                 with self.assertRaises(FileNotFoundError) as caught:
                     load_routing(env={})
         self.assertIn("model-routing.yaml", str(caught.exception))
@@ -293,11 +362,14 @@ class ResolutionTests(unittest.TestCase):
         self.assertIn("unknown route 'absent'", str(caught.exception))
         self.assertIn("thorough", str(caught.exception))
 
-    def test_a_document_without_a_usable_default_fails_closed(self):
-        table = load_routing(data="routes:\n  only:\n    model: local/only-model\n")
-        with self.assertRaises(ValueError):
-            resolve_route(role="worker", routing=table)
+    def test_a_document_without_a_default_route_is_refused_on_load(self):
+        with self.assertRaises(ValueError) as caught:
+            load_routing(data="routes:\n  only:\n    model: local/only-model\n")
+        self.assertIn("default_route", str(caught.exception))
+        table = load_routing(data="default_route: only\nroutes:\n  only:\n"
+                                  "    model: local/only-model\n")
         self.assertEqual(resolve_model("only", routing=table), "local/only-model")
+        self.assertEqual(resolve_model(role="nobody", routing=table), "local/only-model")
 
 
 class DynamicEditTests(unittest.TestCase):
@@ -326,10 +398,12 @@ class DynamicEditTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = write_routing(tmp, CUSTOM)
             path.write_text(path.read_text(encoding="utf-8").replace(
-                "  check:\n    model: vendor-b/team.judge\n"
-                "    read_only: true\n    independent: true\n", ""), encoding="utf-8")
-            with self.assertRaises(ValueError):
+                "  check:\n    model: vendor-b/team.judge\n    read_only: true\n"
+                "    independent: true\n    use_for: Independent reviews\n", ""),
+                encoding="utf-8")
+            with self.assertRaises(ValueError) as caught:
                 resolve_model(role="reviewer", path=path)
+            self.assertIn("defaults_by_role.reviewer", str(caught.exception))
 
     def test_the_document_hash_changes_with_the_content(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -423,8 +497,16 @@ class ShippedDocumentsTests(unittest.TestCase):
     """The files Otto ships must parse and carry the declared schema."""
 
     REQUIRED_FIELDS = {"role", "model", "provider", "model_id", "effort", "transport",
-                       "delegate_to", "read_only", "independent", "use_for",
-                       "strength"}
+                       "delegate_to", "read_only", "independent", "use_for"}
+
+    #: Every route the two shipped documents declare, and nothing else.
+    CANONICAL_ROUTES = {"N", "X", "S", "T", "review", "plan_judgment", "advisor",
+                        "triage", "lead"}
+
+    #: Every alias the two shipped documents declare.
+    CANONICAL_ALIASES = {"deepseek", "deepseek-flash", "sonnet", "astra", "opus", "neon",
+                         "modal", "modal-nf", "modal-flash", "bedrock", "gcp", "codex",
+                         "codex-bedrock"}
 
     def test_the_workspace_and_example_files_share_one_schema(self):
         for path in (DEV_ROUTING, EXAMPLE_ROUTING):
@@ -442,10 +524,10 @@ class ShippedDocumentsTests(unittest.TestCase):
                     self.assertTrue(model)
 
     def test_the_canonical_routes_exist_in_both_documents(self):
-        canonical = {"N", "X", "S", "T", "review", "plan_judgment", "advisor", "triage"}
         for path in (DEV_ROUTING, EXAMPLE_ROUTING):
             with self.subTest(path=path):
-                self.assertEqual(set(load_routing(path=path)["routes"]), canonical)
+                self.assertEqual(set(load_routing(path=path)["routes"]),
+                                 self.CANONICAL_ROUTES)
 
     def test_the_canonical_roles_and_aliases_exist(self):
         for path in (DEV_ROUTING, EXAMPLE_ROUTING):
@@ -453,11 +535,23 @@ class ShippedDocumentsTests(unittest.TestCase):
                 table = load_routing(path=path)
                 self.assertEqual(table["defaults_by_role"],
                                  {"worker": "N", "orchestrator": "N", "reviewer": "review",
-                                  "lead": "S"})
+                                  "lead": "lead"})
                 self.assertEqual(table["default_route"], "N")
-                self.assertEqual(set(table["aliases"]),
-                                 {"modal", "modal-nf", "modal-flash", "bedrock", "gcp",
-                                  "codex", "codex-bedrock"})
+                self.assertEqual(set(table["aliases"]), self.CANONICAL_ALIASES)
+                self.assertEqual(set(table["routes"]), self.CANONICAL_ROUTES)
+
+    def test_every_route_points_at_an_alias_and_leads_run_on_neon(self):
+        for path in (DEV_ROUTING, EXAMPLE_ROUTING):
+            with self.subTest(path=path):
+                table = load_routing(path=path)
+                aliases = table["aliases"]
+                for name, entry in table["routes"].items():
+                    self.assertIn(entry["model"], set(aliases.values()), name)
+                self.assertEqual(table["routes"]["lead"]["model"], aliases["neon"])
+                self.assertEqual(table["routes"]["N"]["model"], aliases["deepseek"])
+                self.assertEqual(table["routes"]["X"]["model"], aliases["sonnet"])
+                self.assertEqual(table["routes"]["S"]["model"], aliases["astra"])
+                self.assertEqual(table["routes"]["T"]["model"], aliases["opus"])
 
     def test_the_judgment_routes_are_read_only_and_delegating_routes_delegate(self):
         table = load_routing(path=DEV_ROUTING)
@@ -469,6 +563,7 @@ class ShippedDocumentsTests(unittest.TestCase):
         for name in ("X", "S"):
             with self.subTest(name=name):
                 self.assertEqual(table["routes"][name]["delegate_to"], "N")
+        self.assertFalse(table["routes"]["lead"]["read_only"])
 
     def test_no_core_module_carries_a_vendor_model_literal(self):
         vendor = re.compile(r"(?i)(deepseek|claude|gpt|gemini|glm|astra|luna|terra|"
@@ -512,63 +607,40 @@ class ShippedDocumentsTests(unittest.TestCase):
                       (REPO / "otto" / "runtime" / "routing.py").read_text(encoding="utf-8"))
 
 
-class StrengthFieldTests(unittest.TestCase):
-    """The optional ``strength`` field ties a route to a rubric band."""
+class RequiredRoutesTests(unittest.TestCase):
+    """``missing_required_routes`` is the machine link to the settings rubric."""
 
-    def test_strength_is_optional_and_normalized(self):
-        table = load_routing(data="routes:\n  fast:\n    model: a/b\n    strength: ' S '\n")
-        self.assertEqual(table["routes"]["fast"]["strength"], "S")
-        bare = load_routing(data="routes:\n  fast:\n    model: a/b\n")
-        self.assertEqual(bare["routes"]["fast"]["strength"], "")
-        self.assertEqual(load_routing(data={"routes": {"fast": {"model": "a/b"}}})
-                         ["routes"]["fast"]["strength"], "")
+    def test_the_required_routes_are_the_settings_rubric_order(self):
+        self.assertEqual(REQUIRED_RUBRIC_ROUTES, ("N", "X", "S", "T"))
 
-    def test_a_rejected_strength_is_refused(self):
-        for name, text in {
-            "empty string": "routes:\n  fast:\n    model: a/b\n    strength: ''\n",
-            "blank string": "routes:\n  fast:\n    model: a/b\n    strength: '   '\n",
-        }.items():
-            with self.subTest(name=name), self.assertRaises(ValueError):
-                load_routing(data=text)
-        for value in (True, 3, ["S"]):
-            with self.subTest(value=value), self.assertRaises(ValueError):
-                load_routing(data={"routes": {"fast": {"model": "a/b", "strength": value}}})
-
-    def test_an_explicit_null_strength_is_treated_as_absent(self):
-        table = load_routing(data="routes:\n  fast:\n    model: a/b\n    strength: null\n")
-        self.assertEqual(table["routes"]["fast"]["strength"], "")
-
-
-class RubricBandsTests(unittest.TestCase):
-    """``missing_rubric_bands`` is the machine link to the settings rubric."""
-
-    def test_the_bands_are_the_settings_rubric_order(self):
-        self.assertEqual(RUBRIC_BANDS, ("N", "X", "S", "T"))
-
-    def test_route_names_cover_the_bands(self):
-        table = load_routing(data="routes:\n  N:\n    model: a/n\n  X:\n    model: a/x\n"
+    def test_the_four_bands_are_the_only_required_routes(self):
+        table = load_routing(data="default_route: N\n"
+                                  "routes:\n  N:\n    model: a/n\n  X:\n    model: a/x\n"
                                   "  S:\n    model: a/s\n  T:\n    model: a/t\n")
-        self.assertEqual(missing_rubric_bands(table), [])
+        self.assertEqual(missing_required_routes(table), [])
+        self.assertEqual(set(table["routes"]), set(REQUIRED_RUBRIC_ROUTES))
 
-    def test_a_route_strength_can_cover_a_band(self):
-        table = load_routing(
-            data="routes:\n  normal:\n    model: a/n\n    strength: N\n"
-                 "  hard:\n    model: a/x\n    strength: X\n"
-                 "  design:\n    model: a/s\n    strength: S\n"
-                 "  taste:\n    model: a/t\n    strength: T\n")
-        self.assertEqual(missing_rubric_bands(table), [])
+    def test_a_document_may_add_its_own_routes(self):
+        table = load_routing(data="default_route: N\n"
+                                  "routes:\n  N:\n    model: a/n\n  X:\n    model: a/x\n"
+                                  "  S:\n    model: a/s\n  T:\n    model: a/t\n"
+                                  "  Poop:\n    model: local/poop\n")
+        self.assertEqual(missing_required_routes(table), [])
+        self.assertEqual(resolve_model("Poop", routing=table), "local/poop")
 
-    def test_missing_bands_are_reported_in_rubric_order(self):
-        self.assertEqual(missing_rubric_bands("routes:\n  S:\n    model: a/s\n"),
+    def test_missing_routes_are_reported_in_rubric_order(self):
+        self.assertEqual(missing_required_routes("default_route: S\n"
+                                                 "routes:\n  S:\n    model: a/s\n"),
                          ["N", "X", "T"])
-        self.assertEqual(missing_rubric_bands(load_routing(data="routes:\n  N:\n    model: a/n\n")),
-                         ["X", "S", "T"])
-        self.assertEqual(missing_rubric_bands(None), list(RUBRIC_BANDS))
+        self.assertEqual(missing_required_routes(
+            load_routing(data="default_route: N\nroutes:\n  N:\n    model: a/n\n")),
+            ["X", "S", "T"])
+        self.assertEqual(missing_required_routes(None), list(REQUIRED_RUBRIC_ROUTES))
 
-    def test_the_shipped_documents_cover_every_band(self):
+    def test_the_shipped_documents_name_every_required_route(self):
         for path in (DEV_ROUTING, EXAMPLE_ROUTING):
             with self.subTest(path=path):
-                self.assertEqual(missing_rubric_bands(load_routing(path=path)), [])
+                self.assertEqual(missing_required_routes(load_routing(path=path)), [])
 
 
 class ModelRoutingCheckTests(unittest.TestCase):
@@ -598,23 +670,240 @@ class ModelRoutingCheckTests(unittest.TestCase):
         self.assertEqual(self.findings(self.workspace(DEV_ROUTING.read_text(encoding="utf-8"))), [])
 
     def test_malformed_yaml_is_reported_on_the_routing_file(self):
-        findings = self.findings(self.workspace("routes:\n\tN:\n    model: a/b\n"))
+        findings = self.findings(self.workspace("default_route: N\nroutes:\n\tN:\n"
+                                                "    model: a/b\n"))
         self.assertEqual(len(findings), 1)
         self.assertTrue(findings[0].startswith("model-routing.yaml: "), findings)
         self.assertIn("tab character", findings[0])
 
+    def test_a_dangling_reference_is_reported_on_load(self):
+        findings = self.findings(self.workspace(
+            "default_route: fast\ndefaults_by_role:\n  worker: absent\n"
+            "routes:\n  fast:\n    model: local/fast\n"))
+        self.assertEqual(len(findings), 1, findings)
+        self.assertIn("defaults_by_role.worker", findings[0])
+
     def test_a_missing_rubric_band_is_reported(self):
-        root = self.workspace("routes:\n  N:\n    model: local/n\n  X:\n    model: local/x\n"
+        root = self.workspace("default_route: N\n"
+                              "routes:\n  N:\n    model: local/n\n  X:\n    model: local/x\n"
                               "  S:\n    model: local/s\n")
         self.assertEqual(self.findings(root),
-                         ["model-routing.yaml: no route covers rubric band(s) T; name "
-                          "each band as a route or in a route's strength field"])
+                         ["model-routing.yaml: no route names rubric band(s) T; name "
+                          "a route for each of N, X, S, T"])
 
-    def test_a_band_covered_by_a_strength_field_passes(self):
-        root = self.workspace("routes:\n  N:\n    model: local/n\n  X:\n    model: local/x\n"
-                              "  S:\n    model: local/s\n  taste:\n    model: local/t\n"
-                              "    strength: T\n")
+    def test_an_extra_route_beside_the_four_bands_passes(self):
+        root = self.workspace("default_route: N\n"
+                              "routes:\n  N:\n    model: local/n\n  X:\n    model: local/x\n"
+                              "  S:\n    model: local/s\n  T:\n    model: local/t\n"
+                              "  Poop:\n    model: local/poop\n")
         self.assertEqual(self.findings(root), [])
+
+
+SYNC_ROUTING = """\
+default_route: N
+
+defaults_by_role:
+  worker: N
+  reviewer: review
+
+aliases:
+  cheap: local/cheap-model
+  hard: local/hard-model
+
+routes:
+  N:
+    model: cheap
+    effort: high
+  X:
+    model: hard
+  S:
+    model: hard
+  T:
+    model: hard
+    effort: low
+  review:
+    model: hard
+    effort: low
+    read_only: true
+  plan_judgment:
+    model: hard
+"""
+
+#: A config whose unmanaged keys must survive every sync untouched.
+SYNC_CONFIG = """\
+theme:
+  light: light
+modelRoles:
+  smol: local/smol-model:low   # the operator's own cheap default
+  slow: local/slow-model
+  vision: local/vision-model
+  designer: local/designer-model
+  default: local/default-model
+  advisor: local/advisor-model
+dev:
+  autoqaConsent: granted
+"""
+
+#: An agent that pins a route, one that pins two, and one that pins no route.
+SYNC_AGENTS = {
+    "astra.md": '---\nname: astra\nmodel: ["@S"]\n---\n\nBody.\n',
+    "taste.md": '---\nname: taste\nmodel:\n  - "@T"\n  - "@task"\n---\n\nBody.\n',
+    "scout.md": '---\nname: scout\nmodel:\n  - "@smol"\n---\n\nBody.\n',
+    "plain.md": "---\nname: plain\ndescription: no model\n---\n\nBody.\n",
+}
+
+
+class SyncOmpTests(unittest.TestCase):
+    """``sync-omp`` mirrors the referenced routes and leaves everything else alone."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.routing = write_routing(self.root, SYNC_ROUTING)
+        self.agents = self.root / "agents"
+        self.agents.mkdir()
+        for name, text in SYNC_AGENTS.items():
+            (self.agents / name).write_text(text, encoding="utf-8")
+        self.config = self.root / "config.yml"
+        self.config.write_text(SYNC_CONFIG, encoding="utf-8")
+
+    def sync(self, **overrides):
+        kwargs = dict(path=self.routing, config=self.config, agents_dir=self.agents)
+        kwargs.update(overrides)
+        return sync_omp_config(**kwargs)
+
+
+    def roles(self) -> dict:
+        """The ``modelRoles`` a plain reread of the config sees, comments dropped."""
+        roles, inside = {}, False
+        for line in self.config.read_text(encoding="utf-8").splitlines():
+            if line.startswith("modelRoles:"):
+                inside = True
+                continue
+            if inside and line and not line.startswith(" "):
+                break
+            if inside and line.strip():
+                key, _, value = line.strip().partition(":")
+                roles[key] = value.split("#")[0].strip()
+        return roles
+
+    def test_it_manages_only_the_referenced_routes_and_task(self):
+        table = load_routing(path=self.routing)
+        self.assertEqual(referenced_routes(self.agents, table), ["S", "T"])
+        result = self.sync()
+        self.assertEqual(result["routes"], ["S", "T"])
+        self.assertEqual(sorted(result["managed"]), ["S", "T", "task"])
+        self.assertTrue(result["written"])
+        roles = self.roles()
+        # The referenced routes and task carry the routing file's values.
+        self.assertEqual(roles["S"], table["routes"]["S"]["model"])
+        self.assertEqual(roles["T"], f"{table['routes']['T']['model']}:low")
+        self.assertEqual(roles["task"], f"{table['routes']['N']['model']}:high")
+        # Every unmanaged key is exactly as it was.
+        for key, value in (("smol", "local/smol-model:low"), ("slow", "local/slow-model"),
+                           ("vision", "local/vision-model"),
+                           ("designer", "local/designer-model"),
+                           ("default", "local/default-model"),
+                           ("advisor", "local/advisor-model")):
+            self.assertEqual(roles[key], value, key)
+        self.assertIn("# the operator's own cheap default",
+                      self.config.read_text(encoding="utf-8"))
+        self.assertIn("dev:\n  autoqaConsent: granted\n",
+                      self.config.read_text(encoding="utf-8"))
+
+    def test_a_missing_agent_reference_adds_a_key_without_reordering(self):
+        (self.agents / "judge.md").write_text('---\nname: judge\nmodel: "@review"\n---\n',
+                                              encoding="utf-8")
+        self.sync()
+        roles = self.roles()
+        self.assertEqual(roles["review"], "local/hard-model:low")
+        self.assertEqual(list(roles), ["smol", "slow", "vision", "designer", "default",
+                                       "advisor", "S", "T", "review", "task"])
+
+    def test_a_second_sync_writes_nothing(self):
+        self.sync()
+        before = self.config.read_text(encoding="utf-8")
+        result = self.sync()
+        self.assertEqual(result["drift"], [])
+        self.assertFalse(result["written"])
+        self.assertEqual(self.config.read_text(encoding="utf-8"), before)
+
+    def test_a_removed_reference_is_left_in_place(self):
+        self.sync()
+        (self.agents / "astra.md").unlink()
+        result = self.sync()
+        self.assertEqual(result["managed"], {"T": "local/hard-model:low",
+                                             "task": "local/cheap-model:high"})
+        # Nothing is deleted: a sync only ever writes the keys it manages, so
+        # the route an agent stopped pinning keeps its last value.
+        self.assertEqual(self.roles()["S"], "local/hard-model")
+
+    def test_check_reports_drift_and_writes_nothing(self):
+        before = self.config.read_text(encoding="utf-8")
+        result = self.sync(check=True)
+        self.assertEqual(self.config.read_text(encoding="utf-8"), before)
+        self.assertFalse(result["written"])
+        self.assertEqual(sorted(result["drift"]),
+                         ["modelRoles.S: (missing) -> 'local/hard-model'",
+                          "modelRoles.T: (missing) -> 'local/hard-model:low'",
+                          "modelRoles.task: (missing) -> 'local/cheap-model:high'"])
+
+    def test_a_config_without_a_model_roles_block_gains_one(self):
+        fresh = self.root / "fresh.yml"
+        fresh.write_text("theme:\n  light: light\n", encoding="utf-8")
+        self.assertTrue(self.sync(config=fresh)["written"])
+        self.assertEqual(fresh.read_text(encoding="utf-8"),
+                         "theme:\n  light: light\nmodelRoles:\n"
+                         "  S: local/hard-model\n  T: local/hard-model:low\n"
+                         "  task: local/cheap-model:high\n")
+
+    def test_a_config_with_a_non_block_model_roles_is_refused(self):
+        fresh = self.root / "flow.yml"
+        fresh.write_text("modelRoles: {task: local/other}\n", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            self.sync(config=fresh)
+        self.assertEqual(fresh.read_text(encoding="utf-8"),
+                         "modelRoles: {task: local/other}\n")
+
+    def test_the_cli_writes_and_checks_with_the_right_exit_codes(self):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = routing_mod.main(["sync-omp", "--file", str(self.routing),
+                                     "--agents-dir", str(self.agents),
+                                     "--config", str(self.config), "--check"])
+        self.assertEqual(code, 1, err.getvalue())
+        self.assertIn("modelRoles.S:", out.getvalue())
+        self.assertIn("drifted", out.getvalue())
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = routing_mod.main(["sync-omp", "--file", str(self.routing),
+                                     "--agents-dir", str(self.agents),
+                                     "--config", str(self.config)])
+        self.assertEqual(code, 0, err.getvalue())
+        self.assertIn("wrote the config", out.getvalue())
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = routing_mod.main(["sync-omp", "--file", str(self.routing),
+                                     "--agents-dir", str(self.agents),
+                                     "--config", str(self.config), "--check", "--json"])
+        self.assertEqual(code, 0, err.getvalue())
+        self.assertEqual(json.loads(out.getvalue())["drift"], [])
+
+    def test_sync_flags_without_the_command_are_refused(self):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = routing_mod.main(["--file", str(self.routing), "--check"])
+        self.assertEqual(code, 2)
+        self.assertIn("sync-omp", err.getvalue())
+
+    def test_a_missing_routing_file_is_refused(self):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = routing_mod.main(["sync-omp", "--file", str(self.root / "absent.yaml"),
+                                     "--config", str(self.config)])
+        self.assertEqual(code, 2)
+        self.assertIn("model-routing.yaml", err.getvalue())
 
 
 if __name__ == "__main__":

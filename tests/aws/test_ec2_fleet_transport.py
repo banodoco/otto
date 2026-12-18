@@ -381,6 +381,16 @@ class SubprocessTests(unittest.TestCase):
 
 
 class CliTests(unittest.TestCase):
+    def setUp(self):
+        # A model that names no route must not resolve against the operator's own
+        # ``~/.omp/agent/model-routing.yaml``; the driver is hermetic here.
+        super().setUp()
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        home = patch.object(Path, "home", staticmethod(lambda: Path(directory.name)))
+        home.start()
+        self.addCleanup(home.stop)
+
     def run_cli(self, argv, **kwargs):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
