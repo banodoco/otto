@@ -1379,7 +1379,8 @@ def _omp_args(omp: str, source: Path, selector: str, thinking: str, tools: Seque
         "--model", selector, "--smol", smol or selector, "--slow", selector, "--plan", selector,
         "--thinking", thinking, "--no-prewalk", "--no-title", "--no-extensions",
         "--no-lsp", "--no-pty", "--tools", ",".join(tools),
-        "--approval-mode", "write", "--max-time", f"{timeout}s",
+        "--approval-mode", "yolo" if mode == "dispatch" else "write",
+        "--max-time", f"{timeout}s",
     ]
     if mode == "replay":
         args += ["--no-rules", "--no-skills", "--no-session"]
