@@ -33,6 +33,17 @@ import subprocess
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from .context import (
+    BRIEF_ROLES,
+    COORDINATING_ROLES,
+    LANE_ROLES,
+    ExecutionContext,
+    canonical_role,
+    match_predicate,
+    parse_when_predicate,
+    resolve_check_in_policy,
+)
+
 __all__ = [
     "SCHEMA_VERSION",
     "LAYERS",
@@ -43,6 +54,8 @@ __all__ = [
     "DEFAULT_BRANCH_POLICY",
     "BRANCH_POLICIES",
     "PROJECT_BRANCH_TEMPLATE",
+    "LANE_ROLES",
+    "COORDINATING_ROLES",
     "SAFETY_BOUNDARIES",
     "FALLBACK_ROLES",
     "DEFAULT_COMMANDS",
@@ -57,6 +70,12 @@ __all__ = [
     "resolve_pr_base",
     "parse_board_header",
     "render_brief",
+    "BRIEF_ROLES",
+    "ExecutionContext",
+    "canonical_role",
+    "match_predicate",
+    "parse_when_predicate",
+    "resolve_check_in_policy",
 ]
 
 SCHEMA_VERSION = "brief/1"
@@ -558,7 +577,7 @@ def _orchestrator_scope(*, lane, board, lead_board, release, lane_brief, project
     guidance = list(role_guidance) or ["guidance/roles/orchestrator.md"]
 
     parts = [
-        f"You are the orchestrator for lane `{lane}`.",
+        f"You are the {role} for lane `{lane}`.",
         "",
         f"Board: {board or '—'}",
         f"Lead (escalate real decisions/blockers here): {lead_board or '—'}",
@@ -632,6 +651,166 @@ def _reference_scope(reference_docs, *, role, lane, board) -> str:
     else:
         lines.append("  - _(no documents supplied)_")
     return "\n".join(lines) + "\n"
+
+
+# --------------------------------------------------------------------------- #
+# Layer 2 — execution context (scoped policy, per-project, fail-closed)
+# --------------------------------------------------------------------------- #
+def _binding_label(binding) -> str:
+    """``**Title** (`origin:path#anchor`)`` for a duck-typed role binding."""
+    title = getattr(binding, "title", None) or "(untitled)"
+    document = getattr(binding, "document", None)
+    canonical = getattr(document, "canonical_id", None)
+    anchor = getattr(binding, "anchor", None)
+    ref = f" (`{canonical}#{anchor}`)" if canonical and anchor else ""
+    return f"**{title}**{ref}"
+
+
+def _matched_conditional_clauses(role, context, role_bindings):
+    """Split matching conditional bindings into context-wide and per-project.
+
+    A binding is conditional only when it carries a ``when`` predicate; the
+    unconditional ones are already surfaced by the generated role views, so the
+    brief adds exactly the clauses the live context switches on. A project-scoped
+    predicate is evaluated per project, so a ``loop`` clause lands on the ``loop``
+    project alone and never on its siblings.
+    """
+    roles_wanted = {role, canonical_role(role)}
+    context_wide: list[tuple[object, str]] = []
+    per_project: dict[str, list[tuple[object, str]]] = {}
+    for binding in role_bindings or ():
+        if not roles_wanted.intersection(getattr(binding, "roles", ()) or ()):
+            continue
+        when = getattr(binding, "when", None)
+        if not when:
+            continue
+        parsed = parse_when_predicate(when)
+        if parsed.scope == "project":
+            for project_id in context.project_ids():
+                if match_predicate(parsed, context, project_id):
+                    per_project.setdefault(project_id, []).append((binding, parsed.render()))
+        elif match_predicate(parsed, context):
+            context_wide.append((binding, parsed.render()))
+    return context_wide, per_project
+
+
+def _interpolate_dispatcher(command: str | None, *, lane, otto_dir) -> str:
+    """Substitute the declarative ``{lane}`` / ``{otto_dir}`` placeholders only.
+
+    The command string is trusted configuration; no shell expansion or
+    evaluation happens here, and nothing is read from lane or project prose.
+    """
+    out = command or ""
+    if lane:
+        out = out.replace("{lane}", str(lane))
+    if otto_dir:
+        out = out.replace("{otto_dir}", str(otto_dir))
+    return out.strip()
+
+
+def _render_context_scope(*, role, context: ExecutionContext, role_bindings,
+                          lane=None, otto_dir="otto") -> str:
+    """Layer 2 addition: the per-project execution policies for one role.
+
+    Rendered only when a caller supplies an ``ExecutionContext``. For a
+    coordinating role (``lead``/``orchestrator``/``manager``) it states each
+    project's exact dispatch mode, template, branch policy, PR base and holds,
+    and names which projects ride the trusted dispatcher entrypoint. Every role
+    then gets its matching conditional clauses — a project-scoped clause under
+    its own project — and its check-in contract. Programmatic scopes without a
+    trusted entrypoint are refused earlier, so this never renders an unbacked
+    programmatic policy.
+    """
+    coordinates = canonical_role(role) in COORDINATING_ROLES
+    lines = [
+        "## Execution context — scoped policy",
+        "",
+        f"- **Role:** `{role}`  •  **Workspace:** `{context.workspace.name or '—'}`"
+        f"  •  **Release:** `{context.release.name if context.release else '—'}`"
+        f"  •  **Lane:** `{context.lane.name if context.lane else '—'}`"
+        f"  •  **Assignment:** `{context.assignment or '—'}`",
+    ]
+    if coordinates:
+        dispatcher = _interpolate_dispatcher(context.dispatcher_command,
+                                             lane=lane, otto_dir=otto_dir)
+        programmatic = context.programmatic_projects()
+        manual = context.manual_projects()
+        lines += [
+            f"- **Lane dispatch mode:** "
+            f"`{context.lane.dispatch_mode if context.lane else 'manual'}`",
+            "- **Trusted dispatcher entrypoint:** "
+            + (f"`{dispatcher}`" if dispatcher
+               else "_(none configured — no project or lane may dispatch programmatically)_"),
+            "- **Projects on the trusted dispatcher:** "
+            + (", ".join(f"`{pid}`" for pid in programmatic) if programmatic else "_(none)_"),
+            "- **Projects without a dispatcher (manual):** "
+            + (", ".join(f"`{pid}`" for pid in manual) if manual else "_(none)_"),
+            "",
+            "| Project | Dispatch mode | Template | Branch policy | PR base | Holds |",
+            "| --- | --- | --- | --- | --- | --- |",
+        ]
+        for project_id in context.project_ids():
+            project = context.projects[project_id]
+            is_programmatic = project.dispatch_mode == "programmatic"
+            mode = ("`programmatic` (trusted dispatcher)" if is_programmatic
+                    else f"`{project.dispatch_mode}`")
+            holds = ", ".join(f"`{hold}`" for hold in context.project_holds(project_id))
+            lines.append(
+                f"| `{project_id}` | {mode} | `{project.template or '—'}` | "
+                f"`{project.branch_policy or '—'}` | `{project.pr_base or '—'}` | "
+                f"{holds or '(none)'} |")
+
+    accumulated = context.effective_holds()
+    lines += ["", "Accumulated holds — narrower scopes never weaken these:"]
+    lines += ([f"  - `{hold}`" for hold in accumulated] if accumulated
+              else ["  - (none recorded)"])
+
+    context_wide, per_project = _matched_conditional_clauses(role, context, role_bindings)
+    if context_wide or per_project:
+        lines += ["", f"### Conditional guidance (matched for `{role}`)", ""]
+        if context_wide:
+            lines.append("Context-wide:")
+            lines += [f"  - {_binding_label(b)} — `when: {when}`"
+                      for b, when in context_wide]
+        for project_id in context.project_ids():
+            entries = per_project.get(project_id)
+            if not entries:
+                continue
+            lines.append(f"Project `{project_id}`:")
+            lines += [f"  - {_binding_label(b)} — `when: {when}`"
+                      for b, when in entries]
+
+    policy = resolve_check_in_policy(role, context)
+    if policy is not None:
+        lines += ["", "### Check-in contract", "", policy.render().rstrip("\n")]
+    return "\n".join(lines).rstrip("\n") + "\n"
+
+
+def _context_summary(context: ExecutionContext | None) -> dict | None:
+    """A compact, JSON-safe view of the context, for the result payload."""
+    if context is None:
+        return None
+    return {
+        "workspace": context.workspace.name,
+        "release": context.release.name if context.release else None,
+        "lane": context.lane.name if context.lane else None,
+        "lane_dispatch_mode": context.lane.dispatch_mode if context.lane else None,
+        "assignment": context.assignment,
+        "dispatcher_command": context.dispatcher_command,
+        "schedule_verified": context.schedule_verified,
+        "projects": {
+            pid: {
+                "dispatch_mode": context.projects[pid].dispatch_mode,
+                "template": context.projects[pid].template,
+                "branch_policy": context.projects[pid].branch_policy,
+                "pr_base": context.projects[pid].pr_base,
+                "holds": list(context.project_holds(pid)),
+            }
+            for pid in context.project_ids()
+        },
+        "effective_holds": list(context.effective_holds()),
+        "missing_dispatcher": list(context.missing_dispatcher()),
+    }
 
 
 # --------------------------------------------------------------------------- #
@@ -796,6 +975,9 @@ def render_brief(
     role_guidance: Sequence[str] = (),
     lane_brief=None,
     reference_docs=None,
+    role_bindings: Sequence = (),
+    # Layer 2 — scoped execution context (conditional policy, per-project).
+    context: ExecutionContext | None = None,
     # Layer 3 — envelope.
     worktree=None,
     branch=None,
@@ -826,11 +1008,23 @@ def render_brief(
 ) -> dict:
     """Render the canonical 4-layer brief. See the module docstring for the layers.
 
-    Scope selection: ``role="orchestrator"`` with ``lane`` renders lane scope;
-    otherwise ``project`` + ``task`` renders worker scope and **fails closed** —
-    an unmet dependency, a held card or a dirty worktree returns ``{"ok": False,
-    "refused": True, "reasons": [...]}`` unless the matching ``allow_*`` switch
-    is set. With neither, ``reference_docs`` renders a bare list of paths.
+    Scope selection: any coordinating ``role`` (``lead``, ``orchestrator``,
+    ``manager``) with ``lane`` renders lane scope; otherwise ``project`` +
+    ``task`` renders worker scope and **fails closed** — an unmet dependency, a
+    held card or a dirty worktree returns ``{"ok": False, "refused": True,
+    "reasons": [...]}`` unless the matching ``allow_*`` switch is set. With
+    neither, ``reference_docs`` renders a bare list of paths.
+
+    Execution context: when ``context`` is an :class:`ExecutionContext`, the
+    scope carries that run's scoped policy. A ``lead``/``orchestrator``/
+    ``manager`` brief gains a **Per-Project Execution Policies** breakdown naming
+    each project's exact ``dispatch_mode`` (and which projects ride the trusted
+    dispatcher entrypoint), ``template``, ``branch_policy``, ``pr_base`` and
+    accumulated holds; every matching ``when:`` clause in ``role_bindings`` is
+    rendered (a project-scoped clause under its own project); and each continuing
+    role carries its check-in contract. A programmatic project or lane with no
+    trusted ``dispatcher_command`` **fails closed**
+    (``"missing_dispatcher_command"``) rather than hand-picking one card.
 
     Cross-project dependencies: a ``Depends on`` entry ``<project>:<card>`` is
     resolved against the producer project's ``tasks.md`` (under
@@ -848,7 +1042,10 @@ def render_brief(
     resolved_route = route or DEFAULT_ROUTE_BY_ROLE.get(role, "N")
     resolved_model = resolve_model(resolved_route, role=role, model=model)
     resolved_repo = repo or _repo_from_ref(lead_board) or _repo_from_ref(board)
-    is_lane = bool(role == "orchestrator" and lane)
+    # A coordinating role with a lane gets lane scope; a generic non-orchestrator
+    # spawn that passes reference_docs keeps the bare reference view unchanged.
+    is_lane = bool(lane and role in LANE_ROLES and (role == "orchestrator"
+                                                    or reference_docs is None))
     if plan_text is None and project and not is_lane:
         plan_text = _read_text(_project_path(projects_root, project, "plan.md"))
     branch_policy, pr_base = resolve_pr_base(
@@ -892,12 +1089,23 @@ def render_brief(
             "brief needs a lane (orchestrator) or a project + task card (worker/reviewer)")
         scope = "## Scope\n\n_(no lane and no project/task given)_\n"
 
+    if context is not None:
+        # Fail closed before rendering: a programmatic scope with no trusted
+        # dispatcher entrypoint must never silently fall back to hand-picking.
+        if context.missing_dispatcher():
+            reasons.append("missing_dispatcher_command")
+        scope = (scope.rstrip("\n") + "\n\n"
+                 + _render_context_scope(role=role, context=context,
+                                         role_bindings=role_bindings,
+                                         lane=lane, otto_dir=otto_dir))
+
     if reasons:
         return {"ok": False, "refused": True, "brief": None, "brief_sha256": None,
                 "reasons": reasons, "role": role, "route": resolved_route,
                 "model": resolved_model, "branch_policy": branch_policy,
                 "pr_base": pr_base, "task": task_info,
-                "customizations_applied": customizations, "layers": None}
+                "customizations_applied": customizations, "layers": None,
+                "execution_context": _context_summary(context)}
 
     rulings = _parse_lead_rulings(lead_comments, header_parser=header_parser)
 
@@ -938,4 +1146,5 @@ def render_brief(
         "task": task_info,
         "customizations_applied": customizations,
         "layers": layers,
+        "execution_context": _context_summary(context),
     }

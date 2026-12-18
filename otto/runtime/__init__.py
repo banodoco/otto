@@ -1,8 +1,10 @@
 """``otto.runtime`` — reusable, workspace-agnostic runtime primitives.
 
-Three modules, no policy:
+Four modules, no policy:
 
 * :mod:`otto.runtime.brief` — the deterministic four-layer launch renderer.
+* :mod:`otto.runtime.context` — the generalized scoped execution context and
+  its single-equality ``when:`` predicate grammar.
 * :mod:`otto.runtime.lead_digest` — the Lead's one check-in, at three zoom levels.
 * :mod:`otto.runtime.lanes` — the single-writer supervisor primitives.
 
@@ -14,7 +16,7 @@ Standard library only (Python 3.11+).
 
 from __future__ import annotations
 
-from . import brief, lanes, lead_digest
+from . import brief, context, lanes, lead_digest
 from .brief import (
     BRANCH_POLICIES,
     DEFAULT_BRANCH_POLICY,
@@ -38,6 +40,31 @@ from .brief import (
     render_brief,
     resolve_model,
     resolve_pr_base,
+)
+from .context import (
+    BRIEF_ROLES,
+    CHECK_IN_QUESTIONS,
+    CHECK_IN_SCOPE,
+    CONTEXT_SCHEMA_VERSION,
+    COORDINATING_ROLES,
+    DEFAULT_CHECK_IN_CADENCE,
+    DISPATCH_MODES,
+    LANE_ROLES,
+    PREDICATE_SCOPES,
+    ROLE_ALIASES,
+    SCOPE_KEYS,
+    CheckInPolicy,
+    ExecutionContext,
+    LaneContext,
+    ProjectContext,
+    ReleaseContext,
+    WhenPredicate,
+    WorkspaceContext,
+    canonical_role,
+    match_predicate,
+    parse_when_predicate,
+    resolve_check_in_policy,
+    validate_when_predicate,
 )
 from .lanes import (
     BREAKER_WINDOW_SECONDS,
@@ -101,6 +128,7 @@ from .lead_digest import (
 __all__ = [
     # submodules
     "brief",
+    "context",
     "lanes",
     "lead_digest",
     # brief
@@ -126,6 +154,30 @@ __all__ = [
     "resolve_pr_base",
     "parse_board_header",
     "render_brief",
+    # context
+    "CONTEXT_SCHEMA_VERSION",
+    "DISPATCH_MODES",
+    "BRIEF_ROLES",
+    "ROLE_ALIASES",
+    "PREDICATE_SCOPES",
+    "SCOPE_KEYS",
+    "DEFAULT_CHECK_IN_CADENCE",
+    "CHECK_IN_QUESTIONS",
+    "CHECK_IN_SCOPE",
+    "LANE_ROLES",
+    "COORDINATING_ROLES",
+    "WhenPredicate",
+    "CheckInPolicy",
+    "WorkspaceContext",
+    "ReleaseContext",
+    "LaneContext",
+    "ProjectContext",
+    "ExecutionContext",
+    "canonical_role",
+    "parse_when_predicate",
+    "validate_when_predicate",
+    "match_predicate",
+    "resolve_check_in_policy",
     # lead_digest
     "DEFAULT_HOURS",
     "DEFAULT_COMMENT_LIMIT",

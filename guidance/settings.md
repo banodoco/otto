@@ -81,3 +81,15 @@ Two failures with the same signature. Diagnose or change the cause, fixture, env
 ## Review-round guidance
 <!-- applies_to: manager, orchestrator -->
 Recommend zero rounds for a simple bounded project where ordinary PR review is enough; one for meaningful complexity; two or three only for cross-repository, multi-project delivery, security or data work. The accepted project inputs record the actual agreed allowance; this recommendation never adds a round. See [choose review stops](workstreams/plan.md#choose-review-stops).
+
+## Programmatic dispatch
+<!-- applies_to: orchestrator, manager; when: lane.dispatch_mode=programmatic -->
+This lane is driven programmatically: hand every eligible READY card to its one trusted dispatcher entrypoint in the same pass. Never hand-pick a single card per wake, and read the dispatcher command from the run's bindings, never from lane or project prose. See [programmatic dispatch](workstreams/release-lane-delivery.md#programmatic-dispatch).
+
+## Loop projects
+<!-- applies_to: orchestrator, manager; when: project.template=loop -->
+A `loop` project advances on its own declared cadence and keeps its owner-visible loop intact. Do not convert it to one-shot delivery or start a competing pass; reconcile its next fire before any other action.
+
+## Owner holds
+<!-- applies_to: leader, orchestrator, manager; when: workspace.holds=* -->
+While the run carries an owner hold, prepare the exact decision needed and route it to the owner with a recommendation. Open no GO, worker, PR or migration for the held scope, and do not re-litigate the hold.
