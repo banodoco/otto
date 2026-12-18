@@ -624,6 +624,23 @@ def _directory(root: Path, path: Path, *, required: bool,
         raise _read_error(source, key, path.relative_to(root).as_posix(), exc) from exc
 
 
+def organisation_default_kinds(bundle) -> frozenset[str]:
+    """Compact kinds an organisation's own declaration fragments supply.
+
+    These are defaults, not authored policy: an explicit ``[[record_kinds]]``
+    schema in the workspace replaces them atomically.
+    """
+    names: set[str] = set()
+    for fragment in bundle.entry.declarations:
+        text = bundle.contents.get(fragment)
+        if text is None:
+            continue
+        kinds = tomllib.loads(text).get("kinds")
+        if isinstance(kinds, dict):
+            names.update(kinds)
+    return frozenset(names)
+
+
 class _Validator:
     def __init__(self, root: Path, data: dict, source: DeclarationSourceMap):
         self.root, self.data, self.source = root, data, source
@@ -692,15 +709,27 @@ class _Validator:
         return _inside(self.root, self.root / value, source=self.source,
                        key=key, label=label, output=output)
 
-    def compact_kinds(self, data: dict) -> dict:
+    def compact_kinds(self, data: dict, *, inherited: frozenset[str] = frozenset()) -> dict:
         """Expand the compact spelling once, before the existing validators.
 
         Retain authored locations for every derived field. Neither discovery
         nor downstream consumers need a second record or identity model.
+
+        ``inherited`` names the compact kinds an organisation's own declaration
+        fragments supply as defaults. Adopting such an organisation while
+        keeping an explicit legacy ``[[record_kinds]]`` + ``[ids.*]`` schema
+        replaces those defaults atomically: the explicit schema wins instead of
+        failing as a mixed dialect. A compact kind the workspace authors itself
+        beside an explicit schema is still refused.
         """
         if "kinds" not in data:
             return data
         raw = self.table(data["kinds"], ("kinds",))
+        explicit = "record_kinds" in data and "ids" in data
+        if explicit and set(raw) and set(raw) <= inherited:
+            # Drop the inherited defaults as one unit, with the ids and paths
+            # entries derived from them; the explicit schema stands alone.
+            return {key: value for key, value in data.items() if key != "kinds"}
         for legacy in ("record_kinds", "ids"):
             if legacy in data:
                 self.fail((legacy,), f"kinds cannot be combined with {legacy}")
@@ -1030,6 +1059,65 @@ class _Validator:
             self.fail(key + ("overrides",), str(exc))
         return bundle, settings
 
+    def overlay_bindings(self, raw, bundle, source_root: Path):
+        """Named additive overlays over known upstream guidance documents.
+
+        An overlay appends workspace guidance to one packaged document. It is
+        additive by construction, so it never consumes the narrow
+        ``replaceable`` whitelist, and its target must be a document the
+        installed catalogue actually ships: a target that disappeared with a
+        pin (an orphan) is refused instead of silently composing nothing.
+
+        ``source_root`` is the guidance tree: an overlay source is a fragment,
+        not a discovered document, so keeping it outside avoids a second
+        identity for the same bytes.
+        """
+        table = self.table(raw, ("guidance", "overlays"))
+        shipped = None
+        if bundle is not None:
+            shipped = {relative[len("guidance/"):-len(".md")] for relative in bundle.contents
+                       if relative.startswith("guidance/") and relative.endswith(".md")}
+        bindings = []
+        for name, value in table.items():
+            key = ("guidance", "overlays", name)
+            if not _NAME.fullmatch(name):
+                self.fail(key, f"invalid overlay name {name!r}; expected lowercase kebab-case")
+            entry = self.table(value, key, {"target", "source"}, ("target", "source"))
+            target = self.string(entry["target"], key + ("target",))
+            relative = target[len("otto:"):] if target.startswith("otto:") else ""
+            if relative.endswith(".md"):
+                relative = relative[:-len(".md")]
+            parts = Path(relative).parts
+            if not relative or not all(_NAME.fullmatch(part) for part in parts):
+                self.fail(key + ("target",),
+                          f"overlay {name!r} must target a packaged guidance document "
+                          "ID such as 'otto:workstreams/plan'")
+            if shipped is not None:
+                if relative not in shipped:
+                    self.fail(key + ("target",),
+                              f"overlay {name!r} is an orphan: {target!r} is not shipped by "
+                              f"organisation {bundle.selection.name!r}@{bundle.selection.version}")
+            else:
+                self.upstream_document(relative, key + ("target",), name)
+            source = self.path(entry["source"], key + ("source",), allow_dot=False)
+            if source.suffix != ".md" or source.is_symlink() or not source.is_file():
+                self.fail(key + ("source",),
+                          f"overlay {name!r} source must be an authored Markdown file")
+            if source.is_relative_to(source_root):
+                self.fail(key + ("source",),
+                          f"overlay {name!r} source must sit outside the guidance source root "
+                          f"{source_root.name!r}: it is a fragment, not a document")
+            bindings.append((name, target, Path(self.string(entry["source"], key + ("source",))).as_posix()))
+        return tuple(sorted(bindings))
+
+    def upstream_document(self, relative: str, key: KeyPath, name: str) -> None:
+        """Prove a packaged guidance document exists without a catalogue entry."""
+        from .templates import PACKAGE_ROOT
+
+        candidate = PACKAGE_ROOT / "guidance" / f"{relative}.md"
+        if candidate.is_symlink() or not candidate.is_file():
+            self.fail(key, f"overlay {name!r} is an orphan: 'otto:{relative}' is not shipped")
+
     def export_name(self, value, key: KeyPath) -> str:
         name = self.string(value, key, nonempty=False)
         if not name.isidentifier() or keyword.iskeyword(name):
@@ -1342,20 +1430,24 @@ class _Validator:
                       "skill namespace must be lowercase kebab-case with a trailing hyphen")
         pin = self.pin(data["otto"]) if "otto" in data else None
         organisation, settings = None, MappingProxyType({})
+        inherited_kinds: frozenset[str] = frozenset()
         if "organisation" in data:
             bundle, settings = self.organisation(data["organisation"], bundle)
             organisation = bundle.selection
-        data = self.compact_kinds(data)
+            inherited_kinds = organisation_default_kinds(bundle)
+        data = self.compact_kinds(data, inherited=inherited_kinds)
         kinds = self.records(data.get("record_kinds", []))
         ids = self.ids(data.get("ids", {}), kinds)
         paths, authored = self.paths(data.get("paths", {}), kinds)
         relations = self.relations(data.get("relation_kinds", []))
         adapters, adapter_path, checks, views, transitions = self.registrations(kinds)
         skills = self.skills(data.get("skills", {}), namespace, paths)
-        guidance = self.table(data.get("guidance", {}), ("guidance",), {"replacements"})
+        guidance = self.table(data.get("guidance", {}), ("guidance",), {"replacements", "overlays"})
         replacements = self.table(guidance.get("replacements", {}), ("guidance", "replacements"))
         pairs = tuple((source, self.string(target, ("guidance", "replacements", source)))
                       for source, target in replacements.items())
+        overlays = self.overlay_bindings(guidance.get("overlays", {}),
+                                         bundle if organisation else None, paths["agent"])
         if organisation:
             for source, target in pairs:
                 if source not in bundle.entry.replaceable:
@@ -1363,7 +1455,7 @@ class _Validator:
                               f"organisation {organisation.name!r} does not allow replacing {source!r}")
             if len({target for _, target in pairs}) != len(pairs):
                 self.fail(("guidance", "replacements"), "ambiguous guidance replacement")
-        skills = replace(skills, workspace_name=name, replacements=pairs,
+        skills = replace(skills, workspace_name=name, replacements=pairs, overlays=overlays,
                          declared_pin=(pin.commit, pin.tag) if pin else None)
         pattern = self.link_anchor_target_pattern()
         self.bind_field_references(kinds, relations)
