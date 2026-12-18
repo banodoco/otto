@@ -1,0 +1,68 @@
+version = 1
+name = "chunk-admit"
+description = "Admit one classified chunk, bound to the immutable SHA its classification or ACCEPT receipt was taken over"
+arguments = [
+  { name = "chunk", type = "string", position = 1, required = true },
+]
+
+# The workspace review ledger owns the ledger, the classification and the
+# receipt: it reads the chunk record, runs `otto/chunks.py` over it, recomputes
+# the record's canonical SHA-256 and projects the result. This projection never
+# classifies, never accepts and never widens authority.
+#
+# `otto/chunks.py::verify_chunk_admission` decides the one condition these
+# guards cannot express as a table: a `routine` chunk is admitted by its
+# classification alone, and only a `complex` chunk needs an `ACCEPT` receipt
+# bound to `chunk_sha256` of this exact text. A material edit after review
+# invalidates that acceptance, so the reader's `admitted` is false until a
+# receipt binds the record's current digest. A supplied receipt that reads HOLD,
+# or that binds different text, is refused rather than ignored.
+[state]
+reader = "software.lifecycle"
+
+[authority]
+actor = { state = "actor" }
+allowed = { state = "allowed" }
+roles = ["planner", "reviewer", "dispatcher", "orchestrator", "manager"]
+source = "templates/dispatch/chunk-admit.toml#authority"
+
+[[bindings]]
+name = "chunk"
+kind = "record"
+record_kind = "chunk"
+id = { arg = "chunk" }
+
+[[guards]]
+id = "chunk-identity"
+builtin = "field-in"
+source = "templates/dispatch/chunk-admit.toml#chunk-identity"
+inputs = { record = { state = "evidence" }, field = { literal = "chunk" }, values = [{ arg = "chunk" }] }
+
+[[guards]]
+id = "chunk-class"
+builtin = "field-in"
+source = "templates/dispatch/chunk-admit.toml#chunk-class"
+inputs = { record = { state = "evidence" }, field = { literal = "class" }, values = { literal = ["routine", "complex"] } }
+
+[[guards]]
+id = "chunk-sha"
+builtin = "field-in"
+source = "templates/dispatch/chunk-admit.toml#chunk-sha"
+inputs = { record = { state = "evidence" }, field = { literal = "chunk_sha256" }, values = [{ state = "chunk.sha256" }] }
+
+[[guards]]
+id = "admitted"
+builtin = "field-in"
+source = "templates/dispatch/chunk-admit.toml#admitted"
+inputs = { record = { state = "evidence" }, field = { literal = "admitted" }, values = { literal = [true] } }
+
+[[guards]]
+id = "admission"
+builtin = "field-present"
+source = "templates/dispatch/chunk-admit.toml#admission"
+inputs = { record = { state = "evidence" }, field = { literal = "admission" } }
+
+[[effects]]
+id = "record-admission"
+builtin = "set-field"
+inputs = { target = { binding = "chunk" }, field = { literal = "Admission" }, value = { state = "evidence.admission" } }
