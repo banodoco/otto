@@ -297,3 +297,21 @@ def schedule_result(binding, table, installed=None, *, recorded=None, dispositio
                 binding_created_at=binding.created_at),
             "native_status": "unsupported",
             "next_mover": "the assigned scheduler owner: install and verify native readback"}
+
+
+def native_installation(plan, *, backend="systemd-user", name=None, command=None,
+                        paths=None, working_dir=None, timeout_sec=None,
+                        log_path=None, lock_path=None):
+    """The Linux/EC2 native install spec for this declared plan (read-only).
+
+    Declared-slot planning is host-independent and installs nothing: the
+    returned spec is exactly what ``otto schedule add`` writes on a Linux or
+    AWS EC2 host. Its cadence comes from the plan's own declared due minutes,
+    never a guessed interval. Imported lazily so planning keeps no scheduler
+    dependency.
+    """
+    from . import linux_scheduler
+    options = {} if timeout_sec is None else {"timeout_sec": timeout_sec}
+    return linux_scheduler.spec_for_plan(
+        plan, backend=backend, name=name, command=command, paths=paths,
+        working_dir=working_dir, log_path=log_path, lock_path=lock_path, **options)
