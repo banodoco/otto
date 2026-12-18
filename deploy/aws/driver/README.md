@@ -1,0 +1,79 @@
+# AWS worker driver
+
+Provider-side operations for the managed worker AWS environment, plus the
+operator client for the EC2 fleet. Standard library only; no credentials,
+account identifiers, ARNs or endpoints are stored in this repository.
+
+| Module | Purpose |
+| --- | --- |
+| `client.py` / `transport.py` / `ledger.py` / `model.py` / `errors.py` | AW-3 task operations behind an injected ECS transport (`MODE == "offline"`) |
+| `ec2_fleet_transport.py` | Operator client for the EC2 fleet behind one lambda endpoint |
+| `ec2_cli.py` | Command line for the same operations |
+
+## Configuration
+
+Every runtime value comes from the environment (or a flag); nothing is
+hard-coded, so a checkout is safe to publish.
+
+```sh
+export OTTO_AWS_FLEET_FUNCTION='arn:<partition>:lambda:<region>:<account-id>:function:<fleet-function>'
+export OTTO_AWS_REGION='<region>'            # default: us-east-1
+export OTTO_AWS_PROFILE='<profile>'          # optional
+export OTTO_AWS_BEARER_FILE="$HOME/.config/otto/fleet-bearer"   # optional, chmod 600
+```
+
+Replace each `<...>` placeholder with your own value. The `aws` binary is
+auto-detected from `~/.local/opt/omp-aws-cli/aws`, `/snap/bin/aws`, then `aws`
+on `PATH`; override with `--aws-bin` or `OTTO_AWS_BIN`.
+
+## Command line
+
+```sh
+python3 -m deploy.aws.driver.ec2_cli list
+python3 -m deploy.aws.driver.ec2_cli launch --name otto-loop-mgr --size t3.large
+python3 -m deploy.aws.driver.ec2_cli start  --instance-id i-EXAMPLE
+python3 -m deploy.aws.driver.ec2_cli stop   --instance-id i-EXAMPLE
+python3 -m deploy.aws.driver.ec2_cli terminate --instance-id i-EXAMPLE --confirm i-EXAMPLE
+python3 -m deploy.aws.driver.ec2_cli status --instance-id i-EXAMPLE
+python3 -m deploy.aws.driver.ec2_cli ready  --instance-id i-EXAMPLE
+python3 -m deploy.aws.driver.ec2_cli run --instance-id i-EXAMPLE \
+    --prompt-file task.md --model <provider>/<model> --minutes 30 \
+    --workspace home --tools on --detach
+python3 -m deploy.aws.driver.ec2_cli messages --job-id 0123456789abcdef0123456789abcdef
+python3 -m deploy.aws.driver.ec2_cli outputs  --job-id 0123456789abcdef0123456789abcdef
+python3 -m deploy.aws.driver.ec2_cli result --job-id 0123456789abcdef0123456789abcdef \
+    --instance-id i-EXAMPLE --command-id 1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d
+python3 -m deploy.aws.driver.ec2_cli reconcile-branch --repo-url <repo-url> --branch otto/task-1
+```
+
+Each command maps to one action on the fleet function: `list`, `launch`,
+`start`, `stop`, `terminate`, `status`, `ready`, `run`, `messages`, `outputs`
+and `result`. A job's `--workspace` is one of `home` or `astrid`, and `--tools`
+is one of `on` or `off`; instance sizes come from the same closed set the
+function accepts.
+
+Each command prints one JSON object and exits `0` on success or `2` on a
+launcher refusal.
+
+## Safety properties
+
+- **No prompt in `argv`.** `submit_job` writes the request body to a `0600`
+  temporary file and passes it with `fileb://`, so a prompt never reaches the
+  process table or a shell history.
+- **Bearer token through the environment.** `OTTO_AWS_BEARER_FILE` is read and
+  passed to the child process as `OTTO_FLEET_BEARER`, never on the command line.
+- **Bounded requests.** Prompts are limited to 3000 UTF-8 bytes, runtimes to
+  10–120 minutes, workspaces and tool modes to closed sets, and job identities
+  to a 32-hex token, so a retry with the same `job_id` is idempotent.
+- **Guarded termination.** `terminate` requires `--confirm` to repeat the
+  instance id exactly, so a destructive call cannot be a typo.
+- **Read-only reconciliation.** `reconcile_branch` runs `git ls-remote` so a
+  pushed branch is found even if the worker died before uploading `$OMP_OUT`.
+- **Injectable seams.** Pass `invoker=` and `git_runner=` to exercise the whole
+  surface offline; see `tests/aws/test_ec2_fleet_transport.py`.
+
+## Proof
+
+```sh
+python3 -m unittest discover -s tests/aws -p 'test_ec2_fleet_transport.py'
+```

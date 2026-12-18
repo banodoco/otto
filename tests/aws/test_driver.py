@@ -59,6 +59,20 @@ FORBIDDEN_SOURCE_TOKENS = (
     "PriceList",
 )
 
+
+# The AW-3 modules: the injected-transport driver, its simulator, ledger and
+# values. They make no AWS call and read no credential or environment of their
+# own, so every forbidden token binds these files.
+AW3_MODULES = frozenset({
+    "__init__.py", "client.py", "errors.py", "ledger.py", "model.py", "transport.py",
+})
+# The published launcher beside them (``ec2_fleet_transport.py``, ``ec2_cli.py``)
+# reads its endpoint from the environment by design — a documented, value-free
+# configuration surface with its own zero-secret proof in
+# ``tests/aws/test_ec2_fleet_transport.py`` — so only these two tokens are
+# allowed there; it still reaches no SDK or billing API.
+LAUNCHER_ALLOWED_TOKENS = frozenset({"os.environ", "getenv"})
+
 # Calls a driver must never make or expose: launch and verified shutdown work
 # with no billing permission at all.
 BILLING_CALLS = (
@@ -144,7 +158,10 @@ class OfflineGuarantee(DriverCase):
         }
         self.assertTrue(sources)
         for name, source in sources.items():
-            for token in FORBIDDEN_SOURCE_TOKENS:
+            tokens = FORBIDDEN_SOURCE_TOKENS if name in AW3_MODULES else tuple(
+                token for token in FORBIDDEN_SOURCE_TOKENS
+                if token not in LAUNCHER_ALLOWED_TOKENS)
+            for token in tokens:
                 with self.subTest(module=name, token=token):
                     self.assertNotIn(token, source)
         self.assertNotIn("boto3", sys.modules)

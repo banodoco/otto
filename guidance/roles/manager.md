@@ -175,6 +175,8 @@ For authorized starts and replacements, use [Start a session](../workstreams/sta
 
 Choose the specific operating pattern. Every workstream inherits the responsibilities above ([convention](../stand-up.md#roles-and-authority)). **Whole project** is the default for an accountable plan manager; use a fresh ChatGPT packet only for Lead-assigned bounded work.
 
+Send each ready card to its worker under [Farm worker tasks](../workstreams/farm-worker-tasks.md): claim it under a fenced lease, reconcile its pushed branch, and canary one lane before promoting the rest.
+
 ## Shared workstreams
 
 See [Authority](leader.md#authority).

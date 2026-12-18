@@ -75,6 +75,8 @@ Report where managers stand and who must act next.
    - your session id for questions, as its advisor;
    - its route, [chosen below](#choose-the-managers-route).
 
+   Each ready card then runs under [Farm worker tasks](../workstreams/farm-worker-tasks.md) on a local isolated worktree or a configured remote driver, with its branch reconciled from the worker's push before promotion.
+
 4. **Schedule check-ins** if the owner wants them (path 3).
 
 ## Choose the manager's route
