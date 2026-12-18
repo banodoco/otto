@@ -23,6 +23,7 @@ from otto.runtime.routing import (
     format_routing_table,
     load_routing,
     missing_required_routes,
+    normalize_routing,
     parse_routing_yaml,
     referenced_routes,
     resolve_model,
@@ -904,6 +905,130 @@ class SyncOmpTests(unittest.TestCase):
                                      "--config", str(self.config)])
         self.assertEqual(code, 2)
         self.assertIn("model-routing.yaml", err.getvalue())
+
+    def test_a_control_character_in_a_value_is_refused_on_load(self):
+        self.routing.write_text(SYNC_ROUTING.replace(
+            "    model: cheap", '    model: "local/cheap\\nunrelated: changed"'),
+            encoding="utf-8")
+        with self.assertRaises(ValueError) as caught:
+            load_routing(path=self.routing)
+        self.assertIn("control character", str(caught.exception))
+
+    def test_an_injected_newline_can_never_reach_the_config(self):
+        self.routing.write_text(SYNC_ROUTING.replace(
+            "    model: cheap", '    model: "local/cheap\\nunrelated: changed"'),
+            encoding="utf-8")
+        before = self.config.read_text(encoding="utf-8")
+        with self.assertRaises(ValueError) as caught:
+            self.sync()
+        self.assertIn("control character", str(caught.exception))
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = routing_mod.main(["sync-omp", "--file", str(self.routing),
+                                     "--agents-dir", str(self.agents),
+                                     "--config", str(self.config)])
+        self.assertEqual(code, 2)
+        self.assertIn("control character", err.getvalue())
+        self.assertEqual(self.config.read_text(encoding="utf-8"), before)
+        self.assertNotIn("unrelated", self.config.read_text(encoding="utf-8"))
+
+    def test_an_already_normalized_table_is_still_checked_before_it_is_written(self):
+        table = load_routing(path=self.routing)
+        table["routes"]["S"]["model"] = "local/hard\nunrelated: changed"
+        before = self.config.read_text(encoding="utf-8")
+        with self.assertRaises(ValueError) as caught:
+            self.sync(routing=table)
+        self.assertIn("control character", str(caught.exception))
+        self.assertEqual(self.config.read_text(encoding="utf-8"), before)
+
+    def test_a_quoted_model_roles_key_is_updated_in_place(self):
+        self.config.write_text('modelRoles:\n  "S": local/stale-model\n'
+                               "  smol: local/smol-model\n", encoding="utf-8")
+        self.assertTrue(self.sync()["written"])
+        text = self.config.read_text(encoding="utf-8")
+        keys = [line.strip().partition(":")[0] for line in text.splitlines()
+                if line.startswith("  ")]
+        self.assertEqual(keys.count("S"), 1, text)
+        self.assertEqual(keys.count('"S"'), 0, text)
+        self.assertIn("  S: local/hard-model\n", text)
+        self.assertEqual(self.roles()["smol"], "local/smol-model")
+
+    def test_a_single_quoted_model_roles_key_is_updated_in_place(self):
+        self.config.write_text("modelRoles:\n  'T': local/stale-model\n", encoding="utf-8")
+        self.sync()
+        self.assertEqual(self.roles()["T"], "local/hard-model:low")
+
+    def test_a_duplicate_model_roles_key_is_refused(self):
+        duplicate = "modelRoles:\n  S: local/a\n  S: local/b\n"
+        self.config.write_text(duplicate, encoding="utf-8")
+        with self.assertRaises(ValueError) as caught:
+            self.sync()
+        self.assertIn("twice", str(caught.exception))
+        self.assertEqual(self.config.read_text(encoding="utf-8"), duplicate)
+
+    def test_a_value_that_would_change_the_line_is_written_quoted(self):
+        self.routing.write_text(SYNC_ROUTING.replace(
+            "    model: cheap", '    model: "local/cheap#model"'), encoding="utf-8")
+        self.sync()
+        self.assertIn('  task: "local/cheap#model:high"\n',
+                      self.config.read_text(encoding="utf-8"))
+
+    def test_a_missing_pinned_rubric_route_fails_the_check(self):
+        self.routing.write_text(
+            SYNC_ROUTING.replace("  T:\n    model: hard\n    effort: low\n", ""),
+            encoding="utf-8")
+        before = self.config.read_text(encoding="utf-8")
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = routing_mod.main(["sync-omp", "--file", str(self.routing),
+                                     "--agents-dir", str(self.agents),
+                                     "--config", str(self.config), "--check"])
+        self.assertEqual(code, 2)
+        self.assertIn("@T", err.getvalue())
+        self.assertIn("rubric", err.getvalue())
+        self.assertEqual(self.config.read_text(encoding="utf-8"), before)
+        # A direct call refuses in exactly the same way: never empty drift.
+        with self.assertRaises(ValueError) as caught:
+            self.sync()
+        self.assertIn("taste.md", str(caught.exception))
+
+    def test_a_native_omp_role_is_not_a_missing_route(self):
+        (self.agents / "native.md").write_text(
+            '---\nname: native\nmodel: ["@vision", "@default", "@advisor"]\n---\n',
+            encoding="utf-8")
+        result = self.sync()
+        self.assertEqual(result["routes"], ["S", "T"])
+        for native in ("vision", "default", "advisor"):
+            self.assertNotIn(native, result["managed"])
+
+
+class RoutingValueGuardTests(unittest.TestCase):
+    """A value that would become a YAML line of its own never enters a table."""
+
+    def test_a_control_character_in_a_route_name_is_refused(self):
+        with self.assertRaises(ValueError) as caught:
+            normalize_routing({"default_route": "N",
+                               "routes": {"N\tsmuggled": {"model": "local/n"}}})
+        self.assertIn("control character", str(caught.exception))
+
+    def test_a_control_character_in_a_model_effort_or_alias_is_refused(self):
+        cases = {
+            "model": {"routes": {"N": {"model": "local/n\nunrelated: changed"}}},
+            "effort": {"routes": {"N": {"model": "local/n", "effort": "high\u0000"}}},
+            "aliases": {"aliases": {"cheap": "local/c\rcheap"}},
+        }
+        for field, extra in cases.items():
+            with self.subTest(field=field):
+                with self.assertRaises(ValueError) as caught:
+                    normalize_routing({"default_route": "N", **extra})
+                self.assertIn("control character", str(caught.exception))
+
+    def test_a_quoted_escape_cannot_smuggle_a_newline_past_the_parser(self):
+        text = ('default_route: N\nroutes:\n  N:\n'
+                '    model: "local/n\\nunrelated: changed"\n')
+        with self.assertRaises(ValueError) as caught:
+            load_routing(data=text)
+        self.assertIn("control character", str(caught.exception))
 
 
 if __name__ == "__main__":

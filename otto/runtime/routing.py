@@ -44,7 +44,11 @@ file raises, and no value is silently substituted.
 The same module mirrors an OMP agents directory into a ``config.yml``:
 ``python3 -m otto.runtime.routing sync-omp`` maps every ``@route`` an agent
 pins, plus ``task`` from ``defaults_by_role.worker``, into the ``modelRoles``
-block and leaves every other key untouched.
+block and leaves every other key untouched. Because those values become YAML
+lines, a route name or value carrying a control character is refused on load, a
+pinned rubric band the document omits is refused rather than skipped, a
+``modelRoles`` key written quoted is updated in place instead of a second
+unquoted key being appended, and a block naming one key twice is refused.
 
 Standard library only (Python 3.11+); no YAML package is imported.
 """
@@ -110,6 +114,11 @@ _RESERVED_ROUTE_NAMES = frozenset(TOP_LEVEL_KEYS) | {"routing_sha256", "managed_
 
 #: A single YAML mapping key: no spaces, no punctuation that would need quoting.
 _KEY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@+-]*$")
+
+#: The control characters no routing value may carry. Every value here is
+#: mirrored into a YAML document (the OMP ``config.yml``), so an embedded
+#: newline would otherwise add a line of its own to that file.
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 #: The deepest nesting this subset accepts (``routes.<name>.<field>``).
 _MAX_DEPTH = 2
@@ -284,18 +293,30 @@ def _mapping(value, *, where: str) -> Mapping:
     return value
 
 
+def _plain(value: str, *, where: str) -> str:
+    """``value`` with no control character in it, or a ``ValueError``."""
+    found = _CONTROL.search(value)
+    if found is not None:
+        raise ValueError(
+            f"{where} must not contain the control character {found.group()!r}: "
+            f"{value!r}")
+    return value
+
+
 def _text(value, *, where: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"{where} must be a non-empty string")
-    return value.strip()
+    return _plain(value, where=where).strip()
 
 
 def _route_entry(route: str, entry, *, aliases: Mapping) -> dict:
     """Validate and normalize one ``routes.<name>`` entry.
 
     A ``model`` that names an alias is expanded here, so no consumer ever sees
-    a nickname where it expects a model id.
+    a nickname where it expects a model id. The route's own name is checked for
+    control characters too: it is written into the mirrored OMP config.
     """
+    _plain(route, where=f"route name {route!r}")
     if not isinstance(entry, Mapping):
         raise ValueError(f"routes.{route} must be a mapping of fields")
     unknown = sorted(set(entry) - set(ROUTE_FIELDS) - {"role", "provider", "model_id"})
@@ -369,7 +390,8 @@ def normalize_routing(data, *, path=None, sha256: str | None = None) -> dict:
 
     aliases = {}
     for alias, value in _mapping(data.get("aliases"), where="aliases").items():
-        aliases[str(alias)] = _text(value, where=f"aliases.{alias}")
+        alias = _plain(str(alias), where="alias name")
+        aliases[alias] = _text(value, where=f"aliases.{alias}")
 
     raw_routes = _mapping(data.get("routes"), where="routes")
     if not raw_routes:
@@ -699,6 +721,10 @@ _MODEL_LINE = re.compile(r"^model\s*:\s*(?P<rest>.*)$")
 #: The ``modelRoles:`` line of an OMP ``config.yml``.
 _MODEL_ROLES_LINE = re.compile(r"^(?P<indent>[ ]*)modelRoles[ ]*:[ ]*(?P<rest>.*)$")
 
+#: A ``modelRoles`` value that needs no quoting: one unbroken scalar whose
+#: ``:`` never has a space after it, so the line keeps a single reading.
+_BARE_CONFIG_VALUE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/@:+-]*$")
+
 #: An ``@name`` reference inside a frontmatter ``model:`` value.
 _AT_REFERENCE = re.compile(r"@([A-Za-z0-9][A-Za-z0-9._+-]*)")
 
@@ -739,19 +765,29 @@ def _model_references(lines: list[str]) -> list[str]:
     return references
 
 
+def _agent_references(agents_dir) -> dict[str, list[str]]:
+    """Every ``@name`` the agent files under ``agents_dir`` pin, by name.
+
+    Each value lists the file names that pin it, so a refusal can name the
+    agent that asked for the route.
+    """
+    found: dict[str, list[str]] = {}
+    for path in sorted(Path(agents_dir).glob("*.md")):
+        for name in _model_references(_frontmatter_lines(path.read_text(encoding="utf-8"))):
+            found.setdefault(name, []).append(path.name)
+    return found
+
+
 def referenced_routes(agents_dir, routing) -> list[str]:
     """The route names the agent files under ``agents_dir`` pin, sorted.
 
     Only references that name a route in ``routing`` count, so ``@task``,
-    ``@smol`` and any other OMP role keeps its own meaning.
+    ``@smol`` and any other OMP role keeps its own meaning. A pinned rubric
+    band the document omits is never quietly dropped: :func:`sync_omp_config`
+    refuses it.
     """
     routes = routing["routes"]
-    found = set()
-    for path in sorted(Path(agents_dir).glob("*.md")):
-        for name in _model_references(_frontmatter_lines(path.read_text(encoding="utf-8"))):
-            if name in routes:
-                found.add(name)
-    return sorted(found)
+    return sorted(name for name in _agent_references(agents_dir) if name in routes)
 
 
 def _role_value(entry: Mapping) -> str:
@@ -759,6 +795,16 @@ def _role_value(entry: Mapping) -> str:
     effort = str(entry.get("effort") or "default")
     model = str(entry["model"])
     return model if effort == "default" else f"{model}:{effort}"
+
+
+def _config_scalar(value: str, *, where: str) -> str:
+    """One ``modelRoles`` value, safe to write as a single YAML line.
+
+    A value carrying a control character is refused; any value that would not
+    read back as one plain scalar is written double-quoted instead.
+    """
+    _plain(value, where=where)
+    return value if _BARE_CONFIG_VALUE.match(value) else json.dumps(value)
 
 
 def _without_quotes(text: str) -> str:
@@ -802,29 +848,45 @@ def _apply_model_roles(text: str, managed: Mapping[str, str]) -> tuple[str, dict
     Every other key, comment, blank line and section of the config is left
     exactly as it was; managed keys that are missing are added at the end of
     the block with the block's own indentation.
+
+    A key the operator wrote quoted (``"S": ...`` or ``'S': ...``) is the same
+    key as ``S``, so it is rewritten on its own line instead of a second ``S``
+    being appended; a block that names one key twice is refused outright,
+    because that file no longer parses as the mapping it looks like.
     """
     lines = text.splitlines()
     current: dict[str, str | None] = dict.fromkeys(managed)
     block = _model_roles_block(lines)
     if block is None:
         lines.append("modelRoles:")
-        lines += [f"  {key}: {value}" for key, value in managed.items()]
+        lines += [f"  {key}: {_config_scalar(value, where=f'modelRoles.{key}')}"
+                  for key, value in managed.items()]
         return "\n".join(lines) + "\n", current
     start, insert_at, indent = block
     pad = " " * indent
     present: dict[str, int] = {}
+    seen: set[str] = set()
     for index in range(start + 1, insert_at):
         line = lines[index]
         if len(line) - len(line.lstrip(" ")) != indent:
             continue
-        key, colon, rest = line.strip().partition(":")
-        if colon and key in managed and key not in present:
+        raw_key, colon, rest = line.strip().partition(":")
+        if not colon:
+            continue
+        key = _without_quotes(raw_key)
+        if key in seen:
+            raise ValueError(
+                f"modelRoles in the OMP config names the key {key!r} twice; "
+                "a YAML mapping may name each key once")
+        seen.add(key)
+        if key in managed:
             present[key] = index
             current[key] = _without_quotes(_strip_comment(rest))
     added = []
     for key, value in managed.items():
+        scalar = _config_scalar(value, where=f"modelRoles.{key}")
         if key not in present:
-            added.append(f"{pad}{key}: {value}")
+            added.append(f"{pad}{key}: {scalar}")
             continue
         index = present[key]
         comment = ""
@@ -832,7 +894,7 @@ def _apply_model_roles(text: str, managed: Mapping[str, str]) -> tuple[str, dict
         hash_index = rest.find("#")
         if hash_index != -1:
             comment = "  " + rest[hash_index:].rstrip()
-        lines[index] = f"{pad}{key}: {value}{comment}"
+        lines[index] = f"{pad}{key}: {scalar}{comment}"
     if added:
         lines[insert_at:insert_at] = added
     return "\n".join(lines) + "\n", current
@@ -848,6 +910,11 @@ def sync_omp_config(*, routing=None, path=None, workspace=None, env=None, config
     ``smol``, ``slow``, ``vision``, ``designer`` — is left untouched, as is
     every other section of the file.
 
+    A pinned name that is not a route is left alone only when it is one of
+    OMP's own roles. A pinned rubric band (:data:`REQUIRED_RUBRIC_ROUTES`) the
+    document does not define is a ``ValueError``, never a silent skip: an agent
+    pinning ``@T`` against a document with no ``T`` must not read as no drift.
+
     ``check=True`` reports drift and writes nothing. The returned mapping
     carries ``routing``, ``config``, ``agents_dir``, ``routes``, ``managed``,
     ``drift`` and ``written``.
@@ -855,7 +922,18 @@ def sync_omp_config(*, routing=None, path=None, workspace=None, env=None, config
     table = resolve_routing(routing=routing, path=path, workspace=workspace, env=env)
     agent_root = Path(agents_dir) if agents_dir is not None else _omp_agent_dir() / "agents"
     config_path = Path(config) if config is not None else _omp_agent_dir() / "config.yml"
-    routes = referenced_routes(agent_root, table)
+    references = _agent_references(agent_root)
+    missing = sorted(name for name in references
+                     if name in REQUIRED_RUBRIC_ROUTES and name not in table["routes"])
+    if missing:
+        detail = ", ".join(f"@{name} (pinned by {', '.join(references[name])})"
+                           for name in missing)
+        raise ValueError(
+            f"agents pin the required rubric route(s) {detail}, which "
+            f"{table['name'] or 'the routing document'} does not define; name "
+            f"every rubric band ({', '.join(REQUIRED_RUBRIC_ROUTES)}) in routes, "
+            "or stop pinning it")
+    routes = sorted(name for name in references if name in table["routes"])
     managed = {name: _role_value(table["routes"][name]) for name in routes}
     worker = table["defaults_by_role"].get("worker")
     if worker:

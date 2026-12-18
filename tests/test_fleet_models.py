@@ -280,6 +280,34 @@ class ManagedModels(unittest.TestCase):
         # A programmatic fleet row still declines to name its own binding.
         self.assertIsNone(assignment(profile, kind="lead", route="lead"))
 
+    def test_the_cli_resolves_an_explicit_route_as_a_binding(self):
+        """``--route`` names one route; it is never read as a row kind."""
+        profile = load_profile(path=DEV_ROUTING)
+        lead = self.cli("--route", "lead")
+        self.assertEqual(lead["requested"]["model"], profile["routes"]["lead"]["model"])
+        self.assertEqual(lead["requested"]["role"], "lead")
+        self.assertFalse(lead["requested"]["read_only"])
+        self.assertIn(profile["routes"]["lead"]["model"], lead["instructions"])
+        review = self.cli("--route", "review")
+        self.assertTrue(review["requested"]["read_only"])
+        self.assertTrue(review["requested"]["independent"])
+        delegating = next(name for name, entry in profile["routes"].items()
+                          if entry["delegate_to"])
+        self.assertIn("helper", self.cli("--route", delegating)["requested"])
+
+    def test_the_cli_refuses_a_route_the_profile_does_not_define(self):
+        result = subprocess.run(
+            [sys.executable, "-B", "-m", "otto.managed_models", "--file",
+             str(DEV_ROUTING), "--route", "absent"],
+            cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("absent", result.stderr)
+        # A programmatic fleet row still declines to name its own binding.
+        profile = load_profile(path=DEV_ROUTING)
+        for kind in ("lead", "trial"):
+            self.assertIsNone(assignment(profile, kind=kind, route="lead"))
+            self.assertIsNone(assignment(profile, kind=kind, route=None))
+
     def cli(self, *argv) -> dict:
         result = subprocess.run(
             [sys.executable, "-B", "-m", "otto.managed_models", "--file",

@@ -8,6 +8,12 @@ provider, so a workspace adds, changes or deletes a route by editing YAML.
 A request never proves a model ran: this module reports the *requested*
 binding and its instructions, cryptographically bound to the routing file's
 SHA-256, and never claims observed execution.
+
+The CLI reads one selection off the command line: ``--route`` names a route
+outright, ``--role`` resolves that role's declared default, and
+``--permit-fragment`` returns the managed selector. A fleet row's own kind
+(``lead``, ``trial``) still declares no binding: ``assignment(kind="lead")``
+stays ``None`` however the row is named.
 """
 
 from __future__ import annotations
@@ -151,26 +157,21 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _selected_kind(profile, name, *, role: bool):
-    """``(kind, route)`` for one CLI selection: the profile decides the binding.
+def _role_selection(profile, name):
+    """``(kind, route)`` for one ``--role`` selection: the profile decides.
 
     ``--role`` resolves through ``defaults_by_role`` first, so a role takes the
     default its own document declares for it (``--role reviewer`` → ``review``,
-    ``--role lead`` → the route ``lead`` maps to, usually ``lead``) and only
-    falls back to a route of the same name when no default is declared for that
-    role. Anything else that the profile does not define is a configuration
-    error, not a reason to fall back to the default route.
+    ``--role lead`` → the route ``lead`` maps to, usually ``lead``), falls back
+    to a route of the same name when the document declares no default for that
+    role, and otherwise takes the document's ``default_route``.
     """
     if name in ("reviewer", "review", "completion_reviewer"):
         return "review", None
-    if role:
-        route = profile["defaults_by_role"].get(name)
-        if route is None and name in profile["routes"]:
-            route = name
-        return "worker", route or profile["default_route"]
-    if name in profile["routes"]:
-        return name, None
-    return "worker", name
+    route = profile["defaults_by_role"].get(name)
+    if route is None and name in profile["routes"]:
+        route = name
+    return "worker", route or profile["default_route"]
 
 
 def main():
@@ -178,11 +179,16 @@ def main():
     args = parser.parse_args()
     try:
         profile = load_profile(args.root, args.profile, path=args.file)
-        name = args.route or args.role
         if args.permit_fragment:
             result = permit_fragment(profile)
-        elif name:
-            kind, route = _selected_kind(profile, name, role=args.role is not None)
+        elif args.route is not None:
+            # An explicit route names a binding outright: it is never a row
+            # kind, so ``--route lead`` resolves the ``lead`` route and not the
+            # fleet's lead row (which declares no binding of its own).
+            binding = _route_binding(profile, args.route)
+            result = {"requested": binding, "instructions": instructions(binding)}
+        elif args.role is not None:
+            kind, route = _role_selection(profile, args.role)
             binding = assignment(profile, kind=kind, route=route)
             result = {"requested": binding, "instructions": instructions(binding)}
         else:
