@@ -169,6 +169,10 @@ class FrozenManifestTests(TrainTestCase):
             loads(dumps({**body, "version": 99, "digest": digest_of(body)}))
         with self.assertRaisesRegex(InvalidTrainError, "not a release train manifest"):
             loads("not json")
+        for text in ("[]", "5", '"manifest"'):
+            with self.subTest(text=text):
+                with self.assertRaisesRegex(InvalidTrainError, "not a release train manifest"):
+                    loads(text)
 
     def test_freeze_reads_the_release_from_the_graph_itself(self):
         graph, _ = self.graph(release="multi-repo-delivery")
@@ -332,6 +336,14 @@ class PublicationTests(TrainTestCase):
         for gate in (SCOPE_GATE, CONTRACT_GATE):
             self.assertIn(f"{gate}: gate {gate!r} is declared by the manifest but no "
                           "implementation is installed", result["problems"])
+
+    def test_a_declared_gate_the_train_does_not_know_is_refused(self):
+        manifest, text = self.frozen(gates=(GRAPH_GATE, "team-review"))
+        result = publish(dumps(manifest), graph_text=text, gates=self.scope_contract(),
+                         approval=self.approval(manifest), done=self.everything_done())
+        self.assertFalse(result["published"])
+        self.assertIn("team-review: gate 'team-review' is declared by the manifest but no "
+                      "implementation is installed", result["problems"])
 
     def test_a_composed_gate_refuses_publication_with_its_own_reason(self):
         manifest, text = self.frozen()
