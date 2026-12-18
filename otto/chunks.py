@@ -16,8 +16,12 @@ Wiring is a workspace reader, not a second mechanism. A workspace's
 transition-rules module calls `classify_chunk` over the chunk record it read,
 recomputes `chunk_sha256` over that record's text, and projects both under
 the `templates/dispatch/chunk-admit.toml` declaration, whose guards
-re-verify identity, class, SHA and receipt. Path matching reuses the single
-root-anchored glob in `otto.checks._matches`; this module adds no matcher.
+re-verify identity, class, SHA and receipt. A card that spans more than one
+repository declares its scope per repository, and `recheck_pr_scope` proves
+the actual diff against that declaration one repository at a time rather than
+as a single flattened path set; `otto.landing_scope` owns that proof. Path
+matching reuses the single root-anchored glob in `otto.checks._matches`; this
+module adds no matcher.
 """
 from __future__ import annotations
 
@@ -26,12 +30,13 @@ from hashlib import sha256
 from pathlib import PurePosixPath
 
 from .checks import _matches
+from .landing_scope import ScopeError, prove_scope, resolve_scope
 
 __all__ = [
     "CHUNK_CLASSES", "CHUNK_COMPLEX", "CHUNK_ROUTINE", "DEFAULT_PROTECTED_PATHS",
     "ROUTINE_DELETION_LIMIT", "canonical_chunk_text", "chunk_sha256",
     "classify_chunk", "matches_protected_path", "recheck_pr_diff",
-    "resolve_protected_paths", "verify_chunk_admission",
+    "recheck_pr_scope", "resolve_protected_paths", "verify_chunk_admission",
 ]
 
 CHUNK_ROUTINE = "routine"
@@ -109,13 +114,19 @@ def chunk_sha256(content: str) -> str:
 
 
 def classify_chunk(*, touched_paths, repos, lanes, deleted_lines: int = 0,
-                   changes_authority_or_schema: bool = False,
+                   changes_authority_or_schema: bool = False, declared_scope=None,
                    protected_paths: Sequence[str] = DEFAULT_PROTECTED_PATHS) -> dict:
     """Classify one chunk mechanically.
 
     `routine` has to be proved on every count - exactly one repository,
     exactly one lane, a small deletion, no protected path and no change to
     authority or schema. Anything unknown, empty or ambiguous is `complex`.
+
+    A card that lands across repositories supplies `declared_scope`, its
+    repository-keyed declaration of the paths it may touch. The declaration
+    must name exactly the repositories the chunk names, so a routine chunk
+    declares its scope in exactly one repository; an unreadable or
+    inconsistent declaration is `complex`, never routine.
     """
     reasons: list[str] = []
     paths = _names(touched_paths, "touched_paths", reasons)
@@ -136,12 +147,14 @@ def classify_chunk(*, touched_paths, repos, lanes, deleted_lines: int = 0,
         pattern = matches_protected_path(path, protected_paths)
         if pattern is not None:
             reasons.append(f"protected path {path} matches {pattern}")
+    scope = _declared_scope(declared_scope, repo_names, reasons)
     routine = not reasons
     if routine:
         reasons = [f"one repository, one lane, {count} deletions, no protected path, "
                    f"no authority or schema change"]
     return {"class": CHUNK_ROUTINE if routine else CHUNK_COMPLEX,
             "requires_sense_check": not routine,
+            "declared_scope": scope,
             "reasons": reasons}
 
 
@@ -203,6 +216,54 @@ def recheck_pr_diff(changed_paths, *, admitted_class: str, deleted_lines: int = 
             reasons.append(f"routine admission deletes {count} lines, over the limit of "
                            f"{ROUTINE_DELETION_LIMIT}")
     return {"escalated": bool(reasons), "requires_review": bool(reasons), "reasons": reasons}
+
+
+def recheck_pr_scope(changed_paths, *, declared_scope, admitted_class: str,
+                     deleted_lines: int = 0,
+                     protected_paths: Sequence[str] = DEFAULT_PROTECTED_PATHS) -> dict:
+    """Re-evaluate an actual multi-repository pull-request diff against a card's scope.
+
+    Extends `recheck_pr_diff` to a repository-keyed diff: every changed path is
+    proved against its own repository's declaration, so a path outside the
+    declaration in any one repository is refused at its line, naming the
+    repository, and never passes because another repository declared it.
+
+    A `routine` admission that touched a protected path or deleted past the
+    routine limit still escalates, exactly as the single-repository recheck
+    does; an unreadable diff or an unknown class escalates too.
+    """
+    reasons: list[str] = []
+    if admitted_class not in CHUNK_CLASSES:
+        reasons.append(f"admitted_class {admitted_class!r} is neither routine nor complex")
+    proof = prove_scope(declared_scope, changed_paths)
+    reasons.extend(proof["reasons"])
+    count = _count(deleted_lines, "deleted_lines", reasons)
+    if admitted_class == CHUNK_ROUTINE:
+        for repo in sorted(proof["changed"]):
+            for path in proof["changed"][repo]:
+                pattern = matches_protected_path(path, protected_paths)
+                if pattern is not None:
+                    reasons.append(f"routine admission in {repo} touched protected path "
+                                   f"{path} matching {pattern}")
+        if count is not None and count > ROUTINE_DELETION_LIMIT:
+            reasons.append(f"routine admission deletes {count} lines, over the limit of "
+                           f"{ROUTINE_DELETION_LIMIT}")
+    return {"escalated": bool(reasons), "requires_review": bool(reasons), "reasons": reasons}
+
+
+def _declared_scope(declared, repo_names: Sequence[str], reasons: list[str]):
+    """Read a repo-qualified declared scope, recording rather than raising."""
+    if declared is None:
+        return None
+    try:
+        scope = resolve_scope(declared)
+    except ScopeError as error:
+        reasons.append(f"declared_scope is unreadable: {error}")
+        return None
+    if sorted(scope) != sorted(set(repo_names)):
+        reasons.append(f"declared_scope names {sorted(scope)}; "
+                       f"repos names {sorted(set(repo_names))}")
+    return scope
 
 
 def _names(value, label: str, reasons: list[str]) -> list[str]:
