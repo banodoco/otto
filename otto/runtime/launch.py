@@ -62,7 +62,12 @@ from pathlib import Path
 from typing import Any
 
 from ..hosts.base import BindingStore
-from .brief import render_brief
+from .brief import (
+    LeadRubric,
+    ReleasePage,
+    parse_release_lane_refs,
+    render_brief,
+)
 from .context import (
     DISPATCH_MODES,
     CheckInPolicy,
@@ -95,6 +100,10 @@ __all__ = [
     "HostProfile",
     "LaunchRequest",
     "DeliveryOutcome",
+    "discover_reference_docs",
+    "RELEASE_DIRS",
+    "resolve_release_page",
+    "read_release_page",
     "HostBackend",
     "ManualBackend",
     "ExecBackend",
@@ -913,12 +922,14 @@ def render_launch_text(appointment: Appointment, brief: str, *,
                        default_state_dir_path: Path | str | None = None,
                        board: str | None = None,
                        release: str | None = None,
-                       lane: str | None = None) -> str:
+                       lane: str | None = None,
+                       rubric: LeadRubric | None = None) -> str:
     """The ONE self-contained block an operator pastes into a new session.
 
-    Deliberately plain markdown: the header states the appointment facts, Step 1
-    is the single custody act, and the rendered four-layer brief follows
-    verbatim. The text carries no credential and no schedule claim.
+    Deliberately plain markdown: the header states the appointment facts (and,
+    for a Lead, its machine class and canonical overall brief), Step 1 is the
+    single custody act, and the rendered four-layer brief follows verbatim. The
+    text carries no credential and no schedule claim.
     """
     claim = claim_command(appointment, state_dir=state_dir,
                           default_state_dir_path=default_state_dir_path)
@@ -936,6 +947,14 @@ def render_launch_text(appointment: Appointment, brief: str, *,
         header.append(f"Lane:        {lane}")
     if board:
         header.append(f"Board:       {board}")
+    if rubric is not None:
+        header += [
+            f"Machine:     {rubric.machine_class} — `{rubric.machine_type}`; "
+            f"{rubric.machine_running}, {rubric.machine_stopped}, "
+            f"{rubric.machine_wake} wake",
+            "Brief:       "
+            + (rubric.brief_path or "(no release page resolved for this target)"),
+        ]
     header += [
         f"Model:       {appointment.model or '—'}",
         f"Appointment: {appointment.appointment_id}",
@@ -1057,6 +1076,63 @@ def discover_reference_docs(workspace_root: Path | str, *, release: str | None =
     return tuple(found)
 
 
+#: Where a release page may live, relative to the workspace root. A workspace
+#: keeps its releases either at the top level (``releases/``) or under ``dev/``;
+#: both are tried, in this order, and only an existing file is ever returned.
+RELEASE_DIRS: tuple[str, ...] = ("releases", "dev/releases")
+
+
+def resolve_release_page(workspace_root: Path | str, release: str | None
+                         ) -> tuple[str, Path] | None:
+    """The workspace-relative path of one release page, or ``None``.
+
+    ``--target``/``--release`` names a release, and this is the single place
+    that decides which document that is: an explicit ``*.md`` path wins, then
+    the workspace's ``releases/<name>.md``, then ``dev/releases/<name>.md``.
+    """
+    if not release:
+        return None
+    root = Path(workspace_root)
+    name = str(release).strip()
+    candidates = [name] if name.endswith(".md") else []
+    candidates += [f"{directory}/{name}.md" for directory in RELEASE_DIRS]
+    for relative in candidates:
+        candidate = root / relative
+        if candidate.is_file():
+            return relative, candidate
+    return None
+
+
+def read_release_page(workspace_root: Path | str, release: str | None
+                      ) -> ReleasePage | None:
+    """Read a release page and the lane briefs it links, or ``None``.
+
+    A lane whose brief is linked but missing keeps its path and gets no text, so
+    the rubric never claims to have read a document that is not there.
+    """
+    found = resolve_release_page(workspace_root, release)
+    if found is None:
+        return None
+    relative, path = found
+    root = Path(workspace_root)
+    parent = Path(relative).parent
+    directory = "" if parent == Path(".") else parent.as_posix()
+    page = ReleasePage(path=relative, text=path.read_text(encoding="utf-8"),
+                       directory=directory)
+    lane_briefs: dict[str, str] = {}
+    lane_texts: dict[str, str] = {}
+    for ref in parse_release_lane_refs(page.text):
+        location = (Path(directory) / ref.brief).as_posix() \
+            if ref.brief and directory else ref.brief
+        if not location:
+            continue
+        lane_briefs[ref.lane] = location
+        brief_file = root / location
+        if brief_file.is_file():
+            lane_texts[ref.lane] = brief_file.read_text(encoding="utf-8")
+    return replace(page, lane_briefs=lane_briefs, lane_texts=lane_texts)
+
+
 def build_context(*, role: str, workspace_name: str, release: str | None, lane: str | None,
                   lane_mode: str, projects: Sequence[str],
                   project_modes: Mapping[str, str], assignment: str | None,
@@ -1151,6 +1227,11 @@ def launch_role(*, role: str, target: str, workspace: Path | str = ".",
     if resolved_lane is None:
         docs = tuple(reference_docs) if reference_docs is not None \
             else discover_reference_docs(root, release=resolved_release)
+    # A Lead launch derives its Launch Rubric from the release record itself, so
+    # the scope, its lanes and its conditions come from the workspace, never
+    # from this module. A non-lead role reads no release page at all.
+    release_page = read_release_page(root, resolved_release) \
+        if canonical_role(role) == "leader" else None
     rendered = render_brief(
         role=role, lane=resolved_lane, release=resolved_release, role_text=role_text,
         posture_text=posture_text, customization_files=tuple(customization_files),
@@ -1158,12 +1239,13 @@ def launch_role(*, role: str, target: str, workspace: Path | str = ".",
         role_guidance=tuple(role_guidance), context=context,
         reference_docs=docs, worktree=root, board=board, lead_board=lead_board,
         repo=repo, test_cmd=test_cmd, run_id=run_id, route=route, model=model,
-        otto_dir=name,
+        otto_dir=name, release_page=release_page, cadence=cadence,
     )
     if not rendered.get("ok"):
         return {"ok": False, "refused": True, "schema": LAUNCH_SCHEMA_VERSION,
                 "role": role, "target": target, "reasons": list(rendered.get("reasons") or []),
                 "execution_context": rendered.get("execution_context"),
+                "lead_rubric": None,
                 "delivery": None, "appointment": None, "launch_text": None,
                 "schedule_status": SCHEDULE_OPERATOR_MANAGED}
 
@@ -1181,16 +1263,22 @@ def launch_role(*, role: str, target: str, workspace: Path | str = ".",
         release=resolved_release, lane=resolved_lane)
     launch_text = render_launch_text(
         appointment, rendered["brief"], state_dir=_state_directory(state_dir),
-        board=board, release=resolved_release, lane=resolved_lane)
+        board=board, release=resolved_release, lane=resolved_lane,
+        rubric=rendered.get("lead_rubric"))
     # Invariant 4: nothing credential-shaped reaches a store, a prompt or a diff.
     assert_no_credentials(rendered["brief"], where="rendered brief")
     assert_no_credentials(launch_text, where="rendered launch text")
 
     AppointmentStore(_state_directory(state_dir)).put(appointment)
 
+    # A Lead supervises rather than computes, so its launch defaults to the
+    # class the rubric recommends (the smallest the host profile maps) unless
+    # the caller pinned one. Other roles keep whatever they asked for.
+    rubric = rendered.get("lead_rubric")
     request = LaunchRequest(appointment=appointment, text=launch_text,
                             brief=rendered["brief"], workspace_root=str(root),
-                            model=rendered["model"], dry_run=dry_run, host=host, size=size)
+                            model=rendered["model"], dry_run=dry_run, host=host,
+                            size=size or (rubric.machine_class if rubric else None))
     attempts = _backend_attempts(appointment.backend, profile, fallback_policy)
     delivery, fallbacks = _deliver(request, attempts, profile, stream=stream)
     next_command = claim_command(appointment, state_dir=_state_directory(state_dir))
@@ -1208,6 +1296,8 @@ def launch_role(*, role: str, target: str, workspace: Path | str = ".",
         "brief_sha256": rendered["brief_sha256"],
         "appointment": appointment.to_dict(),
         "execution_context": rendered.get("execution_context"),
+        "lead_rubric": (rendered["lead_rubric"].summary()
+                        if rendered.get("lead_rubric") is not None else None),
         "check_in": ({"role": policy.role, "cadence": policy.cadence,
                       "schedule_verified": policy.schedule_verified}
                      if policy is not None else None),

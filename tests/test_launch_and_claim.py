@@ -36,6 +36,7 @@ from pathlib import Path
 
 from otto import cli
 from otto.runtime import launch as launch_mod
+from otto.runtime.brief import classify_lane_run_mode
 from otto.runtime.launch import (
     APPOINTMENT_SCHEMA_VERSION,
     LAUNCH_SCHEMA_VERSION,
@@ -665,6 +666,233 @@ class LaunchHygieneTests(LaunchCase):
         import otto.runtime as runtime
         for name in runtime.__all__:
             self.assertTrue(hasattr(runtime, name), name)
+
+
+
+# --------------------------------------------------------------------------- #
+# the Lead Launch Rubric — all six items, from the records
+# --------------------------------------------------------------------------- #
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+RELEASE_PAGE = """# Release — Fixture
+
+**Status:** active
+
+**Release:** fixture
+
+**Owner:** the owner
+
+## Lanes
+
+| Lane | Projects, in order | Brief | Board | Orchestrator |
+| --- | --- | --- | --- | --- |
+| alpha | the alpha project | [briefs/alpha.md](fixture/briefs/alpha.md) | [#1](https://example.invalid/1) | `alpha-orchestrator` with `alpha-dispatcher` |
+| beta | the beta project | [briefs/beta.md](fixture/briefs/beta.md) | [#2](https://example.invalid/2) | `beta-orchestrator`, a local OMP session |
+| Lead | — | this page | [#9](https://example.invalid/9) | `fixture-lead` |
+
+## Cut line
+
+- **Never slips:** the fixture contract.
+- **Slips first:** the fixture polish.
+- The Lead reorders work within scope.
+
+## Relationships
+
+| Relation | Target | Role |
+| --- | --- | --- |
+| has-lane | lane:alpha | delivery |
+| has-lane | lane:beta | delivery |
+| has-lane | lane:gamma | delivery |
+"""
+
+LANE_ALPHA = """# Lane brief — Alpha
+
+**Lane:** alpha
+
+**Status:** active
+
+**Orchestrator:** `alpha-orchestrator` on [#1](https://example.invalid/1).
+
+**Dispatcher:** `alpha-dispatcher` operates the alpha board; the dispatcher
+alone launches workers.
+"""
+
+LANE_BETA = """# Lane brief — Beta
+
+**Lane:** beta
+
+**Status:** active
+
+**Orchestrator:** `beta-orchestrator`, the owner-started local OMP session.
+"""
+
+
+class LeadLaunchRubricTests(LaunchCase):
+    """Every Lead launch states all six Lead Launch Rubric items."""
+
+    def write_release_fixture(self):
+        """A release page with a programmatic lane, a direct lane, a frozen lane."""
+        releases = self.workspace / "releases"
+        briefs = releases / "fixture" / "briefs"
+        briefs.mkdir(parents=True)
+        (releases / "fixture.md").write_text(RELEASE_PAGE, encoding="utf-8")
+        (briefs / "alpha.md").write_text(LANE_ALPHA, encoding="utf-8")
+        (briefs / "beta.md").write_text(LANE_BETA, encoding="utf-8")
+        return self.write_profile()
+
+    def launch_lead(self, **overrides):
+        kwargs = dict(role="lead", target="fixture", release="fixture",
+                      projects=[], owner_holds=["owner hold: no migration"],
+                      stream=io.StringIO())
+        kwargs.update(overrides)
+        return self.launch(**kwargs)
+
+    def test_a_rubric_launch_states_the_recommended_machine_class(self):
+        self.write_release_fixture()
+        payload = self.launch_lead()
+        self.assertTrue(payload["ok"], payload["reasons"])
+        text = payload["launch_text"]
+        self.assertIn("Machine:     small — `t3.small`", text)
+        self.assertIn("$0.50/day running 24/7", text)
+        self.assertIn("$0 stopped", text)
+        self.assertIn("~16s wake", text)
+        self.assertEqual(payload["lead_rubric"]["machine_class"], "small")
+        self.assertEqual(payload["lead_rubric"]["machine_type"], "t3.small")
+
+    def test_a_rubric_launch_names_the_canonical_overall_brief_path(self):
+        self.write_release_fixture()
+        payload = self.launch_lead()
+        text = payload["launch_text"]
+        self.assertIn("Brief:       releases/fixture.md", text)
+        self.assertIn("**(e) Overall brief:** `releases/fixture.md`", text)
+        self.assertEqual(payload["lead_rubric"]["brief_path"], "releases/fixture.md")
+
+    def test_a_rubric_launch_lists_every_lane_with_how_it_runs(self):
+        self.write_release_fixture()
+        payload = self.launch_lead()
+        text = payload["launch_text"]
+        # The release page's own lanes, in its order, with their real modes.
+        self.assertIn("`alpha`", text)
+        self.assertIn("`beta`", text)
+        self.assertIn("`gamma`", text)
+        self.assertNotIn("| `Lead` |", text)
+        modes = {lane["lane"]: lane["run_mode"] for lane in payload["lead_rubric"]["lanes"]}
+        self.assertEqual(modes, {"alpha": "programmatic-dispatcher",
+                                 "beta": "direct-worktree",
+                                 "gamma": "frozen/read-only"})
+        self.assertIn("| `alpha` | the alpha project | `programmatic-dispatcher` | "
+                      "`releases/fixture/briefs/alpha.md` |", text)
+        self.assertIn("| `beta` | the beta project | `direct-worktree` |", text)
+        self.assertIn("| `gamma` | — | `frozen/read-only` |", text)
+
+    def test_a_rubric_launch_keeps_the_four_bias_to_action_questions(self):
+        self.write_release_fixture()
+        payload = self.launch_lead()
+        text = payload["launch_text"]
+        self.assertIn("**(c) Check-in policy:**", text)
+        self.assertIn("Check-in — role `leader`, cadence `3h`", text)
+        for fragment in ("What concrete progress shipped in the last 3h?",
+                         "What are the current blockers or slowdowns?",
+                         "What could be done to move faster or unblock them?",
+                         "Why aren't we doing that right now?"):
+            self.assertIn(fragment, text)
+
+    def test_a_rubric_launch_lists_the_special_holds_and_conditions(self):
+        self.write_release_fixture()
+        payload = self.launch_lead()
+        text = payload["launch_text"]
+        self.assertIn("**(d) Special holds and conditions:**", text)
+        self.assertIn("owner hold: no migration", text)
+        self.assertIn("release status: active", text)
+        self.assertIn("the fixture contract.", text)
+        self.assertIn("the fixture polish.", text)
+        self.assertIn("release status: active", payload["lead_rubric"]["conditions"][0])
+
+    def test_a_rubric_launch_prints_the_durable_schedule_and_no_in_session_schedule(self):
+        self.write_release_fixture()
+        payload = self.launch_lead()
+        text = payload["launch_text"]
+        self.assertIn("**(f) Durable check-in:**", text)
+        self.assertIn(
+            "relay-cli schedule add --name astrid-dev-fixture-lead-3h --type interval "
+            "--schedule 3h --action shell", text)
+        self.assertIn("--workspace astrid-dev --hours 3 --sync", text)
+        self.assertIn("--no-session --no-extensions", text)
+        self.assertIn("do NOT support the in-session `/schedule`", text)
+        self.assertIn("MUST live on the central scheduler", text)
+        self.assertEqual(payload["lead_rubric"]["schedule_name"],
+                         "astrid-dev-fixture-lead-3h")
+
+
+    def test_a_lead_launch_defaults_the_machine_to_the_recommended_class(self):
+        self.write_release_fixture()
+        planned = self.launch_lead(backend="aws", dry_run=True, fallback="deny")
+        self.assertTrue(planned["ok"], planned["reasons"])
+        self.assertIn("size small → t3.small", planned["delivery"]["detail"])
+        pinned = self.launch_lead(backend="aws", dry_run=True, fallback="deny",
+                                  size="compute")
+        self.assertIn("size compute → t3.2xlarge", pinned["delivery"]["detail"])
+        # A non-lead launch is unchanged: no size is imposed on it.
+        other = self.launch(role="orchestrator", target="fixture", release="fixture",
+                            backend="aws", dry_run=True, fallback="deny")
+        self.assertIn("size default →", other["delivery"]["detail"])
+
+    def test_a_non_lead_launch_carries_no_rubric(self):
+        self.write_release_fixture()
+        payload = self.launch(role="orchestrator", target="fixture", release="fixture")
+        self.assertTrue(payload["ok"], payload["reasons"])
+        self.assertIsNone(payload["lead_rubric"])
+        self.assertNotIn("Lead Launch Rubric", payload["launch_text"])
+        self.assertNotIn("Machine:     small", payload["launch_text"])
+
+    def test_lane_run_mode_classification_reads_the_brief_then_the_table(self):
+        self.assertEqual(
+            classify_lane_run_mode(brief_text=LANE_ALPHA,
+                                   orchestrator_cell="`alpha-orchestrator`"),
+            "programmatic-dispatcher")
+        self.assertEqual(
+            classify_lane_run_mode(brief_text=LANE_BETA,
+                                   orchestrator_cell="`beta-orchestrator`"),
+            "direct-worktree")
+        self.assertEqual(classify_lane_run_mode(brief_text=None, orchestrator_cell=None),
+                         "frozen/read-only")
+        self.assertEqual(
+            classify_lane_run_mode(brief_text="**Status:** frozen\n", orchestrator_cell=None),
+            "frozen/read-only")
+        self.assertEqual(classify_lane_run_mode(brief_text=None, orchestrator_cell="—"),
+                         "frozen/read-only")
+        self.assertEqual(
+            classify_lane_run_mode(brief_text=None, orchestrator_cell="`x` with `d-dispatcher`"),
+            "programmatic-dispatcher")
+
+    def test_the_real_organisations_release_resolves_all_six_rubric_items(self):
+        release_page = (REPO_ROOT / "dev" / "releases" / "organisations.md")
+        self.assertTrue(release_page.is_file(), release_page)
+        self.write_profile()
+        payload = launch_role(
+            role="lead", target="organisations", release="organisations",
+            workspace=REPO_ROOT / "dev", workspace_name="otto", backend="manual",
+            profile_path=self.profile_path, state_dir=self.state,
+            owner_holds=["owner hold: no migration"], stream=io.StringIO())
+        self.assertTrue(payload["ok"], payload["reasons"])
+        rubric = payload["lead_rubric"]
+        text = payload["launch_text"]
+        self.assertEqual(rubric["brief_path"], "releases/organisations.md")
+        self.assertEqual(rubric["machine_type"], "t3.small")
+        self.assertEqual({lane["lane"] for lane in rubric["lanes"]},
+                         {"templates", "multi-repo-delivery"})
+        self.assertEqual(
+            {lane["lane"]: lane["run_mode"] for lane in rubric["lanes"]},
+            {"templates": "programmatic-dispatcher",
+             "multi-repo-delivery": "programmatic-dispatcher"})
+        self.assertIn("`releases/organisations/briefs/templates.md`", text)
+        self.assertIn("declared; not started yet", text)
+        self.assertIn("owner hold: no migration", text)
+        self.assertIn("the template model, inheritance and upgrade", text)
+        self.assertIn("otto-organisations-lead-3h", text)
+        self.assertIn("do NOT support the in-session `/schedule`", text)
+        self.assertEqual(payload["credentials_found"], 0)
+
 
 
 if __name__ == "__main__":
