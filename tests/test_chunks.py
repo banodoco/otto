@@ -1,10 +1,11 @@
-"""CP-1: mechanical chunk classification, the immutable chunk SHA and re-checks.
+"""CP-1 and MR-3: mechanical chunk classification, the immutable chunk SHA and re-checks.
 
 The classifier is proved on every condition it claims, in both directions:
 `routine` only when it is proved, `complex` for anything else. The chunk SHA
 is proved to survive a cosmetic reflow and to break on a material edit, since
 that is what makes an acceptance invalidate itself. The two authored templates
-are proved present, parseable and admissible.
+are proved present, parseable and admissible. MR-3 adds the repo-qualified
+extension: a declared scope is proved per repository, never as one flat set.
 """
 import re
 import tempfile
@@ -15,6 +16,7 @@ from pathlib import Path
 from otto.chunks import (CHUNK_COMPLEX, CHUNK_ROUTINE, DEFAULT_PROTECTED_PATHS,
                          ROUTINE_DELETION_LIMIT, canonical_chunk_text, chunk_sha256,
                          classify_chunk, matches_protected_path, recheck_pr_diff,
+                         recheck_pr_scope,
                          resolve_protected_paths, verify_chunk_admission)
 from otto.config import load_workspace
 from otto.declarations import (EFFECT_BUILTINS, GUARD_BUILTINS, discover_declarations,
@@ -373,6 +375,89 @@ class ChunkTemplateTests(unittest.TestCase):
         self.assertEqual(recheck_pr_diff(inputs["touched_paths"],
                                          admitted_class=result["class"]), {
             "escalated": False, "requires_review": False, "reasons": []})
+
+
+
+class RepoQualifiedClassificationTests(unittest.TestCase):
+    def test_a_single_repository_declared_scope_stays_routine(self):
+        result = classify_chunk(touched_paths=["src/app.py"], repos=[REPO], lanes=[LANE],
+                                declared_scope={REPO: ["src/**"]})
+        self.assertEqual(result["class"], CHUNK_ROUTINE)
+        self.assertEqual(result["declared_scope"], {REPO: ("src/**",)})
+
+    def test_a_multi_repository_declared_scope_is_complex(self):
+        result = classify_chunk(touched_paths=["src/app.py"], repos=[REPO, "banodoco/other"],
+                                lanes=[LANE],
+                                declared_scope={REPO: ["src/**"], "banodoco/other": ["src/**"]})
+        self.assertEqual(result["class"], CHUNK_COMPLEX)
+
+    def test_a_declared_scope_naming_other_repositories_than_repos_is_complex(self):
+        result = classify_chunk(touched_paths=["src/app.py"], repos=[REPO], lanes=[LANE],
+                                declared_scope={"banodoco/other": ["src/**"]})
+        self.assertEqual(result["class"], CHUNK_COMPLEX)
+        self.assertTrue(any("declared_scope names" in reason for reason in result["reasons"]))
+
+    def test_an_unreadable_declared_scope_is_complex(self):
+        result = classify_chunk(touched_paths=["src/app.py"], repos=[REPO], lanes=[LANE],
+                                declared_scope=["src/**"])
+        self.assertEqual(result["class"], CHUNK_COMPLEX)
+        self.assertTrue(any("declared_scope" in reason for reason in result["reasons"]))
+
+
+class RecheckPrScopeTests(unittest.TestCase):
+    SCOPE = {REPO: ("otto/**", "tests/**"), "banodoco/astrid-dev": ("scripts/**",)}
+
+    def test_a_multi_repository_diff_inside_its_declaration_does_not_escalate(self):
+        result = recheck_pr_scope({REPO: ["otto/chunks.py", "tests/test_chunks.py"],
+                                   "banodoco/astrid-dev": ["scripts/dev.py"]},
+                                  declared_scope=self.SCOPE, admitted_class=CHUNK_COMPLEX)
+        self.assertEqual(result, {"escalated": False, "requires_review": False, "reasons": []})
+
+    def test_a_path_outside_the_declaration_in_one_repository_escalates_naming_it(self):
+        result = recheck_pr_scope({REPO: ["otto/chunks.py"], "banodoco/astrid-dev": ["README.md"]},
+                                  declared_scope=self.SCOPE, admitted_class=CHUNK_COMPLEX)
+        self.assertTrue(result["escalated"])
+        self.assertIn("banodoco/astrid-dev", result["reasons"][0])
+        self.assertIn("README.md", result["reasons"][0])
+
+    def test_a_path_declared_in_one_repository_never_passes_in_another(self):
+        result = recheck_pr_scope({REPO: ["scripts/dev.py"], "banodoco/astrid-dev": []},
+                                  declared_scope=self.SCOPE, admitted_class=CHUNK_COMPLEX)
+        self.assertTrue(result["escalated"])
+        self.assertIn(REPO, result["reasons"][0])
+        self.assertIn("scripts/dev.py", result["reasons"][0])
+
+    def test_a_routine_admission_that_touched_a_protected_path_in_any_repository_escalates(self):
+        result = recheck_pr_scope({REPO: ["src/app.py"],
+                                   "banodoco/astrid-dev": ["templates/x.toml"]},
+                                  declared_scope={REPO: ("src/**",),
+                                                  "banodoco/astrid-dev": ("templates/**",)},
+                                  admitted_class=CHUNK_ROUTINE)
+        self.assertTrue(result["escalated"])
+        self.assertTrue(any("banodoco/astrid-dev" in reason and "protected path" in reason
+                            for reason in result["reasons"]), result)
+
+    def test_a_routine_admission_that_deleted_too_much_escalates(self):
+        scope = {REPO: ("src/**",)}
+        self.assertTrue(recheck_pr_scope({REPO: ["src/app.py"]}, declared_scope=scope,
+                                         admitted_class=CHUNK_ROUTINE,
+                                         deleted_lines=ROUTINE_DELETION_LIMIT + 1)["escalated"])
+        self.assertFalse(recheck_pr_scope({REPO: ["src/app.py"]}, declared_scope=scope,
+                                          admitted_class=CHUNK_ROUTINE,
+                                          deleted_lines=ROUTINE_DELETION_LIMIT)["escalated"])
+
+    def test_an_unreadable_diff_or_unknown_class_escalates(self):
+        for label, changed, klass, expected in (
+            ("no paths", {}, CHUNK_ROUTINE, "cannot be proved"),
+            ("diff not a mapping", ["otto/chunks.py"], CHUNK_ROUTINE, "must be a mapping"),
+            ("missing declaration", {REPO: ["otto/chunks.py"]}, CHUNK_ROUTINE, "must be a mapping"),
+            ("unknown class", {REPO: ["otto/chunks.py"]}, "medium", "neither routine nor complex"),
+        ):
+            with self.subTest(case=label):
+                declared = None if label == "missing declaration" else self.SCOPE
+                result = recheck_pr_scope(changed, declared_scope=declared, admitted_class=klass)
+                self.assertTrue(result["escalated"], result)
+                self.assertTrue(any(expected in reason for reason in result["reasons"]), result)
 
 
 if __name__ == "__main__":
