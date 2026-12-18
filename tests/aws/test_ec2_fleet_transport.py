@@ -290,6 +290,9 @@ class OperationTests(unittest.TestCase):
         ])
         self.assertEqual(payloads[1], {"action": "launch", "name": "otto-a",
                                        "instance_type": "t3.large"})
+        self.assertEqual(payloads[4], {"action": "terminate",
+                                       "instance_id": INSTANCE_ID,
+                                       "confirm": INSTANCE_ID})
         self.assertEqual(payloads[7]["workspace"], "home")
         self.assertEqual(payloads[8]["command_id"], COMMAND_ID)
 

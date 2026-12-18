@@ -438,7 +438,8 @@ class Ec2FleetTransport:
         """Terminate a worker host, deleting its disk.
 
         Termination is irreversible, so ``confirm`` must repeat ``instance_id``
-        exactly; a mismatch is refused before any request leaves the machine.
+        exactly; a mismatch is refused before any request leaves the machine. The
+        function itself re-checks the confirmation, so it travels with the call.
         """
 
         instance = _instance_id(instance_id)
@@ -446,7 +447,7 @@ class Ec2FleetTransport:
             raise ValidationError(
                 "confirm must repeat the instance id exactly", field="confirm"
             )
-        return self._call("terminate", instance_id=instance)
+        return self._call("terminate", instance_id=instance, confirm=instance)
 
     def status(self, instance_id: str) -> Mapping[str, Any]:
         """Return the provider and agent state for one host."""
