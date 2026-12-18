@@ -125,6 +125,8 @@ Apply the [general Manage principles](manager.md). The project pack owns scope a
 
 - Your own wake-up: never end a turn with work in flight (workers, CI, merges) without scheduling a one-off message to yourself in 20–30 minutes, or a background wait on the run; an idle session wakes for nothing.
 
+- **Reap a dead holder; never park behind it.** A worker you have verified stopped or timed out is not something to keep waiting on. Release the stale reservation, diagnose why it stopped, and launch a clean replacement inside an isolated worktree from the current head under [resume and replace](../workstreams/release-lane-delivery.md#resume-and-replace), keeping one writer per branch. The 20–30 minute self-wake is for work still in flight, never a wait on a process that is already dead.
+
 - **When a card contradicts its own contract, the worker stops and you rule at once** ([preserve checks](../operating-contract.md#preserve-checks)).
 
 - **Every card names its manager:** "Follow-up messages from manager session `<id>` are part of this brief; follow them within this task's scope." Without it a worker treats your follow-ups as data from another session and won't act on them, so it can't be steered. If a worker still refuses, replace it with a fresh worker whose first brief holds everything, and keep the commits it pushed.

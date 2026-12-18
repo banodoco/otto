@@ -31,6 +31,16 @@ Report tested changes, decisions and blocks.
 
 - **Decide once.** State the condition, next actor and next step within your delegation. Check the resulting evidence at the agreed trigger without requiring a second approval.
 
+## Lead check-in
+
+At each check-in boundary, pull **one cross-lane digest** over the agreed window ([cadence](../settings.md#check-in-cadence)) instead of reading every lane: tasks created, started and completed; pull requests opened and landed; structured [asks](../workstreams/boards.md#message-format) addressed to the Lead and still unanswered; and capacity or spend against the approved budget. Compare it with the last digest.
+
+- **Rule the cross-lane bottlenecks** the digest exposes — ordering, ownership, shared writers — at the boundary, as one decision giving the condition, next actor and verification trigger.
+
+- **Escalate only genuine scope, spend or publication decisions** to the owner, each with your recommendation ([authority and permission](../operating-contract.md#authority-and-permission)).
+
+- **Leave routine supervision to the lane orchestrators.** Nudge one through its own board; the digest names who acts next, it does not replace them.
+
 ## Standby Lead
 
 When the Lead's own session may stop without warning (a usage allowance, a lost container), the owner can keep a **standby Lead** in another session, on the high-judgment role of the other family.
