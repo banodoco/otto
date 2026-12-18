@@ -853,12 +853,37 @@ record = { target = "row", values = { Progress = { result = "post.number" } } }
         with self.assertRaises(LocatedError) as raised:
             load_workspace(self.root)
         self.assertIn("missing required key", str(raised.exception))
-        # rules without an adapter is refused.
+        # A bare rules name without an adapter is refused.
         text = BASE_TOML + '[transitions]\ndirectory = "transitions"\nrules = "register_rules"\n'
         (self.root / "otto.toml").write_text(text, encoding="utf-8")
         with self.assertRaises(LocatedError) as raised:
             load_workspace(self.root)
         self.assertIn("adapters.module", str(raised.exception))
+        # A packaged rules factory needs no workspace adapter.
+        text = (BASE_TOML + '[boards.types]\nRESERVE = "Reserve a slot."\n'
+                '[transitions]\ndirectory = "transitions"\nrules = "packaged:dispatch"\n')
+        (self.root / "otto.toml").write_text(text, encoding="utf-8")
+        ws = load_workspace(self.root)
+        self.assertIsNone(ws.config.adapters)
+        self.assertIsNone(ws.config.transitions.rules)
+        self.assertEqual(ws.config.transitions.packaged, "dispatch")
+        # A workspace that declares dispatch loads with no adapter module.
+        manifest = self.root / "transitions" / "dispatch" / "manifest.toml"
+        manifest.parent.mkdir(parents=True, exist_ok=True)
+        manifest.write_text((REPO / "tests/fixtures/task_dispatch/td-7/manifest.toml"
+                             ).read_text(encoding="utf-8"), encoding="utf-8")
+        (self.root / "otto.toml").write_text(
+            text + '[dispatch]\nmanifest = "transitions/dispatch/manifest.toml"\n',
+            encoding="utf-8")
+        ws = load_workspace(self.root)
+        self.assertEqual(ws.config.dispatch.manifest, "transitions/dispatch/manifest.toml")
+        # An unknown packaged factory is a located refusal, not a silent pass.
+        (self.root / "otto.toml").write_text(
+            BASE_TOML + '[transitions]\ndirectory = "transitions"\nrules = "packaged:missing"\n',
+            encoding="utf-8")
+        with self.assertRaises(LocatedError) as raised:
+            load_workspace(self.root)
+        self.assertIn("unknown packaged rules factory", str(raised.exception))
 
 
 if __name__ == "__main__":

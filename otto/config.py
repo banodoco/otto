@@ -364,6 +364,7 @@ class TransitionRegistration:
     register: str | None = None
     directory: str | None = None
     rules: str | None = None
+    packaged: str | None = None
 
 
 @dataclass(frozen=True)
@@ -1144,7 +1145,8 @@ class _Validator:
                     self.fail(key, "adapter record kinds require adapters.module and adapters.records")
                 transition_raw = data.get("transitions") if isinstance(data.get("transitions"), dict) else {}
                 needs_adapter = (isinstance(transition_raw, dict)
-                                 and any(name in transition_raw for name in ("register", "rules")))
+                                 and ("register" in transition_raw
+                                      or _adapter_rules_name(transition_raw) is not None))
                 if (any(name in raw for name in ("records", "tables", "grandfather"))
                         or "checks" in data or "views" in data or needs_adapter):
                     self.fail(key, "registrations require adapters.module")
@@ -1188,8 +1190,7 @@ class _Validator:
                         if "register" in raw else None)
             if register is not None and not adapters:
                 self.fail(key + ("register",), "registrations require adapters.module")
-            rules = (self.export_name(raw["rules"], key + ("rules",))
-                     if "rules" in raw else None)
+            rules, packaged = _rules_registration(self, raw, key)
             if rules is not None and not adapters:
                 self.fail(key + ("rules",), "registrations require adapters.module")
             directory = None
@@ -1198,7 +1199,7 @@ class _Validator:
                 self.path(authored, key + ("directory",), allow_dot=False)
                 parts = [part for part in authored.split("/") if part not in {"", "."}]
                 directory = "/".join(parts)
-            transitions = TransitionRegistration(register, directory, rules)
+            transitions = TransitionRegistration(register, directory, rules, packaged)
         return adapters, adapter_path, checks, views, transitions
 
     def paths(self, raw, kinds):
@@ -1479,7 +1480,8 @@ class _Validator:
         table = self.table(raw, key, {"manifest"}, ("manifest",))
         authored = self.string(table["manifest"], key + ("manifest",))
         path = self.path(authored, key + ("manifest",), allow_dot=False)
-        if transitions is None or transitions.directory is None or transitions.rules is None:
+        if (transitions is None or transitions.directory is None
+                or (transitions.rules is None and transitions.packaged is None)):
             self.fail(key, "dispatch requires a declared transitions directory and rules registration")
         directory = (self.root / transitions.directory).resolve()
         try:
@@ -1559,8 +1561,9 @@ class _Validator:
         if validate_registrations and config.transitions:
             if config.transitions.register:
                 result.export(config.transitions.register, declaration=("transitions", "register"))
-            if config.transitions.rules:
-                result.export(config.transitions.rules, declaration=("transitions", "rules"))
+            if config.transitions.rules or config.transitions.packaged:
+                from .declarations import rule_factory
+                rule_factory(result)
         return result
 
 
@@ -1810,6 +1813,33 @@ def _suspend_workspace_input_capture():
         yield
     finally:
         _input_read_capture.reset(token)
+
+
+_PACKAGED_RULES_PREFIX = "packaged:"
+
+
+def _adapter_rules_name(transition_raw: dict):
+    """Return the adapter export a `[transitions].rules` value needs, or None.
+
+    `packaged:<name>` names a rules factory shipped in the otto package and
+    needs no workspace adapter; every other value is an export name of the
+    adapter module, including a non-string that fails validation later.
+    """
+    value = transition_raw.get("rules")
+    if isinstance(value, str) and value.startswith(_PACKAGED_RULES_PREFIX):
+        return None
+    return value
+
+
+def _rules_registration(validator, raw: dict, key: KeyPath):
+    """Split `[transitions].rules` into (adapter export name, packaged name)."""
+    if "rules" not in raw:
+        return None, None
+    value = raw["rules"]
+    if isinstance(value, str) and value.startswith(_PACKAGED_RULES_PREFIX):
+        name = value[len(_PACKAGED_RULES_PREFIX):]
+        return None, validator.export_name(name, key + ("rules",))
+    return validator.export_name(value, key + ("rules",)), None
 
 
 def _load_adapter(root: Path, path: Path, declared: str,
