@@ -966,9 +966,11 @@ immediately before a new send.
 
 `[transitions]` in `otto.toml` accepts `register?`, `directory?` and
 `rules?`. At least one of `directory` or `register` is required.
-`register` and `rules` are bare export names in the module named by
-`[adapters].module` and require that adapter; a built-ins-only
-`directory` needs no adapter, and `rules` alone is not an opt-in. An
+`register` is a bare export name in the module named by `[adapters].module`
+and requires that adapter. `rules` is either that same bare export name or
+`packaged:<name>`, which names a rules factory shipped in the otto package
+and needs no workspace adapter. A built-ins-only `directory` needs no
+adapter, and `rules` alone is not an opt-in. An
 absent `[transitions]` table scans no conventional folder.
 
 Discovery reads only direct `*.toml` children of the configured
@@ -1084,8 +1086,9 @@ policy and providers stay in their trusted modules.
 Task dispatch is opt-in. The workspace declares `[dispatch]` in `otto.toml`, pointing
 `manifest` to a TOML file beneath the workspace root. The manifest declares its
 scope, board forms, status vocabulary, moving rules, decision kinds and named
-bindings. A workspace rules factory calls `otto.dispatch_ports.bind_dispatch_rules`
-with its DT rule registry. The registered `dispatch.snapshot` reader returns one
+bindings. A packaged rules factory, selected as `rules = "packaged:dispatch"`,
+composes `otto.dispatch_ports.bind_dispatch_rules` with the DT rule registry, so
+a workspace declares dispatch without an adapter module of its own. The registered `dispatch.snapshot` reader returns one
 immutable snapshot (including task states, scope signals, findings, board coverage,
 allocation projections and decision evidence). Consumers use that snapshot rather
 than calling the inputs again. Named dispatch predicates and the condition-confirmed
