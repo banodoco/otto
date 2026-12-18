@@ -44,12 +44,16 @@ PACKAGE_DOCUMENTS = {
     "workstreams/release-qualification",
     "workstreams/declare-a-command",
     "workstreams/farm-worker-tasks",
+    "workstreams/calibration-capture",
+    "workstreams/calibration-run",
+    "workstreams/calibration-review",
 }
 PACKAGE_SKILLS = {
     "otto-leader", "otto-manager", "otto-orchestrator", "otto-worker",
     "otto-stand-up", "otto-find-workstream", "otto-improve", "otto-iterate",
     "otto-merge", "otto-plan", "otto-amend-plan", "otto-queue-sweep",
     "otto-declare-a-command", "otto-farm-worker-tasks",
+    "otto-calibration-capture", "otto-calibration-run", "otto-calibration-review",
 }
 DECLARATION = """version = 1
 [workspace]
