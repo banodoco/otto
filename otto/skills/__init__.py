@@ -61,6 +61,8 @@ class SkillConfig:
     # The declaration names the workspace independently of its skill namespace.
     workspace_name: str | None = field(default=None, kw_only=True)
     replacements: tuple[tuple[str, str], ...] = field(default=(), kw_only=True)
+    # Named additive overlays: (name, packaged target canonical ID, workspace source).
+    overlays: tuple[tuple[str, str, str], ...] = field(default=(), kw_only=True)
     declared_pin: tuple[str, str | None] | None = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
@@ -94,6 +96,19 @@ class SkillConfig:
                 for pair in pairs):
             raise ValueError("guidance replacements must be pairs of canonical IDs")
         object.__setattr__(self, "replacements", tuple(tuple(pair) for pair in pairs))
+        overlays = self.overlays
+        if (not isinstance(overlays, (tuple, list)) or any(
+                not isinstance(item, (tuple, list)) or len(item) != 3
+                or any(not isinstance(value, str) or not value for value in item)
+                for item in overlays)
+                or len({item[0] for item in overlays}) != len(overlays)):
+            raise ValueError("guidance overlays must be uniquely named (name, target, source) triples")
+        object.__setattr__(self, "overlays", tuple(tuple(item) for item in overlays))
+
+    def overlays_for(self, canonical_id: str) -> tuple[tuple[str, str], ...]:
+        """Name and workspace-relative source of each overlay on one document."""
+        return tuple((name, source) for name, target, source in self.overlays
+                     if target == canonical_id)
 
     @property
     def marker(self) -> str:

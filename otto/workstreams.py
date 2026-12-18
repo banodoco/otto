@@ -467,12 +467,29 @@ def _child_list(body: str, children: dict[str, str]) -> str:
 
 def render_guidance(document: AgentDocument, inventory: tuple[AgentDocument, ...],
                     root: Path, config: SkillConfig, *, portable: bool) -> str:
-    """Render selected navigation without redirecting authored links."""
+    """Render selected navigation without redirecting authored links.
+
+    Named overlays declared in ``[guidance.overlays]`` compose after the
+    document they extend, in declaration-name order. Composition is additive:
+    the packaged document is never masked, so overlays stay valid across a pin
+    bump and ``otto upgrade`` preserves them until their target disappears.
+    """
     from .skills.builder import _rewrite_links
 
     if document.kind == "role":
         document = replace(document, body=render_role_document(document, inventory, root=root))
     body = _rewrite_links(document, document.root or root, portable=portable, inventory=inventory)
+
+    def composed(body: str) -> str:
+        """Append every named overlay that derives from this document."""
+        targets = (document.canonical_id, document.replaces)
+        bindings = sorted({(name, source) for target in targets if target
+                           for name, source in config.overlays_for(target)})
+        for name, source in bindings:
+            text = (root / source).read_text(encoding="utf-8").strip("\n")
+            body += f"\n## Overlay: {name}\n\n{text}\n"
+        return body
+
     if document.replaced_by:
         return (f"**Superseded.** Use the [selected document]({_link(document.replaced_by)}). "
                 "This original is for inspection only.\n\n" + body)
@@ -482,7 +499,7 @@ def render_guidance(document: AgentDocument, inventory: tuple[AgentDocument, ...
                 f"`{document.masked_sha256}`. Check upstream changes against local work. "
                 "Current decisions, holds and spent review rounds still apply.\n\n" + body)
     if document.kind != "workstream":
-        return body
+        return composed(body)
 
     by_id = {doc.canonical_id: doc for doc in inventory}
 
@@ -511,4 +528,4 @@ def render_guidance(document: AgentDocument, inventory: tuple[AgentDocument, ...
             rule = _link(identity) + sep + quote(anchor)
             body += (f"- {use.kind} [{_label(use.name)}]({_link(use.source)})"
                      f" — [{_label(use.rule)}]({rule})\n")
-    return body
+    return composed(body)
