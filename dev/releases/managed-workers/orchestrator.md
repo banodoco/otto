@@ -28,9 +28,9 @@ The 16 December independent sizing pass puts 13 workers on N, 19 on X and one on
 
 ## Prepare the requested bindings
 
-Use the [workspace default](../../managed-models.toml) for new managed permits. Inspect `--role N`, `X`, `S` or `completion_reviewer` separately. Apply the permit fragment to a new Astrid permit only. Keep the approved limits, ledger, grants and proof checks. Compare resolved roles on both hosts and freeze them before admission. Never retrofit an existing permit.
+Use the [workspace routing file](../../model-routing.yaml) for new managed permits. Inspect `--role N`, `X`, `S` or `--role reviewer` separately, or resolve one route with `--route NAME`. Apply the permit fragment to a new Astrid permit only; it carries the file's `sha256`, so a changed routing file is a different profile. Keep the approved limits, ledger, grants and proof checks. Compare resolved roles on both hosts and freeze them before admission. Never retrofit an existing permit.
 
-N runs through Modal and OMP. For X verify the private `GLM_MODEL` deployment serves GLM-5.4 via Modal. X and S require a supervisor capable of the Astrid `--native-parent` handoff. Give both the resolved DeepSeek delegation instruction and bounded helper capacity. Hold unavailable bindings. Use a fresh read-only Astra High reviewer at every review stop, including RS1. Never queue a review as a worker.
+N runs through Modal and OMP. For X verify the private deployment serving that route's model via Modal, reading the model id from the routing file rather than from this prose. X and S require a supervisor capable of the Astrid `--native-parent` handoff. Give both the resolved delegation instruction (`delegate_to`) and bounded helper capacity. Hold unavailable bindings. Use a fresh read-only reviewer on the `review` route at every review stop, including RS1. Never queue a review as a worker.
 
 Consult the [assigned advisor](../managed-workers.md) for design or custody exceptions. Routine progress, dependencies and reconciliation belong to the orchestrator. The advisor cannot activate this lane through that assignment.
 

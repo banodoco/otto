@@ -44,6 +44,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import routing as _routing
+
 from .context import (
     BRIEF_ROLES,
     COORDINATING_ROLES,
@@ -59,7 +61,7 @@ __all__ = [
     "SCHEMA_VERSION",
     "LAYERS",
     "LAYER_TITLES",
-    "MODEL_ROUTES",
+    "load_model_routes",
     "DEFAULT_ROUTE_BY_ROLE",
     "DEFAULT_TEST_CMD",
     "DEFAULT_BRANCH_POLICY",
@@ -121,15 +123,9 @@ LAYER_TITLES: dict[str, str] = {
     "contract": "Proof & stop contract (layer 4)",
 }
 
-#: Route letter / reviewer keyword → the exact model id the launch must pin.
-MODEL_ROUTES: dict[str, str] = {
-    "N": "modal-deepseek-nf/deepseek-ai/DeepSeek-V4.1-1216",
-    "X": "aws/us.anthropic.claude-sonnet-5-5",
-    "S": "gcp/google/gemini-4-neon",
-    "review": "aws/us.openai.gpt-6.3-astra",
-}
-
-#: Sensible default route when the caller does not pass ``route=``.
+#: Structural role → route-name defaults only. The concrete model id for each
+#: route lives in a workspace's ``model-routing.yaml``, never in core: call
+#: :func:`resolve_model` (or :func:`load_model_routes`) to read that file.
 DEFAULT_ROUTE_BY_ROLE: dict[str, str] = {
     "worker": "N",
     "orchestrator": "N",
@@ -217,12 +213,27 @@ def brief_sha256(brief: str) -> str:
     return hashlib.sha256(str(brief).encode("utf-8")).hexdigest()
 
 
-def resolve_model(route: str | None, *, role: str = "worker", model: str | None = None) -> str:
-    """Resolve the exact model id for a route, honouring an explicit override."""
-    if model:
-        return str(model)
-    key = route or DEFAULT_ROUTE_BY_ROLE.get(role, "N")
-    return MODEL_ROUTES.get(key, MODEL_ROUTES["N"])
+def load_model_routes(*, routing=None, path=None, workspace=None, env=None) -> dict[str, str]:
+    """``{route: model}`` read from ``model-routing.yaml`` — never a literal table.
+
+    Every route the file defines appears here, so adding, editing or deleting a
+    route changes this mapping with no code change.
+    """
+    table = _routing.resolve_routing(routing=routing, path=path, workspace=workspace, env=env)
+    return {name: entry["model"] for name, entry in table["routes"].items()}
+
+
+def resolve_model(route: str | None, *, role: str = "worker", model: str | None = None,
+                  routing=None, routing_path=None, workspace=None, env=None) -> str:
+    """The exact model id for ``route``, read from the workspace's ``model-routing.yaml``.
+
+    An explicit ``model`` wins: it resolves through the file's aliases/routes
+    when it names one, and is otherwise taken as the concrete model id. Fails
+    closed — an unknown route raises ``ValueError``, and no routing file at all
+    raises ``FileNotFoundError``; nothing is silently substituted.
+    """
+    return _routing.resolve_model(route, role=role, model=model, routing=routing,
+                                  path=routing_path, workspace=workspace, env=env)
 
 
 def _read_text(path) -> str | None:
@@ -605,7 +616,7 @@ def _worker_scope(*, projects_root, project, task, lane, lane_brief, tasks, held
 # --------------------------------------------------------------------------- #
 def _orchestrator_scope(*, lane, board, lead_board, release, lane_brief, projects, focus,
                         owner_holds, role, model, otto_dir, context_path, lane_role=None,
-                        pr_base=None, branch_policy=None, commands=None,
+                        pr_base=None, branch_policy=None, commands=None, routing=None,
                         role_guidance=()) -> str:
     """Render layer 2 for a multi-project orchestrator lane."""
     cmds = {**DEFAULT_COMMANDS, **(commands or {})}
@@ -658,6 +669,13 @@ def _orchestrator_scope(*, lane, board, lead_board, release, lane_brief, project
            if direct else
            f"each project integrates on `{base}`; "
            f"only a completed, reviewed project merges `{base}` -> `main`."),
+        "",
+        "MODEL ROUTING — every route below is read from the routing file, never from code:",
+        *(_routing.route_summary_lines(routing) if routing else
+          ["  - (no routing file found: pass routing=/routing_path=/workspace= "
+           "or set " + _routing.ENV_VAR + ")"]),
+        "  Give a child its route: `omp -p --route <route>` at a route name above.",
+        "  Add, change or delete a route by editing that YAML — never patch Otto.",
         "",
         "COMMUNICATE CLEANLY — one board message, only when state actually changed:",
         "  - `" + cmds["board_post"].format(
@@ -1303,7 +1321,8 @@ def _render_layer_envelope(*, role, route, worktree, branch, repo_dir, base_sha,
     sha = base_sha or _git_head(repo_dir) or "(unknown — pass base_sha or repo_dir)"
     grant = _standing_grant_summary(standing_grant)
     lines = [
-        f"- **Role:** `{role}`  •  **Route:** `{route}`  •  **Model:** `{model}`",
+        f"- **Role:** `{role}`  •  **Route:** `{route}`  •  **Model:** "
+        f"`{model or '(unbound — no routing file found)'}`",
         f"- **Worktree:** `{worktree or '(unset — create worktrees/<lane>-<task>)'}`",
         f"- **Branch:** `{branch or '(unset)'}`",
         f"- **Base SHA:** `{sha}`",
@@ -1416,6 +1435,11 @@ def render_brief(
     context_path=None,
     otto_dir: str = "otto",
     commands: Mapping[str, str] | None = None,
+    # Routing — the workspace's ``model-routing.yaml`` (never a literal table).
+    routing=None,
+    routing_path=None,
+    workspace=None,
+    env: Mapping[str, str] | None = None,
     # Layer 2 — the Lead Launch Rubric's release page (Lead launches only).
     release_page: ReleasePage | None = None,
     cadence: str | None = None,
@@ -1452,6 +1476,14 @@ def render_brief(
     trusted ``dispatcher_command`` **fails closed**
     (``"missing_dispatcher_command"``) rather than hand-picking one card.
 
+    Routing: route → model, effort, transport and intent are read from the
+    routing document named by ``routing`` (an already-loaded document or YAML
+    text), else ``routing_path``, else ``OTTO_MODEL_ROUTING``, else
+    ``<workspace|otto_dir>/model-routing.yaml``, else the operator's
+    ``~/.omp/agent/model-routing.yaml``. With none of those, the model is
+    reported as unbound rather than invented. An explicit ``model`` always
+    wins, so a caller may pin one concrete id.
+
     Cross-project dependencies: a ``Depends on`` entry ``<project>:<card>`` is
     resolved against the producer project's ``tasks.md`` (under
     ``projects_root``, or supplied directly in ``producer_tasks``) and its
@@ -1465,8 +1497,22 @@ def render_brief(
     The renderer is pure: identical inputs give an identical brief and an
     identical :func:`brief_sha256`.
     """
-    resolved_route = route or DEFAULT_ROUTE_BY_ROLE.get(role, "N")
-    resolved_model = resolve_model(resolved_route, role=role, model=model)
+    routing_table = _routing.optional_routing(routing=routing, path=routing_path,
+                                              workspace=workspace or otto_dir, env=env)
+    try:
+        binding = _routing.resolve_route(
+            route, role=role, model=model, routing=routing_table,
+            path=routing_path, workspace=workspace or otto_dir, env=env)
+    except FileNotFoundError:
+        # No routing document anywhere: report the binding as unbound instead of
+        # naming a model that no workspace accepted. An unknown route still
+        # raises, because that is a real configuration error.
+        resolved_route = route or DEFAULT_ROUTE_BY_ROLE.get(role, "")
+        resolved_model = str(model) if model else ""
+    else:
+        # The label the file chose (``defaults_by_role`` → ``default_route``).
+        resolved_route = binding["role"]
+        resolved_model = binding["model"]
     resolved_repo = repo or _repo_from_ref(lead_board) or _repo_from_ref(board)
     # A coordinating role with a lane gets lane scope; a generic non-orchestrator
     # spawn that passes reference_docs keeps the bare reference view unchanged.
@@ -1494,7 +1540,7 @@ def render_brief(
             owner_holds=list(owner_holds), role=role, model=resolved_model,
             otto_dir=otto_dir, context_path=context_path, lane_role=lane_role,
             pr_base=pr_base, branch_policy=branch_policy, commands=commands,
-            role_guidance=role_guidance,
+            routing=routing_table, role_guidance=role_guidance,
         )
     elif project and task:
         if tasks_text is None:

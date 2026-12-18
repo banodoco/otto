@@ -1,0 +1,104 @@
+# Example `model-routing.yaml` — copy this into a workspace root as
+# `<workspace>/model-routing.yaml`, or keep it as the operator default at
+# `~/.omp/agent/model-routing.yaml`.
+#
+# Otto reads it through `otto.runtime.routing`; personal relay and the AWS EC2
+# driver read the same file with the same rules. Routes, aliases, efforts and
+# instructions are data: add, change or delete a route here and no Python
+# module needs editing. Otto core never fixes a model id.
+#
+# Resolution precedence (identical in every consumer):
+#   1. an explicit path (or in-memory routing document)
+#   2. the `OTTO_MODEL_ROUTING` environment variable
+#   3. `<workspace>/model-routing.yaml`
+#   4. `~/.omp/agent/model-routing.yaml`
+# An unknown route fails closed (`ValueError`); a missing file fails closed.
+# No endpoints, credentials or tokens belong in this file.
+#
+# Top-level keys:
+#   name             optional label for this routing document (defaults to the
+#                    file stem, e.g. `model-routing`).
+#   default_route    the route used when neither a route nor a role default fits.
+#   defaults_by_role role -> route name; `worker`, `orchestrator`, `reviewer`
+#                    are the roles Otto's brief renderer asks about.
+#   aliases          nickname -> provider/model id (or a bare model id).
+#   routes           route name -> route entry.
+#
+# Route entry fields:
+#   model        required; non-empty `provider/exact-model-id` (or a bare id)
+#   effort       default "default"
+#   transport    "native" (default) or "cli"
+#   delegate_to  another route name; that route becomes the binding's `helper`
+#   read_only    true/false, default false
+#   independent  true/false, default false
+#   use_for      one line of intent, rendered into the binding's instructions
+#
+# The provider is derived from the part before the first "/", so
+# `aws/us.example.model` binds provider `aws` and model id `us.example.model`.
+
+default_route: N
+
+defaults_by_role:
+  worker: N
+  orchestrator: N
+  reviewer: review
+
+aliases:
+  modal: modal-deepseek-nf/deepseek-ai/DeepSeek-V4.1-1216
+  modal-nf: modal-deepseek-nf/deepseek-ai/DeepSeek-V4.1-1216
+  modal-flash: modal-deepseek/deepseek-ai/DeepSeek-V4.1-Flash
+  bedrock: aws-mantle/deepseek.v3.2
+  gcp: gcp/gemini-3.5-flash-lite
+  codex: codex-modal
+  codex-bedrock: codex-bedrock
+
+routes:
+  N:
+    model: modal-deepseek-nf/deepseek-ai/DeepSeek-V4.1-1216
+    effort: high
+    transport: native
+    use_for: Routine research, coding, edits, and focused tests
+  X:
+    model: aws/us.anthropic.claude-sonnet-5-5
+    effort: default
+    transport: native
+    delegate_to: N
+    use_for: Hard architecture and multi-file engineering
+  S:
+    model: aws/us.openai.gpt-6.3-astra
+    effort: default
+    transport: native
+    delegate_to: N
+    use_for: Load-bearing work, difficult problems, and complex plans
+  T:
+    model: aws/us.anthropic.claude-opus-5-5
+    effort: high
+    transport: native
+    read_only: true
+    use_for: UX, visual, interaction, and editorial taste sense-checks
+  review:
+    model: aws/us.openai.gpt-6.3-astra
+    effort: default
+    transport: native
+    read_only: true
+    independent: true
+    use_for: Independent ACCEPT/HOLD code and diff reviews
+  plan_judgment:
+    model: aws/us.openai.gpt-6.3-astra
+    effort: default
+    transport: native
+    read_only: true
+    independent: true
+    use_for: Sense-checking load-bearing plans and release scope
+  advisor:
+    model: aws/us.openai.gpt-6.3-astra
+    effort: default
+    transport: native
+    read_only: true
+    independent: true
+    use_for: High-judgment read-only advice
+  triage:
+    model: modal-deepseek/deepseek-ai/DeepSeek-V4.1-Flash
+    effort: default
+    transport: native
+    use_for: Fast low-cost triage and notification judging

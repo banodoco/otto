@@ -85,7 +85,7 @@ On takeover, [transfer custody](#resume-and-replace) before rearming. Inspect th
 
 #### Managed worker brief
 
-Apply the [workspace defaults](../settings.md#route-model-families) for a new managed run. Include the resolved role instructions. When the profile delegates X and S work, direct those authors to give most separable implementation, investigation and tests to approved N helpers. The parent owns hard decisions, integration and proof. Respect the helper grant and record any shortfall. Resolve each review through `completion_reviewer` even if evidence gathering is N.
+Apply the [workspace defaults](../settings.md#route-model-families) for a new managed run: the routes, models and efforts come from the workspace's `model-routing.yaml`. Include the resolved role instructions. When a route declares `delegate_to`, direct that author to give most separable implementation, investigation and tests to the named helper route. The parent owns hard decisions, integration and proof. Respect the helper grant and record any shortfall. Resolve each review through the profile's review route (`review`, or `completion_reviewer` where declared) even if evidence gathering is N.
 
 Give the worker the bounded card above, the creator and reply destination, commit and stop rules, and any helper limits. Include the relevant role and lane instructions at fixed revisions or verify access from the worker host. Resolve provider, model and effort from the approved binding. A route alone cannot determine effort.
 

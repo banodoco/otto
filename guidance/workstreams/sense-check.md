@@ -8,7 +8,7 @@ applies_to: leader, orchestrator, manager
 
 ## When to use
 
-Use the team's planning thresholds when [planning a project](plan.md#challenge-a-proposal) or [amending an existing plan](amend-plan.md#procedure). For a consequential choice, ask a fresh reader who did not write the draft to challenge it before the decision. For a small reversible choice, record the reason briefly.
+Use the team's planning thresholds when [planning a project](plan.md#challenge-a-proposal) or [amending an existing plan](amend-plan.md#procedure). For a consequential choice, ask a fresh reader who did not write the draft to challenge it before the decision. For a small reversible choice, record the reason briefly. Pick the check's route from the routing file, not from habit: see [choose the check](#choose-the-check).
 
 ## Outcome
 
@@ -29,6 +29,15 @@ Give the reader the exact draft and baseline, the requested outcome, original ev
 ## Completion
 
 A fresh reader can trace the recommendation to the draft, evidence, dispositions and remaining decisions. A planning opinion grants no permission to start. Judging delivered work follows the [declared review procedure](review.md#select-review-stop). Preserve the recorded verdict, holds and every consumed round under the [operating contract](../operating-contract.md#review-and-promotion).
+
+## Choose the check
+
+Two checks read differently, and the workspace's `model-routing.yaml` names the route for each (see [judgment bindings](../settings.md#judgment-bindings) and the [route families](../settings.md#route-model-families)); nothing here fixes a model id.
+
+- **A load-bearing or technical plan** — a contract, data model, protocol, security boundary, cross-repository ordering or shared interface — is judged on the `plan_judgment` route: a fresh, read-only, independent reader that returns ACCEPT or HOLD with numbered findings. Give it the draft, the baseline, the affected rows and the original evidence, and press on what could pass the proposed checks while failing the consumer.
+- **A user-visible or editorial surface** — copy, layout, interaction, wording of a refusal — gets a taste check on the `T` route: a read-only reader judging against stated editorial intent. Split out any new behaviour first; a taste check never judges code correctness, recovery or an invariant, and never substitutes for a review stop.
+
+Declare the check a plan needs in its `inputs.md` as the **Taste / UX check** line next to `Challenge` and `Review rounds`, so the reader, route and required outcome are agreed before any task starts. When the work is neither load-bearing nor user-visible, record that in one line instead of leaving the field blank.
 
 ## Handoff example
 

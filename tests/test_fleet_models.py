@@ -1,4 +1,9 @@
-"""Model requests are part of the private first prompt and never grants."""
+"""Model requests are part of the private first prompt and never grants.
+
+Every expectation here is derived from the workspace's ``model-routing.yaml``:
+the profile is data, so a route may be added, changed or deleted without any
+Python edit. Nothing in this file asserts a vendor model literal.
+"""
 from collections import Counter
 import hashlib
 from pathlib import Path
@@ -7,26 +12,95 @@ import sys
 import unittest
 from unittest.mock import patch
 
-from otto.managed_models import assignment, load_profile, permit_fragment
+from otto.managed_models import (
+    RESERVED_KEYS,
+    assignment,
+    instructions,
+    load_profile,
+    permit_fragment,
+)
 
 with patch.object(sys, "path", [str(Path(__file__).resolve().parents[1] / "scripts"), *sys.path]):
     import fleet_operations as fleet
+
+DEV = Path(__file__).resolve().parents[1] / "dev"
+DEV_ROUTING = DEV / "model-routing.yaml"
+
+#: A workspace profile whose route names, models and roles are nothing like dev's.
+CUSTOM = """\
+default_route: fast
+
+defaults_by_role:
+  worker: fast
+  reviewer: check
+
+aliases:
+  shortcut: local/fast-model
+
+routes:
+  fast:
+    model: local/fast-model
+    effort: low
+    use_for: Cheap routine edits
+  big:
+    model: local/big-model
+    effort: high
+    delegate_to: fast
+    use_for: Hard architecture
+  check:
+    model: local/review-model
+    read_only: true
+    independent: true
+    use_for: Independent reviews
+  taste:
+    model: local/taste-model
+    read_only: true
+    use_for: Editorial taste
+  plan_judgment:
+    model: local/review-model
+    read_only: true
+    independent: true
+    use_for: Plan sense-checks
+"""
+
+
+def write_routing(directory, text: str) -> Path:
+    """Write one routing file into ``directory`` and return its path."""
+    path = Path(directory) / "model-routing.yaml"
+    path.write_text(text, encoding="utf-8")
+    return path
 
 
 class ManagedModels(unittest.TestCase):
     def setUp(self):
         self.profile = load_profile(fleet.ROOT / "dev")
 
+    def test_profile_is_the_workspace_routing_file(self):
+        self.assertEqual(Path(self.profile["path"]).resolve(), DEV_ROUTING.resolve())
+        self.assertEqual(self.profile["name"], DEV_ROUTING.stem)
+        self.assertEqual(self.profile["default_route"], "N")
+        self.assertEqual(self.profile["defaults_by_role"]["worker"], "N")
+        self.assertTrue(self.profile["sha256"])
+        self.assertTrue(permit_fragment(self.profile)["routing_sha256"])
+        # Top-level access mirrors ``routes`` and stays clear of profile keys.
+        for name, entry in self.profile["routes"].items():
+            self.assertNotIn(name, RESERVED_KEYS)
+            self.assertEqual(self.profile[name], entry)
+
     def test_requests_and_independent_reviews(self):
         data = fleet.snapshot()
-        self.assertEqual(data["managed_profile"], "modal-v1")
+        self.assertEqual(data["managed_profile"], self.profile["name"])
         self.assertFalse(data["live_authority"])
         self.assertNotIn("Release lead unassigned", data["holds"])
         self.assertNotIn("lead preflight FQ-0 open", data["holds"])
-        self.assertEqual(permit_fragment(self.profile), {"managed_profile": "modal-v1"})
+        self.assertEqual(permit_fragment(self.profile),
+                         {"managed_profile": self.profile["name"],
+                          "routing_sha256": self.profile["sha256"]})
         adapter = data["cards"]["task:fleet-qualification/FQ-1b"]
         self.assertEqual(adapter["requested"]["role"], "N")
         self.assertIn("task:session-log-backup/LB-3", adapter["dependencies"])
+        routes = self.profile["routes"]
+        reviewer = self.profile["defaults_by_role"]["reviewer"]
         roles = Counter()
         for row in data["cards"].values():
             request = row["requested"]
@@ -34,19 +108,43 @@ class ManagedModels(unittest.TestCase):
                 self.assertIsNone(request)
                 continue
             roles[request["role"]] += 1
+            self.assertIn(request["role"], routes)
+            self.assertEqual(request["model"], routes[request["role"]]["model"])
+            self.assertEqual(request["effort"], routes[request["role"]]["effort"])
             if row["kind"] == "review":
-                self.assertEqual(request["role"], "completion_reviewer")
+                # A verdict binds the review route, never the evidence route.
+                self.assertEqual(request["role"], reviewer)
                 self.assertTrue(request["read_only"] and request["independent"])
                 self.assertNotIn("helper", request)
             else:
                 self.assertEqual(request["role"], row["route"])
-            if request["role"] in ("S", "completion_reviewer"):
-                self.assertEqual((request["model"], request["effort"]), ("gpt-6.3-astra", "high"))
-            elif request["role"] == "X":
-                self.assertEqual((request["provider"], request["model"]), ("modal-glm", "GLM-5.4"))
+            helper = routes[request["role"]]["delegate_to"]
+            if helper and row["kind"] != "review":
+                self.assertEqual(request["helper"]["model"], routes[helper]["model"])
             else:
-                self.assertEqual(request["model"], "deepseek-ai/DeepSeek-V4.1-Flash-1214")
-        self.assertEqual(roles, {"N": 14, "X": 19, "S": 1, "completion_reviewer": 8})
+                self.assertNotIn("helper", request)
+        # The seven R rows plus the startup RS1 are the independent stops.
+        self.assertEqual(roles[reviewer], 8)
+        self.assertEqual(set(roles), {"N", "X", "S", reviewer})
+
+
+    def test_instructions_name_model_effort_and_limits(self):
+        fast = self.profile[self.profile["default_route"]]
+        text = instructions(assignment(self.profile, kind="worker", route=None),
+                            routing=self.profile)
+        self.assertIn(fast["model"], text)
+        self.assertIn(f"provider {fast['provider']}", text)
+        self.assertIn(f"effort {fast['effort']}", text)
+        self.assertIn(self.profile["sha256"], text)
+        review = instructions(assignment(self.profile, kind="review", route=None))
+        self.assertIn("Read-only", review)
+        self.assertIn("Independent", review)
+        delegating = next(name for name, entry in self.profile["routes"].items()
+                          if entry["delegate_to"])
+        request = assignment(self.profile, kind="worker", route=delegating)
+        self.assertIn("Delegate most", instructions(request))
+        with self.assertRaises(ValueError):
+            instructions(None)
 
     def test_frozen_brief_includes_delegation(self):
         cards = fleet.plan()
@@ -63,21 +161,108 @@ class ManagedModels(unittest.TestCase):
             self.assertEqual("helper" in draft["requested"], route != "N")
             self.assertEqual(hashlib.sha256(draft["text"].encode()).hexdigest(), draft["draft_sha256"])
 
-    def test_alternatives_do_not_silently_change_the_astrid_selector(self):
+    def test_a_custom_profile_routes_every_kind_dynamically(self):
         with TemporaryDirectory() as tmp:
-            path = Path(tmp) / "managed-models.toml"
-            text = (fleet.ROOT / "dev" / path.name).read_text()
-            path.write_text(text.replace("modal-v1", "other"))
-            self.assertEqual(load_profile(tmp, "other")["name"], "other")
+            profile = load_profile(path=write_routing(tmp, CUSTOM))
+            self.assertEqual(profile["name"], "model-routing")
+            self.assertEqual(profile["defaults_by_role"]["reviewer"], "check")
+            worker = assignment(profile, kind="worker", route=None)
+            self.assertEqual(worker["model"], "local/fast-model")
+            self.assertEqual(worker["provider"], "local")
+            self.assertEqual(worker["effort"], "low")
+            big = assignment(profile, kind="worker", route="big")
+            self.assertEqual(big["model"], "local/big-model")
+            self.assertEqual(big["helper"]["model"], "local/fast-model")
+            review = assignment(profile, kind="review", route=None)
+            self.assertEqual(review["model"], "local/review-model")
+            self.assertTrue(review["read_only"] and review["independent"])
+            taste = assignment(profile, kind="review", route="taste")
+            self.assertEqual(taste["model"], "local/taste-model")
+            self.assertTrue(taste["read_only"])
+            self.assertEqual(assignment(profile, kind="plan_judgment", route=None)["model"],
+                             "local/review-model")
+            self.assertIsNone(assignment(profile, kind="lead", route="fast"))
+            self.assertIsNone(assignment(profile, kind="trial", route="fast"))
             with self.assertRaises(ValueError):
-                load_profile(tmp, "modal-v1")
+                assignment(profile, kind="worker", route="absent")
             with self.assertRaises(ValueError):
-                permit_fragment(load_profile(tmp))
-            path.write_text(text.replace("GLM-5.4", "alias"))
+                assignment(profile, kind="nonsense", route=None)
+
+    def test_deleting_a_route_removes_it(self):
+        with TemporaryDirectory() as tmp:
+            path = write_routing(tmp, CUSTOM)
+            profile = load_profile(path=path)
+            self.assertIn("taste", profile["routes"])
+            path.write_text(CUSTOM.replace(
+                "  taste:\n    model: local/taste-model\n"
+                "    read_only: true\n    use_for: Editorial taste\n", ""),
+                encoding="utf-8")
+            trimmed = load_profile(path=path)
+            self.assertNotIn("taste", trimmed["routes"])
             with self.assertRaises(ValueError):
-                permit_fragment(load_profile(tmp))
-            path.write_text(text.replace('effort = "high"', 'effort = ""'))
+                assignment(trimmed, kind="worker", route="taste")
+            # A review falls back to the profile's reviewer default route.
+            self.assertEqual(assignment(trimmed, kind="review", route="taste")["role"],
+                             "check")
+            self.assertNotEqual(profile["sha256"], trimmed["sha256"])
+            # Adding a route back needs no code change either.
+            path.write_text(path.read_text(encoding="utf-8").replace(
+                "  plan_judgment:\n",
+                "  taste:\n    model: local/taste-model\n    read_only: true\n  plan_judgment:\n"),
+                encoding="utf-8")
+            self.assertIn("taste", load_profile(path=path)["routes"])
+
+    def test_a_profile_without_a_review_route_fails_closed(self):
+        with TemporaryDirectory() as tmp:
+            path = write_routing(tmp, "default_route: only\nroutes:\n"
+                                       "  only:\n    model: local/only-model\n")
+            profile = load_profile(path=path)
+            self.assertEqual(profile["default_route"], "only")
+            self.assertEqual(profile["defaults_by_role"], {})
+            self.assertEqual(assignment(profile, kind="worker", route=None)["model"],
+                             "local/only-model")
             with self.assertRaises(ValueError):
-                load_profile(tmp)
-        with self.assertRaises(ValueError):
-            assignment(self.profile, kind="worker", route="unknown")
+                assignment(profile, kind="review", route=None)
+            # A profile with no default route at all cannot invent one.
+            bare = load_profile(path=write_routing(tmp, "routes:\n"
+                                                        "  only:\n    model: local/only-model\n"))
+            self.assertIsNone(bare["default_route"])
+            with self.assertRaises(ValueError):
+                assignment(bare, kind="worker", route=None)
+
+    def test_a_changed_file_is_a_different_permit(self):
+        with TemporaryDirectory() as tmp:
+            path = write_routing(tmp, DEV_ROUTING.read_text(encoding="utf-8"))
+            original = load_profile(path=path)
+            path.write_text(path.read_text(encoding="utf-8").replace(
+                "effort: high", "effort: low", 1), encoding="utf-8")
+            changed = load_profile(path=path)
+            self.assertNotEqual(original["sha256"], changed["sha256"])
+            self.assertNotEqual(permit_fragment(original), permit_fragment(changed))
+            self.assertEqual(permit_fragment(original)["managed_profile"],
+                             permit_fragment(changed)["managed_profile"])
+
+    def test_a_malformed_or_colliding_profile_is_rejected(self):
+        with TemporaryDirectory() as tmp:
+            path = write_routing(tmp, "routes:\n  fast:\n    effort: high\n")
+            with self.assertRaises(ValueError):
+                load_profile(path=path)
+            path.write_text("routes:\n  routes:\n    model: local/x\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                load_profile(path=path)
+            with self.assertRaises(FileNotFoundError):
+                load_profile(path=Path(tmp) / "missing.yaml")
+
+    def test_an_alternative_profile_is_named_explicitly(self):
+        with TemporaryDirectory() as tmp:
+            write_routing(tmp, CUSTOM)
+            (Path(tmp) / "alt.yaml").write_text(CUSTOM.replace("default_route: fast",
+                                                              "default_route: big"),
+                                                encoding="utf-8")
+            self.assertEqual(load_profile(tmp)["default_route"], "fast")
+            self.assertEqual(load_profile(tmp, "alt.yaml")["default_route"], "big")
+            self.assertEqual(load_profile(tmp, str(Path(tmp) / "alt.yaml"))["default_route"], "big")
+
+
+if __name__ == "__main__":
+    unittest.main()
