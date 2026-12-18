@@ -410,7 +410,8 @@ def _rt1_verdict(health: Any) -> worker_health.WorkerHealth:
     return health
 
 
-def health_from_observations(observations: Sequence[Mapping[str, Any]], *, now: float):
+def health_from_observations(observations: Sequence[Mapping[str, Any]], *,
+                             now: float) -> worker_health.WorkerHealth:
     """Assess one worker from raw RT-1 observations, for a caller that has them.
 
     The seam never invents observations; this is the one place a workspace
