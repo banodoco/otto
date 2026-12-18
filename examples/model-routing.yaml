@@ -32,6 +32,7 @@
 #   read_only    true/false, default false
 #   independent  true/false, default false
 #   use_for      one line of intent, rendered into the binding's instructions
+#   strength     optional rubric band (`N`, `X`, `S` or `T`) this route covers
 #
 # The provider is derived from the part before the first "/", so
 # `aws/us.example.model` binds provider `aws` and model id `us.example.model`.
@@ -42,6 +43,7 @@ defaults_by_role:
   worker: N
   orchestrator: N
   reviewer: review
+  lead: S
 
 aliases:
   modal: modal-deepseek-nf/deepseek-ai/DeepSeek-V4.1-1216
@@ -55,29 +57,34 @@ aliases:
 routes:
   N:
     model: modal-deepseek-nf/deepseek-ai/DeepSeek-V4.1-1216
+    strength: N
     effort: high
     transport: native
     use_for: Routine research, coding, edits, and focused tests
   X:
     model: aws/us.anthropic.claude-sonnet-5-5
+    strength: X
     effort: default
     transport: native
     delegate_to: N
     use_for: Hard architecture and multi-file engineering
   S:
     model: aws/us.openai.gpt-6.3-astra
+    strength: S
     effort: default
     transport: native
     delegate_to: N
     use_for: Load-bearing work, difficult problems, and complex plans
   T:
     model: aws/us.anthropic.claude-opus-5-5
+    strength: T
     effort: high
     transport: native
     read_only: true
     use_for: UX, visual, interaction, and editorial taste sense-checks
   review:
     model: aws/us.openai.gpt-6.3-astra
+    strength: S
     effort: default
     transport: native
     read_only: true
@@ -85,6 +92,7 @@ routes:
     use_for: Independent ACCEPT/HOLD code and diff reviews
   plan_judgment:
     model: aws/us.openai.gpt-6.3-astra
+    strength: S
     effort: default
     transport: native
     read_only: true
@@ -92,6 +100,7 @@ routes:
     use_for: Sense-checking load-bearing plans and release scope
   advisor:
     model: aws/us.openai.gpt-6.3-astra
+    strength: S
     effort: default
     transport: native
     read_only: true
@@ -99,6 +108,7 @@ routes:
     use_for: High-judgment read-only advice
   triage:
     model: modal-deepseek/deepseek-ai/DeepSeek-V4.1-Flash
+    strength: N
     effort: default
     transport: native
     use_for: Fast low-cost triage and notification judging

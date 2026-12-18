@@ -16,18 +16,22 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
-
 from otto.runtime import routing as routing_mod
 from otto.runtime.routing import (
     ENV_VAR,
+    RUBRIC_BANDS,
     find_routing_file,
     format_routing_table,
     load_routing,
+    missing_rubric_bands,
     parse_routing_yaml,
     resolve_model,
     resolve_route,
     routing_instructions,
 )
+
+from otto import checks
+from otto.config import load_workspace
 
 REPO = Path(__file__).resolve().parents[1]
 DEV_ROUTING = REPO / "dev" / "model-routing.yaml"
@@ -419,7 +423,8 @@ class ShippedDocumentsTests(unittest.TestCase):
     """The files Otto ships must parse and carry the declared schema."""
 
     REQUIRED_FIELDS = {"role", "model", "provider", "model_id", "effort", "transport",
-                       "delegate_to", "read_only", "independent", "use_for"}
+                       "delegate_to", "read_only", "independent", "use_for",
+                       "strength"}
 
     def test_the_workspace_and_example_files_share_one_schema(self):
         for path in (DEV_ROUTING, EXAMPLE_ROUTING):
@@ -447,7 +452,8 @@ class ShippedDocumentsTests(unittest.TestCase):
             with self.subTest(path=path):
                 table = load_routing(path=path)
                 self.assertEqual(table["defaults_by_role"],
-                                 {"worker": "N", "orchestrator": "N", "reviewer": "review"})
+                                 {"worker": "N", "orchestrator": "N", "reviewer": "review",
+                                  "lead": "S"})
                 self.assertEqual(table["default_route"], "N")
                 self.assertEqual(set(table["aliases"]),
                                  {"modal", "modal-nf", "modal-flash", "bedrock", "gcp",
@@ -504,6 +510,111 @@ class ShippedDocumentsTests(unittest.TestCase):
         # The agent-directory path is built, never written out.
         self.assertIn('Path.home() / ".omp" / "agent"',
                       (REPO / "otto" / "runtime" / "routing.py").read_text(encoding="utf-8"))
+
+
+class StrengthFieldTests(unittest.TestCase):
+    """The optional ``strength`` field ties a route to a rubric band."""
+
+    def test_strength_is_optional_and_normalized(self):
+        table = load_routing(data="routes:\n  fast:\n    model: a/b\n    strength: ' S '\n")
+        self.assertEqual(table["routes"]["fast"]["strength"], "S")
+        bare = load_routing(data="routes:\n  fast:\n    model: a/b\n")
+        self.assertEqual(bare["routes"]["fast"]["strength"], "")
+        self.assertEqual(load_routing(data={"routes": {"fast": {"model": "a/b"}}})
+                         ["routes"]["fast"]["strength"], "")
+
+    def test_a_rejected_strength_is_refused(self):
+        for name, text in {
+            "empty string": "routes:\n  fast:\n    model: a/b\n    strength: ''\n",
+            "blank string": "routes:\n  fast:\n    model: a/b\n    strength: '   '\n",
+        }.items():
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                load_routing(data=text)
+        for value in (True, 3, ["S"]):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                load_routing(data={"routes": {"fast": {"model": "a/b", "strength": value}}})
+
+    def test_an_explicit_null_strength_is_treated_as_absent(self):
+        table = load_routing(data="routes:\n  fast:\n    model: a/b\n    strength: null\n")
+        self.assertEqual(table["routes"]["fast"]["strength"], "")
+
+
+class RubricBandsTests(unittest.TestCase):
+    """``missing_rubric_bands`` is the machine link to the settings rubric."""
+
+    def test_the_bands_are_the_settings_rubric_order(self):
+        self.assertEqual(RUBRIC_BANDS, ("N", "X", "S", "T"))
+
+    def test_route_names_cover_the_bands(self):
+        table = load_routing(data="routes:\n  N:\n    model: a/n\n  X:\n    model: a/x\n"
+                                  "  S:\n    model: a/s\n  T:\n    model: a/t\n")
+        self.assertEqual(missing_rubric_bands(table), [])
+
+    def test_a_route_strength_can_cover_a_band(self):
+        table = load_routing(
+            data="routes:\n  normal:\n    model: a/n\n    strength: N\n"
+                 "  hard:\n    model: a/x\n    strength: X\n"
+                 "  design:\n    model: a/s\n    strength: S\n"
+                 "  taste:\n    model: a/t\n    strength: T\n")
+        self.assertEqual(missing_rubric_bands(table), [])
+
+    def test_missing_bands_are_reported_in_rubric_order(self):
+        self.assertEqual(missing_rubric_bands("routes:\n  S:\n    model: a/s\n"),
+                         ["N", "X", "T"])
+        self.assertEqual(missing_rubric_bands(load_routing(data="routes:\n  N:\n    model: a/n\n")),
+                         ["X", "S", "T"])
+        self.assertEqual(missing_rubric_bands(None), list(RUBRIC_BANDS))
+
+    def test_the_shipped_documents_cover_every_band(self):
+        for path in (DEV_ROUTING, EXAMPLE_ROUTING):
+            with self.subTest(path=path):
+                self.assertEqual(missing_rubric_bands(load_routing(path=path)), [])
+
+
+class ModelRoutingCheckTests(unittest.TestCase):
+    """The built-in ``model-routing`` check in ``otto.checks.workspace_registry``."""
+
+    CONFIG = ('version = 1\n\n[workspace]\nname = "routing-fixture"\n'
+              'skill_namespace = "routing-fixture-"\n')
+
+    def workspace(self, routing=None):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name).resolve()
+        (root / "otto.toml").write_text(self.CONFIG, encoding="utf-8")
+        if routing is not None:
+            (root / "model-routing.yaml").write_text(routing, encoding="utf-8")
+        return root
+
+    def findings(self, root):
+        registry = checks.workspace_registry(load_workspace(root))
+        entry = next(entry for entry in registry if entry.id == "model-routing")
+        return entry.run(checks.Context(root))
+
+    def test_a_workspace_without_a_routing_file_passes_silently(self):
+        self.assertEqual(self.findings(self.workspace()), [])
+
+    def test_the_dev_routing_file_passes(self):
+        self.assertEqual(self.findings(self.workspace(DEV_ROUTING.read_text(encoding="utf-8"))), [])
+
+    def test_malformed_yaml_is_reported_on_the_routing_file(self):
+        findings = self.findings(self.workspace("routes:\n\tN:\n    model: a/b\n"))
+        self.assertEqual(len(findings), 1)
+        self.assertTrue(findings[0].startswith("model-routing.yaml: "), findings)
+        self.assertIn("tab character", findings[0])
+
+    def test_a_missing_rubric_band_is_reported(self):
+        root = self.workspace("routes:\n  N:\n    model: local/n\n  X:\n    model: local/x\n"
+                              "  S:\n    model: local/s\n")
+        self.assertEqual(self.findings(root),
+                         ["model-routing.yaml: no route covers rubric band(s) T; name "
+                          "each band as a route or in a route's strength field"])
+
+    def test_a_band_covered_by_a_strength_field_passes(self):
+        root = self.workspace("routes:\n  N:\n    model: local/n\n  X:\n    model: local/x\n"
+                              "  S:\n    model: local/s\n  taste:\n    model: local/t\n"
+                              "    strength: T\n")
+        self.assertEqual(self.findings(root), [])
 
 
 if __name__ == "__main__":

@@ -51,6 +51,8 @@ __all__ = [
     "DEFAULT_FILENAME",
     "ENV_VAR",
     "ROUTE_FIELDS",
+    "RUBRIC_BANDS",
+    "missing_rubric_bands",
     "TRANSPORTS",
     "TOP_LEVEL_KEYS",
     "parse_routing_yaml",
@@ -77,7 +79,10 @@ ENV_VAR = "OTTO_MODEL_ROUTING"
 
 #: The optional fields a route entry may carry; ``model`` is required.
 ROUTE_FIELDS = ("model", "effort", "transport", "delegate_to", "read_only",
-                "independent", "use_for")
+                "independent", "use_for", "strength")
+
+#: The four reasoning-strength bands ``guidance/settings.md`` names, in order.
+RUBRIC_BANDS: tuple[str, ...] = ("N", "X", "S", "T")
 
 #: The transports a route may declare.
 TRANSPORTS = ("native", "cli")
@@ -294,6 +299,13 @@ def _route_entry(route: str, entry) -> dict:
     use_for = entry.get("use_for", "")
     if not isinstance(use_for, str):
         raise ValueError(f"routes.{route}.use_for must be a string")
+    strength = entry.get("strength")
+    if strength is None:
+        strength = ""
+    elif not isinstance(strength, str) or not strength.strip():
+        raise ValueError(f"routes.{route}.strength must be a non-empty string")
+    else:
+        strength = strength.strip()
     return {
         "role": route,
         "model": model,
@@ -305,6 +317,7 @@ def _route_entry(route: str, entry) -> dict:
         "read_only": bool(entry.get("read_only", False)),
         "independent": bool(entry.get("independent", False)),
         "use_for": use_for.strip(),
+        "strength": strength,
     }
 
 
@@ -389,6 +402,22 @@ def _normalize_optional(value) -> dict | None:
     if isinstance(value, Mapping):
         return value if _is_normalized(value) else normalize_routing(value)
     raise ValueError("routing must be a mapping, YAML text or None")
+
+
+def missing_rubric_bands(routing) -> list[str]:
+    """The rubric bands no route in ``routing`` names or covers with ``strength``.
+
+    ``routing`` may be a normalized document, a raw mapping or YAML text.
+    Returns the bands of :data:`RUBRIC_BANDS` (``N``, ``X``, ``S``, ``T``), in
+    order, that are neither a route name nor any route's ``strength`` value.
+    """
+    table = _normalize_optional(routing) or {}
+    routes = table.get("routes") or {}
+    covered = set(routes)
+    for entry in routes.values():
+        if isinstance(entry, Mapping):
+            covered.add(str(entry.get("strength") or "").strip())
+    return [band for band in RUBRIC_BANDS if band not in covered]
 
 
 # --------------------------------------------------------------------------- #
@@ -479,6 +508,7 @@ def _concrete(model: str, role: str) -> dict:
         "read_only": False,
         "independent": False,
         "use_for": "",
+        "strength": "",
     }
 
 
@@ -566,13 +596,21 @@ def format_routing_table(routing, *, title: str = "Route bindings") -> str:
     table = resolve_routing(routing=routing)
     source = table.get("path") or "in-memory routing"
     sha = table.get("sha256") or ""
+    strengths = {name: str(entry.get("strength") or "")
+                 for name, entry in table["routes"].items()}
+    bands = any(strengths.values())
+    columns = ["Route", "Model"] + (["Strength"] if bands else []) + [
+        "Effort", "Transport", "Flags", "Use for"]
     lines = [f"**{title}** — `{source}`" + (f" (sha256 `{sha[:12]}`)" if sha else ""), "",
-             "| Route | Model | Effort | Transport | Flags | Use for |",
-             "| --- | --- | --- | --- | --- | --- |"]
+             "| " + " | ".join(columns) + " |",
+             "| " + " | ".join("---" for _ in columns) + " |"]
     for name, entry in sorted(table["routes"].items()):
         flags = ", ".join(_flags(entry)) or "—"
-        lines.append(f"| `{name}` | `{entry['model']}` | {entry['effort']} | "
-                     f"{entry['transport']} | {flags} | {entry['use_for'] or '—'} |")
+        cells = [f"`{name}`", f"`{entry['model']}`"]
+        if bands:
+            cells.append(strengths[name] or "—")
+        cells += [entry["effort"], entry["transport"], flags, entry["use_for"] or "—"]
+        lines.append("| " + " | ".join(cells) + " |")
     defaults = table.get("defaults_by_role") or {}
     if defaults or table.get("default_route"):
         roles = ", ".join(f"`{role}` → `{route}`" for role, route in sorted(defaults.items()))
