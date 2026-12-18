@@ -26,7 +26,6 @@ OTTO LAUNCH — copy all of this block into one new agent session
 Role:        orchestrator
 Workspace:   dev
 Target:      lane-alpha
-Release:     —
 Lane:        lane-alpha
 Model:       modal-deepseek-nf/deepseek-ai/DeepSeek-V4.1-1216
 Appointment: apt-23850f3fcd0b
