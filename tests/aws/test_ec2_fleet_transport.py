@@ -42,7 +42,7 @@ from driver import ec2_fleet_transport as fleet  # noqa: E402
 LAUNCHER_DIR = ROOT / "deploy" / "aws" / "driver"
 INSTANCE_ID = "i-" + "0123456789abcdef0"
 JOB_ID = "0f" * 16
-COMMAND_ID = "1a2b3c4d" + "-0000-4000-8000-000000000000"
+COMMAND_ID = "1a2b3c4d" + "-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
 REPO_URL = "https://example.invalid/otto.git"
 
 # The ARN prefix and the documentation placeholder account are assembled from
