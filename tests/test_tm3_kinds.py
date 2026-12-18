@@ -124,7 +124,8 @@ headings = ["{heading}"]
         inventory = templates.discover_templates(load_workspace(self.root))
         self.assertEqual({name: m.kind for name, m in inventory.items()}, {
             "video": "piece", "shortfall": "gap", "cut": "release",
-            "loop": "project", "marketing": "project", "standard": "project"})
+            "loop": "project", "marketing": "project", "release-train": "project",
+            "standard": "project"})
         video = inventory["video"]
         self.assertEqual(video.commands, ("draft", "outline"))
         self.assertEqual(video.checks, ("pack-shape", "copy"))

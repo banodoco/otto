@@ -1,0 +1,12 @@
+# The optional release train: one change lands across several repositories as
+# one unit. A workspace selects it deliberately for one project pack; a project
+# that selects another template, or none, is unchanged. The manifest document
+# carries the frozen digest, readiness, chokepoints and the owner approval.
+version = 1
+name = "release-train"
+workstream = "guidance/workstreams/release-lane-delivery.md#procedure"
+
+[[documents]]
+path = "manifest.md"
+source = "manifest.md"
+headings = ["Frozen", "Repositories", "Readiness", "Chokepoints", "Approval"]
