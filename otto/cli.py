@@ -1016,6 +1016,41 @@ def _upgrade_inventory(workspace, bundle) -> dict:
     return inventory
 
 
+def _inherited_document(key: str) -> bool:
+    """Inherited operating procedures, never a workspace-owned copy."""
+    return key.startswith(("guidance/", "templates/"))
+
+
+def _heading_digests(text: str) -> list:
+    """Ordered level-2 heading titles with a SHA-256 of each section body."""
+    import hashlib
+    from . import markdown
+
+    digests = []
+    for level, title, _ in markdown.markdown_heading_anchors(text):
+        if level != 2:
+            continue
+        body = markdown.section_by_heading(text, title) or ""
+        digests.append((title, hashlib.sha256(body.encode("utf-8")).hexdigest()))
+    return digests
+
+
+def _heading_changes(before: str, after: str) -> list:
+    """Changed, added or removed sections, each with its own authenticated digest."""
+    old, new = dict(_heading_digests(before)), dict(_heading_digests(after))
+    changes = []
+    for title in [t for t, _ in _heading_digests(before)] + [
+            t for t, _ in _heading_digests(after) if t not in old]:
+        previous, current = old.get(title), new.get(title)
+        if previous == current:
+            continue
+        changes.append({"heading": title,
+                        "status": "changed" if title in old and title in new
+                        else ("added" if title in new else "removed"),
+                        "before_sha256": previous, "after_sha256": current})
+    return changes
+
+
 def _upgrade_changes(before: dict, after: dict, current, proposed) -> list:
     from difflib import unified_diff
 
@@ -1027,10 +1062,22 @@ def _upgrade_changes(before: dict, after: dict, current, proposed) -> list:
                 continue
             change = {"section": section, "key": key, "before": old.get(key), "after": new.get(key)}
             if section == "resources":
-                change["diff"] = list(unified_diff(
-                    current.contents.get(key, "").splitlines(keepends=True),
-                    proposed.contents.get(key, "").splitlines(keepends=True),
-                    fromfile=f"before/{key}", tofile=f"after/{key}", n=2))
+                previous, wanted = current.contents.get(key, ""), proposed.contents.get(key, "")
+                change.update(before_sha256=old.get(key), after_sha256=new.get(key),
+                              inherited=_inherited_document(key), requires_resolution=True,
+                              diff=list(unified_diff(
+                                  previous.splitlines(keepends=True),
+                                  wanted.splitlines(keepends=True),
+                                  fromfile=f"before/{key}", tofile=f"after/{key}", n=2)))
+                if _inherited_document(key):
+                    change["headings"] = _heading_changes(previous, wanted)
+                change["summary"] = (
+                    f"{'inherited procedure' if change['inherited'] else 'resource'} {key} "
+                    f"changed ({str(old.get(key))[:12]} -> {str(new.get(key))[:12]}); "
+                    "review the diff and resolve it explicitly")
+            elif section in ("entry", "manifests"):
+                change["requires_resolution"] = True
+                change["summary"] = f"declaration {section}.{key} changed; resolve it explicitly"
             changes.append(change)
     return changes
 
@@ -1185,12 +1232,18 @@ def _upgrade_command(args) -> int:
             target = proposed.manifests.get(name)
             if not target or any(manifest.get(k) != target.get(k) for k in ("kind", "documents")):
                 raise ValueError(f"incompatible template {name!r} requires a separate record migration")
+    changes = _upgrade_changes(old, new, current, proposed)
     context = {"operation": "upgrade", "before": old, "after": new,
                "previous_resources": str(current.root) if current else None,
                "proposed_resources": str(proposed.root) if proposed else None,
                "declaration": identity, "authority": args.authority,
                "requested_template_version": args.template_version,
-               "changes": _upgrade_changes(old, new, current, proposed),
+               "changes": changes,
+               # Human preview of every inherited procedure a pin bump would
+               # change. Inherited documents are never auto-merged; each needs
+               # an explicit decision before the declaration is rewritten.
+               "inherited_changes": [change["summary"] for change in changes
+                                     if change.get("requires_resolution")],
                "retained_overrides": {
                    key: {"value": setting.value,
                          "default_changed": setting.default != before.config.settings[key].default}
