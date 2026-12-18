@@ -283,12 +283,21 @@ class OperationRecord:
             self.created_at = view.created_at
         if view.started_at:
             self.started_at = view.started_at
-        if view.stop_reason and not self.stop_reason:
+        if view.stop_reason:
+            # The provider's own terminal word is authoritative: ECS echoes the
+            # reason StopTask was given, and the EC2 fleet reports the job's
+            # outcome (``Success``, ``Failed``, ``TimedOut`` …) and no
+            # timestamps at all, so an outcome the fleet did state is never
+            # flattened into the request that asked for the stop.
             self.stop_reason = view.stop_reason
         if view.last_status:
             self.last_status = view.last_status
         if view.stopped_at:
             self.stopped_at = view.stopped_at
+        if view.stopped_at or view.last_status == Status.STOPPED:
+            # A task the provider reports as stopped is stopped, whether or not it
+            # also reports a stop time: the EC2 fleet reports a terminal status
+            # and no timestamps at all.
             self.state = State.STOPPED
         elif view.last_status == Status.STOPPING:
             self.state = State.STOPPING
