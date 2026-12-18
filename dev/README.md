@@ -15,6 +15,7 @@ Start with the [strategy](strategy.md) and [release map](releases/README.md) to 
 - [Agent hosts and boards](projects/agent-hosts-and-boards/plan.md)
 - [Declared transitions](projects/declared-transitions/plan.md)
 - [Declared workspace shapes](projects/declared-workspace-shapes/plan.md)
+- [Live improvement loop](projects/live-improvement-loop/plan.md)
 - [Organisation templates](projects/organisation-templates/plan.md)
 - [Shared GitHub reads](projects/shared-github-reads/plan.md)
 - [Software development template](projects/software-development-template/plan.md)
@@ -29,6 +30,7 @@ Start with the [strategy](strategy.md) and [release map](releases/README.md) to 
 - [Complete the inherited workspace foundation](projects/complete-workspace-foundation/inputs.md#owner-decisions): D1 — Confirm the proposed resolved guidance and skill identity contract, template upgrade behavior, and one focused review before releasing. Owner requested the outcome; detailed implementation and run authority remain pending.
 - [Shared contribution automation](projects/contribution-automation/inputs.md#owner-decisions): D2 — Confirm the live proof repositories, App separation and permissions before enabling any write automation. No production settings, credentials or bypass changes authorized by this plan.
 - [Astrid Dev implementation and fleet qualification](projects/fleet-qualification/inputs.md#owner-decisions): FQ — Confirm the exact AWS candidate, account, size and time limits and teardown owner at M3. Keep adoption separate.
+- [Live improvement loop](projects/live-improvement-loop/inputs.md#owner-decisions): &#42;&#42;IL-5 paid-cloud carve-out.&#42;&#42; Open. IL-5 &#40;AWS EC2 proof offload&#41; is the one element that crosses the offline fence. Options: &#40;a&#41; keep IL-5 offline-only and prove the offload on a local-managed GPU; &#40;b&#41; authorize a bounded EC2 budget for the offload proof. Recommendation: &#40;b&#41; with a per-run cap, because the offload's value is proving &#96;omp-fleet&#96; off the owner's machine. Needs the owner's dated cap before IL-5 starts.
 - [Managed worker retirement](projects/managed-worker-retirement/inputs.md#owner-decisions): RT — Start with observation and ordinary idle drains. Set a maximum lifetime, grace interval, cleanup deadline and cancellation authority for each live pool before enabling expiry.
 - [Managed worker startup](projects/managed-worker-startup/inputs.md#owner-decisions): WS — Limit the first driver to private Linux processes or build a cloud driver immediately. Recommend Linux first, then one provider in qualification.
 - [Reusable release and lane delivery](projects/release-lane-delivery/inputs.md#owner-decisions): D2 — Resolve the minimal shared delivery contract and exact setup/adoption interface at RD-1/RS1, including lane continuation and conditional membership. Recommendation: reuse current primitives; keep product publication and host details as local bindings. Escalate only consequential choices outside the accepted outcome.
