@@ -1,0 +1,506 @@
+"""Pinned CPU image, role bindings and startup checks for the AWS worker (AW-2).
+
+This module is the offline *build the isolated runtime* deliverable. It turns
+the pinned spec in ``image.toml`` into three things an operator can inspect
+before a paid deployment:
+
+1. a **pinned CPU image spec** — an immutable base, a foreign-architecture
+   refusal and four independently pinned runtime components (``omp``, the
+   separately pinned ``watcher``, ``patch`` and ``proof``);
+2. **role bindings** — the four separated identities the checklist asks for
+   (provisioning, task execution, application task, cleanup);
+3. **startup checks** — a worker installs a profile into a clean home and then
+   *refuses* a mismatched revision or access it was not assigned.
+
+It is deliberately offline. It imports only the standard library, never calls
+AWS and never builds, pushes or runs an image. ``install`` writes files into a
+caller-supplied home directory; ``check_startup`` reads them back. The focused
+proof in ``tests/aws/test_image.py`` installs the pinned profile twice in
+disposable temporary homes, once per profile, with sockets blocked.
+
+The Astrid installer fixture that FQ-1 owns (``Astrid env/install.sh``,
+``env/dev/omp-issue.sh`` and Otto ``tests/fleet/test_astrid_start.py``) is
+**not yet in this repository**. AW-2 therefore ships its own offline profile
+installer and home fixture as the contract FQ-1's installer must satisfy: an
+installation is a ``profile.json`` receipt plus one pinned file per component,
+and the startup check below is the seam. No image is faked.
+
+See ``README.md`` next to this file for the checklist mapping.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import tomllib
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Mapping, Sequence
+
+# The build never touches AWS. This flag is asserted by the tests so that a
+# future edit cannot quietly turn the offline definition into a live caller.
+MODE = "offline"
+
+# Runtime components, each pinned independently. The watcher is separate from
+# the runtime on purpose: an unavailable watcher must fail the startup check on
+# its own, not ride along with ``omp``.
+COMPONENTS = ("omp", "watcher", "patch", "proof")
+
+# The four separated identities from the checklist's "Before apply" step 4.
+ROLE_NAMES = ("provisioning", "task-execution", "application", "cleanup")
+
+# The accelerator this image is reviewed for. Anything else is a different
+# image with its own review.
+CPU = "cpu"
+
+# Exact ``MAJOR.MINOR.PATCH`` pins only. A floating tag, a range or a channel
+# name is refused before an installation is trusted.
+EXACT_PIN = re.compile(r"^\d+\.\d+\.\d+$")
+
+# Digest shape shared with the AW-1 planner.
+DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
+
+# Where an installation lives inside a home, mirroring the Astrid convention.
+MANAGED_DIR = Path(".astrid/managed")
+MANIFEST_NAME = "profile.json"
+COMPONENT_DIR = "components"
+
+# The home the worker owns inside the image.
+DEFAULT_HOME = "/home/worker"
+
+
+@dataclass(frozen=True)
+class Finding:
+    """A single spec, role or startup failure or advisory note."""
+
+    code: str
+    field: str
+    message: str
+
+    def __str__(self) -> str:  # pragma: no cover - trivial
+        return f"[{self.code}] {self.field}: {self.message}"
+
+
+class ImageRejected(Exception):
+    """Raised when the spec or an install is refused."""
+
+    def __init__(self, findings: Sequence[Finding]):
+        self.findings = list(findings)
+        super().__init__("; ".join(f.code for f in self.findings))
+
+    @property
+    def codes(self) -> set[str]:
+        return {f.code for f in self.findings}
+
+
+def _text(value: Any) -> str:
+    """Return a stripped string for a scalar, or "" for anything else."""
+
+    if isinstance(value, str):
+        return value.strip()
+    return ""
+
+
+def _mapping(value: Any) -> Mapping[str, Any]:
+    return value if isinstance(value, Mapping) else {}
+
+
+def _sequence(value: Any) -> Sequence[Any]:
+    if isinstance(value, (list, tuple)):
+        return value
+    return ()
+
+
+def default_spec_path() -> Path:
+    return Path(__file__).resolve().with_name("image.toml")
+
+
+def load_spec(path: str | Path | None = None) -> dict[str, Any]:
+    """Load the pinned spec from ``path`` (default: next to this module)."""
+
+    resolved = Path(path) if path is not None else default_spec_path()
+    spec = tomllib.loads(Path(resolved).read_text(encoding="utf-8"))
+    rejections = validate_spec(spec)
+    if rejections:
+        raise ImageRejected(rejections)
+    return spec
+
+
+def validate_spec(spec: Mapping[str, Any]) -> list[Finding]:
+    """Validate the pinned spec. Never raises for a malformed spec."""
+
+    findings: list[Finding] = []
+    if not isinstance(spec, Mapping):
+        return [Finding("spec.invalid", "<root>", "spec must be a mapping")]
+
+    if _text(spec.get("base")).endswith(":latest") or not _text(spec.get("base")):
+        findings.append(
+            Finding("base.floating", "base", "base image must be named and not a floating tag")
+        )
+    if not DIGEST.fullmatch(_text(spec.get("base_digest"))):
+        findings.append(
+            Finding("base.digest_missing", "base_digest", "an immutable base digest is required")
+        )
+    if _text(spec.get("arch")) != "x86_64":
+        findings.append(
+            Finding("arch.unsupported", "arch", "the initial trial is pinned to x86_64")
+        )
+    if _text(spec.get("accelerator")) != CPU:
+        findings.append(
+            Finding("accelerator.unsupported", "accelerator", "the initial trial is CPU only")
+        )
+    if not _text(spec.get("worker_user")) or _text(spec.get("worker_user")) == "root":
+        findings.append(
+            Finding("worker_user.unsafe", "worker_user", "the worker must run as a non-root user")
+        )
+
+    profiles = _mapping(spec.get("profiles"))
+    if not profiles:
+        findings.append(Finding("profile.missing", "profiles", "at least one profile is required"))
+    for name, raw in profiles.items():
+        profile = _mapping(raw)
+        if not _text(profile.get("workspace")):
+            findings.append(
+                Finding("profile.workspace_missing", f"profiles.{name}.workspace",
+                        "a profile must name its workspace")
+            )
+        for component in COMPONENTS:
+            pin = _text(profile.get(component))
+            if not EXACT_PIN.fullmatch(pin):
+                findings.append(
+                    Finding(
+                        "pin.floating",
+                        f"profiles.{name}.{component}",
+                        f"'{component}' must carry an exact MAJOR.MINOR.PATCH pin, not '{pin}'",
+                    )
+                )
+
+    for finding in validate_roles(spec):
+        findings.append(finding)
+    return findings
+
+
+def validate_roles(spec: Mapping[str, Any]) -> list[Finding]:
+    """Validate the four separated role bindings and their scopes."""
+
+    findings: list[Finding] = []
+    roles = _mapping(spec.get("roles"))
+
+    for name in ROLE_NAMES:
+        if name not in roles:
+            findings.append(Finding("role.missing", f"roles.{name}", f"role '{name}' is required"))
+
+    principals = [_text(_mapping(roles.get(name)).get("principal")) for name in ROLE_NAMES]
+    if any(principals) and len(set(p for p in principals if p)) != len([p for p in principals if p]):
+        findings.append(
+            Finding("role.not_separated", "roles", "each role must have a distinct identity")
+        )
+
+    provisioning = set(_sequence(_mapping(roles.get("provisioning")).get("actions")))
+    cleanup = set(_sequence(_mapping(roles.get("cleanup")).get("actions")))
+    application = _sequence(_mapping(roles.get("application")).get("actions"))
+
+    for name in ROLE_NAMES:
+        actions = _sequence(_mapping(roles.get(name)).get("actions"))
+        if any("*" in _text(action) for action in actions):
+            findings.append(
+                Finding("role.wildcard", f"roles.{name}.actions",
+                        f"role '{name}' must not grant a wildcard action")
+            )
+
+    escalated = sorted(set(application) & (provisioning | cleanup))
+    if escalated:
+        findings.append(
+            Finding(
+                "role.escalated",
+                "roles.application.actions",
+                "the application task role carries provisioning or cleanup actions: "
+                + ", ".join(escalated),
+            )
+        )
+    return findings
+
+
+def render_build(spec: Mapping[str, Any], profile: str) -> str:
+    """Render the pinned image recipe for ``profile`` as a Dockerfile text."""
+
+    profiles = _mapping(spec.get("profiles"))
+    entry = _mapping(profiles.get(profile))
+    if profile not in profiles:
+        raise ImageRejected([Finding("profile.unknown", "profile", f"unknown profile '{profile}'")])
+
+    lines = [
+        "# Rendered from deploy/aws/image/image.toml (AW-2).",
+        "# Offline artefact for review; not built here.",
+        f"FROM {_text(spec.get('base'))}@{_text(spec.get('base_digest'))}",
+        f'LABEL org.banodoco.astrid.schema="{spec.get("schema")}"',
+        f'LABEL org.banodoco.astrid.profile="{profile}"',
+        f'LABEL org.banodoco.astrid.arch="{_text(spec.get("arch"))}"',
+        f'LABEL org.banodoco.astrid.accelerator="{_text(spec.get("accelerator"))}"',
+        "ENV "
+        + " \\\n    ".join(
+            [f'ASTRID_MANAGED_PROFILE="{profile}"']
+            + [f'ASTRID_{c.upper()}_PIN="{_text(entry.get(c))}"' for c in COMPONENTS]
+        ),
+        f'USER {_text(spec.get("worker_user"))}',
+        f"COPY --chown={_text(spec.get('worker_user'))} managed/ "
+        f"{DEFAULT_HOME}/{MANAGED_DIR.as_posix()}/",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def _component_text(component: str, pin: str) -> str:
+    return (
+        "#!/usr/bin/env bash\n"
+        "# managed by deploy/aws/image (AW-2); generated, do not edit by hand.\n"
+        f"# component: {component}\n"
+        f"revision: {pin}\n"
+    )
+
+
+def read_revision(path: Path) -> str:
+    """Return the ``revision:`` line recorded in a component file, or ""."""
+
+    if not path.is_file():
+        return ""
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.startswith("revision:"):
+            return line.split(":", 1)[1].strip()
+    return ""
+
+
+def profile_dir(home: str | Path) -> Path:
+    return Path(home) / MANAGED_DIR
+
+
+def read_manifest(home: str | Path) -> dict[str, Any] | None:
+    """Return the installed profile receipt for ``home``, or ``None``."""
+
+    path = profile_dir(home) / MANIFEST_NAME
+    if not path.is_file():
+        return None
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def install(profile: str, home: str | Path, spec: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """Install ``profile`` into ``home`` and return the profile receipt.
+
+    Idempotent: re-running writes identical bytes. This only prepares a clean
+    home; it builds no image and calls no provider.
+    """
+
+    resolved = spec if spec is not None else load_spec()
+    profiles = _mapping(resolved.get("profiles"))
+    if profile not in profiles:
+        raise ImageRejected([Finding("profile.unknown", "profile", f"unknown profile '{profile}'")])
+
+    rejections = validate_spec(resolved)
+    if rejections:
+        raise ImageRejected(rejections)
+
+    entry = _mapping(profiles[profile])
+    target = profile_dir(home)
+    components = target / COMPONENT_DIR
+    components.mkdir(parents=True, exist_ok=True)
+
+    pins = {component: _text(entry.get(component)) for component in COMPONENTS}
+    for component, pin in pins.items():
+        (components / component).write_text(_component_text(component, pin), encoding="utf-8")
+
+    manifest = {
+        "schema": int(resolved.get("schema", 1)),
+        "profile": profile,
+        "workspace": _text(entry.get("workspace")),
+        "arch": _text(resolved.get("arch")),
+        "accelerator": _text(resolved.get("accelerator")),
+        "base_digest": _text(resolved.get("base_digest")),
+        "components": pins,
+    }
+    (target / MANIFEST_NAME).write_text(
+        json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    return manifest
+
+
+def check_startup(
+    profile: str,
+    home: str | Path,
+    *,
+    run: Mapping[str, Any],
+    assigned: Sequence[Mapping[str, Any]],
+    spec: Mapping[str, Any] | None = None,
+) -> list[Finding]:
+    """Check an installed profile against the spec and the run's assignment.
+
+    ``run`` is the launch binding ``{workspace, assignment, generation}`` (and
+    an optional ``accelerator``). ``assigned`` lists the bindings the
+    application task role was granted. Returns every failure; an empty list
+    means the worker is eligible for work.
+    """
+
+    resolved = spec if spec is not None else load_spec()
+    findings: list[Finding] = []
+    profiles = _mapping(resolved.get("profiles"))
+    entry = _mapping(profiles.get(profile))
+    if profile not in profiles:
+        return [Finding("profile.unknown", "profile", f"unknown profile '{profile}'")]
+
+    manifest = read_manifest(home)
+    if manifest is None:
+        return [Finding("install.missing", "install", f"no installed profile in '{home}'")]
+
+    if _text(manifest.get("profile")) != profile:
+        findings.append(
+            Finding("profile.mismatch", "profile", f"installed '{manifest.get('profile')}'")
+        )
+    if _text(manifest.get("arch")) != _text(resolved.get("arch")):
+        findings.append(
+            Finding("arch.mismatch", "arch", f"installed '{manifest.get('arch')}'")
+        )
+    if _text(resolved.get("accelerator")) != CPU or _text(manifest.get("accelerator")) != CPU:
+        findings.append(
+            Finding("accelerator.unsupported", "accelerator", "the image is CPU only")
+        )
+    requested = _text(run.get("accelerator")) or CPU
+    if requested != CPU:
+        findings.append(
+            Finding("accelerator.unsupported", "run.accelerator", f"'{requested}' is not allowed")
+        )
+
+    installed_pins = _mapping(manifest.get("components"))
+    components_dir = profile_dir(home) / COMPONENT_DIR
+    for component in COMPONENTS:
+        expected = _text(entry.get(component))
+        if _text(installed_pins.get(component)) != expected:
+            findings.append(
+                Finding("pin.mismatch", f"components.{component}",
+                        f"receipt records '{installed_pins.get(component)}', expected '{expected}'")
+            )
+        actual = read_revision(components_dir / component)
+        if not actual:
+            findings.append(
+                Finding("component.missing", f"components.{component}",
+                        f"'{component}' is not installed")
+            )
+        elif actual != expected:
+            findings.append(
+                Finding("pin.mismatch", f"components.{component}",
+                        f"'{component}' installed at '{actual}', expected '{expected}'")
+            )
+
+    for finding in validate_roles(resolved):
+        findings.append(finding)
+
+    workspace = _text(entry.get("workspace"))
+    if _text(run.get("workspace")) != workspace:
+        findings.append(
+            Finding("workspace.mismatch", "run.workspace",
+                    f"image profile serves '{workspace}', run named '{run.get('workspace')}'")
+        )
+
+    findings.extend(_check_assignment(run, assigned))
+    return findings
+
+
+def _check_assignment(
+    run: Mapping[str, Any], assigned: Sequence[Mapping[str, Any]]
+) -> list[Finding]:
+    """Refuse access the task role was not assigned, distinguishing staleness."""
+
+    workspace = _text(run.get("workspace"))
+    assignment = _text(run.get("assignment"))
+    generation = _text(run.get("generation"))
+
+    same_scope = [
+        grant
+        for grant in assigned
+        if _text(grant.get("workspace")) == workspace
+        and _text(grant.get("assignment")) == assignment
+    ]
+    if not same_scope:
+        return [
+            Finding(
+                "binding.unassigned",
+                "run.assignment",
+                f"'{workspace}/{assignment}' is not assigned to this task role",
+            )
+        ]
+    if not any(_text(grant.get("generation")) == generation for grant in same_scope):
+        return [
+            Finding(
+                "binding.stale_generation",
+                "run.generation",
+                f"generation '{generation}' is not the assigned holder",
+            )
+        ]
+    return []
+
+
+def is_ready(findings: Sequence[Finding]) -> bool:
+    return not findings
+
+
+def render_report(profile: str, findings: Sequence[Finding]) -> str:
+    if not findings:
+        return f"{profile}: eligible for work"
+    lines = [f"{profile}: refused ({len(findings)} finding(s))"]
+    lines.extend(f"  {finding}" for finding in findings)
+    return "\n".join(lines)
+
+
+def _parse_grant(text: str) -> dict[str, str]:
+    parts = text.split(":")
+    if len(parts) != 3:
+        raise argparse.ArgumentTypeError("grant must be WORKSPACE:ASSIGNMENT:GENERATION")
+    return {"workspace": parts[0], "assignment": parts[1], "generation": parts[2]}
+
+
+def main(argv: Sequence[str] | None = None) -> int:  # pragma: no cover - via subprocess
+    parser = argparse.ArgumentParser(
+        prog="image",
+        description="Pinned CPU image, role bindings and startup checks (AW-2, offline).",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    render = sub.add_parser("render", help="render the pinned image recipe")
+    render.add_argument("--profile", required=True)
+    render.add_argument("--spec")
+
+    build = sub.add_parser("install", help="install a profile into a clean home")
+    build.add_argument("--profile", required=True)
+    build.add_argument("--home", required=True)
+    build.add_argument("--spec")
+
+    check = sub.add_parser("check", help="run the startup checks for an installed profile")
+    check.add_argument("--profile", required=True)
+    check.add_argument("--home", required=True)
+    check.add_argument("--workspace", required=True)
+    check.add_argument("--assignment", required=True)
+    check.add_argument("--generation", required=True)
+    check.add_argument("--grant", action="append", type=_parse_grant, default=[])
+    check.add_argument("--spec")
+
+    args = parser.parse_args(argv)
+    spec = load_spec(args.spec) if getattr(args, "spec", None) else load_spec()
+
+    if args.command == "render":
+        print(render_build(spec, args.profile))
+        return 0
+    if args.command == "install":
+        install(args.profile, args.home, spec)
+        print(f"installed {args.profile} into {args.home}")
+        return 0
+
+    run = {
+        "workspace": args.workspace,
+        "assignment": args.assignment,
+        "generation": args.generation,
+    }
+    findings = check_startup(args.profile, args.home, run=run, assigned=args.grant, spec=spec)
+    print(render_report(args.profile, findings))
+    return 0 if is_ready(findings) else 2
+
+
+if __name__ == "__main__":  # pragma: no cover - exercised via subprocess
+    raise SystemExit(main())
