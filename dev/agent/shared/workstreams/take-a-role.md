@@ -21,7 +21,7 @@ The request, [role directory](../../README.md), relevant brief, current holder a
 
 ## Procedure
 
-1. Match the named project or lane to its release and check for a stop or transfer. If you were handed an `otto launch` appointment, redeem it first (`otto claim --appointment <id>`) — its CLAIM receipt is the custody the assignment resolves into — and read only the role guidance the claim itself needs before doing so. If no assignment exists, ask the requester for the outcome and responsibility.
+1. Match the named project or lane to its release and check for a stop or transfer. If you were handed an `otto launch` appointment, redeem it first (`otto claim --appointment <id>`) — its CLAIM receipt is the custody the assignment resolves into — and make no tool call before redemption: use only guidance already supplied. If no assignment exists, ask the requester for the outcome and responsibility.
 2. Open the role and follow Taking this role. Distinguish offering advice from accepting custody. A role description cannot appoint its reader.
 3. For a change of holder, reconcile [in-flight work](hand-over.md) and confirm transfer before writing. A creator uses [Start a session](start-session.md).
 
