@@ -14,7 +14,8 @@ from .workstreams import render_workstreams, search_workstreams
 from .pipelines import list_pipelines, show_pipeline
 from .skills.builder import build_packages
 from .skills.installer import install_packages
-from .templates import ORGANISATION_CATALOGUE, PACKAGE_ROOT, organisation_selection, workspace_files
+from .templates import (ORGANISATION_CATALOGUE, PACKAGE_ROOT, create_project,
+                        organisation_selection, workspace_files)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -31,17 +32,26 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--root", type=Path, default=Path.cwd(), help="workspace root")
     commands = parser.add_subparsers(dest="command")
 
-    new = commands.add_parser("new", help="create a starter workspace")
-    new.add_argument("directory", type=Path)
+    new = commands.add_parser("new", help="create a starter workspace, or a project pack inside one")
+    new.add_argument("directory", type=Path,
+                     help="new workspace directory, or the literal 'project' to create a project pack")
+    new.add_argument("slug", nargs="?",
+                     help="project slug, required after the literal 'project' "
+                          "(written to <pack root>/<slug>)")
     new.add_argument("--name", help="workspace name (lowercase kebab-case)")
     new.add_argument("--template", metavar="NAME",
-                     help="select an organisation template (default: none). Shipped: "
-                     + ", ".join(ORGANISATION_CATALOGUE))
+                     help="workspace mode: select an organisation template (default: none); "
+                          "project mode: select a discovered project template (default: standard). "
+                          "Shipped organisations: " + ", ".join(ORGANISATION_CATALOGUE))
     new.add_argument("--without-vision", action="store_true", help="omit the structured vision scaffold")
     new.add_argument("--repo-root", type=Path, help="existing Git repository root for a fresh nested workspace")
     new.add_argument("--pin-commit", help="exact Otto commit for a new workspace declaration")
     new.add_argument("--pin-tag", help="matching Otto release tag")
     new.add_argument("--ci", action="store_true", help="propose root CI using a verified release pin")
+    new.add_argument("--title", metavar="TEXT", help="project mode: project title (default: the slug)")
+    new.add_argument("--root", type=Path, default=argparse.SUPPRESS,
+                     help="project mode: existing workspace root declaring the pack root "
+                          "(default: the working directory)")
     new_mode = new.add_mutually_exclusive_group()
     new_mode.add_argument("--preview", action="store_true", help="show exact proposed files without creating the workspace")
     new_mode.add_argument("--apply", metavar="PREVIEW_ID", help="require an exact earlier preview")
@@ -1311,6 +1321,40 @@ def _setup_command(args) -> int:
     return int(bool(result["refusals"]))
 
 
+_PROJECT_MODE = "project"
+# Workspace creation options a project pack cannot honour. Silently ignoring one
+# would make a preview write or a pin quietly inert.
+_WORKSPACE_ONLY_OPTIONS = (
+    ("name", "--name"), ("without_vision", "--without-vision"),
+    ("repo_root", "--repo-root"), ("pin_commit", "--pin-commit"),
+    ("pin_tag", "--pin-tag"), ("ci", "--ci"),
+    ("preview", "--preview"), ("apply", "--apply"),
+)
+
+
+def _new_project(args) -> int:
+    """Create one project pack inside an existing workspace, or refuse cleanly.
+
+    The workspace supplies the declared pack root and locator; every creation
+    refusal belongs to ``create_project`` and precedes any write.
+    """
+    refused = [option for attribute, option in _WORKSPACE_ONLY_OPTIONS
+               if getattr(args, attribute, None)]
+    if refused:
+        raise ValueError("workspace creation option(s) do not apply to a project pack: "
+                         + ", ".join(refused))
+    if not args.slug:
+        raise ValueError("project creation needs its slug: "
+                         "otto new project <slug> [--template standard|loop]")
+    root = getattr(args, "root", None) or Path.cwd()
+    if not (root / "otto.toml").is_file():
+        raise ValueError(f"project creation requires a workspace declaring otto.toml: {root}")
+    template = args.template or "standard"
+    target = create_project(load_workspace(root), args.slug, template=template, title=args.title)
+    print(f"Created project {args.slug} from the {template} template: {target}")
+    return 0
+
+
 def _new_workspace(directory: Path, name: str | None, *, vision: bool = True,
                    template: str | None = None,
                    preview_only: bool = False, preview_id: str | None = None,
@@ -2162,6 +2206,11 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--base and one of --event or --body-file must be supplied together")
     try:
         if args.command == "new":
+            if args.directory == Path(_PROJECT_MODE):
+                return _new_project(args)
+            if args.slug is not None or args.title is not None:
+                raise ValueError("a project pack takes the literal 'project' first: "
+                                 "otto new project <slug> [--template standard|loop]")
             return _new_workspace(args.directory, args.name, vision=not args.without_vision,
                                   template=args.template,
                                   preview_only=args.preview, preview_id=args.apply,
