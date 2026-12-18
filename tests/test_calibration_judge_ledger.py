@@ -10,6 +10,7 @@ from __future__ import annotations
 import functools
 import json
 import os
+import sqlite3
 import subprocess
 import tempfile
 import unittest
@@ -86,6 +87,7 @@ def omp_stream(
     stop_reason: str = "stop",
     tools=(),
     malformed: bool = False,
+    usage: dict | None = None,
     raw_text: str | None = None,
 ) -> str:
     lines = [json.dumps({"type": "session", "version": 3}), json.dumps({"type": "agent_start"})]
@@ -104,6 +106,7 @@ def omp_stream(
                     "provider": provider,
                     "model": model,
                     "stopReason": stop_reason,
+                    "usage": usage if usage is not None else {},
                 },
             }
         )
@@ -483,12 +486,12 @@ class JudgeSandboxTest(JudgeTestCase):
             return (["/FAKE/SANDBOX"], None)
 
         judge_module._invoke_judge_omp = _invoke
-        os.environ["OTTO_HOST_SECRET"] = "must-not-leak"
-        try:
-            with mock.patch.object(sandbox_module, "judge_sandbox", _fake_sandbox):
-                judge_module.run_judge(blind, model=SELECTOR, out=self.tmp / "judge.json")
-        finally:
-            del os.environ["OTTO_HOST_SECRET"]
+        # An unmapped selector resolves no host catalog: this asserts the *clean*
+        # environment, not what this machine's catalog happens to define.
+        with mock.patch.dict(os.environ, {"OTTO_HOST_SECRET": "must-not-leak",
+                                          "REPLAY_MODELS_YML": str(self.tmp / "no-catalog.yml")}), \
+                mock.patch.object(sandbox_module, "judge_sandbox", _fake_sandbox):
+            judge_module.run_judge(blind, model=SELECTOR, out=self.tmp / "judge.json")
 
         self.assertEqual(captured["command"][0], "/FAKE/SANDBOX")
         self.assertTrue(seen["live"])
@@ -515,6 +518,105 @@ class JudgeSandboxTest(JudgeTestCase):
         with mock.patch.object(sandbox_module, "judge_sandbox", _fake_sandbox):
             judge_module.run_judge(blind, model=SELECTOR, out=self.tmp / "judge.json")
         self.assertEqual(Path(seen["tree"]).resolve(), (blind / "b-0001" / "tree").resolve())
+
+
+# --------------------------------------------------------------------------- #
+# the judge's own route
+# --------------------------------------------------------------------------- #
+
+OPUS_SELECTOR = "aws/us.anthropic.claude-opus-5-5"
+
+
+class JudgeAgentDirTest(JudgeTestCase):
+    """A sandboxed judge resolves its own route from the agent dir it is given."""
+
+    def _capture(self, **stream_kwargs):
+        """Patch the OMP call, returning what the agent dir and env held at the time."""
+
+        seen: dict = {}
+
+        def _invoke(command, prompt, cwd, timeout, env=None, **_kwargs):
+            agent_dir = Path(env["PI_CODING_AGENT_DIR"])
+            seen["agent_dir"] = agent_dir
+            seen["config"] = (agent_dir / "config.yml").read_text(encoding="utf-8")
+            seen["models"] = (agent_dir / "models.yml").read_text(encoding="utf-8")
+            seen["env"] = dict(env)
+            return {"code": 0, "stdout": omp_stream(GOOD_VERDICT, **stream_kwargs),
+                    "stderr": "", "timeout": False}
+
+        judge_module._invoke_judge_omp = _invoke
+        return seen
+
+    def _run(self, blind: Path, model: str, **kwargs) -> dict:
+        out = Path(kwargs.pop("out", self.tmp / "judge.json"))
+        with mock.patch.object(sandbox_module, "judge_sandbox",
+                               lambda home, tree, **rest: ([], None)), \
+                mock.patch.dict(os.environ, kwargs.pop("env", {})):
+            return judge_module.run_judge(blind, model=model, thinking="high", out=out)
+
+    def test_a_built_in_arm_writes_its_route_into_the_agent_directory(self) -> None:
+        blind = make_blind_dir(self.tmp)
+        seen = self._capture(provider="aws", model="us.anthropic.claude-opus-5-5")
+        result = self._run(blind, OPUS_SELECTOR,
+                           env={"REPLAY_AWS_API_KEY": "ABSK-test-token",
+                                "AWS_REGION": "us-east-1"})
+
+        self.assertNotEqual(seen["agent_dir"], Path.home() / ".omp" / "agent")
+        self.assertIn(OPUS_SELECTOR, seen["config"])
+        self.assertIn("aws:", seen["models"])
+        self.assertIn("us.anthropic.claude-opus-5-5", seen["models"])
+        self.assertIn("apiKey: REPLAY_PROVIDER_KEY", seen["models"])
+        self.assertEqual(seen["env"]["REPLAY_PROVIDER_KEY"], "ABSK-test-token")
+        self.assertEqual(seen["env"]["PI_CODING_AGENT_DIR"], str(seen["agent_dir"]))
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["verdict"]["b-0001"]["ship"], "yes")
+        self.assertEqual(judge_module._arm_for_selector("opus"), "opus",
+                         "a bare arm name names its own route")
+        self.assertEqual(judge_module._arm_for_selector(OPUS_SELECTOR), "opus")
+
+    def test_a_catalog_only_selector_is_mirrored_with_its_key_by_name(self) -> None:
+        block = {
+            "baseUrl": "https://openrouter.example/v1",
+            "api": "openai-completions",
+            "apiKey": "sk-live-secret",
+            "models": [
+                {"id": "anthropic/claude-sonnet", "name": "Claude Sonnet", "reasoning": True},
+                {"id": "other/model", "name": "Other"},
+            ],
+        }
+        for name, text in (("catalog.yml", _catalog_yaml_for(block)),
+                           ("catalog.json", json.dumps({"providers": {"openrouter": block}}))):
+            with self.subTest(catalog=name):
+                catalog = self.tmp / name
+                catalog.write_text(text, encoding="utf-8")
+                self.tmp_run = self.tmp / name.replace(".", "-")
+                self.tmp_run.mkdir()
+                blind = make_blind_dir(self.tmp_run)
+                seen = self._capture()
+                self._run(blind, SELECTOR, out=self.tmp_run / "judge.json",
+                          env={"REPLAY_MODELS_YML": str(catalog)})
+
+                self.assertIn("openrouter", seen["models"])
+                self.assertIn("anthropic/claude-sonnet", seen["models"])
+                self.assertIn("REPLAY_PROVIDER_KEY", seen["models"])
+                self.assertNotIn("other/model", seen["models"], "only the judged model is mirrored")
+                self.assertNotIn("sk-live-secret", seen["models"], "no key is ever written down")
+                self.assertEqual(seen["env"]["REPLAY_PROVIDER_KEY"], "sk-live-secret")
+
+
+def _catalog_yaml_for(block: dict) -> str:
+    """The same catalog as OMP writes it on a host that emits YAML."""
+
+    lines = ["providers:", "  openrouter:"]
+    for key in ("baseUrl", "api", "apiKey"):
+        lines.append(f"    {key}: {block[key]}")
+    lines.append("    models:")
+    for entry in block["models"]:
+        lines.append(f"      - id: {entry['id']}")
+        lines.append(f"        name: {entry['name']}")
+        if entry.get("reasoning"):
+            lines.append("        reasoning: true")
+    return "\n".join(lines) + "\n"
 
 
 # --------------------------------------------------------------------------- #
@@ -1145,7 +1247,7 @@ class SynthesisTest(unittest.TestCase):
             self.assertEqual(len(self.calls), 2)
 
 
-def _stream(text: str) -> str:
+def _stream(text: str, *, usage: dict | None = None) -> str:
     return "\n".join(
         [
             json.dumps({"type": "session"}),
@@ -1158,11 +1260,679 @@ def _stream(text: str) -> str:
                         "model": MODEL,
                         "provider": PROVIDER,
                         "stopReason": "stop",
+                        "usage": usage if usage is not None else {},
                     },
                 }
             ),
         ]
     )
+
+#: OMP usage exactly as a real turn reports it.
+USAGE = {"input": 1_000, "output": 200, "cacheRead": 50, "cacheWrite": 10, "reasoningTokens": 7}
+
+ZERO_TOKENS = {key: 0 for key in judge_module.TOKEN_KEYS}
+
+
+def _price_per_million(selector: str, tokens: dict) -> float | None:
+    """A deterministic stand-in for the arm table: $1 per input, $2 per output token."""
+    if selector != SELECTOR:
+        return None
+    return round((tokens.get("input", 0) * 1.0 + tokens.get("output", 0) * 2.0) / 1_000_000, 6)
+
+
+# --------------------------------------------------------------------------- #
+# Judge token and USD accounting
+# --------------------------------------------------------------------------- #
+
+
+class ParseUsageTest(unittest.TestCase):
+    def test_usage_is_summed_across_every_assistant_message(self) -> None:
+        parsed = judge_module.parse_omp_json_stream(
+            omp_stream(GOOD_VERDICT, usage=USAGE) + omp_stream(GOOD_VERDICT, usage=USAGE)
+        )
+        self.assertEqual(len(parsed["messages"]), 2)
+        self.assertEqual(parsed["tokens"], {key: value * 2 for key, value in USAGE.items()})
+
+    def test_a_turn_that_reported_no_usage_counts_as_zero(self) -> None:
+        parsed = judge_module.parse_omp_json_stream(omp_stream(GOOD_VERDICT))
+        self.assertEqual(parsed["tokens"], ZERO_TOKENS)
+
+
+class SummarizeUsageTest(unittest.TestCase):
+    def test_priced_records_sum(self) -> None:
+        usage = judge_module.summarize_usage(
+            [
+                {"judge_tokens": dict(USAGE), "judge_cost_usd": 0.001},
+                {"judge_tokens": dict(USAGE), "judge_cost_usd": 0.002},
+            ]
+        )
+        self.assertEqual(usage["tokens"], {key: value * 2 for key, value in USAGE.items()})
+        self.assertAlmostEqual(usage["cost_usd"], 0.003)
+        self.assertTrue(usage["cost_known"])
+
+    def test_one_unobserved_or_unpriced_record_makes_the_sum_unknown(self) -> None:
+        usage = judge_module.summarize_usage(
+            [
+                {"judge_tokens": dict(USAGE), "judge_cost_usd": 0.001},
+                {"judge_tokens": None, "judge_cost_usd": None},
+            ]
+        )
+        # The observed tokens are still reported; the money is not guessed at.
+        self.assertEqual(usage["tokens"], USAGE)
+        self.assertIsNone(usage["cost_usd"])
+        self.assertFalse(usage["cost_known"])
+
+    def test_unpriced_cost_alone_makes_the_sum_unknown(self) -> None:
+        usage = judge_module.summarize_usage([{"judge_tokens": dict(USAGE), "judge_cost_usd": None}])
+        self.assertEqual(usage["tokens"], USAGE)
+        self.assertIsNone(usage["cost_usd"])
+        self.assertFalse(usage["cost_known"])
+
+    def test_no_records_is_not_a_known_zero(self) -> None:
+        usage = judge_module.summarize_usage([])
+        self.assertEqual(usage["tokens"], ZERO_TOKENS)
+        self.assertIsNone(usage["cost_usd"])
+        self.assertFalse(usage["cost_known"])
+
+
+class JudgePricingSeamTest(unittest.TestCase):
+    def test_judge_pricing_delegates_to_the_arm_table(self) -> None:
+        from otto.calibration import providers
+
+        arm = next(name for name, spec in providers.ARMS.items() if spec.cost)
+        selector = f"{providers.ARMS[arm].provider}/{providers.ARMS[arm].model}"
+        tokens = {"input": 1_000_000, **{key: 0 for key in judge_module.TOKEN_KEYS if key != "input"}}
+        self.assertEqual(
+            judge_module.estimate_cost_for_selector(selector, tokens),
+            providers.estimate_cost_for_selector(selector, tokens),
+        )
+        self.assertIsNotNone(judge_module.estimate_cost_for_selector(selector, tokens))
+        # An unknown selector is unpriced, never free.
+        self.assertIsNone(judge_module.estimate_cost_for_selector("nobody/nowhere", tokens))
+
+
+class JudgeUsageTest(JudgeTestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        patcher = mock.patch.object(judge_module, "estimate_cost_for_selector", _price_per_million)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _reader(self, answers):
+        remaining = list(answers)
+
+        def _read(_prompt: str) -> str:
+            return remaining.pop(0) if remaining else ""
+
+        return _read
+
+    def test_a_completed_turn_records_its_tokens_and_usd(self) -> None:
+        blind = make_blind_dir(self.tmp, blind_ids=("b-0001", "b-0002"))
+        self.fake_invoke(GOOD_VERDICT, usage=USAGE)
+        out = self.tmp / "judge.json"
+        result = judge_module.run_judge(blind, model=SELECTOR, out=out)
+        for blind_id in ("b-0001", "b-0002"):
+            record = result["packets"][blind_id]
+            self.assertEqual(record["judge_tokens"], USAGE)
+            self.assertAlmostEqual(record["judge_cost_usd"], 1400 / 1_000_000)
+        usage = result["judge_usage"]
+        self.assertEqual(usage["tokens"], {key: value * 2 for key, value in USAGE.items()})
+        self.assertAlmostEqual(usage["cost_usd"], 2800 / 1_000_000)
+        self.assertTrue(usage["cost_known"])
+        # The rollup is written beside the verdicts it was computed from.
+        self.assertEqual(json.loads(out.read_text())["judge_usage"], usage)
+
+    def test_an_unpriced_judge_reports_no_cost_but_keeps_its_tokens(self) -> None:
+        blind = make_blind_dir(self.tmp)
+        self.fake_invoke(GOOD_VERDICT, usage=USAGE)
+        with mock.patch.object(
+            judge_module, "estimate_cost_for_selector", lambda selector, tokens: None
+        ):
+            result = judge_module.run_judge(blind, model=SELECTOR, out=self.tmp / "judge.json")
+        record = result["packets"]["b-0001"]
+        self.assertEqual(record["judge_tokens"], USAGE)
+        self.assertIsNone(record["judge_cost_usd"])
+        self.assertIsNone(result["judge_usage"]["cost_usd"])
+        self.assertFalse(result["judge_usage"]["cost_known"])
+
+    def test_a_timed_out_judge_spends_an_unknown_amount_never_zero(self) -> None:
+        blind = make_blind_dir(self.tmp)
+
+        def _invoke(command, prompt, cwd, timeout, env=None, **_kwargs):
+            self.calls.append(list(command))
+            return {"code": -1, "stdout": "", "stderr": "timeout", "timeout": True}
+
+        judge_module._invoke_judge_omp = _invoke
+        result = judge_module.run_judge(blind, model=SELECTOR, out=self.tmp / "judge.json")
+        record = result["packets"]["b-0001"]
+        self.assertIsNone(record["judge_tokens"])
+        self.assertIsNone(record["judge_cost_usd"])
+        self.assertEqual(result["judge_usage"]["tokens"], ZERO_TOKENS)
+        self.assertIsNone(result["judge_usage"]["cost_usd"])
+        self.assertFalse(result["judge_usage"]["cost_known"])
+
+    def test_a_human_review_costs_a_known_zero(self) -> None:
+        blind = make_blind_dir(self.tmp)
+        result = judge_module.run_review(
+            blind,
+            judge_id="peter",
+            out=self.tmp / "review.json",
+            reader=self._reader(["yes", "none", "equivalent", "false", "", "", "", "looks right"]),
+            writer=lambda _text: None,
+        )
+        record = result["packets"]["b-0001"]
+        self.assertEqual(record["judge_tokens"], ZERO_TOKENS)
+        self.assertEqual(record["judge_cost_usd"], 0.0)
+        self.assertTrue(result["judge_usage"]["cost_known"])
+        self.assertEqual(result["judge_usage"]["cost_usd"], 0.0)
+
+
+# --------------------------------------------------------------------------- #
+# Ledger cost columns
+# --------------------------------------------------------------------------- #
+
+
+class LedgerCostTest(unittest.TestCase):
+    """The schema of the first release, before any cost column existed."""
+
+    _LEGACY_SCHEMA = """
+    CREATE TABLE campaigns (
+        campaign_id TEXT PRIMARY KEY, mode TEXT, corpus_id TEXT, route TEXT,
+        experiment_sha256 TEXT, rubrics_sha256 TEXT, created_at TEXT, manifest_json TEXT);
+    CREATE TABLE trials (
+        campaign_id TEXT NOT NULL, experiment_sha256 TEXT NOT NULL, task_id TEXT NOT NULL,
+        arm TEXT NOT NULL, trial_index INTEGER NOT NULL, kind TEXT, integrity_status TEXT,
+        timed_out INTEGER, visible_ok INTEGER, hidden_ok INTEGER, scope_status TEXT,
+        objective_pass INTEGER, turns INTEGER, seconds REAL, tokens_json TEXT, cost_usd REAL,
+        cost_known INTEGER, observed_model TEXT, thinking TEXT, tree_sha256 TEXT,
+        PRIMARY KEY (campaign_id, experiment_sha256, task_id, arm, trial_index));
+    CREATE TABLE judgments (
+        campaign_id TEXT NOT NULL, experiment_sha256 TEXT NOT NULL, task_id TEXT NOT NULL,
+        arm TEXT NOT NULL, trial_index INTEGER NOT NULL, blind_id TEXT,
+        judge_config_sha256 TEXT NOT NULL, judge_type TEXT, judge_id TEXT, judge_observed TEXT,
+        judge_thinking TEXT, ship TEXT, failure_class TEXT, vs_reference TEXT,
+        test_weakening INTEGER, accepted INTEGER, veto_reasons_json TEXT, note TEXT,
+        reviewed_at TEXT,
+        PRIMARY KEY (campaign_id, experiment_sha256, task_id, arm, trial_index,
+                    judge_config_sha256));
+    """
+
+    def _columns(self, ledger: CalibrationLedger, table: str) -> set[str]:
+        return {row["name"] for row in ledger._conn.execute(f"PRAGMA table_info({table})")}
+
+    def _legacy_db(self, root: Path) -> Path:
+        path = root / "ledger.sqlite3"
+        conn = sqlite3.connect(path)
+        conn.executescript(self._LEGACY_SCHEMA)
+        conn.execute(
+            "INSERT INTO trials (campaign_id, experiment_sha256, task_id, arm, trial_index,"
+            " kind, integrity_status, objective_pass, cost_usd, cost_known)"
+            " VALUES ('c', 'e', 't', 'a', 0, 'implementation', 'ok', 1, 0.05, 1)"
+        )
+        conn.commit()
+        conn.close()
+        return path
+
+
+
+    def test_an_old_database_gains_every_cost_column(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._legacy_db(Path(tmp))
+            with CalibrationLedger(path) as ledger:
+                self.assertLessEqual(
+                    {"actor_cost_usd", "subagent_cost_usd", "subagent_tokens_json"},
+                    self._columns(ledger, "trials"),
+                )
+                self.assertLessEqual(
+                    {"judge_tokens_json", "judge_cost_usd"}, self._columns(ledger, "judgments")
+                )
+            # Opening it again migrates nothing further and keeps the legacy row.
+            with CalibrationLedger(path) as ledger:
+                self.assertEqual(
+                    ledger._conn.execute("SELECT COUNT(*) FROM trials").fetchone()[0], 1
+                )
+                ledger.upsert_trial(
+                    campaign_id="c", experiment_sha256="e", task_id="t", arm="a", trial_index=0,
+                    actor_cost_usd=0.03, subagent_cost_usd=0.02, subagent_tokens={"input": 10},
+                )
+                row = ledger.query_rows()[0]
+                self.assertAlmostEqual(row["cost_usd"], 0.05)
+                self.assertAlmostEqual(row["actor_cost_usd"], 0.03)
+                self.assertAlmostEqual(row["subagent_cost_usd"], 0.02)
+                self.assertEqual(row["subagent_tokens"], {"input": 10})
+
+    def test_costs_round_trip_through_rows_summary_and_csv(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with CalibrationLedger(root / "ledger.sqlite3") as ledger:
+                ledger.upsert_campaign(campaign_id="c", mode="dispatch", experiment_sha256="e")
+                ledger.upsert_trial(
+                    campaign_id="c", experiment_sha256="e", task_id="t", arm="sonnet", trial_index=0,
+                    kind="implementation", integrity_status="ok", objective_pass=True,
+                    cost_usd=0.03, cost_known=True, actor_cost_usd=0.02, subagent_cost_usd=0.01,
+                    subagent_tokens={"input": 100},
+                )
+                ledger.upsert_trial(
+                    campaign_id="c", experiment_sha256="e", task_id="t", arm="baseline",
+                    trial_index=0, kind="implementation", integrity_status="ok", objective_pass=True,
+                    cost_usd=0.01, cost_known=True, actor_cost_usd=0.01, subagent_cost_usd=0.0,
+                )
+                ledger.upsert_judgment(
+                    campaign_id="c", experiment_sha256="e", task_id="t", arm="sonnet",
+                    trial_index=0, judge_config_sha256="jc", ship="yes", accepted=True,
+                    judge_tokens={"input": 1000, "output": 100}, judge_cost_usd=0.0025,
+                )
+                row = next(r for r in ledger.query_rows() if r["arm"] == "sonnet")
+                self.assertAlmostEqual(row["actor_cost_usd"], 0.02)
+                self.assertAlmostEqual(row["subagent_cost_usd"], 0.01)
+                self.assertEqual(row["subagent_tokens"], {"input": 100})
+                self.assertEqual(row["judge_tokens"], {"input": 1000, "output": 100})
+                self.assertAlmostEqual(row["judge_cost_usd"], 0.0025)
+
+                summary = ledger.query_summary("c")
+                self.assertAlmostEqual(summary["total_cost_usd"], 0.04)
+                self.assertAlmostEqual(summary["actor_cost_usd"], 0.03)
+                self.assertAlmostEqual(summary["subagent_cost_usd"], 0.01)
+                self.assertAlmostEqual(summary["judge_cost_usd"], 0.0025)
+                self.assertAlmostEqual(summary["all_in_cost_usd"], 0.0425)
+                self.assertTrue(summary["cost_known"])
+                self.assertTrue(summary["judge_cost_known"])
+
+                csv_path = ledger.export_csv(root / "ledger.csv")
+            header = csv_path.read_text().splitlines()[0]
+            for column in ("actor_cost_usd", "subagent_cost_usd", "judge_cost_usd"):
+                self.assertIn(column, header)
+
+    def test_one_unpriced_component_makes_the_summary_unknown(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            with CalibrationLedger(Path(tmp) / "ledger.sqlite3") as ledger:
+                ledger.upsert_trial(
+                    campaign_id="c", experiment_sha256="e", task_id="t", arm="opus", trial_index=0,
+                    kind="implementation", integrity_status="ok", objective_pass=True,
+                    cost_usd=None, cost_known=False, actor_cost_usd=None, subagent_cost_usd=None,
+                    subagent_tokens={"input": 5},
+                )
+                summary = ledger.query_summary("c")
+                self.assertIsNone(summary["total_cost_usd"])
+                self.assertIsNone(summary["actor_cost_usd"])
+                self.assertIsNone(summary["subagent_cost_usd"])
+                self.assertIsNone(summary["all_in_cost_usd"])
+                self.assertFalse(summary["cost_known"])
+                # The tokens a run did observe are still reported.
+                self.assertEqual(ledger.query_rows()[0]["subagent_tokens"], {"input": 5})
+
+    def test_an_empty_ledger_reports_no_spend_rather_than_zero(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            with CalibrationLedger(Path(tmp) / "ledger.sqlite3") as ledger:
+                summary = ledger.query_summary()
+                self.assertIsNone(summary["total_cost_usd"])
+                self.assertIsNone(summary["all_in_cost_usd"])
+                self.assertFalse(summary["cost_known"])
+
+
+# --------------------------------------------------------------------------- #
+# Card cost rollups
+# --------------------------------------------------------------------------- #
+
+
+DELEGATED_USAGE = {
+    "sessions": 2,
+    "assistant_messages": 4,
+    "tokens": {"input": 100, "output": 10, "cacheRead": 0, "cacheWrite": 0, "reasoningTokens": 0},
+    "cost_usd": 0.01,
+    "cost_known": True,
+}
+
+JUDGE_USAGE = {
+    "tokens": {"input": 1000, "output": 100, "cacheRead": 0, "cacheWrite": 0, "reasoningTokens": 0},
+    "cost_usd": 0.0125,
+    "cost_known": True,
+}
+
+
+def _run_row(task: str, arm: str, *, total, actor, subagent, usage=None, trial: int = 0) -> dict:
+    return {
+        "task": task, "arm": arm, "trial": trial, "kind": "implementation",
+        "integrity_status": "ok", "timed_out": False, "visible_ok": True, "hidden_ok": True,
+        "scope_status": "clean", "elapsed_seconds": 2.0, "veto_reasons": [],
+        "estimated_cost_usd": total, "actor_cost_usd": actor, "subagent_cost_usd": subagent,
+        "subagent_usage": usage if usage is not None else {},
+    }
+
+
+def build_delegating_run_dir(root: Path, *, rows=None, judge_usage=JUDGE_USAGE) -> Path:
+    """A run whose rows carry the actor/subagent split controller.py now records."""
+    run_dir = root / "run"
+    manifest = {
+        "campaign_id": "camp-abc",
+        "experiment_sha256": "exp-sha",
+        "rubrics_sha256": "rub-sha",
+        "corpus_id": "corpus-1",
+        "mode": "dispatch",
+        "created_at": "2026-12-18T00:00:00+00:00",
+        "policy": {"accept_nits": False, "allow_unknown_scope": False, "require_judge": False},
+    }
+    if rows is None:
+        rows = [
+            _run_row("t1", "sonnet", total=0.03, actor=0.02, subagent=0.01, usage=DELEGATED_USAGE),
+            _run_row("t1", "baseline", total=0.01, actor=0.01, subagent=0.0),
+        ]
+    run_dir.mkdir(parents=True, exist_ok=True)
+    _write(run_dir / "manifest.json", json.dumps(manifest))
+    _write(run_dir / "results.json", json.dumps({"trials": rows, **manifest}))
+    if judge_usage is not None:
+        _write(run_dir / "judgments.json", json.dumps({"judge_usage": judge_usage, "packets": {}}))
+    return run_dir
+
+
+class CardCostTest(unittest.TestCase):
+    def test_actor_and_subagent_roll_up_apart_from_evaluation_overhead(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            data = card_module.build_card_data(build_delegating_run_dir(Path(tmp)))
+        economics = data["economics"]
+        self.assertAlmostEqual(economics["total_usd"], 0.04)
+        self.assertAlmostEqual(economics["actor_usd"], 0.03)
+        self.assertAlmostEqual(economics["subagent_usd"], 0.01)
+        self.assertTrue(economics["subagent_used"])
+        self.assertTrue(economics["cost_known"])
+        self.assertAlmostEqual(economics["arms"]["sonnet"]["actor_usd"], 0.02)
+        self.assertAlmostEqual(economics["arms"]["sonnet"]["subagent_usd"], 0.01)
+        self.assertAlmostEqual(economics["arms"]["sonnet"]["total_usd"], 0.03)
+        self.assertAlmostEqual(economics["arms"]["sonnet"]["usd_per_accepted"], 0.03)
+        self.assertEqual(economics["arms"]["baseline"]["subagent_usd"], 0.0)
+        # Evaluation overhead is its own account, never folded into arm spend.
+        self.assertAlmostEqual(data["eval_overhead"]["judge_usd"], 0.0125)
+        self.assertEqual(data["eval_overhead"]["judge_tokens"], JUDGE_USAGE["tokens"])
+        self.assertNotIn("judge_usd", economics)
+
+    def test_an_unpriced_actor_is_unknown_and_never_zero(self) -> None:
+        rows = [_run_row("t1", "opus", total=None, actor=None, subagent=0.0)]
+        with tempfile.TemporaryDirectory() as tmp:
+            data = card_module.build_card_data(
+                build_delegating_run_dir(Path(tmp), rows=rows, judge_usage=None)
+            )
+        self.assertIsNone(data["economics"]["total_usd"])
+        self.assertIsNone(data["economics"]["actor_usd"])
+        self.assertIsNone(data["economics"]["usd_per_accepted"])
+        self.assertFalse(data["economics"]["cost_known"])
+        rendered = card_module.render_card(data)
+        self.assertIn("unknown", rendered)
+        self.assertNotIn("$0.0000", rendered)
+        # An unjudged run has no overhead to report, and says so rather than zero.
+        self.assertIsNone(data["eval_overhead"]["judge_usd"])
+        self.assertEqual(data["eval_overhead"]["judge_tokens"], {})
+        self.assertIn("## Evaluation overhead", rendered)
+
+    def test_the_subagent_column_appears_once_a_trial_delegated(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            rendered = card_module.render_card(
+                card_module.build_card_data(build_delegating_run_dir(Path(tmp)))
+            )
+        self.assertIn("| Arm | Trials | Accepted | Actor | Subagent | Total | Per accepted |", rendered)
+        self.assertRegex(rendered, r"- actor \$0\.0300 · subagent \$0\.0100")
+
+    def test_a_run_that_never_delegated_shows_no_subagent_column(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            data = card_module.build_card_data(
+                build_run_dir(Path(tmp), costs=(0.01, 0.03), design_cost=0.005)
+            )
+        self.assertFalse(data["economics"]["subagent_used"])
+        self.assertEqual(data["economics"]["subagent_usd"], 0.0)
+        rendered = card_module.render_card(data)
+        self.assertNotIn("Subagent", rendered)
+        self.assertRegex(rendered, r"- actor \$0\.0650\n")
+
+    def test_card_md_carries_the_judge_and_synthesis_spend(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            data = card_module.build_card_data(build_delegating_run_dir(Path(tmp)))
+        rendered = card_module.render_card(
+            data, synthesis={"text": "One paragraph.", "cost_usd": 0.004}
+        )
+        self.assertIn("## Evaluation overhead", rendered)
+        self.assertIn("- judge $0.0125 · synthesis $0.0040", rendered)
+        self.assertIn("judge tokens: input 1000 · output 100", rendered)
+        self.assertIn("## Synthesis", rendered)
+
+    def test_legacy_rows_without_a_split_still_report_their_total(self) -> None:
+        rows = [{"task": "t1", "arm": "baseline", "trial": 0, "kind": "implementation",
+                 "integrity_status": "ok", "timed_out": False, "visible_ok": True,
+                 "hidden_ok": True, "scope_status": "clean", "estimated_cost_usd": 0.02,
+                 "elapsed_seconds": 1.0, "veto_reasons": []}]
+        with tempfile.TemporaryDirectory() as tmp:
+            data = card_module.build_card_data(
+                build_delegating_run_dir(Path(tmp), rows=rows, judge_usage=None)
+            )
+        self.assertAlmostEqual(data["economics"]["total_usd"], 0.02)
+        self.assertAlmostEqual(data["economics"]["actor_usd"], 0.02)
+        self.assertEqual(data["economics"]["subagent_usd"], 0.0)
+
+
+# --------------------------------------------------------------------------- #
+# Issue comments
+# --------------------------------------------------------------------------- #
+
+
+class IssueCommentTest(unittest.TestCase):
+    def test_marker_names_the_campaign_and_the_experiment(self) -> None:
+        data = {"run": {"campaign_id": "camp-abc", "experiment_sha256": "exp-sha"}}
+        marker = card_module.issue_marker(data)
+        self.assertEqual(marker, "<!-- otto-calibration-card:camp-abc:exp-sha -->")
+        self.assertEqual(marker.count("-->"), 1)
+        other = {"run": {"campaign_id": "camp-abc", "experiment_sha256": "other-sha"}}
+        self.assertNotEqual(card_module.issue_marker(other), marker)
+
+    def test_a_hostile_campaign_id_cannot_close_the_marker(self) -> None:
+        marker = card_module.issue_marker(
+            {"run": {"campaign_id": "a --> <!-- b", "experiment_sha256": "sha"}}
+        )
+        self.assertTrue(marker.startswith("<!-- otto-calibration-card:"))
+        self.assertTrue(marker.endswith(" -->"))
+        self.assertEqual(marker.count("-->"), 1)
+        self.assertNotIn("<", marker[4:-4])
+
+    def test_missing_run_identity_still_yields_a_marker(self) -> None:
+        self.assertEqual(
+            card_module.issue_marker({}), "<!-- otto-calibration-card:campaign:unknown -->"
+        )
+
+    def test_the_body_is_the_card_under_its_marker_and_leaks_nothing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = build_delegating_run_dir(Path(tmp))
+            # Run-private material really present on disk must never reach the body.
+            _write(run_dir / "private-key.json", json.dumps({"b-0001": {"task": "t1"}}))
+            data = card_module.build_card_data(run_dir)
+        data["run"]["handoff"] = "diff --git a/x b/x\n+ABSKsecret"
+        body = card_module.format_issue_comment(data)
+        self.assertTrue(body.startswith(card_module.issue_marker(data)))
+        self.assertIn("## Economics", body)
+        for leak in ("private-key.json", "diff --git", "ABSK"):
+            self.assertNotIn(leak, body)
+
+    def test_a_public_comment_withholds_the_private_spend_detail(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            data = card_module.build_card_data(build_delegating_run_dir(Path(tmp)))
+        public = card_module.format_issue_comment(data)
+        economics = public.split("## Economics")[1].split("\n## ")[0]
+        self.assertIn("- total $0.0400", economics)
+        self.assertNotIn("actor", economics)
+        self.assertNotIn("subagent", economics)
+        self.assertNotIn("## Spend per arm", public)
+        self.assertNotIn("## Evaluation overhead", public)
+        # The same card, asked for its private detail, carries all of it.
+        full = card_module.format_issue_comment(data, include_private_spend=True)
+        self.assertIn("## Spend per arm", full)
+        self.assertIn("## Evaluation overhead", full)
+
+    def test_the_same_run_renders_the_same_comment(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            data = card_module.build_card_data(build_delegating_run_dir(Path(tmp)))
+        self.assertEqual(
+            card_module.format_issue_comment(data), card_module.format_issue_comment(data)
+        )
+
+
+class PostIssueCommentTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.calls: list[tuple[list[str], str | None]] = []
+        self._original = card_module._run_gh
+
+    def tearDown(self) -> None:
+        card_module._run_gh = self._original
+
+    def _fake(self, *results: dict) -> None:
+        queue = list(results)
+
+        def _run(argv, *, input_text=None):
+            self.calls.append((list(argv), input_text))
+            return queue.pop(0) if queue else {"code": 0, "stdout": "", "stderr": ""}
+
+        card_module._run_gh = _run
+
+    def test_dry_run_never_shells_out(self) -> None:
+        result = card_module.post_issue_comment(
+            "body", repo="o/n", issue=7, marker="<!-- m -->", dry_run=True
+        )
+        self.assertTrue(result["ok"])
+        self.assertTrue(result["dry_run"])
+        self.assertEqual(result["action"], "dry_run")
+        self.assertEqual(result["repo"], "o/n")
+        self.assertEqual(result["issue"], 7)
+        self.assertEqual(result["marker"], "<!-- m -->")
+        self.assertEqual(result["body"], "body")
+        self.assertEqual(self.calls, [])
+
+    def test_a_new_card_creates_one_comment(self) -> None:
+        self._fake(
+            {"code": 0, "stdout": "", "stderr": ""},
+            {"code": 0, "stdout": "https://github.com/o/n/issues/7#issuecomment-1\n", "stderr": ""},
+        )
+        result = card_module.post_issue_comment("body", repo="o/n", issue=7, marker="<!-- m -->")
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["action"], "created")
+        self.assertFalse(result["dry_run"])
+        self.assertEqual(result["url"], "https://github.com/o/n/issues/7#issuecomment-1")
+        self.assertEqual(
+            self.calls[0][0],
+            ["api", "repos/o/n/issues/7/comments", "--paginate", "--jq", ".[] | {id, body}"],
+        )
+        self.assertEqual(
+            self.calls[1][0], ["issue", "comment", "7", "--repo", "o/n", "--body-file", "-"]
+        )
+        self.assertEqual(self.calls[1][1], "body")
+
+    def test_reposting_edits_the_comment_the_marker_already_owns(self) -> None:
+        existing = json.dumps({"id": 4242, "body": "<!-- m -->\nolder card"})
+        self._fake(
+            {"code": 0, "stdout": existing + "\n", "stderr": ""},
+            {"code": 0, "stdout": json.dumps({"html_url": "https://example.test/c/4242"}), "stderr": ""},
+        )
+        result = card_module.post_issue_comment("new body", repo="o/n", issue=7, marker="<!-- m -->")
+        self.assertEqual(result["action"], "updated")
+        self.assertEqual(result["comment_id"], 4242)
+        self.assertEqual(result["url"], "https://example.test/c/4242")
+        self.assertEqual(
+            self.calls[1][0],
+            ["api", "-X", "PATCH", "repos/o/n/issues/comments/4242", "-F", "body=@-"],
+        )
+        self.assertEqual(self.calls[1][1], "new body")
+        self.assertEqual(len(self.calls), 2)
+
+    def test_another_campaigns_card_is_not_mistaken_for_this_one(self) -> None:
+        other = json.dumps({"id": 1, "body": "<!-- otto-calibration-card:other:deadbeef -->"})
+        self._fake(
+            {"code": 0, "stdout": other + "\n", "stderr": ""},
+            {"code": 0, "stdout": "https://example.test/c/2", "stderr": ""},
+        )
+        result = card_module.post_issue_comment("body", repo="o/n", issue=7, marker="<!-- m -->")
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["action"], "created")
+
+    def test_a_non_numeric_comment_id_is_ignored(self) -> None:
+        line = json.dumps({"id": "4242", "body": "<!-- m -->"})
+        self._fake(
+            {"code": 0, "stdout": line + "\n", "stderr": ""},
+            {"code": 0, "stdout": "", "stderr": ""},
+        )
+        result = card_module.post_issue_comment("body", repo="o/n", issue=7, marker="<!-- m -->")
+        self.assertEqual(result["action"], "created")
+
+    def test_repo_and_issue_are_validated(self) -> None:
+        for repo in ("o", "o/", "/n", "o/n/extra", "o n/x", ""):
+            with self.assertRaises(ValueError):
+                card_module.post_issue_comment("body", repo=repo, issue=1)
+        for issue in (0, -3):
+            with self.assertRaises(ValueError):
+                card_module.post_issue_comment("body", repo="o/n", issue=issue)
+        self.assertEqual(self.calls, [], "a rejected call never reaches gh")
+
+    def test_a_failed_listing_is_loud(self) -> None:
+        self._fake({"code": 1, "stdout": "", "stderr": "gh: not logged in\n"})
+        with self.assertRaisesRegex(RuntimeError, "not logged in"):
+            card_module.post_issue_comment("body", repo="o/n", issue=7, marker="<!-- m -->")
+
+    def test_a_failed_create_is_loud(self) -> None:
+        self._fake(
+            {"code": 0, "stdout": "", "stderr": ""},
+            {"code": 1, "stdout": "", "stderr": "boom"},
+        )
+        with self.assertRaisesRegex(RuntimeError, "boom"):
+            card_module.post_issue_comment("body", repo="o/n", issue=7, marker="<!-- m -->")
+
+
+# --------------------------------------------------------------------------- #
+# Synthesis spend
+# --------------------------------------------------------------------------- #
+
+
+class SynthesisCostTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self._original = card_module._invoke_synthesis_omp
+
+    def tearDown(self) -> None:
+        card_module._invoke_synthesis_omp = self._original
+
+    def _fake(self, result: dict) -> None:
+        card_module._invoke_synthesis_omp = lambda command, prompt, cwd, timeout: result
+
+    def test_the_synthesis_records_its_own_tokens_and_cost(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            data = card_module.build_card_data(build_delegating_run_dir(Path(tmp)))
+            self._fake({"code": 0, "stdout": _stream("One paragraph.", usage=USAGE),
+                        "stderr": "", "timeout": False})
+            out = Path(tmp) / "synthesis.json"
+            with mock.patch.object(judge_module, "estimate_cost_for_selector", _price_per_million):
+                first = card_module.synthesize_campaign(data, model=SELECTOR, out=out)
+                cached = card_module.synthesize_campaign(data, model=SELECTOR, out=out)
+        self.assertEqual(first["tokens"], USAGE)
+        self.assertAlmostEqual(first["cost_usd"], 1400 / 1_000_000)
+        self.assertEqual(first["text"], "One paragraph.")
+        self.assertFalse(first["cache_hit"])
+        # A cache hit reuses the spend it already paid, never re-prices it.
+        self.assertTrue(cached["cache_hit"])
+        self.assertAlmostEqual(cached["cost_usd"], first["cost_usd"])
+        self.assertEqual(
+            card_module.eval_overhead(data, cached)["synthesis_usd"], first["cost_usd"]
+        )
+
+    def test_a_timed_out_synthesis_reports_no_cost(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            data = card_module.build_card_data(build_delegating_run_dir(Path(tmp)))
+            self._fake({"code": -1, "stdout": "", "stderr": "timeout", "timeout": True})
+            record = card_module.synthesize_campaign(
+                data, model=SELECTOR, out=Path(tmp) / "synthesis.json"
+            )
+        self.assertIsNone(record["tokens"])
+        self.assertIsNone(record["cost_usd"])
+        self.assertTrue(record["timeout"])
+
+    def test_eval_overhead_separates_the_judge_from_the_synthesis(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            data = card_module.build_card_data(build_delegating_run_dir(Path(tmp)))
+        overhead = card_module.eval_overhead(data, {"cost_usd": 0.02})
+        self.assertAlmostEqual(overhead["judge_usd"], 0.0125)
+        self.assertAlmostEqual(overhead["synthesis_usd"], 0.02)
+        self.assertEqual(overhead["judge_tokens"], JUDGE_USAGE["tokens"])
+        self.assertNotIn("synthesis_usd", data["economics"])
 
 
 if __name__ == "__main__":  # pragma: no cover

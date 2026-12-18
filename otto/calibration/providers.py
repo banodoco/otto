@@ -138,6 +138,19 @@ _ARM_TABLE: dict[str, dict] = {
         "thinking": {"mode": "anthropic-adaptive", "efforts": ["low", "medium", "high"], "default": "high"},
         "cost": {"input": 3.0, "output": 15.0, "cacheRead": 0.3, "cacheWrite": 3.75},
     },
+    "opus": {
+        "provider": "aws",
+        "model": "us.anthropic.claude-opus-5-5",
+        "api": "bedrock-converse-stream",
+        "auth": "bedrock",
+        "url": "https://bedrock-runtime.us-east-1.amazonaws.com",
+        "context_window": 1000000,
+        "max_tokens": 64000,
+        "reasoning": True,
+        "thinking": {"mode": "anthropic-adaptive", "efforts": ["low", "medium", "high"], "default": "high"},
+        "cost": None,
+        "identity_scope": "OMP selector only, serving revision unverified",
+    },
     "helium": {
         "provider": "gcp-native",
         "model": "gemini-helium",
@@ -295,11 +308,21 @@ FILE_CREDENTIAL_ENV = (
 # A file-sourced Bedrock proxy token: ABSK prefix, no stray whitespace.
 BEARER = re.compile(r"ABSK\S*")
 
+# The host catalog's secret helpers. ``omp-secret`` is installed on OMP-managed
+# boxes (one with an EC2 instance role, say), ``modal-key.py`` on a local one; a
+# host that has either exports no ``REPLAY_*`` credential at all, so the helper is
+# asked for the value rather than the run refusing to start.
+OMP_SECRET = Path.home() / ".omp/agent/omp-secret"
+MODAL_KEY = Path.home() / ".omp/agent/modal-key.py"
+
 TARGETS = ("read", "grep", "glob", "edit", "write")
 FILE_TOOLS = TARGETS + ("ast_edit",)
 DISPATCH_TOOLS = FILE_TOOLS + ("bash",)
 REPLAY_TOOLS = FILE_TOOLS
 READONLY_TOOLS = ("read", "grep", "glob")
+#: Granted to a delegating actor on top of its dispatch tools, and nothing more:
+#: ``task`` is the only way to reach a child, ``hub`` the only way to talk to one.
+DELEGATION_TOOLS = ("task", "hub")
 
 # The allowlist-proxy environment a live run sets. It is a forwarded *name* list
 # on purpose: Docker's ``--env`` copies the value from the client environment, so
@@ -324,6 +347,29 @@ modelRoles:
   smol: {model}
   slow: {model}
   plan: {model}
+"""
+
+# The delegating variant of :data:`CONFIG`: the actor's own roles keep the actor
+# route while ``task``/``smol`` are pointed at the subagent's, so a ``task``
+# child can never be served by the actor's model -- nor billed as the actor.
+CONFIG_DELEGATED = """autoResume: false
+retry:
+  modelFallback: false
+  usageAwareFallback: false
+  fallbackChains:
+    default: []
+advisor:
+  enabled: false
+memories:
+  enabled: false
+mcp:
+  enableProjectConfig: false
+modelRoles:
+  default: {model}
+  slow: {model}
+  plan: {model}
+  smol: {subagent}
+  task: {subagent}
 """
 
 # The only values a dry run may ever see. Never a real credential.
@@ -393,6 +439,21 @@ def model_for(arm: str) -> tuple[str, str]:
     return spec.provider, spec.model
 
 
+def arm_for_selector(selector: str) -> str | None:
+    """The built-in arm serving ``provider/model``, or ``None`` if none does.
+
+    A reviewer names a route exactly as OMP reports it back --
+    ``aws/us.anthropic.claude-opus-5-5`` -- and the arm table is the only place
+    that knows what configuration such a route needs. Matching the pair, never the
+    provider alone, keeps a selector from resolving to an arm it is not.
+    """
+    wanted = selector.strip()
+    for name, spec in ARMS.items():
+        if f"{spec.provider}/{spec.model}" == wanted:
+            return name
+    return None
+
+
 def thinking_for(arm: str) -> str:
     """Resolve the OMP ``--thinking`` level, honouring ``REPLAY_THINKING``.
 
@@ -448,14 +509,40 @@ def _models_yml_path() -> Path:
     return Path(override) if override else Path.home() / ".omp/agent/models.yml"
 
 
+#: ``baseUrl`` as either catalog form spells it: ``    baseUrl: https://x`` (the
+#: 2-space YAML the pre-17.4 releases wrote) or ``  "baseUrl": "https://x",`` (the
+#: JSON OMP 17.4.0 writes).
+_CATALOG_BASE_URL = re.compile(r"""^\s*"?baseUrl"?\s*:\s*"?([^\s",]+)"?\s*,?\s*$""", re.MULTILINE)
+
+
+def _json_providers(text: str) -> dict | None:
+    """The catalog's ``providers`` mapping when it is JSON, else ``None``.
+
+    OMP 17.4.0 writes ``models.yml`` as JSON even though the name says YAML, and
+    earlier releases wrote 2-space YAML. Both forms are read here, JSON first, so
+    a host's catalog is never silently invisible.
+    """
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return None
+    providers = data.get("providers") if isinstance(data, dict) else None
+    return providers if isinstance(providers, dict) else None
+
+
 def _yml_block(provider: str) -> str:
+    """One provider's block from the host catalog, in whichever form it is written."""
     text = _read_text(_models_yml_path())
+    providers = _json_providers(text)
+    if providers is not None:
+        block = providers.get(provider)
+        return json.dumps(block, indent=2) if isinstance(block, dict) else ""
     match = re.search(rf"(?ms)^  {re.escape(provider)}:\s*\n.*?(?=^  [^ \n]|\Z)", text)
     return match.group(0) if match else ""
 
 
 def _yml_base_url(provider: str) -> str:
-    match = re.search(r"(?m)^    baseUrl: (\S+)\s*$", _yml_block(provider))
+    match = _CATALOG_BASE_URL.search(_yml_block(provider))
     return match.group(1) if match else ""
 
 
@@ -485,6 +572,18 @@ def provider_host(arm: str) -> str:
     if not host:
         raise ValueError(f"Arm {arm!r} has no resolvable endpoint")
     return f"{host}:{parts.port}" if parts.port else host
+
+
+def provider_hosts(arm: str, subagent_arm: str | None = None) -> set[str]:
+    """Every host one run must be allowed to reach: the actor's, plus a child's.
+
+    A delegating run reaches a second provider, and the allowlist proxy would
+    otherwise refuse the child's own calls.
+    """
+    hosts = {provider_host(arm)}
+    if subagent_arm is not None and subagent_arm != arm:
+        hosts.add(provider_host(subagent_arm))
+    return hosts
 
 
 def _run_script(path: Path, *args: str) -> str:
@@ -531,6 +630,21 @@ def _read_secret(path: Path, name: str) -> str:
     raise RuntimeError(f"{path} has no {name!r} entry")
 
 
+def _read_modal_key() -> str:
+    """A Modal API key from the host's own helpers, or ``""``.
+
+    A host that wires OMP through ``~/.omp/agent/omp-secret`` (or the older local
+    ``modal-key.py``) exports no ``REPLAY_MODAL_API_KEY``: the helper *is* the
+    credential store, so it is asked for the value.
+    """
+    for path in (OMP_SECRET, MODAL_KEY):
+        if path.is_file():
+            value = _read_secret(path, "modal")
+            if value:
+                return value
+    return ""
+
+
 def _reject_file_credentials(mounted: Sequence[Path] = ()) -> None:
     """Refuse a file-based credential the sandbox was not given.
 
@@ -560,12 +674,26 @@ def _aws_bearer() -> str:
     return ""
 
 
+def _aws_static_keys() -> bool:
+    """Whether a static SigV4 key pair is exported into this process."""
+    return bool(os.environ.get("AWS_ACCESS_KEY_ID"))
+
+
 def _aws_sigv4() -> bool:
+    """Whether Bedrock is signed with SigV4 rather than a bearer token.
+
+    Explicit opt-in is authoritative, and a bearer token settles the question the
+    other way: it is a complete credential on its own. Otherwise any real SigV4
+    source counts -- and on an OMP-managed EC2 host that source is the instance
+    role, which no environment variable names, so the catalog's secret helper
+    standing on the box is what reads as one.
+    """
     if os.environ.get("REPLAY_AWS_SIGV4") == "1":
         return True
     if _aws_bearer():
         return False
-    return any(all(os.environ.get(name) for name in group) for group in SIGV4_SOURCES)
+    declared = any(all(os.environ.get(name) for name in group) for group in SIGV4_SOURCES)
+    return declared or OMP_SECRET.exists()
 
 
 def _aws_forward(mounted: Sequence[Path] = ()) -> dict[str, str]:
@@ -573,8 +701,14 @@ def _aws_forward(mounted: Sequence[Path] = ()) -> dict[str, str]:
     env = {name: os.environ[name] for name in AWS_ENV if os.environ.get(name)}
     env["AWS_REGION"] = env.get("AWS_REGION", "") or "us-east-1"
     env.setdefault("AWS_DEFAULT_REGION", "us-east-1")
-    # Never let the SDK fall back to the link-local metadata service.
-    env["AWS_EC2_METADATA_DISABLED"] = "true"
+    # A static key or a bearer token is the whole credential, and the link-local
+    # metadata service must never offer a second identity behind its back. With
+    # nothing but the instance role, that service *is* the credential, so it stays
+    # reachable -- including against an inherited disable flag.
+    if _aws_bearer() or _aws_static_keys():
+        env["AWS_EC2_METADATA_DISABLED"] = "true"
+    elif _aws_sigv4():
+        env["AWS_EC2_METADATA_DISABLED"] = "false"
     return env
 
 
@@ -629,9 +763,12 @@ def credential(arm: str, *, mounted: Sequence[Path] = ()) -> str:
         _check_ollama(model_for(arm)[1])
         return "ollama-local"
     if auth == "modal":
-        key = os.environ.get("REPLAY_MODAL_API_KEY", "")
+        key = os.environ.get("REPLAY_MODAL_API_KEY", "") or _read_modal_key()
         if not key:
-            raise RuntimeError(f"No {arm} credential. Set REPLAY_MODAL_API_KEY.")
+            raise RuntimeError(
+                f"No {arm} credential. Set REPLAY_MODAL_API_KEY, or install the "
+                "host's ~/.omp/agent/omp-secret helper."
+            )
         return key
     if auth == "openai":
         key = os.environ.get("OPENAI_API_KEY", "")
@@ -678,20 +815,37 @@ def _check_ollama(tag: str) -> None:
         connection.close()
 
 
-def estimate_cost(arm: str, tokens: dict) -> float | None:
-    """Cost in USD, or ``None`` when the arm's pricing is unknown.
-
-    ``None`` — never ``0.0`` — so a caller can tell "free" from "unpriced".
-    """
-    cost = arm_spec(arm).cost
-    if not cost:
-        return None
+def _price(cost: dict, tokens: dict) -> float:
+    """USD for one priced route. The single home of the pricing arithmetic."""
     return (
         tokens.get("input", 0) * cost.get("input", 0)
         + tokens.get("output", 0) * cost.get("output", 0)
         + tokens.get("cacheRead", 0) * cost.get("cacheRead", 0)
         + tokens.get("cacheWrite", 0) * cost.get("cacheWrite", 0)
     ) / 1_000_000
+
+
+def estimate_cost(arm: str, tokens: dict) -> float | None:
+    """Cost in USD, or ``None`` when the arm's pricing is unknown.
+
+    ``None`` — never ``0.0`` — so a caller can tell "free" from "unpriced".
+    """
+    cost = arm_spec(arm).cost
+    return _price(cost, tokens) if cost else None
+
+
+def estimate_cost_for_selector(selector: str, tokens: dict) -> float | None:
+    """Cost in USD for an observed ``provider/model`` selector, or ``None``.
+
+    A transcript reports the *observed* selector, never the arm that was asked
+    for, so this is how a delegation is priced. An unmatched or unpriced
+    selector is ``None``, never ``0.0``: a child nobody can price is unknown
+    spend, not free spend.
+    """
+    for spec in ARMS.values():
+        if f"{spec.provider}/{spec.model}" == selector:
+            return _price(spec.cost, tokens) if spec.cost else None
+    return None
 
 
 def _provider_api_key(arm: str) -> str:
@@ -703,17 +857,11 @@ def _provider_api_key(arm: str) -> str:
     return "REPLAY_PROVIDER_KEY"
 
 
-def provider_config(arm: str, *, live: bool = True) -> str:
-    """Render the ``models.yml`` for one arm. A dry run never names a real key."""
+def _model_entry_lines(arm: str) -> list[str]:
+    """One ``models:`` entry for an arm, indented inside its provider block."""
     spec = arm_spec(arm)
-    provider, model = model_for(arm)
+    _provider, model = model_for(arm)
     lines = [
-        "providers:",
-        f"  {provider}:",
-        f"    baseUrl: {_base_url(arm)}",
-        f"    api: {spec.api}",
-        f"    apiKey: {_provider_api_key(arm)}",
-        "    models:",
         f"      - id: {model}",
         f"        name: {model}",
         "        input: [text, image]",
@@ -749,7 +897,41 @@ def provider_config(arm: str, *, live: bool = True) -> str:
         ]
         if compat.get("reasoningContentField"):
             lines.append(f"          reasoningContentField: {compat['reasoningContentField']}")
+    return lines
+
+
+def provider_configs(*arms: str, live: bool = True) -> str:
+    """Render one ``models.yml`` naming every arm, one block per provider.
+
+    A delegating run configures two providers at once, so both blocks are
+    written into the one disposable ``models.yml``; two arms of the same
+    provider share a block instead of fighting over it. A dry run never names a
+    real key, and no secret ever enters this text.
+    """
+    if not arms:
+        raise ValueError("at least one arm is required")
+    blocks: dict[str, list[str]] = {}
+    for arm in arms:
+        spec = arm_spec(arm)
+        provider, _model = model_for(arm)
+        if provider not in blocks:
+            blocks[provider] = [
+                f"  {provider}:",
+                f"    baseUrl: {_base_url(arm)}",
+                f"    api: {spec.api}",
+                f"    apiKey: {_provider_api_key(arm)}",
+                "    models:",
+            ]
+        blocks[provider].extend(_model_entry_lines(arm))
+    lines = ["providers:"]
+    for block in blocks.values():
+        lines.extend(block)
     return "\n".join(lines) + "\n"
+
+
+def provider_config(arm: str, *, live: bool = True) -> str:
+    """Render the ``models.yml`` for one arm. A dry run never names a real key."""
+    return provider_configs(arm, live=live)
 
 
 def sandbox_env_names(arm: str, live: bool = True) -> tuple[str, ...]:
@@ -787,6 +969,24 @@ def _sandbox_env(arm: str, live: bool, mounted: Sequence[Path] = ()) -> dict[str
             return _aws_forward(mounted)
         return {"REPLAY_PROVIDER_KEY": _aws_bearer() or credential(arm), "AWS_REGION": "us-east-1"}
     return {"REPLAY_PROVIDER_KEY": credential(arm, mounted=mounted)}
+
+
+def _combine_env(*envs: dict[str, str]) -> dict[str, str]:
+    """Merge credential environments, refusing a silent clash.
+
+    Two routes sharing an environment name is fine only while they agree on its
+    value: a disagreement would authenticate one provider with the other's
+    credential, so it fails closed rather than being guessed at.
+    """
+    merged: dict[str, str] = {}
+    for env in envs:
+        for name, value in env.items():
+            if name in merged and merged[name] != value:
+                raise ValueError(
+                    f"Both routes need {name}, but with different values: give the "
+                    "subagent its own provider or credential source")
+            merged[name] = value
+    return merged
 
 
 # --------------------------------------------------------------------------
@@ -863,6 +1063,10 @@ def integrity_status(result: dict) -> str:
     and is never retried. Absence of an assistant message is *not* a mismatch —
     a network failure produced no identity evidence at all.
     """
+    if (result.get("subagent_usage") or {}).get("unexpected_models"):
+        # A child that answered under a route nobody asked for is an identity
+        # violation, exactly like the actor answering under the wrong model.
+        return "identity_mismatch"
     if result.get("assistant_messages") and not result.get("model_ok"):
         return "identity_mismatch"
     if result.get("unexpected_tools"):
@@ -900,6 +1104,107 @@ def should_retry(
         and retries < max_retries
     )
 
+
+
+# --------------------------------------------------------------------------
+# Delegation accounting
+# --------------------------------------------------------------------------
+
+#: The event types an OMP/Pi transcript reports an assistant message on.
+ASSISTANT_EVENTS = ("message_end", "message")
+
+
+def _empty_usage() -> dict:
+    """No child ran: a known ``$0.00``, never an unknown ``None``."""
+    return {
+        "sessions": 0,
+        "assistant_messages": 0,
+        "by_model": {},
+        "tokens": dict.fromkeys(_TOKEN_KEYS, 0),
+        "cost_usd": 0.0,
+        "cost_known": True,
+        "unexpected_models": [],
+    }
+
+
+def collect_subagent_usage(
+    home: Path,
+    *,
+    parent_events_path: Path | None = None,
+    allowed_selectors: set[str] | None = None,
+) -> dict:
+    """Token and USD usage of every child transcript inside a disposable ``home``.
+
+    A delegating actor runs its ``task`` children inside the same disposable
+    ``home``, so their transcripts are the only honest record of what the
+    delegation actually spent. Usage is grouped by the ``provider/model`` each
+    child message *reported* -- never by the route the run asked for -- and
+    priced through :func:`estimate_cost_for_selector`.
+
+    ``parent_events_path`` is the actor's own event stream, excluded so the
+    actor's spend is never counted a second time as a child's.
+    ``allowed_selectors`` names the routes a child may legitimately use; every
+    other observed route is listed in ``unexpected_models``.
+
+    Pricing fails closed: if *any* observed model is unpriced, ``cost_known`` is
+    ``False`` and ``cost_usd`` is ``None`` -- never a silent ``$0.00``.
+    """
+    home = Path(home)
+    skip = Path(parent_events_path).resolve() if parent_events_path is not None else None
+    allowed = set(allowed_selectors) if allowed_selectors is not None else None
+    sessions = 0
+    assistant_messages = 0
+    tokens: dict[str, int] = dict.fromkeys(_TOKEN_KEYS, 0)
+    by_model: dict[str, dict] = {}
+    paths = sorted(home.rglob("*.jsonl")) if home.is_dir() else []
+    for path in paths:
+        if skip is not None and path.resolve() == skip:
+            continue
+        sessions += 1
+        for line in _read_text(path).splitlines():
+            if not line.strip():
+                continue
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue  # a torn tail is not usage
+            if not isinstance(event, dict) or event.get("type") not in ASSISTANT_EVENTS:
+                continue
+            message = event.get("message")
+            if not isinstance(message, dict) or message.get("role") != "assistant":
+                continue
+            usage = message.get("usage")
+            usage = usage if isinstance(usage, dict) else {}
+            selector = f"{message.get('provider')}/{message.get('model')}"
+            row = by_model.setdefault(
+                selector, {"assistant_messages": 0, "tokens": dict.fromkeys(_TOKEN_KEYS, 0)})
+            row["assistant_messages"] += 1
+            assistant_messages += 1
+            for key in _TOKEN_KEYS:
+                count = int(usage.get(key) or 0)
+                row["tokens"][key] += count
+                tokens[key] += count
+    cost = 0.0
+    known = True
+    for selector, row in by_model.items():
+        priced = estimate_cost_for_selector(selector, row["tokens"])
+        row["cost_usd"] = priced
+        row["cost_known"] = priced is not None
+        if priced is None:
+            known = False
+        else:
+            cost += priced
+    return {
+        "sessions": sessions,
+        "assistant_messages": assistant_messages,
+        "by_model": by_model,
+        "tokens": tokens,
+        "cost_usd": round(cost, 6) if known else None,
+        "cost_known": known,
+        "unexpected_models": sorted(
+            selector for selector in by_model
+            if allowed is not None and selector not in allowed),
+    }
 
 # --------------------------------------------------------------------------
 # Running one turn
@@ -985,17 +1290,20 @@ def proxy_bind_host() -> str:
 _proxy_bind_host = proxy_bind_host
 
 
-def _tool_names(mode: str, readonly: bool) -> tuple[str, ...]:
+def _tool_names(mode: str, readonly: bool, *, delegating: bool = False) -> tuple[str, ...]:
     if readonly:
         return READONLY_TOOLS
-    return DISPATCH_TOOLS if mode == "dispatch" else REPLAY_TOOLS
+    if mode == "dispatch":
+        return (DISPATCH_TOOLS + DELEGATION_TOOLS) if delegating else DISPATCH_TOOLS
+    return REPLAY_TOOLS
 
 
 def _omp_args(omp: str, source: Path, selector: str, thinking: str, tools: Sequence[str],
-              timeout: int, *, mode: str, rules_enabled: bool) -> list[str]:
+              timeout: int, *, mode: str, rules_enabled: bool,
+              smol: str | None = None) -> list[str]:
     args = [
         omp, "-p", "--mode", "json", "--cwd", str(source),
-        "--model", selector, "--smol", selector, "--slow", selector, "--plan", selector,
+        "--model", selector, "--smol", smol or selector, "--slow", selector, "--plan", selector,
         "--thinking", thinking, "--no-prewalk", "--no-title", "--no-extensions",
         "--no-lsp", "--no-pty", "--tools", ",".join(tools),
         "--approval-mode", "write", "--max-time", f"{timeout}s",
@@ -1019,6 +1327,7 @@ def run_omp_turn(
     readonly: bool = False,
     rules_enabled: bool = True,
     proxy_url: str | None = None,
+    subagent_arm: str | None = None,
 ) -> dict:
     """Run exactly one OMP turn behind an enforced sandbox.
 
@@ -1026,12 +1335,18 @@ def run_omp_turn(
     and one persistent turn; ``mode="replay"`` grants the file tools only, with
     ``--no-rules --no-skills --no-session``.
 
-    Every attempt is audited separately and preserved in ``attempts``. Only a
-    transient fault on a violation-free turn is retried, and only while the tree
-    is untouched and the budget remains; tokens and cost span every attempt.
+    ``subagent_arm`` (dispatch only) additionally grants ``task``/``hub`` and
+    points every ``task`` child at its own route, so the actor may delegate.
+    Actor and child spend are then accounted separately -- ``actor_cost_usd``
+    against ``subagent_cost_usd`` -- and a child that answered under a route
+    nobody asked for is a terminal ``identity_mismatch``.
     """
     if mode not in ("dispatch", "replay"):
         raise ValueError(f"Unknown actor mode: {mode!r}")
+    if subagent_arm is not None:
+        if mode != "dispatch":
+            raise ValueError(f"Subagent delegation needs mode='dispatch', got {mode!r}")
+        arm_spec(subagent_arm)  # an unknown route fails before anything runs
     source = Path(source).resolve(strict=True)
     out = Path(out).resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -1039,9 +1354,10 @@ def run_omp_turn(
         raise ValueError("Worker evidence must be outside the candidate tree")
 
     selector = "/".join(model_for(arm))
+    subagent_selector = "/".join(model_for(subagent_arm)) if subagent_arm is not None else None
     thinking = thinking_for(arm)
-    tools = _tool_names(mode, readonly)
-    allowed_hosts = {provider_host(arm)}
+    tools = _tool_names(mode, readonly, delegating=subagent_selector is not None)
+    allowed_hosts = provider_hosts(arm, subagent_arm)
     started = time.monotonic()
     limit = timeout
 
@@ -1053,13 +1369,22 @@ def run_omp_turn(
             )
             proxy.__enter__()
             proxy_url = proxy.url
-
         with tempfile.TemporaryDirectory(prefix="otto-calibration-") as tmp:
             home = Path(tmp).resolve()
             agent = home / ".omp/agent"
             agent.mkdir(parents=True)
-            (agent / "config.yml").write_text(CONFIG.format(model=selector), encoding="utf-8")
-            (agent / "models.yml").write_text(provider_config(arm, live=live), encoding="utf-8")
+            # The actor's own stream is written inside the disposable home so the
+            # child-usage walk can name and exclude it: actor spend is never
+            # counted a second time as a child's.
+            events_path = home / "parent-events.jsonl"
+            (agent / "config.yml").write_text(
+                CONFIG.format(model=selector) if subagent_selector is None
+                else CONFIG_DELEGATED.format(model=selector, subagent=subagent_selector),
+                encoding="utf-8")
+            (agent / "models.yml").write_text(
+                provider_configs(arm, *([subagent_arm] if subagent_arm is not None else ()),
+                                 live=live),
+                encoding="utf-8")
 
             docker = sys.platform == "linux" and _docker_image()
             omp = "omp" if docker else (shutil.which("omp") or str(Path.home() / ".bun/bin/omp"))
@@ -1086,17 +1411,23 @@ def run_omp_turn(
                     }
                 )
 
+            env_names = list(sandbox_env_names(arm, live))
+            if subagent_arm is not None:
+                # Both credential sets must survive Docker's ``--env`` copy.
+                env_names += [name for name in sandbox_env_names(subagent_arm, live)
+                              if name not in env_names]
             guard, container = _sandbox.actor_sandbox(
                 home,
                 source,
                 live=live,
                 mode=mode,
                 proxy_port=_proxy_port(proxy, proxy_url) if live else None,
-                extra_env_names=sandbox_env_names(arm, live),
+                extra_env_names=tuple(env_names),
             )
             docker_cli = "docker" if container else None
             args = _omp_args(
-                omp, source, selector, thinking, tools, timeout, mode=mode, rules_enabled=rules_enabled
+                omp, source, selector, thinking, tools, timeout, mode=mode,
+                rules_enabled=rules_enabled, smol=subagent_selector
             )
 
             def local(command: Sequence[str]) -> subprocess.CompletedProcess:
@@ -1116,10 +1447,16 @@ def run_omp_turn(
                 return _dry_run(local, omp, args, selector, tools, source)
 
             # Only now, after every offline check, does a real credential enter env.
-            env.update(_sandbox_env(arm, True, mounted=(home,)))
+            credentials = _sandbox_env(arm, True, mounted=(home,))
+            if subagent_arm is not None:
+                credentials = _combine_env(
+                    credentials, _sandbox_env(subagent_arm, True, mounted=(home,)))
+            env.update(credentials)
             metadata = {
                 "arm": arm,
                 "selector": selector,
+                "subagent_arm": subagent_arm,
+                "subagent_selector": subagent_selector,
                 "thinking": thinking,
                 "mode": mode,
                 "tools": list(tools),
@@ -1136,7 +1473,7 @@ def run_omp_turn(
                 before = _snapshot.tree_digest(source)
                 attempt_start = time.monotonic()
                 with (
-                    tempfile.TemporaryFile(mode="w+", errors="replace", dir=out) as events,
+                    events_path.open("w+", errors="replace") as events,
                     tempfile.TemporaryFile(mode="w+", errors="replace", dir=home) as errors,
                 ):
                     proc = subprocess.Popen(
@@ -1165,12 +1502,21 @@ def run_omp_turn(
                     stderr = errors.read()
 
                 result["cheat_findings"] = _sandbox.audit_cheat_commands(lines, allowed_hosts)
+                # Without the ``task`` tool no child can exist, so a non-delegating
+                # turn's child total is a known zero rather than a silent walk.
+                usage = (collect_subagent_usage(
+                             home, parent_events_path=events_path,
+                             allowed_selectors={selector, subagent_selector})
+                         if subagent_selector is not None else _empty_usage())
+                result["subagent_usage"] = usage
+                result["subagent_cost_usd"] = usage["cost_usd"]
+                result["actor_cost_usd"] = estimate_cost(arm, result["tokens"])
                 result.update(
                     returncode=proc.returncode,
                     timeout=timed_out,
                     elapsed_seconds=round(time.monotonic() - attempt_start, 1),
                     integrity_status=integrity_status(result),
-                    estimated_cost_usd=estimate_cost(arm, result["tokens"]),
+                    estimated_cost_usd=result["actor_cost_usd"],
                 )
                 result["completed"] = bool(
                     not proc.returncode
@@ -1197,6 +1543,17 @@ def run_omp_turn(
             tokens = {
                 key: sum(attempt["tokens"][key] for attempt in attempts) for key in _TOKEN_KEYS
             }
+            actor_cost = estimate_cost(arm, tokens)
+            # The last collection already spans every child file in the disposable
+            # home, so it is the run's cumulative child spend, not just the last
+            # attempt's.
+            subagent_usage = final["subagent_usage"]
+            subagent_cost = subagent_usage["cost_usd"]
+            # All-in only when every component is priced: an unknown actor or an
+            # unpriced child leaves the total unknown rather than understated.
+            total_cost = (
+                None if actor_cost is None or subagent_cost is None
+                else round(actor_cost + subagent_cost, 6))
             metadata.update(
                 returncode=final["returncode"],
                 timeout=final["timeout"],
@@ -1204,7 +1561,12 @@ def run_omp_turn(
                 retries=retries,
                 tokens=tokens,
                 final_attempt_tokens=final["tokens"],
-                estimated_cost_usd=estimate_cost(arm, tokens),
+                actor_cost_usd=actor_cost,
+                subagent_usage=subagent_usage,
+                subagent_cost_usd=subagent_cost,
+                total_cost_usd=total_cost,
+                cost_known=actor_cost is not None and subagent_usage["cost_known"],
+                estimated_cost_usd=total_cost,
                 reply=final["reply"],
                 assistant_messages=final["assistant_messages"],
                 observed=final["observed"],
@@ -1237,6 +1599,9 @@ def _attempt_record(attempt: dict) -> dict:
         "completed": attempt["completed"],
         "transient_retry": attempt["transient_retry"],
         "tokens": attempt["tokens"],
+        "actor_cost_usd": attempt["actor_cost_usd"],
+        "subagent_cost_usd": attempt["subagent_cost_usd"],
+        "subagent_usage": attempt["subagent_usage"],
         "estimated_cost_usd": attempt["estimated_cost_usd"],
         "elapsed_seconds": attempt["elapsed_seconds"],
         "assistant_messages": attempt["assistant_messages"],
@@ -1289,21 +1654,24 @@ __all__ = [
     "ARMS",
     "SUPPORTED",
     "DRY_RUN_ENV",
-    "PROXY_ENV",
-    "FILE_TOOLS",
     "DISPATCH_TOOLS",
+    "DELEGATION_TOOLS",
     "REPLAY_TOOLS",
     "READONLY_TOOLS",
+    "ASSISTANT_EVENTS",
     "MAX_TRANSIENT_RETRIES",
     "arm_spec",
     "arm_metadata",
     "load_custom_arms",
     "model_for",
+    "arm_for_selector",
     "thinking_for",
     "provider_host",
     "proxy_bind_host",
-    "provider_config",
-    "credential",
+    "provider_hosts",
+    "provider_configs",
+    "estimate_cost_for_selector",
+    "collect_subagent_usage",
     "estimate_cost",
     "sandbox_env_names",
     "audit_events",

@@ -90,6 +90,58 @@ def _actor_patch(root: Path, base: Path, mutate) -> Path:
     snapshot.freeze_patch(base, edited, patch)
     return patch
 
+# The hidden check the worker-replay corpus declares: it grades the *tree*, and the
+# tree only reads as correct once the reference's writable file is applied. It
+# reports JUnit XML, so a red run has a failing case point at rather than a crash.
+HIDDEN_CHECK = """#!/bin/sh
+report="$OTTO_CALIBRATION_REPORT"
+mkdir -p "$(dirname "$report")"
+if grep -q 'VALUE = 2' app.py; then rc=0; mark=''; else rc=1; mark='<failure/>'; fi
+printf '%s' '<testsuite><testcase classname="t" name="test_value">'"$mark"'</testcase></testsuite>' > "$report"
+exit $rc
+"""
+
+# The case's visible check: green on the pristine base, which is exactly why a
+# control built on it can never go red.
+VISIBLE_CHECK = """#!/bin/sh
+report="$OTTO_CALIBRATION_REPORT"
+mkdir -p "$(dirname "$report")"
+if grep -q 'VALUE = 1' app.py; then rc=0; mark=''; else rc=1; mark='<failure/>'; fi
+printf '%s' '<testsuite><testcase classname="t" name="test_untouched">'"$mark"'</testcase></testsuite>' > "$report"
+exit $rc
+"""
+
+
+def _make_hidden_repo(root: Path) -> tuple[Path, str, str]:
+    """A repo whose red/green boundary is the reference's overlay, not its visible check.
+
+    On the pristine base the visible check passes. The hidden check fails only once
+    the reference's ``tests/`` overlay is dropped on top, and passes once the
+    reference's ``app.py`` is there as well -- the worker-replay corpus shape.
+    """
+    repo = root / "origin"
+    repo.mkdir(parents=True)
+    _git(repo, "init", "-q")
+    _write(repo / "app.py", "VALUE = 1\n")
+    _write(repo / "run_visible.sh", VISIBLE_CHECK, 0o755)
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "base")
+    base_sha = _git(repo, "rev-parse", "HEAD")
+    _write(repo / "app.py", "VALUE = 2\n")
+    _write(repo / "tests" / "check_app.sh", HIDDEN_CHECK, 0o755)
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "reference")
+    return repo, base_sha, _git(repo, "rev-parse", "HEAD")
+
+
+def _check_sandbox_available() -> bool:
+    """Whether this host can run an offline check at all: bwrap, or sandbox-exec."""
+    if sys.platform == "darwin":
+        return Path("/usr/bin/sandbox-exec").is_file()
+    if sys.platform == "linux":
+        return bool(shutil.which("bwrap") or os.environ.get("REPLAY_TEST_IMAGE"))
+    return False
+
 
 def _raw_request(port: int, method: str, target: str, *, read_body: bool = False) -> tuple[int, bytes]:
     """Send one raw proxy request and return its status code and received bytes.
@@ -244,11 +296,19 @@ class ArmTableTests(unittest.TestCase):
     def test_supported_roster_is_declared_once(self):
         self.assertEqual(
             providers.SUPPORTED,
-            ("kimi", "astra", "deepseek", "deepseek-flash", "haiku", "sonnet",
+            ("kimi", "astra", "deepseek", "deepseek-flash", "haiku", "sonnet", "opus",
              "helium", "neon", "qwen4", "qwen"),
         )
         for arm in providers.SUPPORTED:
             self.assertEqual(providers.arm_spec(arm).name, arm)
+
+    def test_an_unpriced_arm_is_none_rather_than_free(self):
+        """Opus is a real route with no declared price: unknown, never ``$0.00``."""
+        self.assertIsNone(providers.arm_spec("opus").cost)
+        self.assertIsNone(providers.estimate_cost("opus", {"input": 1_000_000}))
+        self.assertIsNone(
+            providers.estimate_cost_for_selector(
+                "aws/us.anthropic.claude-opus-5-5", {"input": 1}))
 
     def test_unknown_arm_is_an_error(self):
         with self.assertRaises(ValueError):
@@ -298,6 +358,76 @@ class ArmTableTests(unittest.TestCase):
         )
         with self.assertRaises(ValueError):
             providers.load_custom_arms(root / "clash.json")
+
+
+class SelectorLookupTests(unittest.TestCase):
+    """A reviewer names a route; the arm table is what knows how to serve it."""
+
+    def test_a_selector_resolves_to_the_arm_that_serves_it(self):
+        self.assertEqual(providers.arm_for_selector("aws/us.anthropic.claude-opus-5-5"), "opus")
+        self.assertEqual(providers.arm_for_selector("gcp-native/gemini-helium"), "helium")
+        self.assertEqual(
+            providers.arm_for_selector("modal-deepseek-nf/deepseek-ai/DeepSeek-V4.1-1216"),
+            "deepseek")
+
+    def test_neither_a_provider_alone_nor_a_stranger_resolves(self):
+        self.assertIsNone(providers.arm_for_selector("aws"))
+        self.assertIsNone(providers.arm_for_selector(""))
+        self.assertIsNone(providers.arm_for_selector("local/mystery"))
+
+    def test_every_declared_arm_round_trips_through_its_own_selector(self):
+        for name, spec in providers.ARMS.items():
+            with self.subTest(arm=name):
+                self.assertEqual(providers.arm_for_selector(f"{spec.provider}/{spec.model}"), name)
+        self.assertIn("arm_for_selector", providers.__all__)
+
+
+class ModelsCatalogTests(unittest.TestCase):
+    """OMP 17.4.0 writes ``models.yml`` as JSON; the 2-space YAML still resolves."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="catalog-test-"))
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+
+    def _catalog(self, text: str):
+        path = self.root / "models.yml"
+        path.write_text(text, encoding="utf-8")
+        return mock.patch.dict(os.environ, {"REPLAY_MODELS_YML": str(path)}, clear=True)
+
+    def test_the_json_catalog_omp_writes_resolves_a_modal_endpoint(self):
+        url = "https://peteromallet--ep-deepseek-v4-1-flash-server.us-west.modal.direct/v1"
+        catalog = json.dumps({"providers": {
+            "modal-deepseek-nf": {"baseUrl": url, "api": "openai-completions"}}})
+        with self._catalog(catalog):
+            self.assertEqual(providers._yml_base_url("modal-deepseek-nf"), url)
+            self.assertEqual(providers._base_url("deepseek"), url)
+            self.assertEqual(providers.provider_host("deepseek"),
+                             "peteromallet--ep-deepseek-v4-1-flash-server.us-west.modal.direct")
+
+    def test_the_yaml_catalog_of_earlier_releases_still_resolves(self):
+        url = "https://peteromallet--ep-kimi-k3-1-pro-server.us-west.modal.direct/v1"
+        catalog = f"providers:\n  modal-kimi:\n    baseUrl: {url}\n    api: openai-completions\n"
+        with self._catalog(catalog):
+            self.assertEqual(providers._yml_base_url("modal-kimi"), url)
+            self.assertEqual(providers._base_url("kimi"), url)
+
+    def test_a_catalog_that_names_another_provider_yields_nothing_for_this_one(self):
+        catalog = json.dumps({"providers": {
+            "aws": {"baseUrl": "https://bedrock-runtime.us-east-1.amazonaws.com"}}})
+        with self._catalog(catalog):
+            self.assertEqual(providers._yml_base_url("modal-deepseek-nf"), "")
+            self.assertEqual(providers._yml_block("modal-deepseek-nf"), "")
+
+    def test_a_catalog_that_is_not_there_is_empty_rather_than_an_error(self):
+        missing = {"REPLAY_MODELS_YML": str(self.root / "absent.yml")}
+        with mock.patch.dict(os.environ, missing, clear=True):
+            self.assertEqual(providers._yml_base_url("modal-deepseek-nf"), "")
+
+    def test_a_modal_arm_with_no_resolvable_endpoint_still_fails_closed(self):
+        with self._catalog(json.dumps({"providers": {}})):
+            with self.assertRaises(ValueError) as ctx:
+                providers._base_url("deepseek")
+        self.assertIn("REPLAY_DEEPSEEK_URL", str(ctx.exception))
 
 
 class CostTests(unittest.TestCase):
@@ -364,6 +494,71 @@ class CredentialTests(unittest.TestCase):
         with mock.patch.dict(os.environ, env, clear=True):
             with self.assertRaises(RuntimeError):
                 providers.credential("sonnet")
+
+    def _host_dir(self) -> Path:
+        root = Path(tempfile.mkdtemp(prefix="host-creds-test-"))
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        return root
+
+    def test_a_modal_arm_reads_the_hosts_omp_secret_helper(self):
+        root = self._host_dir()
+        helper = root / "omp-secret"
+        _write(helper, "#!/bin/sh\nprintf '%s' host-modal-key\n", 0o755)
+        with mock.patch.dict(os.environ, {}, clear=True), \
+                mock.patch.object(providers, "OMP_SECRET", helper), \
+                mock.patch.object(providers, "MODAL_KEY", root / "modal-key.py"):
+            self.assertEqual(providers.credential("deepseek"), "host-modal-key")
+
+    def test_a_modal_arm_reads_the_local_modal_key_helper_when_there_is_no_omp_secret(self):
+        root = self._host_dir()
+        key = root / "modal-key.py"
+        _write(key, "print('local-modal-key')\n")
+        with mock.patch.dict(os.environ, {}, clear=True), \
+                mock.patch.object(providers, "OMP_SECRET", root / "omp-secret"), \
+                mock.patch.object(providers, "MODAL_KEY", key):
+            self.assertEqual(providers.credential("kimi"), "local-modal-key")
+
+    def test_an_exported_modal_key_wins_over_the_host_helper(self):
+        root = self._host_dir()
+        helper = root / "omp-secret"
+        _write(helper, "#!/bin/sh\nprintf '%s' host-modal-key\n", 0o755)
+        with mock.patch.dict(os.environ, {"REPLAY_MODAL_API_KEY": "exported-key"}, clear=True), \
+                mock.patch.object(providers, "OMP_SECRET", helper):
+            self.assertEqual(providers.credential("deepseek"), "exported-key")
+
+    def test_no_exported_key_and_no_helper_fails_closed(self):
+        root = self._host_dir()
+        with mock.patch.dict(os.environ, {}, clear=True), \
+                mock.patch.object(providers, "OMP_SECRET", root / "omp-secret"), \
+                mock.patch.object(providers, "MODAL_KEY", root / "modal-key.py"):
+            with self.assertRaises(RuntimeError) as ctx:
+                providers.credential("qwen4")
+            self.assertIn("REPLAY_MODAL_API_KEY", str(ctx.exception))
+
+    def test_an_ec2_host_with_a_secret_helper_signs_bedrock_with_its_instance_role(self):
+        root = self._host_dir()
+        helper = root / "omp-secret"
+        _write(helper, "#!/bin/sh\nprintf '%s' unused\n", 0o755)
+        env = {"AWS_REGION": "us-east-1"}
+        with mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch.object(providers, "OMP_SECRET", helper):
+            self.assertEqual(providers.credential("haiku"), "sigv4")
+            # The instance role is reached through the link-local metadata service,
+            # so an inherited "disabled" flag must not mask it.
+            self.assertEqual(providers._aws_forward()["AWS_EC2_METADATA_DISABLED"], "false")
+
+    def test_static_keys_disable_the_metadata_service(self):
+        env = {"AWS_ACCESS_KEY_ID": "AKIA", "AWS_SECRET_ACCESS_KEY": "shh", "AWS_REGION": "us-east-1"}
+        with mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch.object(providers, "OMP_SECRET", Path("/nonexistent/omp-secret")):
+            self.assertEqual(providers.credential("haiku"), "sigv4")
+            self.assertEqual(providers._aws_forward()["AWS_EC2_METADATA_DISABLED"], "true")
+
+    def test_a_bearer_token_disables_the_metadata_service(self):
+        env = {"REPLAY_AWS_API_KEY": "ABSK-fixture", "AWS_REGION": "us-east-1"}
+        with mock.patch.dict(os.environ, env, clear=True):
+            self.assertEqual(providers.credential("haiku"), "ABSK-fixture")
+            self.assertEqual(providers._aws_forward()["AWS_EC2_METADATA_DISABLED"], "true")
 
 
 class IntegrityGateTests(unittest.TestCase):
@@ -883,6 +1078,243 @@ class ControlsAndHeldoutTests(unittest.TestCase):
                                 runner_cmd_builder=self._builder)
 
 
+class CheckEnvironmentTests(unittest.TestCase):
+    """The environment an offline check runs in, without needing a live sandbox."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="check-env-"))
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.tree = self.root / "tree"
+        self.tree.mkdir()
+        self.scratch = self.root / ".sandbox"
+
+    def test_pythonpath_names_the_tree_before_the_extra_import_roots(self):
+        extra = self.root / "pinned"
+        env = sandbox._check_env(self.tree, self.scratch, None, (extra,))
+        self.assertEqual(env["PYTHONPATH"].split(os.pathsep),
+                         [str(self.tree), str(extra.resolve())])
+        # PYTHONSAFEPATH would drop the candidate from sys.path and kill a
+        # ``python3 -m unittest scripts.x`` check before it ran a test.
+        self.assertNotIn("PYTHONSAFEPATH", env)
+
+    def test_the_runner_interpreter_is_the_active_one_and_never_a_second_python(self):
+        self.assertEqual(sandbox._resolve_python(["python3", "-m", "unittest", "x"], container=None),
+                         [sys.executable, "-m", "unittest", "x"])
+        self.assertEqual(sandbox._resolve_python(["/usr/bin/python3", "-m", "pytest"], container=None),
+                         [sys.executable, "-m", "pytest"])
+        self.assertEqual(sandbox._resolve_python(["/bin/sh", "-c", "python3"], container=None),
+                         ["/bin/sh", "-c", "python3"])
+        self.assertEqual(sandbox._resolve_python(["python3", "-m", "pytest"], container="check-1"),
+                         ["python3", "-m", "pytest"])
+        self.assertEqual(sandbox._resolve_python([], container=None), [])
+
+    def test_the_interpreter_prefixes_are_deduplicated_with_the_extra_roots(self):
+        roots = sandbox._interpreter_roots((Path(sys.prefix), self.tree, self.tree))
+        self.assertEqual(roots[0], Path(sys.prefix).resolve())
+        self.assertIn(self.tree.resolve(), roots)
+        self.assertEqual(len(roots), len(set(roots)))
+
+
+class LinuxCheckPrefixTests(unittest.TestCase):
+    """The bwrap prefix: what a check can see, under the host's own interpreter."""
+
+    @staticmethod
+    def _linux():
+        return mock.patch.object(sandbox, "sys", types.SimpleNamespace(
+            platform="linux", prefix=sys.prefix, base_prefix=sys.base_prefix,
+            executable=sys.executable))
+
+    def _prefix(self, tree: Path, scratch: Path, extra: tuple[Path, ...] = ()):
+        env = {k: v for k, v in os.environ.items() if k != "REPLAY_TEST_IMAGE"}
+        with mock.patch.dict(os.environ, env, clear=True), self._linux(), \
+                mock.patch.object(sandbox.shutil, "which", return_value="/usr/bin/bwrap"):
+            return sandbox._check_prefix(tree, scratch, pin=None, extra_pythonpath=extra)
+
+    def test_the_interpreter_and_the_extra_roots_are_bound_read_only(self):
+        tree, scratch = Path("/tmp/tree"), Path("/tmp/scratch")
+        extra = Path("/tmp/pinned")
+        prefix, container = self._prefix(tree, scratch, (extra,))
+        self.assertIsNone(container)
+        readonly = [(prefix[index + 1], prefix[index + 2])
+                    for index, token in enumerate(prefix) if token == "--ro-bind"]
+        for root in (Path(sys.prefix).resolve(), Path(sys.base_prefix).resolve(), extra.resolve()):
+            self.assertIn((str(root), str(root)), readonly)
+        self.assertEqual(len(readonly), len(set(readonly)))
+        writable = [(prefix[index + 1], prefix[index + 2])
+                    for index, token in enumerate(prefix) if token == "--bind"]
+        self.assertIn((str(tree), str(tree)), writable)
+        self.assertIn((str(scratch), str(scratch)), writable)
+        self.assertEqual(prefix[prefix.index("--chdir") + 1], str(tree))
+
+    def test_a_pinned_image_keeps_its_own_interpreter_and_mounts(self):
+        image = "sha256:" + "b" * 64
+        with mock.patch.dict(os.environ, {"REPLAY_TEST_IMAGE": image}, clear=True), \
+                self._linux(), \
+                mock.patch.object(sandbox.shutil, "which", return_value="/usr/bin/docker"):
+            argv, name = sandbox._check_prefix(Path("/tmp/tree"), Path("/tmp/scratch"), pin=image,
+                                               extra_pythonpath=(Path("/tmp/pinned"),))
+        self.assertTrue(name)
+        self.assertNotIn("--ro-bind", argv)
+        self.assertEqual(argv[argv.index("--entrypoint=") + 1], image)
+
+
+@unittest.skipUnless(_check_sandbox_available(), "no offline-check sandbox on this host")
+class CheckInterpreterTests(unittest.TestCase):
+    """A python check must run under this interpreter, with the tree importable."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="check-python-"))
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.tree = self.root / "tree"
+        _write(self.tree / "local_pkg.py", "WHERE = 'tree'\n")
+        _write(self.tree / "scripts" / "test_local.py",
+               "import unittest\n\n\nclass Local(unittest.TestCase):\n"
+               "    def test_it_runs(self):\n        self.assertTrue(True)\n")
+        self.pinned = self.root / "pinned"
+        _write(self.pinned / "pinned_dep.py", "WHERE = 'pinned'\n")
+        self.log = self.root / "logs" / "check.log"
+
+    def test_a_python_check_runs_under_the_active_interpreter(self):
+        result = sandbox.run_isolated_check(
+            self.tree, ["python3", "-c", "import sys; print(sys.executable)"], self.log)
+        output = Path(result["log_path"]).read_text()
+        self.assertEqual(result["rc"], 0, output)
+        self.assertEqual(result["command"][0], sys.executable)
+        # The log is redacted of the home directory, so compare on the same terms.
+        printed = output.strip().splitlines()[-1]
+        self.assertEqual(printed.replace("<" + Path.home().name + ">", str(Path.home())),
+                         sys.executable)
+
+    def test_a_module_style_runner_imports_the_candidate_tree(self):
+        """The exact failure PYTHONSAFEPATH caused: ``python3 -m unittest scripts.…``."""
+        result = sandbox.run_isolated_check(
+            self.tree, ["python3", "-m", "unittest", "scripts.test_local"], self.log)
+        output = Path(result["log_path"]).read_text()
+        self.assertEqual(result["rc"], 0, output)
+        self.assertIn("OK", output)
+
+    def test_the_extra_import_roots_reach_pythonpath_and_are_readable(self):
+        command = ["python3", "-c",
+                   "import local_pkg, pinned_dep; print(local_pkg.WHERE, pinned_dep.WHERE)"]
+        pinned = sandbox.run_isolated_check(self.tree, command, self.log,
+                                            extra_pythonpath=(self.pinned,))
+        self.assertEqual(pinned["rc"], 0, Path(pinned["log_path"]).read_text())
+        self.assertIn("tree pinned", Path(pinned["log_path"]).read_text())
+        bare = sandbox.run_isolated_check(self.tree, command, self.log)
+        self.assertNotEqual(bare["rc"], 0)
+
+
+@unittest.skipUnless(_check_sandbox_available(), "no offline-check sandbox on this host")
+class HiddenOverlayControlsTests(unittest.TestCase):
+    """A case whose red/green boundary is ``hidden`` plus the reference's overlay."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.root = Path(tempfile.mkdtemp(prefix="hidden-controls-"))
+        cls.repo, cls.base_sha, cls.reference_sha = _make_hidden_repo(cls.root)
+        cls.base = cls.root / "base"
+        snapshot.unpack_commit(cls.repo, cls.base_sha, cls.base)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.root, ignore_errors=True)
+
+    def _case(self, **overrides) -> CaseSpec:
+        values = dict(
+            id="117-R1.8", route="X", kind="implementation", repo=str(self.repo),
+            base_sha=self.base_sha, reference_sha=self.reference_sha, brief="b",
+            brief_sha256="0" * 64, overlay=("tests",), writable=("app.py",),
+            visible=CheckSpec(runner="sh", command=("/bin/sh", "run_visible.sh")),
+            hidden=CheckSpec(runner="sh", command=("/bin/sh", "tests/check_app.sh")),
+        )
+        values.update(overrides)
+        return CaseSpec(**values)
+
+    @staticmethod
+    def _builder(case, check):
+        return list(check.command)
+
+    def _run(self, case: CaseSpec, name: str) -> dict:
+        return sandbox.run_controls(case, self.repo, self.base, self.root / name,
+                                    runner_cmd_builder=self._builder)
+
+    def test_the_hidden_check_is_proved_red_on_the_overlay_and_green_on_the_writable(self):
+        result = self._run(self._case(), "run")
+        self.assertTrue(result["ok"], result["reason"])
+        self.assertEqual(result["mode"], "hidden")
+        self.assertTrue(result["visible_ok"])
+        self.assertEqual(result["red_rc"], 1)
+        self.assertEqual(result["red_failing_cases"], ["t::test_value"])
+        self.assertEqual(result["green_rc"], 0)
+        self.assertEqual(result["green_failing_cases"], [])
+        # One tree carried both halves: the reference's overlay, then its writable
+        # file, which is what changed the hidden check's verdict.
+        tree = self.root / "run" / "controls"
+        self.assertTrue((tree / "tests" / "check_app.sh").is_file())
+        self.assertIn("VALUE = 2", (tree / "app.py").read_text())
+
+    def test_a_base_that_is_already_unhealthy_fails_before_any_hidden_run(self):
+        case = self._case(visible=CheckSpec(runner="sh", command=("/bin/sh", "-c", "exit 7")))
+        result = self._run(case, "controls-sick-base")
+        self.assertFalse(result["ok"])
+        self.assertFalse(result["visible_ok"])
+        self.assertIsNone(result["red_rc"])
+        self.assertEqual(result["reason"], "the visible check does not pass on the pristine base")
+
+    def test_a_hidden_check_that_never_fails_is_refused(self):
+        case = self._case(hidden=CheckSpec(runner="sh", command=("/bin/sh", "-c", "exit 0")))
+        result = self._run(case, "controls-always-green")
+        self.assertFalse(result["ok"])
+        self.assertIsNone(result["green_rc"])
+        self.assertIn("did not fail on the base plus the reference overlay", result["reason"])
+
+    def test_a_hidden_check_that_never_passes_is_refused(self):
+        """Without the reference's writable files the case has no green side."""
+        result = self._run(self._case(writable=()), "controls-no-writable")
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["red_failing_cases"], ["t::test_value"])
+        self.assertEqual(result["green_rc"], 1)
+        self.assertIn("writable", result["reason"])
+
+    def test_a_case_without_an_overlay_keeps_the_visible_flow(self):
+        result = self._run(self._case(overlay=()), "controls-visible-flow")
+        self.assertEqual(result["mode"], "visible")
+        # The visible check is green on the pristine base, so the control refuses it.
+        self.assertFalse(result["ok"])
+        self.assertIn("the visible check did not fail on the pristine base", result["reason"])
+
+    def test_a_case_without_an_overlay_still_gets_a_real_red_green_control(self):
+        (self.root / "plain").mkdir()
+        repo, base_sha, reference_sha = _make_repo(self.root / "plain")
+        base = self.root / "plain" / "base"
+        snapshot.unpack_commit(repo, base_sha, base)
+        case = CaseSpec(
+            id="plain", route="N", kind="implementation", repo=str(repo), base_sha=base_sha,
+            reference_sha=reference_sha, brief="b", brief_sha256="0" * 64,
+            clean_configs=("run_check.sh",),
+            visible=CheckSpec(runner="sh", command=("/bin/sh", "run_check.sh")),
+        )
+        result = sandbox.run_controls(case, repo, base, self.root / "plain" / "controls",
+                                      runner_cmd_builder=self._builder)
+        self.assertTrue(result["ok"], result["reason"])
+        self.assertEqual(result["mode"], "visible")
+        self.assertEqual(result["red_failing_cases"], ["t::test_solution"])
+        self.assertTrue(result["visible_ok"])
+
+    def test_heldout_passes_the_extra_import_roots_into_the_check(self):
+        pinned = self.root / "pinned"
+        _write(pinned / "pinned_dep.py", "WHERE = 'pinned'\n")
+        case = self._case(overlay=(), hidden=CheckSpec(
+            runner="python", command=("python3", "-c", "import pinned_dep")))
+        bare = sandbox.run_heldout(case, self.repo, self.base, None,
+                                   self.root / "heldout-bare", runner_cmd_builder=self._builder)
+        self.assertNotEqual(bare["rc"], 0)
+        pinned_run = sandbox.run_heldout(
+            case, self.repo, self.base, None, self.root / "heldout-pinned",
+            runner_cmd_builder=self._builder, extra_pythonpath=(pinned,))
+        self.assertEqual(pinned_run["rc"], 0, Path(pinned_run["log_path"]).read_text())
+
+
 
 class JudgeSandboxTests(unittest.TestCase):
     """The judge sees the packet read-only and its own scratch, and nothing else."""
@@ -1033,5 +1465,345 @@ class RestoreConfinementTests(unittest.TestCase):
         self.assertEqual((escape / "run_check.sh").read_text(), WEAKENED_SCRIPT)
 
 
+
+def _assistant_line(provider: str, model: str, usage: dict, *, kind: str = "message") -> str:
+    """One transcript line a child session reports its own usage on."""
+    return json.dumps({
+        "type": kind,
+        "message": {"role": "assistant", "provider": provider, "model": model,
+                    "usage": usage, "content": [{"type": "text", "text": "ok"}]},
+    })
+
+
+class SelectorPricingTests(unittest.TestCase):
+    """The observed selector, never the requested arm, is what gets priced."""
+
+    def test_a_priced_selector_is_priced_and_everything_else_is_none(self):
+        tokens = {"input": 1_000_000, "output": 1_000_000, "cacheRead": 1_000_000,
+                  "cacheWrite": 0}
+        self.assertAlmostEqual(
+            providers.estimate_cost_for_selector(
+                "modal-deepseek-nf/deepseek-ai/DeepSeek-V4.1-1216", tokens), 1.255)
+        self.assertIsNone(providers.estimate_cost_for_selector("local/mystery", tokens))
+        self.assertIsNone(providers.estimate_cost_for_selector("aws/us.anthropic.claude-opus-5-5",
+                                                              tokens))
+        self.assertEqual(providers.estimate_cost_for_selector(
+            "aws/us.anthropic.claude-haiku-5-5", {"input": 0}), 0.0)
+
+    def test_the_selector_roster_is_the_arms_roster(self):
+        for spec in providers.ARMS.values():
+            selector = f"{spec.provider}/{spec.model}"
+            self.assertEqual(
+                providers.estimate_cost_for_selector(selector, {"input": 1_000_000}),
+                providers.estimate_cost(spec.name, {"input": 1_000_000}), selector)
+
+
+class SubagentUsageTests(unittest.TestCase):
+    """Child spend is read out of the disposable home, never off the actor's bill."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="usage-test-"))
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.home = self.root / "home"
+        self.home.mkdir()
+
+    def _child(self, name: str, *lines: str) -> Path:
+        path = self.home / ".omp" / "sessions" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return path
+
+    def test_no_transcript_at_all_is_a_known_zero(self):
+        usage = providers.collect_subagent_usage(self.root / "absent")
+        self.assertEqual(usage["sessions"], 0)
+        self.assertEqual(usage["assistant_messages"], 0)
+        self.assertEqual(usage["cost_usd"], 0.0)
+        self.assertIs(usage["cost_known"], True)
+        self.assertEqual(usage["unexpected_models"], [])
+        self.assertEqual(usage["tokens"], dict.fromkeys(
+            ("input", "output", "cacheRead", "cacheWrite", "reasoningTokens"), 0))
+
+    def test_children_are_grouped_by_their_own_reported_selector_and_priced(self):
+        self._child(
+            "a.jsonl",
+            _assistant_line("modal-deepseek-nf", "deepseek-ai/DeepSeek-V4.1-1216",
+                            {"input": 1_000_000, "output": 1_000_000, "cacheRead": 0}),
+            _assistant_line("modal-deepseek-nf", "deepseek-ai/DeepSeek-V4.1-1216",
+                            {"input": 0, "output": 0, "reasoningTokens": 7}),
+        )
+        self._child("b.jsonl", _assistant_line(
+            "aws", "us.anthropic.claude-haiku-5-5", {"input": 1_000_000}))
+        usage = providers.collect_subagent_usage(
+            self.home,
+            allowed_selectors={"modal-deepseek-nf/deepseek-ai/DeepSeek-V4.1-1216",
+                               "aws/us.anthropic.claude-haiku-5-5"})
+        self.assertEqual(usage["sessions"], 2)
+        self.assertEqual(usage["assistant_messages"], 3)
+        self.assertEqual(usage["tokens"]["reasoningTokens"], 7)
+        self.assertAlmostEqual(usage["cost_usd"], 1.25 + 1.0, places=6)
+        self.assertIs(usage["cost_known"], True)
+        self.assertEqual(usage["unexpected_models"], [])
+        self.assertEqual(
+            sorted(usage["by_model"]), ["aws/us.anthropic.claude-haiku-5-5",
+                                        "modal-deepseek-nf/deepseek-ai/DeepSeek-V4.1-1216"])
+
+    def test_one_unpriced_child_makes_the_whole_total_unknown(self):
+        self._child("a.jsonl", _assistant_line(
+            "modal-deepseek-nf", "deepseek-ai/DeepSeek-V4.1-1216", {"input": 1_000_000}))
+        self._child("b.jsonl", _assistant_line("local", "mystery", {"input": 1_000_000}))
+        usage = providers.collect_subagent_usage(self.home)
+        self.assertIsNone(usage["cost_usd"], "an unpriced child is unknown, never free")
+        self.assertIs(usage["cost_known"], False)
+        self.assertIs(usage["by_model"]["local/mystery"]["cost_usd"], None)
+
+    def test_a_child_outside_the_allowed_routes_is_reported(self):
+        self._child("a.jsonl", _assistant_line("local", "mystery", {"input": 1}))
+        usage = providers.collect_subagent_usage(
+            self.home, allowed_selectors={"modal-deepseek-nf/deepseek-ai/DeepSeek-V4.1-1216"})
+        self.assertEqual(usage["unexpected_models"], ["local/mystery"])
+
+    def test_the_parent_stream_is_never_counted_as_a_child(self):
+        parent = self._child(
+            "parent.jsonl",
+            _assistant_line("replay-openai", "gpt-6.3-astra", {"input": 1_000_000}))
+        self._child("child.jsonl", _assistant_line(
+            "modal-deepseek-nf", "deepseek-ai/DeepSeek-V4.1-1216", {"input": 1_000_000}))
+        usage = providers.collect_subagent_usage(self.home, parent_events_path=parent)
+        self.assertEqual(usage["sessions"], 1)
+        self.assertEqual(list(usage["by_model"]),
+                         ["modal-deepseek-nf/deepseek-ai/DeepSeek-V4.1-1216"])
+
+    def test_torn_and_non_assistant_lines_are_skipped_not_guessed(self):
+        self._child(
+            "a.jsonl",
+            '{"type": "message", "message": {"role": "user"}}',
+            '{"type": "message_end", "message": {"role": "assistant", "provider": "x", '
+            '"model": "y"}}',
+            '{"type": "message_end", "message": {"role": "assistant", "provider": "p", "model": '
+            '"q", "usage": {"input": 3, "output": null}}}',
+            '{"truncated": ',
+            "",
+        )
+        usage = providers.collect_subagent_usage(self.home)
+        self.assertEqual(usage["assistant_messages"], 2)
+        self.assertEqual(usage["tokens"]["input"], 3)
+
+
+class DelegationWiringTests(unittest.TestCase):
+    """The configuration a delegating actor is handed, without running a model."""
+
+    def test_provider_configs_merge_two_arms_of_one_provider(self):
+        merged = providers.provider_configs("sonnet", "opus")
+        self.assertEqual(merged.count("providers:"), 1)
+        self.assertEqual(merged.count("  aws:"), 1)
+        self.assertIn("us.anthropic.claude-sonnet-5-5", merged)
+        self.assertIn("us.anthropic.claude-opus-5-5", merged)
+
+    def test_a_second_provider_gets_its_own_block(self):
+        with mock.patch.dict(os.environ, {"REPLAY_DEEPSEEK_URL": "https://x.modal.direct/v1"}):
+            merged = providers.provider_configs("astra", "deepseek")
+        self.assertEqual(merged.count("providers:"), 1)
+        self.assertIn("  replay-openai:", merged)
+        self.assertIn("  modal-deepseek-nf:", merged)
+        self.assertIn("apiKey: REPLAY_PROVIDER_KEY", merged)
+
+    def test_a_clashing_credential_fails_closed(self):
+        with self.assertRaises(ValueError) as caught:
+            providers._combine_env({"REPLAY_PROVIDER_KEY": "one"},
+                                   {"REPLAY_PROVIDER_KEY": "two"})
+        self.assertIn("REPLAY_PROVIDER_KEY", str(caught.exception))
+        self.assertEqual(providers._combine_env({"A": "1"}, {"A": "1", "B": "2"}),
+                         {"A": "1", "B": "2"})
+
+    def test_delegation_grants_exactly_task_and_hub(self):
+        tools = providers._tool_names("dispatch", False, delegating=True)
+        self.assertEqual(tools, providers.DISPATCH_TOOLS + ("task", "hub"))
+        self.assertEqual(providers._tool_names("dispatch", False), providers.DISPATCH_TOOLS)
+        self.assertEqual(providers._tool_names("replay", False, delegating=True),
+                         providers.REPLAY_TOOLS)
+        self.assertEqual(providers._tool_names("dispatch", True, delegating=True),
+                         providers.READONLY_TOOLS)
+        self.assertEqual(providers.DELEGATION_TOOLS, ("task", "hub"))
+
+    def test_the_subagent_brings_its_host_into_the_allowlist(self):
+        self.assertEqual(providers.provider_hosts("astra"), {"api.openai.com"})
+        self.assertEqual(providers.provider_hosts("astra", "haiku"),
+                         {"api.openai.com", "bedrock-runtime.us-east-1.amazonaws.com"})
+        self.assertEqual(providers.provider_hosts("haiku", "sonnet"),
+                         {"bedrock-runtime.us-east-1.amazonaws.com"})
+
+    def test_an_unexpected_child_route_is_terminal(self):
+        clean = {"assistant_messages": 1, "model_ok": True}
+        self.assertEqual(providers.integrity_status(clean), "ok")
+        self.assertEqual(
+            providers.integrity_status({**clean, "subagent_usage": {
+                "unexpected_models": ["local/mystery"]}}),
+            "identity_mismatch")
+        self.assertFalse(providers.should_retry(
+            {**clean, "subagent_usage": {"unexpected_models": ["local/mystery"]}},
+            transient=True, tree_unchanged=True, remaining_seconds=600, retries=0))
+
+
+class _ScriptedPopen:
+    """A Popen stand-in that writes an OMP event stream and its children's transcripts."""
+    def __init__(self, args, *, stdout=None, env=None, children=(), **_kwargs):
+        self.args = list(args)
+        self.pid = 4242
+        self.returncode = 0
+        # The stream must answer under the route the argv actually asked for.
+        provider, model = self.args[self.args.index("--model") + 1].split("/", 1)
+        home = Path(env["HOME"])
+        _ScriptedPopen.seen.append(dict(
+            args=self.args,
+            env=dict(env),
+            config=(home / ".omp/agent/config.yml").read_text(encoding="utf-8"),
+            models=(home / ".omp/agent/models.yml").read_text(encoding="utf-8"),
+        ))
+        for name, lines in children:
+            path = home / ".omp" / "sessions" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        stdout.write(json.dumps({
+            "type": "message_end",
+            "message": {"role": "assistant", "provider": provider, "model": model,
+                        "stopReason": "stop", "content": [{"type": "text", "text": "done"}],
+                        "usage": {"input": 1_000_000, "output": 0}},
+        }) + "\n")
+        stdout.flush()
+
+    seen: list[dict] = []
+
+    def wait(self, timeout=None):
+        return self.returncode
+
+
+class DelegatedTurnTests(unittest.TestCase):
+    """One delegating dispatch turn, scripted: what it grants, and what it bills."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="delegated-turn-"))
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.source = self.root / "candidate"
+        self.source.mkdir()
+        self.out = self.root / "out"
+        _ScriptedPopen.seen = []
+
+    def _run(self, *, arm="sonnet", subagent_arm="deepseek-flash", children=(), mode="dispatch"):
+        def _run(cmd, **_kwargs):
+            # _verify_sandbox: the candidate tree is readable, the parent is not.
+            return subprocess.CompletedProcess(cmd, 0 if "/bin/ls" in cmd else 1, "", "")
+
+        deepseek = {"REPLAY_DEEPSEEK_FLASH_URL": "https://flash.modal.direct/v1"}
+        with (
+            mock.patch.object(providers._sandbox, "actor_sandbox",
+                              lambda *a, **k: (["/FAKE/SANDBOX"], None)),
+            mock.patch.object(providers._sandbox, "audit_cheat_commands", lambda *a, **k: []),
+            mock.patch.object(providers.subprocess, "run", side_effect=_run),
+            mock.patch.object(providers.subprocess, "Popen",
+                              functools.partial(_ScriptedPopen, children=children)),
+            mock.patch.object(providers, "credential", lambda *a, **k: "test-key"),
+            mock.patch.dict(os.environ, deepseek),
+        ):
+            return providers.run_omp_turn(
+                arm, self.source, "hi", self.out, 60, True, mode=mode,
+                proxy_url="http://127.0.0.1:9", subagent_arm=subagent_arm)
+
+    def test_a_delegated_turn_grants_task_and_hub_and_both_routes(self):
+        children = (("child.jsonl", [_assistant_line(
+            "modal-deepseek", "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+            {"input": 1_000_000, "output": 1_000_000})]),)
+        audit = self._run(children=children)
+        seen = _ScriptedPopen.seen[-1]
+        self.assertEqual(audit["tools"], list(providers.DISPATCH_TOOLS + ("task", "hub")))
+        self.assertIn("  task: modal-deepseek/deepseek-ai/DeepSeek-V4.1-Flash-1214",
+                      seen["config"])
+        self.assertIn("  smol: modal-deepseek/deepseek-ai/DeepSeek-V4.1-Flash-1214",
+                      seen["config"])
+        self.assertIn("  slow: aws/us.anthropic.claude-sonnet-5-5", seen["config"])
+        self.assertIn("  aws:", seen["models"])
+        self.assertIn("  modal-deepseek:", seen["models"])
+        self.assertEqual(seen["args"][seen["args"].index("--smol") + 1],
+                         "modal-deepseek/deepseek-ai/DeepSeek-V4.1-Flash-1214")
+        self.assertEqual(seen["args"][seen["args"].index("--model") + 1],
+                         "aws/us.anthropic.claude-sonnet-5-5")
+        self.assertEqual(sorted(audit["allowed_hosts"]),
+                         ["bedrock-runtime.us-east-1.amazonaws.com", "flash.modal.direct"])
+
+    def test_actor_and_child_spend_are_accounted_separately_and_summed(self):
+        children = (("child.jsonl", [_assistant_line(
+            "modal-deepseek", "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+            {"input": 1_000_000, "output": 1_000_000})]),)
+        audit = self._run(children=children)
+        self.assertAlmostEqual(audit["actor_cost_usd"], 3.0)          # sonnet: 1M in
+        self.assertAlmostEqual(audit["subagent_cost_usd"], 1.25)      # flash: 1M in + 1M out
+        self.assertAlmostEqual(audit["total_cost_usd"], 4.25)
+        self.assertAlmostEqual(audit["estimated_cost_usd"], 4.25)
+        self.assertIs(audit["cost_known"], True)
+        self.assertEqual(audit["subagent_usage"]["sessions"], 1)
+        self.assertEqual(audit["integrity_status"], "ok")
+        self.assertIs(audit["completed"], True)
+        self.assertEqual(audit["attempts"][0]["subagent_cost_usd"], 1.25)
+
+    def test_an_unpriced_child_leaves_the_all_in_total_unknown(self):
+        children = (("child.jsonl", [_assistant_line(
+            "aws", "us.anthropic.claude-opus-5-5", {"input": 1_000_000})]),)
+        audit = self._run(arm="sonnet", subagent_arm="opus", children=children)
+        self.assertAlmostEqual(audit["actor_cost_usd"], 3.0)
+        self.assertIsNone(audit["subagent_cost_usd"])
+        self.assertIsNone(audit["total_cost_usd"])
+        self.assertIsNone(audit["estimated_cost_usd"])
+        self.assertIs(audit["cost_known"], False)
+
+    def test_a_child_on_an_unasked_route_is_a_terminal_mismatch(self):
+        children = (("child.jsonl", [_assistant_line("local", "mystery", {"input": 1})]),)
+        audit = self._run(children=children)
+        self.assertEqual(audit["integrity_status"], "identity_mismatch")
+        self.assertEqual(audit["subagent_usage"]["unexpected_models"], ["local/mystery"])
+        self.assertIs(audit["completed"], False)
+        self.assertIs(audit["attempts"][0]["transient_retry"], False)
+
+    def test_a_solo_turn_keeps_a_known_zero_child_bill(self):
+        audit = self._run(subagent_arm=None)
+        self.assertEqual(audit["subagent_usage"]["sessions"], 0)
+        self.assertEqual(audit["subagent_cost_usd"], 0.0)
+        self.assertAlmostEqual(audit["total_cost_usd"], audit["actor_cost_usd"])
+        self.assertNotIn("task", audit["tools"])
+        self.assertIsNone(audit["subagent_arm"])
+
+    def test_recorded_child_files_are_the_ones_priced(self):
+        """A child transcript written outside the tool grant is still evidence."""
+        children = (("child.jsonl", [
+            _assistant_line("modal-deepseek", "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+                            {"input": 2_000_000, "output": 0}),
+            _assistant_line("modal-deepseek", "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+                            {"input": 0, "output": 1_000_000}),
+        ]),)
+        audit = self._run(children=children)
+        self.assertEqual(audit["subagent_usage"]["assistant_messages"], 2)
+        self.assertAlmostEqual(audit["subagent_cost_usd"], 0.5 + 1.0)
+
+    def test_delegation_is_dispatch_only_and_its_arm_must_exist(self):
+        with self.assertRaises(ValueError):
+            providers.run_omp_turn("sonnet", self.source, "hi", self.out, 5, False,
+                                   mode="replay", subagent_arm="deepseek-flash")
+        with self.assertRaises(ValueError):
+            providers.run_omp_turn("sonnet", self.source, "hi", self.out, 5, False,
+                                   subagent_arm="gpt-9")
+
+    def test_two_routes_needing_one_variable_with_different_values_fail_closed(self):
+        with (
+            mock.patch.object(providers._sandbox, "actor_sandbox",
+                              lambda *a, **k: (["/FAKE/SANDBOX"], None)),
+            mock.patch.object(providers.subprocess, "run",
+                              side_effect=lambda cmd, **k: subprocess.CompletedProcess(
+                                  cmd, 0 if "/bin/ls" in cmd else 1, "", "")),
+            mock.patch.object(providers, "credential", lambda arm, **kwargs: f"key-{arm}"),
+            mock.patch.dict(os.environ, {"REPLAY_DEEPSEEK_URL": "https://x.modal.direct/v1"}),
+        ):
+            with self.assertRaises(ValueError) as caught:
+                providers.run_omp_turn("astra", self.source, "hi", self.out, 5, True,
+                                       proxy_url="http://127.0.0.1:9",
+                                       subagent_arm="deepseek")
+        self.assertIn("REPLAY_PROVIDER_KEY", str(caught.exception))
 if __name__ == "__main__":
     unittest.main()

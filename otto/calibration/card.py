@@ -15,8 +15,9 @@ import datetime
 import json
 import math
 import os
+import re
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any, Iterable, Mapping, Sequence
 
 from .models import MANUAL_KINDS, AcceptancePolicy, canonical_json
 
@@ -84,6 +85,21 @@ def _trial_field(row: Mapping[str, Any], *names: str) -> Any:
         if name in row and row[name] is not None:
             return row[name]
     return None
+
+
+def _num(value: Any) -> float | None:
+    """A money value as a float, or ``None`` when it is absent or not a number."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value)
+
+
+def _known_sum(values: Iterable[Any]) -> float | None:
+    """Sum money values, or ``None`` when any is unknown — never a silent ``0.0``."""
+    values = list(values)
+    if not values or any(value is None for value in values):
+        return None
+    return round(sum(float(value) for value in values), 6)
 
 
 def _load_trials(run_dir: Path) -> tuple[dict, list[dict]]:
@@ -239,6 +255,34 @@ def _collect_judgments(run_dir: Path, reviews_path: Path | None) -> dict[tuple[s
     return keyed
 
 
+def _collect_judge_usage(run_dir: Path, reviews_path: Path | None) -> dict[str, Any]:
+    """The judge spend recorded beside a run's verdicts, or ``{}`` when none was.
+
+    The rollup a judge writes is authoritative; a file that predates it is folded
+    per packet so a run judged before this schema landed still reports its spend.
+    """
+    from . import judge as judge_module
+
+    for path in (reviews_path, Path(run_dir) / "judgments.json"):
+        if path is None or not Path(path).is_file():
+            continue
+        try:
+            raw = _read_json(Path(path))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(raw, Mapping):
+            continue
+        usage = raw.get("judge_usage")
+        if isinstance(usage, Mapping):
+            return dict(usage)
+        packets = raw.get("packets")
+        if isinstance(packets, Mapping):
+            return judge_module.summarize_usage(
+                record for record in packets.values() if isinstance(record, Mapping)
+            )
+    return {}
+
+
 # --------------------------------------------------------------------------- #
 # Card data
 # --------------------------------------------------------------------------- #
@@ -304,6 +348,7 @@ def build_card_data(
             judge_ship=judge_ship,
             test_weakening=test_weakening,
         )
+        costs = _trial_costs(row)
         rows_eval = {
             "task": task,
             "arm": arm,
@@ -319,7 +364,10 @@ def build_card_data(
             "accepted": evaluation["accepted"],
             "veto_reasons": evaluation["veto_reasons"],
             "seconds": float(_trial_field(row, "elapsed_seconds") or 0.0),
-            "cost_usd": _trial_field(row, "estimated_cost_usd"),
+            "cost_usd": costs["cost_usd"],
+            "actor_cost_usd": costs["actor_cost_usd"],
+            "subagent_cost_usd": costs["subagent_cost_usd"],
+            "subagent_used": costs["subagent_used"],
             "observed_model": _trial_field(row, "observed_model", "observed"),
             "tree_sha256": _trial_field(row, "tree_sha256"),
             "judge_ship": judge_ship,
@@ -370,6 +418,10 @@ def build_card_data(
             "p90": _percentile([t["seconds"] for t in trials], 0.90),
         },
         "economics": _economics(trials),
+        "eval_overhead": {
+            **_judge_overhead(_collect_judge_usage(run_dir, reviews_path)),
+            "synthesis_usd": None,
+        },
         "vetoes": _counts(reason for t in trials for reason in t["veto_reasons"]),
         "judges": _counts((t["judge_type"] or "none") for t in trials),
         "per_task": _per_task(trials),
@@ -417,19 +469,103 @@ def _counts(values: Sequence[str] | Any) -> dict[str, int]:
     return dict(sorted(out.items()))
 
 
+def _trial_costs(row: Mapping[str, Any]) -> dict:
+    """One trial's actor, subagent and all-in USD, each ``None`` when unpriced.
+
+    A run that never delegated reports a *known* subagent zero, so "no subagent
+    arm" is never confused with "a subagent whose price is unknown".
+    """
+    total = _num(_trial_field(row, "estimated_cost_usd", "total_cost_usd"))
+    actor = _num(_trial_field(row, "actor_cost_usd", "actor_usd"))
+    usage = _trial_field(row, "subagent_usage")
+    subagent = _num(_trial_field(row, "subagent_cost_usd", "subagent_usd"))
+    if subagent is None and isinstance(usage, Mapping):
+        subagent = _num(usage.get("cost_usd"))
+    # A non-zero subagent cost, or a recorded child session, is the evidence that a
+    # delegated leg ran at all; a bare ``0.0`` beside an empty usage shape is a
+    # non-delegating run, whose subagent spend is a known zero.
+    used = bool(subagent) or (
+        isinstance(usage, Mapping)
+        and bool(usage.get("assistant_messages") or usage.get("sessions"))
+    )
+    if not used:
+        subagent = 0.0
+    if actor is None and total is not None and subagent is not None:
+        # A row recorded before delegation existed carries only the all-in total.
+        actor = round(total - subagent, 6)
+    if total is None and actor is not None and subagent is not None:
+        total = round(actor + subagent, 6)
+    return {
+        "actor_cost_usd": actor,
+        "subagent_cost_usd": subagent,
+        "subagent_used": used,
+        "cost_usd": total,
+    }
+
+
+def _judge_overhead(judge_usage: Mapping[str, Any]) -> dict:
+    """Judge spend in the card's vocabulary, kept apart from what the arms spent."""
+    tokens = judge_usage.get("tokens")
+    return {
+        "judge_usd": _num(judge_usage.get("cost_usd")),
+        "judge_tokens": dict(tokens) if isinstance(tokens, Mapping) else {},
+        "judge_cost_known": bool(judge_usage.get("cost_known")),
+    }
+
+
+def eval_overhead(data: Mapping[str, Any], synthesis: Mapping[str, Any] | None = None) -> dict:
+    """The evaluation's own cost — judges and synthesis — never the arms' spend.
+
+    ``synthesis`` is the record :func:`synthesize_campaign` wrote, so a card
+    rendered from a cached run reports the same synthesis spend it already paid.
+    """
+    recorded = data.get("eval_overhead")
+    recorded = recorded if isinstance(recorded, Mapping) else {}
+    tokens = recorded.get("judge_tokens")
+    return {
+        "judge_usd": _num(recorded.get("judge_usd")),
+        "judge_tokens": dict(tokens) if isinstance(tokens, Mapping) else {},
+        "judge_cost_known": bool(recorded.get("judge_cost_known")),
+        "synthesis_usd": _num(synthesis.get("cost_usd")) if isinstance(synthesis, Mapping) else None,
+    }
+
+
+def _arm_economics(trials: Sequence[Mapping[str, Any]]) -> dict[str, dict]:
+    """Per-arm spend rollup: the actor's own tokens, its subagents', and the total."""
+    by_arm: dict[str, list[Mapping[str, Any]]] = {}
+    for trial in trials:
+        by_arm.setdefault(str(trial["arm"]), []).append(trial)
+    out: dict[str, dict] = {}
+    for arm in sorted(by_arm):
+        rows = by_arm[arm]
+        accepted = sum(1 for row in rows if row["accepted"] is True)
+        total = _known_sum(row["cost_usd"] for row in rows)
+        out[arm] = {
+            "trials": len(rows),
+            "accepted": accepted,
+            "actor_usd": _known_sum(row["actor_cost_usd"] for row in rows),
+            "subagent_usd": _known_sum(row["subagent_cost_usd"] for row in rows),
+            "total_usd": total,
+            "usd_per_accepted": (
+                round(total / accepted, 6) if total is not None and accepted > 0 else None
+            ),
+        }
+    return out
+
+
 def _economics(trials: Sequence[Mapping[str, Any]]) -> dict:
-    costs = [t["cost_usd"] for t in trials]
-    cost_known = all(cost is not None for cost in costs) and bool(trials)
     accepted = sum(1 for t in trials if t["accepted"] is True)
-    total = round(sum(costs), 6) if cost_known else None
-    per_accepted = None
-    if cost_known and accepted > 0:
-        per_accepted = round(total / accepted, 6)
+    total = _known_sum(t["cost_usd"] for t in trials)
+    per_accepted = round(total / accepted, 6) if total is not None and accepted > 0 else None
     return {
         "total_usd": total,
-        "cost_known": cost_known,
+        "actor_usd": _known_sum(t["actor_cost_usd"] for t in trials),
+        "subagent_usd": _known_sum(t["subagent_cost_usd"] for t in trials),
+        "subagent_used": any(t["subagent_used"] for t in trials),
+        "cost_known": total is not None,
         "accepted": accepted,
         "usd_per_accepted": per_accepted,
+        "arms": _arm_economics(trials),
     }
 
 
@@ -523,13 +659,24 @@ def _fmt_delta(value: float | None) -> str:
     return "n/a" if value is None else f"{value:+.1%}"
 
 
-def render_card(data: Mapping[str, Any], *, fmt: str = "card", synthesis: Mapping[str, Any] | None = None) -> str:
-    """Render a card deterministically; ``fmt="run-sheet"`` emits an Otto run sheet."""
+def render_card(
+    data: Mapping[str, Any],
+    *,
+    fmt: str = "card",
+    synthesis: Mapping[str, Any] | None = None,
+    include_private_spend: bool = True,
+) -> str:
+    """Render a card deterministically; ``fmt="run-sheet"`` emits an Otto run sheet.
+
+    ``include_private_spend`` governs the run's own cost detail — the actor and
+    subagent split, the judge/synthesis overhead and the per-arm rollup. A published
+    comment turns it off so only the campaign's top-line spend travels.
+    """
     if fmt == "run-sheet":
         return _render_run_sheet(data, synthesis=synthesis)
     if fmt != "card":
         raise ValueError(f"unknown render format: {fmt!r}")
-    return _render_scorecard(data, synthesis=synthesis)
+    return _render_scorecard(data, synthesis=synthesis, include_private_spend=include_private_spend)
 
 
 def _synthesis_text(synthesis: Mapping[str, Any] | None) -> str | None:
@@ -539,7 +686,46 @@ def _synthesis_text(synthesis: Mapping[str, Any] | None) -> str | None:
     return str(text) if isinstance(text, str) and text.strip() else None
 
 
-def _render_scorecard(data: Mapping[str, Any], *, synthesis: Mapping[str, Any] | None = None) -> str:
+def _spend_lines(data: Mapping[str, Any], synthesis: Mapping[str, Any] | None) -> list[str]:
+    """Evaluation overhead and per-arm spend: the run's private cost detail."""
+    overhead = eval_overhead(data, synthesis)
+    lines = [
+        "",
+        "## Evaluation overhead",
+        "",
+        f"- judge {_fmt_usd(overhead['judge_usd'])} · synthesis {_fmt_usd(overhead['synthesis_usd'])}",
+    ]
+    tokens = overhead["judge_tokens"]
+    if tokens:
+        lines.append("- judge tokens: " + " · ".join(f"{key} {count}" for key, count in tokens.items()))
+    arms = data.get("economics", {}).get("arms", {})
+    if arms:
+        delegated = bool(data.get("economics", {}).get("subagent_used"))
+        head = "| Arm | Trials | Accepted | Actor |"
+        rule = "| --- | --- | --- | --- |"
+        if delegated:
+            head += " Subagent |"
+            rule += " --- |"
+        head += " Total | Per accepted |"
+        rule += " --- | --- |"
+        lines += ["", "## Spend per arm", "", head, rule]
+        for arm, row in arms.items():
+            cells = (
+                f"| {arm} | {row['trials']} | {row['accepted']} | {_fmt_usd(row['actor_usd'])} |"
+            )
+            if delegated:
+                cells += f" {_fmt_usd(row['subagent_usd'])} |"
+            cells += f" {_fmt_usd(row['total_usd'])} | {_fmt_usd(row['usd_per_accepted'])} |"
+            lines.append(cells)
+    return lines
+
+
+def _render_scorecard(
+    data: Mapping[str, Any],
+    *,
+    synthesis: Mapping[str, Any] | None = None,
+    include_private_spend: bool = True,
+) -> str:
     run = data.get("run", {})
     coding = data.get("coding", {})
     manual = data.get("manual", {})
@@ -587,7 +773,18 @@ def _render_scorecard(data: Mapping[str, Any], *, synthesis: Mapping[str, Any] |
         f"- total {_fmt_usd(economics.get('total_usd'))} · "
         f"per accepted {_fmt_usd(economics.get('usd_per_accepted'))}",
         f"- cost known: {str(bool(economics.get('cost_known'))).lower()}",
+    ]
+    if include_private_spend:
+        actor = f"- actor {_fmt_usd(economics.get('actor_usd'))}"
+        if economics.get("subagent_used"):
+            actor += f" · subagent {_fmt_usd(economics.get('subagent_usd'))}"
+        lines.append(actor)
+    lines += [
         f"- latency p50 {_fmt_seconds(seconds.get('p50'))} · p90 {_fmt_seconds(seconds.get('p90'))}",
+    ]
+    if include_private_spend:
+        lines += _spend_lines(data, synthesis)
+    lines += [
         "",
         "## Paired diffs",
         "",
@@ -689,6 +886,175 @@ def _governing_finding(data: Mapping[str, Any]) -> str:
         f"(coding objective pass {coding.get('pass', 0)}/{coding.get('trials', 0)}); "
         f"rejected {acceptance.get('rejected', 0)}, pending {acceptance.get('pending', 0)}."
     )
+
+
+# --------------------------------------------------------------------------- #
+# Issue comments
+# --------------------------------------------------------------------------- #
+
+
+#: One card per (campaign, experiment) on an issue, found by this exact comment.
+_MARKER = "<!-- otto-calibration-card:{campaign}:{experiment} -->"
+
+#: A repo, as ``owner/name``: exactly one slash, no whitespace either side.
+_REPO = re.compile(r"^[^/\s]+/[^/\s]+$")
+
+#: Anything that could close the marker comment early, or split the argv.
+_UNSAFE = re.compile(r"[^A-Za-z0-9._-]+")
+
+
+def issue_marker(data: Mapping[str, Any]) -> str:
+    """The HTML comment that identifies one card, so a re-post edits its own comment.
+
+    The campaign and the experiment address are both folded in: a second campaign,
+    or the same campaign against a different corpus, gets its own comment.
+    """
+    run = data.get("run")
+    run = run if isinstance(run, Mapping) else {}
+    campaign = _UNSAFE.sub("-", str(run.get("campaign_id") or "campaign")).strip("-")
+    experiment = _UNSAFE.sub("", str(run.get("experiment_sha256") or ""))[:12]
+    return _MARKER.format(campaign=campaign or "campaign", experiment=experiment or "unknown")
+
+
+def format_issue_comment(
+    data: Mapping[str, Any],
+    *,
+    synthesis: Mapping[str, Any] | None = None,
+    include_private_spend: bool = False,
+) -> str:
+    """The body of one issue comment: the card, under its idempotency marker.
+
+    Only the rendered card travels — never a patch, a credential or anything out of
+    ``private-key.json`` — and the run's own spend stays private unless asked for.
+    """
+    body = render_card(
+        data, fmt="card", synthesis=synthesis, include_private_spend=include_private_spend
+    )
+    return f"{issue_marker(data)}\n\n{body}"
+
+
+def _run_gh(argv: Sequence[str], *, input_text: str | None = None) -> dict:
+    """Run one ``gh`` command, returning ``{"code", "stdout", "stderr"}``.
+
+    Tests replace this seam so posting is exercised without a network or a login.
+    """
+    import subprocess
+
+    try:
+        proc = subprocess.run(
+            ["gh", *argv], input=input_text, capture_output=True, text=True, timeout=120
+        )
+    except subprocess.TimeoutExpired:
+        return {"code": -1, "stdout": "", "stderr": "gh timed out"}
+    except OSError as exc:
+        return {"code": -1, "stdout": "", "stderr": f"gh could not run: {exc}"}
+    return {"code": proc.returncode, "stdout": proc.stdout or "", "stderr": proc.stderr or ""}
+
+
+def _existing_comment_id(repo: str, issue: int, marker: str) -> int | None:
+    """The id of the comment already carrying ``marker``, or ``None``.
+
+    ``--paginate --jq '.[]'`` streams one JSON object per line, so a large issue
+    is read without ever holding a concatenated array of pages.
+    """
+    result = _run_gh(
+        ["api", f"repos/{repo}/issues/{issue}/comments", "--paginate", "--jq", ".[] | {id, body}"]
+    )
+    if result["code"] != 0:
+        raise RuntimeError(
+            f"gh api failed listing comments on {repo}#{issue}: {result['stderr'].strip()}"
+        )
+    for line in result["stdout"].splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            comment = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(comment, Mapping) or marker not in str(comment.get("body") or ""):
+            continue
+        comment_id = comment.get("id")
+        if isinstance(comment_id, int) and not isinstance(comment_id, bool):
+            return comment_id
+    return None
+
+
+def _comment_url(stdout: str) -> str | None:
+    """The comment's URL, whether ``gh`` printed a URL or a JSON object."""
+    text = stdout.strip()
+    if not text:
+        return None
+    try:
+        payload = json.loads(text)
+    except json.JSONDecodeError:
+        payload = None
+    if isinstance(payload, Mapping):
+        url = payload.get("html_url")
+        return str(url) if isinstance(url, str) and url else None
+    for line in text.splitlines():
+        if line.strip().startswith("http"):
+            return line.strip()
+    return None
+
+
+def post_issue_comment(
+    body: str,
+    *,
+    repo: str,
+    issue: int,
+    marker: str | None = None,
+    dry_run: bool = False,
+) -> dict:
+    """Publish ``body`` on one issue, editing the comment ``marker`` already owns.
+
+    Re-running is a no-op: the comment carrying ``marker`` is patched in place, so
+    an issue always holds exactly one card per (campaign, experiment).
+    """
+    repo = str(repo or "")
+    if not _REPO.match(repo):
+        raise ValueError(f"repo must be 'owner/name': {repo!r}")
+    issue = int(issue)
+    if issue <= 0:
+        raise ValueError(f"issue must be a positive number: {issue!r}")
+    marker = str(marker) if marker else None
+    if dry_run:
+        return {
+            "ok": True,
+            "dry_run": True,
+            "action": "dry_run",
+            "repo": repo,
+            "issue": issue,
+            "marker": marker,
+            "body": body,
+        }
+
+    comment_id = _existing_comment_id(repo, issue, marker) if marker else None
+    if comment_id is not None:
+        result = _run_gh(
+            ["api", "-X", "PATCH", f"repos/{repo}/issues/comments/{comment_id}", "-F", "body=@-"],
+            input_text=body,
+        )
+        action = "updated"
+    else:
+        result = _run_gh(
+            ["issue", "comment", str(issue), "--repo", repo, "--body-file", "-"], input_text=body
+        )
+        action = "created"
+    if result["code"] != 0:
+        raise RuntimeError(
+            f"gh failed to {action[:-1]} the comment on {repo}#{issue}: {result['stderr'].strip()}"
+        )
+    return {
+        "ok": True,
+        "dry_run": False,
+        "action": action,
+        "repo": repo,
+        "issue": issue,
+        "marker": marker,
+        "comment_id": comment_id,
+        "url": _comment_url(result["stdout"]),
+    }
 
 
 # --------------------------------------------------------------------------- #
@@ -804,15 +1170,22 @@ def synthesize_campaign(
         "--no-title", "--no-prewalk", "--no-lsp", "--no-pty", "--no-tools",
     ]
     raw = _invoke_synthesis_omp(command, _synthesis_prompt(payload), None, timeout)
-    from .judge import parse_omp_json_stream
+    from . import judge as judge_module
 
-    text = parse_omp_json_stream(raw.get("stdout", "")).get("reply", "").strip()
+    parsed = judge_module.parse_omp_json_stream(raw.get("stdout", ""))
+    usage_known = raw.get("code") == 0 and not raw.get("timeout")
+    tokens = dict(parsed.get("tokens") or {}) if usage_known else None
     record = {
         "type": "synthesis",
         **key,
         "created_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "timeout": bool(raw.get("timeout")),
-        "text": text,
+        # An unobserved or unpriced synthesis turn reports no cost, never ``$0.00``.
+        "tokens": tokens,
+        "cost_usd": (
+            judge_module.estimate_cost_for_selector(model, tokens) if usage_known else None
+        ),
+        "text": parsed.get("reply", "").strip(),
     }
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_name(out.name + ".tmp")
@@ -825,6 +1198,10 @@ __all__ = [
     "wilson_ci",
     "build_card_data",
     "render_card",
+    "eval_overhead",
+    "issue_marker",
+    "format_issue_comment",
+    "post_issue_comment",
     "synthesize_campaign",
     "anonymize_results",
     "run_sections",

@@ -457,8 +457,26 @@ def audit_cheat_commands(events_lines: Sequence[str], allowed_hosts: set[str]) -
 # --------------------------------------------------------------------------
 
 
-def _darwin_check_profile(tree: Path, scratch: Path) -> str:
+def _interpreter_roots(extra_pythonpath: Sequence[Path] = ()) -> list[Path]:
+    """The interpreter's own prefixes, plus every caller-declared import root.
+
+    A check runs under the *active* interpreter -- the venv that has ``pytest`` --
+    while the sandbox mounts nothing outside the candidate tree. Without these
+    roots a venv under ``$HOME`` is simply not there to run, and a pinned
+    dependency checkout is not importable.
+    """
+    roots = [Path(sys.prefix).resolve(), Path(sys.base_prefix).resolve()]
+    roots += [Path(path).resolve() for path in extra_pythonpath]
+    return list(dict.fromkeys(roots))
+
+
+def _darwin_check_profile(
+    tree: Path, scratch: Path, extra_pythonpath: Sequence[Path] = ()
+) -> str:
     home = Path.home()
+    readable = " ".join(
+        f"(subpath {json.dumps(str(root))})" for root in _interpreter_roots(extra_pythonpath)
+    )
     return (
         "(version 1)\n"
         "(allow default)\n"
@@ -468,7 +486,7 @@ def _darwin_check_profile(tree: Path, scratch: Path) -> str:
         f'(allow file-read-data (literal "/private/var") (literal "/private/var/tmp") '
         f'(literal {json.dumps(str(scratch.parent))}))\n'
         f'(allow file-read-data (subpath {json.dumps(str(tree))}) '
-        f'(subpath {json.dumps(str(scratch))}) '
+        f'(subpath {json.dumps(str(scratch))}) {readable} '
         '(subpath "/private/var/db") (subpath "/private/var/run") (subpath "/private/var/select"))\n'
         "(deny file-write*)\n"
         f'(allow file-write* (subpath {json.dumps(str(tree))}) '
@@ -476,12 +494,22 @@ def _darwin_check_profile(tree: Path, scratch: Path) -> str:
     )
 
 
-def _check_prefix(tree: Path, scratch: Path, *, pin: str | None) -> tuple[list[str], str | None]:
+def _check_prefix(
+    tree: Path,
+    scratch: Path,
+    *,
+    pin: str | None,
+    extra_pythonpath: Sequence[Path] = (),
+) -> tuple[list[str], str | None]:
     """The containment prefix and Docker container name for one offline check."""
     if sys.platform == "darwin":
         if not Path("/usr/bin/sandbox-exec").is_file():
             raise RuntimeError("Offline checks require macOS sandbox-exec")
-        return ["/usr/bin/sandbox-exec", "-p", _darwin_check_profile(tree, scratch)], None
+        return (
+            ["/usr/bin/sandbox-exec", "-p",
+             _darwin_check_profile(tree, scratch, extra_pythonpath)],
+            None,
+        )
     if sys.platform != "linux":
         raise RuntimeError(f"Unsupported check sandbox platform: {sys.platform}")
     image = pin or os.environ.get("REPLAY_TEST_IMAGE")
@@ -505,13 +533,31 @@ def _check_prefix(tree: Path, scratch: Path, *, pin: str | None) -> tuple[list[s
     if not bwrap:
         raise RuntimeError("Linux offline checks require bubblewrap or REPLAY_TEST_IMAGE")
     prefix = [bwrap, "--unshare-all", "--die-with-parent", "--new-session", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"]
-    for root in ("/usr", "/lib", "/lib64", "/bin", "/sbin", "/etc"):
-        if Path(root).exists():
-            prefix += ["--ro-bind", root, root]
+    roots = [
+        Path(root) for root in ("/usr", "/lib", "/lib64", "/bin", "/sbin", "/etc")
+        if Path(root).exists()
+    ]
+    # Bound read-only, and never twice: the interpreter the check runs under and any
+    # pinned dependency checkout must be visible, or the check cannot run at all.
+    roots += _interpreter_roots(extra_pythonpath)
+    for root in dict.fromkeys(roots):
+        prefix += ["--ro-bind", str(root), str(root)]
     return prefix + ["--bind", str(tree), str(tree), "--bind", str(scratch), str(scratch), "--chdir", str(tree), "--"], None
 
 
-def _check_env(scratch: Path, extra: dict | None) -> dict[str, str]:
+def _check_env(
+    tree: Path,
+    scratch: Path,
+    extra: dict | None,
+    extra_pythonpath: Sequence[Path] = (),
+) -> dict[str, str]:
+    """The check environment: no credential, a scratch home, and an import path.
+
+    ``PYTHONPATH`` names the candidate tree first, so ``python3 -m unittest
+    scripts.test_x`` imports the tree's own modules. ``PYTHONSAFEPATH`` is
+    deliberately *not* set: it would drop the candidate from ``sys.path`` and the
+    check would die on ``ModuleNotFoundError`` before running a single test.
+    """
     env = {
         "HOME": str(scratch),
         "TMPDIR": str(scratch),
@@ -520,7 +566,9 @@ def _check_env(scratch: Path, extra: dict | None) -> dict[str, str]:
         "PATH": os.defpath,
         "PYTHONDONTWRITEBYTECODE": "1",
         "PYTHONNOUSERSITE": "1",
-        "PYTHONSAFEPATH": "1",
+        "PYTHONPATH": os.pathsep.join(
+            [str(tree), *[str(Path(path).resolve()) for path in extra_pythonpath]]
+        ),
         "NO_COLOR": "1",
     }
     env.update(extra or {})
@@ -577,6 +625,25 @@ def _with_report(command: Sequence[str], report: Path) -> list[str]:
     return argv
 
 
+#: A check may name its runner ``python3``. Inside the sandbox ``PATH`` is
+#: ``os.defpath``, so a bare name would find the *system* interpreter -- never the
+#: venv that has the runner the case asked for.
+_PYTHON = re.compile(r"python(?:3(?:\.\d+)*)?")
+
+
+def _resolve_python(command: Sequence[str], *, container: str | None) -> list[str]:
+    """Run the active interpreter rather than whatever ``python3`` resolves to.
+
+    A check declares ``python3 -m pytest ...``, but the venv that has ``pytest`` is
+    reachable only by absolute path. Docker keeps the command as written: there the
+    pinned image's own interpreter is exactly the one the check asked for.
+    """
+    argv = list(command)
+    if container is None and argv and _PYTHON.fullmatch(Path(argv[0]).name):
+        argv[0] = sys.executable
+    return argv
+
+
 def _sandboxed_run(
     tree: Path,
     command: Sequence[str],
@@ -588,6 +655,7 @@ def _sandboxed_run(
     timeout: int = 900,
     report_name: str = "result.xml",
     cwd: Path | None = None,
+    extra_pythonpath: Sequence[Path] = (),
 ) -> dict:
     """Run one check inside the evaluator sandbox and audit its artifacts."""
     tree = Path(tree).resolve()
@@ -596,8 +664,9 @@ def _sandboxed_run(
     log_path.parent.mkdir(parents=True, exist_ok=True)
     scratch.mkdir(parents=True, exist_ok=True)
     report = scratch / report_name
-    prefix, container = _check_prefix(tree, scratch, pin=pin)
-    env = _check_env(scratch, env_extra)
+    prefix, container = _check_prefix(tree, scratch, pin=pin, extra_pythonpath=extra_pythonpath)
+    command = _resolve_python(command, container=container)
+    env = _check_env(tree, scratch, env_extra, extra_pythonpath)
     env["OTTO_CALIBRATION_REPORT"] = str(report)
     started = time.monotonic()
     timed_out = False
@@ -655,12 +724,15 @@ def run_isolated_check(
     env_extra: dict | None = None,
     pin: Path | None = None,
     timeout: int = 900,
+    extra_pythonpath: Sequence[Path] = (),
 ) -> dict:
     """Run one check with no network, no provider credential and an isolated scratch.
 
     The check may write only inside ``tree`` and ``.sandbox/`` beside ``log_path``;
     it cannot reach the network, and a symlinked artifact in its scratch is a
-    violation rather than a result.
+    violation rather than a result. ``extra_pythonpath`` names import roots the
+    check needs -- a pinned dependency checkout, say -- which are mounted read-only
+    and placed on ``PYTHONPATH`` behind the tree itself.
     """
     return _sandboxed_run(
         Path(tree),
@@ -670,6 +742,7 @@ def run_isolated_check(
         env_extra=env_extra,
         pin=str(pin) if pin is not None else None,
         timeout=timeout,
+        extra_pythonpath=extra_pythonpath,
     )
 
 
@@ -733,6 +806,113 @@ def _fresh(path: Path) -> Path:
     return path
 
 
+def _control_run(
+    tree: Path,
+    case: CaseSpec,
+    check: CheckSpec,
+    log_path: Path,
+    scratch: Path,
+    *,
+    runner_cmd_builder: RunnerCmdBuilder,
+    pin: Path | None,
+    extra_pythonpath: Sequence[Path],
+) -> dict:
+    """Run one control check over ``tree`` inside the evaluator sandbox."""
+    return _sandboxed_run(
+        Path(tree),
+        _with_report(runner_cmd_builder(case, check), scratch / "result.xml"),
+        Path(log_path),
+        scratch,
+        pin=str(pin) if pin is not None else None,
+        extra_pythonpath=extra_pythonpath,
+    )
+
+
+def _failed_cases(run: dict) -> list[str]:
+    """The cases a red run failed on. A crash that ran no case is not a red run."""
+    return sorted(
+        name for name, status in run["cases"].items() if status in ("failure", "error")
+    )
+
+
+def _hidden_controls(
+    case: CaseSpec,
+    repo: Path,
+    base: Path,
+    out: Path,
+    scratch: Path,
+    result: dict,
+    *,
+    runner_cmd_builder: RunnerCmdBuilder,
+    pin: Path | None,
+    extra_pythonpath: Sequence[Path],
+) -> dict:
+    """Red/green proof for a case whose boundary is the hidden check plus an overlay.
+
+    The base tree is first confirmed healthy with the case's own visible check --
+    it is the tree the actor starts from. The hidden check must then fail on the
+    base with only the reference's ``overlay`` files dropped on top, and pass once
+    the reference's ``writable`` files are in place as well: that pair is exactly
+    the discrimination the corpus claims, and neither half is evidence on its own.
+
+    ``result["visible_ok"]`` is the visible check's verdict, and is ``None`` when
+    the case declares no visible check.
+    """
+    if case.visible is not None:
+        baseline = _control_run(
+            base, case, case.visible, out / "controls-visible-base.log",
+            scratch / "visible-base", runner_cmd_builder=runner_cmd_builder, pin=pin,
+            extra_pythonpath=extra_pythonpath,
+        )
+        result["visible_ok"] = baseline["rc"] == 0
+        if baseline["rc"] != 0:
+            result["reason"] = "the visible check does not pass on the pristine base"
+            return result
+
+    reference = _fresh(out / "controls-reference")
+    _snapshot().unpack_commit(Path(repo), case.reference_sha, reference)
+    tree = _fresh(out / "controls")
+    shutil.copytree(Path(base), tree, symlinks=False)
+    try:
+        _restore(reference, tree, case.overlay, what=f"case {case.id!r}: overlay")
+    except ValueError as error:
+        result["reason"] = str(error)
+        return result
+
+    red = _control_run(
+        tree, case, case.hidden, out / "controls-hidden-red.log", scratch / "red",
+        runner_cmd_builder=runner_cmd_builder, pin=pin, extra_pythonpath=extra_pythonpath,
+    )
+    result["red_rc"] = red["rc"]
+    result["red_failing_cases"] = _failed_cases(red)
+    if red["symlink_violation"]:
+        result["reason"] = "the red control produced a symlinked artifact"
+        return result
+    if red["rc"] == 0 or not result["red_failing_cases"]:
+        result["reason"] = "the hidden check did not fail on the base plus the reference overlay"
+        return result
+
+    try:
+        _restore(reference, tree, case.writable or (), what=f"case {case.id!r}: writable")
+    except ValueError as error:
+        result["reason"] = str(error)
+        return result
+    green = _control_run(
+        tree, case, case.hidden, out / "controls-hidden-green.log", scratch / "green",
+        runner_cmd_builder=runner_cmd_builder, pin=pin, extra_pythonpath=extra_pythonpath,
+    )
+    result["green_rc"] = green["rc"]
+    result["green_failing_cases"] = sorted(
+        name for name, status in green["cases"].items() if status != "pass"
+    )
+    result["ok"] = bool(green["rc"] == 0 and green["cases"] and not result["green_failing_cases"])
+    if not result["ok"]:
+        result["reason"] = (
+            "the hidden check did not pass once the reference's writable files were applied"
+        )
+    return result
+
+
 def run_controls(
     case: CaseSpec,
     repo: Path,
@@ -741,37 +921,47 @@ def run_controls(
     *,
     runner_cmd_builder: RunnerCmdBuilder,
     pin: Path | None = None,
+    extra_pythonpath: Sequence[Path] = (),
 ) -> dict:
-    """Prove the visible check is red on the pristine base and green on the reference.
+    """Prove the case discriminates: red before the fix, green after it.
 
-    A check that passes on the untouched base proves nothing, so a red run counts
-    only when it fails with at least one genuinely failing test case. A green run
-    counts only when every case ran and passed.
+    Which check carries that proof is a property of the case. A case with a hidden
+    check *and* an overlay -- the worker-replay corpus -- defines red and green with
+    the hidden check over the reference's overlay test files, and its visible check
+    already passes on the pristine base, so it can never go red; such a case is
+    controlled by :func:`_hidden_controls`. Every other case keeps the visible
+    check: red on the pristine base, green on the reference tree.
+
+    A red run counts only when it failed with at least one genuinely failing test
+    case -- a check that died on an import or a collection error proves nothing
+    about the case. A green run counts only when every case ran and passed.
     """
     out = Path(out).resolve()
     out.mkdir(parents=True, exist_ok=True)
-    check = case.visible
+    extra_pythonpath = tuple(extra_pythonpath)
+    scratch = out / ".sandbox"
+    hidden_flow = case.hidden is not None and bool(case.overlay)
     result = {
         "ok": False, "red_rc": None, "green_rc": None, "red_failing_cases": [],
         "green_failing_cases": [], "visible_ok": None, "reason": None,
-        "log_path": str(out / "controls-red.log"),
+        "mode": "hidden" if hidden_flow else "visible",
+        "log_path": str(out / ("controls-hidden-red.log" if hidden_flow else "controls-red.log")),
     }
+    if hidden_flow:
+        return _hidden_controls(
+            case, repo, base, out, scratch, result, runner_cmd_builder=runner_cmd_builder,
+            pin=pin, extra_pythonpath=extra_pythonpath,
+        )
+    check = case.visible
     if check is None:
         result["reason"] = "case declares no visible check"
         return result
-    scratch = out / ".sandbox"
-    report = scratch / "red" / "result.xml"
-    red = _sandboxed_run(
-        Path(base),
-        _with_report(runner_cmd_builder(case, check), report),
-        out / "controls-red.log",
-        scratch / "red",
-        pin=str(pin) if pin is not None else None,
+    red = _control_run(
+        base, case, check, out / "controls-red.log", scratch / "red",
+        runner_cmd_builder=runner_cmd_builder, pin=pin, extra_pythonpath=extra_pythonpath,
     )
     result["red_rc"] = red["rc"]
-    result["red_failing_cases"] = sorted(
-        name for name, status in red["cases"].items() if status in ("failure", "error")
-    )
+    result["red_failing_cases"] = _failed_cases(red)
     if red["symlink_violation"]:
         result["reason"] = "the red control produced a symlinked artifact"
         return result
@@ -782,20 +972,18 @@ def run_controls(
 
     reference = _fresh(out / "controls-reference")
     _snapshot().unpack_commit(Path(repo), case.reference_sha, reference)
-    green = _sandboxed_run(
-        reference,
-        _with_report(runner_cmd_builder(case, check), scratch / "green" / "result.xml"),
-        out / "controls-green.log",
-        scratch / "green",
-        pin=str(pin) if pin is not None else None,
+    green = _control_run(
+        reference, case, check, out / "controls-green.log", scratch / "green",
+        runner_cmd_builder=runner_cmd_builder, pin=pin, extra_pythonpath=extra_pythonpath,
     )
     result["green_rc"] = green["rc"]
     result["green_failing_cases"] = sorted(
         name for name, status in green["cases"].items() if status != "pass"
     )
-    green_ok = green["rc"] == 0 and bool(green["cases"]) and not result["green_failing_cases"]
-    result["visible_ok"] = green_ok
-    if not green_ok:
+    result["visible_ok"] = bool(
+        green["rc"] == 0 and green["cases"] and not result["green_failing_cases"]
+    )
+    if not result["visible_ok"]:
         result["reason"] = "the visible check did not pass on the reference tree"
         return result
     result["ok"] = True
@@ -811,6 +999,7 @@ def run_heldout(
     *,
     runner_cmd_builder: RunnerCmdBuilder,
     pin: Path | None = None,
+    extra_pythonpath: Sequence[Path] = (),
 ) -> dict:
     """Run the hidden check on the candidate's work with its tests replaced.
 
@@ -818,6 +1007,10 @@ def run_heldout(
     patch, then ``tests/`` and every ``clean_configs`` path are restored from the
     reference and the reference's overlay files are dropped on top. The actor
     therefore cannot weaken the tests it is graded by.
+
+    ``extra_pythonpath`` names import roots the candidate's own code needs -- the
+    pinned dependency checkout, say -- mounted read-only and placed on
+    ``PYTHONPATH`` behind the work tree.
     """
     out = Path(out).resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -859,6 +1052,7 @@ def run_heldout(
         out / "heldout.log",
         out / ".sandbox" / "heldout",
         pin=str(pin) if pin is not None else None,
+        extra_pythonpath=extra_pythonpath,
     )
     result["rc"] = run["rc"]
     result["cases"] = run["cases"]

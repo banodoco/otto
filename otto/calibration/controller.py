@@ -426,6 +426,40 @@ def probe_arms(
 
 # --- controls --------------------------------------------------------------
 
+def _unpack_base(repo: Path, sha: str, dest: Path) -> Path:
+    """Unpack ``sha`` into ``dest``, replacing whatever a previous run left there.
+
+    :func:`snapshot.unpack_commit` refuses an existing path, which makes a second
+    run into the same output directory a ``FileExistsError`` rather than a re-run;
+    the tree it is about to write is the same commit, so it is cleared first.
+    """
+
+    dest = Path(dest)
+    if dest.exists() or dest.is_symlink():
+        if dest.is_symlink() or dest.is_file():
+            dest.unlink()
+        else:
+            shutil.rmtree(dest)
+    snapshot.unpack_commit(repo, sha, dest)
+    return dest
+
+
+def _pin_pythonpath(case: CaseSpec, pin_repo: Path | None, dest: Path) -> tuple[Path, ...]:
+    """Unpack the dependency commit a case pins, for the check's ``PYTHONPATH``.
+
+    A corpus may declare that its checks import a dependency at one exact commit
+    (``case.extra["otto"]``); with ``pin_repo`` naming the repository that commit
+    lives in, the checkout is unpacked beside the run and handed to every check as
+    ``extra_pythonpath``, so a control proves the case against the revision it names
+    rather than against whatever the host happens to have installed. A case that
+    pins nothing, or a run given no pin repository, adds nothing.
+    """
+
+    sha = case.extra.get("otto") if isinstance(case.extra, Mapping) else None
+    if pin_repo is None or not isinstance(sha, str) or not sha.strip():
+        return ()
+    return (_unpack_base(Path(pin_repo), sha.strip(), dest),)
+
 
 def calibrate_corpus(
     corpus: Corpus,
@@ -434,8 +468,15 @@ def calibrate_corpus(
     out: Path,
     task_ids: Sequence[str] | None = None,
     pin: Path | None = None,
+    pin_repo: Path | None = None,
 ) -> dict:
-    """Run the red-then-green control on every selected task."""
+    """Run the red-then-green control on every selected task.
+
+    ``pin`` is the immutable check image; ``pin_repo`` is the repository a case's
+    own dependency pin (``case.extra["otto"]``) is read from. A re-run into an
+    existing output directory replaces the trees it unpacks, so calibrating a
+    corpus twice is idempotent rather than fatal.
+    """
 
     repo = Path(repo)
     root = Path(out)
@@ -448,10 +489,10 @@ def calibrate_corpus(
         task_dir.mkdir(parents=True, exist_ok=True)
         entry: dict
         try:
-            base = task_dir / "base"
-            snapshot.unpack_commit(repo, case.base_sha, base)
+            base = _unpack_base(repo, case.base_sha, task_dir / "base")
             entry = dict(sandbox.run_controls(
-                case, repo, base, task_dir, runner_cmd_builder=build_command, pin=pin))
+                case, repo, base, task_dir, runner_cmd_builder=build_command, pin=pin,
+                extra_pythonpath=_pin_pythonpath(case, pin_repo, task_dir / "pin")))
         except Exception as exc:
             entry = {"ok": False, "reason": f"{type(exc).__name__}: {exc}"}
         entry["task"] = case.id
@@ -509,6 +550,7 @@ def _experiment_payload(
     policy: AcceptancePolicy,
     live: bool = False,
     pin: Path | None = None,
+    subagent_arm: str | None = None,
 ) -> dict:
     return {
         "subsystem": "otto.calibration",
@@ -524,6 +566,14 @@ def _experiment_payload(
         "arms": [
             {"name": arm, "metadata": providers.arm_metadata(arm)} for arm in sorted(arms)
         ],
+        # A delegation changes what the experiment *is*, so it is hashed with
+        # everything else: a delegating run can never share a digest with a solo
+        # run of the same arms.
+        "subagent_arm": subagent_arm,
+        "subagent": (
+            {"name": subagent_arm, "metadata": providers.arm_metadata(subagent_arm)}
+            if subagent_arm is not None else None
+        ),
         "mode": mode,
         "seed": seed,
         "budget": budget,
@@ -656,6 +706,7 @@ def _dispatch_turn(
     live: bool,
     allowed_hosts: set[str],
     denial_log: Path,
+    subagent_arm: str | None = None,
 ) -> dict:
     """Run one continuous actor turn inside an allowlist proxy.
 
@@ -663,6 +714,9 @@ def _dispatch_turn(
     loopback ``proxy_url`` it allows outbound traffic to that port only, and
     refuses a live dispatch turn it cannot contain. The proxy binds where
     ``run_omp_turn`` would itself bind, so a Docker actor reaches it too.
+
+    ``subagent_arm`` delegates: the actor gains ``task``/``hub`` and every child
+    answers on its own route, whose spend is accounted separately.
     """
 
     with AllowlistProxy(allowed_hosts=allowed_hosts, denial_log=denial_log,
@@ -670,7 +724,8 @@ def _dispatch_turn(
         proxy_url = proxy.url
         turn = dict(providers.run_omp_turn(
             arm, source, prompt, unit_dir / "turn", timeout, live,
-            mode="dispatch", rules_enabled=True, proxy_url=proxy_url))
+            mode="dispatch", rules_enabled=True, proxy_url=proxy_url,
+            subagent_arm=subagent_arm))
     turn["proxy_url"] = proxy_url
     # Merge the requests the proxy refused with whatever the turn already
     # reported: the provider's own findings are never dropped, and a refused
@@ -728,6 +783,7 @@ def _replay_trial(
     budget: int,
     live: bool,
     pin: Path | None,
+    extra_pythonpath: Sequence[Path] = (),
 ) -> dict:
     """Bounded, file-tools-only check loop used by ``mode="replay"``.
 
@@ -790,7 +846,7 @@ def _replay_trial(
         check_tree = _throwaway_copy(source, unit_dir / f"check-tree-{index:02d}")
         check = sandbox.run_isolated_check(
             check_tree, list(command), unit_dir / f"check-{index:02d}.log", pin=pin,
-            timeout=max(1, check_remaining))
+            timeout=max(1, check_remaining), extra_pythonpath=extra_pythonpath)
         visible_ok = _visible_ok(check, coding=not case.manual)
         failing = tuple(sorted(_failing_cases(check)))
         turns[-1].update({"ran": True, "ok": visible_ok, "failing": list(failing)})
@@ -831,14 +887,17 @@ def _run_unit(
     pin: Path | None,
     policy: AcceptancePolicy,
     controls: Mapping[str, Any] | None = None,
+    subagent_arm: str | None = None,
+    extra_pythonpath: Sequence[Path] = (),
 ) -> dict:
     """Run one ``(task, arm, trial)`` unit and grade it. Never raises.
 
     The graded tree is frozen before any check runs and every check runs on a
     throwaway copy, so ``first.patch``/``final.patch`` and their digests always
     describe exactly the tree that was submitted, never a tree a check perturbed.
+    ``extra_pythonpath`` puts the case's own pinned dependency checkout on every
+    check's import path, so the visible and hidden checks agree on one revision.
     """
-
     unit_dir = run_dir / case.id / arm / f"trial-{trial}"
     unit_dir.mkdir(parents=True, exist_ok=True)
     build_command = runner_cmd_builder(corpus)
@@ -854,6 +913,11 @@ def _run_unit(
     first_tree_sha256: str | None = None
     error: str | None = None
     extra: dict = {}
+    turn_metadata: dict = {}
+    actor_cost_usd: float | None = None
+    subagent_cost_usd: float | None = None
+    subagent_usage: dict | None = None
+    subagent_tokens: dict[str, int] = {}
 
     # A live task never runs inference before its red/green control has passed:
     # an uncalibrated task would only produce infra noise.
@@ -864,9 +928,8 @@ def _run_unit(
 
     if error is None:
         try:
-            base = unit_dir / "base"
+            base = _unpack_base(repo, case.base_sha, unit_dir / "base")
             source = unit_dir / "work"
-            snapshot.unpack_commit(repo, case.base_sha, base)
             shutil.copytree(base, source, symlinks=False)
             files_before = snapshot.files_map(source)
 
@@ -879,10 +942,12 @@ def _run_unit(
                     reference_patch)
 
             if mode == "dispatch":
-                turn = TurnRecord.from_mapping(_dispatch_turn(
+                turn_metadata = _dispatch_turn(
                     arm=arm, source=source, prompt=_task_prompt(case, source), unit_dir=unit_dir,
-                    timeout=timeout, live=live, allowed_hosts={providers.provider_host(arm)},
-                    denial_log=unit_dir / "proxy-denied.jsonl"))
+                    timeout=timeout, live=live,
+                    allowed_hosts=providers.provider_hosts(arm, subagent_arm),
+                    denial_log=unit_dir / "proxy-denied.jsonl", subagent_arm=subagent_arm)
+                turn = TurnRecord.from_mapping(turn_metadata)
                 # Freeze the submission the instant the turn ends, before any check:
                 # the visible check grades a throwaway copy, so these digests can
                 # never drift from the tree that was actually submitted.
@@ -898,12 +963,13 @@ def _run_unit(
                     check_tree = _throwaway_copy(source, unit_dir / "check-tree")
                     visible_result = sandbox.run_isolated_check(
                         check_tree, build_command(case, case.visible), unit_dir / "visible.log",
-                        pin=pin, timeout=timeout)
+                        pin=pin, timeout=timeout, extra_pythonpath=extra_pythonpath)
                     visible_ok = _visible_ok(visible_result, coding=not case.manual)
             elif mode == "replay":
                 outcome = _replay_trial(
                     arm=arm, case=case, corpus=corpus, base=base, source=source,
-                    unit_dir=unit_dir, budget=timeout, live=live, pin=pin)
+                    unit_dir=unit_dir, budget=timeout, live=live, pin=pin,
+                    extra_pythonpath=extra_pythonpath)
                 turn = outcome["turn"]
                 visible_ok = outcome["visible_ok"]
                 first_patch = outcome["first_patch"]
@@ -916,9 +982,18 @@ def _run_unit(
             else:
                 raise ValueError(f"unknown mode {mode!r}")
 
+            # All-in accounting, kept splittable: the actor's own spend is what
+            # the turn reported as its actor cost, the delegated share is whatever
+            # the children's own transcripts priced at, and without the ``task``
+            # tool no child can exist at all -- so that share is a known $0.00.
+            actor_cost_usd = turn_metadata.get("actor_cost_usd", turn.estimated_cost_usd)
+            subagent_cost_usd = turn_metadata.get("subagent_cost_usd", 0.0)
+            subagent_usage = turn_metadata.get("subagent_usage")
+            subagent_tokens = dict((subagent_usage or {}).get("tokens") or {})
+
             hidden_result = sandbox.run_heldout(
                 case, repo, base, final_patch, unit_dir / "heldout",
-                runner_cmd_builder=build_command, pin=pin)
+                runner_cmd_builder=build_command, pin=pin, extra_pythonpath=extra_pythonpath)
 
             extra.update({
                 "base_sha": case.base_sha,
@@ -979,7 +1054,12 @@ def _run_unit(
         "veto_reasons": list(decision["veto_reasons"]),
         "error": error,
         "started_at": started_at,
-        "finished_at": _utc_now(),
+        # The trial's all-in figure is ``estimated_cost_usd``; these keep the
+        # actor's own share and the delegated share apart.
+        "actor_cost_usd": actor_cost_usd,
+        "subagent_cost_usd": subagent_cost_usd,
+        "subagent_usage": subagent_usage,
+        "subagent_tokens": subagent_tokens,
         **extra,
     }
     _write_json(unit_dir / "attempt.json", record)
@@ -1003,6 +1083,7 @@ def _run_controls_gate(
     repo: Path,
     run_dir: Path,
     pin: Path | None,
+    extra_pythonpaths: Mapping[str, Sequence[Path]],
 ) -> dict[str, dict]:
     """Run the red/green control for every coding task before live inference.
 
@@ -1019,10 +1100,10 @@ def _run_controls_gate(
         out = run_dir / "_controls" / case.id
         out.mkdir(parents=True, exist_ok=True)
         try:
-            base = out / "base"
-            snapshot.unpack_commit(repo, case.base_sha, base)
+            base = _unpack_base(repo, case.base_sha, out / "base")
             entry = dict(sandbox.run_controls(
-                case, repo, base, out, runner_cmd_builder=build_command, pin=pin))
+                case, repo, base, out, runner_cmd_builder=build_command, pin=pin,
+                extra_pythonpath=extra_pythonpaths.get(case.id, ())))
         except Exception as exc:
             entry = {"ok": False, "reason": f"{type(exc).__name__}: {exc}"}
         report[case.id] = entry
@@ -1077,11 +1158,21 @@ def run_campaign(
     live: bool = False,
     task_ids: Sequence[str] | None = None,
     pin: Path | None = None,
+    pin_repo: Path | None = None,
     budget: int = 2700,
     policy: AcceptancePolicy | None = None,
     units: Sequence[tuple[str, str, int]] | None = None,
+    subagent_arm: str | None = None,
 ) -> dict:
-    """Run a calibration campaign and return its run-record summary."""
+    """Run a calibration campaign and return its run-record summary.
+
+    ``subagent_arm`` lets each dispatch trial's actor delegate to ``task``
+    children on their own route. It is dispatch-only -- replay runs the actor's
+    own bounded loop -- and it is folded into the experiment digest, since a
+    delegating run is a different experiment from a solo one. ``pin_repo`` names
+    the repository a case's own dependency pin is read from, so every check of
+    that case runs against the one revision the corpus names.
+    """
 
     if mode not in ("dispatch", "replay"):
         raise ValueError(f"mode must be 'dispatch' or 'replay', got {mode!r}")
@@ -1091,6 +1182,11 @@ def run_campaign(
         raise ValueError(f"repeat must be a positive integer, got {repeat!r}")
     if not isinstance(budget, int) or isinstance(budget, bool) or budget < 1:
         raise ValueError(f"budget must be a positive number of seconds, got {budget!r}")
+    if subagent_arm is not None:
+        if mode != "dispatch":
+            raise ValueError(
+                f"subagent_arm needs mode='dispatch', got {mode!r}")
+        providers.arm_spec(subagent_arm)  # an unknown route fails before anything runs
 
     repo = Path(repo)
     run_dir = Path(out)
@@ -1112,13 +1208,17 @@ def run_campaign(
         arm_list = sorted(set(_select_arms(arms)) | unit_arms if arms else unit_arms)
 
     payload = _experiment_payload(corpus, cases=cases, arms=arm_list, mode=mode, seed=seed,
-                                 budget=budget, repeat=repeat, policy=policy, live=live, pin=pin)
+                                 budget=budget, repeat=repeat, policy=policy, live=live, pin=pin,
+                                 subagent_arm=subagent_arm)
     if planned is not None:
         payload["units"] = [[case.id, arm, trial] for case, arm, trial in planned]
     experiment_sha256 = compute_experiment_sha256(payload)
     campaign_id = f"{CAMPAIGN_PREFIX}-{experiment_sha256[:12]}"
 
-    credentials = _preflight_credentials(arm_list, live=live)
+    # A delegated child authenticates too, so its credential is resolved before
+    # any live task starts, exactly like the actor's.
+    credentials = _preflight_credentials(
+        [*arm_list, *([subagent_arm] if subagent_arm is not None else [])], live=live)
     manifest = {
         **payload,
         "campaign_id": campaign_id,
@@ -1138,11 +1238,17 @@ def run_campaign(
     }
     _write_json(run_dir / "manifest.json", manifest)
 
+    # A case whose checks import a pinned dependency commit has that checkout
+    # unpacked once, before any trial starts, so concurrent trials of one case
+    # never race over the same tree and all of them import the same revision.
+    pins = {case.id: _pin_pythonpath(case, pin_repo, run_dir / case.id / "pin")
+            for case in cases}
+
     # No live inference before the controls have passed on every coding task.
     controls_by_task = (
-        _run_controls_gate(corpus, cases=cases, repo=repo, run_dir=run_dir, pin=pin)
+        _run_controls_gate(corpus, cases=cases, repo=repo, run_dir=run_dir, pin=pin,
+                           extra_pythonpaths=pins)
         if live else {})
-
     work: list[tuple[CaseSpec, str, int]] = planned if planned is not None else []
     if planned is None:
         for index, case in enumerate(cases):
@@ -1165,7 +1271,9 @@ def run_campaign(
                 pending[pool.submit(
                     _run_unit, corpus=corpus, case=case, repo=repo, arm=arm, trial=trial,
                     run_dir=run_dir, mode=mode, live=live, timeout=budget, pin=pin,
-                    policy=policy, controls=controls_by_task.get(case.id))] = (case, arm, trial)
+                    policy=policy, controls=controls_by_task.get(case.id),
+                    subagent_arm=subagent_arm,
+                    extra_pythonpath=pins.get(case.id, ()))] = (case, arm, trial)
             if not pending:
                 break
             for future in futures.as_completed(list(pending)):
@@ -1180,6 +1288,8 @@ def run_campaign(
                         "veto_reasons": [f"{type(exc).__name__}: {exc}"],
                         "visible_ok": None, "hidden_ok": None, "scope_status": "unknown",
                         "tree_sha256": None, "tokens": {}, "estimated_cost_usd": None,
+                        "actor_cost_usd": None, "subagent_cost_usd": None,
+                        "subagent_usage": None, "subagent_tokens": {},
                         "error": f"{type(exc).__name__}: {exc}",
                     }
                 results.append(record)
@@ -1187,7 +1297,10 @@ def run_campaign(
                     stopped = True
                 break  # re-schedule as soon as one unit finishes
 
-    secrets = _secret_tokens(arm_list)
+    # The subagent route is scrubbed from judge-visible packets too: a judge must
+    # never be able to tell what the actor delegated to.
+    secrets = _secret_tokens(
+        [*arm_list, *([subagent_arm] if subagent_arm is not None else [])])
     cases_by_id = {case.id: case for case in cases}
     packets: list[dict] = []
     for record in results:
@@ -1254,6 +1367,7 @@ def run_campaign(
         "rubrics_sha256": corpus.rubrics_sha256,
         "corpus": corpus.id,
         "mode": mode,
+        "subagent_arm": subagent_arm,
         "live": live,
         "seed": seed,
         "repeat": repeat,
@@ -1319,6 +1433,12 @@ def export_blind_packets(
     *order* in ``packets.json`` is shuffled. Renaming the folders would break the
     1-to-1 join from a judged ``reviews.json`` back to ``private-key.json``, so
     ``unblind`` and ``card`` could silently lose every verdict.
+
+    ``materialize_repo`` additionally rebuilds each packet's graded ``tree/`` and
+    verifies it against the recorded digest. A trial that never produced a
+    submission -- an ``infra_error`` records no ``final.patch`` -- has no tree to
+    rebuild, so it is exported with ``tree_materialized: false`` rather than
+    failing the whole export.
     """
 
     run_dir = Path(run_dir)
@@ -1345,9 +1465,13 @@ def export_blind_packets(
         entry: dict = {"blind_id": identifier,
                        "files": sorted(path.name for path in target.iterdir())}
         record = mapping[identifier]
-        if materialize_repo is not None and record.get("base_sha") and record.get("final_patch"):
+        patch = run_dir / str(record.get("final_patch") or "")
+        materializable = (
+            materialize_repo is not None and bool(record.get("base_sha")) and patch.is_file())
+        entry["tree_materialized"] = materializable
+        if materializable:
             digest = snapshot.materialize_verified(
-                Path(materialize_repo), record["base_sha"], run_dir / record["final_patch"],
+                Path(materialize_repo), record["base_sha"], patch,
                 target / "tree", expected_tree_sha256=record.get("tree_sha256"))
             entry["tree_sha256"] = digest
             entry["files"] = sorted(path.name for path in target.iterdir())

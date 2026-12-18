@@ -18,6 +18,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import signal
 import subprocess
 import tempfile
@@ -47,6 +48,9 @@ JUDGE_SCHEMA_FIELDS: tuple[str, ...] = (
 
 #: Read-only tools a tree-backed judge may use; a diff-only judge gets none.
 JUDGE_TOOLS: tuple[str, ...] = ("read", "grep", "glob")
+
+#: The per-message token fields OMP reports, in the order every sum reports them.
+TOKEN_KEYS: tuple[str, ...] = ("input", "output", "cacheRead", "cacheWrite", "reasoningTokens")
 
 #: Run-private files that must never be visible to a judge unless explicitly allowed.
 _PRIVATE_NAMES = ("private-key.json", "results.json")
@@ -339,6 +343,24 @@ def _tool_name(event: Mapping[str, Any]) -> str | None:
     return None
 
 
+def sum_assistant_tokens(messages: Iterable[Mapping[str, Any]]) -> dict[str, int]:
+    """Total assistant token usage across ``message_end`` payloads, by :data:`TOKEN_KEYS`.
+
+    A field OMP omits counts as zero; a field it reports per message is summed.
+    """
+    totals = {key: 0 for key in TOKEN_KEYS}
+    for message in messages:
+        usage = message.get("usage") if isinstance(message, Mapping) else None
+        if not isinstance(usage, Mapping):
+            continue
+        for key in TOKEN_KEYS:
+            value = usage.get(key)
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                continue
+            totals[key] += int(value)
+    return totals
+
+
 def parse_omp_json_stream(stdout: str) -> dict:
     """Parse OMP ``--mode json`` JSONL into assistant messages, tools and stop reason."""
     messages: list[dict] = []
@@ -388,6 +410,7 @@ def parse_omp_json_stream(stdout: str) -> dict:
         "stop_reason": stop_reason,
         "malformed": malformed,
         "reply": "\n".join(reply_parts).strip(),
+        "tokens": sum_assistant_tokens(messages),
     }
 
 
@@ -428,6 +451,57 @@ def audit_judge_stream(parsed: Mapping[str, Any], *, selector: str, allowed_tool
     if parsed.get("stop_reason") != "stop":
         problems.append(f"stop_reason:{parsed.get('stop_reason')}")
     return problems
+
+
+# --------------------------------------------------------------------------- #
+# Cost accounting
+# --------------------------------------------------------------------------- #
+
+
+def estimate_cost_for_selector(selector: str, tokens: Mapping[str, Any]) -> float | None:
+    """USD for one selector's token usage, or ``None`` when its pricing is unknown.
+
+    The arm table is pricing's single home, so the lookup itself lives in
+    :mod:`otto.calibration.providers`. This named seam is what judge accounting
+    calls — and what a test replaces to price a judge offline.
+    """
+    from . import providers as providers_module
+
+    return providers_module.estimate_cost_for_selector(selector, dict(tokens))
+
+
+def summarize_usage(records: Iterable[Mapping[str, Any]]) -> dict:
+    """Total spend across verdict records: ``tokens``, ``cost_usd``, ``cost_known``.
+
+    Usage a record never observed (a timeout, a turn that failed before it
+    answered) and a model this run cannot price both set ``cost_known`` false and
+    ``cost_usd`` to ``None`` — never ``0.0`` — so an unknown price can never be
+    read as free. Tokens are still summed over the records that did report them.
+    """
+    records = list(records)
+    tokens = {key: 0 for key in TOKEN_KEYS}
+    cost = 0.0
+    cost_known = bool(records)
+    for record in records:
+        record_tokens = record.get("judge_tokens")
+        if not isinstance(record_tokens, Mapping):
+            cost_known = False
+            continue
+        for key in TOKEN_KEYS:
+            value = record_tokens.get(key)
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                continue
+            tokens[key] += int(value)
+        record_cost = record.get("judge_cost_usd")
+        if isinstance(record_cost, bool) or not isinstance(record_cost, (int, float)):
+            cost_known = False
+            continue
+        cost += float(record_cost)
+    return {
+        "tokens": tokens,
+        "cost_usd": round(cost, 6) if cost_known else None,
+        "cost_known": cost_known,
+    }
 
 
 # --------------------------------------------------------------------------- #
@@ -642,7 +716,13 @@ def load_resume_state(out: Path, provenance: JudgeProvenance) -> dict:
 def _save_state(out: Path, provenance: JudgeProvenance, packets: dict) -> None:
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    payload = {"judge": provenance.to_dict(), "packets": packets}
+    # Spend is a pure fold of the records, so it is written with them and can
+    # never drift from the verdicts it was computed over.
+    payload = {
+        "judge": provenance.to_dict(),
+        "judge_usage": summarize_usage(packets.values()),
+        "packets": packets,
+    }
     tmp = out.with_name(out.name + ".tmp")
     tmp.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
     os.replace(tmp, out)
@@ -667,6 +747,7 @@ def _summarize(provenance: JudgeProvenance, blind_dir: Path, out: Path, packets:
         "packets": packets,
         "results": results,
         "verdict": verdicts,
+        "judge_usage": summarize_usage(results),
         "accept": accept,
         "ok": not errors,
         "errors": [item["blind_id"] for item in errors],
@@ -691,10 +772,13 @@ def run_judge(
 
     The judge runs behind :func:`sandbox.judge_sandbox` with an environment built
     from scratch — only ``HOME``, ``TMPDIR``, ``PI_CODING_AGENT_DIR``, ``PATH``,
-    ``LANG``, ``NO_COLOR`` and the selected model's own credential — never the
-    host environment. Every verdict records the exact ``prompt_sha256`` it graded —
-    the prompt, plus the content digest of any materialized ``tree/`` — so a resumed
-    run refuses to reuse a verdict whose packet or tree content has drifted.
+    ``LANG``, ``NO_COLOR`` and its own route's credential — never the host
+    environment. The route itself is written into the run's disposable agent
+    directory (``config.yml`` for the roles, ``models.yml`` for the provider and
+    model), because a sandboxed OMP resolves nothing from the host's own config.
+    Every verdict records the exact ``prompt_sha256`` it graded — the prompt, plus
+    the content digest of any materialized ``tree/`` — so a resumed run refuses to
+    reuse a verdict whose packet or tree content has drifted.
     """
     blind_dir = Path(blind_dir).resolve()
     out = Path(out)
@@ -715,9 +799,8 @@ def run_judge(
 
     with tempfile.TemporaryDirectory(prefix="otto-calibration-judge-") as tmp:
         home = Path(tmp).resolve()
-        (home / ".omp" / "agent").mkdir(parents=True, exist_ok=True)
-        env = _clean_env(model, home=home)
-        extra_env_names = _credential_names(model)
+        env = _clean_env(_write_judge_agent_dir(model, home=home), home=home)
+        extra_env_names = tuple(name for name in env if name not in _JUDGE_ENV)
         for spec in packet_specs:
             blind_id = spec["blind_id"]
             packet_dir = _packet_dir(blind_dir, blind_id)
@@ -755,6 +838,14 @@ def run_judge(
                 "stop_reason": parsed["stop_reason"],
                 "integrity": {"ok": not problems, "problems": problems},
             }
+            # Judge spend is priced from the turn's own stream, and only when the
+            # turn completed: a killed or failed judge spent real tokens we never
+            # observed, so its cost is ``None`` — never a silent ``$0.00``.
+            usage_known = raw.get("code") == 0 and not raw.get("timeout") and bool(parsed["messages"])
+            record["judge_tokens"] = dict(parsed["tokens"]) if usage_known else None
+            record["judge_cost_usd"] = (
+                estimate_cost_for_selector(model, record["judge_tokens"]) if usage_known else None
+            )
             if raw.get("timeout"):
                 record["integrity"] = {"ok": False, "problems": ["timeout"]}
                 record["error"] = "timeout"
@@ -797,66 +888,156 @@ def _packet_prompt_sha256(prompt: str, tree: Path | None) -> str:
     return _sha256_text(prompt + "\n__TREE__:" + _snapshot.tree_digest(tree))
 
 
-def _arm_for_model(model: str) -> str | None:
-    """The built-in arm whose ``provider/model`` selector equals ``model``, if any."""
+# --------------------------------------------------------------------------- #
+# The judge's own route
+# --------------------------------------------------------------------------- #
+
+#: The environment every judge run gets, before any credential is added to it.
+_JUDGE_ENV: tuple[str, ...] = (
+    "HOME", "TMPDIR", "PI_CODING_AGENT_DIR", "PATH", "LANG", "NO_COLOR",
+)
+
+#: The name a judge's key is handed over under: the child reads the value, and the
+#: catalog the judge is given names this name -- never the key.
+_CREDENTIAL_ENV = "REPLAY_PROVIDER_KEY"
+
+#: One provider block of a YAML catalog, one model entry in it, and its key line.
+_YAML_PROVIDER = re.compile(
+    r"(?ms)^  (?P<name>[A-Za-z0-9_.-]+):[ \t]*\n(?P<body>.*?)(?=^  [A-Za-z0-9_.-]+:[ \t]*\n|\Z)")
+_YAML_MODEL_ID = re.compile(r"(?m)^(?:      - |        )id:[ \t]*(\S+)[ \t]*$")
+_YAML_API_KEY = re.compile(r"(?m)^    apiKey:[ \t]*(?P<value>.*?)[ \t]*$")
+
+def _arm_for_selector(selector: str) -> str | None:
+    """The built-in arm a selector names, by bare arm name or by ``provider/model``."""
     try:
         from . import providers
 
-        wanted = _norm_model(model)
-        for name, spec in providers.ARMS.items():
-            selector = f"{spec.provider}/{spec.model}" if spec.model else str(spec.provider)
-            if _norm_model(selector) == wanted:
-                return name
+        return selector if selector in providers.ARMS else providers.arm_for_selector(selector)
     except Exception:
         return None
+
+
+def _catalog_entry(selector: str) -> tuple[str, str] | None:
+    """A one-provider, one-model ``models.yml`` mirroring ``selector``'s host route.
+
+    The host catalog is read exactly as OMP writes it — JSON on 17.4.0, YAML
+    elsewhere — and mirrored, never moved: only the provider and the single model
+    the selector names are copied, and its key is replaced by the env name the
+    value travels under, so no credential is ever written down. Returns the text
+    and the ``apiKey`` reference it was taken from, or ``None`` when this host
+    defines no such route.
+    """
+    try:
+        from . import providers
+
+        path = Path(providers._models_yml_path())
+        text = path.read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        return None
+    provider, _, model = selector.strip().partition("/")
+    if not provider or not model:
+        return None
+    try:
+        document = json.loads(text)
+    except ValueError:
+        return _yaml_catalog_entry(text, provider, model)
+    entry = document.get("providers") if isinstance(document, Mapping) else None
+    block = entry.get(provider) if isinstance(entry, Mapping) else None
+    if not isinstance(block, Mapping):
+        return None
+    models = [item for item in block.get("models") or ()
+              if isinstance(item, Mapping) and str(item.get("id")) == model]
+    if not models:
+        return None
+    mirrored = {**block, "apiKey": _CREDENTIAL_ENV, "models": models}
+    text_out = json.dumps({"providers": {provider: mirrored}}, indent=2) + "\n"
+    return text_out, str(block.get("apiKey") or "")
+
+
+def _yaml_catalog_entry(text: str, provider: str, model: str) -> tuple[str, str] | None:
+    """The same mirror, taken from a YAML catalog by slicing the one block it names."""
+    for block in _YAML_PROVIDER.finditer(text):
+        if block.group("name") != provider:
+            continue
+        head, marker, tail = block.group("body").partition("    models:\n")
+        if not marker:
+            return None
+        for entry in tail.split("      - ")[1:]:
+            entry = "      - " + entry.rstrip() + "\n"
+            found = _YAML_MODEL_ID.search(entry)
+            if found is None or found.group(1) != model:
+                continue
+            key = _YAML_API_KEY.search(block.group("body"))
+            mirrored = _YAML_API_KEY.sub(f"    apiKey: {_CREDENTIAL_ENV}", head)
+            return (f"providers:\n  {provider}:\n{mirrored}    models:\n{entry}",
+                    key.group("value") if key else "")
     return None
 
 
-def _credential_names(model: str) -> tuple[str, ...]:
-    """The provider-auth env names the judge model needs, for Docker ``--env``."""
+def _catalog_credential(reference: str) -> str:
+    """The value behind a catalog ``apiKey``, or ``""`` when there is none to hand over.
+
+    ``<placeholder>`` is the catalog's own "ask the environment" marker; a literal
+    key is the value; and a ``!cmd args`` reference is the helper form
+    :func:`otto.calibration.providers._read_secret` already runs, so it is read
+    through that one implementation instead of a second one being written here.
+    """
+    reference = reference.strip()
+    if not reference or reference.startswith("<"):
+        return ""
+    if not reference.startswith("!"):
+        return reference
+    tokens = shlex.split(reference[1:])
+    helpers = [token for token in tokens if "/" in token]
+    if not helpers:
+        return ""
+    index = tokens.index(helpers[0])
+    name = tokens[index + 1] if index + 1 < len(tokens) else ""
     try:
         from . import providers
 
-        arm = _arm_for_model(model)
-        if arm is None:
-            return ()
-        return tuple(providers.sandbox_env_names(arm, True))
+        return providers._read_secret(Path(helpers[0]).expanduser(), name)
     except Exception:
-        return ()
+        return ""
 
 
-def _model_credentials(model: str, *, home: Path) -> dict[str, str]:
-    """The selected judge model's own credential, or ``{}`` when there is none."""
-    try:
-        from . import providers
+def _write_judge_agent_dir(model: str, *, home: Path) -> dict[str, str]:
+    """Write the disposable agent directory a sandboxed judge resolves its route from.
 
-        arm = _arm_for_model(model)
-    except Exception:
+    A judge is handed an empty ``PI_CODING_AGENT_DIR`` and never the host's, so its
+    route has to be written into it: ``config.yml`` points every model role at the
+    judge's selector and ``models.yml`` names its provider and model. The route comes
+    from the subsystem's own arm table when the selector names a built-in arm, and is
+    otherwise mirrored from the host's OMP catalog, so any selector this host can
+    serve can also be judged. Either way the credential is referenced by name: no key
+    is written to disk, and the returned environment carries its value to the child.
+    """
+    agent = home / ".omp" / "agent"
+    agent.mkdir(parents=True, exist_ok=True)
+    from . import providers
+
+    (agent / "config.yml").write_text(providers.CONFIG.format(model=model), encoding="utf-8")
+    arm = _arm_for_selector(model)
+    if arm is not None:
+        (agent / "models.yml").write_text(
+            providers.provider_config(arm, live=True), encoding="utf-8")
+        return dict(providers._sandbox_env(arm, True, mounted=(home,)))
+    mirrored = _catalog_entry(model)
+    if mirrored is None:
         return {}
-    if arm is None:
-        return {}
-    try:
-        resolved = providers._sandbox_env(arm, True, mounted=(home,))
-        if resolved:
-            return dict(resolved)
-    except Exception:
-        pass
-    try:
-        return {
-            name: os.environ[name]
-            for name in providers.sandbox_env_names(arm, True)
-            if name in os.environ
-        }
-    except Exception:
-        return {}
+    text, reference = mirrored
+    (agent / "models.yml").write_text(text, encoding="utf-8")
+    value = _catalog_credential(reference)
+    return {_CREDENTIAL_ENV: value} if value else {}
 
 
-def _clean_env(model: str, *, home: Path) -> dict[str, str]:
+def _clean_env(credentials: Mapping[str, str], *, home: Path) -> dict[str, str]:
     """A judge environment built from scratch; the host environment is never inherited.
 
     Only the run-disposable ``home``, a private agent directory, ``PATH`` and the
-    locale reach the child, plus the selected judge model's own credential
-    (resolved through :mod:`otto.calibration.providers`) when one is available.
+    locale reach the child, plus whatever :func:`_write_judge_agent_dir` resolved for
+    the judge's own route — the single extra thing that may ever enter, and never the
+    host's ``environ`` itself.
     """
     env = {
         "HOME": str(home),
@@ -866,7 +1047,7 @@ def _clean_env(model: str, *, home: Path) -> dict[str, str]:
         "LANG": "en_US.UTF-8",
         "NO_COLOR": "1",
     }
-    env.update(_model_credentials(model, home=home))
+    env.update(credentials)
     return env
 
 
@@ -961,7 +1142,14 @@ def run_review(
         packet_dir = _packet_dir(blind_dir, blind_id)
         _present_review_packet(packet_dir, blind_id=blind_id, writer=writer, pre=pre)
         verdict = _prompt_verdict(blind_id, reader=reader, writer=writer)
-        packets[blind_id] = {"blind_id": blind_id, "verdict": verdict, "judge_type": "human"}
+        packets[blind_id] = {
+            "blind_id": blind_id,
+            "verdict": verdict,
+            "judge_type": "human",
+            # A person reviews for free: zero model tokens, and a *known* zero.
+            "judge_tokens": {key: 0 for key in TOKEN_KEYS},
+            "judge_cost_usd": 0.0,
+        }
         _save_state(out, provenance, packets)
 
     return _summarize(provenance, blind_dir, out, packets, order)
@@ -981,6 +1169,10 @@ __all__ = [
     "sanitize_test_summary",
     "build_blind_prompt",
     "build_judge_command",
+    "TOKEN_KEYS",
+    "sum_assistant_tokens",
+    "estimate_cost_for_selector",
+    "summarize_usage",
     "parse_omp_json_stream",
     "audit_judge_stream",
     "extract_verdict_json",

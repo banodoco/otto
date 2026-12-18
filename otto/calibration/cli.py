@@ -45,6 +45,8 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     controls.add_argument("--out", type=Path, required=True)
     controls.add_argument("--tasks", nargs="+", help="Only these task ids")
     controls.add_argument("--pin", type=Path, help="Otto pin file used for the check environment")
+    controls.add_argument("--pin-repo", type=Path,
+                          help="Repository holding each case's pinned dependency commit")
 
     run = sub.add_parser("run", help="Run a calibration campaign over a corpus")
     run.add_argument("--corpus", type=Path, required=True)
@@ -58,11 +60,15 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     run.add_argument("--jobs", type=int, default=1, help="Concurrent trials (1-4)")
     run.add_argument("--repeat", type=int, default=1, help="Trials per (task, arm)")
     run.add_argument("--fail-fast", action="store_true")
+    run.add_argument("--subagent-arm",
+                     help="Let the actor delegate to task children on this arm (dispatch only)")
     run.add_argument("--live", action="store_true", help="Reach real providers (needs credentials)")
     run.add_argument("--tasks", nargs="+")
     run.add_argument("--units", nargs="+",
                      help="Exact task:arm:trial units; space- or comma-separated")
     run.add_argument("--pin", type=Path)
+    run.add_argument("--pin-repo", type=Path,
+                     help="Repository holding each case's pinned dependency commit")
     run.add_argument("--budget", type=int, default=2700, help="Per-trial seconds before timeout")
     run.add_argument("--accept-nits", action="store_true", help="A judge 'nits' verdict still passes")
     run.add_argument("--allow-unknown-scope", action="store_true",
@@ -102,9 +108,32 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     card.add_argument("--format", choices=("card", "run-sheet"), default="card")
     card.add_argument("--synthesis", type=Path, help="A cached synthesis to render alongside the card")
     card.add_argument("--accept-nits", action="store_true")
-    card.add_argument("--allow-unknown-scope", action="store_true")
-    card.add_argument("--require-judge", action="store_true")
+    card.add_argument("--allow-unknown-scope", action="store_true",
+                      help="Accept a task whose writable scope is undeclared")
+    card.add_argument("--require-judge", action="store_true",
+                      help="Refuse to render a card with no judge signal")
     card.add_argument("--out", type=Path)
+
+    post_issue = sub.add_parser(
+        "post-issue",
+        help="Post the sanitized calibration card as one idempotent GitHub comment",
+        description=("Render the card and post or update a single issue comment, keyed by an "
+                     "HTML marker so re-posting one campaign updates it in place."))
+    post_issue.add_argument("--run", dest="run_dir", type=Path, required=True,
+                            help="Campaign run directory")
+    post_issue.add_argument("--repo", required=True, help="Repository as owner/repo")
+    post_issue.add_argument("--issue", type=int, required=True, help="Issue number")
+    post_issue.add_argument("--reviews", type=Path, help="Reviews file to fold in")
+    post_issue.add_argument("--synthesis", type=Path,
+                            help="A cached synthesis to render alongside the card")
+    post_issue.add_argument("--dry-run", action="store_true",
+                            help="Render the comment and report it without calling gh")
+    post_issue.add_argument("--accept-nits", action="store_true",
+                            help="Accept the campaign despite outstanding nits")
+    post_issue.add_argument("--allow-unknown-scope", action="store_true",
+                            help="Accept a task whose writable scope is undeclared")
+    post_issue.add_argument("--require-judge", action="store_true",
+                            help="Refuse to post a card with no judge signal")
 
     synthesize = sub.add_parser("synthesize", help="Blind, cached LLM synthesis over anonymized results")
     synthesize.add_argument("run_dir", type=Path)
@@ -116,6 +145,8 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
     unblind = sub.add_parser("unblind", help="Map opaque packet ids back to task, arm and trial")
     unblind.add_argument("run_dir", type=Path)
     unblind.add_argument("--blind-id", help="One packet id; omit to list the whole map")
+    unblind.add_argument("--reviews", type=Path,
+                         help="Judgments file to ingest (default: <run_dir>/judgments.json)")
     unblind.add_argument("--ledger", type=Path,
                          help="Calibration ledger database (default: the state directory)")
     unblind.add_argument("--no-ledger", action="store_true",
@@ -281,7 +312,7 @@ def _record_campaign(ledger, result: dict, manifest: dict) -> dict:
     return {"db": str(ledger.db_path), "campaign_id": campaign_id, "trials": len(trials)}
 
 
-def _card_evaluations(run_dir: Path) -> dict[tuple[str, str, int], dict]:
+def _card_evaluations(run_dir: Path, reviews_path: Path | None = None) -> dict[tuple[str, str, int], dict]:
     """The card's per-trial verdicts, keyed by ``(task, arm, trial)``.
 
     The manifest policy, the trial rows and the judgments are loaded through
@@ -295,7 +326,7 @@ def _card_evaluations(run_dir: Path) -> dict[tuple[str, str, int], dict]:
     try:
         manifest, rows = card_module._load_trials(run_dir)
         policy = card_module._policy_from_manifest(manifest)
-        judgments = card_module._collect_judgments(run_dir, None)
+        judgments = card_module._collect_judgments(run_dir, reviews_path)
     except Exception:
         return {}
     evaluations: dict[tuple[str, str, int], dict] = {}
@@ -325,8 +356,13 @@ def _card_evaluations(run_dir: Path) -> dict[tuple[str, str, int], dict]:
     return evaluations
 
 
-def _record_unblinded(ledger, run_dir: Path) -> dict:
+def _record_unblinded(ledger, run_dir: Path, *, reviews_path: Path | None = None) -> dict:
     """Ingest the run's unblinded judgments, if a judgments file is present.
+
+    ``reviews_path`` is the judgments file to read, defaulting to the run's own
+    ``judgments.json``: a judge run writes wherever ``--out`` points, so a caller
+    that kept its verdicts elsewhere names them here instead of having to move
+    them into the run directory first.
 
     Every judged ``blind_id`` must exist in ``private-key.json``: a verdict that
     cannot be joined to a trial is refused rather than silently discarded. Each
@@ -339,7 +375,7 @@ def _record_unblinded(ledger, run_dir: Path) -> dict:
 
     private = json.loads((run_dir / "private-key.json").read_text(encoding="utf-8"))
     packets = {str(entry.get("blind_id")): entry for entry in private.get("packets") or ()}
-    judgments = run_dir / "judgments.json"
+    judgments = Path(reviews_path) if reviews_path is not None else run_dir / "judgments.json"
     records: list[dict] = []
     if judgments.is_file():
         payload = json.loads(judgments.read_text(encoding="utf-8"))
@@ -372,7 +408,7 @@ def _record_unblinded(ledger, run_dir: Path) -> dict:
                 "test_weakening": verdict.get("test_weakening"),
                 "note": verdict.get("note"),
             })
-        evaluations = _card_evaluations(run_dir)
+        evaluations = _card_evaluations(run_dir, reviews_path)
         for record in records:
             evaluation = evaluations.get(
                 (record["task_id"], record["arm"], record["trial_index"]))
@@ -402,7 +438,8 @@ def _calibrate(args) -> int:
     corpus = load_corpus(Path(args.corpus))
     result = controller.calibrate_corpus(
         corpus, repo=Path(args.repo), out=Path(args.out),
-        task_ids=_split_list(args.tasks) or None, pin=args.pin)
+        task_ids=_split_list(args.tasks) or None, pin=args.pin,
+        pin_repo=Path(args.pin_repo) if args.pin_repo else None)
     _emit(result)
     return 0 if result.get("ok") else 1
 
@@ -435,9 +472,11 @@ def _run(args) -> int:
         live=args.live,
         task_ids=_split_list(args.tasks) or None,
         pin=args.pin,
+        pin_repo=Path(args.pin_repo) if args.pin_repo else None,
         budget=args.budget,
         policy=policy,
         units=_parse_units(args.units) or None,
+        subagent_arm=args.subagent_arm,
     )
     summary = {key: value for key, value in result.items() if key != "trials"}
     ledger = _ledger_for(args)
@@ -502,6 +541,39 @@ def _card(args) -> int:
     return 0
 
 
+def _post_issue(args) -> int:
+    """Render the sanitized card and post it as the campaign's own issue comment.
+
+    Only the card body is ever sent: no patch, no credential and no
+    ``private-key.json`` content. The body carries the campaign marker, so
+    re-posting the same experiment updates one comment instead of adding another,
+    and ``--dry-run`` never shells out at all.
+    """
+    from . import card as card_module
+    from .models import AcceptancePolicy
+
+    # With no policy flag the campaign's own frozen policy (manifest.json) stands;
+    # an explicitly passed flag is the only thing that may override it.
+    policy = None
+    if args.accept_nits or args.allow_unknown_scope or args.require_judge:
+        policy = AcceptancePolicy(accept_nits=args.accept_nits,
+                                  allow_unknown_scope=args.allow_unknown_scope,
+                                  require_judge=args.require_judge)
+    data = card_module.build_card_data(
+        Path(args.run_dir),
+        reviews_path=Path(args.reviews) if args.reviews else None,
+        policy=policy)
+    synthesis = None
+    if args.synthesis is not None:
+        synthesis = json.loads(Path(args.synthesis).read_text(encoding="utf-8"))
+    body = card_module.format_issue_comment(data, synthesis=synthesis)
+    result = card_module.post_issue_comment(
+        body, repo=args.repo, issue=args.issue,
+        marker=card_module.issue_marker(data), dry_run=args.dry_run)
+    _emit(result)
+    return 0 if (result.get("dry_run") or result.get("ok")) else 1
+
+
 def _synthesize(args) -> int:
     from . import card as card_module
 
@@ -519,7 +591,8 @@ def _unblind(args) -> int:
     result = controller.unblind(run_dir, blind_id=args.blind_id)
     ledger = _ledger_for(args)
     if ledger is not None:
-        result["ledger"] = _record_unblinded(ledger, run_dir)
+        result["ledger"] = _record_unblinded(
+            ledger, run_dir, reviews_path=Path(args.reviews) if args.reviews else None)
     _emit(result)
     return 0
 
@@ -536,7 +609,6 @@ def _ledger(args) -> int:
     _emit({"db": str(ledger.db_path), "campaigns": sorted({row.get("campaign_id") for row in rows}),
            "rows": len(rows)})
     return 0
-
 
 def _materialize(args) -> int:
     from . import controller
@@ -643,6 +715,7 @@ _HANDLERS = {
     "materialize": _materialize,
     "ec2": _ec2,
     "capture": _capture,
+    "post-issue": _post_issue,
 }
 
 

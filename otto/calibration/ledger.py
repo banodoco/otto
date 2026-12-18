@@ -42,6 +42,9 @@ _TRIAL_COLUMNS = (
     "tokens_json",
     "cost_usd",
     "cost_known",
+    "actor_cost_usd",
+    "subagent_cost_usd",
+    "subagent_tokens_json",
     "observed_model",
     "thinking",
     "tree_sha256",
@@ -53,6 +56,8 @@ _JUDGMENT_COLUMNS = (
     "judge_id",
     "judge_observed",
     "judge_thinking",
+    "judge_tokens_json",
+    "judge_cost_usd",
     "ship",
     "failure_class",
     "vs_reference",
@@ -93,6 +98,9 @@ CREATE TABLE IF NOT EXISTS trials (
     tokens_json TEXT,
     cost_usd REAL,
     cost_known INTEGER,
+    actor_cost_usd REAL,
+    subagent_cost_usd REAL,
+    subagent_tokens_json TEXT,
     observed_model TEXT,
     thinking TEXT,
     tree_sha256 TEXT,
@@ -110,6 +118,8 @@ CREATE TABLE IF NOT EXISTS judgments (
     judge_id TEXT,
     judge_observed TEXT,
     judge_thinking TEXT,
+    judge_tokens_json TEXT,
+    judge_cost_usd REAL,
     ship TEXT,
     failure_class TEXT,
     vs_reference TEXT,
@@ -121,6 +131,40 @@ CREATE TABLE IF NOT EXISTS judgments (
     PRIMARY KEY (campaign_id, experiment_sha256, task_id, arm, trial_index, judge_config_sha256)
 );
 """
+
+
+#: Columns added after the first shipped schema. SQLite ``ALTER TABLE`` appends in
+#: place, so an existing ledger gains them without losing a row.
+_MIGRATIONS: tuple[tuple[str, str, str], ...] = (
+    ("trials", "actor_cost_usd", "REAL"),
+    ("trials", "subagent_cost_usd", "REAL"),
+    ("trials", "subagent_tokens_json", "TEXT"),
+    ("judgments", "judge_tokens_json", "TEXT"),
+    ("judgments", "judge_cost_usd", "REAL"),
+)
+
+
+def _ensure_migrations(conn: sqlite3.Connection) -> None:
+    """Add every post-v1 column this schema expects, idempotently.
+
+    ``CREATE TABLE IF NOT EXISTS`` never rewrites a table that already exists, so
+    a database opened by an older release would silently lack the cost columns.
+    Each missing column is added in turn; a column that is already there is left
+    exactly as it is.
+    """
+    for table, column, kind in _MIGRATIONS:
+        present = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
+        if column in present:
+            continue
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+
+
+def _known_sum(values: Iterable[Any]) -> float | None:
+    """Sum money values, or ``None`` when any is unknown — never a silent ``0.0``."""
+    values = list(values)
+    if not values or any(value is None for value in values):
+        return None
+    return round(sum(float(value) for value in values), 6)
 
 
 def _as_int(value: Any) -> int | None:
@@ -158,6 +202,7 @@ class CalibrationLedger:
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.execute("PRAGMA foreign_keys=ON")
         self._conn.executescript(_SCHEMA)
+        _ensure_migrations(self._conn)
 
     # -- lifecycle ---------------------------------------------------------
     def close(self) -> None:
@@ -238,6 +283,10 @@ class CalibrationLedger:
         tokens_json: str | None = None,
         cost_usd: float | None = None,
         cost_known: bool | None = None,
+        actor_cost_usd: float | None = None,
+        subagent_cost_usd: float | None = None,
+        subagent_tokens: Any = None,
+        subagent_tokens_json: str | None = None,
         observed_model: str | None = None,
         thinking: str | None = None,
         tree_sha256: str | None = None,
@@ -250,8 +299,9 @@ class CalibrationLedger:
                     (campaign_id, experiment_sha256, task_id, arm, trial_index, kind,
                      integrity_status, timed_out, visible_ok, hidden_ok, scope_status,
                      objective_pass, turns, seconds, tokens_json, cost_usd, cost_known,
+                     actor_cost_usd, subagent_cost_usd, subagent_tokens_json,
                      observed_model, thinking, tree_sha256)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(campaign_id, experiment_sha256, task_id, arm, trial_index)
                 DO UPDATE SET
                     kind=COALESCE(excluded.kind, trials.kind),
@@ -266,6 +316,9 @@ class CalibrationLedger:
                     tokens_json=COALESCE(excluded.tokens_json, trials.tokens_json),
                     cost_usd=COALESCE(excluded.cost_usd, trials.cost_usd),
                     cost_known=COALESCE(excluded.cost_known, trials.cost_known),
+                    actor_cost_usd=COALESCE(excluded.actor_cost_usd, trials.actor_cost_usd),
+                    subagent_cost_usd=COALESCE(excluded.subagent_cost_usd, trials.subagent_cost_usd),
+                    subagent_tokens_json=COALESCE(excluded.subagent_tokens_json, trials.subagent_tokens_json),
                     observed_model=COALESCE(excluded.observed_model, trials.observed_model),
                     thinking=COALESCE(excluded.thinking, trials.thinking),
                     tree_sha256=COALESCE(excluded.tree_sha256, trials.tree_sha256)
@@ -288,6 +341,9 @@ class CalibrationLedger:
                     tokens_json if tokens_json is not None else _as_json(tokens),
                     cost_usd,
                     _as_int(cost_known),
+                    actor_cost_usd,
+                    subagent_cost_usd,
+                    subagent_tokens_json if subagent_tokens_json is not None else _as_json(subagent_tokens),
                     observed_model,
                     thinking,
                     tree_sha256,
@@ -322,6 +378,9 @@ class CalibrationLedger:
         veto_reasons_json: str | None = None,
         note: str | None = None,
         reviewed_at: str | None = None,
+        judge_tokens: Any = None,
+        judge_tokens_json: str | None = None,
+        judge_cost_usd: float | None = None,
     ) -> None:
         self._conn.execute("BEGIN IMMEDIATE")
         try:
@@ -330,9 +389,10 @@ class CalibrationLedger:
                 INSERT INTO judgments
                     (campaign_id, experiment_sha256, task_id, arm, trial_index, blind_id,
                      judge_config_sha256, judge_type, judge_id, judge_observed, judge_thinking,
+                     judge_tokens_json, judge_cost_usd,
                      ship, failure_class, vs_reference, test_weakening, accepted,
                      veto_reasons_json, note, reviewed_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(campaign_id, experiment_sha256, task_id, arm, trial_index,
                             judge_config_sha256)
                 DO UPDATE SET
@@ -341,6 +401,8 @@ class CalibrationLedger:
                     judge_id=COALESCE(excluded.judge_id, judgments.judge_id),
                     judge_observed=COALESCE(excluded.judge_observed, judgments.judge_observed),
                     judge_thinking=COALESCE(excluded.judge_thinking, judgments.judge_thinking),
+                    judge_tokens_json=COALESCE(excluded.judge_tokens_json, judgments.judge_tokens_json),
+                    judge_cost_usd=COALESCE(excluded.judge_cost_usd, judgments.judge_cost_usd),
                     ship=COALESCE(excluded.ship, judgments.ship),
                     failure_class=COALESCE(excluded.failure_class, judgments.failure_class),
                     vs_reference=COALESCE(excluded.vs_reference, judgments.vs_reference),
@@ -362,6 +424,8 @@ class CalibrationLedger:
                     judge_id,
                     judge_observed,
                     judge_thinking,
+                    judge_tokens_json if judge_tokens_json is not None else _as_json(judge_tokens),
+                    judge_cost_usd,
                     ship,
                     failure_class,
                     vs_reference,
@@ -436,15 +500,16 @@ class CalibrationLedger:
         params: tuple[Any, ...] = (campaign_id,) if campaign_id is not None else ()
 
         trials = self._conn.execute(
-            f"SELECT kind, integrity_status, objective_pass, timed_out, cost_usd "
+            f"SELECT kind, integrity_status, objective_pass, timed_out, cost_usd, "
+            f"actor_cost_usd, subagent_cost_usd "
             f"FROM trials {where}",
             params,
         ).fetchall()
         trials_count = len(trials)
         objective_passes = sum(1 for row in trials if row["objective_pass"] == 1)
-        costs = [row["cost_usd"] for row in trials]
-        cost_known = bool(trials) and all(cost is not None for cost in costs)
-        total_cost_usd = round(sum(costs), 6) if cost_known else None
+        total_cost_usd = _known_sum(row["cost_usd"] for row in trials)
+        actor_cost_usd = _known_sum(row["actor_cost_usd"] for row in trials)
+        subagent_cost_usd = _known_sum(row["subagent_cost_usd"] for row in trials)
 
         judgments = self._conn.execute(
             f"""
@@ -455,6 +520,15 @@ class CalibrationLedger:
             """,
             params,
         ).fetchone()
+
+        # Judge spend is the evaluation's own overhead: one row per (trial, judge
+        # configuration) is one model run, so this sums what was actually spent.
+        judge_cost_usd = _known_sum(
+            row["judge_cost_usd"]
+            for row in self._conn.execute(
+                f"SELECT judge_cost_usd FROM judgments {where}", params
+            ).fetchall()
+        )
 
         rollup = self._conn.execute(
             f"""
@@ -491,7 +565,20 @@ class CalibrationLedger:
             "objective_pass": objective_passes,
             "objective_passes": objective_passes,
             "total_cost_usd": total_cost_usd,
-            "cost_known": cost_known,
+            "actor_cost_usd": actor_cost_usd,
+            "subagent_cost_usd": subagent_cost_usd,
+            "judge_cost_usd": judge_cost_usd,
+            "all_in_cost_usd": (
+                round(total_cost_usd + judge_cost_usd, 6)
+                if total_cost_usd is not None and judge_cost_usd is not None
+                else None
+            ),
+            # One unknown component makes the run's spend unknown, never free.
+            "cost_known": all(
+                value is not None
+                for value in (total_cost_usd, actor_cost_usd, subagent_cost_usd, judge_cost_usd)
+            ),
+            "judge_cost_known": judge_cost_usd is not None,
             "integrity_failures": sorted(
                 {row["integrity_status"] for row in trials
                  if row["integrity_status"] not in (None, "ok")}
@@ -522,7 +609,7 @@ class CalibrationLedger:
         for key in ("timed_out", "visible_ok", "hidden_ok", "objective_pass",
                     "cost_known", "test_weakening", "accepted"):
             out[key] = _from_int(out.get(key))
-        for key in ("tokens_json", "veto_reasons_json"):
+        for key in ("tokens_json", "veto_reasons_json", "subagent_tokens_json", "judge_tokens_json"):
             raw = out.get(key)
             if raw is not None:
                 try:
