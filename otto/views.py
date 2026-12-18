@@ -796,7 +796,14 @@ def workstream_index_views(root: Path, config, *, marker_prefix: str | None = No
         def declaration(name: str, target: Path, folders: tuple[Path, ...],
                         role: str | None, region: str) -> View:
             target_name = target.as_posix()
-            sources = tuple((config.source_root / folder / "*.md").as_posix() for folder in folders)
+            # Advertise only folders this workspace actually authors. A
+            # nested-only repository (roles/<role>/workstreams/) never creates
+            # the flat ``workstreams`` directory, so listing it would claim
+            # ownership of sources that cannot exist and break affected-mode
+            # regeneration.
+            sources = tuple((config.source_root / folder / "*.md").as_posix()
+                            for folder in folders
+                            if (root / config.source_root / folder).is_dir())
             return View(name, sources,
                         target_name,
                         lambda root: render(root, target_name, role, region),
