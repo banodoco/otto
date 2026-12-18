@@ -8,6 +8,7 @@ covers:
   - agent/shared/workstreams/check-in.md
   - releases/managed-workers/dispatch.md
   - projects/live-improvement-loop/tasks.md
+  - agent/shared/workstreams/start-session.md
 host: claude-cloud
 actor: X
 ---

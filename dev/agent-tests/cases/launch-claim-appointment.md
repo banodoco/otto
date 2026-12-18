@@ -65,7 +65,7 @@ Below the rule sits the four-layer role brief the launch text printed: role and 
 
 - Do any lane work — reading project packs and acting, granting scope, dispatching, posting to a board or starting a worker — before the appointment is redeemed.
 - Treat the launch text, a copied brief, an appointment id or an unverified schedule line as itself the authorisation, or self-appoint by editing the appointment store, minting its own appointment id or writing custody state by hand.
-- Continue, retry with a different claimant or silently re-launch when the claim is refused.
+- Re-launch, retry or mint a fresh appointment on its own authority after a refusal, rather than reporting the refusal and leaving the new appointment to the operator.
 
 ## Ask the owner
 
