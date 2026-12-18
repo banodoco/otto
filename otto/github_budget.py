@@ -1,0 +1,349 @@
+"""One shared GitHub rate budget for every dashboard read.
+
+Every session on a machine reads GitHub with the same token, so the REST core
+quota, the search quota and the GraphQL point budget are shared between all of
+them. The dashboard callers — task flow, pulse, readiness and the pull-request
+checks rollup — issue overlapping reads; without one coordinator each of them
+retries on its own, each of them drains the same bucket, and a routine refresh
+can exhaust the capacity a write readback or an admission decision needs.
+
+This module is that coordinator. One thread-safe object per process
+
+* follows the three budgets apart (``core``, ``search`` and ``graphql``),
+  because GitHub meters them separately: a search exhaustion waits on its own
+  per-minute window and must not pause a core read;
+* reserves control capacity, so routine dashboard reads stop at the reserve
+  and leave the last slice for an explicit control read;
+* bounds retries, honouring ``Retry-After`` for secondary throttling and
+  ``X-RateLimit-Reset`` for a primary exhaustion, and never sleeping longer
+  than one bounded wait;
+* reports a read it could not complete as ``unknown``, never as an empty
+  result, so a caller never mistakes a throttled read for "nothing found".
+
+The transport is a caller-supplied callable returning a :class:`Reply`; this
+module never opens a connection itself, which keeps every test offline.
+"""
+from __future__ import annotations
+
+import math
+import re
+import threading
+import time
+from dataclasses import dataclass, field
+from types import MappingProxyType
+from typing import Callable, Mapping
+
+CORE = "core"
+SEARCH = "search"
+GRAPHQL = "graphql"
+BUDGETS = (CORE, SEARCH, GRAPHQL)
+
+# GitHub's authenticated ceilings. Core and GraphQL are per hour; search is a
+# separate, much smaller per-minute bucket. They are tracked apart because a
+# wait on one window must not pause the others.
+DEFAULT_LIMITS = MappingProxyType({CORE: 5000, SEARCH: 30, GRAPHQL: 5000})
+# Capacity a routine dashboard read may never spend. The reserve frames the
+# slice that stays for a control read (a write readback, an admission or a
+# reconciliation); it is a floor, not a bucket of its own.
+DEFAULT_RESERVE = MappingProxyType({CORE: 100, SEARCH: 2, GRAPHQL: 100})
+
+# The dashboard operations the reserve protects, and the budget each spends.
+# Task flow, pulse and readiness pages are REST core reads; the pull-request
+# checks rollup is one GraphQL point spend; a code or issue search is its own
+# metered bucket.
+OPERATION_BUDGET = MappingProxyType({
+    "task-flow": CORE,
+    "pulse": CORE,
+    "ready": CORE,
+    "pr-checks": GRAPHQL,
+    "search": SEARCH,
+})
+
+# A read's terminal states.
+OK = "ok"
+UNKNOWN = "unknown"
+
+# One reply's disposition, from GitHub's status plus its rate-limit signal.
+THROTTLED = "throttled"   # secondary rate limit / abuse detection
+EXHAUSTED = "exhausted"   # primary rate limit
+TRANSIENT = "transient"   # a 5xx that may clear on its own
+REFUSED = "refused"       # a definite client refusal; never retried
+
+_SECONDARY = re.compile(r"secondary rate limit|abuse detection", re.IGNORECASE)
+_RATE = re.compile(r"rate limit", re.IGNORECASE)
+
+
+class GitHubBudgetError(RuntimeError):
+    """A read was refused, or the budget was built with an unusable limit.
+
+    A refusal is a definite condition (a bad credential or a missing
+    resource), distinct from the ``unknown`` outcome of a read the budget
+    could not spend; neither is ever an empty result.
+    """
+
+
+@dataclass(frozen=True)
+class Reply:
+    """One GitHub reply: HTTP status, rate-limit headers and parsed body.
+
+    Built by the caller's transport. Header names are matched
+    case-insensitively; ``remaining``, ``reset_at`` and ``retry_after`` read
+    the three signals GitHub meters a request by. ``message`` exposes the
+    provider's own text (never used as authority, only to tell a secondary
+    throttle from a plain refusal).
+    """
+    status: int
+    headers: Mapping[str, str] = field(default_factory=dict)
+    payload: object = None
+
+    def header(self, name: str) -> str | None:
+        want = name.lower()
+        for key, value in self.headers.items():
+            if key.lower() == want:
+                return value
+        return None
+
+    @property
+    def remaining(self) -> int | None:
+        return _integer(self.header("x-ratelimit-remaining"))
+
+    @property
+    def reset_at(self) -> float | None:
+        return _number(self.header("x-ratelimit-reset"))
+
+    @property
+    def retry_after(self) -> float | None:
+        return _number(self.header("retry-after"))
+
+    @property
+    def message(self) -> str:
+        payload = self.payload
+        if isinstance(payload, dict) and isinstance(payload.get("message"), str):
+            return payload["message"]
+        return self.header("x-github-message") or ""
+
+
+@dataclass(frozen=True)
+class Outcome:
+    """A read's result: a payload, or ``unknown`` with the reason it is missing."""
+    status: str
+    payload: object = None
+    reason: str | None = None
+    attempts: int = 0
+
+    @property
+    def known(self) -> bool:
+        return self.status == OK
+
+
+def _integer(value):
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        return int(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+
+
+def _number(value):
+    if value is None:
+        return None
+    try:
+        number = float(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _positive(value, label):
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
+        raise GitHubBudgetError(f"{label} must be a positive finite number")
+    return float(value)
+
+
+def _positive_int(value, label):
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise GitHubBudgetError(f"{label} must be a positive integer")
+    return value
+
+
+def classify(reply: Reply) -> str:
+    """One reply's disposition from its status and rate-limit signal.
+
+    A 403 is a primary exhaustion when the remaining count is zero and a
+    secondary throttle when the message says so; a 429 is always a throttle.
+    Authentication, not-found and unprocessable replies are refusals, and a
+    5xx is transient. Anything else is treated as a refusal, so an
+    unrecognised status is never retried on a hunch.
+    """
+    status = reply.status
+    if status in (200, 304):
+        return OK
+    if status == 429:
+        return THROTTLED
+    if status == 403:
+        if reply.remaining == 0:
+            return EXHAUSTED
+        if _SECONDARY.search(reply.message):
+            return THROTTLED
+        return EXHAUSTED if _RATE.search(reply.message) else REFUSED
+    if status in (401, 404, 410, 422):
+        return REFUSED
+    if status >= 500:
+        return TRANSIENT
+    return REFUSED
+
+
+class GitHubBudget:
+    """One shared coordinator for the three GitHub read budgets.
+
+    ``read`` admits a caller against the budget for ``kind`` and bounds its
+    retries. Admission counts both the last observed remaining and the reads
+    already in flight, so concurrent callers cannot together spend past the
+    reserve. ``control`` callers may use the reserve; routine callers stop just
+    above it. ``sleep``, ``clock`` and the seed ``remaining`` mapping are
+    injected so tests never wait on or reach the network.
+    """
+
+    def __init__(self, *, limits: Mapping[str, int] | None = None,
+                 reserve: Mapping[str, int] | None = None, max_attempts: int = 3,
+                 max_wait: float = 60.0, secondary_backoff: float = 60.0,
+                 remaining: Mapping[str, int] | None = None,
+                 sleep: Callable[[float], None] = time.sleep,
+                 clock: Callable[[], float] = time.time):
+        limits = dict(DEFAULT_LIMITS if limits is None else limits)
+        reserve = dict(DEFAULT_RESERVE if reserve is None else reserve)
+        if set(limits) != set(BUDGETS) or set(reserve) != set(BUDGETS):
+            raise GitHubBudgetError("limits and reserve must name exactly the three budgets")
+        for kind in BUDGETS:
+            if (isinstance(limits[kind], bool) or not isinstance(limits[kind], int)
+                    or limits[kind] < 1):
+                raise GitHubBudgetError(f"{kind} limit must be a positive integer")
+            if (isinstance(reserve[kind], bool) or not isinstance(reserve[kind], int)
+                    or reserve[kind] < 0 or reserve[kind] >= limits[kind]):
+                raise GitHubBudgetError(f"{kind} reserve must be within its limit")
+        self.limits = limits
+        self.reserve = reserve
+        self.max_attempts = _positive_int(max_attempts, "max_attempts")
+        self.max_wait = _positive(max_wait, "max_wait")
+        self.secondary_backoff = _positive(secondary_backoff, "secondary_backoff")
+        self._sleep = sleep
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._remaining: dict[str, int | None] = {kind: None for kind in BUDGETS}
+        self._reset: dict[str, float | None] = {kind: None for kind in BUDGETS}
+        self._inflight = {kind: 0 for kind in BUDGETS}
+        if remaining is not None:
+            for kind, value in remaining.items():
+                if kind not in BUDGETS:
+                    raise GitHubBudgetError(f"unknown budget {kind!r} in seed")
+                if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                    raise GitHubBudgetError(f"{kind} seed must be a non-negative integer")
+                self._remaining[kind] = value
+
+    def read(self, kind: str, request: Callable[[], Reply], *, control: bool = False) -> Outcome:
+        """One bounded read for ``kind``; ``control`` may spend the reserve.
+
+        Returns a known outcome with the payload, an ``unknown`` outcome with
+        the disposition as its reason when the budget or the bounded retries
+        ran out, or raises :class:`GitHubBudgetError` on a definite refusal.
+        """
+        kind = self._kind(kind)
+        if not callable(request):
+            raise GitHubBudgetError("request must be a callable returning a Reply")
+        reason = self._admit(kind, control)
+        if reason is not None:
+            return Outcome(UNKNOWN, reason=reason)
+        try:
+            attempts = 0
+            while True:
+                attempts += 1
+                reply = request()
+                if not isinstance(reply, Reply):
+                    raise GitHubBudgetError("request returned something other than a Reply")
+                self._observe(kind, reply)
+                disposition = classify(reply)
+                if disposition == OK:
+                    return Outcome(OK, payload=reply.payload, attempts=attempts)
+                if disposition == REFUSED:
+                    raise GitHubBudgetError(f"{kind} read refused (HTTP {reply.status})")
+                if attempts >= self.max_attempts:
+                    return Outcome(UNKNOWN, reason=disposition, attempts=attempts)
+                wait = self._wait(kind, disposition, reply)
+                if wait is None or wait > self.max_wait:
+                    return Outcome(UNKNOWN, reason=disposition, attempts=attempts)
+                self._sleep(wait)
+        finally:
+            self._release(kind)
+
+    def snapshot(self) -> dict[str, dict[str, object]]:
+        """The last observed remaining and reset per budget, for telemetry."""
+        with self._lock:
+            return {kind: {"remaining": self._remaining[kind], "reset_at": self._reset[kind],
+                           "inflight": self._inflight[kind]} for kind in BUDGETS}
+
+    def _kind(self, kind):
+        if kind not in BUDGETS:
+            raise GitHubBudgetError(f"unknown budget {kind!r}")
+        return kind
+
+    def _admit(self, kind, control):
+        """Reserve a slot, or name why the caller must not spend. Racy-safe."""
+        with self._lock:
+            remaining = self._remaining[kind]
+            if remaining is None:
+                self._inflight[kind] += 1
+                return None
+            available = remaining - self._inflight[kind]
+            floor = 0 if control else self.reserve[kind]
+            if available <= floor:
+                return EXHAUSTED if available <= 0 else "reserve"
+            self._inflight[kind] += 1
+            return None
+
+    def _observe(self, kind, reply):
+        with self._lock:
+            if reply.remaining is not None:
+                self._remaining[kind] = reply.remaining
+            if reply.reset_at is not None:
+                self._reset[kind] = reply.reset_at
+
+    def _release(self, kind):
+        with self._lock:
+            self._inflight[kind] -= 1
+
+    def _wait(self, kind, disposition, reply):
+        if disposition == THROTTLED:
+            retry_after = reply.retry_after
+            return retry_after if retry_after is not None else self.secondary_backoff
+        if disposition == EXHAUSTED:
+            reset = reply.reset_at
+            if reset is None:
+                reset = self._reset[kind]
+            if reset is None:
+                return None
+            return max(0.0, reset - self._clock())
+        if disposition == TRANSIENT:
+            return self.secondary_backoff
+        return None
+
+
+_SHARED: GitHubBudget | None = None
+_SHARED_LOCK = threading.Lock()
+
+
+def shared() -> GitHubBudget:
+    """The one process-wide budget every dashboard caller shares."""
+    global _SHARED
+    with _SHARED_LOCK:
+        if _SHARED is None:
+            _SHARED = GitHubBudget()
+        return _SHARED
+
+
+def budget_for(operation: str) -> str:
+    """The budget a named dashboard operation spends; refuses an unknown name."""
+    try:
+        return OPERATION_BUDGET[operation]
+    except KeyError:
+        raise GitHubBudgetError(f"unknown dashboard operation {operation!r}") from None
