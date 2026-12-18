@@ -525,7 +525,8 @@ class BuiltinTests(unittest.TestCase):
 
     def test_dispatcher_covers_admitted_names(self):
         self.assertEqual(builtins.GUARD_BUILTINS,
-                         frozenset({"field-in", "field-present", "actor-allowed"}))
+                         frozenset({"field-in", "field-present", "actor-allowed",
+                                    "path-exists"}))
         self.assertEqual(builtins.EFFECT_BUILTINS, frozenset({
             "set-field", "update-row", "append-row", "tick-row",
             "record-template", "board-issue", "board-comment", "refresh-views"}))

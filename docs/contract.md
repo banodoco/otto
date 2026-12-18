@@ -1008,6 +1008,94 @@ An effect-free declaration may omit authority and no authority gate is
 synthesised, but a declared block is always evaluated. Legacy Python
 `Transition` objects gain no authority prerequisite.
 
+### Built-in guards and effects
+
+Otto's built-in vocabulary is closed. Guards are `field-in`,
+`field-present`, `actor-allowed` and `path-exists`; effects are
+`set-field`, `update-row`, `append-row`, `tick-row`, `record-template`,
+`board-issue`, `board-comment` and `refresh-views`. A declaration names
+only these; anything else is a named local rule, never a new built-in
+and never an expression.
+
+| Guard | Inputs | Passes when |
+| --- | --- | --- |
+| `field-in` | `record`, `field`, `values` | the record's field value is one of `values` |
+| `field-present` | `record`, `field` | the field exists and is non-blank |
+| `actor-allowed` | `actor`, `allowed`, optional `roles` | the actor is in the allowed set (and role, if given) |
+| `path-exists` | `path`; optional `base`, `record`, `allow_dir` | the resolved path exists inside the workspace |
+
+| Effect | Inputs | Notes |
+| --- | --- | --- |
+| `set-field` | `target` (record or row binding), `field`, `value` | refuses to update a row key column |
+| `update-row` | `target` (row binding), `values` map | non-key columns only |
+| `append-row` | `owner`, `header`, `key_columns`, `row`; optional `file`, `section` | identical retry is a no-op |
+| `tick-row` | `target` (row binding); optional `column`, `suffix` | ticks one cell |
+| `record-template` | `path`, `template`; optional `replacements`, `previous` | literal one-pass substitutions; create-only without `previous` |
+| `board-issue` | `repo`, `title`, `body`, `marker`; optional `labels` | confirmed result fields: `url`, `number`, `operation_id` |
+| `board-comment` | `repo`, `number`, `body`, `marker` | confirmed result fields: `url`, `operation_id` |
+| `refresh-views` | optional `views` (names, or all) | runs after the record effects it depends on |
+
+`path-exists` resolves `path` against a static `base`: `"root"` (the
+default) is the workspace root; `"record"` confines the path strictly to
+the bound record's own directory and then requires `record`, the binding
+name, which is forbidden otherwise. `allow_dir` defaults false, so an
+existing file is the default target and a directory refuses unless opted
+in. Inputs are ordinary `ValueRef`s; `base` and `allow_dir` are literals.
+Containment is descriptor-relative and non-following: every component is
+opened with `O_DIRECTORY | O_NOFOLLOW` from the workspace root and the
+leaf is `stat`-ed without following links, so no path — and no `"record"`
+base — may pass through or name a symlink, and a symlink that stays inside
+the workspace, points outside it or dangles all refuse identically as
+`path-escape`. Precedence is safety before existence: a non-waivable
+refusal — an empty (`path-empty`) or malformed (`path-invalid`) path, an
+escape (`path-escape`), a wrong type (`path-wrong-type`), an unreadable
+entry (`path-inaccessible`) or a resolution failure
+(`path-resolution-failed`) — refuses the whole guard, in input order,
+ahead of any waivable miss (`path-missing`), so no escape is ever masked
+by a missing sibling. The result is a guard-time observation, not
+an authorization token: a later effect sees its own filesystem state
+(TOCTOU), so `path-exists` never substitutes for `[authority]` or an
+effect's own preflight.
+
+The five data-writing effects (`set-field`, `update-row`, `append-row`,
+`tick-row`, `record-template`) accept an effect-local `list_join`
+sibling key — a bare policy string drawn only from
+`{"comma-space": ", ", "newline": "\n"}`. `"newline"` is permitted on
+`record-template` only, where authored template text is the natural
+sink. `list_join` joins a resolved list into the text at that effect's
+data sink; it does not change `ValueRef` grammar, whose values remain
+the closed references above. Formatting is presentation, not a lossless
+encoding: the emitted text is not the list and no reader reverses it. A
+non-string element refuses (`list-invalid-element`), an empty list
+refuses (`list-empty`), and a list reaching a data effect with no
+policy refuses cleanly (`list-unformatted`) instead of emitting Python
+`repr`. Destination validation — key columns, declared fields, exact
+header coverage — still runs on the joined result after the join.
+
+### Per-guard overrides
+
+A guard may opt in to a per-guard exception by recording it through
+exactly one command argument, with a closed nested `[guards.override]`
+table: `arg` names that argument, `min_length` sets its shortest
+acceptable value, and `codes` lists the business codes this override
+may clear. Overrides are restricted to guards whose failure is a
+discrete business refusal and to core-allowlisted codes only:
+`path-exists` may clear only `path-missing`, `field-present` only
+`field-missing`, and `field-in` only `field-in-denied`. An override is
+forbidden on `[authority]`, on `actor-allowed`, and on any `rule` or
+`check` guard. The binding is one-to-one: each guard has at most one
+override and each argument backs at most one guard. When the guard
+already passes, the override is unused and the declaration refuses with
+`override-unused` — an exception clears a failure that would otherwise
+refuse, never a pass. A malformed or non-allowlisted override refuses
+(`override-invalid`) and a value below `min_length` refuses
+(`override-too-short`). A cleared guard is recorded as a structured
+`OverrideRecord(guard_id, gate_codes, arg, reason)` in
+`Receipt.overridden`, kept apart from the ordinary `checked` findings —
+never mixed into them. The receipt is the engine's account of this
+invocation; it is not durable workspace auditing unless a declared
+effect persists it.
+
 ### Named rules and one state read
 
 The `rules` export receives the `Workspace` and returns one immutable

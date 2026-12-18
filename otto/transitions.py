@@ -172,6 +172,33 @@ Finding = Gate | Decision
 
 
 @dataclass(frozen=True)
+class OverrideRecord:
+    """An explicit, audited waiver of a guard's own waivable gates.
+
+    ``arg`` is the declaration argument the operator supplied to clear the
+    guard; ``gate_codes`` are exactly the gates it waived; ``reason`` is the
+    one-line justification the argument carried.
+    """
+    guard_id: str
+    gate_codes: tuple[str, ...]
+    arg: str
+    reason: str
+
+    def __post_init__(self):
+        _name(self.guard_id, "override guard id")
+        _name(self.arg, "override argument")
+        if not isinstance(self.reason, str) or not self.reason.isprintable() \
+                or not self.reason.strip() or len(self.reason) > 1024:
+            raise ValueError(
+                "override reason must be one printable line of at most 1024 "
+                "characters")
+        if not self.gate_codes:
+            raise ValueError("override must waive at least one gate code")
+        for code in self.gate_codes:
+            _name(code, "override gate code")
+
+
+@dataclass(frozen=True)
 class Receipt:
     transition: str
     dry_run: bool = False
@@ -184,6 +211,7 @@ class Receipt:
     skipped: tuple[str, ...] = ()
     errors: tuple[str, ...] = ()
     findings: tuple[Finding, ...] = ()
+    overridden: tuple[OverrideRecord, ...] = ()
 
     @property
     def ok(self) -> bool:
@@ -228,6 +256,10 @@ class Receipt:
                     if finding.source:
                         detail += f" ({finding.source})"
                     lines.append(f"  - {detail}")
+        if self.overridden:
+            lines.append("overridden:")
+            for o in self.overridden:
+                lines.append(f"- {o.guard_id} ({', '.join(o.gate_codes)}) via {o.arg}: {o.reason}")
         return "\n".join(lines) + "\n"
 
 

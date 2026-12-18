@@ -74,8 +74,8 @@ The top-level keys are closed: `version`, `name`, `description`, `arguments`, `s
 | `state` | Optional `{ reader = "registered-name" }`: one named local reader, called exactly once per invocation. Its result reaches every binding, guard and effect. |
 | `bindings` | Ordered `record` or `row` bindings (below). |
 | `authority` | Required for every effectful declaration (below). |
-| `guards` | Ordered checks. Each has a unique `id`, exactly one of `builtin`, `rule` or `check`, a fixed `inputs` map, and a `source`. A `check` guard may add `context` (`base`, `event`, `body_file` only). |
-| `effects` | Ordered changes. Each has a unique `id`, exactly one of `builtin` or `rule`, a fixed `inputs` map, optional `purpose = "fix"`, optional `record` (record a confirmed result), optional `requires` naming earlier effects only. |
+| `guards` | Ordered checks. Each has a unique `id`, exactly one of `builtin`, `rule` or `check`, a fixed `inputs` map, and a `source`. A `check` guard may add `context` (`base`, `event`, `body_file` only). A guard may add `[guards.override]` (below). |
+| `effects` | Ordered changes. Each has a unique `id`, exactly one of `builtin` or `rule`, a fixed `inputs` map, optional `purpose = "fix"`, optional `list_join` on a data-writing builtin (below), optional `record` (record a confirmed result), optional `requires` naming earlier effects only. |
 
 Values are `ValueRef`s — a table with exactly one of `literal`, `arg`, `binding`, `state`, `result`. Dot paths (`state = "claim.progress"`, `result = "post.url"`) only select fields. There is no indexing, wildcard, arithmetic, concatenation, comparison or fallback. A missing optional argument stays absent; a ruleGuard decides what absence means. Nested input maps are literal field-name-to-ValueRef maps.
 
@@ -117,6 +117,7 @@ Guards (`builtin =`):
 | `field-in` | `record`, `field`, `values` | the record's field value is one of `values` |
 | `field-present` | `record`, `field` | the field exists and is non-blank |
 | `actor-allowed` | `actor`, `allowed`, optional `roles` | the actor is in the allowed set (and role, if given) |
+| `path-exists` | `path`; optional `base` (`"root"`/`"record"`), `record`, `allow_dir` | the path is contained in the workspace and exists |
 
 Effects (`builtin =`):
 
@@ -131,7 +132,112 @@ Effects (`builtin =`):
 | `board-comment` | `repo`, `number`, `body`, `marker` | confirmed result fields: `url`, `operation_id` |
 | `refresh-views` | optional `views` (names, or all) | runs after the record effects it depends on |
 
+Data-writing effects (`set-field`, `update-row`, `append-row`, `tick-row`, `record-template`) also accept an effect-local `list_join` policy (below).
+
 A `check` guard names a registered check ID and resolves exactly that registry; missing required PR context is a gate, never a skipped pass.
+
+### `path-exists`
+
+`path-exists` refuses unless a declared path resolves, without following
+symlinks, to an existing entry inside the workspace.
+
+```toml
+[[guards]]
+id = "brief-exists"
+builtin = "path-exists"
+inputs = { path = { literal = "docs/brief.md" } }
+source = "docs/authority.md#intake"
+```
+
+`base` is static and chooses what `path` is relative to: `"root"` (the
+default) is the workspace root; `"record"` confines the path strictly to
+the bound record's own directory and then requires `record`, the binding
+name (and forbids it otherwise). `allow_dir` defaults false, so a
+directory refuses unless you opt in. Inputs are ordinary `ValueRef`s;
+`base` and `allow_dir` are literals. Containment is descriptor-relative
+and non-following: every component is opened with `O_DIRECTORY |
+O_NOFOLLOW` from the workspace root and the leaf is `stat`-ed without
+following links, so no path — and no `"record"` base — may pass through or
+name a symlink, and any symlink (inside the workspace, pointing out, or
+dangling) refuses identically as `path-escape`. Precedence is safety
+before existence: any non-waivable refusal — empty, malformed, escaping,
+a symlink, a wrong type, unreadable or unresolvable — refuses the whole
+guard, in input order, ahead of a waivable miss (`path-missing`). The
+result is a guard-time observation, not
+token — a later effect sees its own filesystem state (TOCTOU), so
+`path-exists` never replaces `[authority]` or an effect preflight.
+
+### Formatting list values (`list_join`)
+
+A value that is a list is never written as Python `repr`. Name an
+effect-local `list_join` policy — a sibling key of the `[[effects]]`
+entry — to join it into the emitted text:
+
+```toml
+[[effects]]
+id = "set-tags"
+builtin = "set-field"
+list_join = "comma-space"
+inputs = { target = { binding = "target" }, field = { literal = "Tags" },
+           value = { binding = "tags" } }
+```
+
+`list_join` is allowed on the five data-writing effects — `set-field`,
+`update-row`, `append-row`, `tick-row` and `record-template` — and takes
+`"comma-space"` (`, `) or `"newline"` (`\n`). `"newline"` is allowed on
+`record-template` only, where authored template text is the natural
+sink. It joins the resolved list into the emitted text at that effect's
+sink; it does not change `ValueRef` grammar, which stays the closed
+references above. A non-string element refuses (`list-invalid-element`),
+an empty list refuses (`list-empty`), and a list reaching a data effect
+with no policy refuses cleanly (`list-unformatted`) instead of writing
+`repr`. Joining is presentation, not a lossless encoding — the text is
+not the list, and no reader reverses it. Destination validation (key
+columns, declared fields, exact header coverage) still runs on the
+joined result after the join.
+
+### Per-guard overrides (`[guards.override]`)
+
+A guard can clear a specific business refusal by recording an exception
+through exactly one command argument, with an opt-in `[guards.override]`
+nested in the guard:
+
+```toml
+[[guards]]
+id = "brief-exists"
+builtin = "path-exists"
+inputs = { path = { literal = "docs/brief.md" } }
+source = "docs/authority.md#intake"
+[guards.override]
+arg = "reason"
+min_length = 8
+codes = ["path-missing"]
+```
+
+The table is closed — `arg` names the argument, `min_length` its
+shortest acceptable value, and `codes` the business codes it may clear.
+Overrides are restricted to guards with a discrete business refusal and
+to core-allowlisted codes only:
+
+| Guard | Codes it may clear |
+| --- | --- |
+| `path-exists` | `path-missing` |
+| `field-present` | `field-missing` |
+| `field-in` | `field-in-denied` |
+
+An override is forbidden on `[authority]`, on `actor-allowed`, and on
+any `rule` or `check` guard. The binding is one-to-one: each guard has
+at most one override and each argument backs at most one guard. When the
+guard already passes, the override is unused and the declaration refuses
+(`override-unused`) — an exception must clear a failure that would
+otherwise refuse, never paper over a pass. A malformed or
+non-allowlisted override refuses (`override-invalid`); a value shorter
+than `min_length` refuses (`override-too-short`). A cleared guard is
+reported as a structured `OverrideRecord(guard_id, gate_codes, arg,
+reason)` in `Receipt.overridden`, kept separate from the ordinary
+`checked` findings — never mixed into them. The receipt is the engine's
+account of this invocation; it is not durable workspace auditing unless
+a declared effect persists it.
 
 ## Typed refusals and fixes
 

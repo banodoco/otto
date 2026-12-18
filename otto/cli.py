@@ -199,6 +199,9 @@ def _parser() -> argparse.ArgumentParser:
                             metavar="ISSUE:COMMENT_ID",
                             help="pre-launch watermark for one segment; repeatable")
     board_read.add_argument("--json", action="store_true")
+    board_read.add_argument("--tail", type=int, default=0, metavar="K",
+                            help="show only the last K board messages, with a proposed scan that "
+                                 "re-reads exactly that tail (0 shows every message)")
 
     board_watch = board_commands.add_parser(
         "watch", help="perform one journalled watch poll; schedule subsequent polls at configured slots")
@@ -355,12 +358,69 @@ def _parser() -> argparse.ArgumentParser:
                                help="optional actual native scheduler readback JSON")
     host_schedule.add_argument("--json", action="store_true")
 
+    schedule = commands.add_parser(
+        "schedule",
+        help="install, list, enable, disable and remove durable OS-backed check-ins "
+             "(Linux/EC2: systemd --user or cron; never needs root)")
+    schedule_commands = schedule.add_subparsers(dest="schedule_command", required=True)
+
+    def _schedule_args(parser, *, name_required=False, has_dry_run=False):
+        parser.add_argument("--name", required=name_required,
+                            help="schedule slug ([a-z0-9][a-z0-9-]{0,47})")
+        parser.add_argument("--backend", default="auto",
+                            choices=("auto", "systemd-user", "cron"),
+                            help="native scheduler (default: auto — prefer systemd --user, "
+                                 "fall back to cron)")
+        parser.add_argument("--state-dir", type=Path,
+                            help="durable schedules state (default: ~/.otto/schedules)")
+        parser.add_argument("--unit-dir", type=Path,
+                            help="systemd user unit directory (default: ~/.config/systemd/user)")
+        if has_dry_run:
+            parser.add_argument("--dry-run", action="store_true",
+                                help="show the exact units/crontab line without installing")
+        parser.add_argument("--json", action="store_true")
+
+    schedule_add = schedule_commands.add_parser(
+        "add", help="install one durable check-in, replacing an existing one of the same name")
+    _schedule_args(schedule_add, name_required=True, has_dry_run=True)
+    # `dest` is explicit: a bare `--command` would overwrite the top-level
+    # `args.command` subcommand name and never reach this handler.
+    schedule_add.add_argument("--command", dest="run_command", metavar="COMMAND",
+                              required=True,
+                              help="the exact command the timer runs (one line)")
+    schedule_add.add_argument("--interval", default="3h",
+                              help="whole count and unit: 15m, 1h, 3h, 1d (default: 3h)")
+    schedule_add.add_argument("--working-dir", type=Path,
+                              help="working directory for the run (default: the current one)")
+    schedule_add.add_argument("--timeout", type=int,
+                              help="TimeoutStartSec in seconds (default: 3600)")
+    schedule_add.add_argument("--log-path", type=Path,
+                              help="append log file (default: <state-dir>/logs/<name>.log)")
+    schedule_add.add_argument("--lock-path", type=Path,
+                              help="flock file (default: <state-dir>/locks/<name>.lock)")
+
+    schedule_list = schedule_commands.add_parser(
+        "list", help="recorded check-ins with their live native state beside them")
+    _schedule_args(schedule_list)
+
+    for name, help_text in (("enable", "re-enable one installed check-in"),
+                            ("disable", "stop one check-in firing without removing it"),
+                            ("remove", "uninstall one check-in and forget its record")):
+        sub = schedule_commands.add_parser(name, help=help_text)
+        _schedule_args(sub, name_required=True, has_dry_run=True)
+
+    schedule_doctor = schedule_commands.add_parser(
+        "doctor", help="read-only health read: backend, linger and every recorded check-in")
+    _schedule_args(schedule_doctor)
+
     launch = commands.add_parser(
         "launch", help="launch a role: mint a pending appointment and deliver its brief",
         epilog=("Renders the four-layer role brief, mints one expiring appointment at "
                 "the slot's current custody epoch, and hands the launch text to the chosen "
                 "backend. The launched session claims it with `otto claim`. Bootstrap only: "
-                "Otto installs no schedule and the operator owns the wake path."))
+                "`otto launch` itself installs no schedule — the durable check-in is a separate, "
+                "explicit `otto schedule add` (Linux/EC2 systemd --user or cron) or the "
+                "workspace's central scheduler."))
     launch.add_argument("--role", required=True,
                         choices=("lead", "orchestrator", "manager", "worker", "reviewer"))
     launch.add_argument("--target", required=True,
@@ -2061,6 +2121,28 @@ def _board_marks(values) -> dict:
     return marks
 
 
+def _tail_view(result, tail: int):
+    """The last `tail` messages with the cursor that re-reads exactly that tail.
+
+    Cropping to a tail never advances a segment cursor past comments the caller
+    was not shown: every segment the tail reaches proposes the comment immediately
+    before its first retained message, so saving this scan re-reads the tail and
+    nothing else. Segments the tail never reaches keep their fully observed
+    position, so already-consumed history is never re-delivered. `tail <= 0`
+    returns the read unchanged.
+    """
+    if tail <= 0:
+        return result.messages, result.proposed_scan
+    messages = result.messages[-tail:]
+    proposed = dict(result.proposed_scan)
+    reached = set()
+    for message in messages:
+        if message.segment_issue not in reached:
+            reached.add(message.segment_issue)
+            proposed[message.segment_issue] = message.comment_id - 1
+    return messages, proposed
+
+
 def _board_post(args) -> int:
     from . import boards
     from .boards import parse_message, post_message
@@ -2130,15 +2212,18 @@ def _board_command(args) -> int:
     policy = {"extra_types": extra_types, "actionable_types": args.actionable_type,
               "trusted_authors": args.trusted_author}
     if args.board_command == "read":
+        if args.tail < 0:
+            raise ValueError("--tail must be zero or greater")
         result = boards.read_board(
             reader, repository=args.repo, root_issue=args.issue, run=args.run,
             logical_board=args.board, recipient_role=args.recipient_role,
             recipient_session=args.to_session,
             scan=_board_marks(args.scan), watermark=_board_marks(args.watermark), **policy)
+        messages, proposed_scan = _tail_view(result, args.tail)
         if args.json:
             print(json.dumps({
                 "segments": list(result.segments),
-                "proposed_scan": {str(k): v for k, v in result.proposed_scan.items()},
+                "proposed_scan": {str(k): v for k, v in proposed_scan.items()},
                 "complete": result.complete, "coverage": result.coverage,
                 "cache": result.cache_stats,
                 "messages": [{
@@ -2149,9 +2234,9 @@ def _board_command(args) -> int:
                     "provenance": m.provenance.to_dict() if m.provenance else None,
                     "logical_id": m.logical_id,
                     "type": m.message.message_type if m.message else None,
-                } for m in result.messages]}, sort_keys=True))
+                } for m in messages]}, sort_keys=True))
         else:
-            for m in result.messages:
+            for m in messages:
                 kind = m.message.message_type if m.message else "unparsed"
                 print(f"#{m.comment_id} issue {m.segment_issue} {m.classification} "
                       f"{kind} {m.logical_id or '-'}: {m.reason}")
@@ -2160,7 +2245,7 @@ def _board_command(args) -> int:
                           f"created_at={m.provenance.created_at}; updated_at={m.provenance.updated_at}; "
                           f"sha256={m.provenance.digest}")
                 print(m.body, end="\n" if not m.body.endswith("\n") else "")
-            scan = " ".join(f"{k}:{v}" for k, v in sorted(result.proposed_scan.items()))
+            scan = " ".join(f"{k}:{v}" for k, v in sorted(proposed_scan.items()))
             print(f"proposed scan: {scan or '(none)'}")
             print(f"cache: requests={result.cache_stats['requests']} "
                   f"hits={result.cache_stats['cache_hits']} "
@@ -2358,6 +2443,86 @@ def _host_command(args) -> int:
     raise ValueError(f"unknown host command: {cmd}")
 
 
+def _render_schedule(payload: dict) -> str:
+    """One compact human summary; the `--json` payload stays the machine contract."""
+    if "error" in payload:
+        return f"schedule refused: {payload['error']}"
+    action = payload.get("action")
+    if action == "list":
+        lines = [f"backend: {payload.get('backend') or 'none'}  "
+                 f"state: {payload['state_dir']}  count: {payload['count']}"]
+        for entry in payload["schedules"]:
+            lines.append(f"  {entry['name']}: {entry['interval']} -> {entry['observed']} "
+                         f"(enabled={entry.get('enabled')}) {entry.get('unit_name', '')}")
+        if payload.get("warning"):
+            lines.append(f"  WARNING: {payload['warning']}")
+        return "\n".join(lines)
+    if action == "doctor":
+        lines = [f"doctor: {payload['status']} (backend {payload.get('backend')})"]
+        lines += [f"  {check['check']}: {check.get('detail', check.get('observed', ''))}"
+                  for check in payload["checks"]]
+        lines += [f"  {warning}" for warning in payload["warnings"]]
+        if payload.get("reason"):
+            lines.append(f"  {payload['reason']}")
+        return "\n".join(lines)
+    if action == "add":
+        schedule = payload["schedule"]
+        lines = [f"{'planned (not installed)' if payload['dry_run'] else 'installed'} "
+                 f"{schedule['name']} every {schedule['interval']} as "
+                 f"{schedule['unit_name']} (backend {payload['backend']})"]
+        for item in payload["rendered"]:
+            lines.append(f"--- {item['path']}")
+            lines += item["content"].rstrip("\n").splitlines()
+        return "\n".join(lines)
+    if action == "remove":
+        return (f"removed {payload['name']}" if payload["removed"]
+                else f"nothing to remove: no schedule named {payload['name']}")
+    return (f"{action}d {payload['name']} (enabled={payload['enabled']}) "
+            f"under {payload['backend']}")
+
+
+def _schedule_command(args) -> int:
+    """`otto schedule ...`: durable OS-backed check-ins (exit 0 ok, 1 refused, 3 blocked)."""
+    from .hosts.linux_scheduler import (DEFAULT_TIMEOUT_SEC, Paths, ScheduleError,
+                                        Scheduler, SchedulerUnavailable)
+
+    def emit(payload, code):
+        print(json.dumps(payload, indent=2, sort_keys=True) if args.json
+              else _render_schedule(payload))
+        return code
+
+    try:
+        scheduler = Scheduler(Paths.resolve(state_dir=args.state_dir,
+                                            unit_dir=args.unit_dir),
+                              backend=args.backend)
+        command = args.schedule_command
+        if command == "add":
+            payload = scheduler.add(
+                name=args.name, command=args.run_command, schedule=args.interval,
+                working_dir=args.working_dir, timeout_sec=args.timeout or DEFAULT_TIMEOUT_SEC,
+                log_path=args.log_path, lock_path=args.lock_path, dry_run=args.dry_run)
+        elif command == "list":
+            payload = scheduler.list()
+        elif command in ("enable", "disable"):
+            toggle = scheduler.enable if command == "enable" else scheduler.disable
+            payload = toggle(args.name, dry_run=args.dry_run)
+        elif command == "remove":
+            payload = scheduler.remove(args.name, dry_run=args.dry_run)
+        elif command == "doctor":
+            payload = scheduler.doctor()
+        else:
+            raise ScheduleError(f"unknown schedule command: {command}")
+    except SchedulerUnavailable as exc:
+        return emit({"ok": False, "error": str(exc), "status": "blocked"}, 3)
+    except ScheduleError as exc:
+        return emit({"ok": False, "error": str(exc)}, 1)
+    if payload.get("action") == "doctor":
+        return emit(payload, {"ok": 0, "warn": 1, "blocked": 3}[payload["status"]])
+    if payload.get("action") == "list" and not payload.get("ok"):
+        return emit(payload, 3)
+    return emit(payload, 0)
+
+
 def _launch_command(args) -> int:
     """`otto launch`: render the brief, mint the appointment, deliver it (exit 0 ok, 1 refused)."""
     from .runtime import launch as launch_runtime
@@ -2506,6 +2671,8 @@ def main(argv: list[str] | None = None) -> int:
             return run_wake_command(args)
         if args.command == "host":
             return _host_command(args)
+        if args.command == "schedule":
+            return _schedule_command(args)
         if args.command == "session":
             from .hosts.session_index import run_session_command
             return run_session_command(args)

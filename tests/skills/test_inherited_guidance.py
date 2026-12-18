@@ -34,19 +34,19 @@ PACKAGE_DOCUMENTS = {
     "references/environments/github-requests",
     "references/hosts/chatgpt", "references/hosts/claude-code", "references/hosts/codex-app",
     "references/hosts/codex-cloud", "references/hosts/omp",
-    "roles/leader", "roles/manager", "roles/orchestrator", "roles/worker",
+    "roles/chairman", "roles/leader", "roles/manager", "roles/orchestrator", "roles/worker",
     "workstreams/boards", "workstreams/building-on-otto", "workstreams/find-workstream",
     "workstreams/improve", "workstreams/iterate", "workstreams/merge", "workstreams/packet-dispatch",
     "workstreams/plan", "workstreams/amend-plan", "workstreams/sense-check",
     "workstreams/queue-sweep", "workstreams/review", "workstreams/start-session",
     "workstreams/hand-over", "workstreams/workspace-setup", "workstreams/milestones",
-    "workstreams/release-lane-delivery",
+    "workstreams/release-lane-delivery", "workstreams/chairman-meta-checkin",
     "workstreams/release-qualification",
     "workstreams/declare-a-command",
     "workstreams/farm-worker-tasks",
 }
 PACKAGE_SKILLS = {
-    "otto-leader", "otto-manager", "otto-orchestrator", "otto-worker",
+    "otto-chairman", "otto-leader", "otto-manager", "otto-orchestrator", "otto-worker",
     "otto-stand-up", "otto-find-workstream", "otto-improve", "otto-iterate",
     "otto-merge", "otto-plan", "otto-amend-plan", "otto-queue-sweep",
     "otto-declare-a-command", "otto-farm-worker-tasks",
@@ -178,7 +178,7 @@ class RealPackageTests(unittest.TestCase):
         inherited = {doc.canonical_id: doc for doc in inventory if doc.origin == "otto"}
         self.assertEqual({doc.skill_name for doc in inherited.values() if doc.skill}, PACKAGE_SKILLS)
         self.assertEqual({doc.relative.stem for doc in inherited.values() if doc.kind == "role"},
-                         {"leader", "manager", "orchestrator", "worker"})
+                         {"chairman", "leader", "manager", "orchestrator", "worker"})
         self.assertEqual({doc.canonical_id for doc in inventory if doc.owner == "producer"},
                          {"workspace:studio:roles/producer", "workspace:studio:roles/producer/draft"})
         for doc in inherited.values():
