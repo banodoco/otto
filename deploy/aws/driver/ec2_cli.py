@@ -1,0 +1,208 @@
+"""Command-line entry point for the Otto AWS EC2 fleet launcher.
+
+Run it as a module from a checkout::
+
+    python3 -m deploy.aws.driver.ec2_cli list
+    python3 -m deploy.aws.driver.ec2_cli launch --name otto-a --size g6.xlarge
+    python3 -m deploy.aws.driver.ec2_cli start --instance-id i-EXAMPLE
+    python3 -m deploy.aws.driver.ec2_cli stop --instance-id i-EXAMPLE
+    python3 -m deploy.aws.driver.ec2_cli status --instance-id i-EXAMPLE
+    python3 -m deploy.aws.driver.ec2_cli run --instance-id i-EXAMPLE \\
+        --prompt-file task.md --model X --minutes 30 --workspace /work --tools git,python --detach
+    python3 -m deploy.aws.driver.ec2_cli messages --job-id 0123...cdef
+    python3 -m deploy.aws.driver.ec2_cli result --job-id 0123...cdef --instance-id i-EXAMPLE --command-id 7
+    python3 -m deploy.aws.driver.ec2_cli reconcile-branch --repo-url <repo-url> --branch otto/task-1
+
+Every endpoint value comes from a flag or the environment
+(``OTTO_AWS_FLEET_FUNCTION``, ``OTTO_AWS_REGION``, ``OTTO_AWS_PROFILE``,
+``OTTO_AWS_BEARER_FILE``); nothing is hard-coded. Each command prints one JSON
+object to stdout and returns ``0`` on success or ``2`` on a launcher refusal.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import time
+from pathlib import Path
+from typing import Any, Mapping, Sequence
+
+from .ec2_fleet_transport import (
+    DEFAULT_REGION,
+    Ec2FleetConfig,
+    Ec2FleetTransport,
+    FleetError,
+    ValidationError,
+    detect_aws_bin,
+)
+
+TERMINAL_STATES = frozenset({"succeeded", "failed", "complete", "completed", "error"})
+
+
+def _config_parser() -> argparse.ArgumentParser:
+    parent = argparse.ArgumentParser(add_help=False)
+    parent.add_argument("--function-arn", default=None,
+                        help="fleet lambda ARN or name (env OTTO_AWS_FLEET_FUNCTION)")
+    parent.add_argument("--region", default=None,
+                        help=f"AWS region (env OTTO_AWS_REGION, default {DEFAULT_REGION})")
+    parent.add_argument("--profile", default=None, help="AWS profile (env OTTO_AWS_PROFILE)")
+    parent.add_argument("--bearer-file", default=None,
+                        help="file holding the bearer token (env OTTO_AWS_BEARER_FILE)")
+    parent.add_argument("--aws-bin", default=None,
+                        help="aws CLI path (auto-detected: ~/.local/opt/omp-aws-cli/aws, "
+                             "/snap/bin/aws, aws)")
+    return parent
+
+
+def build_parser() -> argparse.ArgumentParser:
+    config = _config_parser()
+    parser = argparse.ArgumentParser(
+        prog="python3 -m deploy.aws.driver.ec2_cli",
+        description="Operate the Otto AWS EC2 fleet through one lambda endpoint.",
+    )
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    commands.add_parser("list", parents=[config], help="List fleet hosts.")
+
+    launch = commands.add_parser("launch", parents=[config], help="Create and register a host.")
+    launch.add_argument("--name", required=True, help="host name to register")
+    launch.add_argument("--size", required=True, help="instance size, for example g6.xlarge")
+
+    start = commands.add_parser("start", parents=[config], help="Start a stopped host.")
+    start.add_argument("--instance-id", required=True)
+
+    stop = commands.add_parser("stop", parents=[config], help="Stop a running host.")
+    stop.add_argument("--instance-id", required=True)
+
+    status = commands.add_parser("status", parents=[config], help="Show one host's state.")
+    status.add_argument("--instance-id", required=True)
+
+    run = commands.add_parser("run", parents=[config], help="Submit one bounded job.")
+    run.add_argument("--instance-id", required=True)
+    source = run.add_mutually_exclusive_group(required=True)
+    source.add_argument("--prompt", help="the job prompt")
+    source.add_argument("--prompt-file", help="read the prompt from this file")
+    run.add_argument("--model", required=True, help="route model identifier")
+    run.add_argument("--minutes", type=int, required=True, help="runtime budget, 10-120")
+    run.add_argument("--workspace", required=True, help="absolute workspace path on the host")
+    run.add_argument("--tools", default="", help="comma-separated tool names")
+    run.add_argument("--job-id", default=None, help="32-hex idempotency token")
+    run.add_argument("--detach", action="store_true", help="return after submit, do not poll")
+    run.add_argument("--command-id", default=None, help="poll with this command id")
+    run.add_argument("--interval", type=float, default=15.0, help="poll interval seconds")
+    run.add_argument("--timeout", type=float, default=1800.0, help="poll deadline seconds")
+
+    messages = commands.add_parser("messages", parents=[config], help="Read a job's messages.")
+    messages.add_argument("--job-id", required=True)
+
+    result = commands.add_parser("result", parents=[config], help="Read a job's result.")
+    result.add_argument("--job-id", required=True)
+    result.add_argument("--instance-id", required=True)
+    result.add_argument("--command-id", required=True)
+
+    reconcile = commands.add_parser(
+        "reconcile-branch", parents=[config],
+        help="Detect a pushed branch with a read-only git ls-remote.")
+    reconcile.add_argument("--repo-url", required=True)
+    reconcile.add_argument("--branch", required=True)
+
+    return parser
+
+
+def config_from_args(args: argparse.Namespace, env: Mapping[str, str] | None = None) -> Ec2FleetConfig:
+    """Resolve the configuration from flags, then the environment."""
+
+    environ = os.environ if env is None else env
+    return Ec2FleetConfig(
+        function_arn=args.function_arn or environ.get("OTTO_AWS_FLEET_FUNCTION"),
+        region=args.region or environ.get("OTTO_AWS_REGION") or DEFAULT_REGION,
+        profile=args.profile or environ.get("OTTO_AWS_PROFILE") or None,
+        bearer_file=args.bearer_file or environ.get("OTTO_AWS_BEARER_FILE") or None,
+        aws_bin=args.aws_bin or detect_aws_bin(environ),
+    )
+
+
+def _read_run_prompt(args: argparse.Namespace) -> str:
+    if args.prompt is not None:
+        return args.prompt
+    path = Path(args.prompt_file)
+    try:
+        return path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise ValidationError(f"cannot read prompt file {path}: {exc}") from exc
+
+
+def _run(args: argparse.Namespace, fleet: Ec2FleetTransport) -> Mapping[str, Any]:
+    tools = tuple(tool for tool in (args.tools or "").split(",") if tool)
+    job = fleet.submit_job(
+        instance_id=args.instance_id,
+        prompt=_read_run_prompt(args),
+        model=args.model,
+        minutes=args.minutes,
+        workspace=args.workspace,
+        tools=tools,
+        job_id=args.job_id,
+    )
+    if args.detach:
+        return job
+    job_id = job.get("job_id")
+    command_id = args.command_id or job.get("command_id")
+    if not job_id or command_id is None:
+        return job
+    deadline = time.monotonic() + args.timeout
+    while True:
+        result = fleet.poll_result(str(job_id), args.instance_id, str(command_id))
+        state = result.get("state")
+        if state in TERMINAL_STATES or time.monotonic() >= deadline:
+            return result
+        time.sleep(args.interval)
+
+
+def _dispatch(args: argparse.Namespace, fleet: Ec2FleetTransport, parser: argparse.ArgumentParser) -> Mapping[str, Any]:
+    command = args.command
+    if command == "list":
+        return fleet.list_hosts()
+    if command == "launch":
+        return fleet.launch_host(args.name, args.size)
+    if command == "start":
+        return fleet.start_host(args.instance_id)
+    if command == "stop":
+        return fleet.stop_host(args.instance_id)
+    if command == "status":
+        return fleet.status(args.instance_id)
+    if command == "messages":
+        return fleet.messages(args.job_id)
+    if command == "result":
+        return fleet.poll_result(args.job_id, args.instance_id, args.command_id)
+    if command == "reconcile-branch":
+        return fleet.reconcile_branch(args.repo_url, args.branch)
+    if command == "run":
+        return _run(args, fleet)
+    parser.error(f"unknown command {command!r}")
+    raise AssertionError("unreachable")
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    env: Mapping[str, str] | None = None,
+    transport: Ec2FleetTransport | None = None,
+) -> int:
+    """Run one CLI command; return ``0`` on success, ``2`` on a refusal."""
+
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        fleet = transport if transport is not None else Ec2FleetTransport(config_from_args(args, env))
+        result = _dispatch(args, fleet, parser)
+    except FleetError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    print(json.dumps(result, indent=2, sort_keys=True, default=str))
+    return 0
+
+
+if __name__ == "__main__":  # pragma: no cover - exercised through main()
+    raise SystemExit(main())
