@@ -247,6 +247,8 @@ Choose the workstream that fits the environment and assignment; these are **path
 
 The Codex Cloud environment workstreams select **how sessions run** and can accompany fresh-session packet dispatch. The workspace-owned Codex Cloud and Codex-in-Claude environment guides retain their technical commands and scripts. Live supervision remains the responsible manager's job; no mailbox or timer by itself wakes a stopped session.
 
+Launch and claim each lane or project session through the one [launch pipeline](../workstreams/start-session.md#launch-pipeline); it names both orchestrator types — **programmatic-dispatcher** (`Programmatic dispatch: on`) and **direct / manual-worktree** (`Programmatic dispatch: off`).
+
 ## Shared workstreams
 
 See [Authority](leader.md#authority).
