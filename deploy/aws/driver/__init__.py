@@ -10,6 +10,9 @@ values.
 lambda endpoint, with the ``ec2_cli`` command line. Both are standard-library
 only, read every endpoint value from the environment, and carry no account
 identifiers or credentials.
+``ec2_task_driver`` presents that same fleet through the AW-3 four-call task
+transport, so ``client.TaskDriver`` drives an ECS task and a live fleet job
+alike, with one operation ledger and one refusal vocabulary.
 
 The AW-3 driver makes no AWS calls of its own: the operator (or a test) injects
 the transport, so ``MODE == "offline"`` holds until a live deployment supplies a
@@ -59,6 +62,7 @@ from .ec2_fleet_transport import (
     build_invocation,
     detect_aws_bin,
 )
+from .ec2_task_driver import Ec2TaskDriverTransport
 
 __all__ = [
     "ALLOWED_CALLS",
@@ -69,6 +73,7 @@ __all__ = [
     "DriverError",
     "Ec2FleetConfig",
     "Ec2FleetTransport",
+    "Ec2TaskDriverTransport",
     "EcsTransport",
     "FleetError",
     "FleetRefused",

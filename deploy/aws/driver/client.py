@@ -49,6 +49,7 @@ from .model import (
     LaunchIntent,
     OperationRecord,
     State,
+    Status,
     TaskView,
     failure_summary,
     identity_matches,
@@ -312,7 +313,9 @@ class TaskDriver:
         view = self._describe_one(record)
         if view is not None:
             record.absorb(view)
-        if not record.stopped_at:
+        if record.last_status != Status.STOPPED:
+            # Readback decides: a stop the provider has not read back as stopped
+            # leaves the outcome visible instead of being reported as a clean stop.
             record.state = State.STOPPING
         record.updated_at = self._now()
         self.ledger.put(record)

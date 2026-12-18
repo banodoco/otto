@@ -51,8 +51,10 @@ REPO_URL = "https://example.invalid/otto.git"
 ARN_PREFIX = "arn:" + "aws:"
 DOC_PLACEHOLDER_ACCOUNT = "123456" + "789012"
 
-#: The files this change owns; they must carry no ARN literal at all.
-LAUNCHER_FILES = ("__init__.py", "ec2_cli.py", "ec2_fleet_transport.py", "README.md")
+#: The files this change owns; they must carry no ARN literal at all. The
+#: adapter hands the driver a decoded ``otto-ec2`` handle, never an ARN.
+LAUNCHER_FILES = ("__init__.py", "ec2_cli.py", "ec2_fleet_transport.py",
+                  "ec2_task_driver.py", "README.md")
 
 FORBIDDEN_LITERALS = (
     ("private key block", re.compile("-----" + "BEGIN")),
@@ -557,8 +559,9 @@ class SecretHygieneTests(unittest.TestCase):
     def test_the_launcher_directory_names_every_file_it_scans(self):
         self.assertEqual({path.name for path in self.files()},
                          {"__init__.py", "client.py", "ec2_cli.py",
-                          "ec2_fleet_transport.py", "errors.py", "ledger.py",
-                          "model.py", "README.md", "transport.py"})
+                          "ec2_fleet_transport.py", "ec2_task_driver.py",
+                          "errors.py", "ledger.py", "model.py", "README.md",
+                          "transport.py"})
 
 
 if __name__ == "__main__":

@@ -8,6 +8,7 @@ account identifiers, ARNs or endpoints are stored in this repository.
 | --- | --- |
 | `client.py` / `transport.py` / `ledger.py` / `model.py` / `errors.py` | AW-3 task operations behind an injected ECS transport (`MODE == "offline"`) |
 | `ec2_fleet_transport.py` | Operator client for the EC2 fleet behind one lambda endpoint |
+| `ec2_task_driver.py` | Presents the EC2 fleet through the same four-call AW-3 transport seam |
 | `ec2_cli.py` | Command line for the same operations |
 
 ## Configuration
@@ -55,6 +56,29 @@ function accepts.
 Each command prints one JSON object and exits `0` on success or `2` on a
 launcher refusal.
 
+## Driving the fleet through the AW-3 seam
+
+`ec2_task_driver.Ec2TaskDriverTransport` presents one fleet endpoint through the
+same four-call surface `TaskDriver` already drives — `run` for `RunTask`,
+`result`/`status` for `DescribeTasks`, `list` for `ListTasks` and `stop` for
+`StopTask` — so one driver, one operation ledger and one refusal vocabulary
+cover both providers:
+
+- a job's parameters ride in `LaunchIntent.overrides`: `model`, `prompt` and
+  `minutes` are required, `workspace` defaults to `home`, `tools` to `off` and
+  `instance_id` to the driver's cluster;
+- the client token is hashed into the fleet's 32-hex job id, so a retry names
+  the same job instead of starting a second one;
+- the identity the ledger keeps is
+  `otto-ec2/<instance-id>/<job-id>/<command-id>`, decoded from the job's
+  coordinates — never a committed ARN;
+- `stop` stops the host that owns the job, the fleet's own retirement action,
+  and the provider's terminal word (`Success`, `Failed`, `TimedOut` …) is what
+  the record reports as its stop reason, not the request that asked for it;
+- the fleet lists hosts and has no task-level stop, so a launch whose reply was
+  lost cannot be named by listing: the driver keeps it unresolved rather than
+  stopping a job it cannot name, and a retry re-sends the identical job id.
+
 ## Safety properties
 
 - **No prompt in `argv`.** `submit_job` writes the request body to a `0600`
@@ -74,6 +98,9 @@ launcher refusal.
 
 ## Proof
 
+The seam, the launcher and the shared driver each have a focused proof:
+
 ```sh
-python3 -m unittest discover -s tests/aws -p 'test_ec2_fleet_transport.py'
+cd tests/aws
+python3 -m unittest test_ec2_task_driver.py test_ec2_fleet_transport.py test_driver.py
 ```
