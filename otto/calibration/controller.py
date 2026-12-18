@@ -906,6 +906,7 @@ def _replay_trial(
             break
 
     # Freeze the final submission (the last turn's tree) and its digest.
+    _strip_runtime_scratch(source, base)
     snapshot.freeze_patch(base, source, final_patch)
     final_tree_sha256 = snapshot.tree_digest(source)
     return {
@@ -917,6 +918,22 @@ def _replay_trial(
         "first_tree_sha256": first_tree_sha256 or final_tree_sha256,
         "tree_sha256": final_tree_sha256,
     }
+
+_RUNTIME_SCRATCH_DIRS = (".omp", "__pycache__", ".pytest_cache")
+
+
+def _strip_runtime_scratch(source: Path, base: Path) -> None:
+    """Remove tool/runtime scratch directories absent from ``base`` before freezing."""
+    for root, dirs, _ in os.walk(source, topdown=True, followlinks=False):
+        root_path = Path(root)
+        rel_root = root_path.relative_to(source)
+        for name in list(dirs):
+            if name in _RUNTIME_SCRATCH_DIRS:
+                rel = rel_root / name
+                if not (base / rel).exists():
+                    shutil.rmtree(root_path / name, ignore_errors=True)
+                    dirs.remove(name)
+
 
 
 def _run_unit(
@@ -998,6 +1015,7 @@ def _run_unit(
                 # Freeze the submission the instant the turn ends, before any check:
                 # the visible check grades a throwaway copy, so these digests can
                 # never drift from the tree that was actually submitted.
+                _strip_runtime_scratch(source, base)
                 first_patch = unit_dir / "first.patch"
                 final_patch = unit_dir / "final.patch"
                 snapshot.freeze_patch(base, source, first_patch)

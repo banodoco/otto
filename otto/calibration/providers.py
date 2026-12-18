@@ -1494,6 +1494,8 @@ def run_omp_turn(
                     [str(source), *[str(path) for path in extra_pythonpath]]),
                 LANG="en_US.UTF-8",
                 NO_COLOR="1",
+                PYTHONDONTWRITEBYTECODE="1",
+                PYTEST_DISABLE_PLUGIN_AUTOLOAD="1",
                 REPLAY_PROVIDER_KEY="dry-run",
             )
             env.pop("GOOGLE_CLOUD_API_KEY", None)
