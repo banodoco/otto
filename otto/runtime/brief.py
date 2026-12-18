@@ -163,12 +163,18 @@ CANONICAL_TOOLS: tuple[str, ...] = (
     "**Board reading:** `otto board read --repo <owner/repo> --issue <N> "
     "--tail <K>` (or `relay-cli board read <owner/repo#N> --tail <K>`) — "
     "never a raw `gh api …?per_page=10` read.",
-    "**Board posting:** one structured `CLAIM`/`STATUS` comment per message, "
-    "carrying `activity: active|waiting|idle`.",
+    "**Board posting and activity:** one structured `CLAIM`/`STATUS` comment "
+    "per message, and every `STATUS` carries `activity: active|waiting|idle` — "
+    "declare `idle` when no actionable work remains, so the host can drain and "
+    "stop cleanly; declare `waiting` only with a verifiable dependency and its "
+    "expiry; never claim progress you cannot evidence, and never fake it over "
+    "missing telemetry.",
     "**Role lifecycle:** `otto launch`; `otto claim --appointment <id>`; "
-    "`otto schedule add` (`systemd --user` on Linux) or the central "
-    "`relay-cli schedule add` on a stopped host; `otto ready` for zero-token "
-    "actionability.",
+    "`otto ready` for zero-token actionability.",
+    "**Durable check-ins:** on a live Linux/EC2 host, `otto schedule "
+    "{add,list,doctor}` (`systemd --user`, deliberately `Persistent=false`: a "
+    "stopped host never replays a missed timer); for a stopped EC2 host, the "
+    "central `relay-cli schedule add`.",
     "**Fail fast on a tooling, auth or quota fault:** emit one structured "
     "`TOOL-FAULT` escalation upward (`to: chairman`) naming the exact failing "
     "command, its exit code and the smallest source fix — never silently "

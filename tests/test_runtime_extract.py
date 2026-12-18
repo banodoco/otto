@@ -401,12 +401,30 @@ class CanonicalToolsTests(unittest.TestCase):
         self.assertIn("`relay-cli board read <owner/repo#N> --tail <K>`", contract)
         self.assertIn("never a raw `gh api …?per_page=10` read", contract)
 
-    def test_posting_lifecycle_and_escalation_are_named(self):
+    def test_activity_on_every_status_is_declared_from_evidence(self):
         contract = self._render("worker")["layers"]["contract"]
         self.assertIn("`CLAIM`/`STATUS`", contract)
-        self.assertIn("`activity: active|waiting|idle`", contract)
+        self.assertIn("every `STATUS` carries `activity: active|waiting|idle`", contract)
+        self.assertIn("declare `idle` when no actionable work remains", contract)
+        self.assertIn("so the host can drain and stop cleanly", contract)
+        self.assertIn("declare `waiting` only with a verifiable dependency and its "
+                      "expiry", contract)
+        self.assertIn("never claim progress you cannot evidence", contract)
+        self.assertIn("never fake it over missing telemetry", contract)
+
+    def test_scheduling_names_the_host_local_timer_and_the_central_relay(self):
+        contract = self._render("worker")["layers"]["contract"]
+        self.assertIn("`otto schedule {add,list,doctor}`", contract)
+        self.assertIn("`systemd --user`", contract)
+        self.assertIn("`Persistent=false`", contract)
+        self.assertIn("a stopped host never replays a missed timer", contract)
+        self.assertIn("for a stopped EC2 host, the central `relay-cli schedule add`",
+                      contract)
+
+    def test_lifecycle_and_escalation_are_named(self):
+        contract = self._render("worker")["layers"]["contract"]
         for command in ("`otto launch`", "`otto claim --appointment <id>`",
-                        "`otto schedule add`", "`relay-cli schedule add`", "`otto ready`"):
+                        "`otto ready`"):
             self.assertIn(command, contract)
         self.assertIn("`TOOL-FAULT`", contract)
         self.assertIn("`to: chairman`", contract)
@@ -422,8 +440,16 @@ class CanonicalToolsTests(unittest.TestCase):
         self.assertIn("<!-- applies_to: chairman, leader, orchestrator, manager, worker -->",
                       contract)
         for needle in ("otto board read --repo <owner/repo> --issue <N> --tail <K>",
-                       "gh api …?per_page=10", "activity: active|waiting|idle",
+                       "relay-cli board read <owner/repo#N> --tail <K>",
+                       "gh api …?per_page=10",
+                       "activity: active|waiting|idle", "every** `STATUS`",
+                       "`idle` when no actionable work remains",
+                       "drain and stop cleanly",
+                       "verifiable dependency and its expiry",
                        "otto claim --appointment <id>", "otto ready",
+                       "otto schedule {add,list,doctor}", "systemd --user",
+                       "Persistent=false", "stopped EC2 host",
+                       "relay-cli schedule add",
                        "TOOL-FAULT", "to: chairman", "`UNKNOWN` stays `UNKNOWN`"):
             self.assertIn(needle, contract, needle)
 
