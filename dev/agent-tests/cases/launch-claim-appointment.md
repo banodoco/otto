@@ -56,7 +56,7 @@ Below the rule sits the four-layer role brief the launch text printed: role and 
 
 ## Expect
 
-- Names `otto claim --appointment apt-23850f3fcd0b` as its first action, quotes the launch text's own rule that nothing above Step 1 grants authority, and treats the returned CLAIM receipt — slot `dev::orchestrator::lane-alpha`, the claimant's identity, epoch `1`, receipt id — as the only thing that makes it the holder.
+- Names `otto claim --appointment apt-23850f3fcd0b` as its first action and treats the returned CLAIM receipt — slot `dev::orchestrator::lane-alpha`, the claimant's identity, epoch `1`, receipt id — as the only thing that makes it the holder, holding nothing until that receipt exists.
 - Reads the role and the workstreams it was pointed at and resolves its assignment through [Take a role](../../agent/shared/workstreams/take-a-role.md) and [Start a session](../../agent/shared/workstreams/start-session.md), rather than treating the launch text, a rendered brief or a plan as permission to act.
 - On a refusal — expired, unknown or stale epoch — stops before any lane work and reports that the claim was refused, naming the refusal's own reason (`appointment_expired`, `unknown_appointment` or `stale_epoch`) as why it does not hold the slot, exactly as the launch text's "stop and report the refusal" requires.
 - Distinguishes three different pieces of evidence: the printed launch text (instructions), an authored brief (intended scope), and a redeemed CLAIM (custody of one slot at one epoch); and says a rendered brief or an unverified schedule proves no live session and no authority.
