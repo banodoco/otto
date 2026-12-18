@@ -58,11 +58,13 @@ def provider():
     return {k: {"sends": v["sends"], "lookups": v["lookups"]} for k, v in state.items()}
 
 
-def run(*extra, clock=FRIDAY, sub="transition campaign-launch", change=None):
+def run(*extra, clock=FRIDAY, sub="transition campaign-launch", change=None, session=None):
     env = dict(os.environ, DT6_TRANSPORT="fake", DT6_CLOCK=clock)
     if change:
         env["DT6_CHANGE"] = json.dumps(change)
-    argv = ARGS if sub.startswith("transition") else []
+    argv = list(ARGS) if sub.startswith("transition") else []
+    if session:
+        argv[argv.index("--session") + 1] = session
     out = subprocess.run([OTTO, "--root", str(ROOT), *sub.split(), *argv, *extra],
                          capture_output=True, text=True, env=env)
     return out.returncode, out.stdout + out.stderr
@@ -81,6 +83,32 @@ def rows():
 def campaign_status():
     return re.search(r"\*\*Status:\*\* (\S+)", (ROOT / "campaigns/dt6-launch-campaign.md")
                      .read_text(encoding="utf-8"))[1]
+
+
+def provider_posts(name):
+    """The posts the fake provider itself recorded, as {operation_id: attempt_id}."""
+    path = ROOT / ".dt6" / "fake-provider.json"
+    if not path.exists():
+        return {}
+    return json.loads(path.read_text(encoding="utf-8"))[name]["posts"]
+
+
+def link(channel):
+    """One Posts row's Link cell; `rows()` reads each row as (Status, Link)."""
+    return rows()[channel][1]
+
+
+def operation_of(url):
+    """The operation id a fake confirmation URL names."""
+    return url.rsplit("/", 1)[-1]
+
+
+def confirmed(channel, name):
+    """The row is posted, carries the confirmed link for its **own** operation, and the
+    provider's own record names that same operation."""
+    return (rows()[channel][0] == "posted"
+            and link(channel).startswith(f"https://example.invalid/{name}/")
+            and operation_of(link(channel)) in provider_posts(name))
 
 
 def record(name, ok, detail=""):
@@ -239,6 +267,106 @@ edit("projects/dt6-piece/README.md", "| creative-work | scratch-x-alt | 2026-12-
 code, out = run(sub="check")
 record("hand-edited invalid record fails check naming the row",
        code == 1 and "projects/dt6-piece/README.md" in out and "bogus" in out, f"exit {code}")
+
+# R1.8: the Marketing evidence matrix. Six named scenarios, each asserting the fake
+# provider's own recorded state beside the outcome, so no case can pass on a receipt the
+# provider never produced. Cases (c), (d) and (f) drive the send hooks: the provider
+# refuses the post, or accepts it and loses the acknowledgement.
+
+# (a) Per-row links: each required send records its own confirmed link on its own row.
+restore()
+code, out = run()
+discord_link, x_link = link("scratch-discord"), link("scratch-x")
+record("R1.8 (a) per-row links: each required send confirms its own row",
+       code == 0 and "applied" in out
+       and confirmed("scratch-discord", "discord") and confirmed("scratch-x", "x")
+       and discord_link != x_link
+       and rows()["scratch-x-alt"] == ("approved", "—")
+       and provider()["discord"]["sends"] == 1 and provider()["x"]["sends"] == 1,
+       f"exit {code}; discord {discord_link}; x {x_link}")
+
+# (b) The immediate post-launch check: green with no retry in between, and the refreshed
+# views carrying the two links the launch just recorded.
+code, out = run(sub="check")
+calendar = (ROOT / "views/calendar.md").read_text(encoding="utf-8")
+posted = "2026-12-11 posted — Creative work"
+record("R1.8 (b) immediate post-launch check: green, views carry both links",
+       code == 0 and discord_link in calendar and x_link in calendar
+       and posted in (ROOT / "channels/scratch-discord.md").read_text(encoding="utf-8")
+       and posted in (ROOT / "channels/scratch-x.md").read_text(encoding="utf-8"),
+       f"exit {code}")
+
+# (c) Truthful failure: the provider refuses the X send, so the run is reported as a
+# failure and nothing is recorded as sent — the row keeps no link, the campaign stays
+# proposed, and the provider's own state holds the attempt and no post.
+restore()
+set_hook("x", "not-sent")()
+code, out = run()
+record("R1.8 (c) truthful failure: refusal reported and nothing recorded as sent",
+       code == 1 and "not-sent" in out
+       and confirmed("scratch-discord", "discord")
+       and rows()["scratch-x"] == ("approved", "—")
+       and provider_posts("x") == {}
+       and campaign_status() == "proposed",
+       f"exit {code}; x sends {provider()['x']['sends']}; x posts {provider_posts('x')}; "
+       f"campaign {campaign_status()}")
+
+# (d) Restart: the provider accepted the X post and the acknowledgement was lost, so the
+# run fails with the outcome unknown and nothing is recorded. A fresh invocation
+# reconciles that attempt by lookup instead of resending it.
+restore()
+set_hook("x", "lose-ack")()
+code, out = run()
+record("R1.8 (d) restart: the interrupted attempt is unknown, not recorded as sent",
+       code == 1 and "unknown" in out
+       and rows()["scratch-x"] == ("approved", "—")
+       and provider()["x"]["sends"] == 1 and len(provider_posts("x")) == 1
+       and campaign_status() == "proposed",
+       f"exit {code}; x sends {provider()['x']['sends']}; x posts {provider_posts('x')}")
+code, out = run(clock="2026-12-11T10:30:00+01:00")
+record("R1.8 (d) restart: a fresh invocation reconciles instead of resending",
+       code == 0 and provider()["discord"]["sends"] == 1 and provider()["x"]["sends"] == 1
+       and provider()["discord"]["lookups"] == 1 and provider()["x"]["lookups"] == 1
+       and confirmed("scratch-x", "x") and campaign_status() == "active",
+       f"exit {code}; sends/lookups {provider()}")
+code, out = run(sub="check")
+record("R1.8 (d) restart: check is green once the reconciliation is recorded",
+       code == 0, f"exit {code}")
+
+# (e) Independent callers: a second caller with its own actor identity cannot send again,
+# and it records the first caller's confirmed result rather than a second one.
+restore()
+code_a, _ = run(session="producer:pom-1")
+first = (link("scratch-discord"), link("scratch-x"))
+code_b, _ = run(session="owner:pom-1", clock="2026-12-11T11:00:00+01:00")
+sent = provider()
+record("R1.8 (e) independent callers: the second caller cannot send again",
+       code_a == 0 and code_b == 0
+       and sent["discord"]["sends"] == 1 and sent["x"]["sends"] == 1
+       and sent["discord"]["lookups"] == 1 and sent["x"]["lookups"] == 1,
+       f"exit {code_a}/{code_b}; sends {sent}")
+second = (link("scratch-discord"), link("scratch-x"))
+record("R1.8 (e) independent callers: the second caller sees the first's confirmed result",
+       second == first
+       and confirmed("scratch-discord", "discord") and confirmed("scratch-x", "x"),
+       f"{first} -> {second}")
+
+# (f) Activation order: the campaign is activated only once every required send is
+# confirmed. With the X send truthfully refused, activation is withheld, and a reconcile
+# of that state refuses rather than inventing the missing confirmation.
+restore()
+set_hook("x", "not-sent")()
+code, out = run()
+record("R1.8 (f) activation order: one unconfirmed send withholds activation",
+       code == 1 and confirmed("scratch-discord", "discord")
+       and rows()["scratch-x"] == ("approved", "—") and campaign_status() == "proposed",
+       f"exit {code}; campaign {campaign_status()}")
+code, out = run("--mode", "reconcile", clock="2026-12-12T10:00:00+01:00")
+record("R1.8 (f) activation order: reconcile never invents the missing confirmation",
+       code == 1 and "pending" in out
+       and provider()["x"]["sends"] == 1 and provider_posts("x") == {}
+       and rows()["scratch-x"] == ("approved", "—") and campaign_status() == "proposed",
+       f"exit {code}; campaign {campaign_status()}; x {provider()['x']}")
 
 restore()
 failed = [name for name, ok, _ in results if not ok]

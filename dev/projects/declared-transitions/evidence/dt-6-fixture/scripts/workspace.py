@@ -870,18 +870,21 @@ def _dt6_fake_transport(context, provider):
         state[provider]["sends"] += 1
         hook = state[provider].get("on_send")
         state[provider]["on_send"] = None
+        if hook == "not-sent":
+            # The provider has definitive no-send evidence, so it records the attempt
+            # and no post; a later run can never reconcile a confirmation out of it.
+            _dt6_save_state(context, state)
+            return NotSent(spec.operation_id, spec.binding_digest, attempt_id, "fake refused")
+        # The provider accepted the post. Only now does it have anything to look up.
         state[provider]["posts"][spec.operation_id] = attempt_id
-        _dt6_save_state(context, state)
         if hook == "lose-ack":
-            state = _dt6_load_state(context)
             state[provider]["ack-lost"] = True
             _dt6_save_state(context, state)
             return None
-        if hook == "not-sent":
-            return NotSent(spec.operation_id, spec.binding_digest, attempt_id, "fake refused")
         if hook == "advance-clock" and os.environ.get("DT6_CLOCK_FILE"):
             with open(os.environ["DT6_CLOCK_FILE"], "w", encoding="utf-8") as fh:
                 fh.write("2026-12-12T00:10:00+01:00")
+        _dt6_save_state(context, state)
         return Confirmation(spec.operation_id, spec.binding_digest, attempt_id,
                             "fake-" + attempt_id[:8],
                             f"https://example.invalid/{provider}/{spec.operation_id}")
