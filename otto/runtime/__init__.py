@@ -9,6 +9,8 @@ Five modules, no policy:
   pending appointments, monotonic custody epochs and the dumb host backends.
 * :mod:`otto.runtime.lead_digest` — the Lead's one check-in, at three zoom levels.
 * :mod:`otto.runtime.lanes` — the single-writer supervisor primitives.
+* :mod:`otto.runtime.routing` — the ``model-routing.yaml`` reader that keeps
+  routes, models and route instructions in data rather than in core.
 
 Core owns the mechanisms; a workspace supplies its own roles, postures, boards,
 command spellings, lane config and paths. Nothing here names a repository,
@@ -18,7 +20,7 @@ Standard library only (Python 3.11+).
 
 from __future__ import annotations
 
-from . import brief, context, lanes, launch, lead_digest
+from . import brief, context, lanes, launch, lead_digest, routing
 from .brief import (
     BRANCH_POLICIES,
     DEFAULT_BRANCH_POLICY,
@@ -28,7 +30,7 @@ from .brief import (
     FALLBACK_ROLES,
     LAYER_TITLES,
     LAYERS,
-    MODEL_ROUTES,
+    load_model_routes,
     PROJECT_BRANCH_TEMPLATE,
     SAFETY_BOUNDARIES,
     CONDITION_SECTIONS,
@@ -188,6 +190,24 @@ from .launch import (
     resolve_release_page,
     slot_key,
 )
+from .routing import (
+    DEFAULT_FILENAME,
+    ENV_VAR,
+    ROUTE_FIELDS,
+    TRANSPORTS,
+    find_routing_file,
+    format_routing_table,
+    load_routing,
+    model_id_of,
+    normalize_routing,
+    optional_routing,
+    parse_routing_yaml,
+    provider_of,
+    resolve_route,
+    resolve_routing,
+    route_summary_lines,
+    routing_instructions,
+)
 
 __all__ = [
     # submodules
@@ -196,10 +216,10 @@ __all__ = [
     "lanes",
     "launch",
     "lead_digest",
-    # brief
+    "routing",
     "LAYERS",
     "LAYER_TITLES",
-    "MODEL_ROUTES",
+    "load_model_routes",
     "DEFAULT_ROUTE_BY_ROLE",
     "DEFAULT_TEST_CMD",
     "DEFAULT_BRANCH_POLICY",
@@ -361,4 +381,21 @@ __all__ = [
     "RELEASE_DIRS",
     "resolve_release_page",
     "read_release_page",
+    # routing
+    "DEFAULT_FILENAME",
+    "ENV_VAR",
+    "ROUTE_FIELDS",
+    "TRANSPORTS",
+    "parse_routing_yaml",
+    "normalize_routing",
+    "find_routing_file",
+    "load_routing",
+    "optional_routing",
+    "resolve_routing",
+    "resolve_route",
+    "provider_of",
+    "model_id_of",
+    "route_summary_lines",
+    "format_routing_table",
+    "routing_instructions",
 ]

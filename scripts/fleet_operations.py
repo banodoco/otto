@@ -82,18 +82,30 @@ def pending(cards, key, *, rehearsal=False):
             if not cards[dep]["done"] and not (rehearsal and dep == PREFLIGHT)]
 
 
+def requested(profile, card):
+    """The requested binding for one row, resolved from the workspace routing file.
+
+    A review row's route column names the route that gathered the evidence; the
+    verdict itself binds the profile's review route, which is the one the
+    profile marks read-only.
+    """
+    route = None if card["kind"] == "review" else card["route"]
+    return assignment(profile, kind=card["kind"], route=route)
+
+
 def brief(cards, key, *, rehearsal=False, profile=None):
     card = cards[key]
     if card["kind"] != "worker" or card["done"] or pending(cards, key, rehearsal=rehearsal):
         raise ValueError("only an open worker card with satisfied planning dependencies can be previewed")
     if profile is None:
         profile = load_profile(ROOT / "dev")
-    request = assignment(profile, kind=card["kind"], route=card["route"])
-    guidance = ("Use N for ordinary subtasks and justify X against a specific hard problem. "
-                "Delegate independent work within the parent grant. Record parent and child "
-                "session IDs, observed models, fallback and evidence. Keep integration with the parent.")
+    request = requested(profile, card)
+    guidance = ("Justify a route above the default against one specific hard problem. "
+                "Delegate independent work within the parent grant, using the route the "
+                "binding names. Record parent and child session IDs, observed models, "
+                "fallback and evidence. Keep integration with the parent.")
     text = "\n".join(("DRAFT ONLY. No reservation or permission to start.", key,
-                      card["title"], f"Route: {card['route']}", instructions(request), f"Scope: {card['scope']}",
+                      card["title"], f"Route: {card['route']}", instructions(request, routing=profile), f"Scope: {card['scope']}",
                       f"Proof: {card['proof']}", guidance,
                       "Before delivery bind the run, exact repository and base, allowed paths, "
                       "exclusions, branch, holder, generation, attempt, model, proof argv, limits "
@@ -122,7 +134,7 @@ def snapshot(repo=ROOT, *, rehearsal=False, task=None):
         missing = pending(cards, key, rehearsal=rehearsal)
         status[key] = dict(kind=card["kind"], route=card["route"], done=card["done"],
                            waiting_for=missing, dependencies=card["dependencies"],
-                           requested=assignment(profile, kind=card["kind"], route=card["route"]))
+                           requested=requested(profile, card))
     result = dict(scope=SCOPE, managed_profile=profile["name"], dispatcher=ROLE, mode="rehearsal" if rehearsal else "inspection",
                   simulated=[PREFLIGHT] if rehearsal and not cards[PREFLIGHT]["done"] else [],
                   live_authority=False, holds=holds,

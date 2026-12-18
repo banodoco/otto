@@ -14,6 +14,8 @@ A compact record for a new project's decision. A draft may record pending eviden
 
 **Challenge:** Pending — Consequence and risk are not yet clear. Next: obtain an independent simplification critique if warranted, or explain why it would add little.
 
+**Taste / UX check:** Pending — No user-visible surface has been judged yet. Next: name the `T` reader for any user-visible or editorial surface, or record that none is needed; state the outcome it must return.
+
 **Proof and limits:** Pending — Acceptance evidence is not yet known. Next: specify observable results, meaningful failure cases and unresolved assumptions.
 
 **Review rounds:** Pending — Recommend a number suited to the work and say why. Next: record the owner's decision.

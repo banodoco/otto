@@ -461,6 +461,99 @@ class CliTests(unittest.TestCase):
         self.assertEqual(json.loads(out)["status"], "Success")
         self.assertEqual(json.loads(transport._invoker.invocations[-1].payload)["action"], "result")
 
+    # A workspace-shaped routing file: routes are data, so nothing here is a
+    # vendor id and nothing in the driver hardcodes one.
+    ROUTING_YAML = (
+        "default_route: fast\n"
+        "defaults_by_role:\n"
+        "  worker: fast\n"
+        "aliases:\n"
+        "  shortcut: local/alias-model\n"
+        "routes:\n"
+        "  fast:\n"
+        "    model: local/fast-model\n"
+        "    effort: low\n"
+        "  big:\n"
+        "    model: local/big-model\n"
+        "    effort: high\n")
+
+    def route_file(self, tmp) -> Path:
+        path = Path(tmp) / "model-routing.yaml"
+        path.write_text(self.ROUTING_YAML, encoding="utf-8")
+        return path
+
+    def run_detached(self, model_args, routing_file=None):
+        argv = ["run", "--instance-id", INSTANCE_ID, "--prompt", "hi", *model_args,
+                "--minutes", "30", "--workspace", "home", "--tools", "on", "--detach"]
+        if routing_file is not None:
+            argv += ["--routing-file", str(routing_file)]
+        transport = self.transport({"ok": True, "job_id": JOB_ID, "command_id": COMMAND_ID})
+        code, out, err = self.run_cli(argv, transport=transport)
+        return code, out, err, transport
+
+    def test_a_route_resolves_through_a_routing_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            code, out, err, transport = self.run_detached(["--route", "big"],
+                                                          self.route_file(tmp))
+            self.assertEqual(code, 0, err)
+            self.assertEqual(transport._invoker.last_payload["model"], "local/big-model")
+
+    def test_a_model_that_names_a_route_or_alias_resolves_through_the_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self.route_file(tmp)
+            for name, expected in (("fast", "local/fast-model"),
+                                   ("shortcut", "local/alias-model")):
+                with self.subTest(name=name):
+                    code, _, err, transport = self.run_detached(["--model", name], path)
+                    self.assertEqual(code, 0, err)
+                    self.assertEqual(transport._invoker.last_payload["model"], expected)
+
+    def test_a_concrete_model_id_needs_no_routing_file(self):
+        with patch.dict(os.environ, {"OTTO_MODEL_ROUTING": ""}), \
+                patch.object(Path, "home", staticmethod(lambda: Path("/nonexistent-home"))):
+            code, _, err, transport = self.run_detached(["--model", "provider/exact-model-id"])
+            self.assertEqual(code, 0, err)
+            self.assertEqual(transport._invoker.last_payload["model"], "provider/exact-model-id")
+
+    def test_an_unknown_route_or_a_missing_file_is_a_clean_refusal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self.route_file(tmp)
+            outside = Path(tmp) / "elsewhere" / "model-routing.yaml"
+            cases = [["--route", "absent", "--routing-file", str(path)],
+                     ["--route", "fast", "--routing-file", str(outside)]]
+            for extra in cases:
+                with self.subTest(extra=extra):
+                    code, out, err = self.run_cli(
+                        ["run", "--instance-id", INSTANCE_ID, "--prompt", "hi", *extra,
+                         "--minutes", "30", "--workspace", "home", "--detach"],
+                        transport=self.transport())
+                    self.assertEqual(code, 2)
+                    self.assertEqual(out, "")
+                    self.assertTrue(err.startswith("error:"), err)
+
+    def test_a_route_with_no_routing_file_anywhere_fails_closed(self):
+        with patch.dict(os.environ, {"OTTO_MODEL_ROUTING": ""}), \
+                patch.object(Path, "home", staticmethod(lambda: Path("/nonexistent-home"))):
+            code, out, err = self.run_cli(
+                ["run", "--instance-id", INSTANCE_ID, "--prompt", "hi", "--route", "fast",
+                 "--minutes", "30", "--workspace", "home", "--detach"],
+                transport=self.transport())
+        self.assertEqual(code, 2)
+        self.assertEqual(out, "")
+        self.assertTrue(err.startswith("error:"), err)
+        self.assertIn("model-routing.yaml", err)
+
+    def test_model_and_route_are_mutually_exclusive_and_one_is_required(self):
+        parser = ec2_cli.build_parser()
+        base = ["run", "--instance-id", INSTANCE_ID, "--prompt", "hi",
+                "--minutes", "30", "--workspace", "home"]
+        for extra in ([], ["--model", "provider/exact-model-id", "--route", "fast"]):
+            with self.subTest(extra=extra):
+                with self.assertRaises(SystemExit) as caught:
+                    with contextlib.redirect_stderr(io.StringIO()):
+                        parser.parse_args(base + extra)
+                self.assertEqual(caught.exception.code, 2)
+
     def test_missing_configuration_is_a_clean_refusal(self):
         code, out, err = self.run_cli(["list"], env={})
         self.assertEqual(code, 2)

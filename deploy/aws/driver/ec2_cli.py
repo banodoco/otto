@@ -8,15 +8,21 @@ Run it as a module from a checkout::
     python3 -m deploy.aws.driver.ec2_cli stop --instance-id i-EXAMPLE
     python3 -m deploy.aws.driver.ec2_cli status --instance-id i-EXAMPLE
     python3 -m deploy.aws.driver.ec2_cli run --instance-id i-EXAMPLE \\
-        --prompt-file task.md --model X --minutes 30 --workspace /work --tools git,python --detach
+        --prompt-file task.md --route X --minutes 30 --workspace /work --tools git,python --detach
+    python3 -m deploy.aws.driver.ec2_cli run --instance-id i-EXAMPLE \\
+        --prompt-file task.md --model provider/exact-model-id --routing-file ./model-routing.yaml
     python3 -m deploy.aws.driver.ec2_cli messages --job-id 0123...cdef
     python3 -m deploy.aws.driver.ec2_cli result --job-id 0123...cdef --instance-id i-EXAMPLE --command-id 7
     python3 -m deploy.aws.driver.ec2_cli reconcile-branch --repo-url <repo-url> --branch otto/task-1
 
 Every endpoint value comes from a flag or the environment
 (``OTTO_AWS_FLEET_FUNCTION``, ``OTTO_AWS_REGION``, ``OTTO_AWS_PROFILE``,
-``OTTO_AWS_BEARER_FILE``); nothing is hard-coded. Each command prints one JSON
-object to stdout and returns ``0`` on success or ``2`` on a launcher refusal.
+``OTTO_AWS_BEARER_FILE``); nothing is hard-coded, and no model id is either.
+``run`` takes exactly one of ``--model`` (a concrete id, or a route/alias name
+when a routing file resolves it) and ``--route`` (a route name read from
+``model-routing.yaml`` via ``--routing-file``, ``OTTO_MODEL_ROUTING``, the
+workspace or the agent directory). Each command prints one JSON object to
+stdout and returns ``0`` on success or ``2`` on a launcher refusal.
 """
 
 from __future__ import annotations
@@ -29,6 +35,7 @@ import time
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
+from otto.runtime import routing as routing_mod
 from .ec2_fleet_transport import (
     DEFAULT_REGION,
     INSTANCE_TYPES,
@@ -101,7 +108,12 @@ def build_parser() -> argparse.ArgumentParser:
     source = run.add_mutually_exclusive_group(required=True)
     source.add_argument("--prompt", help="the job prompt")
     source.add_argument("--prompt-file", help="read the prompt from this file")
-    run.add_argument("--model", required=True, help="route model identifier")
+    model = run.add_mutually_exclusive_group(required=True)
+    model.add_argument("--model", help="a concrete model id, or a route/alias name")
+    model.add_argument("--route", help="a route name resolved from model-routing.yaml")
+    run.add_argument("--routing-file", default=None,
+                     help="an explicit model-routing.yaml (else OTTO_MODEL_ROUTING, the "
+                          "workspace, then the agent directory)")
     run.add_argument("--minutes", type=int, required=True, help="runtime budget, 10-120")
     run.add_argument("--workspace", required=True, choices=list(WORKSPACES),
                      help="where the job runs: operator home or the astrid checkout")
@@ -156,11 +168,27 @@ def _read_run_prompt(args: argparse.Namespace) -> str:
         raise ValidationError(f"cannot read prompt file {path}: {exc}") from exc
 
 
+def _resolve_model(args: argparse.Namespace) -> str:
+    """The concrete model id for one job, from ``--route`` or ``--model``.
+
+    ``--route`` always resolves through ``model-routing.yaml`` and fails closed
+    when the file or the route is missing. ``--model`` is resolved through the
+    same file when it names a route or an alias, and is otherwise passed
+    through unchanged — so a concrete ``provider/model`` id needs no file.
+    """
+    try:
+        if args.route:
+            return routing_mod.resolve_model(args.route, path=args.routing_file)
+        return routing_mod.resolve_model(None, model=args.model, path=args.routing_file)
+    except (OSError, ValueError) as exc:
+        raise ValidationError(f"cannot resolve the job model: {exc}") from exc
+
+
 def _run(args: argparse.Namespace, fleet: Ec2FleetTransport) -> Mapping[str, Any]:
     job = fleet.submit_job(
         instance_id=args.instance_id,
         prompt=_read_run_prompt(args),
-        model=args.model,
+        model=_resolve_model(args),
         minutes=args.minutes,
         workspace=args.workspace,
         tools=args.tools,

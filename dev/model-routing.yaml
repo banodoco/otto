@@ -1,0 +1,83 @@
+# Route bindings for the Otto development workspace, 18 December 2026.
+#
+# This file is the workspace-owned routing table, and the canonical shape every
+# consumer reads (workspaces, managed workers, the AWS EC2 driver and personal
+# relay). Routes, aliases, efforts and instructions are data: add, change or
+# delete a route here and no Python module needs editing. Nothing in Otto core
+# fixes a model id.
+#
+# Fields: `default_route` (route name), `defaults_by_role` (role -> route),
+# `aliases` (nickname -> provider/model id) and `routes` (route name ->
+# {model, effort, transport, delegate_to, read_only, independent, use_for}).
+# No endpoints and no credentials belong in this file.
+#
+# This workspace's owner choice: Astra via AWS for load-bearing work, complex
+# plans and reviews (`S`, `plan_judgment`, `review`), and Opus 5.5 via AWS for
+# UX, visual and editorial taste checks (`T`).
+
+default_route: N
+
+defaults_by_role:
+  worker: N
+  orchestrator: N
+  reviewer: review
+
+aliases:
+  modal: modal-deepseek-nf/deepseek-ai/DeepSeek-V4.1-1216
+  modal-nf: modal-deepseek-nf/deepseek-ai/DeepSeek-V4.1-1216
+  modal-flash: modal-deepseek/deepseek-ai/DeepSeek-V4.1-Flash
+  bedrock: aws-mantle/deepseek.v3.2
+  gcp: gcp/gemini-3.5-flash-lite
+  codex: codex-modal
+  codex-bedrock: codex-bedrock
+
+routes:
+  N:
+    model: modal-deepseek-nf/deepseek-ai/DeepSeek-V4.1-1216
+    effort: high
+    transport: native
+    use_for: Routine research, coding, edits, and focused tests
+  X:
+    model: aws/us.anthropic.claude-sonnet-5-5
+    effort: default
+    transport: native
+    delegate_to: N
+    use_for: Hard architecture and multi-file engineering
+  S:
+    model: aws/us.openai.gpt-6.3-astra
+    effort: default
+    transport: native
+    delegate_to: N
+    use_for: Load-bearing work, difficult problems, and complex plans
+  T:
+    model: aws/us.anthropic.claude-opus-5-5
+    effort: high
+    transport: native
+    read_only: true
+    use_for: UX, visual, interaction, and editorial taste sense-checks
+  review:
+    model: aws/us.openai.gpt-6.3-astra
+    effort: default
+    transport: native
+    read_only: true
+    independent: true
+    use_for: Independent ACCEPT/HOLD code and diff reviews
+  plan_judgment:
+    model: aws/us.openai.gpt-6.3-astra
+    effort: default
+    transport: native
+    read_only: true
+    independent: true
+    use_for: Sense-checking load-bearing plans and release scope
+  advisor:
+    model: aws/us.openai.gpt-6.3-astra
+    effort: default
+    transport: native
+    read_only: true
+    independent: true
+    use_for: High-judgment read-only advice
+  triage:
+    model: modal-deepseek/deepseek-ai/DeepSeek-V4.1-Flash
+    effort: default
+    transport: native
+    use_for: Fast low-cost triage and notification judging

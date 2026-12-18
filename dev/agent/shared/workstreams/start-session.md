@@ -21,7 +21,7 @@ The recorded run start, role, project pack, board, exact base, permissions, rout
 ## Procedure
 
 1. Match the latest owner decision and active stops against the actual task holder.
-2. For a new managed run resolve the profile with `python3 -B -m otto.managed_models --root dev` at the repository root. Preserve accepted bindings and the [designated starter](../../../releases/managed-workers/dispatch.md).
+2. For a new managed run resolve the bindings with `python3 -B -m otto.managed_models --root dev` at the repository root; the routes and models come from [`model-routing.yaml`](../../../model-routing.yaml), so a route change is a YAML edit and never a code change. Use `--route NAME` (or `--role NAME`) to inspect one binding. Preserve accepted bindings and the [designated starter](../../../releases/managed-workers/dispatch.md).
 3. Prepare the role, allowed paths, source, proof, limits, receiver and first action. For replacements include the [handoff](hand-over.md). Confirm the first STATUS identifies the recipient, current ref, assignment and board cursor. A missing receipt leaves the start unconfirmed.
 
 ## Completion
