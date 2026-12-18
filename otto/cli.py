@@ -25,7 +25,7 @@ def _parser() -> argparse.ArgumentParser:
         epilog=(
             "Commands: new, settings, upgrade, list, check, views generate, skills build, "
             "skills check, skills install, pipeline list, pipeline show, guidance list, guidance show, "
-            "workstreams, agent-test, transition, gh read, gh checks."
+            "workstreams, wake-role, agent-test, transition, gh read, gh checks."
         ),
     )
     parser.add_argument("--version", action="store_true", help="show Otto's version")
@@ -375,6 +375,9 @@ def _parser() -> argparse.ArgumentParser:
     _task_views_parser(commands)
     _task_admission_parser(commands)
     _task_queue_parser(commands)
+
+    from .wake import add_arguments as add_wake_arguments
+    add_wake_arguments(commands)
 
     for group, description, children in (
         ("views", "manage views", ("generate",)),
@@ -2270,6 +2273,9 @@ def main(argv: list[str] | None = None) -> int:
             if args.task_command == "ready" and args.free:
                 return _task_admission_dispatch(args, workspace)
             return _task_views_dispatch(args, workspace)
+        if args.command == "wake-role":
+            from .wake import run_wake_command
+            return run_wake_command(args)
         if args.command == "host":
             return _host_command(args)
         if args.command == "session":
