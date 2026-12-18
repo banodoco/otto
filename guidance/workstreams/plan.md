@@ -17,7 +17,7 @@ An agreed, independently useful project scope with a verifiable end state and ex
 
 ## Inputs
 
-The proposed outcome, prior art, current strategy and gaps, design constraints, reviewer input and owner authority.
+The proposed outcome, prior art, current strategy and gaps, design constraints, reviewer input and owner authority, and the layer boundary: [build on Otto](building-on-otto.md) and the workspace's declared boundary document.
 
 ## Procedure
 
@@ -79,7 +79,7 @@ Each step below earns its cost only under its condition; skip it otherwise. Each
 
 For each proposal, compare reuse, a smaller change and leaving things alone. For a bounded, reversible choice record the reason briefly. Apply the workspace’s actual thresholds. Seek independent planning judgement before a material architectural, expensive or hard-to-reverse decision. When a workflow, cross-team contract or release commitment changes, inspect its downstream effects and use the applicable sense-check procedure. Provide the exact draft, baseline, affected rows and original evidence. Ask what could be removed, what might break and which independent work should continue.
 
-Use the [judgement binding](../settings.md#judgment-bindings) and a fresh reader who did not write the draft. Check each finding against source and record its disposition. Leave unresolved consequential decisions explicit. A planning challenge confers no authority. A request to judge delivered work or approve a correction follows the [declared review rules](review.md#select-review-stop), whatever it is called.
+Use the [judgement binding](../settings.md#judgment-bindings) and a fresh reader who did not write the draft, and give that reader the layer boundary: [build on Otto](building-on-otto.md) and the workspace's declared boundary document, before the code to test where the capability belongs and after it to test where the change landed. Check each finding against source and record its disposition. Leave unresolved consequential decisions explicit. A planning challenge confers no authority. A request to judge delivered work or approve a correction follows the [declared review rules](review.md#select-review-stop), whatever it is called.
 
 ## Task cards
 
