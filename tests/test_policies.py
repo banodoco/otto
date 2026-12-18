@@ -19,7 +19,7 @@ from pathlib import Path
 
 from otto.policies import (DIRECT_TO_MAIN, PROJECT_BRANCH, RELEASE_TRAIN,
                            BranchPolicy, PolicyError, check_pr_base, load_policy,
-                           main, parse_policy, policy_path, read_trusted_policy)
+                           main, parse_policy, policy_path, read_source_policy)
 
 ROOT = Path(__file__).resolve().parents[1]
 POLICY_PATH = ".otto/branch-policy.toml"
@@ -178,7 +178,7 @@ kind = "direct-to-main"
 """
         with tempfile.TemporaryDirectory() as directory:
             repo = self.repo(directory)
-            trusted_sha = _git(repo, "rev-parse", "origin/main^{commit}")
+            expected_commit = _git(repo, "rev-parse", "origin/main^{commit}")
             self.branch(repo, "spoof", spoof)
             _git(repo, "checkout", "-q", "spoof")
             # A naive reader would have believed the side branch...
@@ -188,14 +188,14 @@ kind = "direct-to-main"
             refused = check_pr_base("origin/main", "alpha", "main", "spoof", repo=repo)
             self.assertFalse(refused["ok"])
             self.assertEqual(refused["expected_base"], "project/alpha")
-            self.assertEqual(refused["trusted_sha"], trusted_sha)
+            self.assertEqual(refused["trusted_sha"], expected_commit)
             self.assertEqual(refused["head_ref"], "spoof")
             self.assertTrue(check_pr_base("origin/main", "alpha", "project/alpha", repo=repo)["ok"])
 
     def test_trusted_root_reads_from_disk_not_the_ref(self):
         with tempfile.TemporaryDirectory() as directory:
             repo = self.repo(directory)
-            text, sha = read_trusted_policy(repo)
+            text, sha = read_source_policy(repo)
             self.assertIn("project-branch", text)
             self.assertEqual(sha, _git(repo, "rev-parse", "HEAD"))
             self.assertTrue(check_pr_base(repo, "alpha", "project/alpha", repo=repo)["ok"])
@@ -260,7 +260,7 @@ class CliTests(PolicyCase):
         with tempfile.TemporaryDirectory() as directory:
             repo = self.repo(directory)
             result = self.run_cli("check-pr", "--project", "alpha", "--base", "project/alpha",
-                                  "--trusted-ref", "origin/main", "--repo", str(repo))
+                                  "--policy-ref", "origin/main", "--repo", str(repo))
             self.assertEqual(result.returncode, 0, result.stderr)
             verdict = json.loads(result.stdout)
             self.assertTrue(verdict["ok"])
@@ -273,7 +273,7 @@ class CliTests(PolicyCase):
         with tempfile.TemporaryDirectory() as directory:
             repo = self.repo(directory)
             result = self.run_cli("check-pr", "--project", "alpha", "--base", "main",
-                                  "--trusted-ref", "origin/main", "--repo", str(repo))
+                                  "--policy-ref", "origin/main", "--repo", str(repo))
             self.assertEqual(result.returncode, 2)
             self.assertFalse(json.loads(result.stdout)["ok"])
 
@@ -281,7 +281,7 @@ class CliTests(PolicyCase):
         with tempfile.TemporaryDirectory() as directory:
             repo = self.repo(directory)
             result = self.run_cli("check-pr", "--project", "hotfix", "--base",
-                                  "release/9/plan-01", "--trusted-root", str(repo))
+                                  "release/9/plan-01", "--policy-root", str(repo))
             self.assertEqual(result.returncode, 0, result.stderr)
             empty = Path(directory) / "empty"
             (empty / ".otto").mkdir(parents=True)
@@ -289,7 +289,7 @@ class CliTests(PolicyCase):
             (empty / "README.md").write_text("x\n", encoding="utf-8")
             _commit(empty, "empty")
             refused = self.run_cli("check-pr", "--project", "hotfix", "--base", "main",
-                                   "--trusted-root", str(empty))
+                                   "--policy-root", str(empty))
             self.assertEqual(refused.returncode, 2)
             self.assertIn("missing", json.loads(refused.stdout)["reason"])
 
@@ -297,9 +297,9 @@ class CliTests(PolicyCase):
         with tempfile.TemporaryDirectory() as directory:
             repo = self.repo(directory)
             self.assertEqual(main(["check-pr", "--project", "trunkly", "--base", "main",
-                                   "--trusted-ref", "origin/main", "--repo", str(repo)]), 0)
+                                   "--policy-ref", "origin/main", "--repo", str(repo)]), 0)
             self.assertEqual(main(["check-pr", "--project", "trunkly", "--base", "release/1/plan-01",
-                                   "--trusted-ref", "origin/main", "--repo", str(repo)]), 2)
+                                   "--policy-ref", "origin/main", "--repo", str(repo)]), 2)
 
 
 if __name__ == "__main__":

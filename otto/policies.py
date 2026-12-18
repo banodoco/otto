@@ -34,7 +34,7 @@ Declare the policy in ``.otto/branch-policy.toml``::
 Invoke it without the ``otto`` command surface::
 
     python3 -m otto.policies check-pr --project alpha --base project/alpha \\
-        --trusted-ref origin/main
+        --policy-ref origin/main
 """
 from __future__ import annotations
 
@@ -53,7 +53,7 @@ from .checks import _matches
 
 
 DEFAULT_POLICY_PATH = ".otto/branch-policy.toml"
-DEFAULT_TRUSTED_REF = "origin/main"
+DEFAULT_POLICY_REF = "origin/main"
 TRUNK = "main"
 
 DIRECT_TO_MAIN = "direct-to-main"
@@ -238,16 +238,16 @@ def _as_root(value):
         return None
 
 
-def read_trusted_policy(trusted_root_or_ref, *, repo=None, path=DEFAULT_POLICY_PATH):
-    """Return ``(text, trusted_sha)`` read from a trusted root or git ref.
+def read_source_policy(source, *, repo=None, path=DEFAULT_POLICY_PATH):
+    """Return ``(text, commit)`` read from a trusted root or git ref.
 
-    ``trusted_root_or_ref`` is a trusted checkout root (an existing directory,
-    read from disk) or a git ref such as ``origin/main`` (read with
-    ``git show``, relative to ``repo``). The pull-request head is never
-    consulted: that is the whole point of the mechanism.
+    ``source`` is a trusted checkout root (an existing directory, read from
+    disk) or a git ref such as ``origin/main`` (read with ``git show``,
+    relative to ``repo``). The pull-request head is never consulted: that is
+    the whole point of the mechanism.
     """
     path = policy_path(path)
-    root = _as_root(trusted_root_or_ref)
+    root = _as_root(source)
     if root is not None:
         target = root / path
         try:
@@ -257,7 +257,7 @@ def read_trusted_policy(trusted_root_or_ref, *, repo=None, path=DEFAULT_POLICY_P
         except (OSError, UnicodeError) as exc:
             raise PolicyError(f"trusted branch policy cannot be read at {target}: {exc}") from exc
         return text, _git(root, "rev-parse", "HEAD").strip()
-    ref = str(trusted_root_or_ref)
+    ref = str(source)
     base = _as_root(repo) if repo is not None else Path.cwd()
     if base is None:
         raise PolicyError(f"cannot read trusted ref {ref!r}: repository root {repo!r} is not a directory")
@@ -270,14 +270,14 @@ def read_trusted_policy(trusted_root_or_ref, *, repo=None, path=DEFAULT_POLICY_P
     return text, _git(base, "rev-parse", f"{ref}^{{commit}}").strip()
 
 
-def load_policy(trusted_root_or_ref, *, repo=None, path=DEFAULT_POLICY_PATH):
+def load_policy(source, *, repo=None, path=DEFAULT_POLICY_PATH):
     """Parse the declaration read from the trusted root or ref."""
-    text, trusted_sha = read_trusted_policy(trusted_root_or_ref, repo=repo, path=path)
+    text, policy_commit = read_source_policy(source, repo=repo, path=path)
     try:
         data = tomllib.loads(text)
     except tomllib.TOMLDecodeError as exc:
         raise PolicyError(f"trusted branch policy is not valid TOML: {exc}") from exc
-    return parse_policy(data), trusted_sha
+    return parse_policy(data), policy_commit
 
 
 def _touches_policy(changed_files, path):
@@ -285,42 +285,43 @@ def _touches_policy(changed_files, path):
                for change in (changed_files or ()))
 
 
-def check_pr_base(trusted_root_or_ref, project_slug, base_ref, head_ref=None,
+def check_pr_base(source, project_slug, base_ref, head_ref=None,
                   changed_files=(), *, repo=None, path=DEFAULT_POLICY_PATH):
     """Verify a pull-request base against the policy declared on trusted ``main``.
 
-    ``trusted_root_or_ref`` is a trusted checkout root or a git ref; the
-    declaration is read only from there, so a head branch that rewrites its own
-    policy cannot change the base it is held to. A refusal is the returned
-    verdict, never an exception, so the caller can print it verbatim.
+    ``source`` is a trusted checkout root or a git ref; the declaration is read
+    only from there, so a head branch that rewrites its own policy cannot change
+    the base it is held to. The verdict carries the declaration's ``trusted_sha``
+    (the commit it was read from). A refusal is the returned verdict, never an
+    exception, so the caller can print it verbatim.
     """
-    def verdict(ok, reason, *, policy=None, expected=None, trusted_sha="", tampered=False):
+    def verdict(ok, reason, *, policy=None, expected=None, policy_commit="", tampered=False):
         return {"ok": ok, "policy": policy, "expected_base": expected,
-                "actual_base": base_ref, "reason": reason, "trusted_sha": trusted_sha,
+                "actual_base": base_ref, "reason": reason, "trusted_sha": policy_commit,
                 "project": project_slug, "head_ref": head_ref, "tampered": tampered}
 
     try:
         path = policy_path(path)
-        policies, trusted_sha = load_policy(trusted_root_or_ref, repo=repo, path=path)
+        policies, policy_commit = load_policy(source, repo=repo, path=path)
         slug, policy = policies.resolve(project_slug)
     except PolicyError as exc:
         return verdict(False, str(exc))
     if _touches_policy(changed_files, path):
         return verdict(False, f"pull request modifies the trusted branch policy {path}",
-                       policy=policy.kind, expected=policy.base, trusted_sha=trusted_sha,
+                       policy=policy.kind, expected=policy.base, policy_commit=policy_commit,
                        tampered=True)
     try:
         _branch_name(base_ref, "base_ref")
     except PolicyError as exc:
         return verdict(False, str(exc), policy=policy.kind, expected=policy.base,
-                       trusted_sha=trusted_sha)
+                       policy_commit=policy_commit)
     if not policy.matches(base_ref):
         return verdict(False,
                        f"base {base_ref!r} does not match the declared {policy.kind} base "
                        f"{policy.base!r} for project {slug!r}",
-                       policy=policy.kind, expected=policy.base, trusted_sha=trusted_sha)
+                       policy=policy.kind, expected=policy.base, policy_commit=policy_commit)
     return verdict(True, f"{slug}: base {base_ref!r} matches the declared {policy.kind} base",
-                   policy=policy.kind, expected=policy.base, trusted_sha=trusted_sha)
+                   policy=policy.kind, expected=policy.base, policy_commit=policy_commit)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -334,10 +335,10 @@ def _parser() -> argparse.ArgumentParser:
     check.add_argument("--base", dest="base_ref", required=True, help="the pull request's base branch")
     check.add_argument("--head", dest="head_ref", help="the pull request's head branch, for the record")
     check.add_argument("--repo", type=Path, help="repository to read the trusted ref from (default: cwd)")
-    check.add_argument("--trusted-ref", default=DEFAULT_TRUSTED_REF,
-                       help=f"trusted ref the policy is read from (default: {DEFAULT_TRUSTED_REF})")
-    check.add_argument("--trusted-root", type=Path,
-                       help="trusted checkout root; overrides --trusted-ref")
+    check.add_argument("--policy-ref", default=DEFAULT_POLICY_REF,
+                       help=f"trusted ref the policy is read from (default: {DEFAULT_POLICY_REF})")
+    check.add_argument("--policy-root", type=Path,
+                       help="trusted checkout root; overrides --policy-ref")
     check.add_argument("--policy-path", default=DEFAULT_POLICY_PATH, metavar="PATH",
                        help=f"checkout-relative declaration path (default: {DEFAULT_POLICY_PATH})")
     check.add_argument("--changed-file", action="append", default=[], metavar="PATH",
@@ -348,9 +349,9 @@ def _parser() -> argparse.ArgumentParser:
 def main(argv=None) -> int:
     """Entry point: print the verdict as JSON, exit 0 on a pass and 2 on a refusal."""
     args = _parser().parse_args(argv)
-    trusted = args.trusted_root if args.trusted_root is not None else args.trusted_ref
+    source = args.policy_root if args.policy_root is not None else args.policy_ref
     try:
-        result = check_pr_base(trusted, args.project, args.base_ref, args.head_ref,
+        result = check_pr_base(source, args.project, args.base_ref, args.head_ref,
                                args.changed_file, repo=args.repo, path=args.policy_path)
     except PolicyError as exc:
         result = {"ok": False, "reason": str(exc), "actual_base": args.base_ref,
