@@ -2,6 +2,8 @@
 
 **Status:** active
 
+**Version:** v1
+
 **Series:** made-with-astrid
 
 **Channels:** scratch-discord, scratch-x, scratch-x-alt
