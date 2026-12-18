@@ -607,6 +607,33 @@ def _cases(report: Path) -> dict[str, str]:
         result[key] = next((s for s in ORDERED_FAILURES if case.find(s) is not None), "pass")
     return result
 
+_UNITTEST_FAILURE = re.compile(r"^(FAIL|ERROR): (.+)$", re.MULTILINE)
+_UNITTEST_RAN = re.compile(r"^Ran ([1-9][0-9]*) tests? in ", re.MULTILINE)
+_UNITTEST_OK = re.compile(r"^OK$", re.MULTILINE)
+_UNITTEST_SKIP = re.compile(r"\bskipped=|\bunexpected successes?=", re.IGNORECASE)
+
+
+def _unittest_cases(log_text: str, rc: int) -> dict[str, str]:
+    """Parse standard Python unittest output when no JUnit XML report exists."""
+    result: dict[str, str] = {}
+    for kind, header in _UNITTEST_FAILURE.findall(log_text):
+        name = header.strip()
+        if "unittest.loader._FailedTest" in name:
+            continue
+        status = "failure" if kind == "FAIL" else "error"
+        key = name
+        index = 1
+        while key in result:
+            index += 1
+            key = f"{name}#{index}"
+        result[key] = status
+    if rc == 0 and not result:
+        ran = _UNITTEST_RAN.search(log_text)
+        if ran and _UNITTEST_OK.search(log_text) and not _UNITTEST_SKIP.search(log_text):
+            result[f"unittest::ran_{ran.group(1)}"] = "pass"
+    return result
+
+
 
 def _kill(proc: subprocess.Popen, container: str | None) -> None:
     try:
@@ -694,13 +721,19 @@ def _sandboxed_run(
         _kill(proc, container)
         output, _ = proc.communicate()
     rc = 124 if timed_out else proc.returncode
-    log_path.write_text(
-        _redact(output.decode(errors="replace"), tree, scratch, Path.home()), encoding="utf-8"
-    )
+    redacted_output = _redact(output.decode(errors="replace"), tree, scratch, Path.home())
+    log_path.write_text(redacted_output, encoding="utf-8")
     offenders = _symlinks(scratch)
     if report.is_symlink() or not report.resolve().is_relative_to(scratch):
         offenders.append(str(report))
-    cases = {} if offenders else _cases(report)
+    if offenders:
+        cases = {}
+    elif report.is_file():
+        cases = _cases(report)
+    elif any("unittest" in str(item) for item in command):
+        cases = _unittest_cases(redacted_output, rc)
+    else:
+        cases = {}
     return dict(
         rc=rc,
         timed_out=timed_out,
