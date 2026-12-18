@@ -19,6 +19,7 @@ FIXTURES = Path(__file__).parent / "fixtures"
 GENERIC = (
     "markdown-links", "link-anchors", "pack-shape", "relationship-validity",
     "pipeline-conformance", "skill-packages-current", "generated-views",
+    "model-routing",
 )
 LAUNCH = "projects/launch-note/plan.md"
 CAMPAIGN = "campaigns/sample-week.md"

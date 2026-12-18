@@ -2189,6 +2189,27 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
                 errors.append(str(exc))
         return errors + views.check_registered(workspace, selected, [])
 
+    def model_routing(context):
+        from .runtime.routing import (
+            DEFAULT_FILENAME,
+            REQUIRED_RUBRIC_ROUTES,
+            load_routing,
+            missing_required_routes,
+        )
+        path = root / DEFAULT_FILENAME
+        if not path.is_file():
+            return []
+        try:
+            table = load_routing(path=path)
+        except (OSError, ValueError) as exc:
+            return [f"{DEFAULT_FILENAME}: {exc}"]
+        missing = missing_required_routes(table)
+        if missing:
+            return [f"{DEFAULT_FILENAME}: no route names rubric band(s) "
+                    f"{', '.join(missing)}; name a route for each of "
+                    f"{', '.join(REQUIRED_RUBRIC_ROUTES)}"]
+        return []
+
     generic = [
         Check("markdown-links", "always", "Check relative Markdown links", markdown_links),
         Check("link-anchors", "always", "Check relative Markdown headings",
@@ -2210,6 +2231,8 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
               lambda context: _skill_findings(workspace,
                   allow_missing_output=bool(skills_policy and skills_policy.allow_missing_output))),
         Check("generated-views", "always", "Check generated views", generated_views),
+        Check("model-routing", "always", "Check the workspace routing table",
+              model_routing),
     ]
     if grandfather_boundary is not None:
         generic = _grandfather_registry(generic, grandfather_boundary)

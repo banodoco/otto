@@ -12,20 +12,26 @@
 #   2. the `OTTO_MODEL_ROUTING` environment variable
 #   3. `<workspace>/model-routing.yaml`
 #   4. `~/.omp/agent/model-routing.yaml`
-# An unknown route fails closed (`ValueError`); a missing file fails closed.
-# No endpoints, credentials or tokens belong in this file.
+# A path or environment variable that is absent fails closed; a workspace
+# without its own file falls through to the agent directory. An unknown route
+# fails closed (`ValueError`). No endpoints, credentials or tokens belong here.
 #
 # Top-level keys:
 #   name             optional label for this routing document (defaults to the
 #                    file stem, e.g. `model-routing`).
-#   default_route    the route used when neither a route nor a role default fits.
-#   defaults_by_role role -> route name; `worker`, `orchestrator`, `reviewer`
-#                    are the roles Otto's brief renderer asks about.
-#   aliases          nickname -> provider/model id (or a bare model id).
-#   routes           route name -> route entry.
+#   default_route    required; the route used when neither a route nor a role
+#                    default fits. It must name a route in this file.
+#   defaults_by_role role -> route name; every value must name a route in this
+#                    file. `worker`, `orchestrator` and `reviewer` are the roles
+#                    Otto's brief renderer asks about.
+#   aliases          nickname -> provider/model id (or a bare model id). A route
+#                    may not reuse an alias's name.
+#   routes           route name -> route entry. `N`, `X`, `S` and `T` must be
+#                    present; every other route is yours to add or delete.
 #
 # Route entry fields:
-#   model        required; non-empty `provider/exact-model-id` (or a bare id)
+#   model        required; non-empty `provider/exact-model-id` (or a bare id),
+#                or the name of an alias, expanded when the file is loaded
 #   effort       default "default"
 #   transport    "native" (default) or "cli"
 #   delegate_to  another route name; that route becomes the binding's `helper`
@@ -35,6 +41,8 @@
 #
 # The provider is derived from the part before the first "/", so
 # `aws/us.example.model` binds provider `aws` and model id `us.example.model`.
+# Keeping every vendor id in `aliases` and pointing routes at the alias means a
+# model change is one line, in one place.
 
 default_route: N
 
@@ -42,8 +50,15 @@ defaults_by_role:
   worker: N
   orchestrator: N
   reviewer: review
+  lead: lead
 
 aliases:
+  deepseek: modal-deepseek-nf/deepseek-ai/DeepSeek-V4.1-1216
+  deepseek-flash: modal-deepseek/deepseek-ai/DeepSeek-V4.1-Flash
+  sonnet: aws/us.anthropic.claude-sonnet-5-5
+  astra: aws/us.openai.gpt-6.3-astra
+  opus: aws/us.anthropic.claude-opus-5-5
+  neon: gcp/google/gemini-4-neon
   modal: modal-deepseek-nf/deepseek-ai/DeepSeek-V4.1-1216
   modal-nf: modal-deepseek-nf/deepseek-ai/DeepSeek-V4.1-1216
   modal-flash: modal-deepseek/deepseek-ai/DeepSeek-V4.1-Flash
@@ -54,51 +69,56 @@ aliases:
 
 routes:
   N:
-    model: modal-deepseek-nf/deepseek-ai/DeepSeek-V4.1-1216
+    model: deepseek
     effort: high
     transport: native
     use_for: Routine research, coding, edits, and focused tests
   X:
-    model: aws/us.anthropic.claude-sonnet-5-5
+    model: sonnet
     effort: default
     transport: native
     delegate_to: N
     use_for: Hard architecture and multi-file engineering
   S:
-    model: aws/us.openai.gpt-6.3-astra
+    model: astra
     effort: default
     transport: native
     delegate_to: N
     use_for: Load-bearing work, difficult problems, and complex plans
   T:
-    model: aws/us.anthropic.claude-opus-5-5
+    model: opus
     effort: high
     transport: native
     read_only: true
     use_for: UX, visual, interaction, and editorial taste sense-checks
   review:
-    model: aws/us.openai.gpt-6.3-astra
+    model: astra
     effort: default
     transport: native
     read_only: true
     independent: true
     use_for: Independent ACCEPT/HOLD code and diff reviews
   plan_judgment:
-    model: aws/us.openai.gpt-6.3-astra
+    model: astra
     effort: default
     transport: native
     read_only: true
     independent: true
     use_for: Sense-checking load-bearing plans and release scope
   advisor:
-    model: aws/us.openai.gpt-6.3-astra
+    model: astra
     effort: default
     transport: native
     read_only: true
     independent: true
     use_for: High-judgment read-only advice
   triage:
-    model: modal-deepseek/deepseek-ai/DeepSeek-V4.1-Flash
+    model: deepseek-flash
     effort: default
     transport: native
     use_for: Fast low-cost triage and notification judging
+  lead:
+    model: neon
+    effort: default
+    transport: native
+    use_for: Pooled lead wakes and cross-lane oversight

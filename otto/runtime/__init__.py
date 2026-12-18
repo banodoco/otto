@@ -195,11 +195,13 @@ from .routing import (
     DEFAULT_FILENAME,
     ENV_VAR,
     ROUTE_FIELDS,
+    REQUIRED_RUBRIC_ROUTES,
     TRANSPORTS,
     find_routing_file,
     format_routing_table,
     load_routing,
     model_id_of,
+    missing_required_routes,
     normalize_routing,
     optional_routing,
     parse_routing_yaml,
@@ -208,6 +210,7 @@ from .routing import (
     resolve_routing,
     route_summary_lines,
     routing_instructions,
+    sync_omp_config,
 )
 
 __all__ = [
@@ -387,6 +390,8 @@ __all__ = [
     "DEFAULT_FILENAME",
     "ENV_VAR",
     "ROUTE_FIELDS",
+    "REQUIRED_RUBRIC_ROUTES",
+    "missing_required_routes",
     "TRANSPORTS",
     "parse_routing_yaml",
     "normalize_routing",

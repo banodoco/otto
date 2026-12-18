@@ -28,6 +28,7 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 from otto.runtime import brief as brief_mod
 from otto.runtime import lanes as lanes_mod
@@ -220,8 +221,24 @@ class _FakeClient:
 
 # --------------------------------------------------------------------------- #
 # brief
-# --------------------------------------------------------------------------- #
-class BriefRenderTests(unittest.TestCase):
+class HermeticHome(unittest.TestCase):
+    """A test whose ``Path.home()`` holds no routing file of the operator's own.
+
+    ``otto.runtime.routing`` falls through to ``~/.omp/agent/model-routing.yaml``
+    when nothing else names a file, so a test that renders a brief without one
+    would otherwise read the machine it happens to run on.
+    """
+
+    def setUp(self):
+        super().setUp()
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        home = patch.object(Path, "home", staticmethod(lambda: Path(directory.name)))
+        home.start()
+        self.addCleanup(home.stop)
+
+
+class BriefRenderTests(HermeticHome):
     def _render(self, **overrides) -> dict:
         kwargs = dict(
             role="worker", project="p-alpha", task="C1",
@@ -454,8 +471,9 @@ class CanonicalToolsTests(unittest.TestCase):
             self.assertIn(needle, contract, needle)
 
 
-class BriefDependencyTests(unittest.TestCase):
+class BriefDependencyTests(HermeticHome):
     def setUp(self):
+        super().setUp()
         self._tmp = tempfile.TemporaryDirectory()
         self.repo = Path(self._tmp.name) / "repo"
         self.repo.mkdir()

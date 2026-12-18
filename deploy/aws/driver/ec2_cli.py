@@ -20,9 +20,12 @@ Every endpoint value comes from a flag or the environment
 ``OTTO_AWS_BEARER_FILE``); nothing is hard-coded, and no model id is either.
 ``run`` takes exactly one of ``--model`` (a concrete id, or a route/alias name
 when a routing file resolves it) and ``--route`` (a route name read from
-``model-routing.yaml`` via ``--routing-file``, ``OTTO_MODEL_ROUTING``, the
-workspace or the agent directory). Each command prints one JSON object to
-stdout and returns ``0`` on success or ``2`` on a launcher refusal.
+``model-routing.yaml`` via ``--routing-file``, else ``OTTO_MODEL_ROUTING``,
+then the agent directory). ``--workspace`` is the remote target the job runs
+in (``home`` or ``astrid``), never a routing search path: for
+workspace-specific routing pass ``--routing-file`` or set
+``OTTO_MODEL_ROUTING``. Each command prints one JSON object to stdout and
+returns ``0`` on success or ``2`` on a launcher refusal.
 """
 
 from __future__ import annotations
@@ -110,10 +113,12 @@ def build_parser() -> argparse.ArgumentParser:
     source.add_argument("--prompt-file", help="read the prompt from this file")
     model = run.add_mutually_exclusive_group(required=True)
     model.add_argument("--model", help="a concrete model id, or a route/alias name")
-    model.add_argument("--route", help="a route name resolved from model-routing.yaml")
+    model.add_argument("--route",
+                       help="a route name resolved from model-routing.yaml")
     run.add_argument("--routing-file", default=None,
-                     help="an explicit model-routing.yaml (else OTTO_MODEL_ROUTING, the "
-                          "workspace, then the agent directory)")
+                     help="an explicit model-routing.yaml (else OTTO_MODEL_ROUTING, "
+                          "then the agent directory; --workspace is the remote "
+                          "home/astrid target, not a routing search path)")
     run.add_argument("--minutes", type=int, required=True, help="runtime budget, 10-120")
     run.add_argument("--workspace", required=True, choices=list(WORKSPACES),
                      help="where the job runs: operator home or the astrid checkout")
