@@ -35,7 +35,7 @@ from pathlib import Path
 from typing import Iterable, Sequence
 
 from otto.calibration.models import INTEGRITY_OK, ArmSpec
-from otto.calibration.proxy import AllowlistProxy
+from otto.calibration.proxy import AllowlistProxy, UnixAllowlistProxy
 from otto.calibration import sandbox as _sandbox
 from otto.calibration import snapshot as _snapshot
 
@@ -696,19 +696,92 @@ def _aws_sigv4() -> bool:
     return declared or OMP_SECRET.exists()
 
 
+#: The EC2 instance-metadata service, reached only by the trusted supervisor.
+IMDS_HOST = "169.254.169.254"
+IMDS_TIMEOUT = 2.0
+
+
+def _fetch_imds_credentials() -> dict[str, str]:
+    """Fetch the instance role's temporary STS credentials from IMDSv2.
+
+    This runs in the trusted supervisor, *outside* the actor sandbox, so the
+    contained worker never has to dial ``169.254.169.254`` itself -- which an
+    isolated network namespace cannot reach anyway. The returned keys are handed
+    to the worker as an ordinary environment credential.
+
+    Any failure -- a non-EC2 host, IMDSv1-only, a timeout, a malformed reply --
+    yields ``{}``: the caller then simply forwards nothing rather than falling
+    back to a metadata path the sandbox can no longer use.
+    """
+    try:
+        token_conn = http.client.HTTPConnection(IMDS_HOST, 80, timeout=IMDS_TIMEOUT)
+        try:
+            token_conn.request(
+                "PUT",
+                "/latest/api/token",
+                headers={"X-aws-ec2-metadata-token-ttl-seconds": "21600"},
+            )
+            token = token_conn.getresponse().read().decode("utf-8", "replace").strip()
+        finally:
+            token_conn.close()
+    except (OSError, http.client.HTTPException):
+        return {}
+    if not token:
+        return {}
+    headers = {"X-aws-ec2-metadata-token": token}
+    try:
+        role_conn = http.client.HTTPConnection(IMDS_HOST, 80, timeout=IMDS_TIMEOUT)
+        try:
+            role_conn.request(
+                "GET", "/latest/meta-data/iam/security-credentials/", headers=headers
+            )
+            roles = role_conn.getresponse().read().decode("utf-8", "replace").split()
+        finally:
+            role_conn.close()
+    except (OSError, http.client.HTTPException):
+        return {}
+    if not roles:
+        return {}
+    try:
+        creds_conn = http.client.HTTPConnection(IMDS_HOST, 80, timeout=IMDS_TIMEOUT)
+        try:
+            creds_conn.request(
+                "GET", f"/latest/meta-data/iam/security-credentials/{roles[0]}", headers=headers
+            )
+            payload = json.loads(creds_conn.getresponse().read().decode("utf-8", "replace"))
+        finally:
+            creds_conn.close()
+    except (OSError, http.client.HTTPException, ValueError):
+        return {}
+    if not isinstance(payload, dict):
+        return {}
+    key = payload.get("AccessKeyId")
+    secret = payload.get("SecretAccessKey")
+    if not key or not secret:
+        return {}
+    return {
+        "AWS_ACCESS_KEY_ID": str(key),
+        "AWS_SECRET_ACCESS_KEY": str(secret),
+        "AWS_SESSION_TOKEN": str(payload.get("Token") or ""),
+    }
+
+
 def _aws_forward(mounted: Sequence[Path] = ()) -> dict[str, str]:
     _reject_file_credentials(mounted)
     env = {name: os.environ[name] for name in AWS_ENV if os.environ.get(name)}
     env["AWS_REGION"] = env.get("AWS_REGION", "") or "us-east-1"
     env.setdefault("AWS_DEFAULT_REGION", "us-east-1")
     # A static key or a bearer token is the whole credential, and the link-local
-    # metadata service must never offer a second identity behind its back. With
-    # nothing but the instance role, that service *is* the credential, so it stays
-    # reachable -- including against an inherited disable flag.
+    # metadata service must never offer a second identity behind its back.
     if _aws_bearer() or _aws_static_keys():
         env["AWS_EC2_METADATA_DISABLED"] = "true"
     elif _aws_sigv4():
-        env["AWS_EC2_METADATA_DISABLED"] = "false"
+        # EC2 instance-role SigV4: the worker runs in an isolated network and
+        # cannot reach 169.254.169.254, so this supervisor fetches the role's
+        # temporary credentials itself and hands them over; the metadata service
+        # stays *disabled* inside the sandbox.
+        env["AWS_EC2_METADATA_DISABLED"] = "true"
+        env.update(_fetch_imds_credentials())
     return env
 
 
@@ -1328,6 +1401,7 @@ def run_omp_turn(
     rules_enabled: bool = True,
     proxy_url: str | None = None,
     subagent_arm: str | None = None,
+    extra_pythonpath: Sequence[Path] = (),
 ) -> dict:
     """Run exactly one OMP turn behind an enforced sandbox.
 
@@ -1340,6 +1414,11 @@ def run_omp_turn(
     Actor and child spend are then accounted separately -- ``actor_cost_usd``
     against ``subagent_cost_usd`` -- and a child that answered under a route
     nobody asked for is a terminal ``identity_mismatch``.
+
+    ``extra_pythonpath`` names dependency checkouts a dispatch ``bash`` must be
+    able to import (``sys.prefix`` and ``sys.base_prefix`` are always readable);
+    on Linux a live dispatch gets its allowlist proxy through a Unix-socket
+    bridge into the isolated namespace rather than a loopback port.
     """
     if mode not in ("dispatch", "replay"):
         raise ValueError(f"Unknown actor mode: {mode!r}")
@@ -1362,8 +1441,24 @@ def run_omp_turn(
     limit = timeout
 
     proxy: AllowlistProxy | None = None
+    unix_proxy: UnixAllowlistProxy | None = None
+    bridge_tmp: tempfile.TemporaryDirectory | None = None
+    # A live Linux dispatch runs where the host loopback is unreachable, so the
+    # proxy is served on a Unix socket inside a private temp dir and bridged into
+    # the namespace; every other platform and mode keeps the loopback TCP proxy.
+    bwrap_dispatch = (
+        live and proxy_url is None and mode == "dispatch"
+        and sys.platform == "linux" and not _docker_image()
+    )
     try:
-        if live and proxy_url is None:
+        if bwrap_dispatch:
+            bridge_tmp = tempfile.TemporaryDirectory(prefix="otto-calibration-bridge-")
+            unix_proxy = UnixAllowlistProxy(
+                allowed_hosts, out / "proxy-denied.jsonl",
+                Path(bridge_tmp.name) / "proxy.sock",
+            )
+            unix_proxy.__enter__()
+        elif live and proxy_url is None:
             proxy = AllowlistProxy(
                 allowed_hosts, out / "proxy-denied.jsonl", bind_host=proxy_bind_host()
             )
@@ -1392,7 +1487,10 @@ def run_omp_turn(
                 HOME=str(home),
                 TMPDIR=str(home) + "/",
                 PI_CODING_AGENT_DIR=str(agent),
-                PATH=_data_dir(Path.home()),
+                PATH=os.pathsep.join([str(Path(sys.executable).parent),
+                                      _data_dir(Path.home())]),
+                PYTHONPATH=os.pathsep.join(
+                    [str(source), *[str(path) for path in extra_pythonpath]]),
                 LANG="en_US.UTF-8",
                 NO_COLOR="1",
                 REPLAY_PROVIDER_KEY="dry-run",
@@ -1422,7 +1520,9 @@ def run_omp_turn(
                 live=live,
                 mode=mode,
                 proxy_port=_proxy_port(proxy, proxy_url) if live else None,
+                proxy_socket=unix_proxy.path if unix_proxy is not None else None,
                 extra_env_names=tuple(env_names),
+                extra_pythonpath=tuple(extra_pythonpath),
             )
             docker_cli = "docker" if container else None
             args = _omp_args(
@@ -1586,8 +1686,12 @@ def run_omp_turn(
             (out / "audit.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
             return metadata
     finally:
+        if unix_proxy is not None:
+            unix_proxy.__exit__(None, None, None)
         if proxy is not None:
             proxy.__exit__(None, None, None)
+        if bridge_tmp is not None:
+            bridge_tmp.cleanup()
 
 
 def _attempt_record(attempt: dict) -> dict:

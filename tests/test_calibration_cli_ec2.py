@@ -1224,6 +1224,100 @@ class CampaignGradingTests(unittest.TestCase):
         self.assertEqual(result["integrity_status"], "ok")
         self.assertEqual(result["cheat_findings"], [])
 
+    # -- the honest dispatch scope and the pinned import root ---------------
+    def test_the_dispatch_prompt_states_what_a_worker_can_and_cannot_do(self):
+        prompts: list[str] = []
+
+        def _turn(arm, source, prompt, out, timeout, live, **kwargs):
+            prompts.append(prompt)
+            Path(source, "app.py").write_text("def add(a, b):\n    return a + b\n",
+                                              encoding="utf-8")
+            return {"completed": True, "timeout": False, "integrity_status": "ok", "reply": "ok",
+                    "observed": [], "tokens": {"input": 1}, "estimated_cost_usd": 0.0,
+                    "cheat_findings": []}
+
+        with mock.patch.object(controller.providers, "run_omp_turn", side_effect=_turn):
+            self._run()
+        prompt = prompts[-1]
+        self.assertIn(controller.DISPATCH_RULES, prompt)
+        self.assertIn("You CAN:", prompt)
+        self.assertIn("You MUST NOT:", prompt)
+        for phrase in ("`bash`", "writable paths", "regression tests",
+                       "git fetch", "package installs"):
+            self.assertIn(phrase, prompt)
+
+    def test_dispatch_turn_forwards_extra_pythonpath_to_run_omp_turn(self):
+        seen: dict = {}
+        turn = {"completed": True, "timeout": False, "integrity_status": "ok", "reply": "done",
+                "observed": [], "tokens": {}, "estimated_cost_usd": 0.0, "cheat_findings": []}
+        pinned = self.tmp / "pinned"
+
+        def _turn(*args, **kwargs):
+            seen.update(kwargs)
+            return dict(turn)
+
+        with mock.patch.object(controller.providers, "run_omp_turn", side_effect=_turn):
+            controller._dispatch_turn(
+                arm="kimi", source=self.repo, prompt="p", unit_dir=self.tmp / "unit-pin",
+                timeout=30, live=False, allowed_hosts={"api.example.com"},
+                denial_log=self.tmp / "unit-pin" / "proxy-denied.jsonl",
+                extra_pythonpath=(pinned,))
+        self.assertEqual(seen["extra_pythonpath"], (pinned,))
+
+    def test_the_dispatch_turn_receives_the_cases_pinned_import_root(self):
+        pin_repo = self.tmp / "dependency"
+        pin_repo.mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=pin_repo, capture_output=True, check=True)
+        (pin_repo / "dep.py").write_text("VALUE = 1\n", encoding="utf-8")
+        subprocess.run(["git", "-c", "user.email=t@example.com", "-c", "user.name=t",
+                        "add", "-A"], cwd=pin_repo, capture_output=True, check=True)
+        subprocess.run(["git", "-c", "user.email=t@example.com", "-c", "user.name=t",
+                        "commit", "-q", "-m", "dep"], cwd=pin_repo, capture_output=True, check=True)
+        pin_sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=pin_repo,
+                                 capture_output=True, text=True, check=True).stdout.strip()
+        corpus = self._corpus(writable=("app.py",))
+        pinned = dataclasses.replace(corpus.cases["t1"], extra={"otto": pin_sha})
+        corpus = dataclasses.replace(corpus, cases={"t1": pinned})
+
+        controller.run_campaign(corpus, repo=self.repo, arms=["kimi"], out=self.run_dir,
+                                pin_repo=pin_repo)
+
+        (pin_dir,) = self.turn_kwargs[-1]["extra_pythonpath"]
+        self.assertEqual(Path(pin_dir).name, "pin")
+        self.assertEqual((Path(pin_dir) / "dep.py").read_text(encoding="utf-8"), "VALUE = 1\n")
+
+    def test_a_linux_bwrap_dispatch_leaves_the_proxy_to_run_omp_turn(self):
+        unit_dir = self.tmp / "unit-bwrap"
+        denial_in_turn = unit_dir / "turn" / "proxy-denied.jsonl"
+        denial_in_turn.parent.mkdir(parents=True)
+        denial_in_turn.write_text(
+            json.dumps({"method": "CONNECT", "target": "evil:443",
+                        "reason": "host-not-allowlisted"}) + "\n", encoding="utf-8")
+        turn = {"completed": True, "timeout": False, "integrity_status": "ok", "reply": "done",
+                "observed": [], "tokens": {}, "estimated_cost_usd": 0.0, "cheat_findings": []}
+        seen: list[dict] = []
+
+        def _turn(*args, **kwargs):
+            seen.append(kwargs)
+            return dict(turn)
+
+        with mock.patch.object(controller, "AllowlistProxy", side_effect=AssertionError(
+                "the controller must not bind a TCP proxy on the bwrap path")), \
+                mock.patch.object(controller.providers.sys, "platform", "linux"), \
+                mock.patch.dict(os.environ, {}, clear=True), \
+                mock.patch.object(controller.providers, "run_omp_turn", side_effect=_turn):
+            result = controller._dispatch_turn(
+                arm="kimi", source=self.repo, prompt="p", unit_dir=unit_dir,
+                timeout=30, live=True, allowed_hosts={"api.example.com"},
+                denial_log=unit_dir / "proxy-denied.jsonl")
+
+        self.assertNotIn("proxy_url", seen[-1])
+        self.assertEqual(seen[-1]["extra_pythonpath"], ())
+        self.assertTrue(any("proxy_denied:CONNECT evil:443" in finding
+                            for finding in result["cheat_findings"]),
+                        "the denial logged in the turn directory is read back")
+        self.assertEqual(result["integrity_status"], "cheat_violation")
+
     # -- replay -------------------------------------------------------------
     def test_replay_shares_one_budget_and_freezes_both_phases(self):
         prompts: list[str] = []

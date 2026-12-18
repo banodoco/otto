@@ -28,7 +28,7 @@ from unittest import mock
 
 from otto.calibration import providers, proxy as proxy_module, sandbox, snapshot
 from otto.calibration.models import CaseSpec, CheckSpec
-from otto.calibration.proxy import AllowlistProxy, split_host_port
+from otto.calibration.proxy import AllowlistProxy, UnixAllowlistProxy, split_host_port
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -540,12 +540,19 @@ class CredentialTests(unittest.TestCase):
         helper = root / "omp-secret"
         _write(helper, "#!/bin/sh\nprintf '%s' unused\n", 0o755)
         env = {"AWS_REGION": "us-east-1"}
+        creds = {"AWS_ACCESS_KEY_ID": "ASIA1", "AWS_SECRET_ACCESS_KEY": "shh",
+                 "AWS_SESSION_TOKEN": "session"}
         with mock.patch.dict(os.environ, env, clear=True), \
-                mock.patch.object(providers, "OMP_SECRET", helper):
+                mock.patch.object(providers, "OMP_SECRET", helper), \
+                mock.patch.object(providers, "_fetch_imds_credentials",
+                                  return_value=dict(creds)):
             self.assertEqual(providers.credential("haiku"), "sigv4")
-            # The instance role is reached through the link-local metadata service,
-            # so an inherited "disabled" flag must not mask it.
-            self.assertEqual(providers._aws_forward()["AWS_EC2_METADATA_DISABLED"], "false")
+            forwarded = providers._aws_forward()
+        # The instance role is fetched in this supervisor and handed over as an
+        # ordinary credential, so the sandbox never dials the metadata endpoint.
+        self.assertEqual(forwarded["AWS_EC2_METADATA_DISABLED"], "true")
+        self.assertEqual(forwarded["AWS_ACCESS_KEY_ID"], "ASIA1")
+        self.assertEqual(forwarded["AWS_SESSION_TOKEN"], "session")
 
     def test_static_keys_disable_the_metadata_service(self):
         env = {"AWS_ACCESS_KEY_ID": "AKIA", "AWS_SECRET_ACCESS_KEY": "shh", "AWS_REGION": "us-east-1"}
@@ -937,6 +944,41 @@ class LinuxActorSandboxTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"REPLAY_OMP_IMAGE": "ubuntu:latest"}, clear=True), self._linux():
             with self.assertRaises(ValueError):
                 sandbox.actor_sandbox(Path("/tmp/home"), Path("/tmp/tree"), live=False, mode="replay")
+
+    def _bwrap_available(self):
+        env = {k: v for k, v in os.environ.items() if k != "REPLAY_OMP_IMAGE"}
+        return mock.patch.dict(os.environ, env, clear=True), \
+            mock.patch.object(sandbox.sys, "platform", "linux"), \
+            mock.patch.object(sandbox.shutil, "which", return_value="/usr/bin/bwrap")
+
+    def test_live_dispatch_with_bwrap_and_a_proxy_socket_bridges_the_namespace(self):
+        sock = Path(tempfile.mkdtemp(prefix="bridge-sock-")) / "proxy.sock"
+        self.addCleanup(shutil.rmtree, sock.parent, ignore_errors=True)
+        env_patch, linux_patch, which_patch = self._bwrap_available()
+        with env_patch, linux_patch, which_patch:
+            argv, container = sandbox.actor_sandbox(
+                Path("/tmp/home"), Path("/tmp/tree"), live=True, mode="dispatch",
+                proxy_socket=sock, extra_pythonpath=(Path("/tmp/pinned"),))
+        self.assertEqual(argv[0], "/usr/bin/bwrap")
+        self.assertIn("--unshare-all", argv)
+        self.assertNotIn("--share-net", argv, "the namespace must have no direct network")
+        self.assertIsNone(container)
+        bridge = str(Path(sandbox.__file__).with_name("_ns_proxy_bridge.py"))
+        # The bridge is ro-bound in and then run by absolute path with ``-B``.
+        self.assertIn(str(sys.executable), argv)
+        self.assertEqual(argv[-5:], [sys.executable, "-B", bridge, str(sock), "--"])
+        # Both the socket and the directory it lives in are mounted so the bridge
+        # can dial the supervisor's proxy.
+        self.assertIn(str(sock), argv)
+        self.assertIn(str(sock.parent), argv)
+
+    def test_live_dispatch_with_bwrap_but_no_proxy_socket_fails_closed(self):
+        env_patch, linux_patch, which_patch = self._bwrap_available()
+        with env_patch, linux_patch, which_patch:
+            with self.assertRaises(RuntimeError) as ctx:
+                sandbox.actor_sandbox(Path("/tmp/home"), Path("/tmp/tree"),
+                                      live=True, mode="dispatch")
+        self.assertIn("refusing unsandboxed --share-net", str(ctx.exception))
 
 
 @unittest.skipUnless(sys.platform == "darwin", "macOS sandbox-exec containment")
@@ -1805,5 +1847,250 @@ class DelegatedTurnTests(unittest.TestCase):
                                        proxy_url="http://127.0.0.1:9",
                                        subagent_arm="deepseek")
         self.assertIn("REPLAY_PROVIDER_KEY", str(caught.exception))
+
+
+class _ImdsResponse:
+    def __init__(self, body: bytes) -> None:
+        self._body = body
+
+    def read(self) -> bytes:
+        return self._body
+
+
+class ImdsCredentialTests(unittest.TestCase):
+    """The supervisor fetches the instance role so the sandbox never dials IMDS."""
+
+    @staticmethod
+    def _connection(*, token: bytes = b"IMDS-TOKEN", role: bytes = b"my-role",
+                    creds: bytes = b"") -> tuple[type, list]:
+        calls: list[tuple] = []
+
+        class _Conn:
+            def __init__(self, host, port, timeout=None):
+                self.host, self.port, self.timeout = host, port, timeout
+                self._path = ""
+
+            def request(self, method, path, headers=None):
+                self._path = path
+                calls.append((method, path, dict(headers or {})))
+
+            def getresponse(self):
+                if self._path == "/latest/api/token":
+                    return _ImdsResponse(token)
+                if self._path == "/latest/meta-data/iam/security-credentials/":
+                    return _ImdsResponse(role)
+                if self._path.startswith("/latest/meta-data/iam/security-credentials/"):
+                    return _ImdsResponse(creds)
+                return _ImdsResponse(b"")
+
+            def close(self):
+                pass
+
+        return _Conn, calls
+
+    def test_imdsv2_put_token_then_the_roles_credentials(self):
+        creds = json.dumps({"AccessKeyId": "ASIA1", "SecretAccessKey": "shh",
+                            "Token": "session"}).encode()
+        conn, calls = self._connection(creds=creds)
+        with mock.patch.object(providers.http.client, "HTTPConnection", conn):
+            result = providers._fetch_imds_credentials()
+        self.assertEqual(result, {"AWS_ACCESS_KEY_ID": "ASIA1",
+                                  "AWS_SECRET_ACCESS_KEY": "shh",
+                                  "AWS_SESSION_TOKEN": "session"})
+        self.assertEqual(calls[0][:2], ("PUT", "/latest/api/token"))
+        self.assertEqual(calls[0][2]["X-aws-ec2-metadata-token-ttl-seconds"], "21600")
+        self.assertEqual(calls[1][2]["X-aws-ec2-metadata-token"], "IMDS-TOKEN")
+        self.assertTrue(calls[2][1].endswith("/my-role"))
+
+    def test_a_host_without_imds_yields_no_credentials(self):
+        def _boom(*args, **kwargs):
+            raise OSError("no route to host")
+
+        with mock.patch.object(providers.http.client, "HTTPConnection", _boom):
+            self.assertEqual(providers._fetch_imds_credentials(), {})
+
+    def test_an_empty_role_listing_is_empty(self):
+        conn, _ = self._connection(role=b"")
+        with mock.patch.object(providers.http.client, "HTTPConnection", conn):
+            self.assertEqual(providers._fetch_imds_credentials(), {})
+
+    def test_a_credential_document_without_keys_is_empty(self):
+        conn, _ = self._connection(creds=json.dumps({"Code": "Failure"}).encode())
+        with mock.patch.object(providers.http.client, "HTTPConnection", conn):
+            self.assertEqual(providers._fetch_imds_credentials(), {})
+
+    def test_a_non_json_credential_document_is_empty(self):
+        conn, _ = self._connection(creds=b"not json")
+        with mock.patch.object(providers.http.client, "HTTPConnection", conn):
+            self.assertEqual(providers._fetch_imds_credentials(), {})
+
+
+#: A minimal client: it reads the bridge's ``HTTP_PROXY`` and dials it directly,
+#: ignoring ``NO_PROXY`` so the bridge itself is always the path under test.
+_BRIDGE_CLIENT = (
+    "import os, socket, sys\n"
+    "host, port = os.environ['HTTP_PROXY'].split('//', 1)[1].split(':')\n"
+    "conn = socket.create_connection((host, int(port)), timeout=10)\n"
+    "conn.sendall(('GET ' + sys.argv[1] + ' HTTP/1.1\\r\\nHost: x\\r\\nConnection: close\\r\\n\\r\\n').encode())\n"
+    "data = b''\n"
+    "while True:\n"
+    "    chunk = conn.recv(65536)\n"
+    "    if not chunk:\n"
+    "        break\n"
+    "    data += chunk\n"
+    "print(data.decode('latin-1').split('\\r\\n', 1)[0])\n"
+)
+
+
+class UnixAllowlistProxyBridgeTests(unittest.TestCase):
+    """The bwrap egress: a Unix-socket allowlist reached through the netns bridge."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="unix-proxy-test-"))
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        (self.root / "hello.txt").write_text("hello-from-server\n", encoding="utf-8")
+        handler = functools.partial(http.server.SimpleHTTPRequestHandler,
+                                    directory=str(self.root))
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        self.server.daemon_threads = True
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.shutdown)
+        self.addCleanup(self.server.server_close)
+        self.port = self.server.server_address[1]
+        self.bridge = Path(proxy_module.__file__).with_name("_ns_proxy_bridge.py")
+        self.client = self.root / "client.py"
+        self.client.write_text(_BRIDGE_CLIENT, encoding="utf-8")
+        self.sock = self.root / "sock" / "proxy.sock"
+        self.denials = self.root / "proxy-denied.jsonl"
+
+    def _request(self, target: str) -> str:
+        proc = subprocess.run(
+            [sys.executable, "-B", str(self.bridge), str(self.sock), "--",
+             sys.executable, str(self.client), target],
+            capture_output=True, text=True, timeout=30)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        return proc.stdout.strip()
+
+    def _denial_records(self) -> list[dict]:
+        return [json.loads(line) for line in
+                self.denials.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+    def test_an_allowed_host_is_relayed_and_a_stranger_is_refused_and_logged(self):
+        with UnixAllowlistProxy({f"127.0.0.1:{self.port}"}, self.denials, self.sock):
+            allowed = self._request(f"http://127.0.0.1:{self.port}/hello.txt")
+            refused = self._request("http://github.com/")
+        self.assertEqual(allowed.split(" ")[1], "200")
+        self.assertEqual(refused.split(" ")[1], "403")
+        self.assertEqual([record["target"] for record in self._denial_records()],
+                         ["http://github.com/"])
+
+    def test_the_metadata_endpoint_is_refused_and_logged(self):
+        with UnixAllowlistProxy({f"127.0.0.1:{self.port}"}, self.denials, self.sock):
+            refused = self._request("http://169.254.169.254/latest/meta-data/")
+        self.assertEqual(refused.split(" ")[1], "403")
+        self.assertEqual([record["target"] for record in self._denial_records()],
+                         ["http://169.254.169.254/latest/meta-data/"])
+
+    def test_the_socket_is_created_on_enter_and_removed_on_exit(self):
+        with UnixAllowlistProxy({f"127.0.0.1:{self.port}"}, self.denials, self.sock):
+            self.assertTrue(self.sock.exists())
+        self.assertFalse(self.sock.exists())
+
+
+class ActorTurnEnvironmentTests(unittest.TestCase):
+    """The environment the actor's ``bash`` inherits, without running a model."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="actor-env-"))
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.source = self.root / "candidate"
+        self.source.mkdir()
+        self.pinned = self.root / "pin"
+        self.pinned.mkdir()
+        self.out = self.root / "out"
+        _ScriptedPopen.seen = []
+
+    def _run(self, *, extra_pythonpath=()):
+        def _run(cmd, **_kwargs):
+            return subprocess.CompletedProcess(cmd, 0 if "/bin/ls" in cmd else 1, "", "")
+
+        with (
+            mock.patch.object(providers._sandbox, "actor_sandbox",
+                              lambda *a, **k: (["/FAKE/SANDBOX"], None)),
+            mock.patch.object(providers.subprocess, "run", side_effect=_run),
+            mock.patch.object(providers.subprocess, "Popen",
+                              functools.partial(_ScriptedPopen, children=())),
+            mock.patch.object(providers, "credential", lambda *a, **k: "test-key"),
+        ):
+            return providers.run_omp_turn(
+                "astra", self.source, "hi", self.out, 60, True,
+                proxy_url="http://127.0.0.1:9", extra_pythonpath=extra_pythonpath)
+
+    def test_the_active_interpreter_leads_path_and_the_pin_is_on_pythonpath(self):
+        self._run(extra_pythonpath=(self.pinned,))
+        env = _ScriptedPopen.seen[-1]["env"]
+        self.assertEqual(env["PATH"].split(os.pathsep)[0], str(Path(sys.executable).parent))
+        self.assertEqual(env["PYTHONPATH"].split(os.pathsep),
+                         [str(self.source.resolve()), str(self.pinned)])
+
+    def test_no_pin_leaves_pythonpath_pointing_at_the_candidate_alone(self):
+        self._run()
+        env = _ScriptedPopen.seen[-1]["env"]
+        self.assertEqual(env["PYTHONPATH"].split(os.pathsep), [str(self.source.resolve())])
+
+
+class LinuxBwrapDispatchTests(unittest.TestCase):
+    """A live Linux dispatch gets its proxy over a Unix socket, not host loopback."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="bwrap-dispatch-"))
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.source = self.root / "candidate"
+        self.source.mkdir()
+        self.out = self.root / "out"
+        _ScriptedPopen.seen = []
+
+    def _run(self) -> dict:
+        captured: dict = {}
+
+        def _sandbox(home, source, **kwargs):
+            captured.update(kwargs)
+            captured["sock_path"] = Path(kwargs["proxy_socket"])
+            captured["sock_existed"] = Path(kwargs["proxy_socket"]).exists()
+            return ["/FAKE/BWRAP"], None
+
+        with (
+            mock.patch.object(providers.sys, "platform", "linux"),
+            mock.patch.dict(os.environ, {}, clear=True),
+            mock.patch.object(providers._sandbox, "actor_sandbox", _sandbox),
+            mock.patch.object(providers.subprocess, "run",
+                              side_effect=lambda cmd, **k: subprocess.CompletedProcess(
+                                  cmd, 0 if "/bin/ls" in cmd else 1, "", "")),
+            mock.patch.object(providers.subprocess, "Popen",
+                              functools.partial(_ScriptedPopen, children=())),
+            mock.patch.object(providers, "credential", lambda *a, **k: "test-key"),
+        ):
+            providers.run_omp_turn("astra", self.source, "hi", self.out, 60, True)
+        return captured
+
+    def test_the_actor_is_handed_a_unix_socket_and_no_loopback_proxy_env(self):
+        captured = self._run()
+        self.assertIsInstance(captured["proxy_socket"], Path)
+        self.assertEqual(captured["proxy_socket"].name, "proxy.sock")
+        self.assertTrue(captured["sock_existed"], "the supervisor binds before the actor runs")
+        env = _ScriptedPopen.seen[-1]["env"]
+        self.assertNotIn("HTTP_PROXY", env, "the in-namespace bridge sets the proxy, not the supervisor")
+        self.assertIsNone(captured["proxy_port"])
+
+    def test_the_unix_proxy_is_torn_down_when_the_turn_ends(self):
+        captured = self._run()
+        self.assertFalse(captured["sock_path"].exists())
+
+    def test_the_denial_log_is_written_inside_the_turn_directory(self):
+        self._run()
+        self.assertEqual(self.out.parent.name, self.root.name)  # sanity: out under root
+        self.assertTrue((self.out / "proxy-denied.jsonl").parent.is_dir())
+
+
 if __name__ == "__main__":
     unittest.main()

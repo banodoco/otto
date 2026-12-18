@@ -58,6 +58,19 @@ DARWIN_READ_ROOTS = (
     "/private/var/run",
 )
 
+# Read-only system roots a Linux actor needs to run at all, under bubblewrap.
+_LINUX_READ_ROOTS = (
+    "/usr",
+    "/bin",
+    "/lib",
+    "/lib64",
+    "/etc/ssl",
+    "/etc/hosts",
+    "/etc/nsswitch.conf",
+    "/etc/resolv.conf",
+    "/etc/ld.so.cache",
+)
+
 # Commands that reach the network from a bash tool.
 _GIT_NETWORK = re.compile(
     r"\bgit\b[^\n;|&]*(?:\b(?:fetch|clone|pull|push|ls-remote|remote|submodule)\b)"
@@ -80,7 +93,10 @@ def _sbpl_allow(op: str, paths: Sequence[Path | str]) -> str:
     return "(allow " + op + " " + " ".join(f"(subpath {json.dumps(str(p))})" for p in paths) + ")\n"
 
 
-def _darwin_actor(home: Path, source: Path, *, mode: str, live: bool, proxy_port: int | None) -> list[str]:
+def _darwin_actor(
+    home: Path, source: Path, *, mode: str, live: bool, proxy_port: int | None,
+    extra_pythonpath: Sequence[Path] = (),
+) -> list[str]:
     profile = (
         "(version 1)\n"
         "(allow default)\n"
@@ -95,6 +111,10 @@ def _darwin_actor(home: Path, source: Path, *, mode: str, live: bool, proxy_port
         source,
         home,
     ]
+    # A dispatch actor runs ``bash``: its interpreter and any pinned import root
+    # must be readable, or ``pytest`` is simply not there to run.
+    if mode == "dispatch":
+        roots += _interpreter_roots(extra_pythonpath)
     profile += _sbpl_allow("file-read-data", roots)
     profile += _sbpl_allow("file-write*", [source, home, "/dev/null", "/dev/tty"])
     profile += "(deny network-outbound)\n"
@@ -163,6 +183,58 @@ def _verify_internal_docker_network(docker: str, net: str) -> None:
         )
 
 
+def _linux_system_read_roots() -> list[Path]:
+    """The system and Bun roots a Linux actor needs to run at all."""
+    roots = [Path(root) for root in _LINUX_READ_ROOTS]
+    roots += [Path.home() / ".bun/bin", Path.home() / ".bun/install/global"]
+    return roots
+
+
+def _linux_actor_read_roots(extra_pythonpath: Sequence[Path] = ()) -> list[Path]:
+    """System, Bun and interpreter roots a Linux dispatch actor may read.
+
+    A dispatch actor runs ``bash``: the interpreter's own prefixes and any pinned
+    import root must be visible, or ``pytest`` is simply not there to run.
+    """
+    roots = _linux_system_read_roots() + _interpreter_roots(extra_pythonpath)
+    return list(dict.fromkeys(roots))
+
+
+def _bwrap_proxy_actor(
+    bwrap: str,
+    home: Path,
+    source: Path,
+    *,
+    proxy_socket: Path,
+    extra_pythonpath: Sequence[Path] = (),
+) -> list[str]:
+    """A live Linux dispatch, kernel-isolated to no route but the proxy socket.
+
+    ``--unshare-all`` drops the network namespace outright: the actor cannot
+    reach the host loopback, the public internet, ``github.com`` or the link-local
+    metadata endpoint by construction -- there is deliberately no ``--share-net``.
+    Its only egress is the Unix socket the supervisor bind-mounts in, which
+    ``_ns_proxy_bridge`` turns into a loopback HTTP proxy inside the namespace;
+    the real allowlist proxy is on the other end of that socket.
+    """
+    bridge = Path(__file__).with_name("_ns_proxy_bridge.py")
+    guard = [
+        bwrap, "--unshare-all", "--die-with-parent", "--new-session",
+        "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
+    ]
+    for path in _linux_actor_read_roots(extra_pythonpath):
+        if path.exists():
+            guard += ["--ro-bind", str(path), str(path)]
+    # The bridge is one stdlib file; mounting just it -- never Otto's checkout --
+    # keeps the candidate's own ``PYTHONPATH`` pure.
+    guard += ["--ro-bind", str(bridge), str(bridge)]
+    for path in (source, home, Path(proxy_socket).parent):
+        guard += ["--bind", str(path), str(path)]
+    guard += ["--chdir", str(source), "--"]
+    guard += [sys.executable, "-B", str(bridge), str(proxy_socket), "--"]
+    return guard
+
+
 def _linux_actor(
     home: Path,
     source: Path,
@@ -171,19 +243,34 @@ def _linux_actor(
     live: bool,
     proxy_port: int | None,
     names: Sequence[str],
+    proxy_socket: Path | None = None,
+    extra_pythonpath: Sequence[Path] = (),
 ) -> tuple[list[str], str | None]:
     image = _docker_image()
     if mode == "dispatch" and live:
-        network = os.environ.get("REPLAY_DISPATCH_NET", "")
-        if not image or not network or not proxy_port:
-            raise RuntimeError(
-                "Live dispatch mode on Linux requires enforced network isolation "
-                "(REPLAY_OMP_IMAGE + isolated proxy network); refusing unsandboxed --share-net"
-            )
-        # A declared network is not enough: it must also be internal, or the
-        # container has a direct route around the proxy.
-        _verify_internal_docker_network(shutil.which("docker") or "docker", network)
-        return _docker_actor(image, home, source, network=network, names=names)
+        if image:
+            network = os.environ.get("REPLAY_DISPATCH_NET", "")
+            if not network or not proxy_port:
+                raise RuntimeError(
+                    "Live dispatch mode on Linux requires enforced network isolation "
+                    "(REPLAY_OMP_IMAGE + isolated proxy network); refusing unsandboxed --share-net"
+                )
+            # A declared network is not enough: it must also be internal, or the
+            # container has a direct route around the proxy.
+            _verify_internal_docker_network(shutil.which("docker") or "docker", network)
+            return _docker_actor(image, home, source, network=network, names=names)
+        bwrap = shutil.which("bwrap")
+        if bwrap and proxy_socket is not None:
+            return _bwrap_proxy_actor(
+                bwrap, home, source,
+                proxy_socket=Path(proxy_socket), extra_pythonpath=extra_pythonpath,
+            ), None
+        # No enforced network is available: never silently share the host net.
+        raise RuntimeError(
+            "Live dispatch mode on Linux requires enforced network isolation "
+            "(bubblewrap with an allowlist proxy socket, or REPLAY_OMP_IMAGE + "
+            "isolated proxy network); refusing unsandboxed --share-net"
+        )
     if image:
         network = os.environ.get("REPLAY_DISPATCH_NET", "") if live else "none"
         return _docker_actor(image, home, source, network=network or "none", names=names)
@@ -198,14 +285,7 @@ def _linux_actor(
         # Replay mode has no bash and no rules; sharing the host network here is
         # the only way it can reach a provider, and it is never silent.
         guard.append("--share-net")
-    for path in map(
-        Path,
-        (
-            "/usr", "/bin", "/lib", "/lib64", "/etc/ssl", "/etc/hosts",
-            "/etc/nsswitch.conf", "/etc/resolv.conf", "/etc/ld.so.cache",
-            Path.home() / ".bun/bin", Path.home() / ".bun/install/global",
-        ),
-    ):
+    for path in _linux_system_read_roots():
         if path.exists():
             guard += ["--ro-bind", str(path), str(path)]
     for path in (source, home):
@@ -220,7 +300,9 @@ def actor_sandbox(
     live: bool,
     mode: str,
     proxy_port: int | None = None,
+    proxy_socket: Path | None = None,
     extra_env_names: tuple[str, ...] = (),
+    extra_pythonpath: Sequence[Path] = (),
 ) -> tuple[list[str], str | None]:
     """Build the containment prefix for one actor process.
 
@@ -229,21 +311,33 @@ def actor_sandbox(
     container.
 
     In ``mode="dispatch"`` with ``live=True`` the actor must be contained. macOS
-    reaches only ``localhost:<proxy_port>``; Linux requires an isolated Docker
-    network and otherwise raises rather than sharing the host network.
+    reaches only ``localhost:<proxy_port>``. Linux contains it either inside an
+    isolated Docker network (``REPLAY_OMP_IMAGE``) or, on the host, with
+    ``bwrap --unshare-all`` driving the ``proxy_socket`` through
+    ``_ns_proxy_bridge``; if neither is available it raises rather than sharing
+    the host network.
+
+    ``extra_pythonpath`` names dependency checkouts the actor's ``bash`` must be
+    able to import, so a ``pytest`` run finds them; ``sys.prefix`` and
+    ``sys.base_prefix`` are always readable for the same reason.
     """
     if mode not in ("dispatch", "replay"):
         raise ValueError(f"Unknown actor mode: {mode!r}")
     home, source = Path(home).resolve(), Path(source).resolve()
     if sys.platform == "linux":
         return _linux_actor(
-            home, source, mode=mode, live=live, proxy_port=proxy_port, names=extra_env_names
+            home, source, mode=mode, live=live, proxy_port=proxy_port,
+            names=extra_env_names, proxy_socket=proxy_socket,
+            extra_pythonpath=extra_pythonpath,
         )
     if sys.platform != "darwin":
         raise RuntimeError(f"Unsupported sandbox platform: {sys.platform}")
     if not Path("/usr/bin/sandbox-exec").is_file():
         raise RuntimeError("macOS actor containment requires /usr/bin/sandbox-exec")
-    return _darwin_actor(home, source, mode=mode, live=live, proxy_port=proxy_port), None
+    return _darwin_actor(
+        home, source, mode=mode, live=live, proxy_port=proxy_port,
+        extra_pythonpath=extra_pythonpath,
+    ), None
 
 
 def darwin_dispatch_profile(source: Path, home: Path, proxy_port: int) -> str:

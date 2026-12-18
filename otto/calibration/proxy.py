@@ -22,6 +22,7 @@ import http.client
 import json
 import select
 import socket
+import socketserver
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -276,4 +277,76 @@ class AllowlistProxy:
             thread.join(timeout=5)
 
 
-__all__ = ["AllowlistProxy", "split_host_port"]
+#: The same handler, served over a Unix domain socket. A ``bwrap --unshare-all``
+#: actor has no route to the host loopback at all, so an in-namespace bridge dials
+#: this socket instead and the allowlist, ``CONNECT``/HTTP relay and denial log all
+#: apply unchanged.
+class _UnixProxyServer(socketserver.ThreadingUnixStreamServer):
+    daemon_threads = True
+
+
+class UnixAllowlistProxy:
+    """Serve the allowlist proxy on a Unix domain socket for the ``with`` block.
+
+    Identical policy to :class:`AllowlistProxy` -- ``allowed_hosts``, the same
+    ``403`` denials and the same JSONL ``denial_log`` -- but the listener is a
+    filesystem socket rather than a loopback port. The isolated-network sandbox
+    that cannot reach ``127.0.0.1`` dials this ``socket_path`` through a tiny
+    in-namespace TCP-to-Unix bridge, so the policy is enforced in one place only.
+    """
+
+    def __init__(
+        self,
+        allowed_hosts: set[str],
+        denial_log: Path,
+        socket_path: Path,
+    ) -> None:
+        self._allowed = {entry.strip().lower() for entry in allowed_hosts if entry.strip()}
+        self._denial_log = Path(denial_log)
+        self._socket_path = Path(socket_path)
+        self._lock = threading.Lock()
+        self._server: _UnixProxyServer | None = None
+        self._thread: threading.Thread | None = None
+
+    @property
+    def path(self) -> Path:
+        return self._socket_path
+
+    def record(self, method: str, target: str, reason: str) -> None:
+        _record(self._denial_log, self._lock, method, target, reason)
+
+    def __enter__(self) -> "UnixAllowlistProxy":
+        self._socket_path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            self._socket_path.unlink()
+        except FileNotFoundError:
+            pass
+        server = _UnixProxyServer(str(self._socket_path), _Handler)
+        # ``BaseHTTPRequestHandler`` reads these for its (silenced) logging; a Unix
+        # server never sets them itself.
+        server.server_name = "localhost"  # type: ignore[attr-defined]
+        server.server_port = 0  # type: ignore[attr-defined]
+        server.allowed_hosts = self._allowed  # type: ignore[attr-defined]
+        server.record = self.record  # type: ignore[attr-defined]
+        self._server = server
+        self._thread = threading.Thread(
+            target=server.serve_forever, name="allowlist-proxy-unix", daemon=True
+        )
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        server, thread = self._server, self._thread
+        self._server = self._thread = None
+        if server is not None:
+            server.shutdown()
+            server.server_close()
+        if thread is not None:
+            thread.join(timeout=5)
+        try:
+            self._socket_path.unlink()
+        except FileNotFoundError:
+            pass
+
+
+__all__ = ["AllowlistProxy", "UnixAllowlistProxy", "split_host_port"]
