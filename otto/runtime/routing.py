@@ -46,9 +46,11 @@ The same module mirrors an OMP agents directory into a ``config.yml``:
 pins, plus ``task`` from ``defaults_by_role.worker``, into the ``modelRoles``
 block and leaves every other key untouched. Because those values become YAML
 lines, a route name or value carrying a control character is refused on load, a
-pinned rubric band the document omits is refused rather than skipped, a
-``modelRoles`` key written quoted is updated in place instead of a second
-unquoted key being appended, and a block naming one key twice is refused.
+pinned rubric band the document omits is refused rather than skipped, a value
+that would not read back as itself is written as a quoted scalar instead, a
+``modelRoles`` key written quoted — the parent key or a child — is updated in
+place instead of a second key being appended, and a file naming ``modelRoles``
+or one of its keys twice is refused.
 
 Standard library only (Python 3.11+); no YAML package is imported.
 """
@@ -182,20 +184,20 @@ def _strip_comment(text: str) -> str:
 def _value_text(text: str) -> str:
     """The value text with any trailing comment removed.
 
-    A quoted value keeps its quotes here; :func:`_scalar` checks the closing
-    quote and only then accepts the comment that may follow it.
+    A quoted value keeps its quotes here — and every ``#`` inside them:
+    :func:`_scalar` finds the closing quote first and only then accepts the
+    comment that may follow it.
     """
-    if text[:1] in ("'", '"'):
-        return text.strip()
-    return _strip_comment(text).strip()
+    stripped = text.lstrip()
+    if stripped[:1] in ("'", '"'):
+        return stripped
+    return _strip_comment(stripped).strip()
 
 
 def _scalar(text: str, line: int) -> object:
     """One scalar: a quoted string, ``true``/``false``, ``null`` or a bare word."""
-    value = _strip_comment(text).strip()
-    if value == "":
-        raise ValueError(f"expected a value at line {line}")
-    if value[0] in ("'", '"'):
+    value = text.strip()
+    if value[:1] in ("'", '"'):
         quote = value[0]
         end = _closing_quote(value, quote)
         if end is None:
@@ -205,6 +207,9 @@ def _scalar(text: str, line: int) -> object:
         if trailing:
             raise ValueError(f"unexpected text after a quoted scalar at line {line}: {trailing[:24]!r}")
         return inner.replace("''", "'") if quote == "'" else _unescape(inner, line)
+    value = _strip_comment(value).strip()
+    if value == "":
+        raise ValueError(f"expected a value at line {line}")
     if value in ("true", "True"):
         return True
     if value in ("false", "False"):
@@ -718,12 +723,13 @@ def _omp_agent_dir() -> Path:
 #: A ``model:`` line in an agent file's YAML frontmatter.
 _MODEL_LINE = re.compile(r"^model\s*:\s*(?P<rest>.*)$")
 
-#: The ``modelRoles:`` line of an OMP ``config.yml``.
-_MODEL_ROLES_LINE = re.compile(r"^(?P<indent>[ ]*)modelRoles[ ]*:[ ]*(?P<rest>.*)$")
+#: A ``modelRoles`` value that reads back as itself: no whitespace, no comment
+#: ``#``, no leading YAML indicator and no trailing ``:`` (which would open a
+#: mapping). Anything else is written as a JSON string instead.
+_BARE_CONFIG_VALUE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/@:+-]*(?<!:)")
 
-#: A ``modelRoles`` value that needs no quoting: one unbroken scalar whose
-#: ``:`` never has a space after it, so the line keeps a single reading.
-_BARE_CONFIG_VALUE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/@:+-]*$")
+#: Bare words YAML resolves to a boolean or null, never to the string itself.
+_CONFIG_LITERALS = frozenset({"true", "false", "null", "~", "yes", "no", "on", "off"})
 
 #: An ``@name`` reference inside a frontmatter ``model:`` value.
 _AT_REFERENCE = re.compile(r"@([A-Za-z0-9][A-Za-z0-9._+-]*)")
@@ -800,11 +806,16 @@ def _role_value(entry: Mapping) -> str:
 def _config_scalar(value: str, *, where: str) -> str:
     """One ``modelRoles`` value, safe to write as a single YAML line.
 
-    A value carrying a control character is refused; any value that would not
-    read back as one plain scalar is written double-quoted instead.
+    A value carrying a control character is refused. A value that would not
+    read back as itself — whitespace, a comment ``#``, a leading YAML
+    indicator, a trailing ``:`` that would open a mapping, or a bare boolean
+    or null word — is written as a JSON string instead, so the line keeps
+    exactly one reading.
     """
     _plain(value, where=where)
-    return value if _BARE_CONFIG_VALUE.match(value) else json.dumps(value)
+    if _BARE_CONFIG_VALUE.fullmatch(value) and value.lower() not in _CONFIG_LITERALS:
+        return value
+    return json.dumps(value)
 
 
 def _without_quotes(text: str) -> str:
@@ -815,31 +826,77 @@ def _without_quotes(text: str) -> str:
     return value
 
 
+def _is_model_roles_key(line: str) -> bool:
+    """True for a top-level ``modelRoles:`` line, bare or quoted."""
+    if line[:1] in (" ", "\t"):
+        return False
+    key, colon, _ = line.partition(":")
+    return bool(colon) and _without_quotes(key) == "modelRoles"
+
+
+def _config_value(text: str, line: int) -> str:
+    """The value of one ``modelRoles`` line, as the string it reads as.
+
+    The comment after a value is dropped only when it sits outside the quotes,
+    and a quoted value is decoded (``\\"``, ``\\n``, ``''``), so a value
+    written back by :func:`_config_scalar` compares equal to its original.
+    """
+    stripped = text.strip()
+    if stripped == "" or stripped.startswith("#"):
+        return ""
+    value = _scalar(text, line)
+    return "" if value is None else str(value)
+
+
+def _config_comment(text: str) -> str:
+    """The ``#`` comment that follows one ``modelRoles`` value, or ``""``.
+
+    A ``#`` inside a quoted value is part of that value, never a comment.
+    """
+    stripped = text.strip()
+    if stripped[:1] in ("'", '"'):
+        end = _closing_quote(stripped, stripped[0])
+        if end is None:
+            return ""
+        index = stripped.find("#", end + 1)
+        return "  " + stripped[index:].rstrip() if index != -1 else ""
+    index = text.find(" #")
+    return "  " + text[index + 1:].rstrip() if index != -1 else ""
+
+
 def _model_roles_block(lines: list[str]) -> tuple[int, int, int] | None:
-    """``(start, insert_at, indent)`` for the ``modelRoles:`` block, or ``None``."""
-    for index, line in enumerate(lines):
-        match = _MODEL_ROLES_LINE.match(line)
-        if match is None:
+    """``(start, insert_at, indent)`` for the top-level ``modelRoles`` block.
+
+    The parent key may be bare, double-quoted or single-quoted; all three are
+    the same key. A config that names that key more than once has no single
+    block to update, so it is refused outright.
+    """
+    starts = [index for index, line in enumerate(lines) if _is_model_roles_key(line)]
+    if not starts:
+        return None
+    if len(starts) > 1:
+        raise ValueError(
+            f"the OMP config names modelRoles twice (lines {starts[0] + 1} and "
+            f"{starts[1] + 1}); a YAML mapping may name each key once")
+    index = starts[0]
+    rest = _strip_comment(lines[index].partition(":")[2]).strip()
+    if rest:
+        raise ValueError(
+            f"modelRoles in the OMP config must be a block mapping, not {rest!r}")
+    parent = 0
+    child = None
+    last = index
+    for cursor in range(index + 1, len(lines)):
+        candidate = lines[cursor]
+        if not candidate.strip() or candidate.lstrip().startswith("#"):
             continue
-        rest = _strip_comment(match.group("rest")).strip()
-        if rest:
-            raise ValueError(
-                f"modelRoles in the OMP config must be a block mapping, not {rest!r}")
-        parent = len(match.group("indent"))
-        child = None
-        last = index
-        for cursor in range(index + 1, len(lines)):
-            candidate = lines[cursor]
-            if not candidate.strip() or candidate.lstrip().startswith("#"):
-                continue
-            depth = len(candidate) - len(candidate.lstrip(" "))
-            if depth <= parent:
-                break
-            if child is None:
-                child = depth
-            last = cursor
-        return index, last + 1, parent + 2 if child is None else child
-    return None
+        depth = len(candidate) - len(candidate.lstrip(" "))
+        if depth <= parent:
+            break
+        if child is None:
+            child = depth
+        last = cursor
+    return index, last + 1, parent + 2 if child is None else child
 
 
 def _apply_model_roles(text: str, managed: Mapping[str, str]) -> tuple[str, dict[str, str | None]]:
@@ -849,10 +906,13 @@ def _apply_model_roles(text: str, managed: Mapping[str, str]) -> tuple[str, dict
     exactly as it was; managed keys that are missing are added at the end of
     the block with the block's own indentation.
 
-    A key the operator wrote quoted (``"S": ...`` or ``'S': ...``) is the same
-    key as ``S``, so it is rewritten on its own line instead of a second ``S``
-    being appended; a block that names one key twice is refused outright,
-    because that file no longer parses as the mapping it looks like.
+    The parent key may be written bare (``modelRoles:``), double-quoted
+    (``"modelRoles":``) or single-quoted (``'modelRoles':``) — all three are
+    the same key, so the block is updated where it already is. A child key the
+    operator wrote quoted (``"S": ...``) is likewise the same key as ``S``, so
+    it is rewritten on its own line instead of a second ``S`` being appended.
+    A file that names ``modelRoles`` twice, or names one of its keys twice, is
+    refused outright: that file no longer parses as the mapping it looks like.
     """
     lines = text.splitlines()
     current: dict[str, str | None] = dict.fromkeys(managed)
@@ -881,20 +941,16 @@ def _apply_model_roles(text: str, managed: Mapping[str, str]) -> tuple[str, dict
         seen.add(key)
         if key in managed:
             present[key] = index
-            current[key] = _without_quotes(_strip_comment(rest))
+            current[key] = _config_value(rest, index + 1)
     added = []
     for key, value in managed.items():
         scalar = _config_scalar(value, where=f"modelRoles.{key}")
         if key not in present:
             added.append(f"{pad}{key}: {scalar}")
             continue
-        index = present[key]
-        comment = ""
-        rest = lines[index].partition(":")[2]
-        hash_index = rest.find("#")
-        if hash_index != -1:
-            comment = "  " + rest[hash_index:].rstrip()
-        lines[index] = f"{pad}{key}: {scalar}{comment}"
+        at = present[key]
+        lines[at] = (f"{pad}{key}: {scalar}"
+                     f"{_config_comment(lines[at].partition(':')[2])}")
     if added:
         lines[insert_at:insert_at] = added
     return "\n".join(lines) + "\n", current

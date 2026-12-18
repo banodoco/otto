@@ -7,9 +7,11 @@ never asserts a vendor model literal against core.
 from __future__ import annotations
 
 import contextlib
+import importlib.util
 import io
 import json
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -1000,6 +1002,126 @@ class SyncOmpTests(unittest.TestCase):
         self.assertEqual(result["routes"], ["S", "T"])
         for native in ("vision", "default", "advisor"):
             self.assertNotIn(native, result["managed"])
+
+
+#: A routing document whose one managed value is the string under test. The
+#: value is written exactly as :func:`json.dumps` escapes it, because a JSON
+#: string is also a YAML double-quoted scalar.
+ROUND_TRIP_ROUTING = """\
+default_route: N
+
+defaults_by_role:
+  worker: N
+
+routes:
+  N:
+    model: {model}
+"""
+
+
+def yaml_read(text: str) -> dict | None:
+    """``text`` as a real YAML parser reads it, or ``None`` without one.
+
+    The parse runs out of process on purpose: this suite must never import a
+    YAML package (see ``test_the_loader_needs_no_third_party_import``), so
+    PyYAML is only ever an independent second opinion on the emitted config.
+    """
+    if importlib.util.find_spec("yaml") is None:
+        return None
+    script = "import json, sys, yaml; print(json.dumps(yaml.safe_load(sys.stdin.read())))"
+    done = subprocess.run([sys.executable, "-c", script], input=text,
+                          capture_output=True, text=True, check=True)
+    return json.loads(done.stdout)
+
+
+class SyncOmpRoundTripTests(unittest.TestCase):
+    """A managed value YAML could misread still syncs with zero drift."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.agents = self.root / "agents"
+        self.agents.mkdir()
+        (self.agents / "astra.md").write_text(
+            '---\nname: astra\nmodel: ["@N"]\n---\n', encoding="utf-8")
+        self.config = self.root / "config.yml"
+        self.config.write_text("theme:\n  light: light\n", encoding="utf-8")
+        self.routing = self.route_for("local/n-model")
+
+    def route_for(self, model: str) -> Path:
+        """Write a routing document whose ``N`` route carries ``model``."""
+        return write_routing(self.root, ROUND_TRIP_ROUTING.format(model=json.dumps(model)))
+
+    def sync(self, **overrides):
+        kwargs = dict(path=self.routing, config=self.config, agents_dir=self.agents)
+        kwargs.update(overrides)
+        return sync_omp_config(**kwargs)
+
+    def check(self) -> int:
+        """The ``sync-omp --check`` exit code for the current fixtures."""
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            return routing_mod.main(["sync-omp", "--file", str(self.routing),
+                                     "--agents-dir", str(self.agents),
+                                     "--config", str(self.config), "--check"])
+
+    def assert_round_trips(self, model: str):
+        """Sync ``model``, then prove the line reads back and stays put."""
+        self.routing = self.route_for(model)
+        self.assertTrue(self.sync()["written"])
+        text = self.config.read_text(encoding="utf-8")
+        for key in ("N", "task"):
+            # The one scalar YAML always reads back as this exact string.
+            self.assertIn(f"  {key}: {json.dumps(model)}\n", text)
+            self.assertEqual(json.loads(json.dumps(model)), model)
+        parsed = yaml_read(text)
+        if parsed is not None:
+            self.assertEqual(parsed["modelRoles"], {"N": model, "task": model})
+        self.assertEqual(self.check(), 0)
+        second = self.sync()
+        self.assertEqual(second["drift"], [])
+        self.assertFalse(second["written"])
+        self.assertEqual(self.config.read_text(encoding="utf-8"), text)
+
+    def test_a_model_ending_in_a_colon_round_trips(self):
+        # Bare, `task: vendor/foo:` is not a YAML mapping value at all.
+        self.assert_round_trips("vendor/foo:")
+
+    def test_a_model_carrying_a_comment_marker_round_trips(self):
+        # Bare, YAML would read only `vendor/foo` and drop ` # bar`.
+        self.assert_round_trips("vendor/foo # bar")
+
+    def test_a_model_carrying_a_quote_round_trips(self):
+        self.assert_round_trips('vendor/foo"bar')
+
+    def test_a_quoted_model_roles_parent_key_is_updated_in_place(self):
+        for parent in ('"modelRoles"', "'modelRoles'"):
+            with self.subTest(parent=parent):
+                self.config.write_text(f"theme:\n  light: light\n{parent}:\n"
+                                       "  smol: local/smol-model\n"
+                                       "  N: local/stale-model\n", encoding="utf-8")
+                self.assertTrue(self.sync()["written"])
+                text = self.config.read_text(encoding="utf-8")
+                self.assertEqual(text.count("modelRoles"), 1, text)
+                self.assertIn(f"{parent}:\n", text)
+                self.assertIn("  N: local/n-model\n", text)
+                self.assertIn("  smol: local/smol-model\n", text)
+                self.assertIn("  task: local/n-model\n", text)
+                self.assertEqual(self.check(), 0)
+                second = self.sync()
+                self.assertEqual(second["drift"], [])
+                self.assertEqual(self.config.read_text(encoding="utf-8"), text)
+
+    def test_a_duplicate_model_roles_parent_key_is_refused(self):
+        duplicate = ('modelRoles:\n  N: local/a\n'
+                     '"modelRoles":\n  smol: local/b\n')
+        self.config.write_text(duplicate, encoding="utf-8")
+        with self.assertRaises(ValueError) as caught:
+            self.sync()
+        self.assertIn("modelRoles", str(caught.exception))
+        self.assertIn("twice", str(caught.exception))
+        self.assertEqual(self.config.read_text(encoding="utf-8"), duplicate)
 
 
 class RoutingValueGuardTests(unittest.TestCase):
