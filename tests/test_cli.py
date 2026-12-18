@@ -301,6 +301,14 @@ class CliTests(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertIn(command, words)
 
+    def test_help_describes_list_as_registered_checks(self):
+        status, stdout, stderr = self.invoke("--help")
+        self.assertEqual(status, 0)
+        self.assertEqual(stderr, "")
+        words = " ".join(stdout.split())
+        self.assertIn("list registered checks", words)
+        self.assertNotIn("list workspace contents", words)
+
     def test_nested_help(self):
         for group, children in (
             ("views", ("generate",)),

@@ -91,7 +91,7 @@ def _parser() -> argparse.ArgumentParser:
     upgrade_mode.add_argument("--preview", action="store_true", help="show all changes (default)")
     upgrade_mode.add_argument("--apply", metavar="PREVIEW_ID", help="apply this exact preview")
 
-    commands.add_parser("list", help="list workspace contents")
+    commands.add_parser("list", help="list registered checks")
     guidance = commands.add_parser("guidance", help="read packaged and local guidance")
     guidance_commands = guidance.add_subparsers(dest="guidance_command", required=True)
     guide_list = guidance_commands.add_parser("list", help="list source identities and provenance")

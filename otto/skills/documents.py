@@ -177,11 +177,24 @@ def parse_document(root: Path, path: Path, config: SkillConfig, *,
     if set(metadata) - {"description", "skill", "parent", "extends", "applies_to"}:
         raise ValueError("only description, optional skill, parent, extends and applies_to metadata are supported")
     description = metadata.get("description", "")
-    if (not description or len(description) > 240
-            or description != description.strip()
-            or not description.endswith((".", "!", "?"))
-            or any(char in description for char in "[]<>|\t\r\n")):
-        raise ValueError("description must be one plain-text sentence of at most 240 characters")
+    forbidden = next((char for char in description if char in "[]<>|\t\r\n"), None)
+    if not description:
+        reason = "empty"
+    elif len(description) > 240:
+        reason = "exceeds 240 characters"
+    elif description != description.strip():
+        reason = "leading or trailing whitespace"
+    elif not description.endswith((".", "!", "?")):
+        reason = "must end with '.', '!', or '?'"
+    elif forbidden is not None:
+        reason = f"contains forbidden character {forbidden!r}"
+    else:
+        reason = None
+    if reason is not None:
+        raise ValueError(
+            f"{(config.source_root / relative).as_posix()}: description must be one plain-text "
+            f"sentence of at most 240 characters ({reason})"
+        )
     flag = metadata.get("skill", "false")
     if flag not in ("true", "false"):
         raise ValueError("skill must be the literal boolean true or false")
