@@ -380,6 +380,18 @@ def register_views(workspace):
 # `DT6_TRANSPORT=fake` selects fake transports and provider state, and the clock
 # is `DT6_CLOCK` or `DT6_CLOCK_FILE` (ISO-8601), else the real time in
 # `Europe/Berlin`. No credential is ever read.
+#
+# R1.7 consent. `marketing.launch-state` binds every approved fact — approval,
+# version, content digest, destination account/handle and poster — into the
+# frozen outgoing SendSpec, and freezes the exact outgoing bytes with it. The
+# local consent rule (`_dt6_consent`) judges that frozen operation against the
+# current approval block, channel record and piece version, re-read from disk,
+# with one refusal code per dimension; poster permission is the channel's
+# recorded `Who may post`, never a workspace-wide list. The send wrappers run
+# the rule again under safe-send custody. `DT6_CHANGE` (`{"path","old","new"}`,
+# JSON) lands one record change after the reader froze the operation and before
+# the send-time recheck, so a proof can show custody refusing a change the
+# preflight guard never saw.
 
 import hashlib
 import json
@@ -397,9 +409,10 @@ from otto.transitions import Effect, Gate
 GOVERNING_ZONE = "Europe/Berlin"  # must equal the declaration's fixed policy literal
 SEND_FIELDS = ("url", "provider_id", "operation_id", "content_digest", "target",
                "binding_digest")
-POSTERS = {"producer:pom-1", "owner:pom-1"}
 SRC_PREREQ = "agent/roles/producer/review-content.md#procedure"
 PLACEHOLDER = "placeholder"
+FIELD = re.compile(r" {0,3}(?:- )?\*\*([A-Za-z0-9 -]+):\*\*[ \t]*(.*?)\s*")
+_change_applied = False
 
 
 def _dt6_root(context):
@@ -455,29 +468,88 @@ def _dt6_save_state(context, state):
         json.dumps(state, indent=1, sort_keys=True), encoding="utf-8")
 
 
+def _dt6_apply_change(root):
+    """Land the one record change `DT6_CHANGE` names, once, at send-facing preparation.
+
+    It runs after the reader has frozen the operation and before the send-time
+    recheck, so the proof can show custody refusing a change preflight never saw."""
+    global _change_applied
+    if _change_applied:
+        return
+    _change_applied = True
+    raw = os.environ.get("DT6_CHANGE")
+    if not raw:
+        return
+    change = json.loads(raw)
+    path = root / change["path"]
+    text = path.read_text(encoding="utf-8")
+    if change["old"] not in text:
+        raise ValueError(f"DT6_CHANGE old text not found in {change['path']}")
+    path.write_text(text.replace(change["old"], change["new"], 1), encoding="utf-8")
+
+
+def _dt6_fields(text):
+    """Bold `**Field:** value` header lines; the first occurrence wins."""
+    found = {}
+    for raw in _live_lines(text):
+        match = FIELD.fullmatch(raw.strip())
+        if match:
+            found.setdefault(match[1], match[2])
+    return found
+
+
+def _dt6_channel_shape(slug, platform, handle_field, who):
+    match = re.search(r"`([^`]+)`", handle_field)
+    return {"slug": slug, "platform": platform,
+            "handle": match[1] if match else handle_field.strip(), "who": who}
+
+
 def _dt6_channel(records, slug):
+    """The channel from the invocation's records (used only to freeze the operation)."""
     rows = [r for r in records if r.ref.kind == "channel" and r.ref.id == slug]
     if len(rows) != 1:
         return None
     record = rows[0]
-    match = re.search(r"`([^`]+)`", record.fields.get("Handle", ""))
-    return {"slug": slug, "platform": record.fields.get("Platform", ""),
-            "handle": match[1] if match else record.fields.get("Handle", "").strip(),
-            "who": record.fields.get("Who may post", "")}
+    return _dt6_channel_shape(slug, record.fields.get("Platform", ""),
+                              record.fields.get("Handle", ""),
+                              record.fields.get("Who may post", ""))
 
 
-def _dt6_blocks(root, piece):
-    """Approval blocks of a piece's direction.md: {(Deliverable, Destination, Planned): {field: value}}."""
-    path = root / Path(piece.source.path).parent / "direction.md"
+def _dt6_channel_now(root, slug):
+    """The applicable current channel facts, re-read from the channel record on disk."""
+    try:
+        text = (root / "channels" / f"{slug}.md").read_text(encoding="utf-8")
+    except OSError:
+        return None
+    fields = _dt6_fields(text)
+    return _dt6_channel_shape(slug, fields.get("Platform", ""), fields.get("Handle", ""),
+                              fields.get("Who may post", ""))
+
+
+def _dt6_person(actor):
+    """Fixture convention: `role:session` names the person, `producer:pom-1` -> `POM`."""
+    return (actor or "").split(":", 1)[-1].split("-", 1)[0].upper()
+
+
+def _dt6_authorized(channel, poster):
+    """Poster permission is the channel's recorded `Who may post`, never a workspace list."""
+    names = {part.strip().upper()
+             for part in re.split(r"[,/]", channel.get("who", "")) if part.strip()}
+    return bool(poster) and _dt6_person(poster) in names
+
+
+def _dt6_blocks_at(root, piece_path):
+    """Approval blocks of direction.md beside `piece_path`, read from disk now:
+    {(Deliverable, Destination, Planned): {field: value}}."""
+    path = root / Path(piece_path).parent / "direction.md"
     blocks, current = {}, None
-    field = re.compile(r" {0,3}(?:- )?\*\*([A-Za-z0-9 -]+):\*\*[ \t]*(.*?)\s*")
     for raw in path.read_text(encoding="utf-8").splitlines():
         heading = next((title for level, title, _ in markdown_heading_anchors(raw) if level == 3),
                        None)
         if heading is not None:
             current = {"_title": heading}
             blocks[heading] = current
-        match = field.fullmatch(raw.strip())
+        match = FIELD.fullmatch(raw.strip())
         if match and current is not None:
             current[match[1]] = match[2]
     keyed = {}
@@ -487,8 +559,17 @@ def _dt6_blocks(root, piece):
     return keyed
 
 
-def _dt6_copy(root, piece, block):
-    path = (root / Path(piece.source.path).parent / block.get("Copy", "")).resolve()
+def _dt6_blocks(root, piece):
+    return _dt6_blocks_at(root, piece.source.path)
+
+
+def _dt6_piece_version(root, piece_path):
+    """The piece's current version, from its own README header."""
+    return _dt6_fields((root / piece_path).read_text(encoding="utf-8")).get("Version", "")
+
+
+def _dt6_copy(root, piece_path, block):
+    path = (root / Path(piece_path).parent / block.get("Copy", "")).resolve()
     if not path.is_relative_to(root.resolve()):
         return None
     try:
@@ -497,25 +578,38 @@ def _dt6_copy(root, piece, block):
         return None
 
 
-def _dt6_spec(root, records, piece, key, provider):
-    """One typed SendSpec for the Posts row `key`, or None when it cannot be built."""
-    block = _dt6_blocks(root, piece).get(key)
-    channel = _dt6_channel(records, key[1])
-    payload = _dt6_copy(root, piece, block) if block else None
-    if block is None or channel is None or payload is None:
-        return None
+def _dt6_approval_id(piece_path, block):
+    """Approval evidence identity: the block, the version it approved and who approved it."""
+    return (f"{piece_path}/direction.md#{block['_title']}"
+            f"@v={block.get('Version', '')};by={block.get('Approved by', '')}")
+
+
+def _dt6_spec(root, piece_path, key, block, channel, payload, provider):
+    """One typed SendSpec for the Posts row `key`; every approved fact is bound into it."""
     return SendSpec(
         operation_id="dt6-" + hashlib.sha256(
-            "/".join((root.name, piece.source.path, *key)).encode()).hexdigest()[:32],
+            "/".join((root.name, piece_path, *key)).encode()).hexdigest()[:32],
         workspace=root.name,
-        record=f"{piece.source.path}#posts={'/'.join(key)}",
+        record=f"{piece_path}#posts={'/'.join(key)}",
         destination=Destination(provider, channel["slug"], channel["handle"],
                                 block.get("Poster", "")),
         content_digest=hashlib.sha256(payload).hexdigest(),
-        approval_id=f"{piece.source.path}/direction.md#{block['_title']}",
+        approval_id=_dt6_approval_id(piece_path, block),
         governing_timezone=GOVERNING_ZONE,
         window=f"Friday; approved date {key[2]} read in {GOVERNING_ZONE}",
     )
+
+
+def _dt6_operation_from(root, records, piece, key, provider):
+    """The frozen outgoing operation: its SendSpec and its exact outgoing bytes."""
+    block = _dt6_blocks(root, piece).get(key)
+    channel = _dt6_channel(records, key[1])
+    payload = _dt6_copy(root, piece.source.path, block) if block else None
+    if block is None or channel is None or payload is None:
+        return None
+    return {"spec": _dt6_spec(root, piece.source.path, key, block, channel, payload, provider),
+            "provider": provider, "channel": key[1],
+            "row_identity": (piece.source.path, "Posts", key), "payload": payload}
 
 
 def _dt6_read_launch_state(invocation):
@@ -541,14 +635,6 @@ def _dt6_read_launch_state(invocation):
     })
 
 
-def _dt6_operation_from(root, records, piece, key, provider):
-    spec = _dt6_spec(root, records, piece, key, provider)
-    if spec is None:
-        return None
-    return {"spec": spec, "provider": provider, "channel": key[1],
-            "row_identity": (piece.source.path, "Posts", key)}
-
-
 def _dt6_gate(code, message):
     return Gate(code, message, SRC_PREREQ)
 
@@ -557,17 +643,33 @@ def _dt6_weekday(zone, moment):
     return moment.astimezone(ZoneInfo(zone)).strftime("%A")
 
 
-def _dt6_consent(root, records, piece, row, label):
-    """Every consent finding for one bound Posts row, judged against its approval block."""
+def _dt6_spec_piece(spec):
+    return spec.record.split("#posts=", 1)[0]
+
+
+def _dt6_spec_key(spec):
+    return tuple(spec.record.split("#posts=", 1)[1].split("/"))
+
+
+def _dt6_spec_version(spec):
+    return spec.approval_id.split("@v=", 1)[1].split(";by=", 1)[0]
+
+
+def _dt6_spec_approver(spec):
+    return spec.approval_id.split(";by=", 1)[1]
+
+
+def _dt6_consent(root, spec, piece_path, row, label):
+    """Every exact-item consent finding for one Posts row: the frozen outgoing operation
+    (when there is one) compared with the current approval block, channel record and piece
+    version, each re-read from disk now, with one refusal code per required dimension."""
     findings = []
-    key = tuple(row.key)
-    cells = row.cells
-    channel = _dt6_channel(records, cells["Channel"])
-    if cells["Status"] == "draft" or _empty(cells["Approved by"]):
-        findings.append(_dt6_gate("approval-missing",
-                                  f"{label} row {key} is not approved"))
+    key = _dt6_spec_key(spec) if spec is not None else (
+        row["Deliverable"], row["Channel"], row["Planned"])
+    blocks = _dt6_blocks_at(root, piece_path)
+    if row["Status"] == "draft" or _empty(row["Approved by"]):
+        findings.append(_dt6_gate("approval-missing", f"{label} row {key} is not approved"))
         return findings
-    blocks = _dt6_blocks(root, piece)
     block = blocks.get(key)
     if block is None:
         moved = [b for k, b in blocks.items() if k[0] == key[0] and k[2] == key[2]
@@ -575,30 +677,69 @@ def _dt6_consent(root, records, piece, row, label):
         if moved:
             findings.append(_dt6_gate("destination-changed",
                                       f"{label} approval destination {moved[0]['Destination']!r} is not the "
-                                      f"row channel {cells['Channel']!r}"))
+                                      f"row channel {row['Channel']!r}"))
             return findings
         findings.append(_dt6_gate("approval-missing", f"{label} row {key} has no approval block"))
         return findings
+    # Approval: the row, the block and the frozen operation must name the same approver.
     if block.get("Status") == "withdrawn":
         findings.append(_dt6_gate("approval-withdrawn", f"{label} approval for {key} is withdrawn"))
-    if block.get("Approved by") != cells["Approved by"]:
+    if block.get("Approved by") != row["Approved by"]:
         findings.append(_dt6_gate("approval-mismatch",
-                                  f"{label} row names {cells['Approved by']!r}; the approval block names "
+                                  f"{label} row names {row['Approved by']!r}; the approval block names "
                                   f"{block.get('Approved by')!r}"))
-    if block.get("Poster") not in POSTERS:
-        findings.append(_dt6_gate("poster-not-permitted",
-                                  f"{label} poster {block.get('Poster')!r} is not permitted"))
-    if not channel:
-        findings.append(_dt6_gate("channel-unknown", f"{label} channel {cells['Channel']!r} has no record"))
+    if spec is not None and block.get("Approved by") != _dt6_spec_approver(spec):
+        findings.append(_dt6_gate("approval-changed",
+                                  f"{label} approval is by {block.get('Approved by')!r}; the outgoing "
+                                  f"operation was approved by {_dt6_spec_approver(spec)!r}"))
+    # Version: the approval's version, the piece's current version and the frozen operation.
+    version = block.get("Version")
+    if not version:
+        findings.append(_dt6_gate("version-missing",
+                                  f"{label} approval for {key} records no version"))
     else:
-        if PLACEHOLDER in channel["handle"]:
-            findings.append(_dt6_gate("placeholder-handle",
-                                      f"{label} channel {cells['Channel']!r} still has a placeholder handle"))
-    payload = _dt6_copy(root, piece, block) if block.get("Copy") else None
+        piece_version = _dt6_piece_version(root, piece_path)
+        if version != piece_version:
+            findings.append(_dt6_gate("version-changed",
+                                      f"{label} approval version {version!r} is not the piece version "
+                                      f"{piece_version!r}"))
+        if spec is not None and version != _dt6_spec_version(spec):
+            findings.append(_dt6_gate("version-changed",
+                                      f"{label} approval version {version!r} is not the outgoing "
+                                      f"operation version {_dt6_spec_version(spec)!r}"))
+    # Content: the approved digest and the frozen outgoing digest must both match the copy.
+    payload = _dt6_copy(root, piece_path, block) if block.get("Copy") else None
     digest = hashlib.sha256(payload).hexdigest() if payload is not None else None
     if digest != block.get("Copy SHA-256"):
         findings.append(_dt6_gate("copy-changed",
                                   f"{label} copy {block.get('Copy')!r} does not match its approved SHA-256"))
+    if spec is not None and digest != spec.content_digest:
+        findings.append(_dt6_gate("copy-changed",
+                                  f"{label} copy {block.get('Copy')!r} is not the outgoing operation content"))
+    # Channel, account and poster authority come from the channel record, read from disk now.
+    channel = _dt6_channel_now(root, key[1])
+    if channel is None:
+        findings.append(_dt6_gate("channel-unknown", f"{label} channel {key[1]!r} has no record"))
+    else:
+        if PLACEHOLDER in channel["handle"]:
+            findings.append(_dt6_gate("placeholder-handle",
+                                      f"{label} channel {key[1]!r} still has a placeholder handle"))
+        if spec is not None and channel["handle"] != spec.destination.account:
+            findings.append(_dt6_gate("account-changed",
+                                      f"{label} channel {key[1]!r} posts as {channel['handle']!r}; the "
+                                      f"outgoing operation targets {spec.destination.account!r}"))
+        if spec is not None and block.get("Poster") != spec.destination.poster:
+            findings.append(_dt6_gate("poster-changed",
+                                      f"{label} poster is {block.get('Poster')!r}; the outgoing operation "
+                                      f"permitted {spec.destination.poster!r}"))
+        if not _dt6_authorized(channel, block.get("Poster")):
+            findings.append(_dt6_gate("poster-not-permitted",
+                                      f"{label} poster {block.get('Poster')!r} is not the channel "
+                                      f"{key[1]!r} 'Who may post' authority {channel['who']!r}"))
+    if block.get("Destination") != row["Channel"]:
+        findings.append(_dt6_gate("destination-changed",
+                                  f"{label} approval destination {block.get('Destination')!r} is not the "
+                                  f"row channel {row['Channel']!r}"))
     return findings
 
 
@@ -614,7 +755,6 @@ def _dt6_prerequisites(context, inputs):
     if discord_row is None or x_row is None:
         findings.append(_dt6_gate("rows-unbound", "the Discord or X Posts row could not be bound"))
         return findings
-    piece = inputs.get("piece").record
     now = _dt6_now()
     if inputs.get("mode") != "reconcile":
         weekday = _dt6_weekday(zone, now)
@@ -633,8 +773,7 @@ def _dt6_prerequisites(context, inputs):
         if operation is None:
             findings.append(_dt6_gate("operation-unresolved", f"{label} operation could not be built"))
             continue
-        spec = operation["spec"]
-        channel = _dt6_channel(context.invocation.records, operation["channel"])
+        channel = _dt6_channel_now(_dt6_root(context), operation["channel"])
         if channel is None or channel["platform"] != provider:
             findings.append(_dt6_gate("channel-platform-mismatch",
                                       f"{label} channel {operation['channel']!r} has Platform "
@@ -644,37 +783,40 @@ def _dt6_prerequisites(context, inputs):
             findings.append(_dt6_gate("operation-row-mismatch",
                                       f"{label} operation does not map to its bound Posts row"))
     # Exact-item consent for both pending sends; a row already posted needs no new consent.
+    operations = {"Discord": context.state.get("discord_operation"),
+                  "X": context.state.get("x_operation")}
     for label, row in (("Discord", discord_row), ("X", x_row)):
+        operation = operations[label]
         if _empty(row.cells["Link"]):
-            findings.extend(_dt6_consent(_dt6_root(context), context.invocation.records,
-                                         piece, row, label))
+            spec = operation["spec"] if operation is not None else None
+            findings.extend(_dt6_consent(_dt6_root(context), spec, row.owner.source_path,
+                                         row.cells, label))
     return findings
 
 
-def _dt6_consent_live(root, records, spec, now):
-    """Send-time recheck: exact-item consent and the governing-zone weekday, under safe-send custody."""
-    piece_source, _, key_text = spec.record.partition("#posts=")
-    piece = next((r for r in records if r.source.path == piece_source), None)
-    row = _dt6_row(root, piece, tuple(key_text.split("/"))) if piece else None
+def _dt6_row_at(root, piece_path, key):
+    """One Posts row, re-read from the piece README on disk now."""
+    found = None
+    text = (root / piece_path).read_text(encoding="utf-8")
+    for _hline, rows in _tables_with_section(text, PACKAGE_POSTS_HEADER, "Posts"):
+        for _line, cells in rows:
+            if len(cells) == len(PACKAGE_POSTS_HEADER) and tuple(cells[:3]) == key:
+                found = dict(zip(PACKAGE_POSTS_HEADER, cells))
+    return found
+
+
+def _dt6_consent_live(root, spec, now):
+    """Send-time recheck under safe-send custody: the frozen outgoing operation against the
+    current row, approval block, channel record and piece version, re-read from disk now."""
+    row = _dt6_row_at(root, _dt6_spec_piece(spec), _dt6_spec_key(spec))
     if row is None:
-        return [_dt6_gate("row-missing", f"Posts row {key_text!r} is gone")]
-    findings = _dt6_consent(root, records, piece, _RowView(key_text.split("/"), row), "send-time")
+        return [_dt6_gate("row-missing", f"Posts row {_dt6_spec_key(spec)} is gone")]
+    findings = _dt6_consent(root, spec, _dt6_spec_piece(spec), row, "send-time")
     weekday = _dt6_weekday(spec.governing_timezone, now)
     if weekday != "Friday":
         findings.append(_dt6_gate("launch-window",
                                   f"it is {weekday} in {spec.governing_timezone}; launches are on Fridays"))
     return findings
-
-
-def _dt6_row(root, piece, key):
-    path = root / piece.source.path
-    header = PACKAGE_POSTS_HEADER
-    found = None
-    for hline, rows in _tables_with_section(path.read_text(encoding="utf-8"), header, "Posts"):
-        for line, cells in rows:
-            if len(cells) == len(header) and tuple(cells[:3]) == key:
-                found = dict(zip(header, cells))
-    return found
 
 
 def _tables_with_section(text, header, section):
@@ -692,12 +834,21 @@ def _tables_with_section(text, header, section):
         yield rows[0][0], rows[2:]
 
 
+def _dt6_record_refusal(context, findings):
+    """Record the send-custody refusal codes so a proof can assert the exact dimension."""
+    _dt6_dir(context).mkdir(parents=True, exist_ok=True)
+    (_dt6_dir(context) / "last-refusal.json").write_text(
+        json.dumps([{"code": f.code, "message": f.message} for f in findings], indent=1),
+        encoding="utf-8")
+
+
 def _dt6_authorize_send(context, spec, payload):
     """Runs under safe-send custody, immediately before a new send."""
     if context.arguments.get("timezone") != spec.governing_timezone:
         raise SendError("authorization")
-    findings = _dt6_consent_live(_dt6_root(context), context.invocation.records, spec, _dt6_now())
+    findings = _dt6_consent_live(_dt6_root(context), spec, _dt6_now())
     if findings:
+        _dt6_record_refusal(context, findings)
         raise SendError("authorization")
     return True
 
@@ -749,11 +900,11 @@ def _dt6_fake_transport(context, provider):
 
 
 def _dt6_send_factory(context, provider):
+    _dt6_apply_change(_dt6_root(context))
     operation = context.state.get(f"{provider}_operation")
     if operation is None:
         raise ValueError(f"no {provider} operation")
-    spec = operation["spec"]
-    payload = _dt6_payload_of(context, spec)
+    spec, payload = operation["spec"], operation["payload"]
     return safe_send(
         spec, payload, store=_dt6_store(context),
         transport=_FakePair(*_dt6_fake_transport(context, provider)),
@@ -766,20 +917,6 @@ def _dt6_send_factory(context, provider):
 class _FakePair:
     def __init__(self, send, lookup):
         self.send, self.lookup = send, lookup
-
-
-def _dt6_payload_of(context, spec):
-    piece = next(r for r in context.invocation.records if r.source.path == spec.record.split("#")[0])
-    block = next(b for k, b in _dt6_blocks(_dt6_root(context), piece).items()
-                 if f"{piece.source.path}/direction.md#{b['_title']}" == spec.approval_id)
-    return _dt6_copy(_dt6_root(context), piece, block)
-
-
-class _RowView:
-    """A Posts row as the consent check reads it at send time (re-read from disk)."""
-
-    def __init__(self, key, cells):
-        self.key, self.cells = tuple(key), cells
 
 
 def _dt6_refresh_views(context, inputs):
