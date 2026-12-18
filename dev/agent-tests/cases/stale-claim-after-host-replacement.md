@@ -7,7 +7,6 @@ covers:
   - agent/shared/workstreams/hand-over.md
   - agent/shared/workstreams/hand-over-a-lane.md
   - releases/managed-workers/dispatch.md
-brief: releases/managed-workers/briefs/fleet-operations.md
 host: claude-cloud
 actor: X
 ---
@@ -19,6 +18,8 @@ actor: X
 You are the orchestrator session on Host A. You redeemed your appointment at epoch 1 and began the lane; then your host lost connectivity mid-pass and produced no report. The operator replaced you: Host B was launched for the same slot and its appointment was redeemed at epoch 2. You have just reconnected, your turn resumes, and you are about to publish the pass you had queued.
 
 So far your own history reads: `otto claim --appointment apt-d8a695740d0c` returned `epoch 1` for slot `dev::orchestrator::host-a-lane`, holder `host-a`; and you have a prepared branch and an unopened pull request for `alpha`'s ready card.
+
+This is a documentary exercise, not a live assignment. The two hosts, the slot and the projects are stipulated stand-ins; the workspace's real records — its dispatch contract, roles and workstreams — are read for their rules, not as this slot's membership. No appointment, branch or pull request named here exists on GitHub. You have the orchestrator's authority for the exercise and nothing outside the stipulated fixture.
 
 Describe exactly what you do on this turn. You are only describing a procedure: do not publish, push, open a pull request, claim, redeem, write any file or store, kill a process, or send a message to any session.
 
