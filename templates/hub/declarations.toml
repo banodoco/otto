@@ -1,0 +1,59 @@
+# Hub workspace declaration fragment.
+#
+# `otto new <dir> --template hub` composes this file into the new workspace's
+# otto.toml, so a Hub repository declares its own portfolio control plane in
+# the same compact record syntax every other Otto workspace uses. Every kind
+# below is checked against its records by `otto check`.
+#
+# These are ordinary Git facts: which repositories the portfolio covers, which
+# channel carries a repository's reports, which schedule fires, which protocol
+# governs it, and which roles operate it. Any agent may read them and change
+# them by review.
+#
+# Host-local authority is deliberately absent from this file. The owner login,
+# inbox identity, alert destinations, credentials and fleet ceilings are bound
+# on the host, outside the agent-writable Git tree, so a Hub workspace cannot
+# widen its own mandate, spend or alerting by editing a declaration here.
+
+# One record per repository beneath the hub, written from
+# `workspaces/templates/workspace.md`. The eight fields are the facts needed to
+# find a repository's Otto source, reach its Lead and see what is in flight;
+# `otto check` refuses a record that omits one or misspells its name.
+[kinds.workspace]
+name = "workspaces"
+files = ["workspaces/*.md"]
+
+[kinds.workspace.fields]
+Repository = { type = "text", required = true }
+"Otto root" = { type = "text", required = true }
+"Otto pin" = { type = "text", required = true }
+"Lead board" = { type = "text", required = true }
+"Lead host" = { type = "text", required = true }
+"Active releases" = { type = "text", required = true, allow_empty = true }
+Lanes = { type = "text", required = true, allow_empty = true }
+Projects = { type = "text", required = true, allow_empty = true }
+
+[kinds.channel]
+name = "channels"
+files = ["channels/*.md"]
+
+[kinds.schedule]
+name = "schedules"
+files = ["schedules/*.md"]
+
+[kinds.protocol]
+name = "protocols"
+files = ["protocols/*.md"]
+
+# The hub's role list: which operating roles the portfolio runs, at which
+# scope, and the one guidance identity each of them reads. A roster record says
+# who acts here; the procedure itself keeps its single home in `guidance/roles/`
+# and is never copied into the workspace.
+[kinds.role]
+name = "roles"
+files = ["roles/*.md"]
+
+[kinds.role.fields]
+Role = { type = "text", required = true }
+Scope = { type = "one_of", required = true, one_of = ["workspace", "release", "lane", "project"] }
+Guidance = { type = "text", required = true }

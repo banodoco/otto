@@ -275,14 +275,14 @@ class FoundationAcceptanceTests(unittest.TestCase):
                     common = [row for row in rows if row["origin"] == "otto"]
                     self.assertEqual({row["id"] for row in common if row["kind"] == "role"},
                                      {"otto:roles/" + role for role in
-                                      ("leader", "orchestrator", "manager", "worker")})
+                                      ("chairman", "leader", "orchestrator", "manager", "worker")})
                     for row in common:
                         self.assertEqual(row["package_version"], __version__)
                         self.assertIsNone(row["verified_commit"])
                         path = assets / row["path"]
                         self.assertEqual(path.read_bytes(), (candidate / row["path"]).read_bytes())
                         self.assertEqual(row["content_sha256"], hashlib.sha256(path.read_bytes()).hexdigest())
-                    for role in ("leader", "orchestrator", "manager", "worker"):
+                    for role in ("chairman", "leader", "orchestrator", "manager", "worker"):
                         role_id = "otto:roles/" + role
                         self.assertEqual(read(root, role_id), json.loads(from_source(
                             root, "guidance", "show", role_id, "--json").stdout))

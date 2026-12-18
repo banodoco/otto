@@ -1332,12 +1332,39 @@ _SOFTWARE_V1 = OrganisationTemplate(
     declarations=("templates/delivery/declarations.toml",),
     copies=(("templates/delivery/delivery.toml", "pipelines/delivery.toml"),),
 )
+# The portfolio hub. A Hub workspace is the control plane for many
+# repositories: it declares which workspaces exist, which channel carries a
+# workspace's reports, which schedule fires, which protocol governs it and
+# which role list operates it, so oversight is read from declarations instead
+# of reconstructed from memory. Each workspace record carries the repository's
+# Otto root and pin, its Lead board and host, and what it has in flight.
+# It binds the same project manifests as the other operational templates and
+# inherits the packaged guidance, but ships no delivery pipeline and copies no
+# host binding: the owner login, inbox identity, alert destinations,
+# credentials and fleet ceilings stay on the host, outside the agent-writable
+# workspace.
+_HUB_ROLES = ("chairman", "leader", "orchestrator", "manager", "worker")
+_HUB_V1 = OrganisationTemplate(
+    version="1",
+    project_templates=("standard", "loop"),
+    starter_paths=_PROJECTS_V1.starter_paths,
+    documents=("guidance/**/*.md", "templates/hub/*", "templates/hub/roles/*"),
+    replaceable=_PROJECTS_V1.replaceable,
+    declarations=("templates/hub/declarations.toml",),
+    # The record template and the role list are the two authored sources a Hub
+    # workspace owns; each is written verbatim and names its guidance home.
+    copies=(("templates/hub/workspace.md", "workspaces/templates/workspace.md"),
+            *((f"templates/hub/roles/{role}.md", f"roles/{role}.md")
+              for role in _HUB_ROLES)),
+)
 ORGANISATION_CATALOGUE = MappingProxyType({"projects": _PROJECTS_V1,
-                                           "software": _SOFTWARE_V1})
+                                           "software": _SOFTWARE_V1,
+                                           "hub": _HUB_V1})
 # Only known, shipped descriptions can interpret an earlier pin. Old package
 # bytes may be supplied for comparison, never as executable catalogue code.
 _HISTORICAL_ENTRIES = MappingProxyType({("projects", "1"): _PROJECTS_V1,
-                                        ("software", "1"): _SOFTWARE_V1})
+                                        ("software", "1"): _SOFTWARE_V1,
+                                        ("hub", "1"): _HUB_V1})
 _STARTER_ROOT = Path(__file__).resolve().parent / "starter"
 _BASE_PATHS = (".gitignore", "otto.toml", "README.md", "agent/start.md",
                "agent/stand-up.md", "gaps/templates/gap.md", "vision.md")
