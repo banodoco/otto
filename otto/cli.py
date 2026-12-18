@@ -199,6 +199,9 @@ def _parser() -> argparse.ArgumentParser:
                             metavar="ISSUE:COMMENT_ID",
                             help="pre-launch watermark for one segment; repeatable")
     board_read.add_argument("--json", action="store_true")
+    board_read.add_argument("--tail", type=int, default=0, metavar="K",
+                            help="show only the last K board messages, with a proposed scan that "
+                                 "re-reads exactly that tail (0 shows every message)")
 
     board_watch = board_commands.add_parser(
         "watch", help="perform one journalled watch poll; schedule subsequent polls at configured slots")
@@ -2118,6 +2121,28 @@ def _board_marks(values) -> dict:
     return marks
 
 
+def _tail_view(result, tail: int):
+    """The last `tail` messages with the cursor that re-reads exactly that tail.
+
+    Cropping to a tail never advances a segment cursor past comments the caller
+    was not shown: every segment the tail reaches proposes the comment immediately
+    before its first retained message, so saving this scan re-reads the tail and
+    nothing else. Segments the tail never reaches keep their fully observed
+    position, so already-consumed history is never re-delivered. `tail <= 0`
+    returns the read unchanged.
+    """
+    if tail <= 0:
+        return result.messages, result.proposed_scan
+    messages = result.messages[-tail:]
+    proposed = dict(result.proposed_scan)
+    reached = set()
+    for message in messages:
+        if message.segment_issue not in reached:
+            reached.add(message.segment_issue)
+            proposed[message.segment_issue] = message.comment_id - 1
+    return messages, proposed
+
+
 def _board_post(args) -> int:
     from . import boards
     from .boards import parse_message, post_message
@@ -2187,15 +2212,18 @@ def _board_command(args) -> int:
     policy = {"extra_types": extra_types, "actionable_types": args.actionable_type,
               "trusted_authors": args.trusted_author}
     if args.board_command == "read":
+        if args.tail < 0:
+            raise ValueError("--tail must be zero or greater")
         result = boards.read_board(
             reader, repository=args.repo, root_issue=args.issue, run=args.run,
             logical_board=args.board, recipient_role=args.recipient_role,
             recipient_session=args.to_session,
             scan=_board_marks(args.scan), watermark=_board_marks(args.watermark), **policy)
+        messages, proposed_scan = _tail_view(result, args.tail)
         if args.json:
             print(json.dumps({
                 "segments": list(result.segments),
-                "proposed_scan": {str(k): v for k, v in result.proposed_scan.items()},
+                "proposed_scan": {str(k): v for k, v in proposed_scan.items()},
                 "complete": result.complete, "coverage": result.coverage,
                 "cache": result.cache_stats,
                 "messages": [{
@@ -2206,9 +2234,9 @@ def _board_command(args) -> int:
                     "provenance": m.provenance.to_dict() if m.provenance else None,
                     "logical_id": m.logical_id,
                     "type": m.message.message_type if m.message else None,
-                } for m in result.messages]}, sort_keys=True))
+                } for m in messages]}, sort_keys=True))
         else:
-            for m in result.messages:
+            for m in messages:
                 kind = m.message.message_type if m.message else "unparsed"
                 print(f"#{m.comment_id} issue {m.segment_issue} {m.classification} "
                       f"{kind} {m.logical_id or '-'}: {m.reason}")
@@ -2217,7 +2245,7 @@ def _board_command(args) -> int:
                           f"created_at={m.provenance.created_at}; updated_at={m.provenance.updated_at}; "
                           f"sha256={m.provenance.digest}")
                 print(m.body, end="\n" if not m.body.endswith("\n") else "")
-            scan = " ".join(f"{k}:{v}" for k, v in sorted(result.proposed_scan.items()))
+            scan = " ".join(f"{k}:{v}" for k, v in sorted(proposed_scan.items()))
             print(f"proposed scan: {scan or '(none)'}")
             print(f"cache: requests={result.cache_stats['requests']} "
                   f"hits={result.cache_stats['cache_hits']} "
