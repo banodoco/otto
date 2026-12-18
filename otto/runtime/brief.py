@@ -194,9 +194,14 @@ DEFAULT_COMMANDS: dict[str, str] = {
     "rollup": "otto progress --group-by lane",
     "digest": "otto lead-digest",
     "schedule_add": (
+        # Two spellings for the same check-in: the central relay scheduler, and
+        # the host's own OS-backed timer on Linux / AWS EC2 (`otto schedule`).
         "relay-cli schedule add --name {name} --type interval --schedule {cadence} "
         '--action shell --command "relay-cli lead-digest --workspace {workspace} '
         '--hours 3 --sync" --notify-on always'
+        "\n"
+        "otto schedule add --name {name} --interval {cadence} --command "
+        '"otto lead-digest --workspace {workspace} --hours 3 --sync"'
     ),
 }
 
@@ -900,13 +905,18 @@ LANE_RUN_MODES: tuple[str, ...] = (
 CONDITION_SECTIONS: tuple[str, ...] = ("Cut line", "Joins")
 
 #: Why a durable check-in cannot be an in-session ``/schedule`` on a cloud
-#: worker: ``omp -p`` runs one print-mode pass with ``--no-session`` and
-#: ``--no-extensions``, so there is no interactive session to hold the task.
+#: worker, and the two durable homes that replace it: the central relay
+#: scheduler, or the host's own OS-backed timer on Linux / AWS EC2.
 SCHEDULE_DURABILITY_NOTE = (
     "AWS EC2 `omp -p` workers run with `--no-session --no-extensions`: there is "
     "no interactive session, so they do NOT support the in-session `/schedule` "
     "command. Durable 3h check-ins MUST live on the central scheduler above, "
-    "which keeps firing across session and host restarts."
+    "which keeps firing across session and host restarts. On a Linux or AWS EC2 "
+    "host Otto can also install the same check-in natively — "
+    "`otto schedule add --name <schedule> --interval 3h --command '<digest>'` "
+    "writes a `systemd --user` timer (or a managed `flock`-wrapped cron entry) "
+    "that survives logout and reboot, needs no root and no relay, and reports "
+    "its state through `otto schedule doctor`."
 )
 
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
@@ -1240,13 +1250,15 @@ def render_lead_rubric(rubric: LeadRubric, *, schedule_template: str | None = No
               or ["  - (none recorded)"])
     lines += [
         "",
-        "### (f) Durable 3h check-in — the central scheduler",
+        "### (f) Durable 3h check-in — central scheduler or this host's own timer",
         "",
-        "Install the Lead's durable check-in exactly once, on the central scheduler:",
+        "Install the Lead's durable check-in exactly once: on the central "
+        "scheduler, or natively on a Linux / AWS EC2 host.",
         "",
         "```text",
         rubric.schedule_command(schedule_template),
         f"relay-cli schedule list   # confirm `{rubric.schedule_name}` is listed",
+        "otto schedule list        # Linux/EC2: confirm the native timer is installed",
         "```",
         "",
         f"  {SCHEDULE_DURABILITY_NOTE}",
