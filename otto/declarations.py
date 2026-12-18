@@ -22,14 +22,14 @@ from .config import DeclarationSourceMap, Workspace, _path_reason, read_declarat
 from .ids import LocatedError, SourceLocation
 from .records import _live_lines, load_records
 from .templates import _tables, _task_cell
-from .transitions import Decision, Effect, Gate, Guard, Receipt
+from .transitions import Decision, Effect, Gate, Guard, OverrideRecord, Receipt
 
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 _RULE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 _STATE_PATH = re.compile(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*")
 TOP_KEYS = {"version", "name", "description", "arguments", "state",
             "bindings", "authority", "guards", "effects"}
-GUARD_BUILTINS = {"field-in", "field-present", "actor-allowed"}
+GUARD_BUILTINS = {"field-in", "field-present", "actor-allowed", "path-exists"}
 EFFECT_BUILTINS = {"set-field", "update-row", "append-row", "tick-row",
                    "record-template", "board-issue", "board-comment",
                    "refresh-views"}
@@ -287,6 +287,7 @@ def _validate_inputs(inputs, key, fail, **ctx):
 
 
 def _parse_declaration(data, source: DeclarationSourceMap, stem: str, rel: str):
+    from . import builtins as _builtins
     v = _Validator(source, stem)
     fail = v.fail
     if not isinstance(data, dict):
@@ -380,6 +381,8 @@ def _parse_declaration(data, source: DeclarationSourceMap, stem: str, rel: str):
         arguments.append(entry)
     if sorted(positions) != list(range(1, len(positions) + 1)):
         fail(("arguments",), "positional arguments must be contiguous from 1")
+    arg_specs = {a["name"]: a for a in arguments
+                 if isinstance(a.get("name"), str)}
     # state
     reader = None
     if "state" in data:
@@ -472,13 +475,15 @@ def _parse_declaration(data, source: DeclarationSourceMap, stem: str, rel: str):
     raw_guards = data.get("guards", [])
     guards = []
     guard_ids: set[str] = set()
+    override_args: set[str] = set()
     if not isinstance(raw_guards, list):
         fail(("guards",), "guards must be an array")
         raw_guards = []
     for i, entry in enumerate(raw_guards):
         key = ("guards", i)
         entry = v.table(entry, key, {"id", "builtin", "rule", "check", "inputs",
-                                     "context", "source", "satisfied_by"}, ("id", "source"))
+                                     "context", "source", "satisfied_by",
+                                     "override"}, ("id", "source"))
         gid = entry.get("id")
         if not isinstance(gid, str) or not _NAME.fullmatch(gid or ""):
             fail(key + ("id",), f"invalid guard id {gid!r}")
@@ -504,6 +509,12 @@ def _parse_declaration(data, source: DeclarationSourceMap, stem: str, rel: str):
                     fail(key + ("satisfied_by",), f"invalid decision reader name {nm!r}")
         _validate_inputs(entry.get("inputs"), key + ("inputs",), fail, args=arg_names,
                          bindings=binding_names, allow_result=False)
+        if entry.get("builtin") == "path-exists":
+            _validate_path_exists_inputs(entry.get("inputs"), key + ("inputs",),
+                                         fail, binding_by_name)
+        if "override" in entry:
+            _validate_guard_override(v, entry, key, arg_specs, override_args,
+                                     _builtins)
         if "context" in entry and isinstance(entry["context"], dict):
             for cname, cval in entry["context"].items():
                 if cname not in ("base", "event", "body_file"):
@@ -525,7 +536,7 @@ def _parse_declaration(data, source: DeclarationSourceMap, stem: str, rel: str):
     for i, entry in enumerate(raw_effects):
         key = ("effects", i)
         entry = v.table(entry, key, {"id", "builtin", "rule", "inputs", "purpose",
-                                     "record", "requires"}, ("id",))
+                                     "record", "requires", "list_join"}, ("id",))
         eid = entry.get("id")
         if not isinstance(eid, str) or not _NAME.fullmatch(eid or ""):
             fail(key + ("id",), f"invalid effect id {eid!r}")
@@ -536,6 +547,16 @@ def _parse_declaration(data, source: DeclarationSourceMap, stem: str, rel: str):
             fail(key, "effect requires exactly one of builtin or rule")
         if "builtin" in entry and entry["builtin"] not in EFFECT_BUILTINS:
             fail(key + ("builtin",), f"unknown effect builtin {entry['builtin']!r}")
+        if "list_join" in entry:
+            lj = entry["list_join"]
+            if entry.get("builtin") not in _builtins.LIST_JOIN_EFFECTS:
+                fail(key + ("list_join",),
+                     "list_join is allowed only on a data-writing builtin")
+            elif not isinstance(lj, str) or lj not in _builtins.LIST_JOIN_POLICIES:
+                fail(key + ("list_join",), f"unknown list_join policy {lj!r}")
+            elif lj == "newline" and entry.get("builtin") != "record-template":
+                fail(key + ("list_join",),
+                     "the 'newline' policy is allowed only on record-template")
         if "rule" in entry and (not isinstance(entry["rule"], str) or not _RULE_NAME.fullmatch(entry["rule"])):
             fail(key + ("rule",), f"invalid rule name {entry['rule']!r}")
         if "purpose" in entry and entry["purpose"] != "fix":
@@ -654,6 +675,89 @@ def _validate_append_inputs(inputs, key, fail, binding_by_name, ctx):
         for fname, fval in row.items():
             _validate_valueref(fval, key + ("row", fname), fail, args=ctx["args"],
                                bindings=set(ctx["bindings"]), effects=(), allow_result=False)
+
+
+def _validate_path_exists_inputs(inputs, key, fail, binding_by_name):
+    """Path-exists-specific shape on top of the generic input validation."""
+    if not isinstance(inputs, dict):
+        fail(key, "path-exists inputs must be a table")
+        return
+    for nm in inputs:
+        if nm not in {"path", "base", "record", "allow_dir"}:
+            fail(key + (nm,), f"unknown path-exists input {nm!r}")
+    if "path" not in inputs:
+        fail(key, "path-exists requires input 'path'")
+    base = inputs.get("base")
+    base_value = (base.get("literal")
+                  if isinstance(base, dict) and set(base) == {"literal"} else None)
+    if base is not None and base_value not in ("root", "record"):
+        fail(key + ("base",), "path-exists base must be the literal 'root' or 'record'")
+    if base_value == "record":
+        if "record" not in inputs:
+            fail(key, "path-exists base 'record' requires input 'record'")
+    elif "record" in inputs:
+        fail(key + ("record",), "path-exists record is allowed only when base is 'record'")
+    if "record" in inputs:
+        rec = inputs["record"]
+        if isinstance(rec, dict) and set(rec) == {"binding"}:
+            target = binding_by_name.get(rec["binding"])
+            if target is None or target.get("kind") != "record":
+                fail(key + ("record",), "path-exists record must name a record binding")
+        else:
+            fail(key + ("record",), "path-exists record must be a binding reference")
+    if "allow_dir" in inputs:
+        ad = inputs["allow_dir"]
+        if not (isinstance(ad, dict) and set(ad) == {"literal"}
+                and isinstance(ad["literal"], bool)):
+            fail(key + ("allow_dir",), "path-exists allow_dir must be a literal boolean")
+
+
+def _validate_guard_override(v, entry, key, arg_specs, override_args, builtins_module):
+    """Validate one optional ``[guards.override]`` against its guard and args."""
+    fail = v.fail
+    okey = key + ("override",)
+    ov = v.table(entry["override"], okey, {"arg", "min_length", "codes"},
+                 ("arg", "min_length", "codes"))
+    builtin = entry.get("builtin")
+    overridable = builtins_module.OVERRIDABLE_GUARD_CODES
+    if builtin not in overridable:
+        label = builtin or entry.get("rule") or entry.get("check")
+        fail(okey, f"override is not allowed on guard {label!r}")
+        return
+    allowed_codes = overridable[builtin]
+    arg = ov.get("arg")
+    if isinstance(arg, str):
+        if arg in override_args:
+            fail(okey + ("arg",), f"override argument {arg!r} already backs another guard")
+        override_args.add(arg)
+    if not isinstance(arg, str) or not _NAME.fullmatch(arg or ""):
+        fail(okey + ("arg",), f"invalid override argument name {arg!r}")
+    elif arg not in arg_specs:
+        fail(okey + ("arg",), f"unknown argument {arg!r}")
+    else:
+        spec = arg_specs[arg]
+        if spec.get("type") != "string":
+            fail(okey + ("arg",), "override argument must be a string argument")
+        if spec.get("required"):
+            fail(okey + ("arg",), "override argument must be optional")
+        if spec.get("repeat"):
+            fail(okey + ("arg",), "override argument must not repeat")
+        if "default" in spec:
+            fail(okey + ("arg",), "override argument must not have a default")
+    min_length = ov.get("min_length")
+    if type(min_length) is not int or not 1 <= min_length <= 1024:
+        fail(okey + ("min_length",), "min_length must be an integer between 1 and 1024")
+    codes = ov.get("codes")
+    if (not isinstance(codes, list) or not codes
+            or not all(isinstance(c, str) and c.strip() for c in codes)):
+        fail(okey + ("codes",), "codes must be a nonempty array of strings")
+    elif len(set(codes)) != len(codes):
+        fail(okey + ("codes",), "codes must be unique")
+    else:
+        for code in codes:
+            if code not in allowed_codes:
+                fail(okey + ("codes",),
+                     f"code {code!r} is not overridable for {builtin!r}")
 
 
 def discover_declarations(root: Path, directory: str | None, *,
@@ -1250,7 +1354,7 @@ def _builtin_effects(workspace, decl, entry, bound, env, source):
     try:
         effects = _builtins.effect_for(
             entry["builtin"], root=workspace.root, workspace=workspace,
-            bound=bound, source=source)
+            bound=bound, source=source, list_join=entry.get("list_join"))
     except _builtins.Refusal as exc:
         raise _GateFailure(exc.gate) from exc
     return effects, True
@@ -1414,6 +1518,7 @@ def invoke_declared(workspace: Workspace, decl: Declaration, argv=(), *,
     env["bindings"] = handles
     # Authority (present block always evaluated; effectful absence is structural).
     checked: list[str] = []
+    overridden: list[OverrideRecord] = []
     actor = None
     if decl.authority is not None:
         checked.append("authority")
@@ -1435,19 +1540,29 @@ def invoke_declared(workspace: Workspace, decl: Declaration, argv=(), *,
     context = Context(workspace.root, decl.name, MappingProxyType(dict(args)),
                       MappingProxyType(dict(state_values)),
                       MappingProxyType(dict(handles)), actor, invocation)
-    # Guards: all independent findings in one pass.
+    # Guards: all independent findings in one pass. A guard that declares an
+    # override is cleared only when its own waivable gates arrive with a valid
+    # reason through its one argument; otherwise it is checked normally.
     for gi, guard in enumerate(decl.guards):
-        checked.append(str(guard.get("id")))
+        gid = str(guard.get("id"))
         gsrc = str(guard.get("source", ""))
         raw_inputs = guard.get("inputs") or {}
         bound = _resolve_inputs(raw_inputs, env)
+        override = guard.get("override")
         if "builtin" in guard:
             try:
-                gf = _builtin_guard(guard["builtin"], bound, gsrc, actor)
-                findings.extend(gf)
+                gf = _builtin_guard(guard["builtin"], bound, gsrc, actor,
+                                    root=workspace.root)
             except Exception as exc:
-                findings.append(Gate("guard-error", str(exc), gsrc))
+                gf = [Gate("guard-error", str(exc), gsrc)]
+            if override:
+                _apply_guard_override(gid, gsrc, override, gf, args, checked,
+                                      findings, overridden)
+            else:
+                checked.append(gid)
+                findings.extend(gf)
         elif "rule" in guard:
+            checked.append(gid)
             entry = registry.predicates[guard["rule"]]
             try:
                 out = entry.func(context, bound)
@@ -1486,6 +1601,7 @@ def invoke_declared(workspace: Workspace, decl: Declaration, argv=(), *,
                     if not any((f.kind, f.code, f.message, f.source) == key for f in findings):
                         findings.append(finding)
         elif "check" in guard:
+            checked.append(gid)
             ctx_map = {}
             for cname, cref in (guard.get("context") or {}).items():
                 cval = _resolve(cref, env)
@@ -1508,7 +1624,8 @@ def invoke_declared(workspace: Workspace, decl: Declaration, argv=(), *,
                                      role=actor[0] if actor else None))
     if findings:
         return Receipt(decl.name, is_dry, tuple(checked),
-                       tuple(_finding_text(f) for f in findings), findings=tuple(findings))
+                       tuple(_finding_text(f) for f in findings),
+                       findings=tuple(findings), overridden=tuple(overridden))
     # Prepare effects (factories/probes read-only; nothing applied yet).
     prepared = []  # dicts: id, effects, entry, bound, source, record, requires, purpose
     prep_gates: list[Gate] = []
@@ -1552,9 +1669,10 @@ def invoke_declared(workspace: Workspace, decl: Declaration, argv=(), *,
         all_findings = tuple(findings + prep_gates)
         return Receipt(decl.name, is_dry, tuple(checked),
                        tuple(_finding_text(f) for f in all_findings),
-                       findings=all_findings)
+                       findings=all_findings, overridden=tuple(overridden))
     if errors:
-        return Receipt(decl.name, is_dry, tuple(checked), errors=tuple(errors))
+        return Receipt(decl.name, is_dry, tuple(checked), errors=tuple(errors),
+                       overridden=tuple(overridden))
     # Preflight every effect before applying any. This snapshot is only a preview.
     planned_changes, planned_posts = [], []
     preview_skipped: list[str] = []
@@ -1575,10 +1693,11 @@ def invoke_declared(workspace: Workspace, decl: Declaration, argv=(), *,
             planned_changes.append(f"{item['id']}.record")
     if errors:
         return Receipt(decl.name, is_dry, tuple(checked), skipped=tuple(preview_skipped),
-                       errors=tuple(errors))
+                       errors=tuple(errors), overridden=tuple(overridden))
     if is_dry:
         return Receipt(decl.name, True, tuple(checked), planned_changes=tuple(planned_changes),
-                       planned_posts=tuple(planned_posts), skipped=tuple(preview_skipped))
+                       planned_posts=tuple(planned_posts), skipped=tuple(preview_skipped),
+                       overridden=tuple(overridden))
     # Apply in declared order; record sub-effects follow their producer.
     changed: list[str] = []
     posted: list[str] = []
@@ -1673,7 +1792,8 @@ def invoke_declared(workspace: Workspace, decl: Declaration, argv=(), *,
                 break
             outcomes[f"{item['id']}.record"] = _Outcome.VERIFIED
     return Receipt(decl.name, False, tuple(checked), changed=tuple(changed),
-                   posted=tuple(posted), skipped=tuple(skipped), errors=tuple(errors))
+                   posted=tuple(posted), skipped=tuple(skipped),
+                   errors=tuple(errors), overridden=tuple(overridden))
 
 
 def _record_effects(workspace, target, values, description):
@@ -1684,6 +1804,55 @@ def _record_effects(workspace, target, values, description):
         raise ValueError(exc.gate.message) from exc
 
 
-def _builtin_guard(name, bound, source, actor=None):
+def _builtin_guard(name, bound, source, actor=None, root=None):
     from . import builtins as _builtins
-    return _builtins.guard(name, bound, source, actor)
+    return _builtins.guard(name, bound, source, actor, root=root)
+
+
+def _apply_guard_override(gid, gsrc, override, gates, args, checked, findings,
+                          overridden):
+    """Clear a guard's own waivable gates through its one override argument.
+
+    The argument is optional: absent means the guard is checked normally. When
+    supplied, the guard is cleared only if every gate it raised is on the
+    guard's allowlist and the argument carries a valid one-line reason of at
+    least ``min_length`` characters. A pass with a supplied argument is the
+    ``override-unused`` refusal; an exception never clears a pass.
+    """
+    oarg = override["arg"]
+    raw = args.get(oarg)
+    if not gates:
+        checked.append(gid)
+        if raw is not None:
+            findings.append(Gate(
+                "override-unused",
+                f"override argument {oarg!r} was supplied for guard {gid!r}, "
+                "which already passed", gsrc))
+        return
+    ocodes = frozenset(override["codes"])
+    if raw is None or not all(g.code in ocodes for g in gates):
+        checked.append(gid)
+        findings.extend(gates)
+        return
+    if not isinstance(raw, str) or (raw != "" and not raw.isprintable()) \
+            or len(raw) > 1024:
+        checked.append(gid)
+        findings.extend(gates)
+        findings.append(Gate(
+            "override-invalid",
+            f"override argument {oarg!r} must be one printable line of at "
+            "most 1024 characters", gsrc))
+        return
+    trimmed = raw.strip()
+    if len(trimmed) < override["min_length"]:
+        checked.append(gid)
+        findings.extend(gates)
+        findings.append(Gate(
+            "override-too-short",
+            f"override argument {oarg!r} must be at least "
+            f"{override['min_length']} characters", gsrc))
+        return
+    # The exception stands: the guard is cleared and recorded apart from the
+    # ordinary checked findings, and its own gates are not refusals.
+    overridden.append(OverrideRecord(gid, tuple(g.code for g in gates),
+                                     oarg, trimmed))

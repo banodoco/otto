@@ -759,7 +759,8 @@ record = { target = "row", values = { Progress = { result = "post.number" } } }
         fake = _Effect("fake", "change", lambda: False, lambda: None)
         seen_effects = []
 
-        def fake_effect_for(name, *, root, workspace=None, bound, source=""):
+        def fake_effect_for(name, *, root, workspace=None, bound, source="",
+                            list_join=None):
             seen_effects.append(name)
             return [fake]
 
@@ -773,7 +774,7 @@ record = { target = "row", values = { Progress = { result = "post.number" } } }
         self.assertEqual(set(seen_effects), set(builtins_module.EFFECT_BUILTINS))
         seen_guards = []
 
-        def fake_guard(name, bound, source, actor=None):
+        def fake_guard(name, bound, source, actor=None, root=None):
             seen_guards.append(name)
             return []
 
