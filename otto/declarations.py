@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from enum import Enum, auto
 from pathlib import Path
 from types import MappingProxyType
-from typing import Mapping
+from typing import Callable, Mapping
 
 from .config import DeclarationSourceMap, Workspace, _path_reason, read_declaration
 from .ids import LocatedError, SourceLocation
@@ -786,11 +786,51 @@ def _arity(func, expected: int) -> bool:
     return len(params) == expected
 
 
+def _packaged_dispatch_rules(workspace: Workspace) -> RuleRegistry:
+    """The packaged dispatch rules factory: `[dispatch]` needs no dev module.
+
+    Named as `rules = "packaged:dispatch"`. It composes the packaged dispatch
+    machinery over the workspace's declared manifest, so a workspace can
+    declare dispatch without an adapter module of its own.
+    """
+    from .dispatch_commands import bind_command_rules, register_command_decisions
+    from .dispatch_ports import bind_dispatch_rules
+
+    if workspace.config.dispatch is None:
+        return RuleRegistry()
+    return bind_command_rules(
+        bind_dispatch_rules(workspace, register_command_decisions(RuleRegistry())))
+
+
+PACKAGED_RULES = MappingProxyType({"dispatch": _packaged_dispatch_rules})
+
+
+def rule_factory(workspace: Workspace) -> Callable:
+    """Resolve the declared transition rules factory without executing it.
+
+    A bare `[transitions].rules` name is an export of the loaded workspace
+    adapter module, unchanged. A `packaged:<name>` value names a factory
+    shipped in the otto package and needs no workspace adapter.
+    """
+    reg = workspace.config.transitions
+    if reg is None:
+        raise workspace.source_map.error(("transitions", "rules"), "no transitions declaration")
+    if reg.packaged is None:
+        return workspace.export(reg.rules, declaration=("transitions", "rules"))
+    factory = PACKAGED_RULES.get(reg.packaged)
+    if factory is None:
+        raise workspace.source_map.error(
+            ("transitions", "rules"),
+            f"unknown packaged rules factory {reg.packaged!r}; expected "
+            + ", ".join(sorted(PACKAGED_RULES)))
+    return factory
+
+
 def load_rule_registry(workspace: Workspace) -> RuleRegistry:
     reg = workspace.config.transitions
-    if reg is None or not reg.rules:
+    if reg is None or not (reg.rules or reg.packaged):
         return RuleRegistry()
-    factory = workspace.export(reg.rules, declaration=("transitions", "rules"))
+    factory = rule_factory(workspace)
     try:
         result = factory(workspace)
     except Exception as exc:
