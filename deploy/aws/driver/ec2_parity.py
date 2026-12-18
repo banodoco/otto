@@ -8,11 +8,11 @@ builds and parses its URL form, fetches it through an **injected** callable
 while verifying the digest, and compares a local session manifest against a
 remote one.
 
-There is deliberately no boto3, no botocore, no endpoint, no account id, no ARN
-and no credential here. The only thing that could touch the network is the
-``fetch`` callable a caller passes to :func:`fetch_brief`; every other helper is
-pure, so ``MODE == "offline"`` holds until a deployment injects a real client at
-the paid gate. Module import makes no call.
+There is deliberately no AWS SDK, no endpoint, no account id, no ARN and no
+credential here. The only thing that could touch the network is the ``fetch``
+callable a caller passes to :func:`fetch_brief`; every other helper is pure, so
+``MODE == "offline"`` holds until a deployment injects a real client at the paid
+gate. Module import makes no call.
 
 Record shape: a session checkpoint line is one JSON object per line, exactly the
 shape ``scripts/lane_checkpoint.py`` prints (``json.dumps`` of a flat, stringly
