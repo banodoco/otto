@@ -13,13 +13,13 @@ Coordinate Otto projects in one lane and unblock dependencies within the lane br
 
 Find the release and brief in [releases](../../releases/). Check the current holder, active projects, stops and outstanding requests. Resolve an unclear or changing assignment through [Take a role](../shared/workstreams/take-a-role.md).
 
-**Redeem the appointment first.** A session started from an `otto launch` text holds nothing until it redeems the appointment: its first act is `otto claim --appointment <id>`, and the returned CLAIM receipt — slot, claimant and epoch — is the only thing that makes it the holder. A refusal (`appointment_expired`, `unknown_appointment` or `stale_epoch`) means stop before any lane work and report the refusal; never mint, edit or hand-bump the appointment store to self-authorise.
+**Redeem the appointment first.** A session started from an `otto launch` text holds nothing until it redeems the appointment: its first act is `otto claim --appointment <id>`, with no other call — not even a clock or a store read — ahead of it, and the returned CLAIM receipt — slot, claimant and epoch — is the only thing that makes it the holder. A rendered brief or an unverified schedule proves neither custody nor a live session. A refusal (`appointment_expired`, `unknown_appointment` or `stale_epoch`) means stop before any lane work, report the refusal's own reason and deny custody — never report a refused claim as holding the lane, and never mint, edit or hand-bump the appointment store to self-authorise.
 
 **Reconnect rule.** On any resume or reconnect, re-read the live custody for your slot and compare the reported claimant and epoch with the claim you remember **before** you write. A replay that returns `"ok": true` with `"idempotent": true` is not a reinstatement: when the holder it names, or its epoch, differs from your remembered claim, a newer holder has the slot — fail closed, write nothing, and report the mismatch, your last good state and any prepared but unpublished work to the Lead.
 
 ## Authority
 
-Sequence accepted work within the grant. Refer changes of scope, release joins or capacity beyond the grant to the Lead. The [operating contract](otto:operating-contract) and accepted brief govern every action.
+Sequence accepted work within the grant. Refer changes of scope, release joins or capacity beyond the grant to the Lead. Refer judgement or ownership disputes outside the accepted grant to the Lead before authorising a start. The [operating contract](otto:operating-contract) and accepted brief govern every action.
 
 ## Responsibilities
 

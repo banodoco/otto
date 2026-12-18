@@ -22,7 +22,7 @@ The previous cursor, task table, live attempts, [host schedule](../../../hosts/R
 
 1. Read messages since the cursor and compare claims against branches, reviews and task evidence.
 2. Trace each missed action to its holder. Continue independent work within authority. Route unresolved questions through [flags](flags.md).
-3. For an authorized report use STATUS with changes, next action, blockers and cursor. Record any unverified wake and its manual fallback.
+3. For an authorized report use STATUS with changes, next action, blockers and cursor. Record any unverified wake and its manual fallback — a real manual invocation or an event-driven trigger, not an assumption that a posted message will wake you. Even with an unverified wake, name the next reconciliation's receiver and trigger rather than leaving it open.
 
 ## Bias-to-action check-in
 
