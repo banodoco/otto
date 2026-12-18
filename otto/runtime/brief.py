@@ -77,9 +77,9 @@ LAYER_TITLES: dict[str, str] = {
 #: Route letter / reviewer keyword → the exact model id the launch must pin.
 MODEL_ROUTES: dict[str, str] = {
     "N": "modal-deepseek-nf/deepseek-ai/DeepSeek-V4.1-1216",
-    "X": "gcp/google/gemini-4-neon",
+    "X": "aws/us.anthropic.claude-sonnet-5-5",
     "S": "gcp/google/gemini-4-neon",
-    "review": "gcp/google/gemini-4-neon",
+    "review": "aws/us.openai.gpt-6.3-astra",
 }
 
 #: Sensible default route when the caller does not pass ``route=``.
@@ -89,8 +89,9 @@ DEFAULT_ROUTE_BY_ROLE: dict[str, str] = {
     "reviewer": "review",
 }
 
-#: The inferred focused-test command for an otto-style workspace.
-DEFAULT_TEST_CMD = "python3 -m unittest discover -s tests"
+#: The inferred focused-test command for an otto-style workspace. A focused
+#: file pattern, never a whole-suite ``unittest discover -s tests`` run.
+DEFAULT_TEST_CMD = "python3 -m unittest discover -s tests -p 'test_<area>.py'"
 
 #: Task PRs branch from and target ``project/<slug>`` unless a project opts out.
 DEFAULT_BRANCH_POLICY = "project-branch"
