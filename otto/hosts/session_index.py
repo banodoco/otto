@@ -113,6 +113,54 @@ def _string_list(manifest, name):
     return [item.strip() for item in value]
 
 
+def _turns(manifest):
+    """Return the normalised model-use records inside one manifest.
+
+    Each record is one observed invocation ("turn") with its launch, requested
+    and observed binding, retries and fallback changes. The append-only file a
+    writer uploads may replay or reorder these records; ordering and
+    deduplication happen once the attempt identity is known.
+    """
+    value = manifest.get("turns", [])
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise SessionIndexError("manifest field turns must be a list")
+    turns = []
+    for index, item in enumerate(value):
+        if not isinstance(item, dict):
+            raise SessionIndexError("each manifest turn must be an object")
+        event_id = item.get("event_id")
+        if not isinstance(event_id, str) or not event_id.strip():
+            raise SessionIndexError("manifest turn needs a non-empty event_id")
+        turn = item.get("turn", index)
+        if isinstance(turn, bool) or not isinstance(turn, int) or turn < 0:
+            raise SessionIndexError("manifest turn.turn must be a non-negative integer")
+        retries = item.get("retries", 0)
+        if isinstance(retries, bool) or not isinstance(retries, int) or retries < 0:
+            raise SessionIndexError("manifest turn.retries must be a non-negative integer")
+        turns.append({
+            "event_id": event_id.strip(),
+            "turn": turn,
+            "invocation_id": _optional_text(item, "invocation_id"),
+            "launch_id": _optional_text(item, "launch_id"),
+            "requested_provider": _optional_text(item, "requested_provider"),
+            "requested_model": _optional_text(item, "requested_model"),
+            "resolved_model": _optional_text(item, "resolved_model"),
+            "observed_provider": _optional_text(item, "observed_provider"),
+            "observed_model": _optional_text(item, "observed_model"),
+            "observed_alias": _optional_text(item, "observed_alias"),
+            "effort": _optional_text(item, "effort"),
+            "retries": retries,
+            "fallbacks": _string_list(item, "fallbacks"),
+            "status": _optional_text(item, "status") or "unknown",
+            "started_at": _optional_text(item, "started_at"),
+            "ended_at": _optional_text(item, "ended_at"),
+            "supersedes": _optional_text(item, "supersedes"),
+        })
+    return turns
+
+
 def validate_manifest(manifest):
     """Return the normalised manifest subset SR-1 consumes, or raise."""
     if not isinstance(manifest, dict):
@@ -144,11 +192,20 @@ def validate_manifest(manifest):
         "parent_launch_id": _optional_text(manifest, "parent_launch_id"),
         "predecessor": _optional_text(manifest, "predecessor"),
         "root_id": _optional_text(manifest, "root_id"),
+        "parent_session": _optional_text(manifest, "parent_session"),
         "session": _optional_text(manifest, "session"),
         "name": _optional_text(manifest, "name"),
         "slot": _optional_text(manifest, "slot"),
         "spawn_call": _optional_text(manifest, "spawn_call"),
+        "reason": _optional_text(manifest, "reason"),
+        "route": _optional_text(manifest, "route"),
+        "brief_digest": _optional_text(manifest, "brief_digest"),
         "status": _optional_text(manifest, "status") or "unknown",
+        "dispatcher": _optional_text(manifest, "dispatcher"),
+        "grant": _optional_text(manifest, "grant"),
+        "machine": _optional_text(manifest, "machine"),
+        "started_at": _optional_text(manifest, "started_at"),
+        "ended_at": _optional_text(manifest, "ended_at"),
         "requested_model": _optional_text(manifest, "requested_model"),
         "observed_model": _optional_text(manifest, "observed_model"),
         "uploaded_at": _optional_text(manifest, "uploaded_at"),
@@ -156,6 +213,7 @@ def validate_manifest(manifest):
         "digest": _optional_text(manifest, "digest"),
         "missing": _string_list(manifest, "missing"),
         "invocations": _string_list(manifest, "invocations"),
+        "turns": _turns(manifest),
     }
 
 
@@ -240,6 +298,70 @@ def _format_usage_error(error):
     return str(error)
 
 
+def dedupe_turns(turns, *, default_launch=None):
+    """Return ``(effective_turns, errors)`` with each model-use turn counted once.
+
+    A replayed ``event_id`` is dropped. A correction supersedes the current
+    record for the same launch and turn. Overlapping retries that agree on
+    neither are reported and excluded rather than counted twice.
+    """
+    by_event, order = {}, []
+    for turn in turns:
+        event_id = turn["event_id"]
+        if event_id in by_event:
+            continue
+        by_event[event_id] = turn
+        order.append(event_id)
+    effective, tainted, errors = {}, set(), []
+    for event_id in order:
+        turn = by_event[event_id]
+        key = (turn["launch_id"] or default_launch, turn["turn"])
+        if key in tainted:
+            continue
+        head = effective.get(key)
+        if head is None:
+            if turn["supersedes"] is not None:
+                errors.append(
+                    f"turn correction {event_id} supersedes an unknown event; excluded")
+                tainted.add(key)
+            else:
+                effective[key] = turn
+        elif turn["supersedes"] == head["event_id"]:
+            effective[key] = turn
+        else:
+            errors.append(
+                f"overlapping turn {event_id} for launch {key[0]} turn {key[1]} "
+                "does not supersede the current record; excluded")
+            tainted.add(key)
+            effective.pop(key, None)
+    return list(effective.values()), errors
+
+
+def _turn_sort_key(record):
+    return (record["turn"], record["started_at"] or "", record["event_id"])
+
+
+def _model_turn(record, default_launch):
+    return ModelTurn(
+        turn=record["turn"],
+        event_id=record["event_id"],
+        launch_id=record["launch_id"] or default_launch,
+        invocation_id=record["invocation_id"],
+        requested_provider=record["requested_provider"],
+        requested_model=record["requested_model"],
+        resolved_model=record["resolved_model"],
+        observed_provider=record["observed_provider"],
+        observed_model=record["observed_model"],
+        observed_alias=record["observed_alias"],
+        effort=record["effort"],
+        retries=record["retries"],
+        fallbacks=tuple(record["fallbacks"]),
+        status=record["status"],
+        started_at=record["started_at"],
+        ended_at=record["ended_at"],
+    )
+
+
 @dataclass(frozen=True)
 class ArchiveRef:
     """One versioned archive manifest reference for an attempt."""
@@ -261,6 +383,75 @@ class ArchiveRef:
             "uploaded_at": self.uploaded_at,
             "last_verified_upload": self.last_verified_upload,
             "missing": list(self.missing),
+        }
+
+
+@dataclass(frozen=True)
+class ModelTurn:
+    """One observed model invocation attached to a launch."""
+
+    turn: int
+    event_id: str
+    launch_id: str
+    invocation_id: str | None
+    requested_provider: str | None
+    requested_model: str | None
+    resolved_model: str | None
+    observed_provider: str | None
+    observed_model: str | None
+    observed_alias: str | None
+    effort: str | None
+    retries: int
+    fallbacks: tuple[str, ...]
+    status: str
+    started_at: str | None
+    ended_at: str | None
+
+    @property
+    def requested(self):
+        """The model the route asked for; a resolved binding wins."""
+        return self.resolved_model or self.requested_model
+
+    @property
+    def observed(self):
+        """The model the provider reported, or ``None`` when unknown."""
+        return self.observed_model
+
+    @property
+    def provider_fallback(self):
+        """True when the observed provider differs from the requested one."""
+        if self.fallbacks:
+            return True
+        return (self.requested_provider is not None
+                and self.observed_provider is not None
+                and self.requested_provider != self.observed_provider)
+
+    @property
+    def observed_unknown(self):
+        """True when only an alias was reported; upstream identity is unknown."""
+        return self.observed_model is None
+
+    def to_dict(self):
+        return {
+            "turn": self.turn,
+            "event_id": self.event_id,
+            "launch_id": self.launch_id,
+            "invocation_id": self.invocation_id,
+            "requested_provider": self.requested_provider,
+            "requested_model": self.requested_model,
+            "resolved_model": self.resolved_model,
+            "requested": self.requested,
+            "observed_provider": self.observed_provider,
+            "observed": self.observed,
+            "observed_alias": self.observed_alias,
+            "observed_unknown": self.observed_unknown,
+            "provider_fallback": self.provider_fallback,
+            "effort": self.effort,
+            "retries": self.retries,
+            "fallbacks": list(self.fallbacks),
+            "status": self.status,
+            "started_at": self.started_at,
+            "ended_at": self.ended_at,
         }
 
 
@@ -288,9 +479,19 @@ class Attempt:
     status: str
     requested_model: str | None
     observed_model: str | None
+    parent_session: str | None
+    reason: str | None
+    route: str | None
+    brief_digest: str | None
+    dispatcher: str | None
+    grant: str | None
+    machine: str | None
+    started_at: str | None
+    ended_at: str | None
     archive_refs: tuple[ArchiveRef, ...]
     invocation_ids: tuple[str, ...]
     missing: tuple[str, ...]
+    turns: tuple[ModelTurn, ...] = ()
 
     @property
     def complete(self):
@@ -312,17 +513,26 @@ class Attempt:
             "predecessor": self.predecessor,
             "root_id": self.root_id,
             "session": self.session,
+            "parent_session": self.parent_session,
             "name": self.name,
             "slot": self.slot,
             "spawn_call": self.spawn_call,
+            "reason": self.reason,
+            "route": self.route,
+            "brief_digest": self.brief_digest,
             "status": self.status,
+            "dispatcher": self.dispatcher,
+            "grant": self.grant,
+            "machine": self.machine,
+            "started_at": self.started_at,
+            "ended_at": self.ended_at,
             "requested_model": self.requested_model,
             "observed_model": self.observed_model,
             "manifest_versions": len(self.archive_refs),
             "archive_refs": [ref.to_dict() for ref in self.archive_refs],
             "invocation_ids": list(self.invocation_ids),
             "missing": list(self.missing),
-            "complete": self.complete,
+            "turns": [turn.to_dict() for turn in self.turns],
         }
 
 
@@ -465,6 +675,14 @@ def build_index(manifest_entries, usage_events=(), *, usage_errors=()):
             ))
             missing.extend(item["missing"])
         refs.sort(key=lambda ref: (ref.manifest_version, ref.sequence))
+        turn_records = []
+        for _source, item in groups[attempt_id]:
+            turn_records.extend(item["turns"])
+        effective_turns, turn_errors = dedupe_turns(
+            turn_records, default_launch=identity["launch_id"])
+        for error in turn_errors:
+            errors.append(f"{attempt_id}: {error}")
+        effective_turns.sort(key=_turn_sort_key)
         attempts.append(Attempt(
             attempt_id=attempt_id,
             run=identity["run"],
@@ -486,9 +704,20 @@ def build_index(manifest_entries, usage_events=(), *, usage_errors=()):
             status=identity["status"],
             requested_model=identity["requested_model"],
             observed_model=identity["observed_model"],
+            parent_session=identity["parent_session"],
+            reason=identity["reason"],
+            route=identity["route"],
+            brief_digest=identity["brief_digest"],
+            dispatcher=identity["dispatcher"],
+            grant=identity["grant"],
+            machine=identity["machine"],
+            started_at=identity["started_at"],
+            ended_at=identity["ended_at"],
             archive_refs=tuple(refs),
             invocation_ids=tuple(sorted(inv_by_attempt[attempt_id])),
             missing=tuple(sorted(set(missing))),
+            turns=tuple(_model_turn(record, identity["launch_id"])
+                        for record in effective_turns),
         ))
     attempts.sort(key=_attempt_sort_key)
     return SessionIndex(attempts, receipts, unattached, ambiguous,
@@ -546,28 +775,29 @@ def _tree(attempts):
     return root, {key: tuple(value) for key, value in children.items()}
 
 
+def _attempt_gaps(index, attempt, launch_ids):
+    """Evidence gaps recorded for one attempt, without the attempt prefix."""
+    gaps = []
+    if attempt.parent_launch_id and attempt.parent_launch_id not in launch_ids:
+        gaps.append(f"parent launch {attempt.parent_launch_id} has no manifest")
+    if attempt.root_id and attempt.root_id not in launch_ids:
+        gaps.append(f"root launch {attempt.root_id} has no manifest")
+    if attempt.missing:
+        gaps.append("manifest reports missing files: " + ", ".join(attempt.missing))
+    if not attempt.archive_refs:
+        gaps.append("no archive reference")
+    for invocation in attempt.invocation_ids:
+        if invocation not in index.receipts:
+            gaps.append(f"invocation {invocation} has no receipt")
+    return gaps
+
+
 def _missing_evidence(index, attempts):
     launch_ids = {attempt.launch_id for attempt in attempts}
-    missing = []
-    for attempt in attempts:
-        if attempt.parent_launch_id and attempt.parent_launch_id not in launch_ids:
-            missing.append(
-                f"{attempt.attempt_id}: parent launch "
-                f"{attempt.parent_launch_id} has no manifest")
-        if attempt.root_id and attempt.root_id not in launch_ids:
-            missing.append(
-                f"{attempt.attempt_id}: root launch {attempt.root_id} has no manifest")
-        if attempt.missing:
-            missing.append(
-                f"{attempt.attempt_id}: manifest reports missing files: "
-                + ", ".join(attempt.missing))
-        if not attempt.archive_refs:
-            missing.append(f"{attempt.attempt_id}: no archive reference")
-        for invocation in attempt.invocation_ids:
-            if invocation not in index.receipts:
-                missing.append(
-                    f"{attempt.attempt_id}: invocation {invocation} has no receipt")
-    return tuple(missing)
+    return tuple(
+        f"{attempt.attempt_id}: {gap}"
+        for attempt in attempts
+        for gap in _attempt_gaps(index, attempt, launch_ids))
 
 
 def _usage_summary(receipts):
@@ -699,10 +929,311 @@ def render_history(history):
     return "\n".join(lines) + "\n"
 
 
+TERMINAL_STATUSES = frozenset({
+    "complete", "completed", "failed", "cancelled", "canceled",
+    "abandoned", "lost", "superseded",
+})
+
+
+@dataclass(frozen=True)
+class AgentNode:
+    """One launch in the agent tree with its model history and gaps."""
+
+    attempt: Attempt
+    turns: tuple[ModelTurn, ...]
+    parent_attempt_id: str | None
+    predecessor_attempt_id: str | None
+    children: tuple[str, ...]
+    gaps: tuple[str, ...]
+    name_reused: bool
+    call_reused: bool
+    predecessor_overlaps: bool
+
+    @property
+    def attempt_id(self):
+        return self.attempt.attempt_id
+
+    @property
+    def status(self):
+        return self.attempt.status
+
+    @property
+    def session(self):
+        return self.attempt.session
+
+    def to_dict(self):
+        attempt = self.attempt
+        return {
+            "attempt_id": attempt.attempt_id,
+            "launch_id": attempt.launch_id,
+            "name": attempt.name,
+            "slot": attempt.slot,
+            "spawn_call": attempt.spawn_call,
+            "reason": attempt.reason,
+            "route": attempt.route,
+            "status": attempt.status,
+            "session": attempt.session,
+            "parent_session": attempt.parent_session,
+            "started_at": attempt.started_at,
+            "ended_at": attempt.ended_at,
+            "host": attempt.host,
+            "generation": attempt.generation,
+            "parent_attempt_id": self.parent_attempt_id,
+            "parent_launch_id": attempt.parent_launch_id,
+            "predecessor": self.predecessor_attempt_id,
+            "root_id": attempt.root_id,
+            "children": list(self.children),
+            "turns": [turn.to_dict() for turn in self.turns],
+            "archive_refs": [ref.to_dict() for ref in attempt.archive_refs],
+            "gaps": list(self.gaps),
+            "name_reused": self.name_reused,
+            "call_reused": self.call_reused,
+            "predecessor_overlaps": self.predecessor_overlaps,
+            "complete": attempt.complete,
+        }
+
+
+@dataclass(frozen=True)
+class AgentTree:
+    """A read-only agent tree for one task, with its model history."""
+
+    repo: str | None
+    issue: int | None
+    run: str | None
+    task: str | None
+    nodes: tuple[AgentNode, ...]
+    root_attempt_id: str | None
+    starter: dict
+    replacements: tuple[tuple[str, str], ...]
+    gaps: tuple[str, ...]
+    found: bool
+
+    def to_dict(self):
+        return {
+            "schema": SCHEMA,
+            "found": self.found,
+            "repo": self.repo,
+            "issue": self.issue,
+            "run": self.run,
+            "task": self.task,
+            "root_attempt_id": self.root_attempt_id,
+            "starter": dict(self.starter),
+            "replacements": [list(item) for item in self.replacements],
+            "nodes": [node.to_dict() for node in self.nodes],
+            "gaps": list(self.gaps),
+        }
+
+
+def _overlaps(first, second):
+    """True when two attempts' recorded intervals intersect.
+
+    Timestamps are ISO-8601 UTC strings, so a lexical comparison orders them.
+    A missing end is treated as still open.
+    """
+    if not first.started_at or not second.started_at:
+        return False
+    open_end = "9999-12-31T23:59:59Z"
+    return (first.started_at < (second.ended_at or open_end)
+            and second.started_at < (first.ended_at or open_end))
+
+
+def _node_gaps(index, attempt, launch_ids, predecessor):
+    gaps = list(_attempt_gaps(index, attempt, launch_ids))
+    if attempt.session and not attempt.started_at:
+        gaps.append("no session start recorded")
+    if attempt.session and not attempt.ended_at:
+        gaps.append("no session end recorded")
+    if attempt.status not in TERMINAL_STATUSES:
+        gaps.append(f"non-terminal status: {attempt.status}")
+    if attempt.predecessor and predecessor is None:
+        gaps.append(f"predecessor {attempt.predecessor} has no manifest")
+    if predecessor is not None and attempt.parent_launch_id == predecessor.launch_id:
+        gaps.append(
+            f"replacement {predecessor.attempt_id} is also recorded as a child")
+    if predecessor is not None and _overlaps(attempt, predecessor):
+        gaps.append(
+            f"overlaps predecessor {predecessor.attempt_id} (retry in flight)")
+    return tuple(gaps)
+
+
+def build_agent_tree(history, index):
+    """Rebuild the agent tree and model history for a resolved task."""
+    attempts = tuple(history.attempts)
+    by_launch = {attempt.launch_id: attempt for attempt in attempts}
+    by_id = {attempt.attempt_id: attempt for attempt in attempts}
+    launch_ids = set(by_launch)
+    name_counts, call_counts = {}, {}
+    for attempt in attempts:
+        if attempt.name:
+            name_counts[attempt.name] = name_counts.get(attempt.name, 0) + 1
+        if attempt.spawn_call:
+            call_counts[attempt.spawn_call] = call_counts.get(attempt.spawn_call, 0) + 1
+    nodes, replacements, gaps = [], [], []
+    for attempt in attempts:
+        parent = (by_launch.get(attempt.parent_launch_id)
+                  if attempt.parent_launch_id else None)
+        predecessor = None
+        if attempt.predecessor:
+            predecessor = (by_launch.get(attempt.predecessor)
+                           or by_id.get(attempt.predecessor))
+        children = history.children.get(attempt.attempt_id, ())
+        node_gaps = _node_gaps(index, attempt, launch_ids, predecessor)
+        nodes.append(AgentNode(
+            attempt=attempt,
+            turns=attempt.turns,
+            parent_attempt_id=parent.attempt_id if parent else None,
+            predecessor_attempt_id=predecessor.attempt_id if predecessor else None,
+            children=tuple(children),
+            gaps=node_gaps,
+            name_reused=bool(attempt.name) and name_counts[attempt.name] > 1,
+            call_reused=(bool(attempt.spawn_call)
+                         and call_counts[attempt.spawn_call] > 1),
+            predecessor_overlaps=(predecessor is not None
+                                  and _overlaps(attempt, predecessor)),
+        ))
+        gaps.extend(f"{attempt.attempt_id}: {gap}" for gap in node_gaps)
+        if predecessor is not None:
+            replacements.append((attempt.attempt_id, predecessor.attempt_id))
+    root = by_id.get(history.root_attempt_id) if history.root_attempt_id else None
+    starter = {
+        "attempt_id": root.attempt_id if root else None,
+        "launch_id": root.launch_id if root else None,
+        "dispatcher": root.dispatcher if root else None,
+        "grant": root.grant if root else None,
+        "machine": root.machine if root else None,
+    }
+    return AgentTree(
+        repo=history.repo,
+        issue=history.issue,
+        run=history.run,
+        task=history.task,
+        nodes=tuple(nodes),
+        root_attempt_id=history.root_attempt_id,
+        starter=starter,
+        replacements=tuple(sorted(replacements)),
+        gaps=tuple(gaps),
+        found=history.found,
+    )
+
+
+def resolve_agent_tree(index, *, repo=None, issue=None, run=None, task=None):
+    """Resolve a board URL, run and task to a read-only agent tree."""
+    history = resolve_history(index, repo=repo, issue=issue, run=run, task=task)
+    return build_agent_tree(history, index)
+
+
+def _render_turn(turn):
+    requested = turn.requested or "unknown"
+    if turn.observed_unknown and turn.observed_alias:
+        observed = f"alias:{turn.observed_alias} (upstream unknown)"
+    elif turn.observed_unknown:
+        observed = "unknown"
+    else:
+        observed = turn.observed
+    parts = [
+        f"turn {turn.turn} requested={requested} observed={observed}",
+        f"provider={turn.observed_provider or 'unknown'}",
+    ]
+    if turn.provider_fallback:
+        parts.append("provider-fallback")
+    if turn.retries:
+        parts.append(f"retries={turn.retries}")
+    if turn.effort:
+        parts.append(f"effort={turn.effort}")
+    parts.append(f"status={turn.status}")
+    return " ".join(parts)
+
+
+def render_agent_tree(tree):
+    """Render the read-only operator view: the exact tree and model history."""
+    if not tree.found:
+        return "no history found for the requested task\n"
+    lines = []
+    lines.append(f"run: {tree.run or 'any'}")
+    lines.append(f"task: {tree.task or 'any'}")
+    if tree.repo:
+        lines.append(f"board: {tree.repo}#{tree.issue}")
+    starter = tree.starter
+    lines.append(
+        f"starter: {starter['attempt_id'] or 'unknown'} "
+        f"dispatcher={starter['dispatcher'] or 'unknown'} "
+        f"grant={starter['grant'] or 'unknown'} "
+        f"machine={starter['machine'] or 'unknown'}")
+    lines.append(f"attempts: {len(tree.nodes)}")
+    lines.append(f"root: {tree.root_attempt_id or 'unknown'}")
+    for node in tree.nodes:
+        attempt = node.attempt
+        parent = node.parent_attempt_id or attempt.parent_launch_id or "none"
+        generation = attempt.generation if attempt.generation is not None else "unknown"
+        lines.append(
+            f"- {attempt.attempt_id} [{attempt.status}] "
+            f"launch={attempt.launch_id} name={attempt.name or 'unknown'} "
+            f"call={attempt.spawn_call or 'none'} parent={parent} "
+            f"children={','.join(node.children) or 'none'} "
+            f"host={attempt.host or 'unknown'} generation={generation}")
+        lines.append(
+            f"    session={attempt.session or 'none'} "
+            f"parent_session={attempt.parent_session or 'none'} "
+            f"route={attempt.route or 'unknown'} "
+            f"reason={attempt.reason or 'none'} "
+            f"brief={attempt.brief_digest or 'none'}")
+        if node.parent_attempt_id is None and attempt.parent_launch_id:
+            lines.append(
+                f"    parent launch {attempt.parent_launch_id} has no manifest")
+        if node.predecessor_attempt_id:
+            lines.append(f"    replacement for: {node.predecessor_attempt_id}")
+        if node.name_reused or node.call_reused:
+            lines.append(
+                f"    reused identity: name={node.name_reused} "
+                f"call={node.call_reused}")
+        for turn in node.turns:
+            lines.append("    " + _render_turn(turn))
+        for gap in node.gaps:
+            lines.append(f"    gap: {gap}")
+    if tree.replacements:
+        lines.append("replacements:")
+        for attempt_id, predecessor in tree.replacements:
+            lines.append(f"  - {attempt_id} replaces {predecessor}")
+    return "\n".join(lines) + "\n"
+
+
+def render_board_summary(tree):
+    """Render the redacted, board-safe summary of an agent tree.
+
+    Status and counts only. No model or provider identity, invocation or
+    receipt reference, brief digest, session UUID, prompt or transcript text.
+    """
+    if not tree.found:
+        return "no history found for the requested task\n"
+    complete = sum(1 for node in tree.nodes if node.attempt.complete)
+    open_nodes = len(tree.nodes) - complete
+    helpers = max(len(tree.nodes) - 1, 0)
+    retries = len(tree.replacements)
+    state = "complete" if open_nodes == 0 and not tree.gaps else "in progress"
+    lines = [
+        f"**{tree.task or 'task'} · {tree.run or 'run'} · "
+        f"{len(tree.nodes)} attempt(s) · {state}**",
+        f"Status — {complete} complete, {open_nodes} open; "
+        f"{helpers} helper(s); {retries} retry(ies).",
+        (f"Gaps — {len(tree.gaps)} item(s) need evidence." if tree.gaps
+         else "Gaps — none."),
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def _report_index_errors(index):
+    if not index.errors:
+        return
+    sys.stderr.write("index errors:\n")
+    for error in index.errors:
+        sys.stderr.write(f"  - {error}\n")
+
+
 def run_session_command(args):
-    """``otto session history ...`` (SR-1). Exit 0 resolved, 1 refused, 3 missing."""
-    if args.session_command != "history":
-        raise SessionIndexError(f"unknown session command: {args.session_command}")
+    """``otto session history|tree ...``. Exit 0 resolved, 1 refused, 3 missing."""
+    command = getattr(args, "session_command", None)
+    if command not in ("history", "tree"):
+        raise SessionIndexError(f"unknown session command: {command}")
     entries, load_errors = load_manifests(args.manifests)
     usage_events, usage_errors = [], []
     if args.usage:
@@ -712,22 +1243,38 @@ def run_session_command(args):
     repo = issue = None
     if args.board:
         repo, issue = parse_board_url(args.board)
-    history = resolve_history(index, repo=repo, issue=issue,
+    if command == "history":
+        history = resolve_history(index, repo=repo, issue=issue,
+                                  run=args.run, task=args.task)
+        if args.json:
+            payload = _history_payload(history)
+            payload["errors"] = list(index.errors)
+            payload["unattached"] = list(index.unattached)
+            payload["ambiguous"] = [list(item) for item in index.ambiguous]
+            print(json.dumps(payload, indent=2, sort_keys=True))
+        else:
+            sys.stdout.write(render_history(history))
+            _report_index_errors(index)
+        if index.ambiguous:
+            return 1
+        if not history.found or index.errors:
+            return 3
+        return 0
+    tree = resolve_agent_tree(index, repo=repo, issue=issue,
                               run=args.run, task=args.task)
-    if args.json:
-        payload = _history_payload(history)
+    if getattr(args, "summary", False):
+        sys.stdout.write(render_board_summary(tree))
+    elif args.json:
+        payload = tree.to_dict()
         payload["errors"] = list(index.errors)
         payload["unattached"] = list(index.unattached)
         payload["ambiguous"] = [list(item) for item in index.ambiguous]
         print(json.dumps(payload, indent=2, sort_keys=True))
     else:
-        sys.stdout.write(render_history(history))
-        if index.errors:
-            sys.stderr.write("index errors:\n")
-            for error in index.errors:
-                sys.stderr.write(f"  - {error}\n")
+        sys.stdout.write(render_agent_tree(tree))
+        _report_index_errors(index)
     if index.ambiguous:
         return 1
-    if not history.found or index.errors:
+    if not tree.found or index.errors:
         return 3
     return 0

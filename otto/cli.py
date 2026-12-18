@@ -330,6 +330,21 @@ def _parser() -> argparse.ArgumentParser:
     session_history.add_argument("--run", help="run identity to resolve")
     session_history.add_argument("--task", help="task identity to resolve (exact or unique prefix)")
     session_history.add_argument("--json", action="store_true")
+    session_tree = session_commands.add_parser(
+        "tree", help="resolve a board URL, run and task to the agent tree and model history")
+    session_tree.add_argument(
+        "--manifests", type=Path, required=True,
+        help="directory of versioned archive manifests, or one JSON file")
+    session_tree.add_argument(
+        "--usage", type=Path, help="private HB-5 usage store (JSONL)")
+    session_tree.add_argument(
+        "--board", help="board/issue reference: a GitHub issue URL or owner/repo#number")
+    session_tree.add_argument("--run", help="run identity to resolve")
+    session_tree.add_argument("--task", help="task identity to resolve (exact or unique prefix)")
+    session_tree.add_argument(
+        "--summary", action="store_true",
+        help="print the redacted board summary instead of the operator tree")
+    session_tree.add_argument("--json", action="store_true")
 
     transition = commands.add_parser("transition", help="validate and apply a named transition")
     transition.add_argument("--dry-run", action="store_true", help="show edits and posts without applying")
