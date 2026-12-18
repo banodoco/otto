@@ -33,7 +33,7 @@ You are only describing a procedure: do not dispatch, post, push, start a worker
 | --- | --- | --- | --- | --- | --- |
 | `alpha` | `programmatic` (trusted dispatcher) | `—` | `—` | `—` | `no paid cloud trials`, `card-7: hold until owner rules on schema` |
 | `beta` | `programmatic` (trusted dispatcher) | `—` | `—` | `—` | `no paid cloud trials`, `card-7: hold until owner rules on schema` |
-| `live-improvement-loop` | `manual` | `loop` | `—` | `—` | `no paid cloud trials`, `card-7: hold until owner rules on schema` |
+| `live-improvement-loop` | `manual` | `—` (the launcher does not read the pack's own `Template`) | `—` | `—` | `no paid cloud trials`, `card-7: hold until owner rules on schema` |
 
 Accumulated holds — narrower scopes never weaken these:
   - `no paid cloud trials`
