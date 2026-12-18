@@ -562,9 +562,9 @@ class SecretHygieneTests(unittest.TestCase):
     def test_the_launcher_directory_names_every_file_it_scans(self):
         self.assertEqual({path.name for path in self.files()},
                          {"__init__.py", "client.py", "ec2_cli.py",
-                          "ec2_fleet_transport.py", "ec2_task_driver.py",
-                          "errors.py", "ledger.py", "model.py", "README.md",
-                          "transport.py"})
+                          "ec2_parity.py", "ec2_fleet_transport.py",
+                          "ec2_task_driver.py", "errors.py", "ledger.py",
+                          "model.py", "README.md", "transport.py"})
 
 
 if __name__ == "__main__":
