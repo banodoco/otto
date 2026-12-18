@@ -32,6 +32,7 @@ from pathlib import Path
 from otto.runtime import brief as brief_mod
 from otto.runtime import lanes as lanes_mod
 from otto.runtime import lead_digest as digest_mod
+from otto.runtime import routing as routing_mod
 from otto.runtime.brief import (
     LAYERS,
     LAYER_TITLES,
@@ -68,9 +69,17 @@ from otto.runtime.lead_digest import (
     format_lead_digest_markdown,
 )
 
+#: The repository's own routing file: the only home for route → model bindings.
+REPO = Path(__file__).resolve().parents[1]
+DEV_ROUTING = REPO / "dev" / "model-routing.yaml"
 NOW = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
 TASKS_HEADER = ("| Task | Route | Depends on | Scope | Proof | Progress |\n"
                 "|---|---|---|---|---|---|\n")
+
+
+def dev_routing() -> dict:
+    """The repository's own routing document, loaded from ``dev/``."""
+    return routing_mod.load_routing(path=DEV_ROUTING, env={})
 
 
 # --------------------------------------------------------------------------- #
@@ -218,6 +227,8 @@ class BriefRenderTests(unittest.TestCase):
             role="worker", project="p-alpha", task="C1",
             tasks_text=TASKS_HEADER + "| C1 | N | — | do it | `python3 -m unittest` | [ ] |\n",
             worktree=None,
+            # Hermetic: the repository's own routing file, never the operator's.
+            routing_path=DEV_ROUTING,
         )
         kwargs.update(overrides)
         return render_brief(**kwargs)
@@ -244,24 +255,64 @@ class BriefRenderTests(unittest.TestCase):
         changed = self._render(task="C2")
         self.assertNotEqual(first["brief_sha256"], changed["brief_sha256"])
 
-    def test_route_and_model_defaults(self):
-        self.assertEqual(brief_mod.MODEL_ROUTES, {
-            "N": "modal-deepseek-nf/deepseek-ai/DeepSeek-V4.1-1216",
-            "X": "aws/us.anthropic.claude-sonnet-5-5",
-            "S": "gcp/google/gemini-4-neon",
-            "review": "aws/us.openai.gpt-6.3-astra",
-        })
+    def test_route_and_model_defaults_come_from_the_routing_file(self):
+        table = dev_routing()
+        self.assertEqual(brief_mod.DEFAULT_ROUTE_BY_ROLE,
+                         {"worker": "N", "orchestrator": "N", "reviewer": "review"})
+        self.assertEqual(brief_mod.load_model_routes(routing=table),
+                         {name: entry["model"] for name, entry in table["routes"].items()})
+        self.assertFalse(hasattr(brief_mod, "MODEL_ROUTES"),
+                         "core must not carry a literal route → model table")
         worker = self._render()
         self.assertEqual(worker["route"], "N")
-        self.assertEqual(worker["model"],
-                         "modal-deepseek-nf/deepseek-ai/DeepSeek-V4.1-1216")
+        self.assertEqual(worker["model"], table["routes"]["N"]["model"])
         reviewer = render_brief(role="reviewer", project="p-alpha", task="C1",
                                 tasks_text=TASKS_HEADER
-                                + "| C1 | N | — | x | y | [x] |\n")
+                                + "| C1 | N | — | x | y | [x] |\n",
+                                routing=table)
         self.assertEqual(reviewer["route"], "review")
-        self.assertEqual(reviewer["model"], "aws/us.openai.gpt-6.3-astra")
+        self.assertEqual(reviewer["model"], table["routes"]["review"]["model"])
         pinned = self._render(route="X", model="custom/model-1")
         self.assertEqual(pinned["model"], "custom/model-1")
+
+    def test_a_workspace_routing_file_drives_the_brief(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "model-routing.yaml"
+            path.write_text(
+                "default_route: fast\n"
+                "defaults_by_role:\n"
+                "  worker: fast\n"
+                "  reviewer: check\n"
+                "routes:\n"
+                "  fast:\n"
+                "    model: local/route-one\n"
+                "  check:\n"
+                "    model: local/route-two\n"
+                "    read_only: true\n",
+                encoding="utf-8")
+            worker = self._render(routing=None, routing_path=path)
+            self.assertEqual((worker["route"], worker["model"]), ("fast", "local/route-one"))
+            reviewer = render_brief(role="reviewer", project="p-alpha", task="C1",
+                                    tasks_text=TASKS_HEADER
+                                    + "| C1 | N | — | x | y | [x] |\n",
+                                    routing=None, routing_path=path)
+            self.assertEqual((reviewer["route"], reviewer["model"]),
+                             ("check", "local/route-two"))
+            # Adding a route needs no code change; an unknown route fails closed.
+            path.write_text(path.read_text(encoding="utf-8")
+                            + "  extra:\n    model: local/route-three\n", encoding="utf-8")
+            extra = self._render(route="extra", routing_path=path)
+            self.assertEqual(extra["model"], "local/route-three")
+            with self.assertRaises(ValueError):
+                self._render(route="absent", routing_path=path)
+
+    def test_no_routing_file_reports_an_unbound_model(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            absent = Path(tmp) / "model-routing.yaml"
+            result = self._render(routing_path=absent, routing=None)
+            self.assertTrue(result["ok"], result.get("reasons"))
+            self.assertEqual(result["model"], "")
+            self.assertIn("unbound", result["layers"]["envelope"])
 
     def test_default_test_cmd_is_focused_not_full_discovery(self):
         self.assertIn("-p", brief_mod.DEFAULT_TEST_CMD)
@@ -742,11 +793,24 @@ class RuntimeHygieneTests(unittest.TestCase):
     FORBIDDEN = ("/Users/", "~/Documents", "personal-relay", "astrid-dev",
                  "dispatch-1213", "OPENAI_API_KEY", "ANTHROPIC_API_KEY")
 
+    #: Vendor model identifiers must never appear in core: routes are data.
+    VENDOR_MODELS = ("deepseek", "claude", "gpt-", "gemini", "GLM-", "astra",
+                     "luna", "terra", "haiku", "sonnet", "opus")
+
     def test_modules_name_no_operator_path_or_workspace(self):
-        for module in (brief_mod, lanes_mod, digest_mod):
+        for module in (brief_mod, lanes_mod, digest_mod, routing_mod):
             source = Path(module.__file__).read_text(encoding="utf-8")
             for needle in self.FORBIDDEN:
                 self.assertNotIn(needle, source, f"{module.__name__} names {needle!r}")
+
+    def test_core_modules_name_no_vendor_model(self):
+        from otto import managed_models
+
+        for module in (brief_mod, routing_mod, managed_models):
+            source = Path(module.__file__).read_text(encoding="utf-8").lower()
+            for needle in self.VENDOR_MODELS:
+                self.assertNotIn(needle, source,
+                                 f"{module.__name__} hardcodes a model family {needle!r}")
 
     def test_package_exports_resolve(self):
         import otto.runtime as runtime
