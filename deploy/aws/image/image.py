@@ -33,10 +33,29 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import sys
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping, Sequence
+
+# The workspace runtime declaration owns the capability vocabulary; this image
+# layer is validated against it rather than keeping a second list. The import is
+# deferred so the module still loads as a file path, and falls back to the
+# repository root when it is executed without the package on ``sys.path``.
+
+
+def capability_schema() -> frozenset[str]:
+    """The capability vocabulary a profile's layers are checked against."""
+
+    try:
+        from otto.config import runtime_capability_schema
+    except ImportError:  # pragma: no cover - a checkout run without the package
+        if str(Path(__file__).resolve().parents[3]) not in sys.path:
+            sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+        from otto.config import runtime_capability_schema
+    return runtime_capability_schema()
+
 
 # The build never touches AWS. This flag is asserted by the tests so that a
 # future edit cannot quietly turn the offline definition into a live caller.
@@ -178,6 +197,64 @@ def validate_spec(spec: Mapping[str, Any]) -> list[Finding]:
 
     for finding in validate_roles(spec):
         findings.append(finding)
+    for finding in validate_capabilities(spec):
+        findings.append(finding)
+    return findings
+
+
+def validate_capabilities(
+    spec: Mapping[str, Any], *, required: Sequence[str] = ()
+) -> list[Finding]:
+    """Validate each profile's capability layers against the workspace schema.
+
+    A profile may declare ``capabilities = [...]``: the layers it can provide.
+    Every name must come from ``otto.config``'s runtime capability vocabulary,
+    and a run may name ``required`` capabilities that some profile must supply.
+    """
+
+    findings: list[Finding] = []
+    schema = capability_schema()
+    profiles = _mapping(spec.get("profiles"))
+    provided: set[str] = set()
+    for name, raw in profiles.items():
+        profile = _mapping(raw)
+        declared = profile.get("capabilities")
+        if declared is None:
+            continue
+        label = f"profiles.{name}.capabilities"
+        if not isinstance(declared, (list, tuple)):
+            findings.append(
+                Finding("capability.invalid", label, "capabilities must be an array of names")
+            )
+            continue
+        seen: set[str] = set()
+        for layer in declared:
+            text = _text(layer)
+            if not text or text != layer:
+                findings.append(
+                    Finding("capability.invalid", label, "each capability must be a name")
+                )
+                continue
+            if text not in schema:
+                findings.append(
+                    Finding("capability.unknown", label,
+                            f"'{text}' is not in the runtime capability schema")
+                )
+                continue
+            if text in seen:
+                findings.append(
+                    Finding("capability.duplicate", label, f"'{text}' is declared twice")
+                )
+                continue
+            seen.add(text)
+        provided |= seen
+
+    for capability in required:
+        if _text(capability) not in provided:
+            findings.append(
+                Finding("capability.unavailable", "capabilities",
+                        f"no profile provides the required capability '{_text(capability)}'")
+            )
     return findings
 
 
