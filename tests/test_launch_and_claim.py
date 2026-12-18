@@ -603,6 +603,24 @@ class CliTests(LaunchCase):
         self.assertTrue(claimed["ok"])
         self.assertEqual(claimed["epoch"], 1)
 
+    def test_the_human_launch_and_claim_output_is_the_rendered_summary(self):
+        self.write_profile()
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            code = cli.main([
+                "--root", str(self.workspace), "launch", "--role", "orchestrator",
+                "--target", "timeline-fit", "--release", "18",
+                "--workspace-name", "astrid-dev", "--backend", "manual",
+                "--profile", str(self.profile_path), "--state-dir", str(self.state),
+                "--project", "timeline-fit"])
+        self.assertEqual(code, 0, stderr.getvalue())
+        self.assertIn("appointment: apt-", stdout.getvalue())
+        self.assertIn("slot: astrid-dev::orchestrator::timeline-fit at epoch 0",
+                      stdout.getvalue())
+        self.assertIn("schedule: operator-managed", stdout.getvalue())
+        self.assertIn("next: otto claim --appointment apt-", stdout.getvalue())
+        self.assertIn("backend: manual — printed", stdout.getvalue())
+
     def test_a_refused_cli_claim_exits_non_zero(self):
         stdout, stderr = io.StringIO(), io.StringIO()
         with redirect_stdout(stdout), redirect_stderr(stderr):

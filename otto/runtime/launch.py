@@ -972,6 +972,43 @@ def render_claim_receipt(appointment: Appointment, claimant: str, holder: Mappin
     ]) + "\n"
 
 
+def render_launch_summary(record: Appointment, delivery: DeliveryOutcome,
+                          fallbacks: Sequence[Mapping[str, Any]],
+                          next_command: str) -> str:
+    """The one-screen human result of ``otto launch`` (the launcher's own view).
+
+    Rendered here rather than in the CLI so the human line and the ``--json``
+    payload can never disagree about what was minted and delivered.
+    """
+    lines = [
+        f"appointment: {record.appointment_id} "
+        f"({record.state}, expires {record.expires_at})",
+        f"slot: {record.slot} at epoch {record.expected_epoch}",
+        f"backend: {delivery.backend} — {delivery.status}: {delivery.detail}",
+    ]
+    for skipped in fallbacks:
+        lines.append(f"  fell back from {skipped['backend']} "
+                     f"({skipped['status']}): {skipped['detail']}")
+    lines.append(f"schedule: {SCHEDULE_OPERATOR_MANAGED}")
+    lines.append(f"next: {next_command}")
+    return "\n".join(lines) + "\n"
+
+
+def render_claim_summary(record: Appointment, claimant: str,
+                         holder: Mapping[str, Any], *, idempotent: bool) -> str:
+    """The one-screen human result of ``otto claim``."""
+    replay = " (idempotent replay)" if idempotent else ""
+    lines = [
+        f"claim: redeemed{replay}",
+        f"appointment: {record.appointment_id}",
+        f"claimant: {claimant}",
+        f"slot: {record.slot} at epoch {holder.get('epoch')} "
+        f"(was {record.expected_epoch})",
+        f"receipt: {record.claim_receipt_id}",
+    ]
+    return "\n".join(lines) + "\n"
+
+
 # --------------------------------------------------------------------------- #
 # scope resolution
 # --------------------------------------------------------------------------- #
@@ -1156,7 +1193,7 @@ def launch_role(*, role: str, target: str, workspace: Path | str = ".",
                             model=rendered["model"], dry_run=dry_run, host=host, size=size)
     attempts = _backend_attempts(appointment.backend, profile, fallback_policy)
     delivery, fallbacks = _deliver(request, attempts, profile, stream=stream)
-
+    next_command = claim_command(appointment, state_dir=_state_directory(state_dir))
     return {
         "ok": delivery.ok,
         "refused": not delivery.ok,
@@ -1176,7 +1213,8 @@ def launch_role(*, role: str, target: str, workspace: Path | str = ".",
                      if policy is not None else None),
         "delivery": delivery.to_dict(),
         "fallbacks": fallbacks,
-        "next": claim_command(appointment, state_dir=_state_directory(state_dir)),
+        "next": next_command,
+        "summary": render_launch_summary(appointment, delivery, fallbacks, next_command),
         "launch_text": launch_text,
         "schedule_status": SCHEDULE_OPERATOR_MANAGED,
         "credentials_found": len(find_credentials(launch_text)),
@@ -1308,6 +1346,8 @@ def _redeemed(appointment: Appointment, claimant: str, holder: Mapping[str, Any]
         "receipt_markdown": receipt,
         "idempotent": idempotent,
         "redeemed_at": appointment.redeemed_at,
+        "summary": render_claim_summary(appointment, claimant, holder,
+                                        idempotent=idempotent),
         "schedule_status": SCHEDULE_OPERATOR_MANAGED,
         "reasons": [],
     }

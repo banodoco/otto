@@ -2362,16 +2362,10 @@ def _launch_command(args) -> int:
         print(f"launch refused: {', '.join(payload['reasons']) or 'unknown reason'}",
               file=sys.stderr)
         return 1
-    appointment, delivery = payload["appointment"], payload["delivery"]
-    # A `printed` backend already wrote the whole copy-paste block to stdout.
-    print(f"appointment: {appointment['appointment_id']} "
-          f"({appointment['state']}, expires {appointment['expires_at']})")
-    print(f"slot: {appointment['slot']} at epoch {appointment['expected_epoch']}")
-    print(f"backend: {delivery['backend']} — {delivery['status']}: {delivery['detail']}")
-    for skipped in payload["fallbacks"]:
-        print(f"  fell back from {skipped['backend']} ({skipped['status']}): {skipped['detail']}")
-    print(f"schedule: {payload['schedule_status']}")
-    print(f"next: {payload['next']}")
+    # The launcher renders its own one-screen result, so the human line and the
+    # `--json` payload cannot disagree. A `printed` backend already wrote the
+    # whole copy-paste block to stdout ahead of this summary.
+    print(payload["summary"], end="")
     return 0
 
 
@@ -2390,12 +2384,7 @@ def _claim_command(args) -> int:
     if not payload["ok"]:
         print(f"claim refused ({payload['reason']}): {payload['detail']}", file=sys.stderr)
         return 1
-    print(f"claim: redeemed{ ' (idempotent replay)' if payload['idempotent'] else ''}")
-    print(f"appointment: {payload['appointment_id']}")
-    print(f"claimant: {payload['claimant']}")
-    print(f"slot: {payload['slot']} at epoch {payload['epoch']} "
-          f"(was {payload['previous_epoch']})")
-    print(f"receipt: {payload['receipt_id']}")
+    print(payload["summary"], end="")
     if payload.get("receipt_path"):
         print(f"receipt written: {payload['receipt_path']}")
     print(payload["receipt_markdown"], end="")
