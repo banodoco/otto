@@ -56,6 +56,8 @@ __all__ = [
     "parse_branch_policy",
     "resolve_pr_base",
     "parse_board_header",
+    "parse_programmatic_dispatch",
+    "parse_dispatch_command",
     "render_brief",
 ]
 
@@ -246,6 +248,66 @@ def parse_branch_policy(text: str | None) -> str | None:
     return match.group(1).lower() if match else None
 
 
+#: ``Programmatic dispatch: on`` — a lane's declarative opt-in (case-insensitive;
+#: ``off``/absent leaves the existing manual worktree guidance untouched).
+_PROGRAMMATIC_DISPATCH = re.compile(
+    r"^\s*\**\s*programmatic\s+dispatch\s*\**\s*:\s*\**\s*(on|off|true|false|yes|no)\b",
+    re.IGNORECASE | re.MULTILINE,
+)
+#: ``Dispatch command: <command>`` — a dispatcher entrypoint declared in a
+#: *trusted* source (a workspace override, a lane config or the caller), never in
+#: lane-brief prose. ``{lane}``/``{otto_dir}`` are interpolated at render time.
+_DISPATCH_COMMAND = re.compile(
+    r"^\s*\**\s*dispatch\s+command\s*\**\s*:\s*(.+?)\s*$",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+def parse_programmatic_dispatch(*texts) -> bool:
+    """Whether any text declares ``Programmatic dispatch: on`` (case-insensitive).
+
+    This is a switch, not a command: a lane brief may turn dispatch on, but the
+    command itself is read only from a trusted source — see
+    :func:`parse_dispatch_command`. The last declaration in a text wins.
+    """
+    enabled = False
+    for text in texts:
+        if not isinstance(text, str) or not text:
+            continue
+        flags = _PROGRAMMATIC_DISPATCH.findall(text)
+        if flags:
+            enabled = flags[-1].lower() in {"on", "true", "yes"}
+    return enabled
+
+
+def parse_dispatch_command(*texts) -> str | None:
+    """The declared ``Dispatch command:`` — read only from **trusted** texts.
+
+    Pass the caller's ``dispatch_command``, a workspace override's cascade and/or
+    a lane config. Lane-brief prose is deliberately excluded: a lane may switch
+    dispatch on, but must never hand Otto a shell string of its own. The last
+    declaration across the texts wins, so the caller's argument overrides a file.
+    """
+    command: str | None = None
+    for text in texts:
+        if not isinstance(text, str) or not text:
+            continue
+        commands = _DISPATCH_COMMAND.findall(text)
+        if commands:
+            command = commands[-1].strip().strip("`").strip() or None
+    return command
+
+
+def _interpolate_dispatch(command: str | None, *, lane, otto_dir) -> str:
+    """Substitute the declarative ``{lane}`` / ``{otto_dir}`` placeholders."""
+    out = command or ""
+    if lane:
+        out = out.replace("{lane}", str(lane))
+    if otto_dir:
+        out = out.replace("{otto_dir}", str(otto_dir))
+    return out.strip()
+
+
 def resolve_pr_base(*, branch_policy=None, pr_base=None, project=None,
                     plan_text=None, lane=None) -> tuple[str | None, str | None]:
     """Resolve one brief's ``(branch_policy, pr_base)``.
@@ -424,9 +486,15 @@ def _strip_frontmatter(text: str) -> str:
 
 def _render_layer_role_posture(role: str, route: str, role_text: str | None,
                                posture_text: str | None,
-                               customization_files: Sequence) -> tuple[str, list[str]]:
-    """Layer 1: caller role prose, caller posture prose, then the cascade."""
+                               customization_files: Sequence) -> tuple[str, list[str], str]:
+    """Layer 1: caller role prose, caller posture prose, then the cascade.
+
+    Returns ``(text, applied, cascade_text)`` — ``cascade_text`` is the raw
+    concatenation of the applied override files, so a caller can read a
+    declarative line (e.g. ``Dispatch command:``) without re-reading the disk.
+    """
     applied: list[str] = []
+    cascade: list[str] = []
     if role_text is not None:
         parts = [_strip_frontmatter(role_text).rstrip("\n")]
         applied.append("role:inline")
@@ -445,7 +513,8 @@ def _render_layer_role_posture(role: str, route: str, role_text: str | None,
             continue
         parts.append(f"<!-- customization: {path} -->\n{text.rstrip()}")
         applied.append(str(path))
-    return "\n\n".join(parts).rstrip("\n") + "\n", applied
+        cascade.append(text)
+    return "\n\n".join(parts).rstrip("\n") + "\n", applied, "\n".join(cascade)
 
 
 # --------------------------------------------------------------------------- #
@@ -541,10 +610,46 @@ def _worker_scope(*, projects_root, project, task, lane, lane_brief, tasks, held
 # --------------------------------------------------------------------------- #
 # Layer 2 — orchestrator scope (lane mode)
 # --------------------------------------------------------------------------- #
+
+
+def _programmatic_dispatch_section(*, lane, dispatch_command, otto_dir) -> str:
+    """The mandatory first block of a declarative programmatic-dispatch lane.
+
+    Rendered only when the lane brief (or workspace override / caller) turned
+    programmatic dispatch on; it names the declared dispatcher command and the
+    three modes the orchestrator drives it in, and forbids hand-picking one card.
+    """
+    invocation = _interpolate_dispatch(
+        dispatch_command, lane=lane, otto_dir=otto_dir,
+    ) or "<the dispatcher command this lane's brief/override declares>"
+    return (
+        "## Programmatic dispatch — MANDATORY (declared `Programmatic dispatch: on`)\n"
+        "\n"
+        "This lane runs on the programmatic dispatcher. Drive ALL eligible READY\n"
+        "cards through it in every wake — NEVER hand-pick one card at a time.\n"
+        "\n"
+        "Dispatcher command (interpolate `$STATE` / `$PERMIT` from your lane env):\n"
+        f"  {invocation}\n"
+        "Run it in the three modes and act on the result:\n"
+        "  1. `--inspect` — read-only: what does the dispatcher see right now?\n"
+        "  2. `--preflight` — no writes: which READY candidates pass every guard?\n"
+        "  3. `--execute --detach` — run the whole eligible set, detached. NEVER pass\n"
+        "     `--limit`: omitting it is deliberate, the dispatcher scales to every\n"
+        "     READY card in the lane.\n"
+        "A card is dispatchable only when it is READY — unblocked, unheld, on a green\n"
+        "base and inside this lane. Report, never dispatch, anything held, blocked or\n"
+        "red. The dispatcher independently enforces per-project eligibility, holds and\n"
+        "review limits — this brief only names it; never bypass it by hand. Manual\n"
+        "single-card dispatch is a fallback ONLY when the dispatcher is unavailable or\n"
+        "refuses; say so on the board when you fall back.\n"
+    )
+
+
 def _orchestrator_scope(*, lane, board, lead_board, release, lane_brief, projects, focus,
                         owner_holds, role, model, otto_dir, context_path, lane_role=None,
                         pr_base=None, branch_policy=None, commands=None,
-                        role_guidance=()) -> str:
+                        role_guidance=(), programmatic_dispatch: bool = False,
+                        dispatch_command: str | None = None) -> str:
     """Render layer 2 for a multi-project orchestrator lane."""
     cmds = {**DEFAULT_COMMANDS, **(commands or {})}
     base = pr_base or PROJECT_BRANCH_TEMPLATE
@@ -557,7 +662,14 @@ def _orchestrator_scope(*, lane, board, lead_board, release, lane_brief, project
     hold_lines = "\n".join(f"  - {item}" for item in hold_items)
     guidance = list(role_guidance) or ["guidance/roles/orchestrator.md"]
 
-    parts = [
+    parts: list[str] = []
+    if programmatic_dispatch:
+        parts.extend([
+            _programmatic_dispatch_section(
+                lane=lane, dispatch_command=dispatch_command, otto_dir=otto_dir),
+            "",
+        ])
+    parts += [
         f"You are the orchestrator for lane `{lane}`.",
         "",
         f"Board: {board or '—'}",
@@ -795,6 +907,8 @@ def render_brief(
     owner_holds: Sequence[str] = (),
     role_guidance: Sequence[str] = (),
     lane_brief=None,
+    lane_brief_text: str | None = None,
+    dispatch_command: str | None = None,
     reference_docs=None,
     # Layer 3 — envelope.
     worktree=None,
@@ -842,6 +956,15 @@ def render_brief(
     set. ``cross_dep_commits`` maps ``"<project>:<card>"`` (or bare ``"<card>"``)
     to a SHA when it is not written into the producer's ``tasks.md``.
 
+    Programmatic dispatch: a lane brief, a workspace override (via
+    ``customization_files``) or ``lane_brief_text`` may declare
+    ``Programmatic dispatch: on``. An orchestrator lane then renders a mandatory
+    dispatch-first section and reports ``programmatic_dispatch: True``; the
+    dispatcher command itself is trusted only from ``dispatch_command`` or the
+    override cascade, never from lane-brief prose, and an enabled lane with no
+    trusted command **fails closed** (``"missing_dispatcher_command"``) rather
+    than silently reverting to hand-picking one card per wake.
+
     The renderer is pure: identical inputs give an identical brief and an
     identical :func:`brief_sha256`.
     """
@@ -857,12 +980,27 @@ def render_brief(
         lane=lane if is_lane else None,
     )
 
-    role_posture, customizations = _render_layer_role_posture(
+    role_posture, customizations, cascade_text = _render_layer_role_posture(
         role, resolved_route, role_text, posture_text, customization_files,
     )
+    lane_brief_prose = lane_brief_text
+    if lane_brief and lane_brief_prose is None:
+        lane_brief_prose = _read_text(lane_brief)
+    # The command comes only from a trusted source: the caller's kwarg and the
+    # workspace-override cascade. The lane brief may switch dispatch ON; it never
+    # hands Otto a shell string of its own.
+    trusted_command = dispatch_command or parse_dispatch_command(cascade_text)
+    programmatic_dispatch = bool(
+        is_lane and (trusted_command or parse_programmatic_dispatch(
+            lane_brief_prose, cascade_text))
+    )
+    resolved_dispatch_command = trusted_command if programmatic_dispatch else None
 
     reasons: list[str] = []
     task_info: dict | None = None
+    if programmatic_dispatch and not resolved_dispatch_command:
+        # Fail closed: never silently drop back to hand-picking one card per wake.
+        reasons.append("missing_dispatcher_command")
 
     if is_lane:
         scope = _orchestrator_scope(
@@ -871,7 +1009,8 @@ def render_brief(
             owner_holds=list(owner_holds), role=role, model=resolved_model,
             otto_dir=otto_dir, context_path=context_path, lane_role=lane_role,
             pr_base=pr_base, branch_policy=branch_policy, commands=commands,
-            role_guidance=role_guidance,
+            role_guidance=role_guidance, programmatic_dispatch=programmatic_dispatch,
+            dispatch_command=resolved_dispatch_command,
         )
     elif project and task:
         if tasks_text is None:
@@ -897,6 +1036,8 @@ def render_brief(
                 "reasons": reasons, "role": role, "route": resolved_route,
                 "model": resolved_model, "branch_policy": branch_policy,
                 "pr_base": pr_base, "task": task_info,
+                "programmatic_dispatch": programmatic_dispatch,
+                "dispatch_command": resolved_dispatch_command,
                 "customizations_applied": customizations, "layers": None}
 
     rulings = _parse_lead_rulings(lead_comments, header_parser=header_parser)
@@ -935,6 +1076,8 @@ def render_brief(
         "model": resolved_model,
         "branch_policy": branch_policy,
         "pr_base": pr_base,
+        "programmatic_dispatch": programmatic_dispatch,
+        "dispatch_command": resolved_dispatch_command,
         "task": task_info,
         "customizations_applied": customizations,
         "layers": layers,

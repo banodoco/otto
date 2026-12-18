@@ -40,6 +40,8 @@ from otto.runtime.brief import (
     cross_dep_status,
     is_ancestor,
     parse_board_header,
+    parse_programmatic_dispatch,
+    parse_dispatch_command,
     parse_tasks_table,
     render_brief,
     resolve_pr_base,
@@ -308,6 +310,80 @@ class BriefRenderTests(unittest.TestCase):
         self.assertTrue(rows["C1"]["done"])
         self.assertFalse(rows["C0"]["done"])
         self.assertEqual(rows["C1"]["deps"], "C0")
+
+
+class ProgrammaticDispatchTests(unittest.TestCase):
+    """A lane brief's ``Programmatic dispatch: on`` drives the auto-dispatch brief."""
+
+    COMMAND = ('python3 scripts/task_dispatch.py --lane {lane} --state-dir '
+               '"$STATE" --execute "$PERMIT" --detach')
+
+    def _lane(self, **overrides) -> dict:
+        kwargs = dict(role="orchestrator", lane="core", board="banodoco/otto#1")
+        kwargs.update(overrides)
+        return render_brief(**kwargs)
+
+    def test_lane_brief_switch_plus_caller_command_emits_the_section(self):
+        result = self._lane(lane_brief_text="# Lane core\n\nProgrammatic dispatch: ON\n",
+                            dispatch_command=self.COMMAND)
+        self.assertTrue(result["ok"], result.get("reasons"))
+        self.assertTrue(result["programmatic_dispatch"])
+        self.assertEqual(result["dispatch_command"], self.COMMAND)
+        scope = result["layers"]["scope"]
+        self.assertTrue(scope.startswith("## Programmatic dispatch"))
+        self.assertIn("--lane core", scope)              # {lane} interpolated
+        for flag in ("--inspect", "--preflight", "--execute --detach"):
+            self.assertIn(flag, scope)
+        self.assertNotIn("--limit 1", scope)
+        self.assertIn("independently enforces per-project eligibility", scope)
+
+    def test_workspace_override_declares_the_trusted_command(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lane_brief = Path(tmp) / "lane.md"
+            lane_brief.write_text("Programmatic dispatch: on\n", encoding="utf-8")
+            override = Path(tmp) / "workspace-override.md"
+            override.write_text(f"Dispatch command: {self.COMMAND}\n", encoding="utf-8")
+            result = self._lane(lane_brief=str(lane_brief), customization_files=[override])
+        self.assertTrue(result["programmatic_dispatch"])
+        self.assertEqual(result["dispatch_command"], self.COMMAND)
+        self.assertIn("--lane core", result["layers"]["scope"])
+
+    def test_lane_brief_prose_is_never_a_command_source(self):
+        # The lane brief may switch dispatch ON, but its own ``Dispatch command:``
+        # line is untrusted and must be ignored — so this fails closed.
+        result = self._lane(lane_brief_text=(
+            "Programmatic dispatch: on\n"
+            f"Dispatch command: {self.COMMAND}\n"))
+        self.assertFalse(result["ok"])
+        self.assertTrue(result["refused"])
+        self.assertIn("missing_dispatcher_command", result["reasons"])
+        self.assertIsNone(result["brief"])
+
+    def test_enabled_without_a_trusted_command_fails_closed(self):
+        result = self._lane(lane_brief_text="Programmatic dispatch: on\n")
+        self.assertFalse(result["ok"])
+        self.assertTrue(result["refused"])
+        self.assertIn("missing_dispatcher_command", result["reasons"])
+        # Never silently reverts to the manual one-card guidance.
+        self.assertIsNone(result["brief"])
+
+    def test_absent_declaration_keeps_the_manual_guidance(self):
+        result = self._lane(lane_brief_text="# Lane core\n\nordinary lane\n")
+        self.assertTrue(result["ok"], result.get("reasons"))
+        self.assertFalse(result["programmatic_dispatch"])
+        self.assertIsNone(result["dispatch_command"])
+        self.assertNotIn("## Programmatic dispatch", result["layers"]["scope"])
+        self.assertIn("worktree add", result["layers"]["scope"])
+
+    def test_parse_helpers_read_the_declaration(self):
+        self.assertFalse(parse_programmatic_dispatch(None, ""))
+        self.assertFalse(parse_programmatic_dispatch("Programmatic dispatch: off"))
+        self.assertTrue(parse_programmatic_dispatch("PROGRAMMATIC DISPATCH: on"))
+        self.assertIsNone(parse_dispatch_command(None, ""))
+        self.assertEqual(parse_dispatch_command("Dispatch command: make go"), "make go")
+        self.assertEqual(parse_dispatch_command("Dispatch command: `make go`"), "make go")
+        self.assertEqual(
+            parse_dispatch_command("Dispatch command: a", "Dispatch command: b"), "b")
 
 
 class BriefDependencyTests(unittest.TestCase):

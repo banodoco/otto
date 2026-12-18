@@ -35,6 +35,8 @@ from .brief import (
     parse_board_header,
     parse_branch_policy,
     parse_tasks_table,
+    parse_dispatch_command,
+    parse_programmatic_dispatch,
     render_brief,
     resolve_model,
     resolve_pr_base,
@@ -125,6 +127,8 @@ __all__ = [
     "parse_branch_policy",
     "resolve_pr_base",
     "parse_board_header",
+    "parse_dispatch_command",
+    "parse_programmatic_dispatch",
     "render_brief",
     # lead_digest
     "DEFAULT_HOURS",
