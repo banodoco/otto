@@ -1,10 +1,12 @@
 """``otto.runtime`` — reusable, workspace-agnostic runtime primitives.
 
-Four modules, no policy:
+Five modules, no policy:
 
 * :mod:`otto.runtime.brief` — the deterministic four-layer launch renderer.
 * :mod:`otto.runtime.context` — the generalized scoped execution context and
   its single-equality ``when:`` predicate grammar.
+* :mod:`otto.runtime.launch` — the ``otto launch`` / ``otto claim`` pipeline:
+  pending appointments, monotonic custody epochs and the dumb host backends.
 * :mod:`otto.runtime.lead_digest` — the Lead's one check-in, at three zoom levels.
 * :mod:`otto.runtime.lanes` — the single-writer supervisor primitives.
 
@@ -16,7 +18,7 @@ Standard library only (Python 3.11+).
 
 from __future__ import annotations
 
-from . import brief, context, lanes, lead_digest
+from . import brief, context, lanes, launch, lead_digest
 from .brief import (
     BRANCH_POLICIES,
     DEFAULT_BRANCH_POLICY,
@@ -124,12 +126,55 @@ from .lead_digest import (
     split_comments,
     task_buckets,
 )
+from .launch import (
+    APPOINTMENT_SCHEMA_VERSION,
+    BUILTIN_BACKENDS,
+    CUSTODY_KEY,
+    DEFAULT_AWS_SIZES,
+    DEFAULT_TTL_SECONDS,
+    HOST_PROFILE_SCHEMA,
+    LAUNCH_SCHEMA_VERSION,
+    SCHEDULE_OPERATOR_MANAGED,
+    SIZE_NAMES,
+    STATE_PENDING,
+    STATE_REDEEMED,
+    Appointment,
+    AppointmentStore,
+    AwsEc2Backend,
+    BackendUnavailable,
+    CredentialLeakError,
+    DeliveryOutcome,
+    ExecBackend,
+    HostBackend,
+    HostProfile,
+    LaunchRequest,
+    LocalBackend,
+    ManualBackend,
+    PluginBackend,
+    active_holder,
+    assert_no_credentials,
+    backend_names,
+    claim_command,
+    claim_role,
+    custody_epoch,
+    default_profile_path,
+    default_state_dir,
+    discover_reference_docs,
+    find_credentials,
+    launch_role,
+    parse_stamp,
+    render_claim_receipt,
+    render_launch_text,
+    resolve_backend,
+    slot_key,
+)
 
 __all__ = [
     # submodules
     "brief",
     "context",
     "lanes",
+    "launch",
     "lead_digest",
     # brief
     "LAYERS",
@@ -234,4 +279,45 @@ __all__ = [
     "load_lane_config",
     "select_lanes",
     "control_dir_for",
+    # launch
+    "LAUNCH_SCHEMA_VERSION",
+    "APPOINTMENT_SCHEMA_VERSION",
+    "HOST_PROFILE_SCHEMA",
+    "DEFAULT_TTL_SECONDS",
+    "SCHEDULE_OPERATOR_MANAGED",
+    "SIZE_NAMES",
+    "DEFAULT_AWS_SIZES",
+    "CUSTODY_KEY",
+    "BUILTIN_BACKENDS",
+    "STATE_PENDING",
+    "STATE_REDEEMED",
+    "CredentialLeakError",
+    "BackendUnavailable",
+    "Appointment",
+    "AppointmentStore",
+    "HostProfile",
+    "LaunchRequest",
+    "DeliveryOutcome",
+    "HostBackend",
+    "ManualBackend",
+    "ExecBackend",
+    "LocalBackend",
+    "PluginBackend",
+    "AwsEc2Backend",
+    "slot_key",
+    "custody_epoch",
+    "active_holder",
+    "parse_stamp",
+    "find_credentials",
+    "assert_no_credentials",
+    "default_state_dir",
+    "default_profile_path",
+    "discover_reference_docs",
+    "resolve_backend",
+    "backend_names",
+    "render_launch_text",
+    "claim_command",
+    "render_claim_receipt",
+    "launch_role",
+    "claim_role",
 ]
