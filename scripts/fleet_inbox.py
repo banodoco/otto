@@ -23,6 +23,14 @@ LANE, BOARDS = dev.LANES[ROLE]
 require = dev.require
 
 
+def reservation_body(common,go,session,start):
+    """Render identical bytes for owner review and the original one-shot writer."""
+    issuer,sid=dev._ORCHESTRATORS[ROLE]
+    reserve=dict(common,type='RESERVE',message_id=f'fleet-reserve-{go}',to=issuer,
+                 to_session=sid,from_session=session,reply_to=start['html_url'],**{'from':ROLE})
+    return '\n'.join(f'{k}: {v}' for k,v in reserve.items())+'\n\nScoped author only.\n\nSigned: '+ROLE
+
+
 def enable_inbox(store):
     """Explicit, one-time migration by the current owner. Never install on open."""
     with _write(store) as db:
@@ -34,7 +42,7 @@ def enable_inbox(store):
             phase TEXT NOT NULL CHECK(phase IN ('claiming','reserved','starting')),
             task TEXT NOT NULL, repo TEXT NOT NULL, branch TEXT NOT NULL, paths TEXT NOT NULL,
             route TEXT NOT NULL, base TEXT NOT NULL, policy TEXT NOT NULL, slot_limit INTEGER NOT NULL,
-            owner TEXT NOT NULL, packet TEXT NOT NULL, body TEXT NOT NULL)""")
+            owner TEXT NOT NULL, approval TEXT NOT NULL, packet TEXT NOT NULL, body TEXT NOT NULL)""")
         db.execute("""CREATE TRIGGER unique_fleet_claim BEFORE INSERT ON fleet_intake
             WHEN EXISTS (SELECT 1 FROM fleet_intake WHERE operation=NEW.operation
               OR allocation=NEW.allocation OR rowid=NEW.rowid)
@@ -46,7 +54,7 @@ def enable_inbox(store):
               OR NEW.repo!=OLD.repo OR NEW.branch!=OLD.branch OR NEW.paths!=OLD.paths
               OR NEW.route!=OLD.route OR NEW.base!=OLD.base OR NEW.policy!=OLD.policy
               OR NEW.slot_limit!=OLD.slot_limit OR NEW.owner!=OLD.owner
-              OR NEW.packet!=OLD.packet OR NEW.body!=OLD.body
+              OR NEW.approval!=OLD.approval OR NEW.packet!=OLD.packet OR NEW.body!=OLD.body
               OR EXISTS(SELECT 1 FROM fleet_intake WHERE allocation=NEW.allocation AND rowid!=OLD.rowid)
               OR NOT ((OLD.phase='claiming' AND NEW.phase='reserved' AND NEW.allocation IS NOT NULL)
                    OR (OLD.phase='reserved' AND NEW.phase='starting' AND NEW.allocation=OLD.allocation))
@@ -101,10 +109,12 @@ class FleetInbox:
             self.lock.close()
             self.pool=None
 
-    def _ready(self,p,digest):
+    def _ready(self,p,digest,go,approval=None):
         self._guard()
         task=f"task:{p['project']}/{p['row']}"
-        state=self.readiness(task)
+        state=self.readiness(task,go)
+        pin=_hash(state["approval"])
+        require(approval is None or pin==approval,"approval drift")
         card=state['plan'][task]
         require(p['branch']=='main' and 'trial' not in p and card['kind']=='worker'
                 and p['row'] not in ('FQ-0','FQ-5','R','RS1') and card['done'] is False
@@ -114,7 +124,7 @@ class FleetInbox:
         for dep in card['dependencies']:
             require(state['plan'][dep]['done'] is True and dep in state['accepted'],
                     'dependency not accepted')
-        return True
+        return pin
 
     def _args(self,go,packet,seen,reserve=None):
         return Namespace(operation='launch',action='check',state_dir=self.control,packet=Path(packet),
@@ -125,7 +135,7 @@ class FleetInbox:
         require(type(go) is int and go>0,'wrong GO')
         args=self._args(go,packet,seen)
         p,digest=dev.packet(args.packet.read_bytes(),ROLE)
-        self._ready(p,digest)
+        approval=self._ready(p,digest,go)
         board=BOARDS[p['project']]
         require(f'{board}={go}' in args.seen,'read the GO before claiming')
         dev.board_scope(p)
@@ -143,12 +153,10 @@ class FleetInbox:
         require(all(fields.get(k)==v for k,v in expected.items()) and issued<datetime.now(timezone.utc),
                 'unconfirmed GO')
         dev.checkpoint(self.coord,args,p)
-        reserve=dict(common,type='RESERVE',message_id=f'fleet-reserve-{go}',to=issuer,
-                     to_session=sid,from_session=args.session,reply_to=start['html_url'],**{'from':ROLE})
-        body='\n'.join(f'{k}: {v}' for k,v in reserve.items())+'\n\nScoped author only.\n\nSigned: '+ROLE
+        body=reservation_body(common,go,args.session,start)
 
         def intent():
-            self._ready(p,digest)
+            self._ready(p,digest,go,approval)
             dev.checkpoint(self.coord,args,p)
             task='task:'+branch[5:]
             with _write(self.store) as db:
@@ -164,13 +172,13 @@ class FleetInbox:
                     if r['phase']!='closed' and r['repo']==dev.REPO:
                         require(r['branch']!=branch and not _overlap(p['paths'],json.loads(r['paths'])),
                                 'branch or path held')
-                db.execute("""INSERT INTO fleet_intake VALUES (?,NULL,'claiming',?,?,?,?,?,?,?,?,?,?,?)""",
+                db.execute("""INSERT INTO fleet_intake VALUES (?,NULL,'claiming',?,?,?,?,?,?,?,?,?,?,?,?)""",
                            (f'go-{go}',task,dev.REPO,branch,json.dumps(p['paths']),p['route'],p['base'],
-                            self.cfg['revision']+'-'+digest,self.cfg['limit'],self.owner,
+                            self.cfg['revision']+'-'+digest,self.cfg['limit'],self.owner,approval,
                             str(args.packet.resolve(strict=True)),body))
         self.pool.writer.submit(intent).result()
         # If authority changed after intent, retain the charge for explicit reconciliation.
-        self._ready(p,digest)
+        self._ready(p,digest,go,approval)
         dev.checkpoint(self.coord,args,p)
         receipt=post_once(start,body,board)
         self.reconcile(go,receipt['id'])
@@ -209,20 +217,21 @@ class FleetInbox:
     def launch(self,go,seen):
         """Verify and submit to the existing bounded pool. Do not wait for an author."""
         row,p,digest=self._record(go,'reserved')
-        self._ready(p,digest)
+        self._ready(p,digest,go,row['approval'])
         reserve=int(row['allocation'].removeprefix('reserve-'))
         args=self._args(go,row['packet'],seen,reserve)
         require(f"{BOARDS[p['project']]}={reserve}" in args.seen,'unread reservation')
         dev.checkpoint(self.coord,args,p)
         def start():
-            self._ready(p,digest)
+            self._ready(p,digest,go,row['approval'])
             with _write(self.store) as db:
                 changed=db.execute("""UPDATE fleet_intake SET phase='starting'
                     WHERE operation=? AND phase='reserved' AND owner=?""",(row['operation'],self.owner))
                 require(changed.rowcount==1,'reconcile launch intent')
             def exact(packet,sha):
                 require(sha==digest,'packet changed after enqueue')
-                return self._ready(packet,sha)
+                self._ready(packet,sha,go,row['approval'])
+                return True
             return dev.execute(args,self.cfg,self.store,self.coord,pool=self.pool,
                                observe_exit=self.read_effects,recheck=exact)
         future=self.pool.writer.submit(start).result()

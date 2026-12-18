@@ -679,8 +679,17 @@ def execute(args, cfg, store, coord, *, observe_exit=None, pool=None, recheck=No
         python, command = sys.executable, TEST
     choice = Reservation(RUN, "task:" + branch[5:], "lane:" + _SCOPES[lane][1], p["route"],
                          trial.REPO if witness else REPO, p["base"], f"go-{args.go}", f"reserve-{args.reserve}")
+    proof = (python, "-I", "-B", "-c", command, *p["tests"])
+    if args.role == "fleet-dispatcher" and (pool is not None or "fleet_parent" in cfg):
+        with closing(store._index_open()) as db:
+            queued = has_inbox(db) and db.execute(
+                "SELECT 1 FROM fleet_intake WHERE operation=?", (choice.grant,)).fetchone()
+        # Prior synchronous grants retain their exact historical proof command.
+        if queued or pool is not None:
+            from scripts.fleet_proof import isolated
+            proof = isolated(proof)
     grant = Permit(root / "source", p["branch"], branch, tuple(p["paths"]),
-                   (python, "-I", "-B", "-c", command, *p["tests"]),
+                   proof,
                    ("f53555893b8c9051fabdcac566cfd8065cb214c9" if admission and p["row"] == "SW-7" else cfg["revision"]) + "-" + digest)
 
     def authority():
