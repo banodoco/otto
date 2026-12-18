@@ -93,6 +93,13 @@ EXIT_OK = 0
 EXIT_REFUSED = 1
 EXIT_UNKNOWN = 3
 
+#: The #502 refusal codes that leave a stop *unresolved* rather than refused:
+#: the request may have reached the fleet and the readback never arrived. Every
+#: other driver code is a definite refusal. The codes are #502's own vocabulary
+#: (``deploy/aws/driver/errors.py``), read by name so this seam never imports
+#: the deploy tree outside the one stop path.
+UNRESOLVED_DRIVER_CODES = ("transport-error", "timeout-waiting", "outcome-unknown")
+
 __all__ = [
     "DEFAULT_TTL_SECONDS",
     "EXIT_OK",
@@ -101,6 +108,7 @@ __all__ = [
     "FLEET_HOOKS",
     "LEASE_FIELDS",
     "SCHEMA",
+    "UNRESOLVED_DRIVER_CODES",
     "BoardTailEntry",
     "DeclaredHooks",
     "DurableAck",
@@ -115,10 +123,10 @@ __all__ = [
     "WakeRefused",
     "WakeRequest",
     "WakeSeam",
+    "WakeUnresolved",
     "acknowledge_checkpoint",
     "add_arguments",
     "board_tail",
-    "check_trusted_sender",
     "health_from_observations",
     "load_ec2_task_driver",
     "ownership_from_driver",
@@ -130,6 +138,10 @@ __all__ = [
 
 class WakeRefused(RuntimeError):
     """A boot or a stop the evidence does not authorise. Nothing follows it."""
+
+
+class WakeUnresolved(RuntimeError):
+    """The effect may or may not have happened; reconcile, never retry blind."""
 
 
 def _text(value: Any, name: str) -> str:
@@ -668,6 +680,10 @@ def stop_owned_instance(*, driver: Any, lease_store: LeaseStore, lease: Lease, a
     reassigned. The driver is then asked to stop exactly the resource its own
     record names, so an identity the caller got wrong refuses there too. A
     caller that never reaches this function never stops a host.
+
+    A definite refusal raises :class:`WakeRefused`; a stop that was *asked for*
+    but never read back raises :class:`WakeUnresolved`, so a lost reply is
+    reconciled rather than re-sent or reported as a clean stop.
     """
     if not isinstance(ack, DurableAck):
         raise WakeRefused("a stop requires a durable checkpoint acknowledgement")
@@ -679,12 +695,22 @@ def stop_owned_instance(*, driver: Any, lease_store: LeaseStore, lease: Lease, a
         receipt = driver.stop(ownership.operation_id, reason=reason,
                               expected_resource_id=ownership.resource_id)
     except Exception as exc:
+        detail = f"{type(exc).__name__}: {exc}"
+        if getattr(exc, "code", "") in UNRESOLVED_DRIVER_CODES:
+            raise WakeUnresolved(
+                f"the stop for {ownership.operation_id!r} was requested but not read back "
+                f"({detail}); reconcile the operation, never re-send it blind") from exc
         raise WakeRefused(
             f"the EC2 task driver refused the stop for {ownership.operation_id!r}: "
-            f"{type(exc).__name__}: {exc}") from exc
+            f"{detail}") from exc
     if not isinstance(receipt, Mapping):
         raise WakeRefused(
             f"the EC2 task driver returned no record for {ownership.operation_id!r}")
+    if receipt.get("unresolved"):
+        raise WakeUnresolved(
+            f"operation {ownership.operation_id!r} is recorded "
+            f"{receipt.get('state')!r}: the stop was requested, but the provider has not "
+            "read back stopped")
     return dict(receipt)
 
 
@@ -1208,11 +1234,19 @@ def _exit(args) -> int:
 
 
 def run_wake_command(args) -> int:
-    """Run one ``otto wake-role``: the cold boot, or the terminal exit."""
+    """Run one ``otto wake-role``: the cold boot, or the terminal exit.
+
+    Exit 0 accepted, 1 refused (nothing was done), 3 unresolved (the stop was
+    requested but never read back; reconcile the operation rather than re-send
+    it).
+    """
     try:
         if args.exit:
             return _exit(args)
         return _boot(args)
+    except WakeUnresolved as unresolved:
+        print(f"unresolved: {unresolved}", file=sys.stderr)
+        return EXIT_UNKNOWN
     except WakeRefused as refused:
         print(f"refused: {refused}", file=sys.stderr)
         return EXIT_REFUSED

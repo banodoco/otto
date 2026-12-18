@@ -630,6 +630,40 @@ class SafeStopTests(unittest.TestCase):
                            driver=Refusing(self.driver.records), now=1001.0)
         self.assertIn("refused the stop", str(caught.exception))
 
+    def test_a_lost_stop_reply_is_unresolved_not_refused_and_not_a_stop(self):
+        class LostReply(Exception):
+            code = "transport-error"
+
+        class Unreachable(FakeDriver):
+            def stop(self, operation_id, *, reason, expected_resource_id=""):
+                raise LostReply("lost StopTask reply")
+
+        with self.assertRaises(wake.WakeUnresolved) as caught:
+            self.seam.exit(self.booted, ack=self.ack, ownership=self.ownership(),
+                           driver=Unreachable(self.driver.records), now=1001.0)
+        self.assertIn("never re-send it blind", str(caught.exception))
+        self.assertFalse(issubclass(wake.WakeUnresolved, wake.WakeRefused))
+
+    def test_a_record_that_still_owes_an_outcome_is_unresolved(self):
+        class Stopping(FakeDriver):
+            def stop(self, operation_id, *, reason, expected_resource_id=""):
+                return {"operation_id": operation_id, "state": "stopping", "unresolved": True}
+
+        with self.assertRaises(wake.WakeUnresolved) as caught:
+            self.seam.exit(self.booted, ack=self.ack, ownership=self.ownership(),
+                           driver=Stopping(self.driver.records), now=1001.0)
+        self.assertIn("has not read back stopped", str(caught.exception))
+
+    def test_a_settled_record_reports_the_stop(self):
+        class Settled(FakeDriver):
+            def stop(self, operation_id, *, reason, expected_resource_id=""):
+                return {"operation_id": operation_id, "state": "stopped", "unresolved": False}
+
+        receipt = self.seam.exit(self.booted, ack=self.ack, ownership=self.ownership(),
+                                 driver=Settled(self.driver.records), now=1001.0)
+        self.assertEqual(receipt["state"], "stopped")
+        self.assertFalse(receipt["unresolved"])
+
     def test_the_driver_is_touched_from_exactly_one_place_and_never_from_a_cleanup_path(self):
         source = (ROOT / "otto" / "wake.py").read_text(encoding="utf-8")
         self.assertEqual(source.count("driver.stop("), 1)
@@ -771,6 +805,33 @@ class CommandTests(unittest.TestCase):
         finally:
             shared_reads.shared_board_reader = original
         self.assertEqual(status, wake.EXIT_REFUSED)
+
+    def test_the_three_exit_statuses_are_the_verbs_contract(self):
+        from otto import cli
+
+        args = cli._parser().parse_args([
+            "wake-role", "--role", "manager", "--session", "sess-1", "--account", "acct-1",
+            "--repo", REPO, "--comment-id", str(COMMENT_ID),
+            "--lease-store", "/tmp/wake-lease.json", "--trusted-sender", "otto-lead"])
+
+        def refuse(_args):
+            raise wake.WakeRefused("nothing was done")
+
+        def unresolved(_args):
+            raise wake.WakeUnresolved("the stop was requested but not read back")
+
+        def accept(_args):
+            return wake.EXIT_OK
+
+        original = wake._boot
+        try:
+            for handler, expected in ((accept, 0), (refuse, 1), (unresolved, 3)):
+                with self.subTest(expected=expected):
+                    wake._boot = handler
+                    self.assertEqual(wake.run_wake_command(args), expected)
+        finally:
+            wake._boot = original
+        self.assertEqual((wake.EXIT_OK, wake.EXIT_REFUSED, wake.EXIT_UNKNOWN), (0, 1, 3))
 
     def test_the_driver_loader_names_the_deploy_tree_it_could_not_find(self):
         with tempfile.TemporaryDirectory() as temporary:
