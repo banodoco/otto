@@ -141,3 +141,7 @@ The declared actor passes **1 of 4**. For all three failing cases the round-4 ju
 ## Next (route X)
 
 D1–D4 are closed, `otto check` is clean and the four cases now run on their declared route. One case (`stale-claim-after-host-replacement`) passes; the other three stay red with every miss judged an actor-error and no case defect. The next move is not more document edits — none survives a round — but either a stronger actor route, or a harness fix so route `X` can run with thinking and tool use together, after which these three cases should be re-run before their expectations are reconsidered.
+
+## Provenance
+
+The four cases, the D1–D4 fixes and this sheet were rebased unchanged onto `main` once #526, #527 and #532 had landed, and land there as PR #536, superseding the stacked #534. Only the commit ids moved: the documents and cases are exactly those tested at `7ac61b3`.
