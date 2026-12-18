@@ -217,6 +217,17 @@ def collect_task_row_ids(paths: Iterable[Path | str]) -> set[str]:
     return ids
 
 
+# OTTO-IDLE-1: the optional ``activity`` header is a self-declaration on a
+# STATUS message. It is a claim by the author, never evidence of liveness or
+# progress; ``otto.idle_detection`` treats it as one input among three
+# orthogonal axes and never lets it mask a stalled-output pattern.
+ACTIVITY_ACTIVE = "active"
+ACTIVITY_WAITING = "waiting"
+ACTIVITY_IDLE = "idle"
+ACTIVITY_VALUES = (ACTIVITY_ACTIVE, ACTIVITY_WAITING, ACTIVITY_IDLE)
+ACTIVITY_MESSAGE_TYPE = "STATUS"
+
+
 # One header layout for both serialization and parsing. The session fields
 # retain the routing information used by existing multi-session mailboxes.
 _HEADER = (
@@ -228,8 +239,9 @@ _HEADER = (
     ("to_session", "to_session"),
     ("type", "message_type"),
     ("reply_to", "reply_to"),
+    ("activity", "activity"),
 )
-_OPTIONAL = frozenset({"from_session", "to_session"})
+_OPTIONAL = frozenset({"from_session", "to_session", "activity"})
 REQUIRED_HEADER_FIELDS = tuple(key for key, _ in _HEADER if key not in _OPTIONAL)
 
 
@@ -248,6 +260,7 @@ class BoardMessage:
     body: str
     from_session: str | None = None
     to_session: str | None = None
+    activity: str | None = None
 
 
 def _validate_header_value(key, value):
@@ -267,6 +280,15 @@ def _validate_header(header, extra_types):
         _validate_header_value(key, value)
     if header["type"] not in board_types(extra_types):
         raise BoardFormatError(f"unknown board message type {header['type']!r}")
+    activity = header.get("activity")
+    if activity is not None:
+        if header["type"] != ACTIVITY_MESSAGE_TYPE:
+            raise BoardFormatError(
+                f"activity {activity!r} is only valid on a {ACTIVITY_MESSAGE_TYPE} message")
+        if activity not in ACTIVITY_VALUES:
+            raise BoardFormatError(
+                f"unknown activity {activity!r}: expected one of "
+                + ", ".join(ACTIVITY_VALUES))
 
 
 def parse_message(text: str, *, extra_types: Mapping[str, str] | None = None) -> BoardMessage:

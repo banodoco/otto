@@ -2081,8 +2081,12 @@ def build_roster(members, observations, settings, now, *,
     return [entries[key] for key in sorted(entries, key=lambda k: (k[0], k[1] or ""))]
 
 
+# OTTO-IDLE-1: ``no-output-delta`` is the vocabulary name for the advisory
+# signal produced by :mod:`otto.idle_detection` (scheduled intervals with zero
+# material output). It is a first-class signal name here so board-health output
+# and the detector share one vocabulary.
 SIGNAL_NAMES = ("quiet", "unanswered-ask", "load", "merge-without-review",
-                "closed-line", "moved-dependency")
+                "closed-line", "moved-dependency", "no-output-delta")
 
 
 def _signal_coverage(findings, observations, settings, dependencies):
