@@ -1,6 +1,6 @@
 """``otto.runtime`` — reusable, workspace-agnostic runtime primitives.
 
-Five modules, no policy:
+Six modules, no policy:
 
 * :mod:`otto.runtime.brief` — the deterministic four-layer launch renderer.
 * :mod:`otto.runtime.context` — the generalized scoped execution context and
@@ -11,6 +11,8 @@ Five modules, no policy:
 * :mod:`otto.runtime.lanes` — the single-writer supervisor primitives.
 * :mod:`otto.runtime.routing` — the ``model-routing.yaml`` reader that keeps
   routes, models and route instructions in data rather than in core.
+* :mod:`otto.runtime.supervisor` — the multi-lane supervisor: one pass over
+  every configured lane, under one writer lock and one circuit breaker.
 
 Core owns the mechanisms; a workspace supplies its own roles, postures, boards,
 command spellings, lane config and paths. Nothing here names a repository,
@@ -20,7 +22,7 @@ Standard library only (Python 3.11+).
 
 from __future__ import annotations
 
-from . import brief, context, lanes, launch, lead_digest, routing
+from . import brief, context, lanes, launch, lead_digest, routing, supervisor
 from .brief import (
     BRANCH_POLICIES,
     DEFAULT_BRANCH_POLICY,
@@ -212,6 +214,12 @@ from .routing import (
     routing_instructions,
     sync_omp_config,
 )
+from .supervisor import (
+    LOCK_NAME,
+    STATUS_NAME,
+    LaneRun,
+    Supervisor,
+)
 
 __all__ = [
     # submodules
@@ -221,6 +229,7 @@ __all__ = [
     "launch",
     "lead_digest",
     "routing",
+    "supervisor",
     "LAYERS",
     "LAYER_TITLES",
     "load_model_routes",
@@ -324,6 +333,11 @@ __all__ = [
     "load_lane_config",
     "select_lanes",
     "control_dir_for",
+    # supervisor
+    "STATUS_NAME",
+    "LOCK_NAME",
+    "LaneRun",
+    "Supervisor",
     # launch
     "LAUNCH_SCHEMA_VERSION",
     "APPOINTMENT_SCHEMA_VERSION",
