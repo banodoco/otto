@@ -29,3 +29,33 @@ provider = "codex"
 model = "gpt-6.3-astra"
 effort = "high"
 transport = "native"
+
+# Opt-in calibration candidate from banodoco/otto#533 (19 December 2026).
+# Does not change default = "modal-v1"; select explicitly with load_profile(..., "modal-v2").
+[profiles.modal-v2]
+delegate_most = ["X", "S"]
+helper = "N"
+
+[profiles.modal-v2.N]
+provider = "modal-deepseek-nf"
+model = "deepseek-ai/DeepSeek-V4.1-1216"
+effort = "high"
+transport = "cli"
+
+[profiles.modal-v2.X]
+provider = "aws"
+model = "us.anthropic.claude-sonnet-5-5"
+effort = "high"
+transport = "native"
+
+[profiles.modal-v2.S]
+provider = "gcp-native"
+model = "gemini-helium"
+effort = "high"
+transport = "native"
+
+[profiles.modal-v2.completion_reviewer]
+provider = "aws"
+model = "us.anthropic.claude-opus-5-5"
+effort = "high"
+transport = "native"
