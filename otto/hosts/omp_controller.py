@@ -721,6 +721,29 @@ class ControllerHost(HostAdapter):
                 self.store.record_heartbeat(binding.binding_id, obs.controller_heartbeat_at)
             return obs
 
+    def identity(self, binding, nonce):
+        """Read fresh identity of an already-owned child; does not authorize dispatch."""
+        try:
+            if not isinstance(nonce, str) or str(uuid.UUID(nonce)) != nonce:
+                raise ValueError("noncanonical identity nonce")
+        except (ValueError, AttributeError) as exc:
+            raise ControllerError("canonical identity nonce required") from exc
+        with self.store.lifecycle_lock():
+            b = self._current(binding)
+            if (type(binding.generation) is not int or not all(_identity(binding).values())
+                    or _identity(binding) != _identity(b)):
+                raise ControllerError("complete exact identity binding required")
+            child, _state = self._process(b)  # correlated get_state, exact session and file
+            record = self._record(b)
+            if (not record or not record.get("launch_id") or record.get("receipt") != record["launch_id"]
+                    or record.get("supervisor_pid") != os.getpid() or record.get("pid") != child.child.pid
+                    or record.get("identity") != _identity(b) or record.get("phase") != "ready"
+                    or child.child.poll() is not None):
+                raise ControllerError("owned controller changed during identity read")
+            return {"nonce": nonce, "binding_id": b.binding_id, "run": b.run, "actor": b.actor,
+                    "generation": b.generation, "session": b.session, "pid": child.child.pid,
+                    "launch_id": record["launch_id"], "live": True}
+
     def stop(self, binding):
         with self.store.lifecycle_lock():
             try:
@@ -890,6 +913,11 @@ def serve_controller(store, executable="omp"):
                                                 raise ControllerError("a prior controller process may still exist; teardown is not proven")
                                         response, stop_server = {"ok": True, "result": True}, True
                                     else:
+                                        if op == "identity" and (not isinstance(req.get("binding"), dict)
+                                                or not {"binding_id", "adapter_id", "generation", "run", "actor",
+                                                        "session", "governing_owner", "native_id", "native_url"}
+                                                <= req["binding"].keys()):
+                                            raise ControllerError("complete exact identity binding required")
                                         b = Binding.from_dict(req["binding"])
                                         args = req.get("args", {})
                                         if not isinstance(args, dict):
@@ -904,6 +932,8 @@ def serve_controller(store, executable="omp"):
                                             value = core.observe(b).to_dict()
                                         elif op == "heartbeat":
                                             value = core.heartbeat(b, store).to_dict()
+                                        elif op == "identity":
+                                            value = core.identity(b, **args)
                                         elif op == "stop":
                                             value = core.stop(b).to_dict()
                                         elif op == "recover":
@@ -1007,6 +1037,19 @@ class OmpControllerAdapter(HostAdapter):
 
     def heartbeat(self, binding, store):
         return self._observe_call("heartbeat", binding)
+
+    def identity(self, binding, nonce):
+        result = self._call("identity", binding, nonce=nonce)
+        expected = {"nonce": nonce, "binding_id": binding.binding_id, "run": binding.run,
+                    "actor": binding.actor, "generation": binding.generation, "session": binding.session}
+        if (not isinstance(result, dict) or set(result) != set(expected) | {"pid", "launch_id", "live"}
+                or any(result.get(k) != v for k, v in expected.items())
+                or type(result.get("generation")) is not int or result.get("live") is not True
+                or type(result.get("pid")) is not int or result["pid"] <= 0
+                or not isinstance(result.get("launch_id"), str)
+                or not re.fullmatch(r"[0-9a-f]{32}", result["launch_id"])):
+            raise ControllerError("identity response does not match the exact request")
+        return result
 
     def recover(self, binding, *, kind="crash", cap=3):
         try:

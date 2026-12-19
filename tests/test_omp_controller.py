@@ -16,7 +16,7 @@ import time
 import unittest
 import uuid
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from otto.hosts import Binding, BindingStore, get_adapter
 from otto.hosts.base import DeliveryStatus, LivenessStatus, RestartBudget
@@ -215,6 +215,71 @@ class ControllerTransportTest(unittest.TestCase):
     def absence(self, b):
         return self.store.record_schedule_absence(b.binding_id, b.generation, b.governing_owner,
             b.governing_owner, b.session, observed_at=time.time(), evidence="fixture: independently verified absence", absent=True)
+
+    def test_fresh_identity_requires_exact_owned_live_session(self):
+        b = self.binding()
+        self.start(b)
+        nonce = str(uuid.uuid4())
+        log = self.path(b).with_suffix(".requests")
+        before = [json.loads(line) for line in log.read_text().splitlines()]
+        identity = self.adapter.identity(b, nonce)
+        self.adapter.identity(b, str(uuid.uuid4()))
+        record = self.process(b)
+        self.assertEqual(identity, {"nonce": nonce, "binding_id": b.binding_id, "run": b.run,
+                                    "actor": b.actor, "generation": b.generation, "session": b.session,
+                                    "pid": record["pid"], "launch_id": record["launch_id"], "live": True})
+        requests = [json.loads(line) for line in self.path(b).with_suffix(".requests").read_text().splitlines()]
+        self.assertEqual(len(requests), len(before) + 2)
+        self.assertEqual([r["type"] for r in requests[-2:]], ["get_state", "get_state"])
+        self.assertNotEqual(requests[-2]["id"], requests[-1]["id"])
+        self.assertEqual(self.prompts(b), [])
+        with self.assertRaises(controller.ControllerError):
+            self.adapter.identity(Binding.from_dict(b.to_dict() | {"generation": b.generation + 1}), nonce)
+        for changes in ({"actor": ""}, {"generation": True}):
+            with self.assertRaises(controller.ControllerError):
+                self.adapter.identity(Binding.from_dict(b.to_dict() | changes), nonce)
+        with self.assertRaises(controller.ControllerError):
+            self.adapter.identity(b, "not-a-uuid")
+        with patch.object(self.adapter, "_call", return_value=identity | {"nonce": str(uuid.uuid4())}):
+            with self.assertRaises(controller.ControllerError):
+                self.adapter.identity(b, nonce)
+        for changes in ({"extra": "private"}, {"live": 1}, {"pid": True}, {"launch_id": "bad"}):
+            with patch.object(self.adapter, "_call", return_value=identity | changes):
+                with self.assertRaises(controller.ControllerError):
+                    self.adapter.identity(b, nonce)
+        incomplete = b.to_dict()
+        del incomplete["generation"]
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+            conn.connect(str(self.state / "controller.sock"))
+            with conn.makefile("rwb") as stream:
+                controller._wire_write(stream, {"op": "identity", "binding": incomplete, "args": {"nonce": nonce}})
+                self.assertFalse(controller._wire_read(stream)["ok"])
+        for mode in ("wrong-session", "wrong-file", "missing-count"):
+            self.mode(b, mode)
+            with self.assertRaises(controller.ControllerError):
+                self.adapter.identity(b, str(uuid.uuid4()))
+        self.mode(b, "normal")
+        self.assertEqual(self.adapter.stop(b).status, DeliveryStatus.ACCEPTED)
+        with self.assertRaises(controller.ControllerError):
+            self.adapter.identity(b, str(uuid.uuid4()))
+
+    def test_identity_refuses_child_exit_or_changed_launch_after_rpc(self):
+        b = self.binding()
+        child = Mock()
+        child.child.pid = 12345
+        child.child.poll.return_value = 0
+        launch_id = uuid.uuid4().hex
+        record = {"identity": controller._identity(b), "phase": "ready", "pid": child.child.pid,
+                  "supervisor_pid": os.getpid(), "launch_id": launch_id, "receipt": launch_id}
+        core = controller.ControllerHost(self.store)
+        with patch.object(core, "_current", return_value=b), patch.object(core, "_process", return_value=(child, {})), \
+             patch.object(core, "_record", return_value=record):
+            with self.assertRaisesRegex(controller.ControllerError, "changed during identity read"):
+                core.identity(b, str(uuid.uuid4()))
+            child.child.poll.return_value = None
+            record["receipt"] = uuid.uuid4().hex
+            with self.assertRaisesRegex(controller.ControllerError, "changed during identity read"):
+                core.identity(b, str(uuid.uuid4()))
 
     def test_exact_live_predecessor_refusal_and_wrong_target(self):
         b = self.binding()
