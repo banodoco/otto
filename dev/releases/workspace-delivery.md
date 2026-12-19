@@ -162,4 +162,4 @@ Before closure, reconcile every included project's actual completion and every o
 
 | Relation | Target | Role |
 | --- | --- | --- |
-| has-lane | lane:workspace-delivery | delivery |
+| has-lane | lane:releases/workspace-delivery/briefs/workspace-delivery | delivery |

@@ -196,7 +196,8 @@ class AdoptionTests(unittest.TestCase):
         with patch.object(cli, "_verify_release_pin",
                           side_effect=lambda commit, tag: self.assertEqual(dict(commit=commit, tag=tag), pin)):
             preview = delivery.delivery_setup(
-                self.repo, self.root, release="organisations", lane="templates", projects=PROJECTS,
+                self.repo, self.root, release="organisations",
+                lane="releases/organisations/briefs/templates", projects=PROJECTS,
                 owner="README.md", intake="agent/shared/workstreams/triage.md", candidate=True, **config["delivery"])
         self.assertEqual(preview["refusals"], [])
         self.assertEqual(preview["effects"], [])
@@ -249,6 +250,13 @@ class AdoptionTests(unittest.TestCase):
             self.assertIn(anchor, content)
             path.write_text(content.replace(anchor, replacement, 1))
             return path.read_text()
+        # DS-12.3 makes a lane's identity its path under the kind root, so the
+        # SW-5 fixture's bare lane identity is requalified for this sandbox.
+        supplied(demo.release, "| has-lane | lane:apps | delivery |",
+                 "| has-lane | lane:releases/winter/briefs/apps | delivery |")
+        demo.values["allocation"] = {
+            "project:client": ("lane:releases/winter/briefs/apps",
+                               {"task:client/T-1", "task:client/T-2"})}
 
         demo.draft = supplied(
             demo.release, "**Release lead:** not assigned\n",

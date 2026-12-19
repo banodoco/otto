@@ -114,5 +114,5 @@ Each project's remaining claims come to the Lead, who maps each to a promise, a 
 
 | Relation | Target | Role |
 | --- | --- | --- |
-| has-lane | lane:templates | delivery |
-| has-lane | lane:multi-repo-delivery | delivery |
+| has-lane | lane:releases/organisations/briefs/templates | delivery |
+| has-lane | lane:releases/organisations/briefs/multi-repo-delivery | delivery |

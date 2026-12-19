@@ -158,6 +158,12 @@ type = "text"
 [kinds.lane.fields.Board]
 type = "text"
 
+[kinds.lane.id]
+# DS-12.3: a lane's identity is its path under its kind root, so two lanes
+# that share a brief name in two releases stay distinct. The release folder is
+# part of the identity.
+source = "path"
+
 [[relation_kinds]]
 name = "bridges-gap"
 sources = ["project"]
