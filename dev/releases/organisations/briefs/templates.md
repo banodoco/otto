@@ -6,7 +6,7 @@
 
 **Status:** active
 
-**State:** The [project queues](#queue) record the TM-1 and SW-1 reviews and corrections. Prepare SW-7 first and TM-2 after Shapes R. Integration waits for D1 and the [release joins](../../organisations.md#joins-with-the-dispatch-mechanism). No consumer switch, new package or publication is authorized by this launch.
+**State:** The [project queues](#queue) record the TM-1 and SW-1 reviews and corrections. `templates-orchestrator` owns closing every open `R1` correction on `c3ac03b` — `TM R1.1`–`TM R1.9` and `SW R1.1`–`SW R1.8` — in the [fixed order](#r1-corrections), which clears `T1`. Prepare SW-7 first and TM-2 after Shapes R. Integration waits for D1 and the [release joins](../../organisations.md#joins-with-the-dispatch-mechanism). No consumer switch, new package or publication is authorized by this launch.
 
 **Go:** the owner's 11 December 2026 instruction to set up the lane with one dispatcher and one orchestrator, with the [current author routes](../references/astrid-execution.md#templates-local-dispatcher). The [13 December ruling](https://github.com/banodoco/otto/issues/174#issuecomment-7662586765) advances isolated preparation. Keep the agreed review limits and owner decisions.
 
@@ -39,6 +39,21 @@ Follow the [release joins](../../organisations.md#joins-with-the-dispatch-mechan
 - **TM-2** can change `otto/templates.py`, `otto/cli.py`, the selection reader in `otto/config.py` and `tests/test_tm2_catalogue.py`. Exercise empty and explicit selection in isolation. Leave starter files to DS-12 until ownership is reconciled.
 
 Keep the same card and author through completion. After D1, recheck joins, refresh the base and amend the grant for remaining files and installed proof. No early completion, integration, review or adoption. D2 governs dispatch adoption through TD-5b.
+
+## R1 corrections
+
+Both project `R` rounds closed with blocking findings. `templates-orchestrator` on [#133](https://github.com/banodoco/otto/issues/133) owns closing every open correction on `c3ac03b` — `TM R1.1`–`TM R1.9` and `SW R1.1`–`SW R1.8` — in the dependency order Neon fixed, one card at a time and re-checking the joins before each `GO`:
+
+| Order | Cards | What it fixes |
+| --- | --- | --- |
+| 1 | `TM R1.5` | One per-operation override-permission inventory enforced across configuration, Markdown settings, extensions, omissions, rendering and upgrade. |
+| 2 | `TM R1.4` | Upgrade diffs or refuses every changed inherited procedure; the closeout rides the [#501](https://github.com/banodoco/otto/pull/501) software-template order. |
+| 3 | `TM R1.3` with `SW R1.1` | Selection inherits the declared operating model, and the integrated software selection binds the lifecycle reader, close state, decision checks and release commands together, on the [#510](https://github.com/banodoco/otto/pull/510) adoption. |
+| 4 | `TM R1.6`–`TM R1.8` | One shared manifest resolver, availability kept separate from activation, and a wrong-kind selection refused at its line. |
+| 5 | `TM R1.1`–`TM R1.2` | Marketing selectable as an organisation and rehearsed against the identified disposable candidate. |
+| 6 | `SW R1.2`–`SW R1.8` | Review start and counters, authorised holder transfer, the packaged qualification bar, auto-merge activation and Otto publication identity; promotes the shared release rails — `scope-release`, the release-level `sense-check`, `release-contribution` and `move-to-release` — from `dev/agent/shared/workstreams/` into `_SOFTWARE_V1` so every software workspace inherits them. |
+
+`TM R1.9` is non-blocking (commit-only creation) and closes with the same card. Closing every `R1` row clears the remaining blockers on `T1`; the owner still publishes.
 
 ## Queue
 
