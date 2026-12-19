@@ -372,6 +372,12 @@ def build_card_data(
             "tree_sha256": _trial_field(row, "tree_sha256"),
             "judge_ship": judge_ship,
             "judge_type": judgment["judge_type"] if judgment else None,
+            "judge_failure_class": judgment.get("failure_class") if judgment else None,
+            "judge_vs_reference": judgment.get("vs_reference") if judgment else None,
+            "judge_note": (
+                " ".join(str(judgment.get("note") or "").split())[:220]
+                if judgment else None
+            ),
         }
         trials.append(rows_eval)
 
@@ -916,6 +922,57 @@ def issue_marker(data: Mapping[str, Any]) -> str:
     return _MARKER.format(campaign=campaign or "campaign", experiment=experiment or "unknown")
 
 
+def _issue_per_task_details(
+    data: Mapping[str, Any], *, include_private_spend: bool = False
+) -> str:
+    """Render a compact collapsible per-task table + JSONL block for GitHub issues."""
+    trials = data.get("trials")
+    if not isinstance(trials, Sequence) or not trials:
+        return ""
+    run = data.get("run") if isinstance(data.get("run"), Mapping) else {}
+    campaign = str(run.get("campaign_id") or "")
+    mode = str(run.get("mode") or "")
+    lines = [
+        f"<details><summary>Per-task breakdown &amp; blind judge notes ({len(trials)} rows)</summary>",
+        "",
+        "| Task | Arm | Visible | Hidden | Integrity | Ship | Class | Judge Note |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- |",
+    ]
+    jsonl: list[str] = []
+    for row in trials:
+        if not isinstance(row, Mapping):
+            continue
+        task = str(row.get("task") or "")
+        arm = str(row.get("arm") or "")
+        vis = "-" if row.get("visible_ok") is None else ("pass" if row.get("visible_ok") else "fail")
+        hid = "-" if row.get("hidden_ok") is None else ("pass" if row.get("hidden_ok") else "fail")
+        integ = str(row.get("integrity_status") or "-")
+        ship = str(row.get("judge_ship") or "-")
+        fclass = str(row.get("judge_failure_class") or "-")
+        note = str(row.get("judge_note") or "").replace("|", "/").replace("\n", " ")[:180]
+        lines.append(f"| `{task}` | `{arm}` | {vis} | {hid} | `{integ}` | `{ship}` | `{fclass}` | {note} |")
+        record: dict[str, Any] = {
+            "campaign": campaign,
+            "mode": mode,
+            "task": task,
+            "arm": arm,
+            "visible_ok": row.get("visible_ok"),
+            "hidden_ok": row.get("hidden_ok"),
+            "integrity": integ,
+            "accepted": row.get("accepted"),
+            "ship": row.get("judge_ship"),
+            "failure_class": row.get("judge_failure_class"),
+            "vs_reference": row.get("judge_vs_reference"),
+            "test_weakening": row.get("test_weakening"),
+            "seconds": round(float(row.get("seconds") or 0.0), 1),
+        }
+        if include_private_spend and row.get("cost_usd") is not None:
+            record["cost_usd"] = round(float(row["cost_usd"]), 6)
+        jsonl.append(json.dumps(record, sort_keys=True))
+    lines += ["", "```jsonl", *jsonl, "```", "", "</details>"]
+    return "\n".join(lines)
+
+
 def format_issue_comment(
     data: Mapping[str, Any],
     *,
@@ -924,14 +981,18 @@ def format_issue_comment(
 ) -> str:
     """The body of one issue comment: the card, under its idempotency marker.
 
-    Only the rendered card travels — never a patch, a credential or anything out of
-    ``private-key.json`` — and the run's own spend stays private unless asked for.
+    Only the rendered card and sanitized per-task summaries travel — never a patch,
+    a credential or anything out of ``private-key.json`` — and the run's own spend
+    stays private unless asked for.
     """
     body = render_card(
         data, fmt="card", synthesis=synthesis, include_private_spend=include_private_spend
     )
-    return f"{issue_marker(data)}\n\n{body}"
-
+    details = _issue_per_task_details(data, include_private_spend=include_private_spend)
+    parts = [issue_marker(data), body]
+    if details:
+        parts.append(details)
+    return "\n\n".join(parts)
 
 def _run_gh(argv: Sequence[str], *, input_text: str | None = None) -> dict:
     """Run one ``gh`` command, returning ``{"code", "stdout", "stderr"}``.
