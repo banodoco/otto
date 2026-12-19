@@ -1510,12 +1510,13 @@ class _Validator:
                                          bundle if organisation else None, paths["agent"])
         if organisation:
             for source, target in pairs:
-                if source not in bundle.entry.replaceable:
+                if not bundle.may_replace(source):
                     self.fail(("guidance", "replacements", source),
                               f"organisation {organisation.name!r} does not allow replacing {source!r}")
             if len({target for _, target in pairs}) != len(pairs):
                 self.fail(("guidance", "replacements"), "ambiguous guidance replacement")
         skills = replace(skills, workspace_name=name, replacements=pairs, overlays=overlays,
+                         replaceable=frozenset(bundle.entry.replaceable) if organisation else None,
                          declared_pin=(pin.commit, pin.tag) if pin else None)
         pattern = self.link_anchor_target_pattern()
         self.bind_field_references(kinds, relations)

@@ -38,7 +38,6 @@ from skills.empty_package import empty_package
 
 PLAN = "guidance/workstreams/plan.md"
 ADOPTION_FRAGMENT = "templates/delivery/declarations.toml"
-NARROW = ("otto:workstreams/plan", "otto:workstreams/iterate")
 
 
 def fragment_text() -> str:
@@ -238,7 +237,10 @@ class OverlayTests(CheckoutTestCase):
 
     def test_named_overlays_compose_additively_and_keep_replaceable_narrow(self):
         root = self.software_workspace()
-        self.assertEqual(tuple(templates._SOFTWARE_V1.replaceable), NARROW)
+        self.assertEqual(tuple(templates._SOFTWARE_V1.replaceable),
+                         templates._SOFTWARE_REPLACEABLE)
+        self.assertLessEqual({"otto:workstreams/plan", "otto:workstreams/iterate"},
+                             set(templates._SOFTWARE_REPLACEABLE))
         zeta = self.add_fragment(root, "zeta", "# Scoped check\n\nRe-read the owner brief.\n")
         alpha = self.add_fragment(root, "alpha", "# Alpha note\n\nAlpha sorts first.\n")
         # Declared out of order on purpose: composition is by name, not author order.

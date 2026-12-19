@@ -1299,6 +1299,16 @@ class OrganisationBundle:
                 definition.overridable, explicit)
         return MappingProxyType(result)
 
+    def may_replace(self, anchor: str) -> bool:
+        """The one per-operation override inventory, read by every consumer.
+
+        A workspace may only replace a document whose anchor its organisation
+        declares ``replaceable``. The configuration reader, the guidance
+        renderer and ``otto upgrade`` all consult this method so an unlisted
+        anchor is refused everywhere and a listed one passes everywhere.
+        """
+        return anchor in self.entry.replaceable
+
 
 # Only the existing Foundation project workflow is ready for selection.
 # Record manifests are dependencies of a bundle, never organisation names.
@@ -1322,13 +1332,28 @@ _PROJECTS_V1 = OrganisationTemplate(
 # delivery declarations and pipeline, the contribution forms, the declared
 # dispatch transitions and the inherited guidance. Selecting it composes the
 # release/lane operating model instead of dropping the workspace to a skeleton.
+# The per-operation override inventory for the software pack. A software
+# workspace may override these shared roles and workstreams — the same rails
+# Otto dev and astrid-dev already customize — and nothing else. Two of them
+# (plan, iterate) were the whole inherited set; the narrow tuple caused eleven
+# hard refusals on astrid-dev, so the inventory is declared in full here and
+# shared by the configuration reader, the renderer and upgrade.
+_SOFTWARE_REPLACEABLE = (
+    "otto:roles/leader", "otto:roles/manager", "otto:roles/orchestrator",
+    "otto:roles/worker",
+    "otto:workstreams/check-in", "otto:workstreams/green",
+    "otto:workstreams/hand-over", "otto:workstreams/improve",
+    "otto:workstreams/iterate", "otto:workstreams/merge",
+    "otto:workstreams/plan", "otto:workstreams/release-qualification",
+    "otto:workstreams/start-session",
+)
 _SOFTWARE_V1 = OrganisationTemplate(
     version="1",
     project_templates=("standard", "loop"),
     starter_paths=_PROJECTS_V1.starter_paths,
     documents=("guidance/**/*.md", "templates/contribution/*",
                "templates/delivery/*", "templates/dispatch/*"),
-    replaceable=_PROJECTS_V1.replaceable,
+    replaceable=_SOFTWARE_REPLACEABLE,
     declarations=("templates/delivery/declarations.toml",),
     copies=(("templates/delivery/delivery.toml", "pipelines/delivery.toml"),),
 )
