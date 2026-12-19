@@ -72,7 +72,7 @@ Run these five checks in order, and stop at the first that fails:
 4. **Host, tooling and broker boundaries.** Check the CLI wrappers, credentials and permissions the task needed (`pr create`, `merge`) and the runtime it ran under (`uv`, venv, tokens).
 5. **Model route strength.** Only once 1–4 are clean, ask whether the task exceeded the [execution route](../settings.md#default-execution-route) it was given.
 
-Then classify the cause — **doc-gap**, **tool-fault** (the machinery, not the text or the actor, failed) or **actor-error** — fix it at its one authoritative home, and lock it with a behavioural regression case ([agent tests](../../dev/agent-tests/README.md)) or a unit test on the rendered prompt.
+Then classify the cause — **doc-gap**, **tool-fault** (the machinery, not the text or the actor, failed) or **actor-error** — fix it at its one authoritative home, and lock it with a behavioural regression case (a case under `dev/agent-tests/cases/`, or a unit test on the rendered prompt) so the next run proves it.
 
 ## Evidence and handoff
 
