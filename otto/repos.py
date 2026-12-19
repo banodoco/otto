@@ -32,9 +32,15 @@ __all__ = [
     "load_repository_registry",
 ]
 
-#: ``owner/name`` — the only repository spelling core accepts. Both segments are
-#: the conservative GitHub set; a leading ``-`` or ``.`` cannot start a segment.
-REF_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*")
+#: One path segment of a repository slug: the conservative GitHub set, so a
+#: leading ``-`` or ``.`` cannot start one.
+_SEGMENT = r"[A-Za-z0-9][A-Za-z0-9._-]*"
+#: ``owner/name`` — the only repository spelling core accepts.
+REF_PATTERN = re.compile(rf"{_SEGMENT}/{_SEGMENT}")
+#: A whole repository ref: ``owner/name``, optionally carrying an ``#<issue>``
+#: suffix. Matched in full, so surrounding whitespace or a non-numeric, path-like
+#: ``#`` suffix is refused rather than silently trimmed to a bare repository name.
+_REF_RE = re.compile(rf"(?P<repo>{_SEGMENT}/{_SEGMENT})(?:#[0-9]+)?")
 
 #: Keys under which a registry document lists its repositories.
 _LIST_KEYS = ("repositories", "repos")
@@ -47,11 +53,16 @@ class UnlistedRepository(ValueError):
 
 
 def _segment_of(value: Any) -> str | None:
-    """Extract the ``owner/name`` part of a ref, dropping any ``#issue`` suffix."""
+    """The exact ``owner/name`` a ref names, or ``None`` if it is not one.
+
+    Only ``owner/name`` and ``owner/name#<issue>`` are refs, matched whole: a
+    whitespace-padded value, a non-numeric or path-like ``#`` suffix, or any
+    other deviation yields ``None`` and is refused, never trimmed to a bare name.
+    """
     if not isinstance(value, str):
         return None
-    head = value.split("#", 1)[0].strip()
-    return head or None
+    match = _REF_RE.fullmatch(value)
+    return match.group("repo") if match else None
 
 
 def _refs_from_entry(entry: Any) -> list[str]:

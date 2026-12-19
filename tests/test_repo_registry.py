@@ -61,6 +61,16 @@ class RegistryRefusalTests(unittest.TestCase):
             with self.subTest(ref=ref), self.assertRaises(UnlistedRepository):
                 registry.require(ref)
 
+    def test_a_padded_or_malformed_ref_is_refused_not_trimmed(self):
+        # A ref is matched whole: surrounding whitespace, a newline, a non-numeric
+        # or path-like ``#`` suffix must be refused, never trimmed to a bare name
+        # that would admit a repository the caller did not actually name.
+        registry = RepositoryRegistry.from_document({"repositories": ["banodoco/otto"]})
+        for ref in (" banodoco/otto ", "banodoco/otto\n", "", "banodoco/otto#notanumber",
+                    "banodoco/otto#../../etc/passwd"):
+            with self.subTest(ref=ref), self.assertRaises(UnlistedRepository):
+                registry.require(ref)
+
     def test_a_constructing_non_ref_is_refused_loudly(self):
         with self.assertRaises(UnlistedRepository):
             RepositoryRegistry(("banodoco",))
@@ -86,6 +96,14 @@ class OneListTests(unittest.TestCase):
         # The board reader is unchanged in output; the repository list is derived
         # from the very same document, so the two cannot drift.
         self.assertEqual(registry_board_refs(self.DOC), [])
+
+    def test_a_labelled_board_entry_yields_the_same_repository_list(self):
+        # A monitored board commonly carries a human label beside its ref; the
+        # repository list must still derive from that very ref, so the label never
+        # silently empties the registry and drifts from lead_digest's board list.
+        doc = {"monitors": [{"name": "Lead Board", "board": "banodoco/otto#174"}]}
+        self.assertEqual(registry_repository_refs(doc), ["banodoco/otto"])
+        self.assertEqual(registry_board_refs(doc), ["banodoco/otto#174"])
 
 
 class LoadingTests(unittest.TestCase):
