@@ -305,6 +305,41 @@ class SchedulesVerb(unittest.TestCase):
             _, out = self._run(["schedules", "--default-check-in", "3h", str(path)])
         self.assertIn("no lane scheduled", out)
 
+    def test_a_recursive_glob_skips_directories_and_keeps_the_briefs(self):
+        # `briefs/**` matches the directories as well as the files; a directory is
+        # not a brief and must be skipped, not turn the whole table empty.
+        with TemporaryDirectory() as tmp:
+            self._brief(tmp, brief(GOOD))
+            nested = Path(tmp, "briefs", "nested")
+            nested.mkdir()
+            (nested / "manager.md").write_text(
+                brief(GOOD.replace("lane:loop/orchestrator", "lane:loop/manager")),
+                encoding="utf-8")
+            code, out = self._run(["schedules", "--json", "--default-check-in", "3h",
+                                   str(Path(tmp, "briefs", "**"))])
+        self.assertEqual(code, 0)
+        self.assertEqual(len(json.loads(out)["slots"]), 2)
+
+    def test_overlapping_globs_do_not_duplicate_a_brief(self):
+        # One brief named by two patterns is one brief, not a duplicate binding.
+        with TemporaryDirectory() as tmp:
+            path = self._brief(tmp, brief(GOOD))
+            code, out = self._run(["schedules", "--json", "--default-check-in", "3h",
+                                   str(Path(tmp, "briefs", "*.md")), str(path)])
+        self.assertEqual(code, 0)
+        self.assertEqual(len(json.loads(out)["slots"]), 1)
+
+    def test_an_invalid_workspace_declaration_is_refused_not_defaulted(self):
+        # A declaration that exists but is invalid is a refusal, never a silent 3h.
+        with TemporaryDirectory() as tmp:
+            path = self._brief(tmp, brief(GOOD))
+            Path(tmp, "otto.toml").write_text(
+                'version = 1\n\n[workspace]\nname = "w"\nskill_namespace = "w-"\n\n'
+                '[orchestration]\ncheck_in = "0m"\n', encoding="utf-8")
+            code, out = self._run(["--root", tmp, "schedules", "--json", str(path)])
+        self.assertEqual(code, 3)
+        self.assertEqual(out, "")
+
 
 if __name__ == "__main__":
     unittest.main()

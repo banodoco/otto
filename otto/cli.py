@@ -2678,21 +2678,39 @@ def _schedules_command(args) -> int:
     from .config import DEFAULT_CHECK_IN
     from .runtime.schedules import derive_from_paths, empty_table
 
-    paths: list[Path] = []
+    candidates: list[Path] = []
     for pattern in args.briefs:
         matches = sorted(glob.glob(str(pattern), recursive=True))
-        if matches:
-            paths.extend(Path(match) for match in matches)
-        else:
+        files = [Path(match) for match in matches if Path(match).is_file()]
+        if files:
+            candidates.extend(files)
+        elif not matches:
             # A pattern that matches nothing is an unreadable brief, never "none".
-            paths.append(Path(pattern))
+            candidates.append(Path(pattern))
+        # A pattern that matched only directories names no brief: contribute nothing.
+
+    paths: list[Path] = []
+    seen: set[Path] = set()
+    for path in candidates:
+        key = path.resolve()
+        if key not in seen:  # one brief named by two patterns is still one brief
+            seen.add(key)
+            paths.append(path)
 
     default_check_in = args.default_check_in
     if default_check_in is None:
-        try:
-            default_check_in = load_workspace(
-                args.root, validate_registrations=False).orchestration.check_in
-        except (OSError, ValueError):
+        if (args.root / "otto.toml").is_file():
+            try:
+                default_check_in = load_workspace(
+                    args.root, validate_registrations=False).orchestration.check_in
+            except (OSError, ValueError) as exc:
+                # A declaration that exists but cannot be read or is invalid is a
+                # refusal, never a silently invented cadence (C9 invariant (c)).
+                print(f"otto schedules: the workspace declaration is invalid: {exc}",
+                      file=sys.stderr)
+                return 3
+        else:
+            # No workspace declaration to read: the config default stands.
             default_check_in = DEFAULT_CHECK_IN
 
     table = (derive_from_paths(paths, default_check_in=default_check_in)
