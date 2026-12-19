@@ -95,7 +95,8 @@ class CliTests(unittest.TestCase):
             "pipeline-conformance always Check declared pipeline constraints\n"
             "skill-packages-current always Check generated skill packages\n"
             "generated-views always Check generated views\n"
-            "model-routing always Check the workspace routing table\n",
+            "model-routing always Check the workspace routing table\n"
+            "allocation-valid always Check the workspace allocation sidecar\n",
             ""))
 
     def test_malformed_toml_fails_closed(self):
@@ -152,7 +153,8 @@ class CliTests(unittest.TestCase):
             "pipeline-conformance always Check declared pipeline constraints\n"
             "skill-packages-current always Check generated skill packages\n"
             "generated-views always Check generated views\n"
-            "model-routing always Check the workspace routing table\n",
+            "model-routing always Check the workspace routing table\n"
+            "allocation-valid always Check the workspace allocation sidecar\n",
             "",
         )
         cases = (
