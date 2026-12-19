@@ -514,6 +514,10 @@ class HostProfile:
     default_backend: str = "local"
     fallback: str = "allow"
     backends: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
+    #: The operator's declared readiness evidence for an ``aws`` default
+    #: (C8-2). This loader only carries the raw table; :mod:`otto.host_profile`
+    #: is the one place that judges it.
+    readiness: Mapping[str, Any] = field(default_factory=dict)
 
     def backend_config(self, name: str) -> dict:
         """The declared configuration for one backend (empty when unconfigured).
@@ -576,7 +580,10 @@ def load_host_profile(path: Path | str | None = None) -> HostProfile:
     if schema is not None and str(schema) != HOST_PROFILE_SCHEMA:
         raise ValueError(f"{resolved}: unsupported schema {schema!r}; "
                          f"expected {HOST_PROFILE_SCHEMA!r}")
-    default_backend = str(document.get("default_backend") or "local").strip()
+    # ``default_host`` is C8's spelling of the same choice; ``aws`` resolves to
+    # the canonical ``aws-ec2`` backend through :func:`resolve_backend_name`.
+    default_backend = str(
+        document.get("default_host") or document.get("default_backend") or "local").strip()
     fallback = str(document.get("fallback") or "allow").strip().lower()
     if fallback not in ("allow", "deny"):
         raise ValueError(f"{resolved}: fallback must be 'allow' or 'deny', got {fallback!r}")
@@ -590,8 +597,12 @@ def load_host_profile(path: Path | str | None = None) -> HostProfile:
         if not isinstance(config, dict):
             raise ValueError(f"{resolved}: [backends.{name}] must be a table")
         backends[str(name)] = dict(config)
+    raw_readiness = document.get("readiness") or {}
+    if not isinstance(raw_readiness, dict):
+        raise ValueError(f"{resolved}: 'readiness' must be a table")
+    readiness = {str(name): value for name, value in raw_readiness.items()}
     return HostProfile(path=str(resolved), default_backend=default_backend,
-                       fallback=fallback, backends=backends)
+                       fallback=fallback, backends=backends, readiness=readiness)
 
 
 def _as_argv(value: Any) -> tuple[str, ...]:

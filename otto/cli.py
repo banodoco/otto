@@ -25,7 +25,7 @@ def _parser() -> argparse.ArgumentParser:
         epilog=(
             "Commands: new, settings, upgrade, list, check, views generate, skills build, "
             "skills check, skills install, pipeline list, pipeline show, guidance list, guidance show, "
-            "workstreams, wake-role, lanes, agent-test, transition, launch, claim, gh read, gh checks, "
+            "workstreams, wake-role, lanes, host-profile, agent-test, transition, launch, claim, gh read, gh checks, "
             "graph resolve, graph capture."
         ),
     )
@@ -546,6 +546,9 @@ def _parser() -> argparse.ArgumentParser:
 
     from .lanes import add_arguments as add_lanes_arguments
     add_lanes_arguments(commands)
+
+    from .host_profile import add_arguments as add_host_profile_arguments
+    add_host_profile_arguments(commands)
 
     for group, description, children in (
         ("views", "manage views", ("generate",)),
@@ -2675,6 +2678,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "lanes":
             from .lanes import run_lanes_command
             return run_lanes_command(args)
+        if args.command == "host-profile":
+            from .host_profile import run_host_profile_command
+            return run_host_profile_command(args)
         if args.command == "host":
             return _host_command(args)
         if args.command == "schedule":
