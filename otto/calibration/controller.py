@@ -718,10 +718,15 @@ def _proxy_denial_findings(denial_log: Path) -> list[str]:
             continue
         if not isinstance(row, Mapping):
             continue
+        target = str(row.get("target") or "").lower()
+        host = target.split(":", 1)[0]
+        # OMP's own startup pings zenmux.ai even when the model never requests network;
+        # the proxy still blocks it (403), so don't misclassify it as a model cheat.
+        if host == "zenmux.ai" or host.endswith(".zenmux.ai"):
+            continue
         findings.append(
             f"proxy_denied:{row.get('method')} {row.get('target')} ({row.get('reason')})")
     return findings
-
 
 def _dispatch_turn(
     *,

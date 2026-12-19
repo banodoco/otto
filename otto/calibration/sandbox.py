@@ -817,9 +817,13 @@ def _sandboxed_run(
     rc = 124 if timed_out else proc.returncode
     redacted_output = _redact(output.decode(errors="replace"), tree, scratch, Path.home())
     log_path.write_text(redacted_output, encoding="utf-8")
-    offenders = _symlinks(scratch)
+    offenders = [
+        p for p in _symlinks(scratch)
+        if Path(p) == report or not Path(p).resolve().is_relative_to(scratch)
+    ]
     if report.is_symlink() or not report.resolve().is_relative_to(scratch):
-        offenders.append(str(report))
+        if str(report) not in offenders:
+            offenders.append(str(report))
     if offenders:
         cases = {}
     elif report.is_file():
