@@ -45,12 +45,17 @@ from otto.runtime.allocation import (
     status_report,
     utcnow,
 )
-from otto.runtime.routing import load_routing, parse_routing_yaml, resolve_route
+from otto.runtime.routing import (load_routing, parse_routing_yaml, referenced_routes,
+                                  resolve_route, sync_omp_config)
 
 REPO = Path(__file__).resolve().parents[1]
 DEV_ROUTING = REPO / "dev" / "model-routing.yaml"
 DEV_ALLOCATION = REPO / "dev" / "model-allocation.yaml"
 EXAMPLE_ALLOCATION = REPO / "examples" / "model-allocation.yaml"
+
+#: The portable conformance fixture: one workspace declaring a custom task-type
+#: route (`video_qa`) purely in YAML, with its sidecar and a pinning agent file.
+CONFORMANCE = REPO / "tests" / "fixtures" / "model_allocation" / "conformance"
 
 #: A fixed instant, so every expiry boundary is exact.
 NOW = datetime(2026, 12, 19, 12, 0, 0, tzinfo=timezone.utc)
@@ -927,6 +932,85 @@ class OutcomeTests(AllocationTestCase):
     def test_an_outcome_without_a_billing_is_refused(self):
         with self.assertRaises(AllocationError):
             record_outcome({}, observed_model="anything", state_path=self.state, now=NOW)
+
+# --------------------------------------------------------------------------- #
+# The portable conformance fixture
+# --------------------------------------------------------------------------- #
+class ConformanceFixtureTests(unittest.TestCase):
+    """A custom task-type route declared purely in YAML behaves like a band.
+
+    The fixture at ``tests/fixtures/model_allocation/conformance`` is a whole
+    workspace in data: the four required rubric bands plus the custom
+    ``video_qa`` route, its sidecar rail, and an agent that pins the route.
+    These checks are the portable contract a consumer repository copies to
+    prove its own reader agrees; none of them edits code to add a route.
+    """
+
+    def setUp(self):
+        self._temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self._temporary.cleanup)
+        self.state = Path(self._temporary.name) / "state.json"
+        self.routing = CONFORMANCE / "model-routing.yaml"
+        self.allocation = CONFORMANCE / "model-allocation.yaml"
+        self.table = load_routing(path=self.routing)
+
+    def select(self, route=None, **kwargs):
+        options = {"routing_path": self.routing, "allocation_path": self.allocation,
+                   "state_path": self.state, "now": NOW}
+        options.update(kwargs)
+        return select_route(route, **options)
+
+    def test_the_fixture_declares_the_custom_route_beside_the_required_bands(self):
+        self.assertEqual(sorted(self.table["routes"]),
+                         ["N", "S", "T", "X", "review", "video_qa"])
+
+    def test_the_custom_route_resolves_locally_through_its_cli_rail(self):
+        decision = self.select("video_qa", capabilities=LOCAL_WITH_CLI, target="local")
+        selection = decision["selection"]
+        self.assertEqual(selection["source"], "configured_preference")
+        self.assertEqual(selection["chosen"], "video-cli")
+        self.assertEqual(selection["executor"], "vendor-cli")
+        self.assertEqual(decision["binding"]["model"], "vendor-c/team.tuned-model")
+
+    def test_the_custom_route_spills_to_its_canonical_binding_on_ec2(self):
+        decision = self.select("video_qa", capabilities=EC2, target="ec2")
+        selection = decision["selection"]
+        self.assertEqual(selection["source"], "canonical")
+        self.assertEqual(decision["binding"]["model"], "vendor-a/team.primary-model")
+        self.assertEqual([item["rail"] for item in selection["skipped"]], ["video-cli"])
+
+    def test_a_project_override_outranks_the_workspace_preference(self):
+        set_override("video_qa", "video-cli", project="video-pack", scope=str(self.routing),
+                     state_path=self.state, now=NOW)
+        decision = self.select("video_qa", capabilities=LOCAL_WITH_CLI, target="local",
+                               project="video-pack")
+        self.assertEqual(decision["selection"]["source"], "project_override")
+        self.assertEqual(decision["binding"]["model"], "vendor-c/team.tuned-model")
+
+    def test_an_owner_override_pins_the_custom_route(self):
+        set_override("video_qa", "video-cli", scope=str(self.routing),
+                     state_path=self.state, now=NOW)
+        decision = self.select("video_qa", capabilities=LOCAL_WITH_CLI, target="local")
+        self.assertEqual(decision["selection"]["source"], "owner_override")
+        self.assertEqual(decision["binding"]["model"], "vendor-c/team.tuned-model")
+
+    def test_sync_omp_manages_the_custom_route_and_leaves_native_roles_alone(self):
+        agents = CONFORMANCE / "agents"
+        self.assertEqual(referenced_routes(agents, self.table), ["video_qa"])
+        config = Path(self._temporary.name) / "config.yml"
+        config.write_text(
+            "modelRoles:\n"
+            "  smol: local/smol-model:low   # the operator's own cheap default\n"
+            "  vision: local/vision-model\n",
+            encoding="utf-8")
+        result = sync_omp_config(path=self.routing, config=config, agents_dir=agents)
+        self.assertEqual(result["routes"], ["video_qa"])
+        self.assertIn("video_qa", result["managed"])
+        text = config.read_text(encoding="utf-8")
+        self.assertIn("  video_qa: vendor-a/team.primary-model\n", text)
+        self.assertIn("  smol: local/smol-model:low   # the operator's own cheap default\n", text)
+        self.assertIn("  vision: local/vision-model\n", text)
+
 
 
 if __name__ == "__main__":

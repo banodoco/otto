@@ -1,0 +1,19 @@
+# Portable conformance fixture — model-allocation.yaml half.
+#
+# The sidecar to the adjacent `model-routing.yaml`: one approved rail for the
+# custom `video_qa` task type, preferred before the route's canonical binding.
+# A rail whose executor this host does not have on PATH — or whose billing is
+# on cooldown — is skipped with a reason, and the canonical binding is the
+# implicit final fallback. No endpoints and no credentials belong here.
+name: conformance-allocation
+
+rails:
+  video-cli:
+    model: vendor-c/team.tuned-model
+    transport: cli
+    executor: vendor-cli
+    billing: vendor-cli-plan
+    use_for: The subscription rail the custom video_qa route prefers
+
+preferences:
+  video_qa: video-cli
