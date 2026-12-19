@@ -90,6 +90,12 @@ class Reason:
     ORPHAN = "orphan"              # verified owned resource, orphan policy
     WARNING = "warning"            # lifetime warning threshold reached
 
+    ALL = (IDLE, DEADLINE, ORPHAN, WARNING)
+    #: A lifetime warning is a *bounded* drain -- stop new work and drain once
+    #: the attempt is confirmed finished/idle beyond grace -- never an
+    #: unconditional immediate stop with no evidence (retirement.md, warning row).
+    IDLE_GATED = (IDLE, WARNING)
+
 
 class DrainState(str, Enum):
     STOPPED = "stopped"            # one stop was issued for the exact attempt
@@ -182,6 +188,9 @@ class Intent:
         _token(self.operation_id, "operation_id")
         _text(self.provider, "provider")
         _text(self.reason, "reason")
+        if self.reason not in Reason.ALL:
+            raise DrainError(
+                f"unknown drain reason {self.reason!r}; expected one of {Reason.ALL}")
         if isinstance(self.generation, bool) or not isinstance(self.generation, int) \
                 or self.generation < 0:
             raise DrainError("generation must be an integer >= 0")
@@ -248,6 +257,7 @@ class IntentStore:
     def __init__(self, root):
         self.root = Path(root)
         self.intents = self.root / "drains"
+        self.outcomes = self.root / "outcomes"
 
     def _path(self, operation_id, generation):
         digest = hashlib.sha256(
@@ -290,6 +300,43 @@ class IntentStore:
                 raise DrainError(f"unreadable drain intent {path.name}: {exc}") from None
         return tuple(found)
 
+    def _outcome_path(self, operation_id, generation):
+        digest = hashlib.sha256(
+            f"{operation_id}\x00{generation}".encode("utf-8")).hexdigest()
+        return self.outcomes / f"{digest}.json"
+
+    def write_outcome(self, intent: Intent, *, checkpoint_ref, loss) -> None:
+        """Persist the checkpoint ref or explicit loss for one drained attempt.
+
+        Written before the stop, so a replacement after a restart never sees a
+        silent gap: for the exact ``(operation_id, generation)`` it reads whether
+        work was checkpointed or explicitly lost.
+        """
+        if not isinstance(intent, Intent):
+            raise DrainError("write_outcome needs an Intent")
+        if checkpoint_ref is None and loss is None:
+            raise DrainError("an outcome is a checkpoint ref or an explicit loss")
+        if loss is not None and not isinstance(loss, LossRecord):
+            raise DrainError("loss must be a LossRecord")
+        payload = {"schema": SCHEMA, "operation_id": intent.operation_id,
+                   "generation": intent.generation, "checkpoint_ref": checkpoint_ref,
+                   "loss": loss.to_dict() if loss is not None else None}
+        _atomic_write(self._outcome_path(intent.operation_id, intent.generation),
+                      json.dumps(payload, sort_keys=True).encode("utf-8"))
+
+    def get_outcome(self, operation_id, generation):
+        """The persisted ``{checkpoint_ref, loss}`` for one attempt, or ``None``."""
+        path = self._outcome_path(operation_id, generation)
+        try:
+            payload = json.loads(path.read_bytes())
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError) as exc:
+            raise DrainError(f"unreadable drain outcome: {exc}") from None
+        stored_loss = payload.get("loss")
+        return {"checkpoint_ref": payload.get("checkpoint_ref"),
+                "loss": LossRecord.from_dict(stored_loss) if stored_loss is not None else None}
+
 
 # --- lifecycle fence ------------------------------------------------------
 
@@ -300,17 +347,20 @@ class FenceToken:
     holder: str
     epoch: int
     at: float
+    released: bool = False
 
     def to_dict(self):
         return {"operation_id": self.operation_id, "generation": self.generation,
-                "holder": self.holder, "epoch": self.epoch, "at": self.at}
+                "holder": self.holder, "epoch": self.epoch, "at": self.at,
+                "released": self.released}
 
     @classmethod
     def from_dict(cls, payload):
         try:
             return cls(operation_id=payload["operation_id"],
                        generation=payload["generation"], holder=payload["holder"],
-                       epoch=payload["epoch"], at=payload["at"])
+                       epoch=payload["epoch"], at=payload["at"],
+                       released=bool(payload.get("released", False)))
         except (KeyError, TypeError) as exc:
             raise DrainError(f"unreadable fence token: {exc}") from None
 
@@ -345,21 +395,23 @@ class Fence:
         _text(holder, "holder")
         _epoch(now, "now")
         current = self.read()
-        if current is not None and current.operation_id == operation_id:
+        if current is not None and current.operation_id != operation_id:
+            raise DrainError(
+                f"fence names operation {current.operation_id}; "
+                f"{operation_id} cannot take it")
+        if current is not None:
             if generation < current.generation:
                 raise DrainError(
                     f"stale controller: generation {generation} is below the held "
                     f"generation {current.generation}")
-            if generation == current.generation and current.holder != holder:
+            if generation == current.generation and not current.released:
+                if current.holder == holder:
+                    return current  # idempotent re-acquire while held
                 raise DrainError(
                     f"fence for operation {operation_id} generation {generation} "
                     f"is held by {current.holder}")
-            if generation == current.generation and current.holder == holder:
-                return current  # idempotent re-acquire
-        elif current is not None:
-            raise DrainError(
-                f"fence names operation {current.operation_id}; "
-                f"{operation_id} cannot take it")
+            # generation above the holder, or the same generation after a
+            # release: a replacement (or a fresh holder) supersedes.
         token = FenceToken(operation_id=operation_id, generation=generation,
                            holder=holder, epoch=(current.epoch + 1) if current else 1,
                            at=float(now))
@@ -367,12 +419,21 @@ class Fence:
         return token
 
     def release(self, token: FenceToken) -> None:
-        """Release only the exact token; a stale release is refused."""
+        """Release the exact token, persisting an explicit released state.
+
+        The released state keeps ``operation_id`` and ``generation``, so a stale
+        controller (lower generation) stays refused and a stale ``release`` is
+        still refused -- while a fresh holder at ``>= generation`` may acquire.
+        """
+        if not isinstance(token, FenceToken):
+            raise DrainError("release needs a FenceToken")
         current = self.read()
-        if current is None or (current.operation_id, current.generation, current.epoch,
-                               current.holder) != (token.operation_id, token.generation,
-                                                   token.epoch, token.holder):
+        if current is None or current.released or (
+                (current.operation_id, current.generation, current.epoch, current.holder)
+                != (token.operation_id, token.generation, token.epoch, token.holder)):
             raise DrainError("release refused: the fence moved to a newer holder")
+        released = replace(current, released=True)
+        _atomic_write(self.path, json.dumps(released.to_dict(), sort_keys=True).encode("utf-8"))
 
 
 # --- checkpoint / loss ----------------------------------------------------
@@ -390,6 +451,15 @@ class LossRecord:
     def to_dict(self):
         return {"operation_id": self.operation_id, "attempt": self.attempt,
                 "generation": self.generation, "reason": self.reason, "at": self.at}
+
+    @classmethod
+    def from_dict(cls, payload):
+        try:
+            return cls(operation_id=payload["operation_id"], attempt=payload["attempt"],
+                       generation=payload["generation"], reason=payload["reason"],
+                       at=payload["at"])
+        except (KeyError, TypeError) as exc:
+            raise DrainError(f"unreadable loss record: {exc}") from None
 
 
 class CheckpointPort(Protocol):
@@ -479,16 +549,19 @@ class Drainer:
 
     # -- race evaluation ---------------------------------------------------
 
-    def _superseded_by(self, intent: Intent, events: Sequence[Event]) -> Event | None:
-        """The first reviving event at/after the decision, if any."""
+    def _superseded_by(self, intent: Intent, events: Sequence[Event], *,
+                       since: float | None = None) -> Event | None:
+        """The first reviving event at/after ``since`` (default: the decision)."""
+        threshold = intent.decided_at if since is None else since
         for event in sorted(events, key=lambda e: e.at):
-            if event.kind in Activity.REVIVING and event.at >= intent.decided_at:
+            if event.kind in Activity.REVIVING and event.at >= threshold:
                 return event
         return None
 
     def evaluate(self, intent: Intent, *, events: Sequence[Event] = (),
                  now: float | None = None) -> Outcome:
         """Decide, before touching the fence, whether the drain may proceed."""
+        when = now if now is not None else intent.decided_at
         revoked = self._superseded_by(intent, events)
         if revoked is not None:
             return Outcome(DrainState.SUPERSEDED, reason=intent.reason, intent=intent,
@@ -497,16 +570,21 @@ class Drainer:
             if intent.deadline is None:
                 return Outcome(DrainState.REFUSED, reason=intent.reason, intent=intent,
                                detail="deadline stop without a deadline")
-            if now is not None and now < intent.deadline:
+            if when < intent.deadline:
                 return Outcome(DrainState.REFUSED, reason=intent.reason, intent=intent,
                                detail="absolute deadline has not arrived")
-        if intent.reason == Reason.IDLE:
+        if intent.reason in Reason.IDLE_GATED:
             finished = [e for e in events if e.kind == Activity.TASK_FINISHED]
             if not finished:
                 return Outcome(DrainState.UNKNOWN, reason=intent.reason, intent=intent,
                                detail="no finished/idle evidence; refusing to guess")
             settled = max(e.at for e in finished)
-            idle = (now if now is not None else intent.decided_at) - settled
+            revived = self._superseded_by(intent, events, since=settled)
+            if revived is not None:
+                return Outcome(DrainState.SUPERSEDED, reason=intent.reason, intent=intent,
+                               detail=(f"{revived.kind} at {revived.at} revives the "
+                                       f"attempt after it finished"))
+            idle = when - settled
             if idle < self.thresholds.idle_grace:
                 return Outcome(DrainState.UNKNOWN, reason=intent.reason, intent=intent,
                                detail=f"idle {idle:.0f}s is inside the "
@@ -519,11 +597,12 @@ class Drainer:
     def drain(self, intent: Intent, *, resource: Resource | None = None,
               events: Sequence[Event] = (), now: float | None = None,
               holder: str = "") -> Outcome:
-        """Drain one attempt: fence -> recheck -> checkpoint/loss -> one stop.
+        """Drain one attempt: fence -> recheck -> intent -> checkpoint/loss -> one stop.
 
         Every refusal path returns an explained :class:`Outcome` and issues no
         stop; only a fully eligible, identity-checked attempt reaches
-        ``stop_port.stop`` -- exactly once.
+        ``stop_port.stop`` -- exactly once.  A lost stop reply leaves durable
+        intent, so a retry reconciles by readback (RT-4), never a second stop.
         """
         holder = holder or intent.operation_id
         when = now if now is not None else intent.decided_at
@@ -531,29 +610,63 @@ class Drainer:
         if verdict.state is not DrainState.STOPPED:
             return verdict
 
-        stored = self.store.write(intent)                 # intent before effect
+        # Fail closed without a bound, live resource: identity is rechecked
+        # against a fresh provider read, so a missing read or an unbound
+        # resource_id stops nothing.
+        if resource is None:
+            return Outcome(DrainState.UNKNOWN, reason=intent.reason, intent=intent,
+                           detail="no live provider read; refusing to stop without identity")
+        if intent.resource_id is None:
+            return Outcome(DrainState.REFUSED, reason=intent.reason, intent=intent,
+                           detail="intent has no bound resource_id; refusing to target "
+                                  "an unbound resource")
+
+        # One stop per attempt and generation: a persisted intent means the stop
+        # was already issued (or attempted); reconcile it by readback, never again.
+        existing = self.store.get(intent.operation_id, intent.generation)
+        if existing is not None:
+            return Outcome(DrainState.UNKNOWN, reason=existing.reason, intent=existing,
+                           detail=f"a drain intent for operation {existing.operation_id} "
+                                  f"generation {existing.generation} already exists; "
+                                  f"reconcile by readback (no second stop)")
+
         try:
-            token = self.fence.acquire(holder, operation_id=stored.operation_id,
-                                       generation=stored.generation, now=when)
+            token = self.fence.acquire(holder, operation_id=intent.operation_id,
+                                       generation=intent.generation, now=when)
         except DrainError as exc:
-            return Outcome(DrainState.REFUSED, reason=stored.reason, intent=stored,
+            return Outcome(DrainState.REFUSED, reason=intent.reason, intent=intent,
                            detail=str(exc))
         try:
-            if resource is not None:
-                recheck_identity(stored, resource)        # exact identity before stop
-        except DrainError as exc:
-            self.fence.release(token)
-            return Outcome(DrainState.REFUSED, reason=stored.reason, intent=stored,
-                           detail=str(exc))
-        try:
+            try:
+                recheck_identity(intent, resource)        # exact identity under the fence
+            except DrainError as exc:
+                return Outcome(DrainState.REFUSED, reason=intent.reason, intent=intent,
+                               detail=str(exc))
+            stored = self.store.write(intent)             # durable intent before effect
             checkpoint_ref = None
-            if self.checkpoint is not None:
-                checkpoint_ref = self.checkpoint.save(stored)
             loss = None
-            if checkpoint_ref is None:
+            if self.checkpoint is not None:
+                try:
+                    checkpoint_ref = self.checkpoint.save(stored)
+                except Exception as exc:                  # backup failure is a loss, not a crash
+                    loss = LossRecord(
+                        operation_id=stored.operation_id, attempt=stored.attempt,
+                        generation=stored.generation,
+                        reason=f"checkpoint failed: {type(exc).__name__}: {exc}", at=when)
+                    self.store.write_outcome(stored, checkpoint_ref=None, loss=loss)
+                    if stored.reason == Reason.DEADLINE:
+                        receipt = self.stop_port.stop(stored)   # authorized cancellation stops
+                        return Outcome(DrainState.STOPPED, reason=stored.reason,
+                                       intent=stored, loss=loss, receipt=receipt,
+                                       detail="authorized cancellation; loss recorded, stopped")
+                    return Outcome(DrainState.UNKNOWN, reason=stored.reason, intent=stored,
+                                   loss=loss,
+                                   detail="checkpoint failed; holding ordinary cleanup (no stop)")
+            if checkpoint_ref is None and loss is None:
                 loss = LossRecord(operation_id=stored.operation_id, attempt=stored.attempt,
-                                  generation=stored.generation, reason=stored.reason,
+                                  generation=stored.generation, reason="no checkpoint written",
                                   at=when)
+            self.store.write_outcome(stored, checkpoint_ref=checkpoint_ref, loss=loss)
             receipt = self.stop_port.stop(stored)         # exactly one stop
             return Outcome(DrainState.STOPPED, reason=stored.reason, intent=stored,
                            checkpoint_ref=checkpoint_ref, loss=loss, receipt=receipt,

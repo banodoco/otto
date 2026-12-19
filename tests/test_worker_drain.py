@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from otto.hosts.worker_drain import (
     Activity, DrainError, DrainState, Drainer, Event, Fence, FenceToken, Intent,
-    IntentStore, Reason, StopReceipt, Thresholds, recheck_identity,
+    IntentStore, LossRecord, Reason, StopReceipt, Thresholds, recheck_identity,
 )
 from otto.hosts.worker_inventory import LaunchRecord, Resource
 
@@ -133,12 +133,25 @@ class RaceTests(unittest.TestCase):
     def test_child_startup_supersedes(self):
         self._drain_with(Activity.CHILD_STARTUP)
 
-    def test_activity_before_the_decision_does_not_supersede(self):
+    def test_revival_after_the_task_finished_supersedes(self):
+        # finding 6c: a reviving event after TASK_FINISHED but before the
+        # decision invalidates the finish; the attempt is not idle.
         with tempfile.TemporaryDirectory() as tmp:
             store, fence, stop, drainer = build(tmp)
-            events = list(IDLE_EVENTS) + [Event(Activity.CHILD_STARTUP, DECIDED - 50.0)]
+            events = [Event(Activity.TASK_FINISHED, DECIDED - 200.0),
+                      Event(Activity.NEW_ASSIGNMENT, DECIDED - 50.0)]
+            out = drainer.drain(intent(), resource=resource(), events=events, now=DECIDED)
+            self.assertIs(out.state, DrainState.SUPERSEDED)
+            self.assertEqual(stop.calls, [])
+
+    def test_revival_before_the_task_finished_does_not_supersede(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store, fence, stop, drainer = build(tmp)
+            events = [Event(Activity.CHILD_STARTUP, DECIDED - 250.0),
+                      Event(Activity.TASK_FINISHED, DECIDED - 200.0)]
             out = drainer.drain(intent(), resource=resource(), events=events, now=DECIDED)
             self.assertIs(out.state, DrainState.STOPPED)
+            self.assertEqual(len(stop.calls), 1)
 
     def test_idle_without_finished_evidence_is_unknown(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -278,6 +291,163 @@ class SurfaceTests(unittest.TestCase):
             text = drainer.render(out)
             self.assertIn("stopped", text)
             self.assertIn(OP, text)
+
+
+# --- review findings: fence release, one-stop, identity, loss, validation --
+
+class ReviewFindingTests(unittest.TestCase):
+    """Regression coverage for the six blocking findings on ``311d31a``."""
+
+    def test_release_persists_and_allows_a_fresh_holder(self):
+        # finding 1: release is durable; a fresh holder may then acquire.
+        with tempfile.TemporaryDirectory() as tmp:
+            fence = Fence(Path(tmp) / "fence.json")
+            token = fence.acquire("A", operation_id=OP, generation=1, now=1.0)
+            fence.release(token)
+            self.assertTrue(fence.read().released)
+            fresh = fence.acquire("B", operation_id=OP, generation=1, now=2.0)
+            self.assertEqual(fresh.holder, "B")
+            self.assertFalse(fence.read().released)
+
+    def test_stale_controller_still_refused_after_release(self):
+        # finding 1: release keeps the generation, so a stale controller stays out.
+        with tempfile.TemporaryDirectory() as tmp:
+            fence = Fence(Path(tmp) / "fence.json")
+            token = fence.acquire("A", operation_id=OP, generation=2, now=1.0)
+            fence.release(token)
+            with self.assertRaises(DrainError):
+                fence.acquire("B", operation_id=OP, generation=1, now=2.0)
+
+    def test_double_release_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fence = Fence(Path(tmp) / "fence.json")
+            token = fence.acquire("A", operation_id=OP, generation=1, now=1.0)
+            fence.release(token)
+            with self.assertRaises(DrainError):
+                fence.release(token)
+
+    def test_second_drain_over_the_same_store_does_not_stop_again(self):
+        # finding 2: a retry/restart reconciles by readback, never a second stop.
+        with tempfile.TemporaryDirectory() as tmp:
+            store, fence, stop, drainer = build(tmp)
+            first = drainer.drain(intent(), resource=resource(), events=IDLE_EVENTS,
+                                  now=DECIDED)
+            self.assertIs(first.state, DrainState.STOPPED)
+            self.assertEqual(len(stop.calls), 1)
+            restarted = Drainer(IntentStore(tmp), Fence(Path(tmp) / "fence.json"),
+                                RecordingStop(), thresholds=Thresholds())
+            second = restarted.drain(intent(), resource=resource(), events=IDLE_EVENTS,
+                                     now=DECIDED)
+            self.assertIs(second.state, DrainState.UNKNOWN)
+            self.assertEqual(restarted.stop_port.calls, [])
+
+    def test_missing_resource_refuses_and_writes_no_intent(self):
+        # finding 3: no live read -> no stop, no durable intent.
+        with tempfile.TemporaryDirectory() as tmp:
+            store, fence, stop, drainer = build(tmp)
+            out = drainer.drain(intent(), resource=None, events=IDLE_EVENTS, now=DECIDED)
+            self.assertIs(out.state, DrainState.UNKNOWN)
+            self.assertEqual(stop.calls, [])
+            self.assertIsNone(store.get(OP, 1))
+
+    def test_unbound_resource_id_refuses(self):
+        # finding 3: an intent with no bound resource_id stops nothing.
+        with tempfile.TemporaryDirectory() as tmp:
+            store, fence, stop, drainer = build(tmp)
+            out = drainer.drain(intent(resource_id=None), resource=resource(),
+                                events=IDLE_EVENTS, now=DECIDED)
+            self.assertIs(out.state, DrainState.REFUSED)
+            self.assertEqual(stop.calls, [])
+            self.assertIsNone(store.get(OP, 1))
+
+    def test_stale_controller_drain_writes_no_bogus_intent(self):
+        # finding 4: the intent is written only after the fence is held.
+        with tempfile.TemporaryDirectory() as tmp:
+            fence = Fence(Path(tmp) / "fence.json")
+            fence.acquire("controller-2", operation_id=OP, generation=2, now=1.0)
+            store = IntentStore(tmp)
+            stop = RecordingStop()
+            drainer = Drainer(store, fence, stop, thresholds=Thresholds())
+            out = drainer.drain(intent(generation=1), resource=resource(generation=1),
+                                events=IDLE_EVENTS, now=DECIDED)
+            self.assertIs(out.state, DrainState.REFUSED)
+            self.assertEqual(stop.calls, [])
+            self.assertIsNone(store.get(OP, 1))
+
+    def test_replacement_mismatch_writes_no_bogus_intent(self):
+        # finding 4 (replacement): a refused identity check leaves no intent.
+        with tempfile.TemporaryDirectory() as tmp:
+            store, fence, stop, drainer = build(tmp)
+            out = drainer.drain(intent(generation=1), resource=resource(generation=2),
+                                events=IDLE_EVENTS, now=DECIDED)
+            self.assertIs(out.state, DrainState.REFUSED)
+            self.assertEqual(stop.calls, [])
+            self.assertIsNone(store.get(OP, 1))
+
+    def test_explicit_loss_is_persisted_for_a_replacement(self):
+        # finding 5: the loss record survives a restart.
+        with tempfile.TemporaryDirectory() as tmp:
+            store, fence, stop, drainer = build(tmp)   # no checkpoint port
+            out = drainer.drain(intent(), resource=resource(), events=IDLE_EVENTS,
+                                now=DECIDED)
+            self.assertIsNotNone(out.loss)
+            outcome = IntentStore(tmp).get_outcome(OP, 1)
+            self.assertIsNotNone(outcome)
+            self.assertIsInstance(outcome["loss"], LossRecord)
+            self.assertEqual(outcome["loss"].operation_id, OP)
+
+    def test_checkpoint_failure_holds_ordinary_idle_cleanup(self):
+        # finding 5: an idle backup failure holds the cleanup (no stop).
+        class FailingCheckpoint:
+            def save(self, intent):
+                raise RuntimeError("boom")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store, fence, stop, drainer = build(tmp, checkpoint=FailingCheckpoint())
+            out = drainer.drain(intent(), resource=resource(), events=IDLE_EVENTS,
+                                now=DECIDED)
+            self.assertIs(out.state, DrainState.UNKNOWN)
+            self.assertEqual(stop.calls, [])
+            self.assertIsNotNone(out.loss)
+            self.assertIsNotNone(IntentStore(tmp).get_outcome(OP, 1))
+
+    def test_checkpoint_failure_still_stops_an_authorized_deadline(self):
+        # finding 5: an authorized cancellation records the loss and stops.
+        class FailingCheckpoint:
+            def save(self, intent):
+                raise RuntimeError("boom")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store, fence, stop, drainer = build(tmp, checkpoint=FailingCheckpoint())
+            it = intent(reason=Reason.DEADLINE, deadline=DECIDED, authorized=True)
+            out = drainer.drain(it, resource=resource(), now=DECIDED + 1)
+            self.assertIs(out.state, DrainState.STOPPED)
+            self.assertEqual(len(stop.calls), 1)
+            self.assertIsNotNone(out.loss)
+            self.assertIsNotNone(IntentStore(tmp).get_outcome(OP, 1))
+
+    def test_unknown_reason_is_rejected(self):
+        # finding 6a: an arbitrary reason string is not a policy row.
+        with self.assertRaises(DrainError):
+            intent(reason="not-a-policy-reason")
+
+    def test_a_lifetime_warning_alone_does_not_stop(self):
+        # finding 6a: a warning is a bounded drain, not an unconditional stop.
+        with tempfile.TemporaryDirectory() as tmp:
+            store, fence, stop, drainer = build(tmp)
+            out = drainer.drain(intent(reason=Reason.WARNING), resource=resource(),
+                                events=[], now=DECIDED)
+            self.assertIs(out.state, DrainState.UNKNOWN)
+            self.assertEqual(stop.calls, [])
+
+    def test_deadline_without_now_uses_the_decision_time(self):
+        # finding 6b: now=None must not skip the deadline comparison.
+        with tempfile.TemporaryDirectory() as tmp:
+            store, fence, stop, drainer = build(tmp)
+            it = intent(reason=Reason.DEADLINE, deadline=DECIDED + 100, authorized=True)
+            out = drainer.drain(it, resource=resource(), now=None)
+            self.assertIs(out.state, DrainState.REFUSED)
+            self.assertEqual(stop.calls, [])
 
 
 if __name__ == "__main__":
