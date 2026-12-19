@@ -43,8 +43,11 @@ Design rules (each is a test in ``tests/test_worker_drain.py``):
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
+import threading
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from enum import Enum
 from pathlib import Path
@@ -78,6 +81,46 @@ def _epoch(value, name):
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise DrainError(f"{name} must be a number")
     return float(value)
+
+
+# --- process and thread exclusion -----------------------------------------
+
+#: One lock per absolute path, shared by every :class:`Fence` and
+#: :class:`IntentStore` in this process; ``depth`` makes the lock reentrant so
+#: a nested acquisition never deadlocks against itself.
+_LOCKS: dict = {}
+_LOCKS_GUARD = threading.Lock()
+
+
+@contextmanager
+def _exclusive(path):
+    """Serialize a read-modify-write across threads *and* processes.
+
+    A fence acquire/release and an intent write are read-check-write sequences;
+    without a lock two writers can both observe the same prior state and both
+    win.  The in-process :class:`threading.RLock` orders threads and lets a
+    nested acquisition reuse the same file lock; the ``flock`` on the sibling
+    ``*.lock`` file orders separate processes.
+    """
+    key = str(Path(path))
+    with _LOCKS_GUARD:
+        entry = _LOCKS.setdefault(key, {"rlock": threading.RLock(), "depth": 0, "fh": None})
+    with entry["rlock"]:
+        first = entry["depth"] == 0
+        if first:
+            lock_path = Path(f"{key}.lock")
+            lock_path.parent.mkdir(parents=True, exist_ok=True)
+            entry["fh"] = open(lock_path, "a+")
+            fcntl.flock(entry["fh"].fileno(), fcntl.LOCK_EX)
+        entry["depth"] += 1
+        try:
+            yield
+        finally:
+            entry["depth"] -= 1
+            if entry["depth"] == 0 and entry["fh"] is not None:
+                fcntl.flock(entry["fh"].fileno(), fcntl.LOCK_UN)
+                entry["fh"].close()
+                entry["fh"] = None
 
 
 # --- vocabulary -----------------------------------------------------------
@@ -278,16 +321,17 @@ class IntentStore:
         """Persist one intent before the effect; idempotent, never overwritten."""
         if not isinstance(intent, Intent):
             raise DrainError("write needs an Intent")
-        existing = self.get(*intent.key)
-        if existing is not None:
-            if existing.identity() != intent.identity() or existing.reason != intent.reason:
-                raise DrainError(
-                    f"operation {intent.operation_id} generation {intent.generation} "
-                    f"already names a different drain intent")
-            return existing
-        _atomic_write(self._path(*intent.key),
-                      json.dumps(intent.to_dict(), sort_keys=True).encode("utf-8"))
-        return intent
+        with _exclusive(self.root / "drains"):    # read-check-write under one lock
+            existing = self.get(*intent.key)
+            if existing is not None:
+                if existing.identity() != intent.identity() or existing.reason != intent.reason:
+                    raise DrainError(
+                        f"operation {intent.operation_id} generation {intent.generation} "
+                        f"already names a different drain intent")
+                return existing
+            _atomic_write(self._path(*intent.key),
+                          json.dumps(intent.to_dict(), sort_keys=True).encode("utf-8"))
+            return intent
 
     def all_intents(self) -> tuple:
         if not self.intents.is_dir():
@@ -394,29 +438,30 @@ class Fence:
         _token(operation_id, "operation_id")
         _text(holder, "holder")
         _epoch(now, "now")
-        current = self.read()
-        if current is not None and current.operation_id != operation_id:
-            raise DrainError(
-                f"fence names operation {current.operation_id}; "
-                f"{operation_id} cannot take it")
-        if current is not None:
-            if generation < current.generation:
+        with _exclusive(self.path):                 # read-check-write under one lock
+            current = self.read()
+            if current is not None and current.operation_id != operation_id:
                 raise DrainError(
-                    f"stale controller: generation {generation} is below the held "
-                    f"generation {current.generation}")
-            if generation == current.generation and not current.released:
-                if current.holder == holder:
-                    return current  # idempotent re-acquire while held
-                raise DrainError(
-                    f"fence for operation {operation_id} generation {generation} "
-                    f"is held by {current.holder}")
-            # generation above the holder, or the same generation after a
-            # release: a replacement (or a fresh holder) supersedes.
-        token = FenceToken(operation_id=operation_id, generation=generation,
-                           holder=holder, epoch=(current.epoch + 1) if current else 1,
-                           at=float(now))
-        _atomic_write(self.path, json.dumps(token.to_dict(), sort_keys=True).encode("utf-8"))
-        return token
+                    f"fence names operation {current.operation_id}; "
+                    f"{operation_id} cannot take it")
+            if current is not None:
+                if generation < current.generation:
+                    raise DrainError(
+                        f"stale controller: generation {generation} is below the held "
+                        f"generation {current.generation}")
+                if generation == current.generation and not current.released:
+                    if current.holder == holder:
+                        return current  # idempotent re-acquire while held
+                    raise DrainError(
+                        f"fence for operation {operation_id} generation {generation} "
+                        f"is held by {current.holder}")
+                # generation above the holder, or the same generation after a
+                # release: a replacement (or a fresh holder) supersedes.
+            token = FenceToken(operation_id=operation_id, generation=generation,
+                               holder=holder, epoch=(current.epoch + 1) if current else 1,
+                               at=float(now))
+            _atomic_write(self.path, json.dumps(token.to_dict(), sort_keys=True).encode("utf-8"))
+            return token
 
     def release(self, token: FenceToken) -> None:
         """Release the exact token, persisting an explicit released state.
@@ -427,13 +472,14 @@ class Fence:
         """
         if not isinstance(token, FenceToken):
             raise DrainError("release needs a FenceToken")
-        current = self.read()
-        if current is None or current.released or (
-                (current.operation_id, current.generation, current.epoch, current.holder)
-                != (token.operation_id, token.generation, token.epoch, token.holder)):
-            raise DrainError("release refused: the fence moved to a newer holder")
-        released = replace(current, released=True)
-        _atomic_write(self.path, json.dumps(released.to_dict(), sort_keys=True).encode("utf-8"))
+        with _exclusive(self.path):                 # read-check-write under one lock
+            current = self.read()
+            if current is None or current.released or (
+                    (current.operation_id, current.generation, current.epoch, current.holder)
+                    != (token.operation_id, token.generation, token.epoch, token.holder)):
+                raise DrainError("release refused: the fence moved to a newer holder")
+            released = replace(current, released=True)
+            _atomic_write(self.path, json.dumps(released.to_dict(), sort_keys=True).encode("utf-8"))
 
 
 # --- checkpoint / loss ----------------------------------------------------
@@ -594,10 +640,17 @@ class Drainer:
 
     # -- the act -----------------------------------------------------------
 
+    def _owns(self, token: FenceToken) -> bool:
+        """True while ``token`` is still the exact, un-released fence holder."""
+        current = self.fence.read()
+        return current is not None and not current.released and (
+            (current.operation_id, current.generation, current.epoch, current.holder)
+            == (token.operation_id, token.generation, token.epoch, token.holder))
+
     def drain(self, intent: Intent, *, resource: Resource | None = None,
               events: Sequence[Event] = (), now: float | None = None,
               holder: str = "") -> Outcome:
-        """Drain one attempt: fence -> recheck -> intent -> checkpoint/loss -> one stop.
+        """Drain one attempt: fence -> recheck -> checkpoint -> intent -> one stop.
 
         Every refusal path returns an explained :class:`Outcome` and issues no
         stop; only a fully eligible, identity-checked attempt reaches
@@ -621,58 +674,82 @@ class Drainer:
                            detail="intent has no bound resource_id; refusing to target "
                                   "an unbound resource")
 
-        # One stop per attempt and generation: a persisted intent means the stop
-        # was already issued (or attempted); reconcile it by readback, never again.
-        existing = self.store.get(intent.operation_id, intent.generation)
-        if existing is not None:
-            return Outcome(DrainState.UNKNOWN, reason=existing.reason, intent=existing,
-                           detail=f"a drain intent for operation {existing.operation_id} "
-                                  f"generation {existing.generation} already exists; "
-                                  f"reconcile by readback (no second stop)")
-
+        prior = self.fence.read()                # did we create the fence, or re-enter one?
         try:
             token = self.fence.acquire(holder, operation_id=intent.operation_id,
                                        generation=intent.generation, now=when)
         except DrainError as exc:
             return Outcome(DrainState.REFUSED, reason=intent.reason, intent=intent,
                            detail=str(exc))
+        took_fence = prior is None or (
+            (prior.operation_id, prior.generation, prior.epoch, prior.holder)
+            != (token.operation_id, token.generation, token.epoch, token.holder))
         try:
-            try:
-                recheck_identity(intent, resource)        # exact identity under the fence
-            except DrainError as exc:
-                return Outcome(DrainState.REFUSED, reason=intent.reason, intent=intent,
-                               detail=str(exc))
-            stored = self.store.write(intent)             # durable intent before effect
-            checkpoint_ref = None
-            loss = None
-            if self.checkpoint is not None:
+            with _exclusive(self.fence.path):
+                # The whole read-check-write-stop section is serialized: the
+                # one-stop guard is re-read *under* the fence, so a writer that
+                # lost the race sees the winner's durable intent and stops nothing.
                 try:
-                    checkpoint_ref = self.checkpoint.save(stored)
-                except Exception as exc:                  # backup failure is a loss, not a crash
-                    loss = LossRecord(
-                        operation_id=stored.operation_id, attempt=stored.attempt,
-                        generation=stored.generation,
-                        reason=f"checkpoint failed: {type(exc).__name__}: {exc}", at=when)
-                    self.store.write_outcome(stored, checkpoint_ref=None, loss=loss)
-                    if stored.reason == Reason.DEADLINE:
-                        receipt = self.stop_port.stop(stored)   # authorized cancellation stops
-                        return Outcome(DrainState.STOPPED, reason=stored.reason,
-                                       intent=stored, loss=loss, receipt=receipt,
-                                       detail="authorized cancellation; loss recorded, stopped")
-                    return Outcome(DrainState.UNKNOWN, reason=stored.reason, intent=stored,
-                                   loss=loss,
-                                   detail="checkpoint failed; holding ordinary cleanup (no stop)")
-            if checkpoint_ref is None and loss is None:
-                loss = LossRecord(operation_id=stored.operation_id, attempt=stored.attempt,
-                                  generation=stored.generation, reason="no checkpoint written",
-                                  at=when)
-            self.store.write_outcome(stored, checkpoint_ref=checkpoint_ref, loss=loss)
-            receipt = self.stop_port.stop(stored)         # exactly one stop
-            return Outcome(DrainState.STOPPED, reason=stored.reason, intent=stored,
-                           checkpoint_ref=checkpoint_ref, loss=loss, receipt=receipt,
-                           detail="stopped")
+                    existing = self.store.get(intent.operation_id, intent.generation)
+                except DrainError as exc:
+                    return Outcome(DrainState.UNKNOWN, reason=intent.reason, intent=intent,
+                                   detail=str(exc))
+                if existing is not None:
+                    return Outcome(DrainState.UNKNOWN, reason=existing.reason, intent=existing,
+                                   detail=f"a drain intent for operation {existing.operation_id} "
+                                          f"generation {existing.generation} already exists; "
+                                          f"reconcile by readback (no second stop)")
+                try:
+                    recheck_identity(intent, resource)    # exact identity under the fence
+                except DrainError as exc:
+                    return Outcome(DrainState.REFUSED, reason=intent.reason, intent=intent,
+                                   detail=str(exc))
+
+                # Checkpoint *before* the durable stop intent, so a failed backup
+                # never leaves a stop intent for a worker never asked to stop.
+                checkpoint_ref = None
+                loss = None
+                if self.checkpoint is not None:
+                    try:
+                        checkpoint_ref = self.checkpoint.save(intent)
+                    except Exception as exc:          # backup failure is a loss, not a crash
+                        loss = LossRecord(
+                            operation_id=intent.operation_id, attempt=intent.attempt,
+                            generation=intent.generation,
+                            reason=f"checkpoint failed: {type(exc).__name__}: {exc}", at=when)
+                        if intent.reason != Reason.DEADLINE:
+                            # Ordinary cleanup holds: record the loss, persist *no*
+                            # stop intent, leave the attempt retryable -- so a later
+                            # authorized deadline stop is not blocked.
+                            self.store.write_outcome(intent, checkpoint_ref=None, loss=loss)
+                            return Outcome(DrainState.UNKNOWN, reason=intent.reason, intent=intent,
+                                           loss=loss,
+                                           detail="checkpoint failed; holding ordinary cleanup (no stop)")
+                if checkpoint_ref is None and loss is None:
+                    loss = LossRecord(operation_id=intent.operation_id, attempt=intent.attempt,
+                                      generation=intent.generation, reason="no checkpoint written",
+                                      at=when)
+                if not self._owns(token):
+                    # A replacement superseded the fence during checkpoint/backup:
+                    # it owns the attempt now, so persist nothing and stop nothing.
+                    return Outcome(DrainState.SUPERSEDED, reason=intent.reason, intent=intent,
+                                   detail="a replacement superseded the fence before the stop")
+                try:
+                    stored = self.store.write(intent)  # durable intent immediately before the effect
+                except DrainError as exc:
+                    return Outcome(DrainState.REFUSED, reason=intent.reason, intent=intent,
+                                   detail=str(exc))
+                self.store.write_outcome(stored, checkpoint_ref=checkpoint_ref, loss=loss)
+                receipt = self.stop_port.stop(stored)  # exactly one stop
+                return Outcome(DrainState.STOPPED, reason=stored.reason, intent=stored,
+                               checkpoint_ref=checkpoint_ref, loss=loss, receipt=receipt,
+                               detail="stopped")
         finally:
-            self.fence.release(token)
+            if took_fence:
+                try:
+                    self.fence.release(token)
+                except DrainError:
+                    pass        # a superseded token must not crash the drain
 
     def render(self, outcome: Outcome) -> str:
         lines = [f"drain: {outcome.state.value} ({outcome.reason})"]

@@ -450,5 +450,117 @@ class ReviewFindingTests(unittest.TestCase):
             self.assertEqual(stop.calls, [])
 
 
+
+class ConcurrencyFindingTests(unittest.TestCase):
+    """Regression coverage for the four blocking findings on ``d1f3716``."""
+
+    def test_failed_checkpoint_persists_no_stop_intent_and_stays_retryable(self):
+        # finding 1: the durable stop intent is written only immediately before the
+        # stop, so a failed backup leaves no intent and blocks no later stop.
+        class FailingCheckpoint:
+            def save(self, intent):
+                raise RuntimeError("backup offline")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store, fence, stop, drainer = build(tmp, checkpoint=FailingCheckpoint())
+            out = drainer.drain(intent(), resource=resource(), events=IDLE_EVENTS, now=DECIDED)
+            self.assertIs(out.state, DrainState.UNKNOWN)
+            self.assertEqual(stop.calls, [])
+            self.assertIsNotNone(out.loss)
+            self.assertIsNone(store.get(OP, 1))          # nothing misread as a stop
+
+            deadline = intent(reason=Reason.DEADLINE, deadline=DECIDED, authorized=True)
+            retry = drainer.drain(deadline, resource=resource(), now=DECIDED + 1)
+            self.assertIs(retry.state, DrainState.STOPPED)
+            self.assertEqual(len(stop.calls), 1)
+
+    def test_existing_intent_is_seen_under_the_fence_and_not_stopped_again(self):
+        # finding 2: the one-stop guard is re-read under the fence.
+        with tempfile.TemporaryDirectory() as tmp:
+            store, fence, stop, drainer = build(tmp)
+            store.write(intent())                        # a prior holder's durable intent
+            out = drainer.drain(intent(), resource=resource(), events=IDLE_EVENTS, now=DECIDED)
+            self.assertIs(out.state, DrainState.UNKNOWN)
+            self.assertEqual(stop.calls, [])
+
+    def test_concurrent_drains_issue_exactly_one_stop(self):
+        # finding 2: twelve threads draining one attempt stop it once, not once each.
+        import threading
+        with tempfile.TemporaryDirectory() as tmp:
+            store, fence, stop, drainer = build(tmp)
+            barrier = threading.Barrier(12)
+            outcomes = []
+
+            def run():
+                barrier.wait()
+                outcomes.append(drainer.drain(intent(), resource=resource(),
+                                              events=IDLE_EVENTS, now=DECIDED))
+
+            threads = [threading.Thread(target=run) for _ in range(12)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+            self.assertEqual(len(stop.calls), 1)
+            self.assertEqual(sum(o.state is DrainState.STOPPED for o in outcomes), 1)
+
+    def test_concurrent_fence_acquire_has_one_winner(self):
+        # finding 3: acquire is an atomic read-check-write; distinct holders cannot
+        # both win the same generation.
+        import threading
+        with tempfile.TemporaryDirectory() as tmp:
+            fence = Fence(Path(tmp) / "fence.json")
+            barrier = threading.Barrier(8)
+            winners, refused = [], []
+
+            def run(i):
+                barrier.wait()
+                try:
+                    winners.append(fence.acquire(f"h{i}", operation_id=OP, generation=1, now=1.0))
+                except DrainError as exc:
+                    refused.append(exc)
+
+            threads = [threading.Thread(target=run, args=(i,)) for i in range(8)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+            self.assertEqual(len(winners), 1)
+            self.assertEqual(len(refused), 7)
+
+    def test_stale_release_does_not_roll_back_a_replacement(self):
+        # finding 3: a stale release must not overwrite a superseding replacement.
+        with tempfile.TemporaryDirectory() as tmp:
+            fence = Fence(Path(tmp) / "fence.json")
+            first = fence.acquire("a", operation_id=OP, generation=1, now=1.0)
+            fence.release(first)
+            fence.acquire("b", operation_id=OP, generation=2, now=2.0)
+            with self.assertRaises(DrainError):
+                fence.release(first)
+            current = fence.read()
+            self.assertEqual((current.generation, current.holder), (2, "b"))
+
+    def test_superseded_fence_during_checkpoint_stops_nothing(self):
+        # finding 4: a replacement that wins during checkpoint.save is not targeted,
+        # no intent is persisted for it, and a superseded release never crashes.
+        with tempfile.TemporaryDirectory() as tmp:
+            store = IntentStore(tmp)
+            fence = Fence(Path(tmp) / "fence.json")
+            stop = RecordingStop()
+
+            class SupersedingCheckpoint:
+                def save(self, it):
+                    fence.acquire("replacement", operation_id=it.operation_id,
+                                  generation=it.generation + 1, now=it.decided_at + 1)
+                    return "manifests/a1/ref"
+
+            drainer = Drainer(store, fence, stop, checkpoint=SupersedingCheckpoint(),
+                              thresholds=Thresholds())
+            out = drainer.drain(intent(), resource=resource(), events=IDLE_EVENTS, now=DECIDED)
+            self.assertIs(out.state, DrainState.SUPERSEDED)
+            self.assertEqual(stop.calls, [])
+            self.assertIsNone(store.get(OP, 1))           # nothing persisted for the superseded drain
+            self.assertEqual(fence.read().generation, 2)  # the replacement is left in place
+
 if __name__ == "__main__":
     unittest.main()
