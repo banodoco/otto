@@ -1,11 +1,16 @@
-"""Focused proof for C9-1: the brief-derived wake slot table (``otto.runtime.schedules``)."""
+"""Focused proof for C9: the brief-derived wake slot table (``otto.runtime.schedules``)
+and its read-only ``otto schedules`` verb (C9-1 derivation, C9-2 surface)."""
 from __future__ import annotations
 
+import contextlib
+import io
+import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
+from otto.cli import main
 from otto.hosts.schedule import plan_schedule
 from otto.runtime.schedules import (
     OPT_OUT,
@@ -221,6 +226,84 @@ class FromPaths(unittest.TestCase):
             table = derive_from_paths([path], default_check_in="3h")
         self.assertEqual(len(table["slots"]), 1)
         self.assertEqual(table["slots"][0]["source"], str(path))
+
+
+class SchedulesVerb(unittest.TestCase):
+    """C9-2: ``otto schedules`` surfaces the derived table and feeds HB-3 unchanged."""
+
+    def _run(self, argv):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = main(argv)
+        return code, out.getvalue()
+
+    def _brief(self, tmp, text, name="loop.md"):
+        briefs = Path(tmp, "briefs")
+        briefs.mkdir(exist_ok=True)
+        path = Path(briefs, name)
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def test_json_verb_prints_the_derived_table(self):
+        with TemporaryDirectory() as tmp:
+            path = self._brief(tmp, brief(GOOD))
+            expected = derive_from_paths([path], default_check_in="3h")
+            code, out = self._run(["schedules", "--json", "--default-check-in", "3h", str(path)])
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out), expected)
+
+    def test_the_printed_table_feeds_plan_schedule_unchanged(self):
+        with TemporaryDirectory() as tmp:
+            path = self._brief(tmp, brief(GOOD))
+            _, out = self._run(["schedules", "--json", "--default-check-in", "3h", str(path)])
+        binding = SimpleNamespace(actor="orchestrator", run="otto-organisations-2026-12",
+                                  binding_id="lane:loop/orchestrator", generation=1,
+                                  session="i-0a04cbb936d0732fe")
+        plan = plan_schedule(binding, json.loads(out))
+        self.assertEqual(tuple(plan.due_minutes), (0, 30))
+        self.assertEqual(plan.check_in, "3h")
+
+    def test_a_non_running_brief_yields_an_empty_table(self):
+        with TemporaryDirectory() as tmp:
+            path = self._brief(tmp, brief(GOOD.replace(RUNNING, "done")))
+            code, out = self._run(["schedules", "--json", "--default-check-in", "3h", str(path)])
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out), empty_table())
+
+    def test_the_default_check_in_flag_is_honoured(self):
+        with TemporaryDirectory() as tmp:
+            path = self._brief(tmp, brief(GOOD))
+            _, out = self._run(["schedules", "--json", "--default-check-in", "90m", str(path)])
+        self.assertEqual(json.loads(out)["slots"][0]["check_in"], "90m")
+
+    def test_a_glob_expands_to_every_matching_brief(self):
+        with TemporaryDirectory() as tmp:
+            self._brief(tmp, brief(GOOD))
+            self._brief(tmp, brief(GOOD.replace("lane:loop/orchestrator", "lane:loop/manager")),
+                        name="manager.md")
+            _, out = self._run(["schedules", "--json", "--default-check-in", "3h",
+                                str(Path(tmp, "briefs", "*.md"))])
+        self.assertEqual(len(json.loads(out)["slots"]), 2)
+
+    def test_an_unreadable_brief_path_yields_an_empty_table(self):
+        code, out = self._run(["schedules", "--json", "--default-check-in", "3h",
+                               "/nonexistent/brief.md"])
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out), empty_table())
+
+    def test_human_output_lists_the_slot(self):
+        with TemporaryDirectory() as tmp:
+            path = self._brief(tmp, brief(GOOD))
+            code, out = self._run(["schedules", "--default-check-in", "3h", str(path)])
+        self.assertEqual(code, 0)
+        self.assertIn("lane:loop/orchestrator", out)
+        self.assertIn("1 slot(s)", out)
+
+    def test_an_empty_table_says_so_in_human_output(self):
+        with TemporaryDirectory() as tmp:
+            path = self._brief(tmp, brief(None))
+            _, out = self._run(["schedules", "--default-check-in", "3h", str(path)])
+        self.assertIn("no lane scheduled", out)
 
 
 if __name__ == "__main__":

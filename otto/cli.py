@@ -25,7 +25,7 @@ def _parser() -> argparse.ArgumentParser:
         epilog=(
             "Commands: new, settings, upgrade, list, check, views generate, skills build, "
             "skills check, skills install, pipeline list, pipeline show, guidance list, guidance show, "
-            "workstreams, wake-role, lanes, host-profile, agent-test, calibrate, transition, launch, claim, routing, gh read, gh checks, "
+            "workstreams, wake-role, lanes, schedules, host-profile, agent-test, calibrate, transition, launch, claim, routing, gh read, gh checks, "
             "graph resolve, graph capture."
         ),
     )
@@ -623,6 +623,21 @@ def _parser() -> argparse.ArgumentParser:
 
     from .lanes import add_arguments as add_lanes_arguments
     add_lanes_arguments(commands)
+
+    schedules = commands.add_parser(
+        "schedules",
+        help="derive the fleet wake slot table from the lane briefs, read-only",
+        epilog=("Reads each named lane brief's declared otto-schedule block and prints "
+                "HB-3's slot-table shape (the `otto host schedule --slot-table` input). A "
+                "lane is scheduled iff its brief reads a canonical State of `running`; an "
+                "unreadable or ambiguous brief yields an empty table, never a guessed "
+                "cadence. This verb installs nothing, wakes nothing and names no path."))
+    schedules.add_argument("briefs", nargs="*", metavar="BRIEF",
+                           help="a lane brief (Markdown); a glob is expanded here")
+    schedules.add_argument("--default-check-in", default=None, metavar="DUR",
+                           help="the cadence a running lane inherits when it declares none "
+                                "(default: this workspace's [orchestration] check_in)")
+    schedules.add_argument("--json", action="store_true")
 
     from .host_profile import add_arguments as add_host_profile_arguments
     add_host_profile_arguments(commands)
@@ -2649,6 +2664,60 @@ def _schedule_command(args) -> int:
     return emit(payload, 0)
 
 
+def _schedules_command(args) -> int:
+    """`otto schedules`: print the brief-derived wake slot table, read-only (C9-2).
+
+    Core names no path: the caller names the lane briefs and this verb projects
+    their declared otto-schedule blocks into HB-3's slot-table shape. A lane is
+    scheduled iff its brief reads a canonical ``State: running``; any unreadable
+    or ambiguous brief yields an empty table rather than a guessed cadence. It
+    installs nothing, wakes nothing and calls no model.
+    """
+    import glob
+
+    from .config import DEFAULT_CHECK_IN
+    from .runtime.schedules import derive_from_paths, empty_table
+
+    paths: list[Path] = []
+    for pattern in args.briefs:
+        matches = sorted(glob.glob(str(pattern), recursive=True))
+        if matches:
+            paths.extend(Path(match) for match in matches)
+        else:
+            # A pattern that matches nothing is an unreadable brief, never "none".
+            paths.append(Path(pattern))
+
+    default_check_in = args.default_check_in
+    if default_check_in is None:
+        try:
+            default_check_in = load_workspace(
+                args.root, validate_registrations=False).orchestration.check_in
+        except (OSError, ValueError):
+            default_check_in = DEFAULT_CHECK_IN
+
+    table = (derive_from_paths(paths, default_check_in=default_check_in)
+             if paths else empty_table())
+    if args.json:
+        print(json.dumps(table, indent=2, sort_keys=True))
+    else:
+        _render_derived_schedules(table, default_check_in)
+    return 0
+
+
+def _render_derived_schedules(table: dict, default_check_in: str) -> None:
+    """One line per derived slot; the ``--json`` payload stays HB-3's contract."""
+    slots = table["slots"]
+    print(f"otto schedules: {len(slots)} slot(s) (default check-in {default_check_in})")
+    if not slots:
+        print("  no lane scheduled: no running otto-schedule brief, or an unreadable one")
+        return
+    for row in slots:
+        minutes = ", ".join(f":{n:02d}" for n in row["due_minutes"])
+        print(f"  {row['binding_id']} gen {row['generation']} "
+              f"[{row['run']} / {row['role']} / session {row['session']}] "
+              f"hourly at {minutes} {row['timezone']} — {row['source']}")
+
+
 def _routing_command(args) -> int:
     """`otto routing ...`: inspect and steer the durable model allocation."""
     from .runtime import allocation as allocation_runtime
@@ -2862,6 +2931,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "lanes":
             from .lanes import run_lanes_command
             return run_lanes_command(args)
+        if args.command == "schedules":
+            return _schedules_command(args)
         if args.command == "host-profile":
             from .host_profile import run_host_profile_command
             return run_host_profile_command(args)
