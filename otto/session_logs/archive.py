@@ -503,8 +503,9 @@ class Archive:
     policy and is the only local state.
     """
 
-    def __init__(self, store, spool_dir, *, policy=None, retry=None,
-                 redactor=DEFAULT_REDACTOR):
+    def __init__(self, store: ObjectStore, spool_dir, *,
+                 policy: ArchivePolicy | None = None, retry: Retry | None = None,
+                 redactor: Redactor = DEFAULT_REDACTOR):
         self.store = store
         self.policy = policy or ArchivePolicy()
         self.retry = retry or Retry()
