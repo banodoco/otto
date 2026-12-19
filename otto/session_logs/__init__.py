@@ -1,5 +1,14 @@
 """Session-log backup: inventory, capture, archive and restore (LB-1..LB-4)."""
 
+from .archive import (ALERT_PARTIAL_OBJECT, ALERT_SPOOL_FULL,
+                      ALERT_STALE_BACKUP, ARCHIVE_SCHEMA, CHECKPOINT_INTERVAL_SECONDS,
+                      INDEX_PREFIX, MANIFEST_NAME, OBJECT_PREFIX, SHARED_PREFIX,
+                      TRIGGER_CHILD_COMPLETE, TRIGGER_INTERVAL, TRIGGER_PRE_DRAIN,
+                      TRIGGER_SHUTDOWN, TRIGGERS, AccessDenied, Archive,
+                      ArchiveConflict, ArchiveError, ArchiveHealth, ArchivePolicy,
+                      ArchiveVerification, CheckpointRecord, LocalS3Fixture,
+                      LocalStore, ObjectStore, PartialPublish, Retry, S3Client,
+                      S3Store, ScopedStore, SpoolEntry, SpoolFull, StoreError)
 from .capture import (CAPTURE_NAME, CAPTURE_SCHEMA, GAP_COMPACTED,
                       GAP_FOREIGN_FILE, GAP_MISSING_CHILD, GAP_MIXED_PARENT,
                       GAP_MODEL_UNKNOWN, GAP_PARTIAL_TAIL, GAP_REASONS,
@@ -17,6 +26,14 @@ from .inventory import (COLLECTOR_INVENTORY, LIFECYCLE_NAME, OMP_17_4_0,
                         read_session, restore_roundtrip, reuse_decision, unpack)
 
 __all__ = [
+    "ALERT_PARTIAL_OBJECT", "ALERT_SPOOL_FULL", "ALERT_STALE_BACKUP",
+    "ARCHIVE_SCHEMA", "CHECKPOINT_INTERVAL_SECONDS", "INDEX_PREFIX",
+    "MANIFEST_NAME", "OBJECT_PREFIX", "SHARED_PREFIX", "TRIGGER_CHILD_COMPLETE",
+    "TRIGGER_INTERVAL", "TRIGGER_PRE_DRAIN", "TRIGGER_SHUTDOWN", "TRIGGERS",
+    "AccessDenied", "Archive", "ArchiveConflict", "ArchiveError",
+    "ArchiveHealth", "ArchivePolicy", "ArchiveVerification", "CheckpointRecord",
+    "LocalS3Fixture", "LocalStore", "ObjectStore", "PartialPublish", "Retry",
+    "S3Client", "S3Store", "ScopedStore", "SpoolEntry", "SpoolFull", "StoreError",
     "CAPTURE_NAME", "CAPTURE_SCHEMA", "GAP_COMPACTED", "GAP_FOREIGN_FILE",
     "GAP_MISSING_CHILD", "GAP_MIXED_PARENT", "GAP_MODEL_UNKNOWN",
     "GAP_PARTIAL_TAIL", "GAP_REASONS", "GAP_ROTATED", "GAP_UNREADABLE",
