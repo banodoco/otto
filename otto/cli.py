@@ -25,7 +25,7 @@ def _parser() -> argparse.ArgumentParser:
         epilog=(
             "Commands: new, settings, upgrade, list, check, views generate, skills build, "
             "skills check, skills install, pipeline list, pipeline show, guidance list, guidance show, "
-            "workstreams, wake-role, lanes, host-profile, agent-test, transition, launch, claim, gh read, gh checks, "
+            "workstreams, wake-role, lanes, host-profile, agent-test, calibrate, transition, launch, claim, gh read, gh checks, "
             "graph resolve, graph capture."
         ),
     )
@@ -111,6 +111,12 @@ def _parser() -> argparse.ArgumentParser:
     output.add_argument("--json", dest="format", action="store_const", const="json")
     agent_test = commands.add_parser("agent-test", help="run declared agent tests")
     agent_tests.add_arguments(agent_test)
+
+    calibrate = commands.add_parser(
+        "calibrate",
+        help="calibrate the agent arms against a task corpus, blind and deterministic")
+    from .calibration import cli as calibration_cli
+    calibration_cli.add_arguments(calibrate)
     check = commands.add_parser("check", help="check the workspace")
     check.add_argument("--base")
     body = check.add_mutually_exclusive_group()
@@ -2627,6 +2633,9 @@ def main(argv: list[str] | None = None) -> int:
                 return 0
         if args.command == "agent-test":
             return agent_tests.run(args.root, args)
+        if args.command == "calibrate":
+            from .calibration import cli as calibration_cli
+            return calibration_cli.run(args)
         if args.command == "guidance":
             return _guidance(args)
         if args.command == "workstreams":
