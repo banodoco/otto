@@ -60,8 +60,10 @@ Findings from a run, an audit or agent tests are evidence about the documents, n
 4. **Fix the parents, then re-run.** A parent fix is right when re-running the same cases clears its whole group.
 5. **Bring the owner the pyramid:** the governing thought first, then the parent ideas with the choice each needs, then the findings each settles. Not the list.
 
+## Diagnosing role behaviour
+
+Before you edit a role or workstream document, or blame the model, reproduce what the agent actually saw: the rendered start or wake prompt in exact bytes, and the tool and digest outputs it actually saw. A miss you cannot reproduce is a guess about a document no one read. Run the five [diagnose role behaviour](improve/diagnose-role-behaviour.md) checks in order, and for a recurring multi-host sweep use the [audit fleet behaviour](improve/audit-fleet-behaviour.md) procedure.
+
 ## Evidence and handoff
 
 Prove a change to a role, workstream, start message or brief the way code is proved ([principle 11](../principles.md)). When the change alters what a session does, give a fresh low-cost session only what that role receives, and have a separate high-judgment session judge its report against the case. Stop after two rounds of fixes; what remains goes to the owner.
-
-Run an audit when a process ledger entry from a run names friction in the guidance, or when the owner asks; never on a schedule. `N` helpers each map one area read-only (a skill, a guide, the templates). One high-judgment critic then verifies their claims against the code and judges them. The output is ledger entries or issues in the right layer, and at most one proposal, not edits.
