@@ -295,6 +295,73 @@ class LedgerRulesTests(unittest.TestCase):
             record("op-1", generation=-1)
 
 
+# --- Lead review regressions (RT-2 HOLD) ----------------------------------
+
+class LedgerBindingSafetyTests(unittest.TestCase):
+    """Regressions for the RT-2 review HOLD: a partial or conflicted sweep
+    never writes a binding, and an identity mismatch is a conflict, never a
+    silent match or a false orphan."""
+
+    def test_incomplete_sweep_does_not_bind(self):
+        led = Ledger(tempfile.mkdtemp())
+        led.record(record("op-1"))
+        pages = {None: page("aws", None, [resource("op-1", "i-1")], "c1"),
+                 "c1": Page("aws", "c1", error="throttled")}
+        report = Sweeper(led, ScriptedReader(pages), OWN).sweep()
+        self.assertFalse(report.complete)
+        self.assertEqual(report.bindings, ())
+        self.assertIsNone(led.get("op-1").resource_id)  # no irreversible pick
+
+    def test_cross_page_identity_conflict_does_not_bind(self):
+        pages = {None: page("aws", None, [resource("op-4", "i-4", task="T4")], "c1"),
+                 "c1": page("aws", "c1",
+                            [resource("op-OTHER", "i-4", task="OTHER", generation=99)], None)}
+        inventory = read_inventory(ScriptedReader(pages), "aws")
+        report = reconcile([record("op-4", task="T4")], inventory, OWN)
+        self.assertIn("identity", [c.kind for c in report.conflicts])
+        self.assertEqual(report.matched, ())
+        self.assertEqual(report.bindings, ())
+
+    def test_resource_id_drift_is_conflict_not_false_orphan(self):
+        records = [record("op-1", resource_id="i-1")]
+        resources = [resource("op-DRIFT", "i-1", task="OTHER", attempt="OTHER")]
+        report = reconcile(records, inventory_of(resources), OWN)
+        self.assertIn("identity", [c.kind for c in report.conflicts])
+        self.assertEqual(report.orphans, ())
+        self.assertEqual(report.orphan_candidates, ())
+        self.assertFalse(report.actionable)
+
+    def test_identity_mismatch_blocks_match_and_bind(self):
+        records = [record("op-3", task="T1", attempt="a1")]
+        resources = [resource("op-3", "i-3", task="WRONG-TASK", attempt="WRONG-ATTEMPT")]
+        report = reconcile(records, inventory_of(resources), OWN)
+        self.assertIn("identity", [c.kind for c in report.conflicts])
+        self.assertEqual(report.matched, ())
+        self.assertEqual(report.bindings, ())
+        self.assertFalse(report.actionable)
+
+    def test_record_outside_ownership_scope_conflicts(self):
+        records = [record("op-1", run="other-run", resource_id="i-1")]
+        report = reconcile(records, inventory_of([resource("op-1", "i-1")]), OWN)
+        self.assertIn("scope", [c.kind for c in report.conflicts])
+        self.assertFalse(report.actionable)
+
+    def test_one_resource_bound_to_two_operations_conflicts(self):
+        records = [record("op-1", resource_id="i-1"), record("op-2", resource_id="i-1")]
+        report = reconcile(records, inventory_of([resource("op-1", "i-1")]), OWN)
+        self.assertIn("duplicate", [c.kind for c in report.conflicts])
+        self.assertFalse(report.actionable)
+
+    def test_cross_scope_duplicate_id_conflicts(self):
+        pages = {None: page("aws", None, [resource("op-1", "i-x")], "c1"),
+                 "c1": page("aws", "c1",
+                            [resource("op-2", "i-x", workspace="astrid")], None)}
+        inventory = read_inventory(ScriptedReader(pages), "aws")
+        report = reconcile([record("op-1", resource_id="i-x")], inventory, OWN)
+        self.assertIn("identity", [c.kind for c in report.conflicts])
+        self.assertEqual([s.resource_id for s in report.orphan_candidates], [])
+
+
 # --- redacted shared surface ---------------------------------------------
 
 class RenderTests(unittest.TestCase):

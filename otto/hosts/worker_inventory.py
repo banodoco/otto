@@ -348,10 +348,15 @@ class SweepReport:
         }
 
 
-def _dedupe_owned(owned: Sequence[Resource], conflicts: list) -> list:
-    """Collapse repeated resource IDs; a repeated ID with new fields conflicts."""
+def _dedupe_resources(resources: Sequence[Resource], conflicts: list) -> list:
+    """Collapse a resource id repeated across pages; a repeat that disagrees on
+    any field is an identity conflict, never a silent pick.
+
+    Deduplicating *every* inventory resource -- across the owned/foreign
+    boundary -- means a single id that reports both scopes is caught here too.
+    """
     seen: dict = {}
-    for resource in owned:
+    for resource in resources:
         previous = seen.get(resource.resource_id)
         if previous is None:
             seen[resource.resource_id] = resource
@@ -362,6 +367,24 @@ def _dedupe_owned(owned: Sequence[Resource], conflicts: list) -> list:
     return list(seen.values())
 
 
+def _record_in_scope(record: LaunchRecord, ownership: Ownership) -> bool:
+    """True when a launch record belongs to the sweep's ownership scope."""
+    return (record.provider == ownership.provider
+            and record.workspace == ownership.workspace
+            and record.run == ownership.run)
+
+
+def _identity_matches(record: LaunchRecord, resource: Resource) -> bool:
+    """Exact identity parity: provider, workspace, run, task, attempt and
+    generation must all agree before a record may claim a provider resource."""
+    return (record.provider == resource.provider
+            and record.workspace == resource.workspace
+            and record.run == resource.run
+            and record.task == resource.task
+            and record.attempt == resource.attempt
+            and record.generation == resource.generation)
+
+
 def reconcile(records: Iterable[LaunchRecord], inventory: Inventory,
               ownership: Ownership) -> SweepReport:
     """Join durable launch records to a provider inventory in both directions."""
@@ -370,11 +393,17 @@ def reconcile(records: Iterable[LaunchRecord], inventory: Inventory,
         if not isinstance(record, LaunchRecord):
             raise InventoryError("records must be LaunchRecord values")
 
-    owned = [r for r in inventory.resources if ownership.owns(r)]
-    foreign = tuple(r for r in inventory.resources if not ownership.owns(r))
-
     conflicts: list = []
-    owned = _dedupe_owned(owned, conflicts)
+    # Collapse duplicate resource ids *before* partitioning, so a single id
+    # that reports both owned and foreign fields is one conflict rather than
+    # two records.  A conflicted id is then excluded from matching, binding and
+    # orphaning alike: a resource we cannot identify is never actioned.
+    resources = _dedupe_resources(inventory.resources, conflicts)
+    conflicted_ids: set = {rid for c in conflicts for rid in c.resource_ids}
+
+    owned = [r for r in resources
+             if ownership.owns(r) and r.resource_id not in conflicted_ids]
+    foreign = tuple(r for r in resources if not ownership.owns(r))
 
     by_op: dict = {}
     by_id: dict = {}
@@ -382,13 +411,42 @@ def reconcile(records: Iterable[LaunchRecord], inventory: Inventory,
         by_op.setdefault(resource.operation_id, []).append(resource)
         by_id.setdefault(resource.resource_id, []).append(resource)
 
+    # A ledger that names one operation or one resource twice is unknown, never
+    # a silent pick: only the first record for an identity is considered.
+    seen_ops: set = set()
+    seen_ids: dict = {}
+    unique_records: list = []
+    for record in records:
+        if record.operation_id in seen_ops:
+            conflicts.append(Conflict(
+                "duplicate", record.operation_id, (),
+                "one operation id appears in several launch records"))
+            continue
+        seen_ops.add(record.operation_id)
+        if record.resource_id is not None:
+            prior = seen_ids.get(record.resource_id)
+            if prior is not None:
+                conflicts.append(Conflict(
+                    "duplicate", record.operation_id, (record.resource_id,),
+                    f"resource {record.resource_id} is bound to more than one "
+                    f"operation ({prior} and {record.operation_id})"))
+                continue
+            seen_ids[record.resource_id] = record.operation_id
+        unique_records.append(record)
+
     matched: list = []
     unresolved: list = []
     bindings: list = []
     claimed: set = set()
 
-    for record in records:
+    for record in unique_records:
+        if not _record_in_scope(record, ownership):
+            conflicts.append(Conflict(
+                "scope", record.operation_id, (),
+                "launch record is outside the sweep ownership scope"))
+            continue
         hits = list(by_op.get(record.operation_id, []))
+        pending_binding = None
         if record.resource_id is not None:
             named = [r for r in hits if r.resource_id == record.resource_id]
             extra = [r for r in hits if r.resource_id != record.resource_id]
@@ -398,6 +456,18 @@ def reconcile(records: Iterable[LaunchRecord], inventory: Inventory,
                     tuple(sorted(r.resource_id for r in hits)),
                     "one operation identity maps to several provider resources"))
             if not named:
+                # The named resource may exist under a *different* operation id
+                # (tag drift or a reused id): that is a conflict, not our
+                # orphan, and must never authorise a stop.
+                drifted = sorted({r.operation_id
+                                  for r in by_id.get(record.resource_id, [])})
+                if drifted:
+                    conflicts.append(Conflict(
+                        "identity", record.operation_id, (record.resource_id,),
+                        f"resource {record.resource_id} is bound to operation "
+                        f"{record.operation_id} but the provider reports it "
+                        f"under {', '.join(drifted)}"))
+                    conflicted_ids.add(record.resource_id)
                 unresolved.append(record)
                 continue
             target = named[0]
@@ -412,19 +482,27 @@ def reconcile(records: Iterable[LaunchRecord], inventory: Inventory,
                     "lost reply then two creates: refusing a silent pick"))
                 continue
             target = hits[0]
-            bindings.append((record.operation_id, target.resource_id))
+            pending_binding = (record.operation_id, target.resource_id)
 
         if target.generation != record.generation:
             conflicts.append(Conflict(
                 "generation", record.operation_id, (target.resource_id,),
                 f"record generation {record.generation} != provider "
                 f"generation {target.generation}"))
+            conflicted_ids.add(target.resource_id)
+            continue
+        if not _identity_matches(record, target):
+            conflicts.append(Conflict(
+                "identity", record.operation_id, (target.resource_id,),
+                "launch record identity does not match the provider resource"))
+            conflicted_ids.add(target.resource_id)
             continue
 
         claimed.add(target.resource_id)
         matched.append((record, target))
+        if pending_binding is not None:
+            bindings.append(pending_binding)
 
-    conflicted_ids = {rid for conflict in conflicts for rid in conflict.resource_ids}
     orphan_candidates = tuple(
         resource for resource in owned
         if resource.resource_id not in claimed
@@ -443,7 +521,9 @@ def reconcile(records: Iterable[LaunchRecord], inventory: Inventory,
         conflicts=tuple(conflicts),
         foreign=foreign,
         unread=inventory.unread,
-        bindings=tuple(bindings),
+        # A partial view never writes a binding: only a complete sweep may
+        # persist the readback that resolves a lost create reply.
+        bindings=tuple(bindings) if complete else (),
         pages_read=inventory.pages_read,
         resources_seen=len(inventory.resources),
     )
@@ -574,14 +654,17 @@ class Sweeper:
     def sweep(self, *, max_pages: int = MAX_PAGES) -> SweepReport:
         """Run one sweep: read every page, reconcile, persist bindings/orphans.
 
-        Bindings are persisted idempotently so a lost create reply is resolved
-        by readback once and never re-issued.  Confirmed orphans are persisted
-        only by a complete, conflict-free sweep.
+        A binding is written only by a *complete* sweep -- a partial view may
+        be missing the second resource a silent pick would hide, and a binding
+        is irreversible.  Confirmed orphans are likewise written only by a
+        complete, conflict-free sweep.  Both are idempotent, so a lost create
+        reply is resolved by readback once and never re-issued.
         """
         inventory = read_inventory(self.reader, self.ownership.provider, max_pages=max_pages)
         report = reconcile(self.ledger.records(), inventory, self.ownership)
-        for operation_id, resource_id in report.bindings:
-            self.ledger.bind(operation_id, resource_id)
+        if report.complete:
+            for operation_id, resource_id in report.bindings:
+                self.ledger.bind(operation_id, resource_id)
         if report.actionable:
             self.ledger.write_orphans(s.resource_id for s in report.orphans)
         return report
