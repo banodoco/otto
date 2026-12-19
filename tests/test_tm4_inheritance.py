@@ -316,6 +316,30 @@ The owner approves the brief.
             self.assertIn("protected", self.upgrade(root, "--protect-path", "work/otto.toml", status=1))
             self.assertEqual(self.snapshot(root), original)
 
+    def test_same_version_procedure_change_is_diffed_not_concealed(self):
+        """R1.4: an inherited procedure change within one template version, with
+        no workspace file otherwise changed, is diffed and left for resolution
+        rather than concealed by a selection digest that omits it."""
+        root = self.populated("procedure")
+        original = self.snapshot(root)
+        procedure = self.assets / "guidance/workstreams/check-in.md"
+        before = procedure.read_text()
+        # The consumer keeps its anchors and setting links; only its body moves.
+        procedure.write_text(before + "\nRecord the owner before resuming.\n")
+        try:
+            preview = json.loads(self.upgrade(root, "--preview"))
+        finally:
+            procedure.write_text(before)
+        self.assertEqual(self.snapshot(root), original)
+        changes = {c["key"]: c for c in preview["context"]["changes"]
+                   if c["section"] == "resources"}
+        self.assertIn("guidance/workstreams/check-in.md", changes)
+        change = changes["guidance/workstreams/check-in.md"]
+        self.assertTrue(change["inherited"])
+        self.assertTrue(change["requires_resolution"])
+        self.assertIn("+Record the owner before resuming.\n", change["diff"])
+        self.assertIn(change["summary"], preview["context"]["inherited_changes"])
+
 
 if __name__ == "__main__":
     unittest.main()

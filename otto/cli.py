@@ -1446,7 +1446,7 @@ def _upgrade_obligations(workspace, repo, protected):
 def _upgrade_bundles(args, text, repo, protected):
     """Resolve both ends before validating local declarations against each."""
     from .config import parse_declaration
-    from .templates import organisation_bundle
+    from .templates import legacy_selection, organisation_bundle
 
     data, source = parse_declaration(text)
     if "organisation" not in data:
@@ -1461,7 +1461,12 @@ def _upgrade_bundles(args, text, repo, protected):
     proposed = organisation_bundle(name)
     if args.template_version is not None and args.template_version != proposed.selection.version:
         raise ValueError(f"unavailable organisation {name}@{args.template_version}")
-    if all(selection[k] == v for k, v in asdict(proposed.selection).items()):
+    if all(selection[k] == v for k, v in asdict(proposed.selection).items()) and (
+            not args.previous_package or not legacy_selection(name, proposed.entry)):
+        # A declaration that already names the installed bundle is conclusive
+        # only when its digest covers every resource. A legacy pin omits its
+        # consumer procedures, so a supplied previous package is resolved and
+        # diffed rather than silently compared with itself.
         return proposed, proposed
 
     roots = {}
