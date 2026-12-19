@@ -62,20 +62,8 @@ Findings from a run, an audit or agent tests are evidence about the documents, n
 
 ## Diagnosing role behaviour
 
-Before you edit a role or workstream document, or blame the model, reproduce what the agent actually saw: the rendered start or wake prompt in exact bytes, and the tool and digest outputs it actually saw. A miss you cannot reproduce is a guess about a document no one read.
-
-Run these five checks in order, and stop at the first that fails:
-
-1. **What arrived.** Render the start or wake prompt and count its bytes. Look for a truncated or clamped prompt and for missing envelope fields — role, session, run, board, cursor.
-2. **Which documents loaded.** Confirm the exact role and workstream files that resolved, with no silent fallback to a generic or wrong role.
-3. **Whether the data was visible.** Confirm the check-in tools, board tails and repository allowlists actually surface the items the agent was expected to act on.
-4. **Host, tooling and broker boundaries.** Check the CLI wrappers, credentials and permissions the task needed (`pr create`, `merge`) and the runtime it ran under (`uv`, venv, tokens).
-5. **Model route strength.** Only once 1–4 are clean, ask whether the task exceeded the [execution route](../settings.md#default-execution-route) it was given.
-
-Then classify the cause — **doc-gap**, **tool-fault** (the machinery, not the text or the actor, failed) or **actor-error** — fix it at its one authoritative home, and lock it with a behavioural regression case (a case under `dev/agent-tests/cases/`, or a unit test on the rendered prompt) so the next run proves it.
+Before you edit a role or workstream document, or blame the model, reproduce what the agent actually saw: the rendered start or wake prompt in exact bytes, and the tool and digest outputs it actually saw. A miss you cannot reproduce is a guess about a document no one read. Run the five [diagnose role behaviour](improve/diagnose-role-behaviour.md) checks in order, and for a recurring multi-host sweep use the [audit fleet behaviour](improve/audit-fleet-behaviour.md) procedure.
 
 ## Evidence and handoff
 
 Prove a change to a role, workstream, start message or brief the way code is proved ([principle 11](../principles.md)). When the change alters what a session does, give a fresh low-cost session only what that role receives, and have a separate high-judgment session judge its report against the case. Stop after two rounds of fixes; what remains goes to the owner.
-
-Run an audit when a process ledger entry from a run names friction in the guidance, or when the owner asks; never on a schedule. `N` helpers each map one area read-only (a skill, a guide, the templates). One high-judgment critic then verifies their claims against the code and judges them. The output is ledger entries or issues in the right layer, and at most one proposal, not edits.
