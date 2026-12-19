@@ -879,12 +879,16 @@ class LeadLaunchRubricTests(LaunchCase):
         text = payload["launch_text"]
         self.assertEqual(rubric["brief_path"], "releases/organisations.md")
         self.assertEqual(rubric["machine_type"], "t3.small")
+        # DS-12.3: a lane's identity is its path under the kind root, so the
+        # organisations release names its lanes by that path.
+        templates = "releases/organisations/briefs/templates"
+        multi = "releases/organisations/briefs/multi-repo-delivery"
         self.assertEqual({lane["lane"] for lane in rubric["lanes"]},
-                         {"templates", "multi-repo-delivery"})
+                         {templates, multi})
         self.assertEqual(
             {lane["lane"]: lane["run_mode"] for lane in rubric["lanes"]},
-            {"templates": "programmatic-dispatcher",
-             "multi-repo-delivery": "programmatic-dispatcher"})
+            {templates: "programmatic-dispatcher",
+             multi: "programmatic-dispatcher"})
         self.assertIn("`releases/organisations/briefs/templates.md`", text)
         self.assertIn("declared; not started yet", text)
         self.assertIn("owner hold: no migration", text)
