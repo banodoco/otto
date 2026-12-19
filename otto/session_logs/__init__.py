@@ -24,6 +24,12 @@ from .inventory import (COLLECTOR_INVENTORY, LIFECYCLE_NAME, OMP_17_4_0,
                         discover_tree, fallback_pack, native_pack,
                         native_pack_available, pack_method, read_manifest,
                         read_session, restore_roundtrip, reuse_decision, unpack)
+from .restore import (INDEX_NAME, LOG_NAME, MANIFESTS_DIR, RESTORE_SCHEMA,
+                      SESSIONS_DIR, AmbiguousRestore, ArchiveCatalog,
+                      ArchiveEntry, ForeignWorkspace, IntegrityFailure,
+                      IntegrityReport, NothingToRestore, RestoreError,
+                      RestorePlan, RestoredHome, Scope, pack_home, plan_restore,
+                      render_board_summary, render_report, restore_home, write_pack)
 
 __all__ = [
     "ALERT_PARTIAL_OBJECT", "ALERT_SPOOL_FULL", "ALERT_STALE_BACKUP",
@@ -47,4 +53,9 @@ __all__ = [
     "discover_tree", "fallback_pack", "native_pack", "native_pack_available",
     "pack_method", "read_manifest", "read_session", "restore_roundtrip",
     "reuse_decision", "unpack",
+    "INDEX_NAME", "LOG_NAME", "MANIFESTS_DIR", "RESTORE_SCHEMA", "SESSIONS_DIR",
+    "AmbiguousRestore", "ArchiveCatalog", "ArchiveEntry", "ForeignWorkspace",
+    "IntegrityFailure", "IntegrityReport", "NothingToRestore", "RestoreError",
+    "RestorePlan", "RestoredHome", "Scope", "pack_home", "plan_restore",
+    "render_board_summary", "render_report", "restore_home", "write_pack",
 ]
