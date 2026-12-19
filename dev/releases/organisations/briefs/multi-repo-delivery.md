@@ -4,11 +4,11 @@
 
 **Release:** [organisations](../../organisations.md)
 
-**Status:** prepared
+**Status:** closed
 
-**State:** The [project pack](../../../projects/multi-repo-delivery/plan.md) and its six-card DAG are recorded. No session is launched, no card is started and no candidate exists. Start nothing until the owner confirms the project's [open decisions](../../../projects/multi-repo-delivery/inputs.md#owner-decisions) and records a holder.
+**State:** The [project pack](../../../projects/multi-repo-delivery/plan.md) and its six-card DAG are recorded, and MR-1..MR-6 have all landed on main ([tasks](../../../projects/multi-repo-delivery/tasks.md)); the lane is closed and starts nothing further.
 
-**Go:** pending — the owner's launch instruction for this lane, with the [author routes](../references/astrid-execution.md) it delegates.
+**Go:** closed — the six cards landed through their own pull requests, so no separate lane launch was needed.
 
 **Orchestrator:** `multi-repo-orchestrator` — session not yet launched; the [release lead](../../organisations.md) on [#174](https://github.com/banodoco/otto/issues/174) coordinates.
 

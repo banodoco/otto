@@ -4,7 +4,7 @@
 
 **Status:** active
 
-**State:** Templates is active under the [dispatcher launch](organisations/briefs/templates.md#launch). The project queues record contract reviews and corrections. Prepare SW-7 independently and TM-2 after Shapes R. Integration waits for D1 and the applicable [joins](#joins-with-the-dispatch-mechanism).
+**State:** Templates is active under the [dispatcher launch](organisations/briefs/templates.md#launch). The project queues record contract reviews and corrections; `templates-orchestrator` now closes every open `R1` correction (`TM R1.1`–`TM R1.9`, `SW R1.1`–`SW R1.8`) in [the fixed order](organisations/briefs/templates.md#r1-corrections), which clears `T1`. Prepare SW-7 independently and TM-2 after Shapes R. Integration waits for D1 and the applicable [joins](#joins-with-the-dispatch-mechanism).
 
 **Owner:** POM
 
@@ -44,12 +44,12 @@ Deferred, in no release (owner, 8 December 2026): [workspace management](../proj
 | Lane | Projects, in order | Brief | Board | Orchestrator |
 | --- | --- | --- | --- | --- |
 | templates | organisation templates and software development template | [briefs/templates.md](organisations/briefs/templates.md) | [#133](https://github.com/banodoco/otto/issues/133) | `templates-orchestrator` with `templates-dispatcher` |
-| multi-repo-delivery | multi-repo delivery | [briefs/multi-repo-delivery.md](organisations/briefs/multi-repo-delivery.md) | pending — recorded at launch | `multi-repo-orchestrator` with `multi-repo-dispatcher` |
+| multi-repo-delivery | multi-repo delivery | [briefs/multi-repo-delivery.md](organisations/briefs/multi-repo-delivery.md) | closed — MR-1..MR-6 landed on main | `multi-repo-orchestrator` with `multi-repo-dispatcher` |
 | Lead | — | this page | [#174](https://github.com/banodoco/otto/issues/174) | `otto-lead` |
 
 **Templates lane:** its two projects build on each other: the software template is a template. The mechanism they build on is the [dispatch mechanism](dispatch-mechanism.md) release.
 
-**Multi-repo delivery lane:** prepared only. Its [project pack](../projects/multi-repo-delivery/plan.md) and six-card DAG are recorded; no session is launched and no card is started. Start it after the owner confirms its [open decisions](../projects/multi-repo-delivery/inputs.md#owner-decisions).
+**Multi-repo delivery lane:** closed. Its [project pack](../projects/multi-repo-delivery/plan.md) and six-card DAG are recorded, and MR-1..MR-6 have all landed on main ([tasks](../projects/multi-repo-delivery/tasks.md)); no separate lane launch is needed.
 
 ## Joins with the dispatch mechanism
 
@@ -87,7 +87,7 @@ Package numbers are chosen at publication. Each publication is the owner's go on
 
 | Milestone | What must exist first | What it enables |
 | --- | --- | --- |
-| T1: templates | D1, both template project R verdicts, including candidate rehearsals for TM-7 and SW-8, and owner publication | Owner-authorized switches to the released pin for Otto dev and Marketing, downstream SW-9 and the independent SW-10 rehearsal |
+| T1: templates | D1, both template project R verdicts, the closed [R1 corrections](organisations/briefs/templates.md#r1-corrections) (including the candidate rehearsals for TM-7 and SW-8), and owner publication | Owner-authorized switches to the released pin for Otto dev and Marketing, downstream SW-9 and the independent SW-10 rehearsal |
 
 After T1, record Otto dev's live SW-8 switch. SW-10 can run on a supported HB-3 host in parallel with astrid-dev's SW-9. SW-9 supplies the handoff receipt for HB-9, which also requires D1 and its owner's landing ruling. SW-11 follows SW-10 when the owner names the workspace.
 
