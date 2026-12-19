@@ -2,73 +2,75 @@
 
 **Project:** Model allocation and cross-workspace transfer
 
-**Goal:** Every Otto workspace, orchestrator dispatcher, and fleet runner can express billing-rail preferences, time-boxed credit windows, reactive quota cooldowns, and spoken owner overrides purely in data — for both standard (`N`/`X`/`S`/`T`) and newly invented task types — and transfer the mechanism cleanly across workspaces without breaking static `model-routing.yaml` consumers.
+**Goal:** Every Otto workspace, orchestrator dispatcher, and fleet runner can express billing-rail preferences, time-boxed credit windows, reactive quota cooldowns, and spoken owner overrides purely in data — for both standard (`N`/`X`/`S`/`T`) and newly invented task types — with one frozen end-to-end decision contract and opt-in cross-workspace transfer that never breaks static `model-routing.yaml` consumers.
 
 **Status:** queued
 
 **Owner:** Unassigned
 
-**Estimate:** ~4–6 days across MA-2 through MA-7 (MA-1 core engine & CLI already implemented on PR #568).
+**Estimate:** ~5–7 days across `MA-1b`, `MA-C`, `MA-2`–`MA-7b`, `RS1`, and `R` (`MA-1` initial engine & CLI open on [PR #568](https://github.com/banodoco/otto/pull/568)).
 
-**Waiting on:** Merge of [PR #568](https://github.com/banodoco/otto/pull/568) (`feat/routing-rails`, implementing MA-1) and owner greenlight on scope and open decisions in [inputs.md](inputs.md#owner-decisions). Outside the [current release order](../../releases/README.md#release-order).
+**Waiting on:** Merge of [PR #568](https://github.com/banodoco/otto/pull/568) (`feat/routing-rails`), clearance of `MA-1b` execution-contract gaps, and owner decisions in [inputs.md](inputs.md#owner-decisions). Outside the [current release order](../../releases/README.md#release-order).
 
 ## Outcome and scope
 
 Six concrete end states define done:
 
-1. **Static routing stays 100% backwards-compatible.** `model-routing.yaml` remains the deterministic, OMP-valid canonical routing table (`sync-omp`, `otto check`, frozen permits, and legacy readers never break). Dynamic billing rails live in an optional colocated sidecar (`model-allocation.yaml`) with its own `allocation_sha256`, and ephemeral state lives locally in `~/.local/state/otto-routing/state.json`.
-2. **Any newly invented task type works out of the box with zero Python edits.** Adding a new task type (e.g. `design`, `video_qa`, `frontend`, `migration`) requires only declaring the route in `model-routing.yaml` and (optionally) listing ordered rails under `preferences:` in `model-allocation.yaml`. `otto routing override`, `prefer`, `pause`, `status`, and `launch_role` automatically honor any route name declared in the workspace.
-3. **One clean transfer mechanism reaches every new and existing workspace.** `otto new` / `otto setup` / `otto upgrade` transfer the optional `model-allocation.yaml` template without overwriting local workspace rail choices; `otto check` validates route-to-allocation integrity (`allocation-valid`) so stale or misspelled preference entries fail fast.
-4. **Live execution closes the quota/downgrade loop automatically.** `LocalBackend` (parsing `codex exec --json` and other CLI executors) and fleet outcome collectors call `allocation.record_outcome()` automatically on confirmed quota exhaustion or confirmed silent model downgrade — cooling down only the affected billing rail and never false-penalizing unknown identity or ordinary task failures.
-5. **Managed permits stay hash-pinned and fail closed.** Permits record `allocation_sha256` alongside `routing_sha256` when an allocation sidecar is active and freeze the selected binding before admission; existing permits without `allocation_sha256` keep their exact frozen behavior.
-6. **Personal Relay, Astrid Dev, and `otto calibrate` share one allocation seam.** Relay dispatchers (`fleet.py`, `lanes.py`, `aws_tick.py`, `brief.py`), Astrid's dispatcher, and `otto calibrate` consume the frozen `{binding, selection}` envelope rather than duplicating provider or transport tables.
+1. **Static routing stays 100% backwards-compatible.** `model-routing.yaml` remains the deterministic, OMP-valid canonical routing table (`sync-omp`, `otto check`, legacy permits, and vendored static readers never break). Dynamic billing rails live in an optional colocated sidecar (`model-allocation.yaml`) with its own `sha256`, and ephemeral local state lives in `~/.local/state/otto-routing/state.json`.
+2. **One frozen decision governs brief, appointment, subprocess invocation, and receipt.** `select_route()` advertises only executors that the target backend can actually invoke; `render_brief()` renders from the already-frozen binding rather than re-resolving a bare model string; native `LocalBackend` passes the selected model explicitly (or refuses an incompatible configured command); and the durable appointment/receipt preserves the full frozen decision.
+3. **Newly invented task types work purely in data.** Any valid route name beyond required `N`/`X`/`S`/`T` (subject to routing key syntax and reserved profile names, e.g. `video_qa` or `design`) declared in `model-routing.yaml` and optionally mapped in `model-allocation.yaml` resolves its preferred rail locally, spills cleanly to canonical on `ec2`, accepts `override`/`prefer` controls, and keeps `sync-omp` emitting OMP-valid canonical selectors even when an agent explicitly pins `@video_qa`.
+4. **Opt-in, wheel-packaged transfer reaches new and existing workspaces safely.** `otto new`, `otto setup`, and `otto upgrade` ship an inert, neutral example sidecar inside package data (never activating Otto Dev's Codex-first policy by default), preserve local rail edits across upgrades via reviewed previews, and validate workspace `model-allocation.yaml` against workspace `model-routing.yaml` (never operator-home fallback) in `otto check`.
+5. **Managed admission and live outcome feedback are trustworthy and fail closed.** A formal contract (`MA-C`, reviewed at `RS1`) defines the versioned frozen admission envelope (`binding` + `selection` + both source hashes, never silently re-selected after admission), an executor-neutral outcome taxonomy distinguishing confirmed exhaustion/substitution from transient 429s/unknowns/ordinary task failures, idempotent terminal fleet collection, and zero silent replay after uncertain execution.
+6. **Calibration and downstream consumers integrate across clean boundaries.** Otto calibration preserves hard experimental arm pins and separates `arm_model`, `frozen_selection`, and independently `observed_model` (`MA-7a`). External adoption in `personal-relay` (`MA-6`) and `astrid-dev` (`MA-7b`) consumes Otto's portable conformance fixture under each consumer's own repository authority, with old/new shadow comparison and tested revert.
 
 **Boundaries & deferred items:**
-- No billing-dashboard scrapers or credential-bearing endpoints in YAML; cooldowns are reactive (observed quota/downgrade) or manual (`otto routing pause`).
-- No natural-language parsing subsystem inside Otto core; spoken owner instructions map directly onto existing structured `otto routing` commands and one-shot `--model` pins.
-- No automatic mid-turn rail swap or silent replay after a partial run; allocation freezes once before brief rendering and appointment creation.
-- Multi-machine fleet-wide shared cooldown sync (e.g. DynamoDB/S3 state) is deferred until centralized dispatch at the operator/relay controller proves insufficient.
+- No billing-dashboard scrapers or credential-bearing endpoints in YAML; cooldowns are reactive (authoritative observed exhaustion/substitution) or manual (`otto routing pause <billing>`).
+- No natural-language parsing subsystem inside Otto core and no second route-authoring CLI (`add-route` / `add-rail` removed after sense-check; use data guide + conformance fixture).
+- No automatic mid-turn rail swap or silent replay after execution may have begun.
+- Multi-machine shared cooldown storage (e.g. DynamoDB/S3) is deferred until centralized dispatch at the operator/relay controller proves insufficient.
+- Cooldowns are global per billing identity while overrides and credit windows are scoped per routing file; workspaces sharing one billing key intentionally share its cooldown (documented and tested so unrelated accounts use distinct billing keys).
 
 ## Existing work and decision
 
-The core allocation architecture (MA-1) was designed from a cross-repo audit of Otto, `personal-relay`, and `astrid-dev`, independently sense-checked by GPT-6.3 Astra (catching the `sync-omp` / `transport: cli` trap, exact 10-key binding invariance, route-constraint preservation, pre-render freeze ordering, and pinned `personal-relay` SHA-256), and implemented in [PR #568](https://github.com/banodoco/otto/pull/568):
+**Layer boundaries (`guidance/workstreams/building-on-otto.md`):**
+- **Otto core (`otto/runtime/`, `otto/managed_models.py`, `otto/checks.py`, `otto/calibration/`):** Workspace-neutral schema, selection, transactional state, frozen decision/admission/outcome contracts, executor adapter registry (keeping CLI-specific command construction isolated in adapters rather than vendor branches inside generic backends), validation, and calibration provenance.
+- **Templates / packaged starter resources (`otto/templates.py`, `pyproject.toml`):** Neutral, inert, opt-in `model-allocation.yaml` example and reviewed `setup`/`upgrade` preview mechanics.
+- **Workspaces & downstream consumers (`dev/model-allocation.yaml`, `personal-relay`, `astrid-dev`):** Local rail policy (such as Otto Dev's `codex-astra` → AWS Bedrock spillover), consumer admission verifiers, and consumer-authorized adoption releases.
 
-- `otto/runtime/allocation.py`: stdlib-only sidecar loader (`model-allocation.yaml`), atomic `fcntl.flock` state store (`~/.local/state/otto-routing/state.json`), strict 5-level pins-vs-preferences `select_route()`, `record_outcome()`, and `status_report()`.
-- `dev/model-allocation.yaml` & `examples/model-allocation.yaml`: Codex-first `codex-astra` rail (`gpt-6.3-astra`, `transport: cli`, `executor: codex`, `billing: codex-subscription`) for `S`, `review`, `plan_judgment`, and `advisor`, spilling automatically to canonical AWS Bedrock (`aws/us.openai.gpt-6.3-astra`) on `ec2` or cooldown.
-- `otto/runtime/launch.py`: pre-render freeze in `launch_role()`, real `codex exec` CLI command builder in `LocalBackend`, and incompatible-fallback refusal in `_deliver()`.
-- `otto/cli.py`: `otto routing {status, override, prefer, pause, resume, clear, record-outcome}`.
-
-Full prior-art trace, Astra's sense-check findings, and open owner decisions are recorded in [inputs.md](inputs.md#planning-evidence).
+**Baseline & prior art:** [PR #568](https://github.com/banodoco/otto/pull/568) (`feat/routing-rails`, commit `30057b8`) implemented the initial MA-1 sidecar engine (`otto/runtime/allocation.py`), `dev/model-allocation.yaml`, initial `launch.py` integration, and `otto routing` CLI. An independent `plan_judgment` sense-check on 19 December 2026 (GPT-6.3 Astra against `guidance/workstreams/sense-check.md` and `building-on-otto.md`) returned **HOLD** with 8 blocking and 3 non-blocking findings — surfacing concrete execution-contract gaps in PR #568 (`render_brief()` re-lookup, advertised-vs-executable CLI adapters, bare `omp` fallback), the difference between hashing YAML vs. freezing an admitted decision, wheel packaging for `MA-2`, `ExecBackend` output capture for `MA-5`, calibration provenance separation (`MA-7a`), and consumer-ownership splits (`MA-6`, `MA-7b`). Every finding and its disposition is recorded in [inputs.md](inputs.md#planning-evidence).
 
 ## Sequence and readiness
 
-Shortest path once PR #568 merges:
+```text
+PR #568 merged
+  └── MA-1b (X) Close execution-contract gaps (adapter capability registry, render_brief frozen binding, native model enforcement)
+        ├── MA-2  (N) Packaged opt-in transfer (new/setup/upgrade) + workspace-local allocation-valid check
+        ├── MA-3  (N) Custom task-type guide + @video_qa conformance fixture & sync-omp isolation
+        └── MA-C  (S) Frozen execution / managed-admission / outcome / calibration provenance contract
+              ├── MA-4  (X) Managed permit producer + verifier qualification
+              └── MA-5  (X) Local structured outcome capture + idempotent fleet collector
+                    └── RS1 (review, max 1 round) Contract & runtime verification gate
+                          ├── MA-6  (X) Personal Relay integration (separate repo authority)
+                          ├── MA-7a (X) Otto calibration provenance & hard-pin separation
+                          └── MA-7b (X) Astrid Dev qualification & consumer-owned adoption handoff
+                                └── R (review, max 1 round) Final cross-consumer completion review
+```
 
-- **Parallel wave 1 (after MA-1 merges):**
-  - **MA-2** (`N`): Template transfer (`otto new` / `otto upgrade` / `otto check` `allocation-valid` check).
-  - **MA-3** (`N`): Custom task-type route workflow & guidance docs (`building-on-otto.md`, `settings.md`, `sync-omp` boundary tests for non-standard routes).
-  - **MA-4** (`X`): Managed-worker permit `allocation_sha256` pinning (`otto/managed_models.py`).
-  - **MA-5** (`X`): Automatic `record_outcome()` wiring in `LocalBackend` (`codex exec --json` parser) and EC2/fleet outcome collectors.
-- **Wave 2 (consumer transfer, after MA-2 + MA-4 + MA-5):**
-  - **MA-6** (`X`): `personal-relay` integration (`relay/fleet.py`, `lanes.py`, `aws_tick.py`, `brief.py`).
-  - **MA-7** (`X`): `astrid-dev` dispatcher/permit adoption + `otto calibrate` receipt integration (`allocation_sha256` + selection provenance).
-- **Wave 3:** **R** (`review`): One independent completion review round before closing.
-
-See [tasks.md](tasks.md) for task scopes, routes, dependencies, and focused proofs. Recording this plan does not authorize implementation beyond already-opened PR #568.
+Independent work that can run after `MA-1b` without waiting on downstream repo owners: `MA-2`, `MA-3`, `MA-C`, and recorded sanitized fixtures for `MA-5`. Work that must wait on explicit owner/consumer decisions: `MA-4` verifier wiring (until Astrid's admission verifier source identity is confirmed), `MA-6` (Relay packaging & owner sign-off), and `MA-7b` (Astrid release authority). See [tasks.md](tasks.md) for full scopes, routes, symbol lists, and focused proofs. Recording this plan does not authorize implementation beyond already-opened PR #568.
 
 ## Interfaces and handoff
 
-- **Consumes:** `otto/runtime/routing.py` (`load_routing`, `resolve_route`, `parse_routing_yaml`, `routing_sha256`), `otto/runtime/allocation.py` (`select_route`, `record_outcome`, `allocation_sha256` from PR #568), `otto/managed_models.py`, `otto/checks.py`, `personal-relay/relay/`, and `astrid-dev` dispatchers.
-- **Produces:** Workspace-transferable `model-allocation.yaml` template + `otto check` validation, permit `allocation_sha256` contract, automatic live quota/downgrade cooldown loop, and unified allocation consumption in `personal-relay`, `astrid-dev`, and `otto calibrate`.
-- **Compatibility limit:** Any reader that consumes only `model-routing.yaml` continues seeing exact 10-field canonical bindings with zero migration required. Allocation-aware dispatchers consume `{binding, selection}` and record both `routing_sha256` and `allocation_sha256`.
+- **Consumes:** `otto/runtime/routing.py` (`load_routing`, `resolve_route`, `parse_routing_yaml`, `sync_omp_config`, `routing["sha256"]`), `otto/runtime/allocation.py` (`select_route`, `record_outcome`, `status_report`, `allocation["sha256"]` from PR #568), `otto/runtime/brief.py` (`render_brief`), `otto/runtime/launch.py` (`launch_role`, `LocalBackend`, `ExecBackend`, `_deliver`), `otto/managed_models.py` (`permit_fragment`), `otto/checks.py`, `otto/templates.py`, `otto/calibration/`, `personal-relay/otto_tools/{aws_tick.py,brief.py}`, `personal-relay/relay/{fleet.py,lanes.py}`, and `astrid-dev` admission/dispatch surfaces.
+- **Produces:** End-to-end frozen execution & admission envelope (`binding` + `selection` + `routing_sha256` + `allocation_sha256`), wheel-packaged opt-in starter sidecar + `allocation-valid` check, portable conformance fixture, authoritative outcome classifier + idempotent fleet collector, calibration provenance separation, and consumer handoffs for `personal-relay` and `astrid-dev`.
+- **Compatibility boundary:** Canonical route bindings from `routing.resolve_route()` retain their exact 10-field shape (`tests/test_model_routing.py`). Legacy permits without `allocation_sha256` never silently consult a later-added sidecar. Allocation-aware consumers read `{binding, selection}` explicitly.
 
 ## Completion
 
-1. A freshly scaffolded workspace (`otto new`) declares a brand-new task type (e.g. `video_qa`) in `model-routing.yaml` and maps it to a custom rail in `model-allocation.yaml`; `otto check` passes, `otto routing status --target local` selects the preferred rail, `--target ec2` spills cleanly to canonical, and `sync-omp` emits only OMP-valid canonical selectors.
-2. A simulated `codex exec --json` run returning a quota limit or unexpected model id (`gpt-6.2` for `gpt-6.3-astra`) automatically triggers `record_outcome()`, stamps a cooldown in `state.json`, and causes the immediately following `launch_role()` call to select canonical AWS Bedrock with zero manual action.
-3. Managed permits reject mismatched `allocation_sha256`, while legacy permits without `allocation_sha256` keep working unchanged.
-4. `personal-relay`, `astrid-dev`, and `otto calibrate` resolve routes through the shared allocation envelope and record selection + `allocation_sha256` provenance in receipts.
-5. Negative cases proved: misspelled route in `preferences` refused by `otto check`; overlapping credit windows refused; hard owner override against a paused rail refused without creating an Appointment; unknown observed model does NOT trigger a false cooldown; malformed `state.json` fails closed (`AllocationStateError`).
+1. **Execution agreement (`MA-1b`):** Across `video_qa`, read-only independent `review`, an installed-but-unsupported CLI binary, a configured local command override, and native fallback, the logical route, rendered brief, durable appointment, actual subprocess argv, and receipt agree on one frozen decision (or refuse cleanly).
+2. **Wheel-installed opt-in transfer (`MA-2`, `MA-3`):** From an installed wheel in a disposable workspace, `otto new`, `otto setup`, and `otto upgrade` supply an inert opt-in example without activating Otto Dev policy, preserve custom rail edits across upgrades, pass `otto check` (and fail on a misspelled preference route using workspace files only), and prove `@video_qa` stays on its OMP-valid canonical selector in `sync-omp`.
+3. **Frozen admission (`MA-C`, `MA-4`, `RS1`):** Mismatched `allocation_sha256`, tampered frozen decisions, late cooldown/window drift after admission, and target mismatches are refused without silent reselection; legacy permits without `allocation_sha256` retain their original oracle and behavior.
+4. **Trustworthy live feedback (`MA-5`, `RS1`):** Recorded sanitized fixtures prove confirmed exhaustion and confirmed substitution cool down only the affected billing identity (idempotently across repeated fleet polls), while unknown model identity, unclassified transient 429s, prompt-injected text, and ordinary task failures never cool down the rail; uncertain post-start failures never silently replay.
+5. **Calibration & consumer separation (`MA-6`, `MA-7a`, `MA-7b`, `R`):** Calibration hard pins stay hard and distinguish `arm_model`, `frozen_selection`, and independently `observed_model`; `personal-relay` and `astrid-dev` pass the shared conformance fixture with shadow comparison and tested revert under each repository's own authority.
 
 ## Relationships
 
