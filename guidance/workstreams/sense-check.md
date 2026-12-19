@@ -43,7 +43,7 @@ Two checks read differently, and the workspace's `model-routing.yaml` names the 
 
 Declare the check a plan needs in its `inputs.md` as the **Taste / UX check** line next to `Challenge` and `Review rounds`, so the reader, route and required outcome are agreed before any task starts. When the work is neither load-bearing nor user-visible, record that in one line instead of leaving the field blank.
 
-Scale how much runs to the change: a [complexity tier](#three-complexity-tiers) sets how many of the [six lenses](#the-six-lenses) apply.
+Scale how much runs to the change: a [complexity tier](#three-complexity-tiers) sets how many of the [seven lenses](#the-seven-lenses) apply.
 
 ## Three complexity tiers
 
@@ -52,15 +52,16 @@ Pick the tier from what the change touches, record it with the check, and let it
 | Tier | Choose it when | Lenses |
 | --- | --- | --- |
 | **1 · scoped / reversible** | One repository, no shared engine, contract or protocol change. | Lens 1, plus Lens 4 when the change is user-visible. One pass. |
-| **2 · load-bearing / multi-plan** | A new protocol, a shared writer, or two or three coupled plans. | Lenses 1, 2 and 3. |
-| **3 · whole release / architectural inflection** | A multi-lane release, an engine swap, or a paradigm shift. | All six lenses, then the fresh-eyes convergence gate. |
+| **2 · load-bearing / multi-plan** | A new protocol, a shared writer, or two or three coupled plans. | A light Lens 0 pass against the relevant vision gaps, then Lenses 1, 2 and 3. |
+| **3 · whole release / architectural inflection** | A multi-lane release, an engine swap, or a paradigm shift. | All seven lenses, a full Lens 0 vision-and-strategy check before the release locks, then the fresh-eyes convergence gate. |
 
 Escalate a tier when the work turns out more coupled than it looked, and say why in one line.
 
-## The six lenses
+## The seven lenses
 
 Run each lens as its own reader under Rule 0, so it stays sharp, and have it return numbered findings with a `file:line` citation. The route names are the workspace's, from `model-routing.yaml` ([judgment bindings](../settings.md#judgment-bindings) and the [route families](../settings.md#route-model-families)); nothing here fixes a model id.
 
+0. **Vision and strategy alignment** — the workspace's strategy and judgment route (`plan_judgment`, a fresh read-only reader). Read the vision, principles, gaps and strategy documents beside the release or plan draft and judge whether the work advances the highest-leverage gaps, contradicts a stated principle, omits an obvious high-leverage addition, or leaves an older vision document unrevised where a new architectural ruling supersedes it.
 1. **Codebase reality and technical fidelity** — `plan_judgment`, adversarial. Read the real target files to surface the singleton traps, disconnected pipelines and hidden couplings the draft assumes away.
 2. **Cross-plan seams and execution sequencing** — `plan_judgment`, adversarial. Produce a concrete wave schedule (Wave 0 / Wave 1 / Wave 2 / next release), name the hard joins, and reserve each hot-path file to a single writer.
 3. **Anti-caution and anti-ceremony** — the workspace's systems-taste route (`architecture_taste`). Hunt unnecessary stop gates, hidden locks and process friction; keep only the minimal invariants that prevent irreversible data loss.
