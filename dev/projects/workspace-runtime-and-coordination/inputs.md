@@ -53,3 +53,29 @@ Record the exact revisions, retained changes, dependencies and intended integrat
 - [Release — Organisations from Otto](../../releases/organisations.md).
 - [#572](https://github.com/banodoco/otto/pull/572) (the fleet wake slot table derived from the lane briefs) and [#578](https://github.com/banodoco/otto/pull/578) (`otto schedules`), consumed by WR-4.
 - [Fleet Operations lane](../../releases/managed-workers/briefs/fleet-operations.md), [transitions-and-dispatch lane](../../releases/dispatch-mechanism/briefs/transitions-and-dispatch.md) and [change-aware validation](../change-aware-validation/plan.md) for the split-out concerns.
+
+## Sense-check
+
+Owner direction on [lane board #590](https://github.com/banodoco/otto/issues/590#issuecomment-7876729836) commissioned a **Claude Opus 5.5** sense-check (existing AWS route `aws/us.anthropic.claude-opus-5-5`, route `T`, read-only) against the actual code and active workstreams, to be folded into this project rather than a new one. Report: [`evidence/wr-sense-check-opus-5-5.md`](evidence/wr-sense-check-opus-5-5.md) (full text). **Verdict: ACCEPT the direction; HOLD adding cards until findings 1, 3, 12 and 13 are addressed; pilot (WR-5–WR-8) needs no RS1/WR-2.**
+
+**Dispositions (the owner direction is carried by [tasks.md](tasks.md) WR-5–WR-9):**
+
+1. **Assignment identity — reuse `binding_id`+`generation`.** Five keys already exist (`launch.slot_key`, `wake.Lease`, `dedication.LaneIdentity`, `BindingStore` `binding_id`+`generation`, schedules `binding_id`); `plan_schedule` and `BindingStore` already key the retired-state check on `binding_id`+`generation`. WR-5/WR-6 use it; no sixth key is added.
+2. **Lease authority already exists four times** (`wake.LeaseStore`, `dedication.DedicationStore`, launch custody epochs, `BindingStore`). WR-2 is the only cross-host move; Live Improvement Loop C12 (per-branch broker lease) overlaps it and the owners must reconcile. No new lease store.
+3. **Event bus already exists.** The issue-channel hub and the Otto transport (`otto_watcher.py` → `watch_board_file`) are present; the gap is binding the watcher to the assignment's mailbox `to_session` run with no session behind it. The `schedules.py` docstring example that sets `session` to an instance id (`i-0a04cbb936d0732fe`) must become a mailbox label — routes must not tie a role to one machine.
+4. **One launcher.** `AwsEc2Backend` needs an existing instance and refuses prompts over 3000 B; `deploy/aws/driver/ec2_parity.py` is offline-only (`MODE = "offline"`). WR-7 keeps the pointer prompt ≤ 3000 B.
+5. **WR-4 overlap.** WR-4's event wakes and check (iv) are this capability for the Lead only; moved to WR-5–WR-7 and WR-4 is reduced (see [tasks.md](tasks.md)).
+6. **Lifecycle vocabularies already exist** (`delivery_guards`, `lifecycle.py`, `brief._FROZEN_STATUS`, `health.RETIRED_CUSTODY`, `schedules.RUNNING`). Reuse the schedules rule and `BindingStore` `custody="retired"`; no new enum.
+7. **Missing hooks.** `wake.FLEET_HOOKS` names `worker_{recovery,drain,retirement}.py`; none exists in this tree (unmerged `fleet-operations/*`). Drain on a host transition is therefore unavailable to the pilot — pin the pilot dispatcher to one host (risk 5).
+8. **`chairman` isn't in `BRIEF_ROLES`** (`context.py:67`); WR-7 adds it.
+9. **Workers can't stop themselves** (the instance role has no fleet controls); idle stop runs dispatcher-side or falls back to the fleet boot deadline.
+10. **Ambient permissions** — tools-on jobs act under the worker's own GitHub/provider token, wider than any role grant; the pilot keeps trusted senders strict and tools-on scoped to the assignment.
+11. **Installed pin `v0.5.0` (`31249c4`) lacks the named seams** (`wake.py`, `ready.py`, `dedication.py`, `runtime/{brief,launch,schedules,supervisor}.py`, `hosts/issue_handoff.py`, …). Recorded rule "verify in the installed pin" would block every reuse; run the pilot from an exact source commit (C5b bare-SHA pin). **Owner/Lead call required.**
+12. **The sense-check ran on branch `runtime-and-allocation/ma-2`, not `main`** — it had no `git`, so its code statements describe that working tree; the data model facts above were re-verified against `main`/`origin/main` on this pass.
+13. **Lane brief path** — the reviewer saw no `runtime-and-allocation` brief in its working tree; the brief *does* exist on `main` (landed by [#595](https://github.com/banodoco/otto/pull/595)). WR's stale dependency on the closed `multi-repo-delivery` lane is corrected to the live brief.
+14. **Records behind code** — `otto schedules` (#578), `schedules.py` callers, `loop/c9-2-schedules-verb`, C11's `otto/repos.py` registry (duplicates WR-1), and the C7a path `otto/brief.py` vs the actual `otto/runtime/brief.py` are all reconciled by the WR-1/WR-4 de-dup guards.
+15. **Live Relay path not inspectable from this host** (`personal-relay` absent); the fleet path is the Mac `omp-worker`/`omp-fleet` → fleet Lambda with a three-host cap, 10–120-minute jobs and "a new job starts a fresh conversation", which corroborates the role-continuity invariant over native-session continuity.
+
+**Risks / rollback:** prompt injection under the worker's permissions (treat trigger bodies as data); two holders (never launch over a running/unknown job; carry the generation); duplicates after a restart (single-writer guard + deterministic job-id reconcile); resurrection (eligibility requires Git state *and* an open issue *and* the current generation together); host transition (pin the pilot dispatcher to one host until WR-2/WR-9). Rollback: set the brief `State: paused`, revert the additive PR, stop the instance with `omp-fleet`; the journal is kept.
+
+**Open owner decision:** messages pending when a role is paused — recommended: freeze the cursor and deliver as one batch on resume.
