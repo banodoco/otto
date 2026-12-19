@@ -43,7 +43,7 @@ Before a live campaign, prove each task's check discriminates:
 otto calibrate calibrate --corpus corpus/ --repo /path/to/repo --out controls
 ```
 
-This runs the red-then-green control on every selected task and writes one `controls.json` per task plus a corpus-level summary. `otto calibrate run --live` runs the same gate itself and marks a task whose control fails as `infra_error` rather than spending a model call on it. `--tasks` narrows the gate to named ids; `--pin` fixes the check environment.
+This runs the red-then-green control on every selected task and writes one `controls.json` per task plus a corpus-level summary. `otto calibrate run --live` runs the same gate itself and marks a task whose control fails as `infra_error` rather than spending a model call on it. `--tasks` narrows the gate to named ids; `--pin` pins a Linux Docker test image digest, while `--pin-repo` supplies a local dependency checkout (such as Otto) unpacked onto `PYTHONPATH` for cases that pin a dependency commit.
 
 ## Run the trials
 
@@ -55,7 +55,7 @@ otto calibrate run --corpus corpus/ --repo /path/to/repo \
   --out ~/.local/state/otto-calibration/CAMPAIGN
 ```
 
-`run` writes `manifest.json`, `results.json`, `private-key.json` and `blind/packets.json` into the run directory, and one folder per unit under `<task>/<arm>/trial-<n>/`. `--jobs` caps concurrency at four; `--repeat` sets trials per `(task, arm)`; `--seed` fixes the arm rotation. `--fail-fast` stops at the first rejected unit. `--budget` is the per-trial seconds. Unless `--no-ledger` is passed, the run is recorded in the calibration ledger at `~/.local/state/otto-calibration/ledger.sqlite3`.
+`run` writes `manifest.json`, `results.json`, `private-key.json` and `blind/packets.json` into the run directory, and one folder per unit under `<task>/<arm>/trial-<n>/`. `--jobs` caps concurrency at four; `--repeat` sets trials per `(task, arm)`; `--seed` fixes the arm rotation; `--fail-fast` stops at the first rejected unit; `--budget` is the per-trial seconds; `--subagent-arm <arm>` enables `task`/`hub` delegation in `--mode dispatch` and prices every child session JSONL into `subagent_cost_usd` alongside `actor_cost_usd`. Unless `--no-ledger` is passed, the run is recorded in the calibration ledger at `~/.local/state/otto-calibration/ledger.sqlite3`.
 
 The acceptance flags change what counts as passed, never what counts as trustworthy: `--accept-nits` admits a judge's `nits` verdict, `--allow-unknown-scope` admits a diff whose scope could not be declared, and `--require-judge` leaves a submission pending until a verdict exists. No flag waives an integrity failure, a timeout, a scope violation, test weakening or an objective failure.
 
@@ -96,7 +96,7 @@ otto calibrate run --corpus <ref> --repo <ref> --out $OMP_OUT/<shard> \
 
 ## Watch the shards
 
-A shard is a job of at most 120 minutes, so check in on the campaign about hourly; re-invoking the same `ec2` command is idempotent through its checkpoint and never re-launches a shard already submitted. Collect with `--collect`, which reads a shard's artifacts only after the fleet confirms success.
+A host boot window is at most 120 minutes, while each individual SSM command on `omp-fleet` times out at 30 minutes: size foreground shards to finish inside ~20 minutes or run longer shards via a detached `setsid` script that calls `omp-upload` incrementally after each wave. Check in about every 20–30 minutes; re-invoking the same `ec2` command is idempotent through its checkpoint and never re-launches a shard already submitted. Collect with `--collect`, which reads a shard's artifacts only after the fleet confirms success.
 
 Read the state honestly:
 
