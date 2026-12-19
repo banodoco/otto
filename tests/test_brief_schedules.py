@@ -125,6 +125,39 @@ class FailClosed(unittest.TestCase):
         text = brief(GOOD) + "\n```otto-schedule\nstate = \"running\"\n```\n"
         self.assertEqual(derive_slots([("x", text)], default_check_in="3h"), empty_table())
 
+    def test_a_non_none_schedule_word_fails_closed(self):
+        # C9-1 finding 1: any value other than the opt-out word must not schedule,
+        # and must empty the whole projection rather than fall through.
+        for word in ('schedule = "off"', 'schedule = "disabled"', 'schedule = "None"',
+                     "schedule = false"):
+            with self.subTest(word=word):
+                self.assertEqual(slots(brief(GOOD + word + "\n")), empty_table())
+
+    def test_an_unknown_key_fails_closed(self):
+        self.assertEqual(slots(brief(GOOD + 'cadence = "15m"\n')), empty_table())
+
+    def test_a_non_string_state_alongside_a_running_brief_fails_closed(self):
+        # C9-1 finding 2: a malformed state must empty the whole projection, never
+        # silently drop the one brief and keep the other's slot.
+        self.assertEqual(
+            slots(brief(GOOD),
+                  brief(GOOD.replace('state = "running"', "state = 1"))),
+            empty_table())
+
+    def test_an_unclosed_fence_fails_closed(self):
+        # C9-1 finding 3: an opening otto-schedule fence with no closing fence is
+        # unreadable, never "the brief declares none".
+        unclosed = "# Lane brief\n\n```otto-schedule\n" + GOOD
+        self.assertEqual(slots(brief(GOOD), unclosed), empty_table())
+        self.assertEqual(slots(unclosed), empty_table())
+
+    def test_a_check_in_with_surrounding_whitespace_fails_closed(self):
+        self.assertEqual(slots(brief(GOOD + 'check_in = " 3h "\n')), empty_table())
+
+    def test_a_fenced_state_contradicting_the_header_fails_closed(self):
+        # C9-1 finding 4: the canonical header is the liveness authority.
+        self.assertEqual(slots(brief(GOOD, extra="**State:** done")), empty_table())
+
     def test_unreadable_brief_path_yields_an_empty_table(self):
         missing = Path("/nonexistent/brief.md")
         self.assertEqual(derive_from_paths([missing], default_check_in="3h"), empty_table())
@@ -133,6 +166,32 @@ class FailClosed(unittest.TestCase):
         self.assertEqual(read_briefs([Path("/nonexistent/brief.md")]),
                          [("/nonexistent/brief.md", None)])
 
+
+
+class CanonicalState(unittest.TestCase):
+    """Liveness is bound to the brief's canonical Markdown state (Lead schema ruling)."""
+
+    def test_a_running_header_activates_a_brief_that_omits_state_in_the_block(self):
+        block = GOOD.replace('state = "running"\n', "")
+        row = slots(brief(block, extra="**State:** running"))["slots"][0]
+        self.assertEqual(row["binding_id"], "lane:loop/orchestrator")
+
+    def test_a_non_running_header_deactivates_the_lane(self):
+        self.assertEqual(slots(brief(GOOD, extra="**State:** done")), empty_table())
+        self.assertEqual(slots(brief(GOOD, extra="State: paused")), empty_table())
+
+    def test_a_matching_fenced_state_beside_the_header_is_allowed(self):
+        self.assertEqual(len(slots(brief(GOOD, extra="**State:** running"))["slots"]), 1)
+
+    def test_a_non_string_fenced_state_beside_the_header_fails_closed(self):
+        self.assertEqual(
+            slots(brief(GOOD.replace('state = "running"', "state = 1"),
+                        extra="**State:** running")),
+            empty_table())
+
+    def test_a_running_header_without_a_block_declares_no_row(self):
+        # The block carries the HB-3 row fields; a header alone has nothing to project.
+        self.assertEqual(slots(brief(None, extra="**State:** running")), empty_table())
 
 class FeedsPlanSchedule(unittest.TestCase):
     def test_the_derived_table_feeds_plan_schedule_unchanged(self):
