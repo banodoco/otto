@@ -23,6 +23,7 @@ class FleetReviewTests(unittest.TestCase):
         self.sent = []
         self.enterContext(patch.object(adapter.budget, "git", side_effect=self.git))
         self.stops = adapter.bindings()
+        self.reviewer = self.stops[PROJECT, "R"]["binding"]
         self.enterContext(patch.object(adapter, "bindings", return_value=self.stops))
         for stop in self.stops.values():
             stop.update(done=False, waiting=[])
@@ -44,7 +45,7 @@ class FleetReviewTests(unittest.TestCase):
         authors = {"author"}
         if hasattr(req, "ranges"):
             authors = {r.repository: {"author"} for r in req.ranges}
-        return req.reviewer, dict(adapter.REVIEWER), authors
+        return req.reviewer, dict(self.reviewer), authors
 
     def start(self, req):
         return adapter.start(req, authorize=self.authorize, launch=self.sent.append)
@@ -52,7 +53,8 @@ class FleetReviewTests(unittest.TestCase):
     def test_all_eight_and_no_ordinary_author(self):
         self.assertEqual(len(self.stops), 8)
         self.assertEqual({p for (p, r) in self.stops if r == "RS1"}, {"managed-worker-startup"})
-        self.assertTrue(all(s["binding"] == adapter.REVIEWER for s in self.stops.values()))
+        self.assertTrue(self.reviewer["read_only"] and self.reviewer["independent"])
+        self.assertTrue(all(s["binding"] == self.reviewer for s in self.stops.values()))
         for change in (dict(row="GH-1"), dict(row="RS1"), dict(round=2),
                        dict(reviewer="author"), dict(head="f" * 40)):
             with self.assertRaises(ValueError):
@@ -63,12 +65,12 @@ class FleetReviewTests(unittest.TestCase):
         for change in (dict(model="other"), dict(role="worker"), dict(read_only=False),
                        dict(effort="low"), dict(transport="cli")):
             def wrong(req):
-                return req.reviewer, {**adapter.REVIEWER, **change}, {"author"}
+                return req.reviewer, {**self.reviewer, **change}, {"author"}
 
             with self.assertRaisesRegex(ValueError, "mismatch"):
                 adapter.start(self.request, authorize=wrong, launch=self.sent.append)
         with self.assertRaisesRegex(ValueError, "mismatch"):
-            adapter.start(self.request, authorize=lambda _: ("different", adapter.REVIEWER, {"author"}),
+            adapter.start(self.request, authorize=lambda _: ("different", self.reviewer, {"author"}),
                           launch=self.sent.append)
         self.assertFalse(self.sent)
         self.assertFalse((self.directory / "otto-review-budget.sqlite3").exists())
@@ -116,7 +118,7 @@ class FleetReviewTests(unittest.TestCase):
             single.project, "R", 1, "reader",
             (ReviewRange(adapter.OTTO, BASE, HEAD), ReviewRange(adapter.ASTRID, "d"*40, "e"*40)))
         with self.assertRaisesRegex(ValueError, "independent"):
-            adapter.start(req, authorize=lambda _: ("reader", adapter.REVIEWER,
+            adapter.start(req, authorize=lambda _: ("reader", self.reviewer,
                           {adapter.OTTO: {"author"}, adapter.ASTRID: {"reader"}}), launch=self.sent.append)
         receipt = self.start(req)
         different = replace(req, ranges=tuple(replace(r, head="f"*40)
