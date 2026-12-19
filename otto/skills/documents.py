@@ -177,11 +177,24 @@ def parse_document(root: Path, path: Path, config: SkillConfig, *,
     if set(metadata) - {"description", "skill", "parent", "extends", "applies_to"}:
         raise ValueError("only description, optional skill, parent, extends and applies_to metadata are supported")
     description = metadata.get("description", "")
-    if (not description or len(description) > 240
-            or description != description.strip()
-            or not description.endswith((".", "!", "?"))
-            or any(char in description for char in "[]<>|\t\r\n")):
-        raise ValueError("description must be one plain-text sentence of at most 240 characters")
+    forbidden = next((char for char in description if char in "[]<>|\t\r\n"), None)
+    if not description:
+        reason = "empty"
+    elif len(description) > 240:
+        reason = "exceeds 240 characters"
+    elif description != description.strip():
+        reason = "leading or trailing whitespace"
+    elif not description.endswith((".", "!", "?")):
+        reason = "must end with '.', '!', or '?'"
+    elif forbidden is not None:
+        reason = f"contains forbidden character {forbidden!r}"
+    else:
+        reason = None
+    if reason is not None:
+        raise ValueError(
+            f"{(config.source_root / relative).as_posix()}: description must be one plain-text "
+            f"sentence of at most 240 characters ({reason})"
+        )
     flag = metadata.get("skill", "false")
     if flag not in ("true", "false"):
         raise ValueError("skill must be the literal boolean true or false")
@@ -280,11 +293,43 @@ def _discover_origin(root: Path, config: SkillConfig, origin: str, *,
 
 @dataclass(frozen=True)
 class RoleBinding:
+    """One section-local audience annotation on a clause or setting.
+
+    ``roles`` is the ``applies_to`` audience. ``when`` is an optional single
+    ``scope.flag=value`` / ``scope.flag=*`` predicate: when present the binding
+    is *conditional* and only a caller that supplies a matching
+    :class:`otto.runtime.context.ExecutionContext` renders it. It defaults to
+    ``None`` so every existing annotation keeps its unconditional meaning.
+    """
+
     document: AgentDocument
     title: str
     anchor: str
     roles: tuple[str, ...]
     kind: str
+    when: str | None = None
+
+
+#: ``<!-- applies_to: <roles>[; when: <predicate>] -->`` — the only annotation form.
+_APPLIES_TO = re.compile(
+    r"<!-- applies_to: (?P<roles>[^;\n]+?)(?:; when: (?P<when>[^\n]+?))?"
+    r" -->[ \t]*\r?\n?")
+
+
+def _when(value: str | None, document: AgentDocument) -> str | None:
+    """Validate one conditional ``when:`` predicate, or ``None`` when absent.
+
+    The grammar and the known scopes/flags live with the runtime context; this
+    reader only attaches the validated predicate, so an invalid annotation is
+    reported against its document and fails the build closed.
+    """
+    if value is None:
+        return None
+    from otto.runtime.context import validate_when_predicate
+    try:
+        return validate_when_predicate(value)
+    except ValueError as exc:
+        raise ValueError(f"{document.canonical_id}: {exc}") from exc
 
 
 def _bindings(document: AgentDocument) -> tuple[RoleBinding, ...]:
@@ -313,14 +358,16 @@ def _bindings(document: AgentDocument) -> tuple[RoleBinding, ...]:
         following = index + 1
         if following >= len(visible):
             continue
-        annotation = re.fullmatch(r"<!-- applies_to: (.+) -->[ \t]*\r?\n?", visible[following])
+        annotation = _APPLIES_TO.fullmatch(visible[following])
         if annotation:
             if level == 1:
                 raise ValueError(f"{document.canonical_id}: applies_to must name a clause or setting")
             annotated.add(following)
-            rows.append(RoleBinding(document, title, anchor, _audience(annotation[1]),
-                                    "setting" if document.relative.name == "settings.md" else "clause"))
-    if any(re.search(r"<!--\s*applies_to\b", line) and index not in annotated
+            rows.append(RoleBinding(
+                document, title, anchor, _audience(annotation.group("roles")),
+                "setting" if document.relative.name == "settings.md" else "clause",
+                _when(annotation.group("when"), document)))
+    if any(re.search(r"<!--\s*(?:applies_to|when)\b", line) and index not in annotated
            for index, line in enumerate(visible)):
         raise ValueError(f"{document.canonical_id}: malformed or misplaced applies_to annotation")
     return tuple(rows)
@@ -357,7 +404,9 @@ def role_bindings(documents: tuple[AgentDocument, ...]) -> tuple[RoleBinding, ..
                     if anchor in explicit and set(explicit[anchor].roles) != set(defaults[anchor].roles):
                         raise ValueError(f"{doc.canonical_id}#{anchor}: a setting override cannot change its audience")
                     if anchor not in explicit:
-                        bindings.append(RoleBinding(doc, title, anchor, defaults[anchor].roles, "setting"))
+                        bindings.append(RoleBinding(doc, title, anchor,
+                                                    defaults[anchor].roles, "setting",
+                                                    defaults[anchor].when))
     return tuple(bindings)
 
 

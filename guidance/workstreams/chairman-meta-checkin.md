@@ -1,0 +1,41 @@
+---
+description: Run the portfolio adherence pass from machine evidence, fix shared machinery at source and bring only owner decisions upward.
+parent: otto:workstreams/coordination
+applies_to: chairman
+---
+
+# Chairman meta check-in
+
+## When to use
+
+At the [check-in cadence](../settings.md#check-in-cadence), and on any day a Lead reports an Otto, dispatch, host or AWS machinery failure. This is one pass over every Lead and lane, not one pass per lane.
+
+## Outcome
+
+Every Lead's and lane's claim is reconciled against machine evidence, each shared-machinery bug has a fix at its one authoritative home, and the owner holds only the decisions that are actually theirs.
+
+## Inputs
+
+The lane grants and accepted briefs, repository and branch heads, pull-request and check states, board cursors, dispatcher receipts, host and fleet telemetry, and the previous meta check-in.
+
+## Procedure
+
+1. **Collect the machine facts first.** For each Lead and lane, read what changed since the last pass: commits, branch heads, opened and landed pull requests, check results, board cursors and dispatch receipts. Start from the artifacts, not from the reports.
+
+2. **Reconcile, and name the state.** *Moving* is a machine fact showing new commits, a merged pull request or an advancing task row. *Quiet* is no movement with a proven wake path and a next due result. *Stalled* is no movement and no proven wake path. *Blocked* is the same failure repeated. An unsupported claim of progress is a finding, not progress.
+
+3. **Audit the automation on Day 1 and after every change.** Confirm that each programmatic dispatcher launches, wakes, reconciles and lands work, and that its schedule fires, from a receipt rather than from its configuration. A dispatcher that was configured and never observed running is red ([programmatic dispatch](../settings.md#programmatic-dispatch), [check-ins and liveness](boards.md#check-ins-and-liveness)).
+
+4. **Route each finding to one owner.** A bug in Otto core, dispatch, a host adapter, the AWS fleet or a shared workstream is a machinery fix, so the Chairman fixes the cause at [the one authoritative home](improve.md) and confirms the next run. A bug inside one Lead's own codebase or release is the Lead's, so it becomes one next action in that Lead's scope. Never accept a local patch of shared machinery as a fix.
+
+5. **Do not run the lanes.** Read their boards and their evidence; send one next action through the board they already read. Only take custody of a lane when the accepted brief grants it and the current holder cannot write ([resume and replace](release-lane-delivery.md#resume-and-replace)).
+
+6. **Funnel.** Bring the owner only what is not yours: spend and capacity, release publication, lifting a [hold](../settings.md#owner-holds), or a change to the mandate — one decision each, with a recommendation and the evidence behind it. Everything else is a machinery fix or a Lead's next action.
+
+## Intake
+
+A Lead reports a machinery bug as one board message: the failing command or check, the exact revision, the raw result and the smallest reproduction. A workaround while the fix is pending names the Otto issue it depends on and is removed at the next pin bump, so the shared machinery keeps one owner.
+
+## Completion
+
+The pass records, per Lead and lane, the machine evidence, the reconciliation and state, the machinery fix with its proof, the next action and its owner, and the owner decisions still open. A finding with no owner and no next action is not closed.

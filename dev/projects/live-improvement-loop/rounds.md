@@ -67,3 +67,20 @@ Each row is a merge on `banodoco/otto` `origin/main` on 18 December 2026, read f
 | [#512](https://github.com/banodoco/otto/pull/512) multi-repo delivery project and lane scaffold | `0d4744f` | `dev/projects/multi-repo-delivery/` and its brief exist as `dev/` bookkeeping only, so a delivery lane has a pack without any runtime change. |
 | [#513](https://github.com/banodoco/otto/pull/513) `ec2_cli terminate` confirm passthrough | `7cc6994` | The driver sends `confirm` with `aws terminate`, so the fleet function accepts the call instead of rejecting an unconfirmed deletion. |
 | AWS EC2 fleet upgrade (host machinery, the `omp-astrid-fleet` Lambda) | — | Host cap raised **3 → 8** in the `omp` fleet; the upgraded `setup/omp-setup.sh` pins `modal-deepseek-nf/deepseek-ai/DeepSeek-V4.1-1216` and carries the OS capabilities the workers declare; broker coverage is **9/9** workers. Read-only `ec2_cli list` shows the two fresh `t3.large` canaries registered (`astrid-r17-canary`, `astrid-r18-canary`). |
+
+### Round 2 follow-on landings (18–19 December 2026)
+
+Verified against `banodoco/otto` `origin/main` (`55cc3c7`):
+
+| Receipt | Commit | What it proved |
+| --- | --- | --- |
+| [#514](https://github.com/banodoco/otto/pull/514) `MR-1` stdlib workspace snapshot lockfile | `c9b6fb3` | Immutable multi-repo `snapshot.json`, drift refusal, and exit `3` (ENV) on unverifiable repository. |
+| [#516](https://github.com/banodoco/otto/pull/516) `C3-1` S3 brief and checkpoint-manifest parity helpers | `3f6a1ce` | Oversize briefs (>3000 B) and `--session-dir` JSONL manifest parity helpers (`deploy/aws/driver/ec2_parity.py`, offline `tests/aws/test_ec2_parity.py` green). |
+| [#520](https://github.com/banodoco/otto/pull/520) `MR-2` cross-repo release graph | `a884d70` | Remote-verified target branches (`ls-remote`), forged-branch refusal, and explicit carry-forward. |
+| [#521](https://github.com/banodoco/otto/pull/521) `C6` ephemeral cold-boot `otto wake-role` | `3fb7273` | Generation-fenced TTL leases, exact-comment turn-1 brief, trusted-sender check, and ack-gated exclusive stop (`tests/test_wake.py` green). |
+| [#522](https://github.com/banodoco/otto/pull/522) `MR-3` repo-qualified landing scope enforcement | `0a388df` | Per-repository PR diff scope proof (`otto/landing_scope.py`), refusing out-of-scope paths at line. |
+| [#523](https://github.com/banodoco/otto/pull/523) `MR-5` optional release-train template | `76f5d27` | Immutable frozen manifest, cycle rejection, chokepoints and owner approval gate (`templates/release-train/`). |
+| [#528](https://github.com/banodoco/otto/pull/528) `MR-4` producer-consumer contract check | `2c82553` | Per-artifact exported/consumed shape verification before publication (`otto/consumer_contract.py`). |
+| [#529](https://github.com/banodoco/otto/pull/529) `C8-1` workspace `[runtime]` / `[orchestration]` declarations | `77c0009` | Declarative `[runtime]` / `[orchestration]` config parsing and image capability validation (`otto/config.py`, `deploy/aws/image/image.py`, `tests/test_runtime_config.py` green); C8-2 (`otto/host_profile.py`) and C8-3 (`otto/dedication.py`) remain open. |
+| [#541](https://github.com/banodoco/otto/pull/541) `MR-6` external non-Astrid graduation proof | `2338557` | End-to-end MR-1..MR-5 graduation on disposable non-Astrid Git repos (`116/116` tests green; exposes missing default `release_train_gate` exports on `landing_scope`/`consumer_contract`). |
+| [#550](https://github.com/banodoco/otto/pull/550) `IL-1` core multi-lane supervisor and `otto lanes` caller | `c1c714d` | Single writer lock, host/disk caps, rolling `$/h` + `3×`-repeat breaker, and `otto lanes` CLI (`tests/test_lane_supervisor.py` + `tests/test_lanes_command.py` green); `personal-relay` thin consumer wiring remains open. |

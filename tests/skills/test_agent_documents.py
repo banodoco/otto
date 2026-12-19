@@ -239,6 +239,18 @@ class AgentDocumentTests(unittest.TestCase):
                 file.write_text(STREAM.replace(original, "description: " + description), encoding="utf-8")
                 with self.assertRaisesRegex(ValueError, "description|frontmatter"):
                     parse_document(self.root, file, CONFIG)
+        for description, reason in (("A <b> sentence.", "contains forbidden character '<'"),
+                                    ("A >b< sentence.", "contains forbidden character '>'"),
+                                    ("x" * 240 + ".", "exceeds 240 characters")):
+            with self.subTest(description=description, reason=reason):
+                file.write_text(STREAM.replace(original, "description: " + description), encoding="utf-8")
+                with self.assertRaises(ValueError) as raised:
+                    parse_document(self.root, file, CONFIG)
+                self.assertEqual(
+                    str(raised.exception),
+                    "agent/shared/workstreams/plan.md: description must be one plain-text "
+                    f"sentence of at most 240 characters ({reason})",
+                )
         file.write_text(STREAM.replace("# Plan\n", "Plan\n", 1), encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "nonempty # title"):
             parse_document(self.root, file, CONFIG)

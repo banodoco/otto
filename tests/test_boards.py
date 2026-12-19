@@ -217,6 +217,19 @@ class BoardReadWatchTests(unittest.TestCase):
         kwargs.setdefault("recipient_session", "mgr-1")
         return read_board(self.reader(transport), **kwargs)
 
+    def cli(self, transport, *args, cache=None):
+        """Run the production `otto board read` dispatcher against a fake transport."""
+        from otto.cli import main
+
+        out, err = io.StringIO(), io.StringIO()
+        with patch.object(boards, "_gh_transport", transport), \
+                patch.object(boards, "board_credential_scope", return_value="cli-scope"), \
+                redirect_stdout(out), redirect_stderr(err):
+            code = main(["board", "read", "--repo", "example/board-repo", "--issue", "1",
+                         "--run", "run-1", "--to", "manager", "--to-session", "mgr-1",
+                         "--cache-dir", str(cache or self.cache), *args])
+        return code, out.getvalue(), err.getvalue()
+
     def test_cursor_watermark_and_proposed_scan(self):
         transport = FakeTransport({1: issue(1, 3)}, {1: [
             comment(11, board_text("m-1")), comment(12, board_text("m-2")),
@@ -551,6 +564,65 @@ class BoardReadWatchTests(unittest.TestCase):
         self.assertIn("--binding-id", err.getvalue())
         self.assertEqual(out.getvalue(), "")
         self.assertFalse(state_path.exists())  # no placeholder adapter or second delivery store
+
+    def test_cli_board_read_tail_is_the_last_messages_with_a_reread_cursor(self):
+        transport = FakeTransport({1: issue(1, 3)}, {1: [
+            comment(11, board_text("m-1")), comment(12, board_text("m-2")),
+            comment(13, board_text("m-3"))]})
+        code, out, err = self.cli(transport, "--tail", "2", "--json")
+        self.assertEqual((code, err), (0, ""))
+        payload = json.loads(out)
+        self.assertEqual([m["comment_id"] for m in payload["messages"]], [12, 13])
+        self.assertEqual(payload["proposed_scan"], {"1": 11})
+        # Saving the proposed scan re-reads exactly the tail, never more.
+        code, out, _ = self.cli(transport, "--scan", "1:11", "--json")
+        self.assertEqual(code, 0)
+        self.assertEqual([m["comment_id"] for m in json.loads(out)["messages"]], [12, 13])
+        # The text view names the same window and cursor as the JSON view.
+        code, out, _ = self.cli(transport, "--tail", "1")
+        self.assertEqual(code, 0)
+        self.assertIn("#13 issue 1", out)
+        self.assertNotIn("#11 issue 1", out)
+        self.assertIn("proposed scan: 1:12", out)
+
+    def test_cli_board_read_tail_zero_keeps_every_message(self):
+        transport = FakeTransport({1: issue(1, 3)}, {1: [
+            comment(11, board_text("m-1")), comment(12, board_text("m-2")),
+            comment(13, board_text("m-3"))]})
+        code, out, err = self.cli(transport, "--tail", "0", "--json")
+        self.assertEqual((code, err), (0, ""))
+        payload = json.loads(out)
+        self.assertEqual([m["comment_id"] for m in payload["messages"]], [11, 12, 13])
+        self.assertEqual(payload["proposed_scan"], {"1": 13})
+
+    def test_cli_board_read_tail_never_redelivers_a_consumed_segment(self):
+        successor = ("otto-board-continuation: successor=example/board-repo#2 "
+                     "board=board-x run=run-1\n")
+        predecessor = ("otto-board-continuation: predecessor=example/board-repo#1 "
+                       "board=board-x run=run-1\n")
+        transport = FakeTransport(
+            {1: issue(1, 2, successor), 2: issue(2, 3, predecessor)},
+            {1: [comment(1, board_text("m-1")), comment(2, board_text("m-2"))],
+             2: [comment(3, board_text("m-3")), comment(4, board_text("m-4")),
+                 comment(5, board_text("m-5"))]})
+        code, out, err = self.cli(transport, "--board", "board-x", "--tail", "2", "--json")
+        self.assertEqual((code, err), (0, ""))
+        payload = json.loads(out)
+        self.assertEqual([m["comment_id"] for m in payload["messages"]], [4, 5])
+        # Segment 1 is not in the tail and stays consumed; segment 2 re-reads 4,5.
+        self.assertEqual(payload["proposed_scan"], {"1": 2, "2": 3})
+        code, out, _ = self.cli(transport, "--board", "board-x", "--json",
+                                "--scan", "1:2", "--scan", "2:3")
+        self.assertEqual(code, 0)
+        self.assertEqual([m["comment_id"] for m in json.loads(out)["messages"]], [4, 5])
+
+    def test_cli_board_read_refuses_a_negative_tail_before_any_read(self):
+        transport = FakeTransport({1: issue(1, 1)}, {1: [comment(1, board_text("m-1"))]})
+        code, out, err = self.cli(transport, "--tail", "-1", "--json")
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+        self.assertIn("--tail must be zero or greater", err)
+        self.assertEqual(transport.requests, [])
 
     def test_role_only_and_broadcast_reads_never_offer_automatic_wake(self):
         transport = FakeTransport({1: issue(1, 3)}, {1: [

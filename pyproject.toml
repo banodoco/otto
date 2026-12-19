@@ -36,6 +36,7 @@ include-package-data = false
 "otto._assets" = [
     "templates/*/*.toml",
     "templates/*/*.md",
+    "templates/*/*/*.md",
     "guidance/*.md",
     "guidance/**/*.md",
     "docs/contract.md",

@@ -19,6 +19,16 @@ reviewer and orchestrator launch prompt from four ordered layers:
    policy and base, the board-posting target, and the absolute safety
    boundaries.
 
+**Lead Launch Rubric (layer 2 addition).** A ``lead`` brief also renders
+:func:`render_lead_rubric` from one release page the caller read
+(:class:`ReleasePage`): the recommended machine class, the release's linked
+lanes and the mode each one runs in (``programmatic-dispatcher`` /
+``direct-worktree`` / ``frozen/read-only``), its recorded holds and conditions,
+the canonical overall brief path, and the durable central-scheduler command its
+3h check-in must live on. Every value is derived from the record; the only
+spelling that is not the caller's is the scheduler command in
+``DEFAULT_COMMANDS["schedule_add"]``, overridable like every other command.
+
 The module is workspace-neutral: it names no repository, workspace, board or
 operator path, and reads nothing beyond the observations the caller supplies.
 Core owns the mechanism; a workspace owns its role prose, its postures, its
@@ -31,21 +41,55 @@ import hashlib
 import re
 import subprocess
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
+
+from . import routing as _routing
+
+from .context import (
+    BRIEF_ROLES,
+    COORDINATING_ROLES,
+    LANE_ROLES,
+    ExecutionContext,
+    canonical_role,
+    match_predicate,
+    parse_when_predicate,
+    resolve_check_in_policy,
+)
 
 __all__ = [
     "SCHEMA_VERSION",
     "LAYERS",
     "LAYER_TITLES",
-    "MODEL_ROUTES",
+    "load_model_routes",
     "DEFAULT_ROUTE_BY_ROLE",
     "DEFAULT_TEST_CMD",
     "DEFAULT_BRANCH_POLICY",
     "BRANCH_POLICIES",
     "PROJECT_BRANCH_TEMPLATE",
+    "LANE_ROLES",
+    "COORDINATING_ROLES",
     "SAFETY_BOUNDARIES",
+    "CANONICAL_TOOLS",
     "FALLBACK_ROLES",
     "DEFAULT_COMMANDS",
+    "LEAD_MACHINE_CLASS",
+    "LEAD_MACHINE_TYPE",
+    "LEAD_MACHINE_RUNNING_COST",
+    "LEAD_MACHINE_STOPPED_COST",
+    "LEAD_MACHINE_WAKE",
+    "LANE_RUN_MODES",
+    "CONDITION_SECTIONS",
+    "SCHEDULE_DURABILITY_NOTE",
+    "LaneRef",
+    "ReleaseLane",
+    "ReleasePage",
+    "LeadRubric",
+    "classify_lane_run_mode",
+    "parse_release_lane_refs",
+    "parse_release_conditions",
+    "build_lead_rubric",
+    "render_lead_rubric",
     "brief_sha256",
     "resolve_model",
     "parse_tasks_table",
@@ -57,6 +101,12 @@ __all__ = [
     "resolve_pr_base",
     "parse_board_header",
     "render_brief",
+    "BRIEF_ROLES",
+    "ExecutionContext",
+    "canonical_role",
+    "match_predicate",
+    "parse_when_predicate",
+    "resolve_check_in_policy",
 ]
 
 SCHEMA_VERSION = "brief/1"
@@ -74,15 +124,9 @@ LAYER_TITLES: dict[str, str] = {
     "contract": "Proof & stop contract (layer 4)",
 }
 
-#: Route letter / reviewer keyword → the exact model id the launch must pin.
-MODEL_ROUTES: dict[str, str] = {
-    "N": "modal-deepseek-nf/deepseek-ai/DeepSeek-V4.1-1216",
-    "X": "aws/us.anthropic.claude-sonnet-5-5",
-    "S": "gcp/google/gemini-4-neon",
-    "review": "aws/us.openai.gpt-6.3-astra",
-}
-
-#: Sensible default route when the caller does not pass ``route=``.
+#: Structural role → route-name defaults only. The concrete model id for each
+#: route lives in a workspace's ``model-routing.yaml``, never in core: call
+#: :func:`resolve_model` (or :func:`load_model_routes`) to read that file.
 DEFAULT_ROUTE_BY_ROLE: dict[str, str] = {
     "worker": "N",
     "orchestrator": "N",
@@ -110,6 +154,34 @@ SAFETY_BOUNDARIES: tuple[str, ...] = (
     "Work happens inside your isolated worktree only; never edit outside it.",
 )
 
+#: The canonical tool surface and its fail-fast rule, rendered verbatim into the
+#: contract layer of **every** role's brief (chairman, lead, orchestrator,
+#: manager, worker) so no role has to guess a command, and no role may quietly
+#: work around a broken one. The spellings are the shipped ones;
+#: :data:`DEFAULT_COMMANDS` remains the caller-overridable operator surface.
+CANONICAL_TOOLS: tuple[str, ...] = (
+    "**Board reading:** `otto board read --repo <owner/repo> --issue <N> "
+    "--tail <K>` (or `relay-cli board read <owner/repo#N> --tail <K>`) — "
+    "never a raw `gh api …?per_page=10` read.",
+    "**Board posting and activity:** one structured `CLAIM`/`STATUS` comment "
+    "per message, and every `STATUS` carries `activity: active|waiting|idle` — "
+    "declare `idle` when no actionable work remains, so the host can drain and "
+    "stop cleanly; declare `waiting` only with a verifiable dependency and its "
+    "expiry; never claim progress you cannot evidence, and never fake it over "
+    "missing telemetry.",
+    "**Role lifecycle:** `otto launch`; `otto claim --appointment <id>`; "
+    "`otto ready` for zero-token actionability.",
+    "**Durable check-ins:** on a live Linux/EC2 host, `otto schedule "
+    "{add,list,doctor}` (`systemd --user`, deliberately `Persistent=false`: a "
+    "stopped host never replays a missed timer); for a stopped EC2 host, the "
+    "central `relay-cli schedule add`.",
+    "**Fail fast on a tooling, auth or quota fault:** emit one structured "
+    "`TOOL-FAULT` escalation upward (`to: chairman`) naming the exact failing "
+    "command, its exit code and the smallest source fix — never silently "
+    "downgrade to an unauthenticated anonymous REST call, and never guess over "
+    "missing telemetry; `UNKNOWN` stays `UNKNOWN`.",
+)
+
 #: Concise built-in fallbacks used only when the caller supplies no role prose.
 FALLBACK_ROLES: dict[str, str] = {
     "worker": (
@@ -127,6 +199,16 @@ FALLBACK_ROLES: dict[str, str] = {
         "Own the lane end-to-end: keep the never-slips work moving, unblock green\n"
         "cards, delegate, and report where each project stands and who acts next.\n"
     ),
+    "lead": (
+        "# Role: lead\n\n"
+        "Own the release end-to-end: keep its lanes moving, rule on the decisions\n"
+        "only the lead can make, and report throughput, bottlenecks and next movers.\n"
+    ),
+    "manager": (
+        "# Role: manager\n\n"
+        "Own one assignment end-to-end: judge scope and evidence, unblock its cards,\n"
+        "and deliver a verified candidate with its proof attached.\n"
+    ),
 }
 
 #: The caller's own command spellings, rendered verbatim into layer 3. Core
@@ -140,6 +222,16 @@ DEFAULT_COMMANDS: dict[str, str] = {
     ),
     "rollup": "otto progress --group-by lane",
     "digest": "otto lead-digest",
+    "schedule_add": (
+        # Two spellings for the same check-in: the central relay scheduler, and
+        # the host's own OS-backed timer on Linux / AWS EC2 (`otto schedule`).
+        "relay-cli schedule add --name {name} --type interval --schedule {cadence} "
+        '--action shell --command "relay-cli lead-digest --workspace {workspace} '
+        '--hours 3 --sync" --notify-on always'
+        "\n"
+        "otto schedule add --name {name} --interval {cadence} --command "
+        '"otto lead-digest --workspace {workspace} --hours 3 --sync"'
+    ),
 }
 
 
@@ -155,12 +247,27 @@ def brief_sha256(brief: str) -> str:
     return hashlib.sha256(str(brief).encode("utf-8")).hexdigest()
 
 
-def resolve_model(route: str | None, *, role: str = "worker", model: str | None = None) -> str:
-    """Resolve the exact model id for a route, honouring an explicit override."""
-    if model:
-        return str(model)
-    key = route or DEFAULT_ROUTE_BY_ROLE.get(role, "N")
-    return MODEL_ROUTES.get(key, MODEL_ROUTES["N"])
+def load_model_routes(*, routing=None, path=None, workspace=None, env=None) -> dict[str, str]:
+    """``{route: model}`` read from ``model-routing.yaml`` — never a literal table.
+
+    Every route the file defines appears here, so adding, editing or deleting a
+    route changes this mapping with no code change.
+    """
+    table = _routing.resolve_routing(routing=routing, path=path, workspace=workspace, env=env)
+    return {name: entry["model"] for name, entry in table["routes"].items()}
+
+
+def resolve_model(route: str | None, *, role: str = "worker", model: str | None = None,
+                  routing=None, routing_path=None, workspace=None, env=None) -> str:
+    """The exact model id for ``route``, read from the workspace's ``model-routing.yaml``.
+
+    An explicit ``model`` wins: it resolves through the file's aliases/routes
+    when it names one, and is otherwise taken as the concrete model id. Fails
+    closed — an unknown route raises ``ValueError``, and no routing file at all
+    raises ``FileNotFoundError``; nothing is silently substituted.
+    """
+    return _routing.resolve_model(route, role=role, model=model, routing=routing,
+                                  path=routing_path, workspace=workspace, env=env)
 
 
 def _read_text(path) -> str | None:
@@ -543,7 +650,7 @@ def _worker_scope(*, projects_root, project, task, lane, lane_brief, tasks, held
 # --------------------------------------------------------------------------- #
 def _orchestrator_scope(*, lane, board, lead_board, release, lane_brief, projects, focus,
                         owner_holds, role, model, otto_dir, context_path, lane_role=None,
-                        pr_base=None, branch_policy=None, commands=None,
+                        pr_base=None, branch_policy=None, commands=None, routing=None,
                         role_guidance=()) -> str:
     """Render layer 2 for a multi-project orchestrator lane."""
     cmds = {**DEFAULT_COMMANDS, **(commands or {})}
@@ -558,7 +665,7 @@ def _orchestrator_scope(*, lane, board, lead_board, release, lane_brief, project
     guidance = list(role_guidance) or ["guidance/roles/orchestrator.md"]
 
     parts = [
-        f"You are the orchestrator for lane `{lane}`.",
+        f"You are the {role} for lane `{lane}`.",
         "",
         f"Board: {board or '—'}",
         f"Lead (escalate real decisions/blockers here): {lead_board or '—'}",
@@ -597,6 +704,13 @@ def _orchestrator_scope(*, lane, board, lead_board, release, lane_brief, project
            f"each project integrates on `{base}`; "
            f"only a completed, reviewed project merges `{base}` -> `main`."),
         "",
+        "MODEL ROUTING — every route below is read from the routing file, never from code:",
+        *(_routing.route_summary_lines(routing) if routing else
+          ["  - (no routing file found: pass routing=/routing_path=/workspace= "
+           "or set " + _routing.ENV_VAR + ")"]),
+        "  Give a child its route: `omp -p --route <route>` at a route name above.",
+        "  Add, change or delete a route by editing that YAML — never patch Otto.",
+        "",
         "COMMUNICATE CLEANLY — one board message, only when state actually changed:",
         "  - `" + cmds["board_post"].format(
             ref=board or "<ref>", from_role=from_role) + "`",
@@ -632,6 +746,553 @@ def _reference_scope(reference_docs, *, role, lane, board) -> str:
     else:
         lines.append("  - _(no documents supplied)_")
     return "\n".join(lines) + "\n"
+
+
+# --------------------------------------------------------------------------- #
+# Layer 2 — execution context (scoped policy, per-project, fail-closed)
+# --------------------------------------------------------------------------- #
+def _binding_label(binding) -> str:
+    """``**Title** (`origin:path#anchor`)`` for a duck-typed role binding."""
+    title = getattr(binding, "title", None) or "(untitled)"
+    document = getattr(binding, "document", None)
+    canonical = getattr(document, "canonical_id", None)
+    anchor = getattr(binding, "anchor", None)
+    ref = f" (`{canonical}#{anchor}`)" if canonical and anchor else ""
+    return f"**{title}**{ref}"
+
+
+def _matched_conditional_clauses(role, context, role_bindings):
+    """Split matching conditional bindings into context-wide and per-project.
+
+    A binding is conditional only when it carries a ``when`` predicate; the
+    unconditional ones are already surfaced by the generated role views, so the
+    brief adds exactly the clauses the live context switches on. A project-scoped
+    predicate is evaluated per project, so a ``loop`` clause lands on the ``loop``
+    project alone and never on its siblings.
+    """
+    roles_wanted = {role, canonical_role(role)}
+    context_wide: list[tuple[object, str]] = []
+    per_project: dict[str, list[tuple[object, str]]] = {}
+    for binding in role_bindings or ():
+        if not roles_wanted.intersection(getattr(binding, "roles", ()) or ()):
+            continue
+        when = getattr(binding, "when", None)
+        if not when:
+            continue
+        parsed = parse_when_predicate(when)
+        if parsed.scope == "project":
+            for project_id in context.project_ids():
+                if match_predicate(parsed, context, project_id):
+                    per_project.setdefault(project_id, []).append((binding, parsed.render()))
+        elif match_predicate(parsed, context):
+            context_wide.append((binding, parsed.render()))
+    return context_wide, per_project
+
+
+def _interpolate_dispatcher(command: str | None, *, lane, otto_dir) -> str:
+    """Substitute the declarative ``{lane}`` / ``{otto_dir}`` placeholders only.
+
+    The command string is trusted configuration; no shell expansion or
+    evaluation happens here, and nothing is read from lane or project prose.
+    """
+    out = command or ""
+    if lane:
+        out = out.replace("{lane}", str(lane))
+    if otto_dir:
+        out = out.replace("{otto_dir}", str(otto_dir))
+    return out.strip()
+
+
+def _render_context_scope(*, role, context: ExecutionContext, role_bindings,
+                          lane=None, otto_dir="otto") -> str:
+    """Layer 2 addition: the per-project execution policies for one role.
+
+    Rendered only when a caller supplies an ``ExecutionContext``. For a
+    coordinating role (``lead``/``orchestrator``/``manager``) it states each
+    project's exact dispatch mode, template, branch policy, PR base and holds,
+    and names which projects ride the trusted dispatcher entrypoint. Every role
+    then gets its matching conditional clauses — a project-scoped clause under
+    its own project — and its check-in contract. Programmatic scopes without a
+    trusted entrypoint are refused earlier, so this never renders an unbacked
+    programmatic policy.
+    """
+    coordinates = canonical_role(role) in COORDINATING_ROLES
+    lines = [
+        "## Execution context — scoped policy",
+        "",
+        f"- **Role:** `{role}`  •  **Workspace:** `{context.workspace.name or '—'}`"
+        f"  •  **Release:** `{context.release.name if context.release else '—'}`"
+        f"  •  **Lane:** `{context.lane.name if context.lane else '—'}`"
+        f"  •  **Assignment:** `{context.assignment or '—'}`",
+    ]
+    if coordinates:
+        dispatcher = _interpolate_dispatcher(context.dispatcher_command,
+                                             lane=lane, otto_dir=otto_dir)
+        programmatic = context.programmatic_projects()
+        manual = context.manual_projects()
+        lines += [
+            f"- **Lane dispatch mode:** "
+            f"`{context.lane.dispatch_mode if context.lane else 'manual'}`",
+            "- **Trusted dispatcher entrypoint:** "
+            + (f"`{dispatcher}`" if dispatcher
+               else "_(none configured — no project or lane may dispatch programmatically)_"),
+            "- **Projects on the trusted dispatcher:** "
+            + (", ".join(f"`{pid}`" for pid in programmatic) if programmatic else "_(none)_"),
+            "- **Projects without a dispatcher (manual):** "
+            + (", ".join(f"`{pid}`" for pid in manual) if manual else "_(none)_"),
+            "",
+            "| Project | Dispatch mode | Template | Branch policy | PR base | Holds |",
+            "| --- | --- | --- | --- | --- | --- |",
+        ]
+        for project_id in context.project_ids():
+            project = context.projects[project_id]
+            is_programmatic = project.dispatch_mode == "programmatic"
+            mode = ("`programmatic` (trusted dispatcher)" if is_programmatic
+                    else f"`{project.dispatch_mode}`")
+            holds = ", ".join(f"`{hold}`" for hold in context.project_holds(project_id))
+            lines.append(
+                f"| `{project_id}` | {mode} | `{project.template or '—'}` | "
+                f"`{project.branch_policy or '—'}` | `{project.pr_base or '—'}` | "
+                f"{holds or '(none)'} |")
+
+    accumulated = context.effective_holds()
+    lines += ["", "Accumulated holds — narrower scopes never weaken these:"]
+    lines += ([f"  - `{hold}`" for hold in accumulated] if accumulated
+              else ["  - (none recorded)"])
+
+    context_wide, per_project = _matched_conditional_clauses(role, context, role_bindings)
+    if context_wide or per_project:
+        lines += ["", f"### Conditional guidance (matched for `{role}`)", ""]
+        if context_wide:
+            lines.append("Context-wide:")
+            lines += [f"  - {_binding_label(b)} — `when: {when}`"
+                      for b, when in context_wide]
+        for project_id in context.project_ids():
+            entries = per_project.get(project_id)
+            if not entries:
+                continue
+            lines.append(f"Project `{project_id}`:")
+            lines += [f"  - {_binding_label(b)} — `when: {when}`"
+                      for b, when in entries]
+
+    policy = resolve_check_in_policy(role, context)
+    if policy is not None:
+        lines += ["", "### Check-in contract", "", policy.render().rstrip("\n")]
+    return "\n".join(lines).rstrip("\n") + "\n"
+
+
+def _context_summary(context: ExecutionContext | None) -> dict | None:
+    """A compact, JSON-safe view of the context, for the result payload."""
+    if context is None:
+        return None
+    return {
+        "workspace": context.workspace.name,
+        "release": context.release.name if context.release else None,
+        "lane": context.lane.name if context.lane else None,
+        "lane_dispatch_mode": context.lane.dispatch_mode if context.lane else None,
+        "assignment": context.assignment,
+        "dispatcher_command": context.dispatcher_command,
+        "schedule_verified": context.schedule_verified,
+        "projects": {
+            pid: {
+                "dispatch_mode": context.projects[pid].dispatch_mode,
+                "template": context.projects[pid].template,
+                "branch_policy": context.projects[pid].branch_policy,
+                "pr_base": context.projects[pid].pr_base,
+                "holds": list(context.project_holds(pid)),
+            }
+            for pid in context.project_ids()
+        },
+        "effective_holds": list(context.effective_holds()),
+        "missing_dispatcher": list(context.missing_dispatcher()),
+    }
+
+
+# --------------------------------------------------------------------------- #
+# Lead Launch Rubric — release scope, lanes, holds and the durable schedule
+# --------------------------------------------------------------------------- #
+#: The Lead's recommended host class. A Lead supervises rather than computes, so
+#: the smallest EC2 size keeps a 24/7 Lead affordable, wakes in seconds and
+#: costs nothing while stopped. It is printed in the launch header *and* in the
+#: brief, so a Lead launch never leaves its machine class implicit.
+LEAD_MACHINE_CLASS = "small"
+LEAD_MACHINE_TYPE = "t3.small"
+LEAD_MACHINE_RUNNING_COST = "$0.50/day running 24/7"
+LEAD_MACHINE_STOPPED_COST = "$0 stopped"
+LEAD_MACHINE_WAKE = "~16s"
+
+#: How a lane is executed, and therefore what a Lead must expect of it.
+LANE_RUN_MODES: tuple[str, ...] = (
+    "programmatic-dispatcher",
+    "direct-worktree",
+    "frozen/read-only",
+)
+
+#: Release-page sections whose bullets are conditions the Lead must keep. A
+#: heading matches by exact name or by prefix, so ``Joins`` catches both
+#: ``Joins with the dispatch mechanism`` and ``Joins between lanes``.
+CONDITION_SECTIONS: tuple[str, ...] = ("Cut line", "Joins")
+
+#: Why a durable check-in cannot be an in-session ``/schedule`` on a cloud
+#: worker, and the two durable homes that replace it: the central relay
+#: scheduler, or the host's own OS-backed timer on Linux / AWS EC2.
+SCHEDULE_DURABILITY_NOTE = (
+    "AWS EC2 `omp -p` workers run with `--no-session --no-extensions`: there is "
+    "no interactive session, so they do NOT support the in-session `/schedule` "
+    "command. Durable 3h check-ins MUST live on the central scheduler above, "
+    "which keeps firing across session and host restarts. On a Linux or AWS EC2 "
+    "host Otto can also install the same check-in natively — "
+    "`otto schedule add --name <schedule> --interval 3h --command '<digest>'` "
+    "writes a `systemd --user` timer (or a managed `flock`-wrapped cron entry) "
+    "that survives logout and reboot, needs no root and no relay, and reports "
+    "its state through `otto schedule doctor`."
+)
+
+_SLUG_RE = re.compile(r"[^a-z0-9]+")
+_LINK_RE = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
+_CODE_RE = re.compile(r"`([^`]+)`")
+
+#: A ``**Dispatcher:**`` value carrying one of these declares no dispatcher.
+_NO_DISPATCHER = ("none", "n/a", "—", "-", "no dispatcher", "not applicable",
+                  "pending", "tbd")
+#: A ``**Status:**`` value carrying one of these freezes the lane.
+_FROZEN_STATUS = ("frozen", "read-only", "readonly", "retired", "closed")
+#: A dispatcher/orchestrator value carrying one of these is declared, not started.
+_UNSTARTED = ("not yet launched", "not launched", "no session", "pending",
+              "not started", "unlaunched", "tbd")
+
+
+def _command_slug(value: str | None) -> str:
+    """A stable lowercase ``-``-joined token for a schedule name."""
+    return _SLUG_RE.sub("-", str(value or "").strip().lower()).strip("-") or "workspace"
+
+
+def _bold_field(text: str | None, key: str) -> str | None:
+    """The value of a leading ``**Key:** value`` line, or ``None``."""
+    if not text:
+        return None
+    match = re.search(r"^\*\*" + re.escape(key) + r":\*\*[ \t]*(\S.*?)[ \t]*$",
+                      text, re.MULTILINE)
+    return match.group(1).strip() if match else None
+
+
+def _sections(text: str | None) -> dict[str, list[str]]:
+    """``{heading: [body lines]}`` for each ``##`` heading (first occurrence wins)."""
+    sections: dict[str, list[str]] = {}
+    current: str | None = None
+    for line in (text or "").splitlines():
+        match = re.match(r"^##[ \t]+(.*?)[ \t]*$", line)
+        if match:
+            current = match.group(1).strip()
+            sections.setdefault(current, [])
+        elif current is not None:
+            sections[current].append(line)
+    return sections
+
+
+def _table_rows(lines: Sequence[str]) -> list[list[str]]:
+    """The data rows of the markdown table in ``lines`` (header and rule dropped)."""
+    rows = [[cell.strip() for cell in line.strip()[1:-1].split("|")]
+            for line in lines
+            if line.strip().startswith("|") and line.strip().endswith("|")
+            and len(line.strip()) > 1]
+    if len(rows) < 2:
+        return []
+    if all(re.fullmatch(r":?-{2,}:?", cell) for cell in rows[1]):
+        return rows[2:]
+    return rows[1:]
+
+
+def _link_target(cell: str | None) -> str | None:
+    match = _LINK_RE.search(cell or "")
+    return match.group(1).strip() if match else None
+
+
+def _first_code(cell: str | None) -> str | None:
+    match = _CODE_RE.search(cell or "")
+    return match.group(1).strip() if match else None
+
+
+def _as_code(value: str | None) -> str:
+    return f"`{value}`" if value else "—"
+
+
+@dataclass(frozen=True)
+class LaneRef:
+    """One lane a release page names, before its brief is read."""
+
+    lane: str
+    projects: str = ""
+    brief: str | None = None
+    board: str | None = None
+    orchestrator: str | None = None
+
+
+@dataclass(frozen=True)
+class ReleaseLane:
+    """One lane of a release, with the mode it actually runs in."""
+
+    lane: str
+    projects: str
+    run_mode: str
+    brief: str | None = None
+    board: str | None = None
+    orchestrator: str | None = None
+    note: str | None = None
+
+    def render_row(self) -> str:
+        return (f"| `{self.lane}` | {self.projects or '—'} | `{self.run_mode}` | "
+                f"{_as_code(self.brief)} | {self.board or '—'} | {self.note or '—'} |")
+
+
+@dataclass(frozen=True)
+class ReleasePage:
+    """One release page read from disk, with the lane briefs it links.
+
+    Paths are workspace-relative so the rendered brief names a document the
+    reader can open from the workspace root; the texts are what was actually
+    read, so a rendered lane row can never describe a brief that is not there.
+    """
+
+    path: str
+    text: str = ""
+    directory: str = ""
+    lane_briefs: Mapping[str, str] = field(default_factory=dict)
+    lane_texts: Mapping[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class LeadRubric:
+    """Every field the Lead Launch Rubric requires, derived from the records."""
+
+    workspace: str
+    target: str
+    release: str
+    brief_path: str | None = None
+    lanes: tuple[ReleaseLane, ...] = ()
+    holds: tuple[str, ...] = ()
+    conditions: tuple[str, ...] = ()
+    cadence: str = "3h"
+    machine_class: str = LEAD_MACHINE_CLASS
+    machine_type: str = LEAD_MACHINE_TYPE
+    machine_running: str = LEAD_MACHINE_RUNNING_COST
+    machine_stopped: str = LEAD_MACHINE_STOPPED_COST
+    machine_wake: str = LEAD_MACHINE_WAKE
+
+    @property
+    def schedule_name(self) -> str:
+        return (f"{_command_slug(self.workspace)}-{_command_slug(self.target)}"
+                f"-lead-{self.cadence}")
+
+    def schedule_command(self, template: str | None = None) -> str:
+        """The exact central-scheduler line that installs the durable 3h check-in."""
+        return (template or DEFAULT_COMMANDS["schedule_add"]).format(
+            name=self.schedule_name, workspace=_command_slug(self.workspace),
+            cadence=self.cadence)
+
+    def summary(self) -> dict:
+        """A compact, JSON-safe view of the rubric, for the result payload."""
+        return {
+            "release": self.release,
+            "brief_path": self.brief_path,
+            "machine_class": self.machine_class,
+            "machine_type": self.machine_type,
+            "lanes": [{"lane": lane.lane, "run_mode": lane.run_mode}
+                      for lane in self.lanes],
+            "holds": list(self.holds),
+            "conditions": list(self.conditions),
+            "schedule_name": self.schedule_name,
+            "schedule_command": self.schedule_command(),
+        }
+
+
+def classify_lane_run_mode(*, brief_text: str | None,
+                           orchestrator_cell: str | None = None) -> str:
+    """How one lane runs: dispatcher-driven, direct worktree, or frozen.
+
+    The lane brief is authoritative when it exists: a declared
+    ``**Dispatcher:**`` means the lane runs programmatically, a declared
+    ``**Orchestrator:**`` alone means the orchestrator works its cards directly,
+    and a frozen/read-only status means nothing runs. With no brief, the release
+    page's orchestrator cell decides, and an empty cell means nothing runs.
+    """
+    if brief_text:
+        status = (_bold_field(brief_text, "Status") or "").lower()
+        if any(marker in status for marker in _FROZEN_STATUS):
+            return "frozen/read-only"
+        dispatcher = _bold_field(brief_text, "Dispatcher")
+        if dispatcher is not None and dispatcher.strip().lower() not in _NO_DISPATCHER:
+            return "programmatic-dispatcher"
+        if _bold_field(brief_text, "Orchestrator"):
+            return "direct-worktree"
+    cell = (orchestrator_cell or "").strip()
+    if cell and cell not in ("—", "-"):
+        return ("programmatic-dispatcher" if "dispatcher" in cell.lower()
+                else "direct-worktree")
+    return "frozen/read-only"
+
+
+def _lane_note(*, brief_text: str | None, orchestrator_cell: str | None) -> str | None:
+    """``"declared; not started yet"`` when the lane is recorded but not running."""
+    values = [_bold_field(brief_text or "", "Dispatcher"),
+              _bold_field(brief_text or "", "Orchestrator"), orchestrator_cell]
+    for value in values:
+        low = (value or "").lower()
+        if any(marker in low for marker in _UNSTARTED):
+            return "declared; not started yet"
+    return None
+
+
+def parse_release_lane_refs(text: str) -> tuple[LaneRef, ...]:
+    """The lanes a release page declares, in release order.
+
+    Lane identity comes from the ``Relationships`` ``has-lane`` rows — the
+    canonical typed edge — while the ``Lanes`` table supplies each lane's
+    projects, brief, board and orchestrator cell. The Lead's own row is not a
+    lane, so it is never listed. A page with neither still yields ``()``.
+    """
+    sections = _sections(text)
+    table: dict[str, LaneRef] = {}
+    order: list[str] = []
+    for row in _table_rows(sections.get("Lanes", [])):
+        if not row or not row[0]:
+            continue
+        lane = _first_code(row[0]) or row[0].strip()
+        if not lane or lane.lower() == "lead" or lane in table:
+            continue
+        table[lane] = LaneRef(
+            lane=lane,
+            projects=row[1].strip() if len(row) > 1 else "",
+            brief=_link_target(row[2]) if len(row) > 2 else None,
+            board=_link_target(row[3]) if len(row) > 3 else None,
+            orchestrator=row[4].strip() if len(row) > 4 else None,
+        )
+        order.append(lane)
+    for row in _table_rows(sections.get("Relationships", [])):
+        if len(row) < 2 or row[0].strip() != "has-lane":
+            continue
+        lane = row[1].split(":", 1)[-1].strip()
+        if not lane or lane.lower() == "lead" or lane in table:
+            continue
+        table[lane] = LaneRef(lane=lane)
+        order.append(lane)
+    return tuple(table[lane] for lane in order)
+
+
+def parse_release_conditions(text: str) -> tuple[str, ...]:
+    """The holds and conditions a release page states, in document order.
+
+    Every bullet under a :data:`CONDITION_SECTIONS` heading is one condition,
+    with its nesting preserved so a ``Never slips`` group stays one group; the
+    page's own ``Status`` line is the release-level gate.
+    """
+    sections = _sections(text)
+    conditions: list[str] = []
+    status = _bold_field(text, "Status")
+    if status:
+        conditions.append(f"release status: {status}")
+    for name, lines in sections.items():
+        if not any(name == wanted or name.startswith(wanted)
+                   for wanted in CONDITION_SECTIONS):
+            continue
+        for line in lines:
+            stripped = line.strip()
+            if not stripped.startswith(("- ", "* ")):
+                continue
+            item = " ".join(stripped[2:].split())
+            if not item or item in conditions:
+                continue
+            depth = "  " if line[:1].isspace() else ""
+            conditions.append(f"{depth}{item}")
+    return tuple(conditions)
+
+
+def build_lead_rubric(*, workspace: str, target: str, release: str,
+                      page: ReleasePage | None, holds: Sequence[str] = (),
+                      cadence: str = "3h") -> LeadRubric:
+    """Assemble the Lead rubric from one release page and its lane briefs."""
+    if page is None:
+        return LeadRubric(workspace=workspace, target=target, release=release,
+                          lanes=(), holds=tuple(holds), conditions=(),
+                          cadence=cadence)
+    lanes = []
+    for ref in parse_release_lane_refs(page.text):
+        href = page.lane_briefs.get(ref.lane) or (
+            f"{page.directory}/{ref.brief}" if page.directory and ref.brief
+            else ref.brief)
+        lanes.append(ReleaseLane(
+            lane=ref.lane, projects=ref.projects, brief=href, board=ref.board,
+            run_mode=classify_lane_run_mode(brief_text=page.lane_texts.get(ref.lane),
+                                            orchestrator_cell=ref.orchestrator),
+            orchestrator=_first_code(ref.orchestrator) or ref.orchestrator,
+            note=_lane_note(brief_text=page.lane_texts.get(ref.lane),
+                            orchestrator_cell=ref.orchestrator)))
+    return LeadRubric(workspace=workspace, target=target, release=release,
+                      brief_path=page.path, lanes=tuple(lanes), holds=tuple(holds),
+                      conditions=parse_release_conditions(page.text), cadence=cadence)
+
+
+def _render_condition(condition: str) -> str:
+    """One hold/condition bullet, one nesting step deeper when the record nests it."""
+    return f"    - {condition.strip()}" if condition.startswith("  ") \
+        else f"  - {condition}"
+
+
+def render_lead_rubric(rubric: LeadRubric, *, schedule_template: str | None = None) -> str:
+    """The six-item Lead Launch Rubric, rendered as one scope section."""
+    lines = [
+        "## Lead Launch Rubric — all six items, from the records",
+        "",
+        f"- **(a) Recommended machine class:** `{rubric.machine_class}` "
+        f"(`{rubric.machine_type}`) — {rubric.machine_running}, "
+        f"{rubric.machine_stopped}, {rubric.machine_wake} wake.",
+        f"- **(b) Release scope:** `{rubric.release}` — {len(rubric.lanes)} linked "
+        "lane(s), each with the mode it runs in, below.",
+        "- **(c) Check-in policy:** the four bias-to-action questions in the "
+        "Check-in contract above; answer all four, then act in this pass.",
+        f"- **(d) Special holds and conditions:** {len(rubric.holds)} owner hold(s) "
+        f"and {len(rubric.conditions)} recorded condition(s), below.",
+        "- **(e) Overall brief:** "
+        + (f"`{rubric.brief_path}`" if rubric.brief_path
+           else "_(no release page resolved — point `--target` at a release record)_"),
+        f"- **(f) Durable check-in:** `{rubric.schedule_name}` on the central "
+        "scheduler — never an in-session `/schedule`, below.",
+        "",
+        "### (b) Linked lanes and how each one runs",
+        "",
+        "| Lane | Projects, in order | Runs as | Brief | Board | Note |",
+        "| --- | --- | --- | --- | --- | --- |",
+    ]
+    lines += ([lane.render_row() for lane in rubric.lanes]
+              or ["| _(no lane declared by this release page)_ | — | — | — | — | — |"])
+    lines += [
+        "",
+        "`programmatic-dispatcher` — a dispatcher launches every worker; "
+        "`direct-worktree` — the orchestrator works its cards directly; "
+        "`frozen/read-only` — nothing runs, planning only.",
+        "",
+        "### (d) Special holds and conditions",
+        "",
+    ]
+    lines += ([_render_condition(item) for item in rubric.holds]
+              + [_render_condition(item) for item in rubric.conditions]
+              or ["  - (none recorded)"])
+    lines += [
+        "",
+        "### (f) Durable 3h check-in — central scheduler or this host's own timer",
+        "",
+        "Install the Lead's durable check-in exactly once: on the central "
+        "scheduler, or natively on a Linux / AWS EC2 host.",
+        "",
+        "```text",
+        rubric.schedule_command(schedule_template),
+        f"relay-cli schedule list   # confirm `{rubric.schedule_name}` is listed",
+        "otto schedule list        # Linux/EC2: confirm the native timer is installed",
+        "```",
+        "",
+        f"  {SCHEDULE_DURABILITY_NOTE}",
+    ]
+    return "\n".join(lines).rstrip("\n") + "\n"
 
 
 # --------------------------------------------------------------------------- #
@@ -701,7 +1362,8 @@ def _render_layer_envelope(*, role, route, worktree, branch, repo_dir, base_sha,
     sha = base_sha or _git_head(repo_dir) or "(unknown — pass base_sha or repo_dir)"
     grant = _standing_grant_summary(standing_grant)
     lines = [
-        f"- **Role:** `{role}`  •  **Route:** `{route}`  •  **Model:** `{model}`",
+        f"- **Role:** `{role}`  •  **Route:** `{route}`  •  **Model:** "
+        f"`{model or '(unbound — no routing file found)'}`",
         f"- **Worktree:** `{worktree or '(unset — create worktrees/<lane>-<task>)'}`",
         f"- **Branch:** `{branch or '(unset)'}`",
         f"- **Base SHA:** `{sha}`",
@@ -762,6 +1424,11 @@ def _render_layer_contract(*, role, route, test_cmd, repo, board, lead_board, la
         "`READY-PROOF` (change complete, proof attached) or `BLOCKED` (needs a decision).",
         "- **Report** where each project now stands and who must act next, then stop.",
         "",
+        "**Canonical tools & fail-fast:**",
+    ])
+    lines.extend(f"  - {tool}" for tool in CANONICAL_TOOLS)
+    lines.extend([
+        "",
         "**Safety boundaries — absolute:**",
     ])
     lines.extend(f"  - {boundary}" for boundary in SAFETY_BOUNDARIES)
@@ -796,6 +1463,9 @@ def render_brief(
     role_guidance: Sequence[str] = (),
     lane_brief=None,
     reference_docs=None,
+    role_bindings: Sequence = (),
+    # Layer 2 — scoped execution context (conditional policy, per-project).
+    context: ExecutionContext | None = None,
     # Layer 3 — envelope.
     worktree=None,
     branch=None,
@@ -811,6 +1481,14 @@ def render_brief(
     context_path=None,
     otto_dir: str = "otto",
     commands: Mapping[str, str] | None = None,
+    # Routing — the workspace's ``model-routing.yaml`` (never a literal table).
+    routing=None,
+    routing_path=None,
+    workspace=None,
+    env: Mapping[str, str] | None = None,
+    # Layer 2 — the Lead Launch Rubric's release page (Lead launches only).
+    release_page: ReleasePage | None = None,
+    cadence: str | None = None,
     # Layer 4 — contract.
     test_cmd: str | None = None,
     repo: str | None = None,
@@ -826,11 +1504,31 @@ def render_brief(
 ) -> dict:
     """Render the canonical 4-layer brief. See the module docstring for the layers.
 
-    Scope selection: ``role="orchestrator"`` with ``lane`` renders lane scope;
-    otherwise ``project`` + ``task`` renders worker scope and **fails closed** —
-    an unmet dependency, a held card or a dirty worktree returns ``{"ok": False,
-    "refused": True, "reasons": [...]}`` unless the matching ``allow_*`` switch
-    is set. With neither, ``reference_docs`` renders a bare list of paths.
+    Scope selection: any coordinating ``role`` (``lead``, ``orchestrator``,
+    ``manager``) with ``lane`` renders lane scope; otherwise ``project`` +
+    ``task`` renders worker scope and **fails closed** — an unmet dependency, a
+    held card or a dirty worktree returns ``{"ok": False, "refused": True,
+    "reasons": [...]}`` unless the matching ``allow_*`` switch is set. With
+    neither, ``reference_docs`` renders a bare list of paths.
+
+    Execution context: when ``context`` is an :class:`ExecutionContext`, the
+    scope carries that run's scoped policy. A ``lead``/``orchestrator``/
+    ``manager`` brief gains a **Per-Project Execution Policies** breakdown naming
+    each project's exact ``dispatch_mode`` (and which projects ride the trusted
+    dispatcher entrypoint), ``template``, ``branch_policy``, ``pr_base`` and
+    accumulated holds; every matching ``when:`` clause in ``role_bindings`` is
+    rendered (a project-scoped clause under its own project); and each continuing
+    role carries its check-in contract. A programmatic project or lane with no
+    trusted ``dispatcher_command`` **fails closed**
+    (``"missing_dispatcher_command"``) rather than hand-picking one card.
+
+    Routing: route → model, effort, transport and intent are read from the
+    routing document named by ``routing`` (an already-loaded document or YAML
+    text), else ``routing_path``, else ``OTTO_MODEL_ROUTING``, else
+    ``<workspace|otto_dir>/model-routing.yaml``, else the operator's
+    ``~/.omp/agent/model-routing.yaml``. With none of those, the model is
+    reported as unbound rather than invented. An explicit ``model`` always
+    wins, so a caller may pin one concrete id.
 
     Cross-project dependencies: a ``Depends on`` entry ``<project>:<card>`` is
     resolved against the producer project's ``tasks.md`` (under
@@ -845,10 +1543,27 @@ def render_brief(
     The renderer is pure: identical inputs give an identical brief and an
     identical :func:`brief_sha256`.
     """
-    resolved_route = route or DEFAULT_ROUTE_BY_ROLE.get(role, "N")
-    resolved_model = resolve_model(resolved_route, role=role, model=model)
+    routing_table = _routing.optional_routing(routing=routing, path=routing_path,
+                                              workspace=workspace or otto_dir, env=env)
+    try:
+        binding = _routing.resolve_route(
+            route, role=role, model=model, routing=routing_table,
+            path=routing_path, workspace=workspace or otto_dir, env=env)
+    except FileNotFoundError:
+        # No routing document anywhere: report the binding as unbound instead of
+        # naming a model that no workspace accepted. An unknown route still
+        # raises, because that is a real configuration error.
+        resolved_route = route or DEFAULT_ROUTE_BY_ROLE.get(role, "")
+        resolved_model = str(model) if model else ""
+    else:
+        # The label the file chose (``defaults_by_role`` → ``default_route``).
+        resolved_route = binding["role"]
+        resolved_model = binding["model"]
     resolved_repo = repo or _repo_from_ref(lead_board) or _repo_from_ref(board)
-    is_lane = bool(role == "orchestrator" and lane)
+    # A coordinating role with a lane gets lane scope; a generic non-orchestrator
+    # spawn that passes reference_docs keeps the bare reference view unchanged.
+    is_lane = bool(lane and role in LANE_ROLES and (role == "orchestrator"
+                                                    or reference_docs is None))
     if plan_text is None and project and not is_lane:
         plan_text = _read_text(_project_path(projects_root, project, "plan.md"))
     branch_policy, pr_base = resolve_pr_base(
@@ -871,7 +1586,7 @@ def render_brief(
             owner_holds=list(owner_holds), role=role, model=resolved_model,
             otto_dir=otto_dir, context_path=context_path, lane_role=lane_role,
             pr_base=pr_base, branch_policy=branch_policy, commands=commands,
-            role_guidance=role_guidance,
+            routing=routing_table, role_guidance=role_guidance,
         )
     elif project and task:
         if tasks_text is None:
@@ -892,12 +1607,33 @@ def render_brief(
             "brief needs a lane (orchestrator) or a project + task card (worker/reviewer)")
         scope = "## Scope\n\n_(no lane and no project/task given)_\n"
 
+    if context is not None:
+        # Fail closed before rendering: a programmatic scope with no trusted
+        # dispatcher entrypoint must never silently fall back to hand-picking.
+        if context.missing_dispatcher():
+            reasons.append("missing_dispatcher_command")
+        scope = (scope.rstrip("\n") + "\n\n"
+                 + _render_context_scope(role=role, context=context,
+                                         role_bindings=role_bindings,
+                                         lane=lane, otto_dir=otto_dir))
+
+    rubric = None
+    if canonical_role(role) == "leader":
+        rubric = build_lead_rubric(
+            workspace=otto_dir, target=str(release or lane or otto_dir),
+            release=str(release or ""), page=release_page,
+            holds=owner_holds, cadence=cadence or "3h")
+        scope = (scope.rstrip("\n") + "\n\n"
+                 + render_lead_rubric(
+                     rubric, schedule_template=(commands or {}).get("schedule_add")))
     if reasons:
         return {"ok": False, "refused": True, "brief": None, "brief_sha256": None,
                 "reasons": reasons, "role": role, "route": resolved_route,
                 "model": resolved_model, "branch_policy": branch_policy,
                 "pr_base": pr_base, "task": task_info,
-                "customizations_applied": customizations, "layers": None}
+                "customizations_applied": customizations, "layers": None,
+                "execution_context": _context_summary(context),
+                "lead_rubric": None}
 
     rulings = _parse_lead_rulings(lead_comments, header_parser=header_parser)
 
@@ -938,4 +1674,6 @@ def render_brief(
         "task": task_info,
         "customizations_applied": customizations,
         "layers": layers,
+        "execution_context": _context_summary(context),
+        "lead_rubric": rubric,
     }

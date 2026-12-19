@@ -94,30 +94,105 @@ def read(root: Path, path: Path) -> str:
 
 _FENCE = re.compile(r"(?ms)^\s*```.*?^\s*```[^\n]*$")
 
+# An inline backtick span cannot cross a blank line, exactly as in
+# otto/skills/builder.py. Masking swaps non-newline bytes for spaces so byte
+# offsets and reported line numbers stay exact.
+_CODE_SPAN = re.compile(r"(?<!\\)(\x60+)(?!\x60)((?:(?!\n[ \t]*\n).)*?)(?<!\x60)\1(?!\x60)", re.S)
+
+
+def _blank(match):
+    """Replace a match with spaces, keeping every newline in place."""
+    return re.sub(r"[^\n]", " ", match.group())
+
 
 def _live_links(root, path):
     text = read(root, path)
     # Keep offsets and line breaks while ignoring the same fences as the
-    # compatibility checks.
-    live = _FENCE.sub(lambda hit: re.sub(r"[^\n]", " ", hit.group()), text)
+    # compatibility checks, then inline code spans, which are masked only
+    # after fenced blocks so fences are already gone.
+    live = _FENCE.sub(_blank, text)
+    live = _CODE_SPAN.sub(_blank, live)
     for hit in LINK.finditer(live):
         yield text.count("\n", 0, hit.start()) + 1, hit.group(1)
 
 
-def local_links(root: Path, path: Path, *, located=False, message=None) -> list[str]:
-    """Check paths, not GitHub-generated anchor fragments or external URLs."""
+def _collect_local_links(root: Path, path: Path, *, located=False, message=None):
+    """Collect missing-link findings and existing resolved targets for one file."""
     missing = []
+    existing = []
     for line, value in _live_links(root, path):
         target = value.strip().split(' "', 1)[0].strip('<>')
         if target.startswith(('#', '/', '//')) or re.match(r'^[a-z][\w+.-]*:', target, re.I):
             continue
         target = unquote(target.split('#', 1)[0].split('?', 1)[0])
-        if target and not (root / path.parent / target).exists():
-            location = f"{path.as_posix()}:{line}" if located else str(path)
-            missing.append(_finding(f'{location}: missing link target {target}', message,
-                                    path=path.as_posix(), line=line, target=target))
-    return missing
+        if not target:
+            continue
+        location = f"{path.as_posix()}:{line}" if located else str(path)
+        resolved = root / path.parent / target
+        if resolved.exists():
+            existing.append((line, location, target, resolved))
+        else:
+            missing.append((line, _finding(f'{location}: missing link target {target}', message,
+                                           path=path.as_posix(), line=line, target=target)))
+    return missing, existing
 
+
+def _format_local_findings(path: Path, missing, existing, ignored: set, message=None) -> list[str]:
+    findings = list(missing)
+    for line, location, target, resolved in existing:
+        if resolved in ignored:
+            findings.append((line, _finding(f'{location}: link target {target} is gitignored',
+                                            message, path=path.as_posix(), line=line, target=target)))
+    return [finding for _, finding in sorted(findings, key=lambda entry: entry[0])]
+
+
+def local_links(root: Path, path: Path, *, located=False, message=None) -> list[str]:
+    """Check paths, not GitHub-generated anchor fragments or external URLs."""
+    missing, existing = _collect_local_links(root, path, located=located, message=message)
+    ignored = _gitignored_targets(root, existing)
+    return _format_local_findings(path, missing, existing, ignored, message=message)
+
+
+def _has_git_dir(root: Path) -> bool:
+    current = root.resolve()
+    return any((parent / ".git").exists() for parent in (current, *current.parents))
+
+
+def _gitignored_targets(root: Path, existing) -> set:
+    """Return the resolved link targets Git ignores, checked in one batch.
+
+    A missing git, a non-repository root or a Git error is treated as "nothing
+    is ignored" so a local run never fails harder than the environment allows.
+    """
+    if not existing:
+        return set()
+    root = Path(root)
+    if not _has_git_dir(root):
+        return set()
+    import subprocess
+    resolved_root = root.resolve()
+    names = {}
+    for _, _, _, resolved in existing:
+        try:
+            name = resolved.resolve().relative_to(resolved_root).as_posix()
+        except (OSError, ValueError):
+            continue
+        names.setdefault(name, []).append(resolved)
+    if not names:
+        return set()
+    payload = b"".join(name.encode("utf-8") + b"\0" for name in names)
+    try:
+        done = subprocess.run(
+            ["git", "-C", str(resolved_root), "check-ignore", "--stdin", "-z"],
+            input=payload, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    except OSError:
+        return set()
+    if done.returncode not in (0, 1):
+        return set()
+    ignored = set()
+    for name in done.stdout.decode("utf-8", errors="replace").split("\0"):
+        ignored.update(names.get(name, ()))
+    return ignored
 
 def _markdown_paths(root, excluded=None):
     return sorted(p.relative_to(root) for p in root.rglob("*.md")
@@ -2060,12 +2135,22 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
         errors = []
         located = (True if links_policy is None or links_policy.located is None
                    else links_policy.located)
+        msg = links_policy.message if links_policy else None
+        per_file = []
+        all_existing = []
         for path in _source_paths(root, excluded, links_policy):
-            if missing := _missing_source(root, path, links_policy):
-                errors.append(missing)
+            if missing_src := _missing_source(root, path, links_policy):
+                per_file.append((None, missing_src, None, None))
                 continue
-            errors.extend(local_links(root, path, located=located,
-                                      message=links_policy.message if links_policy else None))
+            missing, existing = _collect_local_links(root, path, located=located, message=msg)
+            per_file.append((path, None, missing, existing))
+            all_existing.extend(existing)
+        ignored = _gitignored_targets(root, all_existing)
+        for path, missing_src, missing, existing in per_file:
+            if missing_src is not None:
+                errors.append(missing_src)
+                continue
+            errors.extend(_format_local_findings(path, missing, existing, ignored, message=msg))
         return errors
 
     view_error = None
@@ -2104,6 +2189,27 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
                 errors.append(str(exc))
         return errors + views.check_registered(workspace, selected, [])
 
+    def model_routing(context):
+        from .runtime.routing import (
+            DEFAULT_FILENAME,
+            REQUIRED_RUBRIC_ROUTES,
+            load_routing,
+            missing_required_routes,
+        )
+        path = root / DEFAULT_FILENAME
+        if not path.is_file():
+            return []
+        try:
+            table = load_routing(path=path)
+        except (OSError, ValueError) as exc:
+            return [f"{DEFAULT_FILENAME}: {exc}"]
+        missing = missing_required_routes(table)
+        if missing:
+            return [f"{DEFAULT_FILENAME}: no route names rubric band(s) "
+                    f"{', '.join(missing)}; name a route for each of "
+                    f"{', '.join(REQUIRED_RUBRIC_ROUTES)}"]
+        return []
+
     generic = [
         Check("markdown-links", "always", "Check relative Markdown links", markdown_links),
         Check("link-anchors", "always", "Check relative Markdown headings",
@@ -2125,6 +2231,8 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
               lambda context: _skill_findings(workspace,
                   allow_missing_output=bool(skills_policy and skills_policy.allow_missing_output))),
         Check("generated-views", "always", "Check generated views", generated_views),
+        Check("model-routing", "always", "Check the workspace routing table",
+              model_routing),
     ]
     if grandfather_boundary is not None:
         generic = _grandfather_registry(generic, grandfather_boundary)

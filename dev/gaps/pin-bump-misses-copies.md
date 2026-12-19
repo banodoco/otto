@@ -26,6 +26,7 @@ Improvements stop at the workspace boundary wherever material was copied, so wor
 
 ## Projects
 
+- [Interoperable packs and Semantic PRs](../projects/interoperable-packs/plan.md), queued: one pin bump vendors a pack's exact bytes and its Semantic PRs adapt the workspace without leaving copies behind.
 - [Independent organisation templates](../projects/independent-organisation-templates/plan.md), queued: prove local authorship and a fork that works independently of its donor.
 - [Complete workspace foundation](../projects/complete-workspace-foundation/plan.md), delivered: common guidance inherited from the pinned version.
 - [Astrid-dev adoption](../projects/astrid-dev-adoption/plan.md), planned in Astrid's release: adopt the released package.

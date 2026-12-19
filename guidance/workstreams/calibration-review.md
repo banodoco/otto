@@ -129,4 +129,4 @@ otto calibrate post-issue \
   --repo banodoco/otto --issue 533
 ```
 
-`post-issue` publishes the sanitized scorecard plus a collapsible per-task table and JSONL block under an idempotent HTML marker (`<!-- otto-calibration-card:<campaign>:<exp12> -->`), so reruns update in place without duplicating comments and raw patches or credentials never leave local state. When cumulative evidence clears a route change, update the pinned summary table on `banodoco/otto#533` and propose a new or updated profile in `dev/managed-models.toml` via a dedicated pull request — never flip `default` silently.
+`post-issue` publishes the sanitized scorecard plus a collapsible per-task table and JSONL block under an idempotent HTML marker (`<!-- otto-calibration-card:<campaign>:<exp12> -->`), so reruns update in place without duplicating comments and raw patches or credentials never leave local state. When cumulative evidence clears a route change, update the pinned summary table on `banodoco/otto#533` and propose the binding update in `dev/model-routing.yaml` via a dedicated pull request — never rebind a live route silently.

@@ -24,7 +24,8 @@ disposable temporary directory stands in for a clean Linux home.
 
 The proof below covers, for both ``astrid-dev`` and ``otto-dev``:
 
-- the spec is digest-pinned, ``x86_64``/CPU and every component pin is exact;
+- the spec is digest-pinned, ``x86_64``/CPU, every component pin is exact, and
+  the image installs a pinned ``chromium`` and states the raised host cap;
 - the profile installs twice, identically, and the installed revisions match
   the pin;
 - four separated role bindings with no escalation or wildcard;
@@ -57,6 +58,8 @@ SPEC.loader.exec_module(image)
 
 PROFILES = ("astrid-dev", "otto-dev")
 COMPONENTS = ("omp", "watcher", "patch", "proof")
+BROWSER = "chromium"
+IMAGE_COMPONENTS = COMPONENTS + (BROWSER,)
 
 
 def spec() -> dict:
@@ -101,6 +104,11 @@ class PinnedSpec(unittest.TestCase):
                 )
             # The watcher is pinned on its own, not derived from the runtime.
             self.assertIn("watcher", profile)
+            # The browser a proof run needs carries its own four-part pin.
+            self.assertTrue(
+                image.BROWSER_PIN.fullmatch(profile[BROWSER]),
+                f"{name}.{BROWSER} is not an exact pin",
+            )
 
     def test_floating_pin_is_refused(self):
         bad = copy.deepcopy(spec())
@@ -121,6 +129,29 @@ class PinnedSpec(unittest.TestCase):
         bad["base_digest"] = "latest"
         codes = {f.code for f in image.validate_spec(bad)}
         self.assertIn("base.digest_missing", codes)
+
+    def test_floating_browser_pin_is_refused(self):
+        bad = copy.deepcopy(spec())
+        bad["profiles"]["astrid-dev"][BROWSER] = "latest"
+        codes = {f.code for f in image.validate_spec(bad)}
+        self.assertIn("browser.floating", codes)
+
+    def test_raised_host_cap_is_declared_and_valid(self):
+        loaded = spec()
+        self.assertGreater(image.host_cap(loaded), 3)
+        self.assertEqual(image.validate_host_cap(loaded), [])
+
+    def test_missing_or_excessive_host_cap_is_refused(self):
+        missing = copy.deepcopy(spec())
+        missing.pop("host", None)
+        self.assertIn(
+            "host.cap_invalid", {f.code for f in image.validate_host_cap(missing)}
+        )
+        too_high = copy.deepcopy(spec())
+        too_high["host"]["cap"] = image.HOST_CAP_CEILING + 1
+        self.assertIn(
+            "host.cap_exceeded", {f.code for f in image.validate_host_cap(too_high)}
+        )
 
 
 class RoleBindings(unittest.TestCase):
@@ -176,7 +207,7 @@ class CleanHomeInstall(unittest.TestCase):
                     home = Path(tmp) / "home"
                     receipt = image.install(name, home, loaded)
                     pins = loaded["profiles"][name]
-                    for component in COMPONENTS:
+                    for component in IMAGE_COMPONENTS:
                         self.assertEqual(receipt["components"][component], pins[component])
                         installed = image.read_revision(
                             image.profile_dir(home) / "components" / component
@@ -244,6 +275,18 @@ class MismatchedRevision(unittest.TestCase):
     def test_missing_component_is_refused(self):
         loaded, home = self._installed()
         (image.profile_dir(home) / "components" / "proof").unlink()
+        findings = image.check_startup(
+            "astrid-dev",
+            home,
+            run={"workspace": "astrid-dev", "assignment": "a", "generation": "g"},
+            assigned=[{"workspace": "astrid-dev", "assignment": "a", "generation": "g"}],
+            spec=loaded,
+        )
+        self.assertIn("component.missing", {f.code for f in findings})
+
+    def test_missing_browser_component_is_refused(self):
+        loaded, home = self._installed()
+        (image.profile_dir(home) / "components" / BROWSER).unlink()
         findings = image.check_startup(
             "astrid-dev",
             home,
@@ -332,6 +375,15 @@ class BuildRecipe(unittest.TestCase):
     def test_recipe_names_each_profile(self):
         for name in PROFILES:
             self.assertIn(f'ASTRID_MANAGED_PROFILE="{name}"', image.render_build(spec(), name))
+
+    def test_recipe_installs_chromium_and_states_the_cap(self):
+        loaded = spec()
+        pin = loaded["profiles"]["astrid-dev"][BROWSER]
+        text = image.render_build(loaded, "astrid-dev")
+        self.assertIn(f'LABEL org.banodoco.astrid.browser="{BROWSER}"', text)
+        self.assertIn(f'LABEL org.banodoco.astrid.host_cap="{image.host_cap(loaded)}"', text)
+        self.assertIn(f'ASTRID_CHROMIUM_PIN="{pin}"', text)
+        self.assertIn(f"{image.BROWSER_PACKAGE}={pin}", text)
 
 
 class OfflineGuarantee(unittest.TestCase):
