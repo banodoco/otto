@@ -1383,6 +1383,16 @@ def organisation_selection(name: str, *, package_root: Path | None = None,
     return organisation_bundle(name, package_root=package_root, starter_root=starter_root).selection
 
 
+def legacy_selection(name: str, entry: OrganisationTemplate) -> bool:
+    """Whether a pin predates the complete resource inventory.
+
+    ``projects@1`` was digested before the consumer procedures its settings
+    link were enumerated, so its digest omits them: a matching digest alone
+    cannot establish that every inherited procedure is unchanged.
+    """
+    return name == "projects" and entry == _PROJECTS_V1
+
+
 def organisation_bundle(name: str, *, package_root: Path | None = None,
                         starter_root: Path | None = None,
                         version: str | None = None) -> OrganisationBundle:
@@ -1431,7 +1441,7 @@ def organisation_bundle(name: str, *, package_root: Path | None = None,
 
     # TM-2's projects@1 pin covered exactly the original resource list.
     # Bind the additional consumers and the complete manifest on new versions.
-    legacy = name == "projects" and entry == _PROJECTS_V1
+    legacy = legacy_selection(name, entry)
     digest = hashlib.sha256()
     identities, contents = {}, {}
     for relative, path in sorted(resources.items()):
