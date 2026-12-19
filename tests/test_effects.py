@@ -698,6 +698,258 @@ class RestEffectsTests(unittest.TestCase):
         self.assertEqual(self.load()["calls"], [])
 
 
+class FakeGhResult:
+    """The attributes the gh subprocess seam reads; nothing else crosses it."""
+
+    def __init__(self, returncode, stdout=""):
+        self.returncode = returncode
+        self.stdout = stdout
+        self.stderr = ""
+
+
+class FakeGh:
+    """A broker-backed gh: no raw token, GET-only api, `gh issue ...` writes."""
+
+    def __init__(self, test):
+        self.test = test
+        self.logged_in = True
+        self.missing = False
+        self.refuse_after_write = False
+
+    def __call__(self, command, **options):
+        self.test.assertEqual(command[0], "gh")
+        self.test.assertEqual(options.get("encoding"), "utf-8")
+        self.test.assertEqual(options.get("timeout"), 60)
+        if self.missing:
+            raise OSError("gh is not installed")
+        state = self.test.load()
+        state["calls"].append(list(command))
+        self.test.save(state)
+        if not self.logged_in:
+            return FakeGhResult(4)
+        if command[1] == "api":
+            return self.api(command)
+        return self.issue(command)
+
+    def api(self, command):
+        test = self.test
+        test.assertEqual(command[2:4], ["--hostname", "github.com"])
+        test.assertEqual(len(command), 5)
+        path, _, query = command[4].partition("?")
+        test.assertNotIn("/issues/comments/", path)
+        query = dict(pair.split("=", 1) for pair in query.split("&") if pair)
+        state = test.load()
+        if path == "/repos/" + REPO:
+            return FakeGhResult(0, json.dumps({"full_name": REPO}))
+        if path == ISSUES:
+            return self.page(state["issues"], query)
+        if path == COMMENTS:
+            return self.page(state["comments"], query)
+        if path.startswith(ISSUES + "/") and path.rsplit("/", 1)[-1].isdigit():
+            number = int(path.rsplit("/", 1)[-1])
+            for item in state["issues"]:
+                if item["number"] == number:
+                    return FakeGhResult(0, json.dumps(item))
+        test.fail("gh api must not read " + command[4])
+
+    @staticmethod
+    def page(items, query):
+        per, number = int(query.get("per_page", "30")), int(query.get("page", "1"))
+        return FakeGhResult(0, json.dumps(items[per * (number - 1):per * number]))
+
+    def issue(self, command):
+        test = self.test
+        verb = command[2]
+        test.assertEqual(command[command.index("--repo") + 1], REPO)
+        text = Path(command[command.index("--body-file") + 1]).read_text(encoding="utf-8")
+        state = test.load()
+        if verb == "comment":
+            number = int(command[3])
+            test.assertTrue(any(item["number"] == number for item in state["issues"]))
+            native = 5000 + len(state["comments"])
+            item = {"id": native, "body": text, "user": {"login": "fixture-poster"},
+                    "html_url": f"https://github.com/{REPO}/issues/{number}#issuecomment-{native}",
+                    "issue_url": f"https://api.github.com/repos/{REPO}/issues/{number}"}
+            state["comments"].append(item)
+            test.save(state)
+            return FakeGhResult(4 if self.refuse_after_write else 0, item["html_url"] + "\n")
+        if verb == "create":
+            number = 900 + len(state["issues"])
+            item = {"number": number, "id": 10000 + number,
+                    "title": command[command.index("--title") + 1], "body": text,
+                    "labels": [{"name": command[index + 1]} for index, arg in enumerate(command)
+                               if arg == "--label"],
+                    "user": {"login": "fixture-poster"},
+                    "html_url": f"https://github.com/{REPO}/issues/{number}",
+                    "repository_url": f"https://api.github.com/repos/{REPO}"}
+            state["issues"].append(item)
+            test.save(state)
+            return FakeGhResult(4 if self.refuse_after_write else 0, item["html_url"] + "\n")
+        if verb == "edit":
+            number = int(command[3])
+            for item in state["issues"]:
+                if item["number"] == number:
+                    item["body"] = text
+            test.save(state)
+            return FakeGhResult(0)
+        test.fail("unexpected gh issue verb: " + verb)
+
+
+class GhCliTransportTests(unittest.TestCase):
+    """Board sends through a broker gh on a host that holds no raw token."""
+
+    def setUp(self):
+        from otto import effects
+        self.effects = effects
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name)
+        self.state = self.root / "provider.json"
+        self.save({"issues": [], "comments": [], "calls": []})
+        self.store_path = self.root / "shared-send.sqlite"
+        env = patch.dict(os.environ, {"OTTO_BOARD_SEND_STORE": str(self.store_path),
+                                      "OTTO_BOARD_POSTER": "fixture-poster",
+                                      "OTTO_BOARD_TRANSPORT": "gh"})
+        env.start()
+        self.addCleanup(env.stop)
+        for name in ("GH_TOKEN", "GITHUB_TOKEN"):
+            os.environ.pop(name, None)
+        self.gh = FakeGh(self)
+        runner = patch.object(effects.subprocess, "run", new=self.gh)
+        runner.start()
+        self.addCleanup(runner.stop)
+
+    def load(self):
+        return json.loads(self.state.read_text())
+
+    def save(self, data):
+        self.state.write_text(json.dumps(data))
+
+    def seed(self, **values):
+        self.save(dict(self.load(), **values))
+
+    def board_issue(self, number=7):
+        self.seed(issues=[{"number": number, "id": 10000 + number, "title": "Board",
+                           "body": "board", "labels": [],
+                           "user": {"login": "fixture-poster"},
+                           "html_url": f"https://github.com/{REPO}/issues/{number}",
+                           "repository_url": "https://api.github.com/repos/" + REPO}])
+
+    def run_effects(self, *effects, dry_run=False):
+        return run_transition(None, Transition("example", "Example",
+                              effects=lambda workspace, args: effects), dry_run=dry_run)
+
+    def api_paths(self):
+        return [call[4] for call in self.load()["calls"] if call[1] == "api"]
+
+    def test_preflight_probes_the_target_repository_and_never_user(self):
+        self.board_issue()
+        effect = self.effects.comment_issue(REPO, 7, "message", MARK)
+        self.assertTrue(effect.needed())
+        self.assertIn("/repos/" + REPO, self.api_paths())
+        self.assertNotIn("/user", self.api_paths())
+        self.assertTrue(all("-X" not in call for call in self.load()["calls"]))
+        self.assertEqual(self.load()["comments"], [])
+
+    def test_comment_post_parses_the_returned_permalink(self):
+        self.board_issue()
+        effect = self.effects.comment_issue(REPO, 7, "multiline\nmessage", MARK)
+        receipt = self.run_effects(effect)
+        self.assertTrue(receipt.ok, receipt.errors)
+        self.assertEqual(receipt.posted,
+                         ("https://github.com/example/scratch/issues/7#issuecomment-5000",))
+        self.assertEqual(self.load()["comments"][0]["body"], "multiline\nmessage\n\n" + MARK)
+        self.assertEqual(effect.confirmed_result()["provider_id"], "5000")
+        call = next(call for call in self.load()["calls"] if call[1:3] == ["issue", "comment"])
+        self.assertEqual(call[3], "7")
+        self.assertEqual(call[4:7], ["--repo", REPO, "--body-file"])
+        self.assertFalse(Path(call[7]).exists())
+
+    def test_replay_reads_back_through_the_permitted_comments_list(self):
+        self.board_issue()
+        self.assertTrue(self.run_effects(
+            self.effects.comment_issue(REPO, 7, "message", MARK)).ok)
+        self.assertEqual(self.run_effects(
+            self.effects.comment_issue(REPO, 7, "message", MARK)).status, "no-op")
+        self.assertEqual(len(self.load()["comments"]), 1)
+        self.assertIn(f"{COMMENTS}?per_page=100&page=1", self.api_paths())
+
+    def test_lost_reply_reconciles_exactly_once_without_a_duplicate(self):
+        self.board_issue()
+        self.gh.refuse_after_write = True
+        effect = self.effects.comment_issue(REPO, 7, "message", MARK)
+        first = self.run_effects(effect)
+        self.assertFalse(first.ok)
+        self.assertEqual(first.posted, ())
+        self.assertEqual(len(self.load()["comments"]), 1)
+        self.gh.refuse_after_write = False
+        fresh = self.effects.comment_issue(REPO, 7, "message", MARK)
+        recovered = self.run_effects(fresh)
+        self.assertTrue(recovered.ok, recovered.errors)
+        self.assertEqual(recovered.status, "no-op")
+        self.assertEqual(fresh.confirmed_result()["provider_id"], "5000")
+        self.assertEqual(len(self.load()["comments"]), 1)
+        self.assertEqual(len([c for c in self.load()["calls"] if c[1:3] == ["issue", "comment"]]), 1)
+
+    def test_unauthenticated_gh_refuses_before_any_write_or_store(self):
+        self.board_issue()
+        self.gh.logged_in = False
+        receipt = self.run_effects(self.effects.comment_issue(REPO, 7, "message", MARK))
+        self.assertFalse(receipt.ok)
+        self.assertIn("credentials", " ".join(receipt.errors))
+        self.assertEqual([call for call in self.load()["calls"] if call[1] != "api"], [])
+        self.assertEqual(self.load()["comments"], [])
+        self.assertFalse(self.store_path.exists())
+
+    def test_missing_gh_binary_is_also_a_credential_refusal(self):
+        self.board_issue()
+        self.gh.missing = True
+        receipt = self.run_effects(self.effects.comment_issue(REPO, 7, "message", MARK))
+        self.assertFalse(receipt.ok)
+        self.assertIn("credentials", " ".join(receipt.errors))
+        self.assertEqual(self.load()["calls"], [])
+        self.assertFalse(self.store_path.exists())
+
+    def test_issue_create_and_predecessor_body_edit_use_issue_commands(self):
+        effect = self.effects.create_issue(REPO, "Board", "multiline\nbody", MARK,
+                                           labels=("board",))
+        result = self.run_effects(effect)
+        self.assertTrue(result.ok, result.errors)
+        self.assertEqual(result.posted, ("https://github.com/example/scratch/issues/900",))
+        self.assertEqual(self.load()["issues"][0]["body"], "multiline\nbody\n\n" + MARK)
+        self.assertEqual(effect.confirmed_result()["number"], "900")
+        target = "/repos/" + REPO + "/issues/900"
+        creds = self.effects._gh_board_credentials(self.effects.Destination(
+            "github", target + "/comments", "fixture-poster", "fixture-poster"))
+        self.effects._board_edit_issue(target, "linked", creds)
+        self.assertEqual(self.load()["issues"][0]["body"], "linked")
+        edit = next(call for call in self.load()["calls"] if call[1:3] == ["issue", "edit"])
+        self.assertEqual(edit[3:6], ["900", "--repo", REPO])
+
+    def test_mode_keeps_raw_tokens_on_the_rest_path(self):
+        self.assertEqual(self.effects._board_transport_mode(), "gh")
+        with patch.dict(os.environ, {"OTTO_BOARD_TRANSPORT": "", "GH_TOKEN": "raw-token"}):
+            self.assertEqual(self.effects._board_transport_mode(), "rest")
+        with patch.dict(os.environ, {"OTTO_BOARD_TRANSPORT": "",
+                                     "GITHUB_TOKEN": "raw-token"}):
+            self.assertEqual(self.effects._board_transport_mode(), "rest")
+        with patch.dict(os.environ, {"OTTO_BOARD_TRANSPORT": "rest"}):
+            self.assertEqual(self.effects._board_transport_mode(), "rest")
+        with patch.dict(os.environ, {"OTTO_BOARD_TRANSPORT": "sqlite"}):
+            with self.assertRaises(ValueError):
+                self.effects._board_transport_mode()
+
+    def test_a_hostile_body_stays_data_and_never_becomes_arguments(self):
+        self.board_issue()
+        body = MARK + "\n\n-X POST; $(echo never) --repo evil/x"
+        receipt = self.run_effects(self.effects.comment_issue(REPO, 7, body, MARK))
+        self.assertTrue(receipt.ok, receipt.errors)
+        self.assertEqual(self.load()["comments"][0]["body"], body)
+        command = next(call for call in self.load()["calls"] if call[1:3] == ["issue", "comment"])
+        self.assertEqual(command[4:6], ["--repo", REPO])
+        self.assertNotIn("evil/x", command)
+        self.assertTrue(all("-X" not in call for call in self.load()["calls"]))
+
 
 class ContinuationEffectsTests(unittest.TestCase):
     """Real board routing/store/safe-send against a capacity-enforcing HTTPS fake."""
