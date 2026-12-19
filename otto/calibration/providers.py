@@ -130,7 +130,7 @@ _ARM_TABLE: dict[str, dict] = {
         "reasoning": True,
         "thinking": {"mode": "anthropic-adaptive", "efforts": ["low", "medium", "high"], "default": "high"},
         "compat": BEDROCK_CACHE_COMPAT,
-        "cost": {"input": 1.0, "output": 5.0, "cacheRead": 0.1, "cacheWrite": 1.25},
+        "cost": {"input": 0.10, "output": 0.50, "cacheRead": 0.01, "cacheWrite": 0.125},
     },
     "sonnet": {
         "provider": "aws",
@@ -143,7 +143,7 @@ _ARM_TABLE: dict[str, dict] = {
         "reasoning": True,
         "thinking": {"mode": "anthropic-adaptive", "efforts": ["low", "medium", "high"], "default": "high"},
         "compat": BEDROCK_CACHE_COMPAT,
-        "cost": {"input": 3.0, "output": 15.0, "cacheRead": 0.3, "cacheWrite": 3.75},
+        "cost": {"input": 2.0, "output": 10.0, "cacheRead": 0.20, "cacheWrite": 2.50},
     },
     "opus": {
         "provider": "aws",
@@ -156,7 +156,7 @@ _ARM_TABLE: dict[str, dict] = {
         "reasoning": True,
         "thinking": {"mode": "anthropic-adaptive", "efforts": ["low", "medium", "high"], "default": "high"},
         "compat": BEDROCK_CACHE_COMPAT,
-        "cost": None,
+        "cost": {"input": 4.0, "output": 20.0, "cacheRead": 0.40, "cacheWrite": 5.00},
         "identity_scope": "OMP selector only, serving revision unverified",
     },
     "helium": {

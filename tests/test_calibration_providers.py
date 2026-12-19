@@ -303,12 +303,12 @@ class ArmTableTests(unittest.TestCase):
             self.assertEqual(providers.arm_spec(arm).name, arm)
 
     def test_an_unpriced_arm_is_none_rather_than_free(self):
-        """Opus is a real route with no declared price: unknown, never ``$0.00``."""
-        self.assertIsNone(providers.arm_spec("opus").cost)
-        self.assertIsNone(providers.estimate_cost("opus", {"input": 1_000_000}))
+        """Kimi has no declared price: unknown, never ``$0.00``."""
+        self.assertIsNone(providers.arm_spec("kimi").cost)
+        self.assertIsNone(providers.estimate_cost("kimi", {"input": 1_000_000}))
         self.assertIsNone(
             providers.estimate_cost_for_selector(
-                "aws/us.anthropic.claude-opus-5-5", {"input": 1}))
+                "modal-kimi/moonshotai/Kimi-K3.1-Pro", {"input": 1}))
 
     def test_unknown_arm_is_an_error(self):
         with self.assertRaises(ValueError):
@@ -439,7 +439,9 @@ class CostTests(unittest.TestCase):
     def test_known_pricing_is_computed(self):
         tokens = {"input": 1_000_000, "output": 1_000_000, "cacheRead": 1_000_000, "cacheWrite": 0}
         self.assertAlmostEqual(providers.estimate_cost("deepseek", tokens), 1.255)
-        self.assertAlmostEqual(providers.estimate_cost("sonnet", tokens), 18.3)
+        self.assertAlmostEqual(providers.estimate_cost("sonnet", tokens), 12.2)
+        self.assertAlmostEqual(providers.estimate_cost("haiku", tokens), 0.61)
+        self.assertAlmostEqual(providers.estimate_cost("opus", tokens), 24.4)
 
     def test_missing_token_keys_default_to_zero(self):
         self.assertEqual(providers.estimate_cost("haiku", {"input": 0}), 0.0)
@@ -1527,7 +1529,7 @@ class SelectorPricingTests(unittest.TestCase):
             providers.estimate_cost_for_selector(
                 "modal-deepseek-nf/deepseek-ai/DeepSeek-V4.1-1216", tokens), 1.255)
         self.assertIsNone(providers.estimate_cost_for_selector("local/mystery", tokens))
-        self.assertIsNone(providers.estimate_cost_for_selector("aws/us.anthropic.claude-opus-5-5",
+        self.assertIsNone(providers.estimate_cost_for_selector("modal-kimi/moonshotai/Kimi-K3.1-Pro",
                                                               tokens))
         self.assertEqual(providers.estimate_cost_for_selector(
             "aws/us.anthropic.claude-haiku-5-5", {"input": 0}), 0.0)
@@ -1582,7 +1584,7 @@ class SubagentUsageTests(unittest.TestCase):
         self.assertEqual(usage["sessions"], 2)
         self.assertEqual(usage["assistant_messages"], 3)
         self.assertEqual(usage["tokens"]["reasoningTokens"], 7)
-        self.assertAlmostEqual(usage["cost_usd"], 1.25 + 1.0, places=6)
+        self.assertAlmostEqual(usage["cost_usd"], 1.25 + 0.10, places=6)
         self.assertIs(usage["cost_known"], True)
         self.assertEqual(usage["unexpected_models"], [])
         self.assertEqual(
@@ -1776,10 +1778,10 @@ class DelegatedTurnTests(unittest.TestCase):
             "modal-deepseek", "deepseek-ai/DeepSeek-V4.1-Flash-1214",
             {"input": 1_000_000, "output": 1_000_000})]),)
         audit = self._run(children=children)
-        self.assertAlmostEqual(audit["actor_cost_usd"], 3.0)          # sonnet: 1M in
+        self.assertAlmostEqual(audit["actor_cost_usd"], 2.0)          # sonnet: 1M in
         self.assertAlmostEqual(audit["subagent_cost_usd"], 1.25)      # flash: 1M in + 1M out
-        self.assertAlmostEqual(audit["total_cost_usd"], 4.25)
-        self.assertAlmostEqual(audit["estimated_cost_usd"], 4.25)
+        self.assertAlmostEqual(audit["total_cost_usd"], 3.25)
+        self.assertAlmostEqual(audit["estimated_cost_usd"], 3.25)
         self.assertIs(audit["cost_known"], True)
         self.assertEqual(audit["subagent_usage"]["sessions"], 1)
         self.assertEqual(audit["integrity_status"], "ok")
@@ -1788,9 +1790,9 @@ class DelegatedTurnTests(unittest.TestCase):
 
     def test_an_unpriced_child_leaves_the_all_in_total_unknown(self):
         children = (("child.jsonl", [_assistant_line(
-            "aws", "us.anthropic.claude-opus-5-5", {"input": 1_000_000})]),)
-        audit = self._run(arm="sonnet", subagent_arm="opus", children=children)
-        self.assertAlmostEqual(audit["actor_cost_usd"], 3.0)
+            "modal-kimi", "moonshotai/Kimi-K3.1-Pro", {"input": 1_000_000})]),)
+        audit = self._run(arm="sonnet", subagent_arm="kimi", children=children)
+        self.assertAlmostEqual(audit["actor_cost_usd"], 2.0)
         self.assertIsNone(audit["subagent_cost_usd"])
         self.assertIsNone(audit["total_cost_usd"])
         self.assertIsNone(audit["estimated_cost_usd"])
