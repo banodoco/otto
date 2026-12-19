@@ -237,10 +237,11 @@ class OverlayTests(CheckoutTestCase):
 
     def test_named_overlays_compose_additively_and_keep_replaceable_narrow(self):
         root = self.software_workspace()
-        self.assertEqual(tuple(templates._SOFTWARE_V1.replaceable),
-                         templates._SOFTWARE_REPLACEABLE)
-        self.assertLessEqual({"otto:workstreams/plan", "otto:workstreams/iterate"},
-                             set(templates._SOFTWARE_REPLACEABLE))
+        # The declared inventory is normalised onto the workspace's skill config,
+        # so the configuration reader and the renderer share one source of truth.
+        self.assertEqual(load_workspace(root).skill_config.replaceable,
+                         frozenset(templates._SOFTWARE_REPLACEABLE))
+        self.assertEqual(len(templates._SOFTWARE_REPLACEABLE), 13)
         zeta = self.add_fragment(root, "zeta", "# Scoped check\n\nRe-read the owner brief.\n")
         alpha = self.add_fragment(root, "alpha", "# Alpha note\n\nAlpha sorts first.\n")
         # Declared out of order on purpose: composition is by name, not author order.

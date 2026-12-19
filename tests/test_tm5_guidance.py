@@ -284,3 +284,22 @@ sha256 = "{pin.sha256}"
             self.assertEqual(setting["consumer"], consumer)
             self.assertIn("## Report by role", self.show(consumer)["body"])
             self.assertIn(row, expected_packages(self.root, load_skill_config(self.root))["otto-manager"][0])
+
+    def test_selected_organisation_admits_only_its_declared_settings(self):
+        pin = templates.organisation_selection("software")
+        self.put("otto.toml", CONFIG + f'''
+[organisation]
+name = "{pin.name}"
+version = "{pin.version}"
+sha256 = "{pin.sha256}"
+''')
+        self.put("handbook/settings.md",
+                 "---\ndescription: Workspace settings overrides.\n---\n"
+                 "# Settings\n\n## Check-in cadence\n\nUse a faster cadence.\n")
+        role = self.show("manager")["body"]
+        # The software organisation declares no setting inventory, so nothing may
+        # be overridden: the Otto default stays effective and a local heading is
+        # not admitted, exactly as resolve_settings refuses an undeclared override.
+        self.assertIn("(default and effective)", role)
+        self.assertIn("(not admitted by the selected organisation)", role)
+        self.assertNotIn("(effective workspace override)", role)

@@ -100,6 +100,14 @@ class SkillConfig:
                 for pair in pairs):
             raise ValueError("guidance replacements must be pairs of canonical IDs")
         object.__setattr__(self, "replacements", tuple(tuple(pair) for pair in pairs))
+        replaceable = self.replaceable
+        if replaceable is not None:
+            if isinstance(replaceable, (str, bytes)) or not isinstance(
+                    replaceable, (tuple, list, set, frozenset)):
+                raise ValueError("replaceable must be a sequence of canonical IDs")
+            if any(not isinstance(value, str) or not value for value in replaceable):
+                raise ValueError("replaceable entries must be nonempty canonical IDs")
+            object.__setattr__(self, "replaceable", frozenset(replaceable))
         overlays = self.overlays
         if (not isinstance(overlays, (tuple, list)) or any(
                 not isinstance(item, (tuple, list)) or len(item) != 3

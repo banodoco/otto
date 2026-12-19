@@ -26,6 +26,8 @@ import unittest
 from unittest.mock import patch
 from otto import cli, delivery_guards, templates
 from otto.config import load_workspace
+from otto.skills import SkillConfig
+from otto.skills.documents import discover_documents
 
 PLAN = "guidance/workstreams/plan.md"
 ITERATE = "guidance/workstreams/iterate.md"
@@ -33,6 +35,14 @@ DELIVERY_PIPELINE = "templates/delivery/delivery.toml"
 WORKSPACE_PIPELINE = "pipelines/delivery.toml"
 DISPATCH_TRANSITION = "templates/dispatch/project-ready.toml"
 PINNED = "The agreed plan is testable and sufficiently decomposed"
+
+BRIEF = (
+    "---\ndescription: Write the brief.\nskill: true\n---\n# Write a brief\n"
+    "## When to use\nWhen a brief is needed.\n"
+    "## Outcome\nProduce the agreed brief.\n"
+    "## Inputs\nThe owner decision and the agreed scope.\n"
+    "## Procedure\nWrite the brief and record each remaining decision.\n"
+    "## Completion\nRecord all remaining decisions.\n")
 
 
 def digest(path: Path) -> str:
@@ -234,5 +244,88 @@ def digest_of_section(path: Path, title: str) -> str:
     return hashlib.sha256((markdown.section_by_heading(text, title) or "").encode("utf-8")).hexdigest()
 
 
+
+
+class OverrideInventoryTests(unittest.TestCase):
+    """TM R1.5: one per-operation override inventory, read by every consumer."""
+
+    def command(self, *args, status=0):
+        out, err = StringIO(), StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = cli.main(list(map(str, args)))
+        self.assertEqual(code, status, (args, err.getvalue(), out.getvalue()[:800]))
+        return err.getvalue() or out.getvalue()
+
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.outer = Path(scratch.name).resolve()
+
+    def workspace(self):
+        repo = self.outer / "work"
+        repo.mkdir()
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        root = repo / "workspace"
+        self.command("new", root, "--template", "software")
+        return root
+
+    def test_may_replace_admits_exactly_the_declared_inventory(self):
+        bundle = templates.organisation_bundle("software")
+        self.assertEqual(tuple(bundle.entry.replaceable), templates._SOFTWARE_REPLACEABLE)
+        self.assertEqual(len(templates._SOFTWARE_REPLACEABLE), 13)
+        for anchor in templates._SOFTWARE_REPLACEABLE:
+            self.assertTrue(bundle.may_replace(anchor), anchor)
+        for anchor in ("otto:workstreams/review", "otto:roles/chairman", "otto:settings"):
+            self.assertFalse(bundle.may_replace(anchor), anchor)
+
+    def test_config_and_discovery_share_the_declared_inventory(self):
+        listed, unlisted = "otto:workstreams/plan", "otto:workstreams/review"
+        target = "workspace:studio:shared/workstreams/brief"
+        scratch = self.outer / "repl"
+        (scratch / "handbook/shared/workstreams").mkdir(parents=True)
+        (scratch / "handbook/shared/workstreams/brief.md").write_text(
+            BRIEF, encoding="utf-8")
+        common = dict(namespace="studio-", source_root=Path("handbook"),
+                      output=Path(".studio-skills"), workspace_name="studio")
+
+        admitted = SkillConfig(replacements=((listed, target),),
+                               replaceable=templates._SOFTWARE_REPLACEABLE, **common)
+        self.assertIn(target, {doc.canonical_id for doc in discover_documents(scratch, admitted)})
+
+        refused = SkillConfig(replacements=((unlisted, target),),
+                              replaceable=templates._SOFTWARE_REPLACEABLE, **common)
+        with self.assertRaisesRegex(ValueError, "invalid guidance replacement"):
+            discover_documents(scratch, refused)
+
+        # The legacy unselected path keeps its permissive behaviour.
+        legacy = SkillConfig(replacements=((unlisted, target),), **common)
+        self.assertIn(target, {doc.canonical_id for doc in discover_documents(scratch, legacy)})
+
+    def test_skill_config_normalises_and_validates_replaceable(self):
+        base = dict(namespace="studio-", source_root=Path("handbook"),
+                    output=Path(".studio-skills"))
+        normalised = SkillConfig(replaceable=["otto:workstreams/plan"], **base)
+        self.assertEqual(normalised.replaceable, frozenset({"otto:workstreams/plan"}))
+        self.assertIsNone(SkillConfig(**base).replaceable)
+        for bad in ("otto:workstreams/plan", 7, [1], ["otto:workstreams/plan", ""]):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                SkillConfig(replaceable=bad, **base)
+
+    def test_workspace_accepts_a_listed_anchor_and_refuses_an_unlisted_one(self):
+        root = self.workspace()
+        (root / "agent/shared/workstreams").mkdir(parents=True)
+        (root / "agent/shared/workstreams/brief.md").write_text(
+            BRIEF, encoding="utf-8")
+        declaration = root / "otto.toml"
+        text = declaration.read_text(encoding="utf-8")
+        target = "workspace:workspace:shared/workstreams/brief"
+        declaration.write_text(
+            text + f'\n[guidance.replacements]\n"otto:workstreams/plan" = "{target}"\n')
+        self.command("--root", root, "skills", "build")
+        self.command("--root", root, "check")
+        declaration.write_text(
+            text + f'\n[guidance.replacements]\n"otto:workstreams/review" = "{target}"\n')
+        self.assertIn("does not allow replacing",
+                      self.command("--root", root, "check", status=1))
 if __name__ == "__main__":
     unittest.main()
