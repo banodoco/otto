@@ -70,7 +70,7 @@ Each row is a merge on `banodoco/otto` `origin/main` on 18 December 2026, read f
 
 ### Round 2 follow-on landings (18–19 December 2026)
 
-Verified against `banodoco/otto` `origin/main` (`55cc3c7`):
+Verified against `banodoco/otto` `origin/main` (`c0ac28e`):
 
 | Receipt | Commit | What it proved |
 | --- | --- | --- |
@@ -84,3 +84,14 @@ Verified against `banodoco/otto` `origin/main` (`55cc3c7`):
 | [#529](https://github.com/banodoco/otto/pull/529) `C8-1` workspace `[runtime]` / `[orchestration]` declarations | `77c0009` | Declarative `[runtime]` / `[orchestration]` config parsing and image capability validation (`otto/config.py`, `deploy/aws/image/image.py`, `tests/test_runtime_config.py` green); C8-2 (`otto/host_profile.py`) and C8-3 (`otto/dedication.py`) remain open. |
 | [#541](https://github.com/banodoco/otto/pull/541) `MR-6` external non-Astrid graduation proof | `2338557` | End-to-end MR-1..MR-5 graduation on disposable non-Astrid Git repos (`116/116` tests green; exposes missing default `release_train_gate` exports on `landing_scope`/`consumer_contract`). |
 | [#550](https://github.com/banodoco/otto/pull/550) `IL-1` core multi-lane supervisor and `otto lanes` caller | `c1c714d` | Single writer lock, host/disk caps, rolling `$/h` + `3×`-repeat breaker, and `otto lanes` CLI (`tests/test_lane_supervisor.py` + `tests/test_lanes_command.py` green); `personal-relay` thin consumer wiring remains open. |
+| [#553](https://github.com/banodoco/otto/pull/553) `live-improvement-loop` records reconciliation | `e00a690` | Reconciled `tasks.md` and `rounds.md` against `main` (`55cc3c7`). |
+| [#554](https://github.com/banodoco/otto/pull/554) `C3-2` worker image parity (pinned Chromium and raised host cap) | `5a4fcc1` | Pinned four-part Chromium version in `deploy/aws/image/` and stated raised fleet host cap with offline image tests green. |
+| [#556](https://github.com/banodoco/otto/pull/556) `C8-2` operator host profile and four-criteria readiness gate | `87c6a47` | `~/.otto/host-profile.toml` resolution selecting `aws` only when all four readiness criteria hold (`otto/host_profile.py`, `tests/test_host_profile.py` green). |
+| [#561](https://github.com/banodoco/otto/pull/561) `C8-3` logical dedication over disposable cattle | `1b6a66e` | Generation-fenced logical `(workspace_id, project_id, lane_id)` dedication over AW-3's single transport (`otto/dedication.py`, `tests/test_dedication.py` green). |
+| [#563](https://github.com/banodoco/otto/pull/563) `otto.calibration` subsystem, capture CLI and workstreams | `12710d1` | Added first-class `otto.calibration` subsystem and CLI; hermetic CI test isolation completed in [#576](https://github.com/banodoco/otto/pull/576) (`028c719`). |
+| [#564](https://github.com/banodoco/otto/pull/564) `C8-4` default AWS host profile chunk record | `bdc35ca` | Recorded C8-1..C8-3 merges, aligned classification inputs and re-verified `chunk_sha256` on `chunks/C8-default-aws-host-profile.md`. |
+| [#566](https://github.com/banodoco/otto/pull/566) Opus-5.5 hardening chunk admissions (`C9`–`C12`) | `c3ac03b` | Admitted C9 (brief-derived schedules), C10 (fail-loud adherence), C11 (repo registry & tool preflight) and C12 (server-side broker custody & leases). |
+| [#572](https://github.com/banodoco/otto/pull/572) `C9-1` derive fleet wake slot table from lane briefs | `9cab24f` | Pure fail-closed brief projection bound to canonical Markdown `State:` headers and strict `otto-schedule` TOML blocks (`otto/runtime/schedules.py`, `tests/test_brief_schedules.py` green). |
+| [#574](https://github.com/banodoco/otto/pull/574) `TM R1.5` unified override-permission inventory | `0b3aea8` | Enforced one replaceable/setting inventory across config, discovery and workstream rendering (`tests/test_tm5_guidance.py`, `tests/test_c7b_software_adoption.py` green). |
+| [#576](https://github.com/banodoco/otto/pull/576) hermetic calibration CI isolation | `028c719` | Isolated `otto.calibration` tests from host `~/.omp/agent/models.yml` / `REPLAY_MODAL_URL`, restoring green `unittest (3.11/3.13)` on `main`. |
+| [#577](https://github.com/banodoco/otto/pull/577) PR queue hygiene (`CA-7`) | `c0ac28e` | Added `classify_open_pr_queue` (`otto/runtime/lead_digest.py`), PR-scoped CI concurrency and zero-rot hygiene rules (`tests/test_runtime_extract.py` green). |
