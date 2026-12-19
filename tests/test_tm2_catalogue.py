@@ -135,6 +135,16 @@ class CatalogueTests(unittest.TestCase):
 
         root = self.outer / "later-software"
         self.command("new", root, "--without-vision")
+        # The composed model keeps the base project kind a fresh creation
+        # writes; its directory is the workspace's to provide, exactly as the
+        # existing later-selection fixture does.
+        (root / "projects").mkdir()
+        # The sanctioned adoption writes the organisation's copied resources
+        # beside the selection; the composition itself only supplies the
+        # declarations, so the fixture places the pipeline adoption copies.
+        (root / "pipelines").mkdir()
+        (root / "pipelines/delivery.toml").write_bytes(
+            (staged / "pipelines/delivery.toml").read_bytes())
         declaration = root / "otto.toml"
         selection = tomllib.loads((staged / "otto.toml").read_text())["organisation"]
         record = "".join(f'{key} = "{value}"\n' for key, value in selection.items())
@@ -142,7 +152,7 @@ class CatalogueTests(unittest.TestCase):
 
         workspace = load_workspace(root)
         self.assertEqual(workspace.config.organisation, created.config.organisation)
-        self.assertTrue({"release", "lane"} <= {kind.name for kind in workspace.record_kinds})
+        self.assertTrue({"release", "lane", "project"} <= {kind.name for kind in workspace.record_kinds})
         self.assertEqual({relation["name"] for relation in workspace.config.relation_kinds},
                          {"has-lane", "includes-project"})
         self.command("--root", root, "check")
@@ -153,6 +163,7 @@ class CatalogueTests(unittest.TestCase):
         self.command("new", staged, "--template", "software", "--without-vision")
         root = self.outer / "authored-lane"
         self.command("new", root, "--without-vision")
+        (root / "projects").mkdir()
         declaration = root / "otto.toml"
         local = declaration.read_bytes() + (
             b'\n[kinds.lane]\nname = "my-lanes"\nfiles = ["my-lanes/*.md"]\n')

@@ -683,31 +683,17 @@ def _directory(root: Path, path: Path, *, required: bool,
         raise _read_error(source, key, path.relative_to(root).as_posix(), exc) from exc
 
 
-def organisation_default_kinds(bundle) -> frozenset[str]:
-    """Compact kinds an organisation's own declaration fragments supply.
-
-    These are defaults, not authored policy: an explicit ``[[record_kinds]]``
-    schema in the workspace replaces them atomically.
-    """
-    names: set[str] = set()
-    for fragment in bundle.entry.declarations:
-        text = bundle.contents.get(fragment)
-        if text is None:
-            continue
-        kinds = tomllib.loads(text).get("kinds")
-        if isinstance(kinds, dict):
-            names.update(kinds)
-    return frozenset(names)
-
-
 def organisation_declarations(bundle) -> dict:
     """The declarations a selected organisation contributes as defaults.
 
-    A later selection must inherit the same operating model a fresh creation
-    composes, so every fragment's declarations are collected here and layered
-    beneath the workspace's own. Compact kinds merge by name (an entry the
-    workspace authors wins); relation kinds merge by name (authored entries
-    first); every other section is a default the workspace may override.
+    Every declaration fragment the organisation ships is collected here — the
+    same bytes a fresh creation writes into ``otto.toml`` — and the base record
+    kinds those fragments depend on are resolved from the organisation's
+    starter declaration, so a later selection composes the same operating model
+    fresh creation writes instead of an empty skeleton. Compact kinds merge by
+    name (an entry the workspace authors wins); relation kinds merge by name
+    (authored entries first); every other section is a default the workspace may
+    override.
     """
     merged: dict = {}
     for fragment in bundle.entry.declarations:
@@ -728,7 +714,42 @@ def organisation_declarations(bundle) -> dict:
                         known.add(declaration.get("name"))
             else:
                 merged.setdefault(section, value)
+    _resolve_dependent_base_kinds(merged, bundle)
     return merged
+
+
+def _resolve_dependent_base_kinds(declarations: dict, bundle) -> None:
+    """Add the base record kinds a fragment's relations depend on.
+
+    A fragment (``templates/delivery/declarations.toml``) names base kinds such
+    as ``project`` in its relations without declaring them; the kind lives in
+    the organisation's starter declaration, which a fresh creation keeps. Adding
+    the referenced base kinds here keeps a later selection's inventory equal to a
+    fresh creation's instead of leaving a dangling relation.
+    """
+    relations = declarations.get("relation_kinds")
+    if not relations:
+        return
+    starter = bundle.contents.get("starter/otto.toml")
+    if starter is None:
+        return
+    base = tomllib.loads(starter).get("kinds")
+    if not isinstance(base, dict):
+        return
+    kinds = declarations.setdefault("kinds", {})
+    for relation in relations:
+        for referenced in (*relation.get("sources", []), *relation.get("targets", [])):
+            if referenced not in kinds and referenced in base:
+                kinds[referenced] = base[referenced]
+
+
+def organisation_default_kinds(bundle) -> frozenset[str]:
+    """Compact kinds an organisation declares as defaults.
+
+    These are defaults, not authored policy: an explicit ``[[record_kinds]]``
+    schema in the workspace replaces them atomically.
+    """
+    return frozenset(organisation_declarations(bundle).get("kinds", {}))
 
 
 def compose_organisation_declarations(data: dict, bundle) -> dict:
