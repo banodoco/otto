@@ -14,7 +14,8 @@ from .workstreams import render_workstreams, search_workstreams
 from .pipelines import list_pipelines, show_pipeline
 from .skills.builder import build_packages
 from .skills.installer import install_packages
-from .templates import ORGANISATION_CATALOGUE, PACKAGE_ROOT, organisation_selection, workspace_files
+from .templates import (ORGANISATION_CATALOGUE, PACKAGE_ROOT, create_project,
+                        organisation_selection, workspace_files)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -24,24 +25,34 @@ def _parser() -> argparse.ArgumentParser:
         epilog=(
             "Commands: new, settings, upgrade, list, check, views generate, skills build, "
             "skills check, skills install, pipeline list, pipeline show, guidance list, guidance show, "
-            "workstreams, agent-test, transition, gh read, gh checks."
+            "workstreams, wake-role, agent-test, transition, launch, claim, gh read, gh checks, "
+            "graph resolve, graph capture."
         ),
     )
     parser.add_argument("--version", action="store_true", help="show Otto's version")
     parser.add_argument("--root", type=Path, default=Path.cwd(), help="workspace root")
     commands = parser.add_subparsers(dest="command")
 
-    new = commands.add_parser("new", help="create a starter workspace")
-    new.add_argument("directory", type=Path)
+    new = commands.add_parser("new", help="create a starter workspace, or a project pack inside one")
+    new.add_argument("directory", type=Path,
+                     help="new workspace directory, or the literal 'project' to create a project pack")
+    new.add_argument("slug", nargs="?",
+                     help="project slug, required after the literal 'project' "
+                          "(written to <pack root>/<slug>)")
     new.add_argument("--name", help="workspace name (lowercase kebab-case)")
     new.add_argument("--template", metavar="NAME",
-                     help="select an organisation template (default: none). Shipped: "
-                     + ", ".join(ORGANISATION_CATALOGUE))
+                     help="workspace mode: select an organisation template (default: none); "
+                          "project mode: select a discovered project template (default: standard). "
+                          "Shipped organisations: " + ", ".join(ORGANISATION_CATALOGUE))
     new.add_argument("--without-vision", action="store_true", help="omit the structured vision scaffold")
     new.add_argument("--repo-root", type=Path, help="existing Git repository root for a fresh nested workspace")
     new.add_argument("--pin-commit", help="exact Otto commit for a new workspace declaration")
     new.add_argument("--pin-tag", help="matching Otto release tag")
     new.add_argument("--ci", action="store_true", help="propose root CI using a verified release pin")
+    new.add_argument("--title", metavar="TEXT", help="project mode: project title (default: the slug)")
+    new.add_argument("--root", type=Path, default=argparse.SUPPRESS,
+                     help="project mode: existing workspace root declaring the pack root "
+                          "(default: the working directory)")
     new_mode = new.add_mutually_exclusive_group()
     new_mode.add_argument("--preview", action="store_true", help="show exact proposed files without creating the workspace")
     new_mode.add_argument("--apply", metavar="PREVIEW_ID", help="require an exact earlier preview")
@@ -80,7 +91,7 @@ def _parser() -> argparse.ArgumentParser:
     upgrade_mode.add_argument("--preview", action="store_true", help="show all changes (default)")
     upgrade_mode.add_argument("--apply", metavar="PREVIEW_ID", help="apply this exact preview")
 
-    commands.add_parser("list", help="list workspace contents")
+    commands.add_parser("list", help="list registered checks")
     guidance = commands.add_parser("guidance", help="read packaged and local guidance")
     guidance_commands = guidance.add_subparsers(dest="guidance_command", required=True)
     guide_list = guidance_commands.add_parser("list", help="list source identities and provenance")
@@ -125,6 +136,35 @@ def _parser() -> argparse.ArgumentParser:
     gh_checks.add_argument("--timeout", type=float, default=1800.0, metavar="SECONDS",
                            help="stop watching after this long (default 1800)")
     gh_checks.add_argument("--json", action="store_true", help="print the rollup as JSON")
+    graph = commands.add_parser(
+        "graph", help="resolve one release's cross-repo graph from the configured remotes")
+    graph_commands = graph.add_subparsers(dest="graph_command", required=True)
+    graph_resolve = graph_commands.add_parser(
+        "resolve", help="re-read each branch head from the remote and verify ancestry")
+    graph_resolve.add_argument("--graph", type=Path, required=True,
+                               help="recorded release graph JSON")
+    graph_resolve.add_argument("--local", action="append", default=[], metavar="NAME=PATH",
+                               help="working copy to cross-check against the remote; repeatable")
+    graph_resolve.add_argument("--json", action="store_true", help="print the resolution as JSON")
+    graph_capture = graph_commands.add_parser(
+        "capture", help="record one release's exact repository/branch set from the remotes")
+    graph_capture.add_argument("--release", required=True, help="release id to record")
+    graph_capture.add_argument("--repo", action="append", default=[], required=True,
+                               metavar="NAME=URL[#BRANCH]",
+                               help="repository to record; repeat for each (default branch: main)")
+    graph_capture.add_argument("--carried", type=Path,
+                               help="JSON file listing the unfinished work carried forward")
+    graph_capture.add_argument("--out", type=Path,
+                               help="write the canonical graph here (default: stdout)")
+    contract = commands.add_parser(
+        "contract", help="prove a producer's exported shape against its consumers before publish")
+    contract_commands = contract.add_subparsers(dest="contract_command", required=True)
+    contract_verify = contract_commands.add_parser(
+        "verify", help="refuse a changed exported shape a consumer cannot read")
+    contract_verify.add_argument("--contract", type=Path, required=True,
+                                 help="contract declaration JSON")
+    contract_verify.add_argument("--json", action="store_true",
+                                 help="print the verdict as JSON")
     run = commands.add_parser("run", help="read-only run preparation and start checks")
     run_commands = run.add_subparsers(dest="run_command", required=True)
     from .runs import add_arguments as add_run_arguments
@@ -159,6 +199,9 @@ def _parser() -> argparse.ArgumentParser:
                             metavar="ISSUE:COMMENT_ID",
                             help="pre-launch watermark for one segment; repeatable")
     board_read.add_argument("--json", action="store_true")
+    board_read.add_argument("--tail", type=int, default=0, metavar="K",
+                            help="show only the last K board messages, with a proposed scan that "
+                                 "re-reads exactly that tail (0 shows every message)")
 
     board_watch = board_commands.add_parser(
         "watch", help="perform one journalled watch poll; schedule subsequent polls at configured slots")
@@ -315,6 +358,138 @@ def _parser() -> argparse.ArgumentParser:
                                help="optional actual native scheduler readback JSON")
     host_schedule.add_argument("--json", action="store_true")
 
+    schedule = commands.add_parser(
+        "schedule",
+        help="install, list, enable, disable and remove durable OS-backed check-ins "
+             "(Linux/EC2: systemd --user or cron; never needs root)")
+    schedule_commands = schedule.add_subparsers(dest="schedule_command", required=True)
+
+    def _schedule_args(parser, *, name_required=False, has_dry_run=False):
+        parser.add_argument("--name", required=name_required,
+                            help="schedule slug ([a-z0-9][a-z0-9-]{0,47})")
+        parser.add_argument("--backend", default="auto",
+                            choices=("auto", "systemd-user", "cron"),
+                            help="native scheduler (default: auto — prefer systemd --user, "
+                                 "fall back to cron)")
+        parser.add_argument("--state-dir", type=Path,
+                            help="durable schedules state (default: ~/.otto/schedules)")
+        parser.add_argument("--unit-dir", type=Path,
+                            help="systemd user unit directory (default: ~/.config/systemd/user)")
+        if has_dry_run:
+            parser.add_argument("--dry-run", action="store_true",
+                                help="show the exact units/crontab line without installing")
+        parser.add_argument("--json", action="store_true")
+
+    schedule_add = schedule_commands.add_parser(
+        "add", help="install one durable check-in, replacing an existing one of the same name")
+    _schedule_args(schedule_add, name_required=True, has_dry_run=True)
+    # `dest` is explicit: a bare `--command` would overwrite the top-level
+    # `args.command` subcommand name and never reach this handler.
+    schedule_add.add_argument("--command", dest="run_command", metavar="COMMAND",
+                              required=True,
+                              help="the exact command the timer runs (one line)")
+    schedule_add.add_argument("--interval", default="3h",
+                              help="whole count and unit: 15m, 1h, 3h, 1d (default: 3h)")
+    schedule_add.add_argument("--working-dir", type=Path,
+                              help="working directory for the run (default: the current one)")
+    schedule_add.add_argument("--timeout", type=int,
+                              help="TimeoutStartSec in seconds (default: 3600)")
+    schedule_add.add_argument("--log-path", type=Path,
+                              help="append log file (default: <state-dir>/logs/<name>.log)")
+    schedule_add.add_argument("--lock-path", type=Path,
+                              help="flock file (default: <state-dir>/locks/<name>.lock)")
+
+    schedule_list = schedule_commands.add_parser(
+        "list", help="recorded check-ins with their live native state beside them")
+    _schedule_args(schedule_list)
+
+    for name, help_text in (("enable", "re-enable one installed check-in"),
+                            ("disable", "stop one check-in firing without removing it"),
+                            ("remove", "uninstall one check-in and forget its record")):
+        sub = schedule_commands.add_parser(name, help=help_text)
+        _schedule_args(sub, name_required=True, has_dry_run=True)
+
+    schedule_doctor = schedule_commands.add_parser(
+        "doctor", help="read-only health read: backend, linger and every recorded check-in")
+    _schedule_args(schedule_doctor)
+
+    launch = commands.add_parser(
+        "launch", help="launch a role: mint a pending appointment and deliver its brief",
+        epilog=("Renders the four-layer role brief, mints one expiring appointment at "
+                "the slot's current custody epoch, and hands the launch text to the chosen "
+                "backend. The launched session claims it with `otto claim`. Bootstrap only: "
+                "`otto launch` itself installs no schedule — the durable check-in is a separate, "
+                "explicit `otto schedule add` (Linux/EC2 systemd --user or cron) or the "
+                "workspace's central scheduler."))
+    launch.add_argument("--role", required=True,
+                        choices=("lead", "orchestrator", "manager", "worker", "reviewer"))
+    launch.add_argument("--target", required=True,
+                        help="the object the role is accountable for: a release (lead) or a lane")
+    launch.add_argument("--workspace", type=Path, default=None,
+                        help="workspace root holding the brief's reference documents")
+    launch.add_argument("--workspace-name", default=None,
+                        help="the workspace's name in the appointment (default: the directory name)")
+    launch.add_argument("--backend", default=None,
+                        help="manual | local | aws-ec2 (alias aws), or a profile-declared plugin")
+    launch.add_argument("--fallback", choices=("allow", "deny"), default=None,
+                        help="'deny' refuses rather than falling back to local/manual")
+    launch.add_argument("--profile", type=Path, default=None,
+                        help="host profile (default: ~/.otto/host-profile.toml)")
+    launch.add_argument("--state-dir", type=Path, default=None,
+                        help="appointments and custody epochs (default: ~/.otto/launch)")
+    launch.add_argument("--release", default=None, help="override the release scope")
+    launch.add_argument("--lane", default=None, help="override the lane scope")
+    launch.add_argument("--project", action="append", default=[], metavar="ID",
+                        help="repeatable: a project in the lane scope")
+    launch.add_argument("--project-mode", action="append", default=[], metavar="ID=MODE",
+                        help="repeatable: a project's dispatch_mode (manual|programmatic)")
+    launch.add_argument("--lane-mode", choices=("manual", "programmatic"), default="manual",
+                        help="the lane's dispatch_mode")
+    launch.add_argument("--dispatcher-command", default=None,
+                        help="the trusted dispatcher entrypoint a programmatic scope requires")
+    launch.add_argument("--assignment", default=None, help="the assignment this role holds")
+    launch.add_argument("--cadence", default=None, help="declare a check-in cadence (e.g. 3h)")
+    launch.add_argument("--claimant", default=None,
+                        help="pin the appointment to one claimant (default: any claimant)")
+    launch.add_argument("--ttl-seconds", type=int, default=None,
+                        help="how long the appointment stays redeemable")
+    launch.add_argument("--route", default=None, help="model route letter (N|X|S|review)")
+    launch.add_argument("--model", default=None, help="pin the exact model id")
+    launch.add_argument("--board", default=None, help="the role's own board reference")
+    launch.add_argument("--lead-board", default=None, help="the board escalations go to")
+    launch.add_argument("--repo", default=None, help="owner/name, for the PR contract line")
+    launch.add_argument("--test-cmd", default=None, help="the focused proof command")
+    launch.add_argument("--focus", action="append", default=[],
+                        help="repeatable: one never-slips focus for the lane")
+    launch.add_argument("--owner-hold", action="append", default=[],
+                        help="repeatable: an owner hold the role must never violate")
+    launch.add_argument("--role-guidance", action="append", default=[],
+                        help="repeatable: a guidance path the role reads first")
+    launch.add_argument("--reference-doc", action="append", default=[], metavar="PATH",
+                        help="repeatable: replace the discovered reference documents")
+    launch.add_argument("--size", choices=("small", "medium", "large", "compute"),
+                        default=None, help="EC2 instance size, mapped by the host profile")
+    launch.add_argument("--host", default=None, help="an existing host id to reuse")
+    launch.add_argument("--run-id", default=None, help="the run id rendered into the envelope")
+    launch.add_argument("--dry-run", action="store_true",
+                        help="plan the delivery without running or writing to a host")
+    launch.add_argument("--json", action="store_true")
+
+    claim = commands.add_parser(
+        "claim", help="redeem a pending appointment into custody (fenced and idempotent)",
+        epilog=("Verifies the appointment is unexpired, unpinned or yours, and still at the "
+                "slot's live custody epoch — then bumps that epoch and records the holder. "
+                "Re-redeeming as the same claimant returns the original receipt; a competing, "
+                "expired or stale-epoch claim fails closed."))
+    claim.add_argument("--appointment", required=True, help="the appointment id to redeem")
+    claim.add_argument("--claimant", default=None,
+                       help="the claiming identity (default: $OTTO_CLAIMANT, then $USER)")
+    claim.add_argument("--state-dir", type=Path, default=None,
+                       help="appointments and custody epochs (default: ~/.otto/launch)")
+    claim.add_argument("--receipt-file", type=Path, default=None,
+                       help="write the CLAIM markdown fragment here for posting")
+    claim.add_argument("--json", action="store_true")
+
     session = commands.add_parser(
         "session", help="read-only task and session history lookup (SR-1)")
     session_commands = session.add_subparsers(dest="session_command", required=True)
@@ -330,6 +505,21 @@ def _parser() -> argparse.ArgumentParser:
     session_history.add_argument("--run", help="run identity to resolve")
     session_history.add_argument("--task", help="task identity to resolve (exact or unique prefix)")
     session_history.add_argument("--json", action="store_true")
+    session_tree = session_commands.add_parser(
+        "tree", help="resolve a board URL, run and task to the agent tree and model history")
+    session_tree.add_argument(
+        "--manifests", type=Path, required=True,
+        help="directory of versioned archive manifests, or one JSON file")
+    session_tree.add_argument(
+        "--usage", type=Path, help="private HB-5 usage store (JSONL)")
+    session_tree.add_argument(
+        "--board", help="board/issue reference: a GitHub issue URL or owner/repo#number")
+    session_tree.add_argument("--run", help="run identity to resolve")
+    session_tree.add_argument("--task", help="task identity to resolve (exact or unique prefix)")
+    session_tree.add_argument(
+        "--summary", action="store_true",
+        help="print the redacted board summary instead of the operator tree")
+    session_tree.add_argument("--json", action="store_true")
 
     transition = commands.add_parser("transition", help="validate and apply a named transition")
     transition.add_argument("--dry-run", action="store_true", help="show edits and posts without applying")
@@ -350,6 +540,9 @@ def _parser() -> argparse.ArgumentParser:
     _task_views_parser(commands)
     _task_admission_parser(commands)
     _task_queue_parser(commands)
+
+    from .wake import add_arguments as add_wake_arguments
+    add_wake_arguments(commands)
 
     for group, description, children in (
         ("views", "manage views", ("generate",)),
@@ -1001,6 +1194,41 @@ def _upgrade_inventory(workspace, bundle) -> dict:
     return inventory
 
 
+def _inherited_document(key: str) -> bool:
+    """Inherited operating procedures, never a workspace-owned copy."""
+    return key.startswith(("guidance/", "templates/"))
+
+
+def _heading_digests(text: str) -> list:
+    """Ordered level-2 heading titles with a SHA-256 of each section body."""
+    import hashlib
+    from . import markdown
+
+    digests = []
+    for level, title, _ in markdown.markdown_heading_anchors(text):
+        if level != 2:
+            continue
+        body = markdown.section_by_heading(text, title) or ""
+        digests.append((title, hashlib.sha256(body.encode("utf-8")).hexdigest()))
+    return digests
+
+
+def _heading_changes(before: str, after: str) -> list:
+    """Changed, added or removed sections, each with its own authenticated digest."""
+    old, new = dict(_heading_digests(before)), dict(_heading_digests(after))
+    changes = []
+    for title in [t for t, _ in _heading_digests(before)] + [
+            t for t, _ in _heading_digests(after) if t not in old]:
+        previous, current = old.get(title), new.get(title)
+        if previous == current:
+            continue
+        changes.append({"heading": title,
+                        "status": "changed" if title in old and title in new
+                        else ("added" if title in new else "removed"),
+                        "before_sha256": previous, "after_sha256": current})
+    return changes
+
+
 def _upgrade_changes(before: dict, after: dict, current, proposed) -> list:
     from difflib import unified_diff
 
@@ -1012,10 +1240,22 @@ def _upgrade_changes(before: dict, after: dict, current, proposed) -> list:
                 continue
             change = {"section": section, "key": key, "before": old.get(key), "after": new.get(key)}
             if section == "resources":
-                change["diff"] = list(unified_diff(
-                    current.contents.get(key, "").splitlines(keepends=True),
-                    proposed.contents.get(key, "").splitlines(keepends=True),
-                    fromfile=f"before/{key}", tofile=f"after/{key}", n=2))
+                previous, wanted = current.contents.get(key, ""), proposed.contents.get(key, "")
+                change.update(before_sha256=old.get(key), after_sha256=new.get(key),
+                              inherited=_inherited_document(key), requires_resolution=True,
+                              diff=list(unified_diff(
+                                  previous.splitlines(keepends=True),
+                                  wanted.splitlines(keepends=True),
+                                  fromfile=f"before/{key}", tofile=f"after/{key}", n=2)))
+                if _inherited_document(key):
+                    change["headings"] = _heading_changes(previous, wanted)
+                change["summary"] = (
+                    f"{'inherited procedure' if change['inherited'] else 'resource'} {key} "
+                    f"changed ({str(old.get(key))[:12]} -> {str(new.get(key))[:12]}); "
+                    "review the diff and resolve it explicitly")
+            elif section in ("entry", "manifests"):
+                change["requires_resolution"] = True
+                change["summary"] = f"declaration {section}.{key} changed; resolve it explicitly"
             changes.append(change)
     return changes
 
@@ -1170,12 +1410,18 @@ def _upgrade_command(args) -> int:
             target = proposed.manifests.get(name)
             if not target or any(manifest.get(k) != target.get(k) for k in ("kind", "documents")):
                 raise ValueError(f"incompatible template {name!r} requires a separate record migration")
+    changes = _upgrade_changes(old, new, current, proposed)
     context = {"operation": "upgrade", "before": old, "after": new,
                "previous_resources": str(current.root) if current else None,
                "proposed_resources": str(proposed.root) if proposed else None,
                "declaration": identity, "authority": args.authority,
                "requested_template_version": args.template_version,
-               "changes": _upgrade_changes(old, new, current, proposed),
+               "changes": changes,
+               # Human preview of every inherited procedure a pin bump would
+               # change. Inherited documents are never auto-merged; each needs
+               # an explicit decision before the declaration is rewritten.
+               "inherited_changes": [change["summary"] for change in changes
+                                     if change.get("requires_resolution")],
                "retained_overrides": {
                    key: {"value": setting.value,
                          "default_changed": setting.default != before.config.settings[key].default}
@@ -1241,6 +1487,40 @@ def _setup_command(args) -> int:
     result = preview_setup(repo, root, files, **options)
     print(json.dumps(result, indent=2, sort_keys=True))
     return int(bool(result["refusals"]))
+
+
+_PROJECT_MODE = "project"
+# Workspace creation options a project pack cannot honour. Silently ignoring one
+# would make a preview write or a pin quietly inert.
+_WORKSPACE_ONLY_OPTIONS = (
+    ("name", "--name"), ("without_vision", "--without-vision"),
+    ("repo_root", "--repo-root"), ("pin_commit", "--pin-commit"),
+    ("pin_tag", "--pin-tag"), ("ci", "--ci"),
+    ("preview", "--preview"), ("apply", "--apply"),
+)
+
+
+def _new_project(args) -> int:
+    """Create one project pack inside an existing workspace, or refuse cleanly.
+
+    The workspace supplies the declared pack root and locator; every creation
+    refusal belongs to ``create_project`` and precedes any write.
+    """
+    refused = [option for attribute, option in _WORKSPACE_ONLY_OPTIONS
+               if getattr(args, attribute, None)]
+    if refused:
+        raise ValueError("workspace creation option(s) do not apply to a project pack: "
+                         + ", ".join(refused))
+    if not args.slug:
+        raise ValueError("project creation needs its slug: "
+                         "otto new project <slug> [--template standard|loop]")
+    root = getattr(args, "root", None) or Path.cwd()
+    if not (root / "otto.toml").is_file():
+        raise ValueError(f"project creation requires a workspace declaring otto.toml: {root}")
+    template = args.template or "standard"
+    target = create_project(load_workspace(root), args.slug, template=template, title=args.title)
+    print(f"Created project {args.slug} from the {template} template: {target}")
+    return 0
 
 
 def _new_workspace(directory: Path, name: str | None, *, vision: bool = True,
@@ -1761,6 +2041,63 @@ def _guidance(args) -> int:
     return 0
 
 
+def _parse_repo_spec(spec: str) -> dict:
+    """Parse ``NAME=URL[#BRANCH]`` (default branch ``main``)."""
+    name, sep, rest = spec.partition("=")
+    if not sep or not name or not rest:
+        raise ValueError(f"repository must be NAME=URL[#BRANCH], got {spec!r}")
+    url, hash_mark, branch = rest.partition("#")
+    return {"name": name, "url": url, "branch": branch if hash_mark else "main"}
+
+
+def _graph(args) -> int:
+    """`otto graph resolve|capture`: read-only reads against the configured remotes."""
+    from .release_graph import (GraphEnvironmentError, capture_graph, dumps, read_graph,
+                                render_resolution, resolve_graph)
+    try:
+        if args.graph_command == "capture":
+            carried = (json.loads(args.carried.read_text(encoding="utf-8"))
+                       if args.carried else [])
+            repositories = [_parse_repo_spec(spec) for spec in args.repo]
+            text = dumps(capture_graph(args.release, repositories, carried))
+            if args.out:
+                args.out.write_text(text, encoding="utf-8")
+            else:
+                print(text, end="")
+            return 0
+        local = {}
+        for spec in args.local:
+            name, sep, path = spec.partition("=")
+            if not sep or not name or not path:
+                raise ValueError(f"--local must be NAME=PATH, got {spec!r}")
+            local[name] = path
+        resolution = resolve_graph(read_graph(args.graph), local=local or None)
+        if args.json:
+            print(json.dumps(resolution, sort_keys=True, indent=2))
+        else:
+            print(render_resolution(resolution), end="")
+        return 0 if resolution["ok"] else 1
+    except GraphEnvironmentError as exc:
+        print(str(exc), file=sys.stderr)
+        return exc.exit_code
+
+
+def _contract(args) -> int:
+    """`otto contract verify`: prove a producer's exports against its consumers.
+
+    A changed exported shape a consumer cannot read is refused before publish:
+    the verdict is ``compatible`` false and the process exits non-zero, never
+    a silent pass.
+    """
+    from .consumer_contract import prove_contract, read_contract, render_verdict
+    verdict = prove_contract(read_contract(args.contract))
+    if args.json:
+        print(json.dumps(verdict, sort_keys=True, indent=2))
+    else:
+        print(render_verdict(verdict), end="")
+    return 0 if verdict["compatible"] else 1
+
+
 def _gh(args) -> int:
     from . import gh
     if args.gh_command == "read":
@@ -1782,6 +2119,28 @@ def _board_marks(values) -> dict:
             raise ValueError(f"duplicate board mark for issue {issue}")
         marks[int(issue)] = int(comment)
     return marks
+
+
+def _tail_view(result, tail: int):
+    """The last `tail` messages with the cursor that re-reads exactly that tail.
+
+    Cropping to a tail never advances a segment cursor past comments the caller
+    was not shown: every segment the tail reaches proposes the comment immediately
+    before its first retained message, so saving this scan re-reads the tail and
+    nothing else. Segments the tail never reaches keep their fully observed
+    position, so already-consumed history is never re-delivered. `tail <= 0`
+    returns the read unchanged.
+    """
+    if tail <= 0:
+        return result.messages, result.proposed_scan
+    messages = result.messages[-tail:]
+    proposed = dict(result.proposed_scan)
+    reached = set()
+    for message in messages:
+        if message.segment_issue not in reached:
+            reached.add(message.segment_issue)
+            proposed[message.segment_issue] = message.comment_id - 1
+    return messages, proposed
 
 
 def _board_post(args) -> int:
@@ -1853,15 +2212,18 @@ def _board_command(args) -> int:
     policy = {"extra_types": extra_types, "actionable_types": args.actionable_type,
               "trusted_authors": args.trusted_author}
     if args.board_command == "read":
+        if args.tail < 0:
+            raise ValueError("--tail must be zero or greater")
         result = boards.read_board(
             reader, repository=args.repo, root_issue=args.issue, run=args.run,
             logical_board=args.board, recipient_role=args.recipient_role,
             recipient_session=args.to_session,
             scan=_board_marks(args.scan), watermark=_board_marks(args.watermark), **policy)
+        messages, proposed_scan = _tail_view(result, args.tail)
         if args.json:
             print(json.dumps({
                 "segments": list(result.segments),
-                "proposed_scan": {str(k): v for k, v in result.proposed_scan.items()},
+                "proposed_scan": {str(k): v for k, v in proposed_scan.items()},
                 "complete": result.complete, "coverage": result.coverage,
                 "cache": result.cache_stats,
                 "messages": [{
@@ -1872,9 +2234,9 @@ def _board_command(args) -> int:
                     "provenance": m.provenance.to_dict() if m.provenance else None,
                     "logical_id": m.logical_id,
                     "type": m.message.message_type if m.message else None,
-                } for m in result.messages]}, sort_keys=True))
+                } for m in messages]}, sort_keys=True))
         else:
-            for m in result.messages:
+            for m in messages:
                 kind = m.message.message_type if m.message else "unparsed"
                 print(f"#{m.comment_id} issue {m.segment_issue} {m.classification} "
                       f"{kind} {m.logical_id or '-'}: {m.reason}")
@@ -1883,7 +2245,7 @@ def _board_command(args) -> int:
                           f"created_at={m.provenance.created_at}; updated_at={m.provenance.updated_at}; "
                           f"sha256={m.provenance.digest}")
                 print(m.body, end="\n" if not m.body.endswith("\n") else "")
-            scan = " ".join(f"{k}:{v}" for k, v in sorted(result.proposed_scan.items()))
+            scan = " ".join(f"{k}:{v}" for k, v in sorted(proposed_scan.items()))
             print(f"proposed scan: {scan or '(none)'}")
             print(f"cache: requests={result.cache_stats['requests']} "
                   f"hits={result.cache_stats['cache_hits']} "
@@ -2081,6 +2443,144 @@ def _host_command(args) -> int:
     raise ValueError(f"unknown host command: {cmd}")
 
 
+def _render_schedule(payload: dict) -> str:
+    """One compact human summary; the `--json` payload stays the machine contract."""
+    if "error" in payload:
+        return f"schedule refused: {payload['error']}"
+    action = payload.get("action")
+    if action == "list":
+        lines = [f"backend: {payload.get('backend') or 'none'}  "
+                 f"state: {payload['state_dir']}  count: {payload['count']}"]
+        for entry in payload["schedules"]:
+            lines.append(f"  {entry['name']}: {entry['interval']} -> {entry['observed']} "
+                         f"(enabled={entry.get('enabled')}) {entry.get('unit_name', '')}")
+        if payload.get("warning"):
+            lines.append(f"  WARNING: {payload['warning']}")
+        return "\n".join(lines)
+    if action == "doctor":
+        lines = [f"doctor: {payload['status']} (backend {payload.get('backend')})"]
+        lines += [f"  {check['check']}: {check.get('detail', check.get('observed', ''))}"
+                  for check in payload["checks"]]
+        lines += [f"  {warning}" for warning in payload["warnings"]]
+        if payload.get("reason"):
+            lines.append(f"  {payload['reason']}")
+        return "\n".join(lines)
+    if action == "add":
+        schedule = payload["schedule"]
+        lines = [f"{'planned (not installed)' if payload['dry_run'] else 'installed'} "
+                 f"{schedule['name']} every {schedule['interval']} as "
+                 f"{schedule['unit_name']} (backend {payload['backend']})"]
+        for item in payload["rendered"]:
+            lines.append(f"--- {item['path']}")
+            lines += item["content"].rstrip("\n").splitlines()
+        return "\n".join(lines)
+    if action == "remove":
+        return (f"removed {payload['name']}" if payload["removed"]
+                else f"nothing to remove: no schedule named {payload['name']}")
+    return (f"{action}d {payload['name']} (enabled={payload['enabled']}) "
+            f"under {payload['backend']}")
+
+
+def _schedule_command(args) -> int:
+    """`otto schedule ...`: durable OS-backed check-ins (exit 0 ok, 1 refused, 3 blocked)."""
+    from .hosts.linux_scheduler import (DEFAULT_TIMEOUT_SEC, Paths, ScheduleError,
+                                        Scheduler, SchedulerUnavailable)
+
+    def emit(payload, code):
+        print(json.dumps(payload, indent=2, sort_keys=True) if args.json
+              else _render_schedule(payload))
+        return code
+
+    try:
+        scheduler = Scheduler(Paths.resolve(state_dir=args.state_dir,
+                                            unit_dir=args.unit_dir),
+                              backend=args.backend)
+        command = args.schedule_command
+        if command == "add":
+            payload = scheduler.add(
+                name=args.name, command=args.run_command, schedule=args.interval,
+                working_dir=args.working_dir, timeout_sec=args.timeout or DEFAULT_TIMEOUT_SEC,
+                log_path=args.log_path, lock_path=args.lock_path, dry_run=args.dry_run)
+        elif command == "list":
+            payload = scheduler.list()
+        elif command in ("enable", "disable"):
+            toggle = scheduler.enable if command == "enable" else scheduler.disable
+            payload = toggle(args.name, dry_run=args.dry_run)
+        elif command == "remove":
+            payload = scheduler.remove(args.name, dry_run=args.dry_run)
+        elif command == "doctor":
+            payload = scheduler.doctor()
+        else:
+            raise ScheduleError(f"unknown schedule command: {command}")
+    except SchedulerUnavailable as exc:
+        return emit({"ok": False, "error": str(exc), "status": "blocked"}, 3)
+    except ScheduleError as exc:
+        return emit({"ok": False, "error": str(exc)}, 1)
+    if payload.get("action") == "doctor":
+        return emit(payload, {"ok": 0, "warn": 1, "blocked": 3}[payload["status"]])
+    if payload.get("action") == "list" and not payload.get("ok"):
+        return emit(payload, 3)
+    return emit(payload, 0)
+
+
+def _launch_command(args) -> int:
+    """`otto launch`: render the brief, mint the appointment, deliver it (exit 0 ok, 1 refused)."""
+    from .runtime import launch as launch_runtime
+
+    payload = launch_runtime.launch_role(
+        role=args.role, target=args.target,
+        workspace=args.workspace if args.workspace is not None else args.root,
+        workspace_name=args.workspace_name, backend=args.backend,
+        fallback=args.fallback, profile_path=args.profile, state_dir=args.state_dir,
+        release=args.release, lane=args.lane, projects=args.project,
+        project_modes=args.project_mode, lane_mode=args.lane_mode,
+        dispatcher_command=args.dispatcher_command, assignment=args.assignment,
+        cadence=args.cadence, claimant=args.claimant,
+        ttl_seconds=args.ttl_seconds or launch_runtime.DEFAULT_TTL_SECONDS,
+        route=args.route, model=args.model, board=args.board, lead_board=args.lead_board,
+        repo=args.repo, test_cmd=args.test_cmd, focus=args.focus,
+        owner_holds=args.owner_hold, role_guidance=args.role_guidance,
+        reference_docs=tuple(args.reference_doc) if args.reference_doc else None,
+        size=args.size, host=args.host, run_id=args.run_id, dry_run=args.dry_run,
+        # A `--json` run keeps stdout parseable: the manual brief goes to stderr.
+        stream=sys.stderr if args.json else None)
+
+    if args.json:
+        print(json.dumps(payload, indent=2, sort_keys=True))
+        return 0 if payload["ok"] else 1
+    if not payload["ok"]:
+        print(f"launch refused: {', '.join(payload['reasons']) or 'unknown reason'}",
+              file=sys.stderr)
+        return 1
+    # The launcher renders its own one-screen result, so the human line and the
+    # `--json` payload cannot disagree. A `printed` backend already wrote the
+    # whole copy-paste block to stdout ahead of this summary.
+    print(payload["summary"], end="")
+    return 0
+
+
+def _claim_command(args) -> int:
+    """`otto claim`: redeem one appointment into custody (exit 0 redeemed, 1 refused)."""
+    from .runtime import launch as launch_runtime
+
+    payload = launch_runtime.claim_role(
+        appointment_id=args.appointment,
+        claimant=args.claimant or launch_runtime.default_claimant(),
+        state_dir=args.state_dir, receipt_path=args.receipt_file)
+
+    if args.json:
+        print(json.dumps(payload, indent=2, sort_keys=True))
+        return 0 if payload["ok"] else 1
+    if not payload["ok"]:
+        print(f"claim refused ({payload['reason']}): {payload['detail']}", file=sys.stderr)
+        return 1
+    print(payload["summary"], end="")
+    if payload.get("receipt_path"):
+        print(f"receipt written: {payload['receipt_path']}")
+    print(payload["receipt_markdown"], end="")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     """Dispatch an Otto command and return its exit status."""
     parser = _parser()
@@ -2094,6 +2594,11 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--base and one of --event or --body-file must be supplied together")
     try:
         if args.command == "new":
+            if args.directory == Path(_PROJECT_MODE):
+                return _new_project(args)
+            if args.slug is not None or args.title is not None:
+                raise ValueError("a project pack takes the literal 'project' first: "
+                                 "otto new project <slug> [--template standard|loop]")
             return _new_workspace(args.directory, args.name, vision=not args.without_vision,
                                   template=args.template,
                                   preview_only=args.preview, preview_id=args.apply,
@@ -2130,6 +2635,10 @@ def main(argv: list[str] | None = None) -> int:
             return run(args.root, args, registry_factory=_workspace_registry)
         if args.command == "gh":
             return _gh(args)
+        if args.command == "graph":
+            return _graph(args)
+        if args.command == "contract":
+            return _contract(args)
         if args.command == "transitions":
             return _transitions_inspect(args)
         if args.command == "run":
@@ -2143,6 +2652,10 @@ def main(argv: list[str] | None = None) -> int:
                 from .health import run_health_command
                 return run_health_command(args)
             return _board_command(args)
+        if args.command == "launch":
+            return _launch_command(args)
+        if args.command == "claim":
+            return _claim_command(args)
         if args.command == "usage":
             from .usage import run_usage_command
             return run_usage_command(args)
@@ -2153,8 +2666,13 @@ def main(argv: list[str] | None = None) -> int:
             if args.task_command == "ready" and args.free:
                 return _task_admission_dispatch(args, workspace)
             return _task_views_dispatch(args, workspace)
+        if args.command == "wake-role":
+            from .wake import run_wake_command
+            return run_wake_command(args)
         if args.command == "host":
             return _host_command(args)
+        if args.command == "schedule":
+            return _schedule_command(args)
         if args.command == "session":
             from .hosts.session_index import run_session_command
             return run_session_command(args)

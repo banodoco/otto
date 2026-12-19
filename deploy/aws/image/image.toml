@@ -1,0 +1,81 @@
+# Pinned CPU image spec for the managed worker runtime (AW-2).
+#
+# This is the offline definition of the image an operator reviews before a
+# paid deployment. Nothing here builds, pushes or runs an image; the rendered
+# recipe is an artefact for review. Every runtime component carries an exact
+# pin so a worker can refuse a floating tag or an unavailable component before
+# it accepts work.
+#
+# Read and validated by deploy/aws/image/image.py. See README.md for the
+# checklist mapping.
+
+schema = 1
+
+# Immutable base. A digest is required; a floating tag (`:latest`, `:main`)
+# is refused by the loader.
+base = "public.ecr.aws/banodoco/astrid-worker-base"
+base_digest = "sha256:9c1f2b7e4d5a6f8b0c3e2d1a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e"
+
+# The initial trial is x86_64 CPU only. A GPU or a foreign architecture is a
+# different image with its own review.
+arch = "x86_64"
+accelerator = "cpu"
+
+# The non-root worker account inside the image. Developer sign-ins, personal
+# home directories and provider master credentials never live here.
+worker_user = "worker"
+
+# Component pins. `omp` is the runtime; `watcher` is pinned separately so an
+# unavailable watcher cannot silently ride along with the runtime; `patch` and
+# `proof` are the artefacts a worker returns. Exact `MAJOR.MINOR.PATCH`
+# versions only.
+[profiles.astrid-dev]
+workspace = "astrid-dev"
+omp = "19.6.1"
+watcher = "0.4.2"
+patch = "1.0.0"
+proof = "1.1.0"
+
+[profiles.otto-dev]
+workspace = "otto-dev"
+omp = "19.6.1"
+watcher = "0.4.2"
+patch = "1.0.0"
+proof = "1.1.0"
+
+# Role bindings. The checklist asks for four separated identities: the
+# provisioning identity, the task execution role, the application task role
+# and the cleanup role. The application role may only carry the scoped actions
+# below; a provisioning or cleanup action on it is refused as escalation.
+[roles.provisioning]
+principal = "arn:aws:iam::ACCOUNT:role/astrid-provisioner"
+actions = [
+    "ecs:CreateCluster",
+    "ecs:RegisterTaskDefinition",
+    "ecr:PutImage",
+    "iam:PassRole",
+]
+
+[roles.task-execution]
+principal = "arn:aws:iam::ACCOUNT:role/astrid-task-execution"
+actions = [
+    "ecr:GetDownloadUrlForLayer",
+    "ecr:BatchGetImage",
+    "logs:CreateLogStream",
+    "logs:PutLogEvents",
+]
+
+[roles.application]
+principal = "arn:aws:iam::ACCOUNT:role/astrid-application"
+actions = [
+    "logs:PutLogEvents",
+    "s3:PutObject",
+]
+
+[roles.cleanup]
+principal = "arn:aws:iam::ACCOUNT:role/astrid-cleanup"
+actions = [
+    "ecs:StopTask",
+    "ecs:DeregisterTaskDefinition",
+    "ecs:DeleteCluster",
+]

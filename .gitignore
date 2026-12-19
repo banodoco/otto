@@ -4,3 +4,23 @@ __pycache__/
 build/
 dist/
 *.egg-info/
+
+# Credentials and runtime secrets. Never commit these; read them from the
+# environment or a file outside the checkout.
+.env
+.env.*
+*.pem
+*.key
+*bearer*
+*.token
+*.credentials
+
+# Local runtime state and databases.
+.otto-state/
+*.sqlite3
+*.sqlite3-*
+
+# Local session and worker scaffolding.
+control/
+worktrees/
+omp-sessions/

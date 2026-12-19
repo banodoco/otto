@@ -1250,11 +1250,25 @@ class GuidanceSetting:
 
 @dataclass(frozen=True)
 class OrganisationTemplate:
+    """The declarative operating model a shipped organisation owns.
+
+    ``project_templates`` names the packaged project manifests it binds.
+    ``documents`` names inherited packaged documents (globs of guidance and
+    templates) it ships and digests. ``declarations`` names packaged TOML
+    fragments composed into a freshly created workspace's ``otto.toml``.
+    ``copies`` names packaged sources written verbatim to a workspace path.
+    Every declared resource is digested, so a pin bump that changes an
+    inherited procedure is always visible to ``otto upgrade``.
+    """
+
     version: str
     project_templates: tuple[str, ...]
     starter_paths: tuple[str, ...]
     settings: tuple[GuidanceSetting, ...] = ()
     replaceable: tuple[str, ...] = ()
+    documents: tuple[str, ...] = ()
+    declarations: tuple[str, ...] = ()
+    copies: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -1302,10 +1316,55 @@ _PROJECTS_V1 = OrganisationTemplate(
     ),
     replaceable=("otto:workstreams/plan", "otto:workstreams/iterate"),
 )
-ORGANISATION_CATALOGUE = MappingProxyType({"projects": _PROJECTS_V1})
+
+# The software development workflow. It binds the same project manifests as the
+# Foundation pack, then ships and declares the packaged lifecycle it owns: the
+# delivery declarations and pipeline, the contribution forms, the declared
+# dispatch transitions and the inherited guidance. Selecting it composes the
+# release/lane operating model instead of dropping the workspace to a skeleton.
+_SOFTWARE_V1 = OrganisationTemplate(
+    version="1",
+    project_templates=("standard", "loop"),
+    starter_paths=_PROJECTS_V1.starter_paths,
+    documents=("guidance/**/*.md", "templates/contribution/*",
+               "templates/delivery/*", "templates/dispatch/*"),
+    replaceable=_PROJECTS_V1.replaceable,
+    declarations=("templates/delivery/declarations.toml",),
+    copies=(("templates/delivery/delivery.toml", "pipelines/delivery.toml"),),
+)
+# The portfolio hub. A Hub workspace is the control plane for many
+# repositories: it declares which workspaces exist, which channel carries a
+# workspace's reports, which schedule fires, which protocol governs it and
+# which role list operates it, so oversight is read from declarations instead
+# of reconstructed from memory. Each workspace record carries the repository's
+# Otto root and pin, its Lead board and host, and what it has in flight.
+# It binds the same project manifests as the other operational templates and
+# inherits the packaged guidance, but ships no delivery pipeline and copies no
+# host binding: the owner login, inbox identity, alert destinations,
+# credentials and fleet ceilings stay on the host, outside the agent-writable
+# workspace.
+_HUB_ROLES = ("chairman", "leader", "orchestrator", "manager", "worker")
+_HUB_V1 = OrganisationTemplate(
+    version="1",
+    project_templates=("standard", "loop"),
+    starter_paths=_PROJECTS_V1.starter_paths,
+    documents=("guidance/**/*.md", "templates/hub/*", "templates/hub/roles/*"),
+    replaceable=_PROJECTS_V1.replaceable,
+    declarations=("templates/hub/declarations.toml",),
+    # The record template and the role list are the two authored sources a Hub
+    # workspace owns; each is written verbatim and names its guidance home.
+    copies=(("templates/hub/workspace.md", "workspaces/templates/workspace.md"),
+            *((f"templates/hub/roles/{role}.md", f"roles/{role}.md")
+              for role in _HUB_ROLES)),
+)
+ORGANISATION_CATALOGUE = MappingProxyType({"projects": _PROJECTS_V1,
+                                           "software": _SOFTWARE_V1,
+                                           "hub": _HUB_V1})
 # Only known, shipped descriptions can interpret an earlier pin. Old package
 # bytes may be supplied for comparison, never as executable catalogue code.
-_HISTORICAL_ENTRIES = MappingProxyType({("projects", "1"): _PROJECTS_V1})
+_HISTORICAL_ENTRIES = MappingProxyType({("projects", "1"): _PROJECTS_V1,
+                                        ("software", "1"): _SOFTWARE_V1,
+                                        ("hub", "1"): _HUB_V1})
 _STARTER_ROOT = Path(__file__).resolve().parent / "starter"
 _BASE_PATHS = (".gitignore", "otto.toml", "README.md", "agent/start.md",
                "agent/stand-up.md", "gaps/templates/gap.md", "vision.md")
@@ -1348,6 +1407,17 @@ def organisation_bundle(name: str, *, package_root: Path | None = None,
                                  root, root / "templates", owner_label="package root")
         for path in (manifest.source, manifest.workstream, *(doc.source for doc in manifest.documents)):
             resources[path.relative_to(root).as_posix()] = path
+    # Declared inherited documents, composed declarations and workspace copies
+    # are the bundle's operating procedures; each is digested so an upgrade
+    # can surface a changed procedure rather than conceal it.
+    for pattern in entry.documents:
+        matched = sorted(path for path in root.glob(pattern) if path.is_file())
+        if not matched:
+            raise ValueError(f"organisation {name!r} declares no document for {pattern!r}")
+        for path in matched:
+            resources[path.relative_to(root).as_posix()] = path
+    for relative in (*entry.declarations, *(source for source, _ in entry.copies)):
+        resources[relative] = root / relative
     consumers = set()
     for setting in entry.settings:
         match = re.fullmatch(r"otto:(workstreams/[a-z0-9-]+)#([a-z0-9-]+)", setting.consumer)
@@ -1482,6 +1552,14 @@ def workspace_files(selection: OrganisationSelection | None, *, vision: bool = T
     files = {path: (_STARTER_ROOT / path).read_bytes() for path in paths}
     _select_vision(files, vision, PACKAGE_ROOT, projects=selection is not None)
     if selection:
+        entry = ORGANISATION_CATALOGUE[selection.name]
+        # The declared operating model is written before the selection record,
+        # so a created workspace carries its release/lane declarations and
+        # pipeline instead of an empty skeleton.
+        for source, target in entry.copies:
+            files[target] = (PACKAGE_ROOT / source).read_bytes()
+        for fragment in entry.declarations:
+            files["otto.toml"] += b"\n" + (PACKAGE_ROOT / fragment).read_bytes()
         files["otto.toml"] += (
             f'\n[organisation]\nname = "{selection.name}"\nversion = "{selection.version}"\n'
             f'sha256 = "{selection.sha256}"\n'

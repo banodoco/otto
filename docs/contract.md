@@ -325,7 +325,7 @@ Low-level compatibility constructors used by Plan 72's in-memory unit fixtures m
 - The check factory returns an ordered tuple of the existing `Check(id, trigger, description, run)` values. `run(Context) -> list[str]` keeps its current API, including `root, base, event, body_file`. Closures can retain the validated workspace snapshot.
 - The view factory returns `(tuple[View, ...], list[str])`, matching Dev's existing composition/preflight shape. All preflight errors must be reported before any output write.
 
-Otto's fixed generic check order is `markdown-links`, `link-anchors`, `pack-shape`, `relationship-validity`, `pipeline-conformance`, `skill-packages-current`, `generated-views`, followed by local registrations in their declared factory order. A registry assembled with declared tables inserts `declared-tables` immediately after `relationship-validity` (see Declared checks and validated row emission); without supplied declarations the order is unchanged. Each check runs only with its necessary context; `pack-shape` always validates explicit template opt-ins, and uses `base` to identify new common packs/downgrades. Empty inventories pass. No registration can replace or disable a generic check. Duplicate IDs, including collisions with generic IDs, fail; Dev's additional checks therefore have `dev-` IDs.
+Otto's fixed generic check order is `markdown-links`, `link-anchors`, `pack-shape`, `relationship-validity`, `pipeline-conformance`, `skill-packages-current`, `generated-views`, `model-routing`, followed by local registrations in their declared factory order. A registry assembled with declared tables inserts `declared-tables` immediately after `relationship-validity` (see Declared checks and validated row emission); without supplied declarations the order is unchanged. Each check runs only with its necessary context; `pack-shape` always validates explicit template opt-ins, and uses `base` to identify new common packs/downgrades. Empty inventories pass. No registration can replace or disable a generic check. Duplicate IDs, including collisions with generic IDs, fail; Dev's additional checks therefore have `dev-` IDs.
 
 `otto list` reports the assembled IDs, triggers and descriptions. `otto check` keeps the injectable runner's `always`/`pr` semantics and `ERROR <check-id>: <message>` rendering. A PR-context check needs `--base` and exactly one of `--event` or `--body-file` together. Core conformance is `always`. A missing registration never means an empty successful check.
 
@@ -412,7 +412,7 @@ A legacy body that already contains a path keeps that body; the location wrapper
 
 `**Template:** <name>` is one optional, unquoted single-line field in the project document's live header, before its first real H2. Absent means `standard`. A duplicate, empty, body-only, unknown, or fence-only header selector fails. A selector inside a fenced header example is not a live opt-in and must be reported rather than silently downgrading to standard. Examples in later body sections do not select a template.
 
-Otto ships `templates/standard/template.toml` and `templates/loop/template.toml`. A workspace adds `<paths.templates>/<name>/template.toml`. Name must equal its immediate parent directory; no deeper template nesting, inheritance, includes, variable interpolation, parent templates or override precedence. Duplicate names across package/workspace inventories fail. Existing built-in names are not overridden; the workspace's `pack_templates` customizes the common pack once.
+Otto ships `templates/standard/template.toml`, `templates/loop/template.toml` and `templates/release-train/template.toml`. A workspace adds `<paths.templates>/<name>/template.toml`. Name must equal its immediate parent directory; no deeper template nesting, inheritance, includes, variable interpolation, parent templates or override precedence. Duplicate names across package/workspace inventories fail. Existing built-in names are not overridden; the workspace's `pack_templates` customizes the common pack once.
 
 Every manifest contains `version`, `name`, `workstream` and optional `documents` (default `[]`):
 
@@ -427,7 +427,7 @@ Every manifest contains `version`, `name`, `workstream` and optional `documents`
 
 The referenced workstream and optional anchor must exist when the manifest is loaded; its selection never authorizes execution. The source document must exist and satisfy its declared heading shape. There is no mandatory content assertion about baseline results: a draft may say its baseline is pending.
 
-Common pack shape comes from `plan.md` and `inputs.md` H2 headings and the first `tasks.md` table header in the configured common templates, as in Plan 48. A manifest is **one additive level** on that common pack. The standard manifest has no additional documents. The loop manifest adds `rounds.md` with `Baseline`, `Method`, `Stop rule`, `Rounds` and `task_reference_field = "Standing task"`. The field is authored in `rounds.md` as, for example, `**Standing task:** LOOP-1`. The value must be an actual unique task ID in this pack, not a generic word like “loop”.
+Common pack shape comes from `plan.md` and `inputs.md` H2 headings and the first `tasks.md` table header in the configured common templates, as in Plan 48. A manifest is **one additive level** on that common pack. The standard manifest has no additional documents. The loop manifest adds `rounds.md` with `Baseline`, `Method`, `Stop rule`, `Rounds` and `task_reference_field = "Standing task"`. The field is authored in `rounds.md` as, for example, `**Standing task:** LOOP-1`. The value must be an actual unique task ID in this pack, not a generic word like “loop”. The release-train manifest adds `manifest.md` with `Frozen`, `Repositories`, `Readiness`, `Chokepoints` and `Approval`; a project selects it deliberately with `**Template:** release-train`, nothing selects it by default, and a project that selects another template or none is unchanged.
 
 The generic task reference reader takes the first token of the first cell of a live tasks-table data row, allowing an enclosing code or bold span; IDs match `[A-Za-z][A-Za-z0-9]*(?:[.-][A-Za-z0-9]+)*`. It ignores fenced examples and header/separator rows. An adapter can retain a stricter existing task parser, but cannot satisfy a reference with a nonexistent row. The loop reference accommodates Dev's actual `SL-4` (Plan 77) and `ER-L` (Plan 94) without renaming their tasks or putting project-specific IDs in the common manifest.
 
@@ -966,9 +966,11 @@ immediately before a new send.
 
 `[transitions]` in `otto.toml` accepts `register?`, `directory?` and
 `rules?`. At least one of `directory` or `register` is required.
-`register` and `rules` are bare export names in the module named by
-`[adapters].module` and require that adapter; a built-ins-only
-`directory` needs no adapter, and `rules` alone is not an opt-in. An
+`register` is a bare export name in the module named by `[adapters].module`
+and requires that adapter. `rules` is either that same bare export name or
+`packaged:<name>`, which names a rules factory shipped in the otto package
+and needs no workspace adapter. A built-ins-only `directory` needs no
+adapter, and `rules` alone is not an opt-in. An
 absent `[transitions]` table scans no conventional folder.
 
 Discovery reads only direct `*.toml` children of the configured
@@ -1005,6 +1007,94 @@ is the Gate `authority-denied`, both located at the block's `source`.
 An effect-free declaration may omit authority and no authority gate is
 synthesised, but a declared block is always evaluated. Legacy Python
 `Transition` objects gain no authority prerequisite.
+
+### Built-in guards and effects
+
+Otto's built-in vocabulary is closed. Guards are `field-in`,
+`field-present`, `actor-allowed` and `path-exists`; effects are
+`set-field`, `update-row`, `append-row`, `tick-row`, `record-template`,
+`board-issue`, `board-comment` and `refresh-views`. A declaration names
+only these; anything else is a named local rule, never a new built-in
+and never an expression.
+
+| Guard | Inputs | Passes when |
+| --- | --- | --- |
+| `field-in` | `record`, `field`, `values` | the record's field value is one of `values` |
+| `field-present` | `record`, `field` | the field exists and is non-blank |
+| `actor-allowed` | `actor`, `allowed`, optional `roles` | the actor is in the allowed set (and role, if given) |
+| `path-exists` | `path`; optional `base`, `record`, `allow_dir` | the resolved path exists inside the workspace |
+
+| Effect | Inputs | Notes |
+| --- | --- | --- |
+| `set-field` | `target` (record or row binding), `field`, `value` | refuses to update a row key column |
+| `update-row` | `target` (row binding), `values` map | non-key columns only |
+| `append-row` | `owner`, `header`, `key_columns`, `row`; optional `file`, `section` | identical retry is a no-op |
+| `tick-row` | `target` (row binding); optional `column`, `suffix` | ticks one cell |
+| `record-template` | `path`, `template`; optional `replacements`, `previous` | literal one-pass substitutions; create-only without `previous` |
+| `board-issue` | `repo`, `title`, `body`, `marker`; optional `labels` | confirmed result fields: `url`, `number`, `operation_id` |
+| `board-comment` | `repo`, `number`, `body`, `marker` | confirmed result fields: `url`, `operation_id` |
+| `refresh-views` | optional `views` (names, or all) | runs after the record effects it depends on |
+
+`path-exists` resolves `path` against a static `base`: `"root"` (the
+default) is the workspace root; `"record"` confines the path strictly to
+the bound record's own directory and then requires `record`, the binding
+name, which is forbidden otherwise. `allow_dir` defaults false, so an
+existing file is the default target and a directory refuses unless opted
+in. Inputs are ordinary `ValueRef`s; `base` and `allow_dir` are literals.
+Containment is descriptor-relative and non-following: every component is
+opened with `O_DIRECTORY | O_NOFOLLOW` from the workspace root and the
+leaf is `stat`-ed without following links, so no path — and no `"record"`
+base — may pass through or name a symlink, and a symlink that stays inside
+the workspace, points outside it or dangles all refuse identically as
+`path-escape`. Precedence is safety before existence: a non-waivable
+refusal — an empty (`path-empty`) or malformed (`path-invalid`) path, an
+escape (`path-escape`), a wrong type (`path-wrong-type`), an unreadable
+entry (`path-inaccessible`) or a resolution failure
+(`path-resolution-failed`) — refuses the whole guard, in input order,
+ahead of any waivable miss (`path-missing`), so no escape is ever masked
+by a missing sibling. The result is a guard-time observation, not
+an authorization token: a later effect sees its own filesystem state
+(TOCTOU), so `path-exists` never substitutes for `[authority]` or an
+effect's own preflight.
+
+The five data-writing effects (`set-field`, `update-row`, `append-row`,
+`tick-row`, `record-template`) accept an effect-local `list_join`
+sibling key — a bare policy string drawn only from
+`{"comma-space": ", ", "newline": "\n"}`. `"newline"` is permitted on
+`record-template` only, where authored template text is the natural
+sink. `list_join` joins a resolved list into the text at that effect's
+data sink; it does not change `ValueRef` grammar, whose values remain
+the closed references above. Formatting is presentation, not a lossless
+encoding: the emitted text is not the list and no reader reverses it. A
+non-string element refuses (`list-invalid-element`), an empty list
+refuses (`list-empty`), and a list reaching a data effect with no
+policy refuses cleanly (`list-unformatted`) instead of emitting Python
+`repr`. Destination validation — key columns, declared fields, exact
+header coverage — still runs on the joined result after the join.
+
+### Per-guard overrides
+
+A guard may opt in to a per-guard exception by recording it through
+exactly one command argument, with a closed nested `[guards.override]`
+table: `arg` names that argument, `min_length` sets its shortest
+acceptable value, and `codes` lists the business codes this override
+may clear. Overrides are restricted to guards whose failure is a
+discrete business refusal and to core-allowlisted codes only:
+`path-exists` may clear only `path-missing`, `field-present` only
+`field-missing`, and `field-in` only `field-in-denied`. An override is
+forbidden on `[authority]`, on `actor-allowed`, and on any `rule` or
+`check` guard. The binding is one-to-one: each guard has at most one
+override and each argument backs at most one guard. When the guard
+already passes, the override is unused and the declaration refuses with
+`override-unused` — an exception clears a failure that would otherwise
+refuse, never a pass. A malformed or non-allowlisted override refuses
+(`override-invalid`) and a value below `min_length` refuses
+(`override-too-short`). A cleared guard is recorded as a structured
+`OverrideRecord(guard_id, gate_codes, arg, reason)` in
+`Receipt.overridden`, kept apart from the ordinary `checked` findings —
+never mixed into them. The receipt is the engine's account of this
+invocation; it is not durable workspace auditing unless a declared
+effect persists it.
 
 ### Named rules and one state read
 
@@ -1084,8 +1174,9 @@ policy and providers stay in their trusted modules.
 Task dispatch is opt-in. The workspace declares `[dispatch]` in `otto.toml`, pointing
 `manifest` to a TOML file beneath the workspace root. The manifest declares its
 scope, board forms, status vocabulary, moving rules, decision kinds and named
-bindings. A workspace rules factory calls `otto.dispatch_ports.bind_dispatch_rules`
-with its DT rule registry. The registered `dispatch.snapshot` reader returns one
+bindings. A packaged rules factory, selected as `rules = "packaged:dispatch"`,
+composes `otto.dispatch_ports.bind_dispatch_rules` with the DT rule registry, so
+a workspace declares dispatch without an adapter module of its own. The registered `dispatch.snapshot` reader returns one
 immutable snapshot (including task states, scope signals, findings, board coverage,
 allocation projections and decision evidence). Consumers use that snapshot rather
 than calling the inputs again. Named dispatch predicates and the condition-confirmed

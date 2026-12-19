@@ -1,5 +1,5 @@
 ---
-description: Place a capability in Otto core, an opt-in template or a workspace without leaking local policy.
+description: Choose the right layer and procedure for an Otto workspace, template, guarded command or core change.
 parent: otto:workstreams/improve
 applies_to: leader, orchestrator, manager, worker
 ---
@@ -8,34 +8,66 @@ applies_to: leader, orchestrator, manager, worker
 
 ## When to use
 
-When deciding where a capability belongs or reviewing a proposed generalisation.
+When setting up or extending a workspace, authoring a template, declaring a guarded command or deciding whether a change belongs in core, template or workspace.
 
 ## Outcome
 
-A small, neutral core; opt-in reusable opinions; and workspace code that is about the workspace.
+**Otto core owns workspace-neutral mechanisms. Templates own reusable workflow opinions. Workspaces own domain meaning, policy and proof standards.**
+
+The change is implemented and tested in the layer that owns it. Other workspaces need not adopt the originating workspace's policy.
 
 ## Inputs
 
-The concrete failure or second consumer, current behaviour, consumer differences and relevant contracts and tests.
+The goal or observed failure, the relevant workspace configuration, existing templates and workstreams, and the contracts and tests affected by the change.
 
 ## Procedure
 
-**Otto is opinionated about safety and integrity, not a workspace's workflow.**
+### Choose the layer
 
-1. Place the capability:
+Default to the workspace. Extract reusable workflow into a template. Add a core mechanism only when its contract and tests are workspace-neutral. Fix existing defects where they originate.
 
-| Layer | Owns | Examples |
+| Layer | Belongs here | Examples |
 | --- | --- | --- |
-| **Otto core** | Stable, independently useful, workspace-neutral mechanisms | Records, guarded effects, board transport, host interfaces and declaration engines |
-| **Template** | Reusable, opt-in workflow opinions | A software lifecycle or release-and-lane convention |
-| **Workspace** | Domain meaning and local policy | Schemas, role meanings, proof standards, routing and provider policy |
+| **Workspace** | Behaviour that depends on local meaning, policy or integrations | Schemas, role meanings, proof standards, routing, provider scripts |
+| **Template** | An opt-in workflow shared across projects or workspaces | Project types, lifecycle stages, workstream trees |
+| **Otto core** | A mechanism usable independently of any consumer | Records, guarded effects, declaration primitives |
 
-2. Promote into core only when its semantics are stable, a second consumer or concrete failure justifies it, its contract needs no consumer vocabulary, policy can remain outside and its tests need no consumer.
-3. Otherwise keep it local and improve the extension point. Similar code, fewer lines or possible future reuse are not reasons to generalise; duplication is cheaper than premature abstraction.
-4. Prove core independently and each consumer's policy separately. Migrate consumers through shadow comparison and a tested revert.
+### Choose the procedure
 
-Ask: **can a second workspace use this without becoming the first?** If not, it does not belong in core.
+Follow each procedure the change requires.
+
+| Task | Procedure | Checkpoint |
+| --- | --- | --- |
+| Set up or upgrade a workspace | [Set up a workspace](workspace-setup.md) and [Stand up](../stand-up.md) | Preview the intended changes. Pin CI to an immutable commit and verify any declared tag against it. |
+| Create or evolve a project type | [Author a template](#author-a-template) | Instantiate it in a disposable workspace and validate the result. |
+| Declare a guarded command | [Declare a command](declare-a-command.md) | Prefer built-in declarations. Prove dry-run, apply, refusal and idempotent retry. |
+| Extract a template or promote a mechanism to core | [Improve workspace guidance](improve.md) | Prove the shared contract independently of consumer policy. Verify migration and revert where consumers change. |
+
+### Author a template
+
+Define the project type in `templates/<name>/template.toml`. Reuse the common pack rather than duplicating it.
+
+- Give each workflow a clear entry point. Expose independently invocable workstreams as skills; mark subordinate guides `skill: false`.
+- Keep shared principles in one authoritative document. Link to them from child workstreams.
+- Use the five standard workstream sections. Keep generated skill names unique.
+
+Instantiate the template in a disposable workspace and run:
+
+```sh
+otto views generate
+otto skills build
+otto check
+```
+
+Check that referenced documents and tasks exist and that the entry point leads to the intended procedures.
+
+### Preserve the contracts
+
+- **One source of truth.** Keep one authoritative record for each fact. Separate current synthesis from append-only history.
+- **Reproducible references.** Link only to files available in a clean checkout. Identify external artefacts by path and checksum where needed.
+- **Compatible output.** If consumers validate generated files against both a pinned release and source, coordinate output changes with the pin update.
+- **Safe migration.** When replacing consumer behaviour, compare old and new results in shadow, test the revert and keep consumer policy out of core.
 
 ## Completion
 
-The mechanism works without consumer-specific nouns or imports. Local differences live in configuration, templates, named rules or adapters, and no consumer inherits another's policy.
+The change belongs to the chosen layer, passes `otto check` and focused tests, and is reachable through the relevant workstream. Any affected consumer migration has a verified revert.

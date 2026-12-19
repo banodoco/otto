@@ -58,8 +58,10 @@ def provider():
     return {k: {"sends": v["sends"], "lookups": v["lookups"]} for k, v in state.items()}
 
 
-def run(*extra, clock=FRIDAY, sub="transition campaign-launch"):
+def run(*extra, clock=FRIDAY, sub="transition campaign-launch", change=None):
     env = dict(os.environ, DT6_TRANSPORT="fake", DT6_CLOCK=clock)
+    if change:
+        env["DT6_CHANGE"] = json.dumps(change)
     argv = ARGS if sub.startswith("transition") else []
     out = subprocess.run([OTTO, "--root", str(ROOT), *sub.split(), *argv, *extra],
                          capture_output=True, text=True, env=env)
@@ -96,6 +98,26 @@ def refusal(name, extra, code, clock=FRIDAY, mutate=None, rows_mutated=False):
     ok = (code_ == 1 and code in out and sends["discord"]["sends"] == 0
           and sends["x"]["sends"] == 0 and rows_unchanged and campaign_status() == "proposed")
     record(name, ok, f"exit {code_}; sends {sends}; rows unchanged {rows_unchanged}")
+
+def refusal_codes():
+    path = ROOT / ".dt6" / "last-refusal.json"
+    if not path.exists():
+        return []
+    return [item["code"] for item in json.loads(path.read_text(encoding="utf-8"))]
+
+
+def refusal_live(name, change, code):
+    """A record change that lands after the reader froze the operation and before the
+    send-time recheck: preflight passes, safe-send custody refuses, nothing is sent."""
+    restore()
+    code_, out = run(change=change)
+    sends = provider()
+    codes = refusal_codes()
+    rows_unchanged = all(v == ("approved", "—") for v in rows().values())
+    ok = (code_ == 1 and "authorization" in out and code in codes
+          and sends["discord"]["sends"] == 0 and sends["x"]["sends"] == 0
+          and rows_unchanged and campaign_status() == "proposed")
+    record(name, ok, f"exit {code_}; refusal {codes}; sends {sends}; rows unchanged {rows_unchanged}")
 
 
 def set_hook(provider_name, hook):
@@ -148,6 +170,50 @@ refusal("RS1.5 Trace B swapped provider channels",
 refusal("RS1.5 Trace C wrong platform, distinct rows",
         ["--discord-channel", "scratch-x", "--x-channel", "scratch-x-alt"],
         "channel-platform-mismatch")
+
+# R1.7: one independent refusal for each required approval dimension, at preflight and at
+# send custody. A preflight row mutates the record before the run; a send-time row lands a
+# change after the reader froze the operation and before the recheck, so only custody can
+# refuse it. Every row asserts zero sends and unchanged records.
+refusal("preflight: approval names another approver", [],
+        "approval-mismatch", mutate=lambda: edit("projects/dt6-piece/direction.md",
+                                                 "- **Approved by:** POM\n",
+                                                 "- **Approved by:** ASTRA\n"))
+refusal("preflight: approval version is stale", [],
+        "version-changed", mutate=lambda: edit("projects/dt6-piece/direction.md",
+                                               "- **Version:** v1\n",
+                                               "- **Version:** v2\n"))
+refusal("preflight: copy changed after approval", [],
+        "copy-changed", mutate=lambda: edit("projects/dt6-piece/posts/scratch-discord.txt",
+                                            "Fake", "Preflight edit"))
+refusal("preflight: channel handle is a placeholder", [],
+        "placeholder-handle", mutate=lambda: edit("channels/scratch-discord.md",
+                                                  "`@dt6-scratch-discord`",
+                                                  "`@dt6-scratch-discord-placeholder`"))
+refusal("preflight: channel does not authorise the poster", [],
+        "poster-not-permitted", mutate=lambda: edit("channels/scratch-discord.md",
+                                                    "**Who may post:** POM",
+                                                    "**Who may post:** Astrid"))
+refusal_live("send-time: approval changed after preflight",
+             {"path": "projects/dt6-piece/direction.md",
+              "old": "- **Approved by:** POM\n", "new": "- **Approved by:** ASTRA\n"},
+             "approval-mismatch")
+refusal_live("send-time: approval version changed after preflight",
+             {"path": "projects/dt6-piece/direction.md",
+              "old": "- **Version:** v1\n", "new": "- **Version:** v2\n"},
+             "version-changed")
+refusal_live("send-time: copy changed after preflight",
+             {"path": "projects/dt6-piece/posts/scratch-discord.txt",
+              "old": "Fake", "new": "Send-time edit"},
+             "copy-changed")
+refusal_live("send-time: channel handle changed after preflight",
+             {"path": "channels/scratch-discord.md",
+              "old": "`@dt6-scratch-discord`", "new": "`@dt6-scratch-discord-v2`"},
+             "account-changed")
+refusal_live("send-time: channel authority changed after preflight",
+             {"path": "channels/scratch-discord.md",
+              "old": "**Who may post:** POM", "new": "**Who may post:** Astrid"},
+             "poster-not-permitted")
 
 # Successful launch, then an idempotent retry.
 restore()

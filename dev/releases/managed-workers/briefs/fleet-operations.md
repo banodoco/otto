@@ -20,7 +20,7 @@
 
 ## Separate worker tasks from review stops
 
-Use the project ID with every task ID, especially the repeated R rows. The seven R rows and startup RS1 are independent review stops. Their N route covers evidence collection only. Bind the independent `completion_reviewer` for the verdict, record the exact revision and findings, and exclude those eight rows from worker grants. FQ-0 belongs to the release lead. An unassigned role, unavailable dispatcher or unresolved dependency holds the affected work. No implicit manual fallback is allowed.
+Use the project ID with every task ID, especially the repeated R rows. The seven R rows and startup RS1 are independent review stops. Their N route covers evidence collection only. Bind the independent review route from [`model-routing.yaml`](../../../model-routing.yaml) (`review`) for the verdict, record the exact revision and findings, and exclude those eight rows from worker grants. FQ-0 belongs to the release lead. An unassigned role, unavailable dispatcher or unresolved dependency holds the affected work. No implicit manual fallback is allowed.
 
 ## Coordination boards
 

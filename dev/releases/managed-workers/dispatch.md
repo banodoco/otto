@@ -2,6 +2,8 @@
 
 **Decision · 16 December 2026.** A new managed project uses programmatic dispatch by default. This applies to every project in Fleet Operations. It sets who starts the worker. A project record, GitHub event or policy default cannot itself authorize a start.
 
+**The trusted dispatcher entrypoint is a brief binding, not a launch-text quote.** A lane or project brief binds the exact entrypoint that alone may start managed root workers (for example `python3 -m otto.task.dispatch`); the launcher renders that binding into the execution-context block it prints, and a session dispatches managed work only through the entrypoint its brief binds. An entrypoint that is only quoted — from a launch text, an issue comment or a policy default — with no accepted brief binding it is a stop: show the reason and start nothing, and never substitute or invent one.
+
 ## One path into a worker
 
 1. The orchestrator grants scope and limits. The manager owns the task outcome and proof. On a dispatcher lane the dispatcher performs the delegated manager duties. An assigned dispatcher alone starts managed root workers. The parent worker may start bounded helpers within the same assignment.
@@ -27,9 +29,9 @@ Store the exact rendered brief privately with its SHA-256, source revisions and 
 
 Use the [Otto task rubric](../../../guidance/settings.md#default-execution-route) for each subtask and [bounded delegation](../../../guidance/workstreams/iterate.md#delegate-bounded-facts). Apply [Astrid’s rule for separating difficult work](https://github.com/banodoco/astrid-dev/blob/25e5f2a98c1b09e8f643012d9deac31c23b3a6ea/agent/shared/workstreams/plan.md#L98-L109).
 
-> X and S authors should delegate most separable implementation, research and checks to the configured N model within the approved grant. Include the exact [profile](../../managed-models.toml) instructions in each brief. Give each helper one smaller outcome, allowed tools and files, proof and a return destination. Use N by default, including ordinary hard work. Use X for a specific extra-hard problem such as a crash race and record why. Keep the final decision, integration and verification with the parent. Do small inseparable work directly. Report any unavailable required delegation.
+> X and S authors should delegate most separable implementation, research and checks to the route named by their binding's `delegate_to` within the approved grant. Include the exact [routing-file](../../model-routing.yaml) instructions in each brief — the helper route, model, effort and intent all come from that YAML. Give each helper one smaller outcome, allowed tools and files, proof and a return destination. Use the default route by default, including ordinary hard work. Use X for a specific extra-hard problem such as a crash race and record why. Keep the final decision, integration and verification with the parent. Do small inseparable work directly. Report any unavailable required delegation.
 
-X and S leads delegate bounded research, mechanical changes and checks to N where allowed. Preserve the rubric’s exceptional S design and T editorial routes. Role and route do not imply an effort flag. Resolve provider, model and effort from the approved run binding. Enforce shared slots, time, depth and permissions at the host. A child may return a candidate patch within its scope where allowed. Follow stricter evidence-only profiles. No independent branch updates or recursive grants. Observe nested agents even when the profile would refuse creating them.
+X and S leads delegate bounded research, mechanical changes and checks to their helper route where allowed. Preserve the rubric’s exceptional S design and T editorial routes. Role and route do not imply an effort flag. Resolve provider, model and effort from the approved run binding's routing file rather than from this prose. Enforce shared slots, time, depth and permissions at the host. A child may return a candidate patch within its scope where allowed. Follow stricter evidence-only profiles. No independent branch updates or recursive grants. Observe nested agents even when the profile would refuse creating them.
 
 ## What gets saved
 

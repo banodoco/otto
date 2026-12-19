@@ -157,11 +157,19 @@ class PackagingTests(unittest.TestCase):
                 shutil.copyfile(SOURCE / "templates/loop/rounds.md", pack / "rounds.md")
 
         source_snapshot = snapshot(workspace)
-        self.assertEqual(set(source_snapshot["manifests"]), {"standard", "loop", "marketing"})
+        self.assertEqual(set(source_snapshot["manifests"]),
+                         {"standard", "loop", "marketing", "release-train"})
         self.assertEqual(source_snapshot["manifests"]["marketing"], {
             "workstream": "templates/marketing/guidance.md",
             "anchor": "procedure",
             "documents": [],
+        })
+        self.assertEqual(source_snapshot["manifests"]["release-train"], {
+            "workstream": "guidance/workstreams/release-lane-delivery.md",
+            "anchor": "procedure",
+            "documents": [["manifest.md", "templates/release-train/manifest.md",
+                           ["Frozen", "Repositories", "Readiness", "Chokepoints",
+                            "Approval"], None]],
         })
         self.assertEqual(source_snapshot["errors"], [])
         self.assertIn("otto-stand-up", source_snapshot["skills"])

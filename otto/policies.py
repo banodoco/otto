@@ -1,0 +1,364 @@
+"""Declared branch policies and the trusted-``main`` pull-request base check.
+
+A workspace declares, once, which base branch each project's pull requests must
+target. The declaration is read only from a trusted ref (``origin/main`` or a
+supplied trusted checkout root), never from the untrusted pull-request head: a
+branch that rewrites its own policy cannot widen the base it is held to. Every
+input that cannot be read is refused rather than defaulted - an unknown project,
+a missing or malformed declaration and a diff that edits the declaration itself
+all fail closed.
+
+Pure standard library; the only Otto import is the existing root-anchored
+matcher, so this module adds no second glob.
+
+Declare the policy in ``.otto/branch-policy.toml``::
+
+    schema = 1
+    trunk = "main"
+
+    [default]
+    kind = "direct-to-main"
+
+    [projects.alpha]
+    kind = "project-branch"          # base: project/alpha
+
+    [projects.release-2]
+    kind = "release-train"
+    release = 2
+    plan = 3                          # base: release/2/plan-03
+
+    [projects.hotfix]
+    kind = "release-train"
+    pattern = "release/9/plan-*"      # base: any matching branch
+
+Invoke it without the ``otto`` command surface::
+
+    python3 -m otto.policies check-pr --project alpha --base project/alpha \\
+        --policy-ref origin/main
+"""
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+from types import MappingProxyType
+import argparse
+import json
+import re
+import subprocess
+import sys
+import tomllib
+
+from .checks import _matches
+
+
+DEFAULT_POLICY_PATH = ".otto/branch-policy.toml"
+DEFAULT_POLICY_REF = "origin/main"
+TRUNK = "main"
+
+DIRECT_TO_MAIN = "direct-to-main"
+PROJECT_BRANCH = "project-branch"
+RELEASE_TRAIN = "release-train"
+POLICY_KINDS = (DIRECT_TO_MAIN, PROJECT_BRANCH, RELEASE_TRAIN)
+
+SCHEMA = 1
+
+_SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+
+
+class PolicyError(ValueError):
+    """A declaration that cannot be trusted is refused, never defaulted."""
+
+
+def _branch_name(value, label):
+    """Reject a ref git itself would refuse, so a verdict never rests on one."""
+    if (not isinstance(value, str) or not value or value != value.strip()
+            or value.startswith(("-", "/")) or value.endswith(("/", ".lock"))
+            or "//" in value or ".." in value or "@{" in value
+            or any(c in value for c in " \t\n\r~^:?*[\\")
+            or any(ord(c) < 32 or ord(c) == 127 for c in value)):
+        raise PolicyError(f"{label} is not a valid branch name: {value!r}")
+    return value
+
+
+def _slug(value, label):
+    if not isinstance(value, str) or not _SLUG.fullmatch(value):
+        raise PolicyError(f"{label} must be a lowercase kebab-case slug: {value!r}")
+    return value
+
+
+def _positive_int(value, label):
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise PolicyError(f"{label} must be a positive whole number: {value!r}")
+    return value
+
+
+def _pattern(value, label):
+    if (not isinstance(value, str) or not value or value.startswith("/")
+            or value.endswith("/") or "//" in value or ".." in value
+            or any(ord(c) < 32 or ord(c) == 127 for c in value)):
+        raise PolicyError(f"{label} is not a valid branch pattern: {value!r}")
+    return value
+
+
+@dataclass(frozen=True)
+class BranchPolicy:
+    """One project's declared base branch.
+
+    ``base`` is the exact branch for a literal policy, or the glob pattern for a
+    ``release-train`` that configured one. ``matches`` is the single place a
+    base is decided, so the caller cannot drift from the declaration.
+    """
+    kind: str
+    base: str
+    slug: str | None = None
+    release: int | None = None
+    plan: int | None = None
+    pattern: str | None = None
+
+    def matches(self, base_ref: str) -> bool:
+        if self.pattern is not None:
+            return _matches(PurePosixPath(base_ref), self.pattern)
+        return base_ref == self.base
+
+
+@dataclass(frozen=True)
+class BranchPolicySet:
+    """A whole declaration: the trunk, an optional default and named projects."""
+    trunk: str
+    default: BranchPolicy | None
+    projects: Mapping[str, BranchPolicy]
+
+    def resolve(self, project_slug):
+        """The concrete policy for ``project_slug``, or a refusal when none exists.
+
+        A ``project-branch`` with no slug is a template: a ``[default]`` entry
+        that gives every unnamed project the base ``project/<slug>``.
+        """
+        slug = _slug(project_slug, "project_slug")
+        policy = self.projects.get(slug) or self.default
+        if policy is None:
+            raise PolicyError(
+                f"no declared policy for project {slug!r} and no default: refusing rather than guessing")
+        if policy.kind == PROJECT_BRANCH and policy.slug is None:
+            return slug, BranchPolicy(PROJECT_BRANCH, f"project/{slug}", slug=slug)
+        return slug, policy
+
+
+def _policy(entry, label, key_slug, trunk):
+    if not isinstance(entry, dict):
+        raise PolicyError(f"{label} policy must be a table")
+    unknown = set(entry) - {"kind", "slug", "release", "plan", "pattern"}
+    if unknown:
+        raise PolicyError(f"{label}: unknown policy field {sorted(unknown)[0]!r}")
+    kind = entry.get("kind")
+    if kind not in POLICY_KINDS:
+        raise PolicyError(f"{label}: kind must be one of {', '.join(POLICY_KINDS)}")
+    if kind == DIRECT_TO_MAIN:
+        if set(entry) - {"kind"}:
+            raise PolicyError(f"{label}: direct-to-main names only its kind")
+        return BranchPolicy(kind, trunk)
+    if kind == PROJECT_BRANCH:
+        if set(entry) - {"kind", "slug"}:
+            raise PolicyError(f"{label}: project-branch names only a slug")
+        if "slug" in entry:
+            slug = _slug(entry["slug"], f"{label}.slug")
+            if key_slug is not None and slug != key_slug:
+                raise PolicyError(f"{label}: slug {slug!r} disagrees with its project key {key_slug!r}")
+        elif key_slug is not None:
+            slug = key_slug
+        else:
+            slug = None  # a default template; the base is derived from the project
+        return BranchPolicy(kind, f"project/{slug}" if slug else "project/*", slug=slug)
+    # release-train: a configured pattern, or an exact release/plan pair.
+    if set(entry) - {"kind", "release", "plan", "pattern"}:
+        raise PolicyError(f"{label}: release-train names only release, plan or pattern")
+    if "pattern" in entry:
+        if set(entry) & {"release", "plan"}:
+            raise PolicyError(f"{label}: release-train names a pattern or a release and plan, not both")
+        pattern = _pattern(entry["pattern"], f"{label}.pattern")
+        return BranchPolicy(kind, pattern, pattern=pattern)
+    if "release" not in entry or "plan" not in entry:
+        raise PolicyError(f"{label}: release-train needs a release and a plan, or a pattern")
+    release = _positive_int(entry["release"], f"{label}.release")
+    plan = _positive_int(entry["plan"], f"{label}.plan")
+    return BranchPolicy(kind, f"release/{release}/plan-{plan:02d}", release=release, plan=plan)
+
+
+def parse_policy(data) -> BranchPolicySet:
+    """Read a declaration table, refusing anything unknown or malformed."""
+    if not isinstance(data, dict):
+        raise PolicyError("branch policy must be a TOML table")
+    unknown = set(data) - {"schema", "trunk", "default", "projects"}
+    if unknown:
+        raise PolicyError(f"unknown branch policy field: {sorted(unknown)[0]!r}")
+    if data.get("schema", SCHEMA) != SCHEMA:
+        raise PolicyError(f"unsupported branch policy schema: {data.get('schema')!r}")
+    trunk = _branch_name(data.get("trunk", TRUNK), "trunk")
+    default = _policy(data["default"], "default", None, trunk) if "default" in data else None
+    raw_projects = data.get("projects", {})
+    if not isinstance(raw_projects, dict):
+        raise PolicyError("projects must be a table of project slug to policy")
+    projects = {}
+    for key, entry in raw_projects.items():
+        slug = _slug(key, "project slug")
+        projects[slug] = _policy(entry, f"projects.{key}", slug, trunk)
+    return BranchPolicySet(trunk, default, MappingProxyType(projects))
+
+
+def policy_path(value=DEFAULT_POLICY_PATH) -> str:
+    """Bind a caller-supplied declaration path to a safe checkout-relative one."""
+    posix = PurePosixPath(str(value))
+    if (not posix.parts or posix.is_absolute() or posix.as_posix() != str(value)
+            or any(part in (".", "..", ".git") for part in posix.parts)):
+        raise PolicyError(f"unsafe branch policy path: {value!r}")
+    return posix.as_posix()
+
+
+def _git(root, *args):
+    try:
+        result = subprocess.run(["git", "-C", str(root), *args],
+                                capture_output=True, text=True, check=False)
+    except (FileNotFoundError, OSError) as exc:
+        raise PolicyError("git is required to read a trusted branch policy") from exc
+    if result.returncode:
+        detail = result.stderr.strip() or f"exit {result.returncode}"
+        raise PolicyError(f"cannot read the trusted branch policy ({' '.join(args)}): {detail}")
+    return result.stdout
+
+
+def _as_root(value):
+    try:
+        candidate = Path(value).expanduser()
+    except TypeError:
+        return None
+    try:
+        return candidate.resolve() if candidate.is_dir() else None
+    except OSError:
+        return None
+
+
+def read_source_policy(source, *, repo=None, path=DEFAULT_POLICY_PATH):
+    """Return ``(text, commit)`` read from a trusted root or git ref.
+
+    ``source`` is a trusted checkout root (an existing directory, read from
+    disk) or a git ref such as ``origin/main`` (read with ``git show``,
+    relative to ``repo``). The pull-request head is never consulted: that is
+    the whole point of the mechanism.
+    """
+    path = policy_path(path)
+    root = _as_root(source)
+    if root is not None:
+        target = root / path
+        try:
+            text = target.read_text(encoding="utf-8")
+        except FileNotFoundError as exc:
+            raise PolicyError(f"trusted branch policy is missing at {target}") from exc
+        except (OSError, UnicodeError) as exc:
+            raise PolicyError(f"trusted branch policy cannot be read at {target}: {exc}") from exc
+        return text, _git(root, "rev-parse", "HEAD").strip()
+    ref = str(source)
+    base = _as_root(repo) if repo is not None else Path.cwd()
+    if base is None:
+        raise PolicyError(f"cannot read trusted ref {ref!r}: repository root {repo!r} is not a directory")
+    try:
+        text = _git(base, "show", f"{ref}:{path}")
+    except PolicyError as exc:
+        if "does not exist in" in str(exc) or "exists on disk, but not in" in str(exc):
+            raise PolicyError(f"trusted branch policy is missing at {ref}:{path}") from exc
+        raise
+    return text, _git(base, "rev-parse", f"{ref}^{{commit}}").strip()
+
+
+def load_policy(source, *, repo=None, path=DEFAULT_POLICY_PATH):
+    """Parse the declaration read from the trusted root or ref."""
+    text, policy_commit = read_source_policy(source, repo=repo, path=path)
+    try:
+        data = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as exc:
+        raise PolicyError(f"trusted branch policy is not valid TOML: {exc}") from exc
+    return parse_policy(data), policy_commit
+
+
+def _touches_policy(changed_files, path):
+    return any(_matches(PurePosixPath(str(change).strip()), path)
+               for change in (changed_files or ()))
+
+
+def check_pr_base(source, project_slug, base_ref, head_ref=None,
+                  changed_files=(), *, repo=None, path=DEFAULT_POLICY_PATH):
+    """Verify a pull-request base against the policy declared on trusted ``main``.
+
+    ``source`` is a trusted checkout root or a git ref; the declaration is read
+    only from there, so a head branch that rewrites its own policy cannot change
+    the base it is held to. The verdict carries the declaration's ``trusted_sha``
+    (the commit it was read from). A refusal is the returned verdict, never an
+    exception, so the caller can print it verbatim.
+    """
+    def verdict(ok, reason, *, policy=None, expected=None, policy_commit="", tampered=False):
+        return {"ok": ok, "policy": policy, "expected_base": expected,
+                "actual_base": base_ref, "reason": reason, "trusted_sha": policy_commit,
+                "project": project_slug, "head_ref": head_ref, "tampered": tampered}
+
+    try:
+        path = policy_path(path)
+        policies, policy_commit = load_policy(source, repo=repo, path=path)
+        slug, policy = policies.resolve(project_slug)
+    except PolicyError as exc:
+        return verdict(False, str(exc))
+    if _touches_policy(changed_files, path):
+        return verdict(False, f"pull request modifies the trusted branch policy {path}",
+                       policy=policy.kind, expected=policy.base, policy_commit=policy_commit,
+                       tampered=True)
+    try:
+        _branch_name(base_ref, "base_ref")
+    except PolicyError as exc:
+        return verdict(False, str(exc), policy=policy.kind, expected=policy.base,
+                       policy_commit=policy_commit)
+    if not policy.matches(base_ref):
+        return verdict(False,
+                       f"base {base_ref!r} does not match the declared {policy.kind} base "
+                       f"{policy.base!r} for project {slug!r}",
+                       policy=policy.kind, expected=policy.base, policy_commit=policy_commit)
+    return verdict(True, f"{slug}: base {base_ref!r} matches the declared {policy.kind} base",
+                   policy=policy.kind, expected=policy.base, policy_commit=policy_commit)
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="python3 -m otto.policies",
+        description="Resolve a declared branch policy from trusted `main` and check a pull-request base.",
+    )
+    commands = parser.add_subparsers(dest="command", required=True)
+    check = commands.add_parser("check-pr", help="check a pull-request base against the trusted policy")
+    check.add_argument("--project", required=True, help="project slug whose policy applies")
+    check.add_argument("--base", dest="base_ref", required=True, help="the pull request's base branch")
+    check.add_argument("--head", dest="head_ref", help="the pull request's head branch, for the record")
+    check.add_argument("--repo", type=Path, help="repository to read the trusted ref from (default: cwd)")
+    check.add_argument("--policy-ref", default=DEFAULT_POLICY_REF,
+                       help=f"trusted ref the policy is read from (default: {DEFAULT_POLICY_REF})")
+    check.add_argument("--policy-root", type=Path,
+                       help="trusted checkout root; overrides --policy-ref")
+    check.add_argument("--policy-path", default=DEFAULT_POLICY_PATH, metavar="PATH",
+                       help=f"checkout-relative declaration path (default: {DEFAULT_POLICY_PATH})")
+    check.add_argument("--changed-file", action="append", default=[], metavar="PATH",
+                       help="a path in the pull-request diff; repeat as needed")
+    return parser
+
+
+def main(argv=None) -> int:
+    """Entry point: print the verdict as JSON, exit 0 on a pass and 2 on a refusal."""
+    args = _parser().parse_args(argv)
+    source = args.policy_root if args.policy_root is not None else args.policy_ref
+    try:
+        result = check_pr_base(source, args.project, args.base_ref, args.head_ref,
+                               args.changed_file, repo=args.repo, path=args.policy_path)
+    except PolicyError as exc:
+        result = {"ok": False, "reason": str(exc), "actual_base": args.base_ref,
+                  "project": args.project}
+    print(json.dumps(result, sort_keys=True))
+    return 0 if result["ok"] else 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

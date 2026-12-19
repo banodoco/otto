@@ -9,6 +9,10 @@ cell splicing stay in the one shared writer there (``update_table_row`` over
 resolution and insertion live here over the existing file-effect seam and
 table parsing. Factories and probes are read-only; only ``apply()`` writes.
 """
+import errno
+import os
+import re
+import stat
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -19,11 +23,24 @@ from .declarations import (RecordHandle, RowHandle, _MISSING, _actor,
 from .effects import _cell_value
 from .transitions import Effect, Gate
 
-GUARD_BUILTINS = frozenset({"field-in", "field-present", "actor-allowed"})
+GUARD_BUILTINS = frozenset({"field-in", "field-present", "actor-allowed",
+                            "path-exists"})
 EFFECT_BUILTINS = frozenset({
     "set-field", "update-row", "append-row", "tick-row",
     "record-template", "board-issue", "board-comment", "refresh-views",
 })
+#: List formatting is presentation only: the joined text is not the list and
+#: no reader reverses it. ``"newline"`` is permitted on ``record-template``
+#: alone, where authored template text is the natural sink.
+LIST_JOIN_POLICIES = {"comma-space": ", ", "newline": "\n"}
+LIST_JOIN_EFFECTS = frozenset({"set-field", "update-row", "append-row",
+                               "tick-row", "record-template"})
+#: Per-guard overrides may clear only these core-allowlisted business codes.
+OVERRIDABLE_GUARD_CODES = {
+    "path-exists": frozenset({"path-missing"}),
+    "field-present": frozenset({"field-missing"}),
+    "field-in": frozenset({"field-in-denied"}),
+}
 
 
 class Refusal(Exception):
@@ -38,7 +55,266 @@ def _present(bound, *names):
     return all(name in bound and bound[name] is not _MISSING for name in names)
 
 
-def guard(name, bound, source, actor=None):
+def _format_scalar_sink(value, list_join, sink_name, source=""):
+    """Join a resolved list into the text at one data sink, or pass a scalar.
+
+    A list is presentation, not an encoding: it must carry an explicit
+    effect-local ``list_join`` policy, be nonempty, and hold only nonempty
+    strings. Anything else refuses before any destination validation runs.
+    """
+    if isinstance(value, (list, tuple)):
+        if list_join is None:
+            raise Refusal(Gate(
+                "list-unformatted",
+                f"{sink_name} received a list without list_join", source))
+        if len(value) == 0:
+            raise Refusal(Gate("list-empty",
+                               f"{sink_name} received an empty list", source))
+        if not all(isinstance(el, str) and el.strip() for el in value):
+            raise Refusal(Gate(
+                "list-invalid-element",
+                f"{sink_name} list elements must be nonempty strings", source))
+        return LIST_JOIN_POLICIES[list_join].join(value)
+    return value
+
+
+def _path_syntax_gate(item, source):
+    """Phase 1 lexical/safety refusal for one path, or ``None`` when safe."""
+    if not isinstance(item, str):
+        return Gate("path-invalid", "path-exists paths must be strings", source)
+    if not item.strip():
+        return Gate("path-empty", "path-exists received a blank path", source)
+    if any(ord(c) < 32 for c in item):
+        return Gate("path-invalid",
+                    "path-exists paths must not contain control characters", source)
+    if item.startswith("~"):
+        return Gate("path-escape",
+                    "path-exists paths must not use a home shortcut", source)
+    if item.startswith(("/", "\\")):
+        return Gate("path-escape",
+                    "path-exists paths must be workspace-relative", source)
+    if re.match(r"^[A-Za-z]:", item):
+        return Gate("path-escape", "path-exists paths must not name a drive", source)
+    if "\\" in item:
+        return Gate("path-escape",
+                    "path-exists paths must not use backslashes", source)
+    parts = item.split("/")
+    if ".." in parts:
+        return Gate("path-escape",
+                    "path-exists paths must not traverse upward", source)
+    if "" in parts or "." in parts:
+        return Gate("path-invalid",
+                    "path-exists paths must not contain empty or dot components",
+                    source)
+    return None
+
+
+def _open_component(cur_fd, part):
+    """Open one directory component under ``cur_fd`` without following links."""
+    return os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+                   dir_fd=cur_fd)
+
+
+def _component_is_symlink(cur_fd, part):
+    """Whether ``part`` under ``cur_fd`` is itself a symlink (no follow).
+
+    ``O_NOFOLLOW | O_DIRECTORY`` reports ``ELOOP`` for a symlink component on
+    Linux but ``ENOTDIR`` on Darwin; ``lstat`` disambiguates the two so a
+    symlink is always a ``path-escape`` and only a real non-directory is a
+    ``path-wrong-type``.
+    """
+    try:
+        mode = os.stat(part, dir_fd=cur_fd, follow_symlinks=False).st_mode
+    except OSError:
+        return False
+    return stat.S_ISLNK(mode)
+
+
+def _walk_gate(exc, cur_fd, part, item, source):
+    """Map an intermediate-component walk error to ``(Gate, waivable)``."""
+    if exc.errno == errno.ELOOP or (exc.errno == errno.ENOTDIR
+                                    and _component_is_symlink(cur_fd, part)):
+        return Gate("path-escape",
+                    f"path {item!r} passes through a symlink", source), False
+    if exc.errno == errno.ENOTDIR:
+        return Gate("path-wrong-type",
+                    f"path {item!r} passes through a non-directory",
+                    source), False
+    if exc.errno in (errno.EACCES, errno.EPERM):
+        return Gate("path-inaccessible",
+                    f"path {item!r} could not be read", source), False
+    if exc.errno == errno.ENOENT:
+        return Gate("path-missing",
+                    f"path {item!r} does not exist", source), True
+    return Gate("path-resolution-failed",
+                f"path {item!r} could not be resolved", source), False
+
+
+def _probe_path(item, base_fd, allow_dir, source):
+    """Descriptor-relative existence and type probe for one safe relative path.
+
+    Each intermediate component is opened ``O_DIRECTORY | O_NOFOLLOW`` from
+    the confinement descriptor and the leaf is ``stat``-ed with
+    ``follow_symlinks=False``, so no path component or leaf is ever followed
+    and there is no check/open gap. Returns ``(gate, waivable)``: ``gate`` is
+    ``None`` when the path resolves to an allowed entry, and ``waivable``
+    marks ``path-missing`` so the caller emits it only when the whole list
+    carries no non-waivable refusal.
+    """
+    parts = item.split("/")
+    cur = base_fd
+    opened = []
+    try:
+        for part in parts[:-1]:
+            try:
+                nxt = _open_component(cur, part)
+            except OSError as exc:
+                return _walk_gate(exc, cur, part, item, source)
+            opened.append(nxt)
+            cur = nxt
+        leaf = parts[-1]
+        try:
+            mode = os.stat(leaf, dir_fd=cur, follow_symlinks=False).st_mode
+        except FileNotFoundError:
+            return Gate("path-missing",
+                        f"path {item!r} does not exist", source), True
+        except PermissionError:
+            return Gate("path-inaccessible",
+                        f"path {item!r} could not be read", source), False
+        except OSError:
+            return Gate("path-resolution-failed",
+                        f"path {item!r} could not be resolved", source), False
+        if stat.S_ISLNK(mode):
+            return Gate("path-escape",
+                        f"path {item!r} is a symlink", source), False
+        if stat.S_ISDIR(mode):
+            if not allow_dir:
+                return Gate("path-wrong-type",
+                            f"path {item!r} is a directory", source), False
+        elif not stat.S_ISREG(mode):
+            return Gate("path-wrong-type",
+                        f"path {item!r} is not a regular file", source), False
+        return None, False
+    finally:
+        for fd in reversed(opened):
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+
+def _record_base_fd(root_fd, handle, opened, source):
+    """Open ``base = "record"``'s confinement directory from ``root_fd``.
+
+    Every component of the record's containing directory is opened with
+    ``O_DIRECTORY | O_NOFOLLOW`` so no component may be a symlink and the
+    base cannot leave the workspace or reach a sibling record. Each opened
+    descriptor is appended to ``opened`` for the caller to close. Returns
+    ``(fd, None)`` on success or ``(None, Gate)`` on refusal.
+    """
+    rel = getattr(handle, "source_path", None)
+    if not isinstance(rel, str) or not rel:
+        return None, Gate("path-invalid",
+                          "path-exists base 'record' requires a record binding",
+                          source)
+    record_path = Path(rel)
+    if (record_path.anchor or record_path.is_absolute() or "\\" in rel
+            or re.match(r"^[A-Za-z]:", rel)):
+        return None, Gate("path-escape",
+                          "path-exists record binding must be workspace-relative",
+                          source)
+    cur = root_fd
+    for part in record_path.parent.parts:
+        if part in ("", ".", ".."):
+            return None, Gate("path-escape",
+                              "path-exists record binding escapes the workspace",
+                              source)
+        try:
+            nxt = _open_component(cur, part)
+        except OSError as exc:
+            if exc.errno == errno.ELOOP or (
+                    exc.errno == errno.ENOTDIR
+                    and _component_is_symlink(cur, part)):
+                return None, Gate(
+                    "path-escape",
+                    "path-exists record binding passes through a symlink",
+                    source)
+            return None, Gate(
+                "path-resolution-failed",
+                "path-exists record binding could not be resolved", source)
+        opened.append(nxt)
+        cur = nxt
+    return cur, None
+
+
+def _guard_path_exists(bound, source, root):
+    """Two-phase ``path-exists``: safety for every path before any existence.
+
+    Traversal is descriptor-relative: each component is opened with
+    ``O_DIRECTORY | O_NOFOLLOW`` from a workspace-root descriptor and the
+    leaf is ``stat``-ed with ``follow_symlinks=False``. No path is ever
+    resolved or followed, so a symlink anywhere — inside the workspace,
+    outside it or dangling — refuses as ``path-escape``, and there is no
+    path-based check/open gap (TOCTOU).
+    """
+    if root is None:
+        return [Gate("path-resolution-failed",
+                     "path-exists requires a workspace root", source)]
+    if not (hasattr(os, "O_DIRECTORY") and hasattr(os, "O_NOFOLLOW")):
+        return [Gate("path-resolution-failed",
+                     "path-exists requires descriptor-relative traversal",
+                     source)]
+    root_canon = Path(root).resolve()
+    raw = bound.get("path", _MISSING)
+    if raw is _MISSING or raw is None:
+        return [Gate("path-empty", "path-exists received no path", source)]
+    if isinstance(raw, str):
+        items = [raw]
+    elif isinstance(raw, (list, tuple)):
+        items = list(raw)
+    else:
+        return [Gate("path-invalid",
+                     "path-exists path must be a string or an array of strings",
+                     source)]
+    if not items:
+        return [Gate("path-empty", "path-exists received an empty list", source)]
+    try:
+        root_fd = os.open(str(root_canon), os.O_RDONLY | os.O_DIRECTORY)
+    except OSError:
+        return [Gate("path-resolution-failed",
+                     "path-exists workspace root could not be opened", source)]
+    opened = [root_fd]
+    try:
+        base_fd = root_fd
+        if bound.get("base", "root") == "record":
+            base_fd, gate = _record_base_fd(root_fd, bound.get("record"),
+                                            opened, source)
+            if gate is not None:
+                return [gate]
+        allow_dir = bound.get("allow_dir") is True
+        non_waivable = []
+        missing = []
+        for item in items:
+            syntax = _path_syntax_gate(item, source)
+            if syntax is not None:
+                non_waivable.append(syntax)
+                continue
+            gate, waivable = _probe_path(item, base_fd, allow_dir, source)
+            if gate is None:
+                continue
+            (missing if waivable else non_waivable).append(gate)
+        # A non-waivable refusal anywhere refuses the whole guard, in input
+        # order, regardless of any waivable miss elsewhere in the list.
+        return non_waivable if non_waivable else missing
+    finally:
+        for fd in reversed(opened):
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+
+def guard(name, bound, source, actor=None, root=None):
     """Evaluate one guard built-in over resolved inputs; [] means pass."""
     if name == "field-in":
         if not _present(bound, "record", "field", "values"):
@@ -75,6 +351,8 @@ def guard(name, bound, source, actor=None):
             return [Gate("authority-denied", f"actor {who[0]} is not permitted",
                          source)]
         return []
+    if name == "path-exists":
+        return _guard_path_exists(bound, source, root)
     return [Gate("guard-unknown", f"unknown builtin guard {name!r}", source)]
 
 
@@ -85,13 +363,15 @@ def _expected_snapshot(target: RowHandle, updates):
             if column in target.cells}
 
 
-def update_row(root, target: RowHandle, values, source=""):
+def update_row(root, target: RowHandle, values, source="", list_join=None):
     """Adapt a row binding to the shared writer in ``otto/effects.py``."""
     if not isinstance(target, RowHandle):
         raise ValueError("update-row requires a row target")
     if not isinstance(values, Mapping) or not values:
         raise ValueError("update-row requires a nonempty values mapping")
-    updates = {str(k): str(v) for k, v in values.items()}
+    updates = {str(k): str(_format_scalar_sink(
+        v, list_join, f"update-row cell {k!r}", source))
+        for k, v in values.items()}
     for column in updates:
         if column in target.key_columns:
             raise Refusal(Gate("update-row-key",
@@ -112,10 +392,11 @@ def update_row(root, target: RowHandle, values, source=""):
         expected=expected)
 
 
-def set_field(root, target, field, value, source=""):
+def set_field(root, target, field, value, source="", list_join=None):
     """Set an existing record field, or a non-key row cell via the writer."""
+    value = _format_scalar_sink(value, list_join, f"set-field {str(field)!r}", source)
     if isinstance(target, RowHandle):
-        return update_row(root, target, {str(field): str(value)}, source)
+        return update_row(root, target, {str(field): value}, source)
     if isinstance(target, RecordHandle):
         return _set_record_field(root, target, str(field), str(value))
     raise ValueError("set-field requires a record or row target")
@@ -159,10 +440,13 @@ def _set_record_field(root, handle: RecordHandle, field: str, value: str):
     return fx._file_effect(root, handle.source_path, f"set-field {field} on", transform)
 
 
-def tick_row(root, target: RowHandle, column="Progress", suffix=None, source=""):
+def tick_row(root, target: RowHandle, column="Progress", suffix=None, source="",
+             list_join=None):
     """Tick the bound row through the existing ``tick_table_row`` writer."""
     if not isinstance(target, RowHandle):
         raise ValueError("tick-row requires a row target")
+    if suffix is not None:
+        suffix = _format_scalar_sink(suffix, list_join, "tick-row suffix", source)
     return fx.tick_table_row(
         root, target.path, target.header, target.key[0],
         column=str(column),
@@ -171,11 +455,13 @@ def tick_row(root, target: RowHandle, column="Progress", suffix=None, source="")
         task_id=target.key_mode == "task-id")
 
 
-def record_template(root, path, template, replacements=None, previous=None):
+def record_template(root, path, template, replacements=None, previous=None,
+                    list_join=None, source=""):
+    joined = {str(k): str(_format_scalar_sink(
+        v, list_join, f"record-template replacement {k!r}", source))
+        for k, v in (replacements or {}).items()}
     return fx.record_from_template(
-        root, str(path), str(template),
-        {str(k): str(v) for k, v in (replacements or {}).items()},
-        previous=previous)
+        root, str(path), str(template), joined, previous=previous)
 
 
 def board_issue(repo, title, body, marker, labels=()):
@@ -252,7 +538,7 @@ def _append_rel(root, owner: RecordHandle, file_value, source):
         raise Refusal(Gate("append-target-missing", str(exc), source)) from exc
 
 
-def append_row(root, owner: RecordHandle, inputs, source=""):
+def append_row(root, owner: RecordHandle, inputs, source="", list_join=None):
     """Append one fully supplied row to a uniquely selected table (RS1.6).
 
     The key tuple must be absent (insert), present with identical values
@@ -284,7 +570,13 @@ def append_row(root, owner: RecordHandle, inputs, source=""):
     row = {}
     for column in header:
         value = row_in[column]
-        if value is _MISSING or not isinstance(value, str):
+        if value is _MISSING:
+            raise Refusal(Gate("append-row-shape",
+                               f"append-row cell {column!r} must be text", source))
+        # Key columns stay scalar strings; only data cells take the join.
+        policy = None if column in key_columns else list_join
+        value = _format_scalar_sink(value, policy, f"append-row cell {column!r}", source)
+        if not isinstance(value, str):
             raise Refusal(Gate("append-row-shape",
                                f"append-row cell {column!r} must be text", source))
         try:
@@ -351,17 +643,17 @@ def append_row(root, owner: RecordHandle, inputs, source=""):
     return fx._file_effect(root, rel, "append-row", transform)
 
 
-def effect_for(name, *, root, workspace=None, bound, source=""):
+def effect_for(name, *, root, workspace=None, bound, source="", list_join=None):
     """Build the effect list for one admitted effect built-in."""
     if name == "set-field":
         if not _present(bound, "target", "field", "value"):
             raise ValueError("set-field requires target, field and value")
         return [set_field(root, bound["target"], bound["field"], bound["value"],
-                          source)]
+                          source, list_join)]
     if name == "update-row":
         if not _present(bound, "target", "values"):
             raise ValueError("update-row requires a row target and values")
-        return [update_row(root, bound["target"], bound["values"], source)]
+        return [update_row(root, bound["target"], bound["values"], source, list_join)]
     if name == "tick-row":
         if not _present(bound, "target"):
             raise ValueError("tick-row requires a row target")
@@ -369,17 +661,18 @@ def effect_for(name, *, root, workspace=None, bound, source=""):
         return [tick_row(root, bound["target"],
                          column=bound.get("column", "Progress"),
                          suffix=None if suffix is _MISSING else suffix,
-                         source=source)]
+                         source=source, list_join=list_join)]
     if name == "append-row":
         if not _present(bound, "owner", "header", "key_columns", "row"):
             raise ValueError("append-row requires owner, header, key_columns and row")
-        return [append_row(root, bound["owner"], bound, source)]
+        return [append_row(root, bound["owner"], bound, source, list_join)]
     if name == "record-template":
         if not _present(bound, "path", "template"):
             raise ValueError("record-template requires path and template")
         return [record_template(root, bound["path"], bound["template"],
                                 bound.get("replacements") or {},
-                                previous=bound.get("previous"))]
+                                previous=bound.get("previous"),
+                                list_join=list_join, source=source)]
     if name == "board-issue":
         return [board_issue(bound["repo"], bound["title"], bound["body"],
                             bound["marker"], labels=bound.get("labels") or ())]

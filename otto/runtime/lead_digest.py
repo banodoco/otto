@@ -1,0 +1,1021 @@
+"""``otto.runtime.lead_digest`` — the Lead's one check-in, at three zoom levels.
+
+``build_lead_digest`` rolls a window of *observations* into one digest: every
+ask and handoff on the monitored boards, the work that started and landed, the
+pulls opened/merged/closed, the cards those merges name, the commits, and the
+local supervisor's health — each with its counts.
+
+One tool, three zoom levels: the Lead sees the whole organisation; a lane
+orchestrator sees its lane; a project manager sees one project. ``lane`` /
+``project`` are **pure filters over the assembled digest**, so every zoom
+renders identically and is echoed under ``scope``.
+
+Core reads nothing: the caller supplies the boards, the comments, the pull
+requests and the supervisor record, exactly as it observed them. The module
+names no repository, workspace, board, owner handle or operator path, and
+nothing here writes. Standard library only (Python 3.11+).
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+__all__ = [
+    "SCHEMA_VERSION",
+    "DEFAULT_HOURS",
+    "DEFAULT_COMMENT_LIMIT",
+    "DEFAULT_PR_LIMIT",
+    "ASK_TYPES",
+    "INFORMATIONAL_TYPES",
+    "LEAD_TOKENS",
+    "PROSE_TYPE",
+    "OWNER_PROSE_TYPE",
+    "UNASSIGNED",
+    "SUMMARY_KEYS",
+    "DigestInputs",
+    "comment_entry",
+    "split_comments",
+    "task_buckets",
+    "merged_card_ids",
+    "fetch_pull_requests",
+    "read_dispatcher_health",
+    "registry_board_refs",
+    "lane_board_ref",
+    "scope_lane_board_refs",
+    "scope_lane_posts",
+    "scope_task_buckets",
+    "scope_pull_requests",
+    "scope_dispatcher",
+    "scope_owner_waits",
+    "scope_lane_projects",
+    "build_lead_digest",
+    "format_lead_digest_markdown",
+]
+
+SCHEMA_VERSION = 1
+
+#: The scheduled Lead check-in cadence, and the read caps.
+DEFAULT_HOURS = 3.0
+DEFAULT_COMMENT_LIMIT = 100
+DEFAULT_PR_LIMIT = 30
+
+#: A post of one of these types is an ask wherever it is addressed.
+ASK_TYPES: tuple[str, ...] = ("REQUEST", "ASK", "BLOCKED", "HOLD", "ESCALATION",
+                              "OWNER DECISION")
+#: Informational types: addressed *to* the Lead but reporting, not asking.
+INFORMATIONAL_TYPES: tuple[str, ...] = ("STATUS", "PROGRESS", "READY-PROOF",
+                                        "READY-REVIEW", "MERGED", "DONE", "INFO")
+#: Words in a ``to:`` value that make a post the Lead's or the owner's business.
+LEAD_TOKENS: tuple[str, ...] = ("lead", "owner")
+#: Types synthesised for comments with no RFC-822 header block.
+PROSE_TYPE = "PROSE"
+OWNER_PROSE_TYPE = "PROSE-OWNER"
+#: Bucket name for a task row whose path no record claims.
+UNASSIGNED = "unassigned"
+
+#: The exact ``summary`` key set — the digest's stable contract.
+SUMMARY_KEYS: tuple[str, ...] = (
+    "window_hours", "workspaces", "boards", "comments_in_window", "asks", "other",
+    "tasks_created", "tasks_started_or_updated", "tasks_completed", "cards_merged",
+    "commits", "waiting_on_owner", "urgent_signals", "prs_opened", "prs_merged",
+    "prs_closed", "prs_scanned", "prs_skipped", "dispatcher_lanes",
+    "dispatcher_cost_usd", "dispatcher_failing",
+)
+
+_MD_LINK_RE = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+_MD_EMPHASIS_RE = re.compile(r"\*\*|__|`")
+_WORD_RE = re.compile(r"[a-z0-9]+")
+_TYPE_SEP_RE = re.compile(r"[\s_-]+")
+_REPO_SLUG_RE = re.compile(r"^([^#]+)#(\d+)$")
+_MD_LEADER_RE = re.compile(r"^(?:[>\s]+|#{1,6}\s+)")
+_REPLY_ID_RE = re.compile(r"(?:issuecomment-|#)(\d{6,})")
+#: ``GH-2``, ``R1.7``, ``AW-3``, ``DS-12.3`` — a short upper-case prefix plus
+#: *either* a hyphenated number *or* a dotted sub-id. Requiring one of those two
+#: shapes keeps a bare service name (``EC2``, ``S3``) out of the card list.
+_CARD_ID_RE = re.compile(r"\b([A-Z]{1,4}(?:-\d{1,3}(?:\.\d{1,3})*|\d{1,3}\.\d{1,3}))\b")
+_ASK_KEYS = frozenset(_TYPE_SEP_RE.sub(" ", name) for name in ASK_TYPES)
+_INFORMATIONAL_KEYS = frozenset(_TYPE_SEP_RE.sub(" ", name) for name in INFORMATIONAL_TYPES)
+
+
+# --------------------------------------------------------------------------- #
+# Small helpers
+# --------------------------------------------------------------------------- #
+def _now(now: datetime | None = None) -> datetime:
+    """An aware UTC ``now``; naive inputs are assumed UTC."""
+    if now is None:
+        return datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        return now.replace(tzinfo=timezone.utc)
+    return now.astimezone(timezone.utc)
+
+
+def _parse_dt(value: Any) -> datetime | None:
+    """Parse a GitHub-style ISO-8601 timestamp (``Z`` or offset) or a datetime."""
+    if isinstance(value, datetime):
+        return _now(value)
+    if not isinstance(value, str) or not value.strip():
+        return None
+    text = value.strip()
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        moment = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    return _now(moment)
+
+
+def _iso(value: datetime | None) -> str | None:
+    return None if value is None else _now(value).isoformat()
+
+
+def _collapse(value: Any, limit: int = 200) -> str:
+    text = re.sub(r"\s+", " ", str(value or "")).strip()
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
+def _one_line(body: str, limit: int = 200) -> str:
+    """The first meaningful line of a board body, stripped of Markdown noise."""
+    for raw in (body or "").splitlines():
+        line = _MD_EMPHASIS_RE.sub("", _MD_LINK_RE.sub(r"\1", raw)).strip()
+        line = _MD_LEADER_RE.sub("", line).strip()
+        if line:
+            return line[:limit]
+    return ""
+
+
+def _type_key(value: Any) -> str:
+    """The comparison key for a board ``type:`` value, in the broker's space form."""
+    return _TYPE_SEP_RE.sub(" ", str(value or "")).strip().upper()
+
+
+def _normalize_type(value: Any) -> str:
+    """A board ``type:`` value as written, upper-cased (``owner-decision`` stays hyphenated)."""
+    return re.sub(r"\s+", " ", str(value or "")).strip().upper()
+
+
+def _tokens(value: Any) -> set[str]:
+    return set(_WORD_RE.findall(str(value or "").lower()))
+
+
+def _addressed_to(value: Any, tokens: Sequence[str]) -> bool:
+    """True when a ``to:`` value names a role/owner (``otto-lead``, ``owner``)."""
+    return bool(_tokens(value) & set(tokens))
+
+
+def _is_ask(msg_type: str, to_role: str) -> bool:
+    """A post is an ask if it requests action, or is addressed to Lead/Owner."""
+    key = _type_key(msg_type)
+    if key in _ASK_KEYS:
+        return True
+    if key in _INFORMATIONAL_KEYS:
+        return False
+    return _addressed_to(to_role, LEAD_TOKENS)
+
+
+def _comment_id(comment: Mapping[str, Any]) -> Any:
+    return comment.get("id")
+
+
+def _comment_author(comment: Mapping[str, Any]) -> str:
+    user = comment.get("user") or comment.get("author") or ""
+    if isinstance(user, Mapping):
+        return str(user.get("login") or "")
+    return str(user)
+
+
+def _comment_body(comment: Mapping[str, Any]) -> str:
+    value = comment.get("body")
+    return value if isinstance(value, str) else ""
+
+
+def _comment_time(comment: Mapping[str, Any]) -> datetime | None:
+    for key in ("created_at", "createdAt", "created", "submitted_at", "submittedAt"):
+        moment = _parse_dt(comment.get(key))
+        if moment is not None:
+            return moment
+    return None
+
+
+def _default_bot_check(comment: Mapping[str, Any]) -> bool:
+    """Is this comment a bot post? A workspace may inject its own test."""
+    login = _comment_author(comment)
+    return login.endswith("[bot]") or login.endswith("-bot")
+
+
+def _comment_url(board: str, comment_id: Any) -> str | None:
+    match = _REPO_SLUG_RE.match(str(board))
+    if not match or comment_id is None:
+        return None
+    return f"https://github.com/{match.group(1)}/issues/{match.group(2)}#issuecomment-{comment_id}"
+
+
+def _is_owner(author: str, owner_handle: str) -> bool:
+    handle = str(owner_handle or "").lstrip("@").lower()
+    return bool(handle) and author.strip().lower() == handle
+
+
+# --------------------------------------------------------------------------- #
+# Boards
+# --------------------------------------------------------------------------- #
+def registry_board_refs(registry: Mapping[str, Any] | None) -> list[str]:
+    """Every monitored board ref recorded in a workspace registry, de-duplicated.
+
+    Accepts refs as plain strings or as ``{"ref"|"board": …}`` mappings; a
+    ``sessions`` section is ignored (a session is not a monitored board).
+    """
+    if not isinstance(registry, Mapping):
+        return []
+    raw = registry.get("monitors") or registry.get("boards") or []
+    refs: list[str] = []
+    for entry in raw:
+        if isinstance(entry, Mapping):
+            ref = entry.get("ref") or entry.get("board")
+        else:
+            ref = entry
+        if ref and str(ref) not in refs:
+            refs.append(str(ref))
+    return refs
+
+
+def resolve_board_refs(workspace: Mapping[str, Any],
+                       registry: Mapping[str, Any] | None = None) -> list[str]:
+    """A workspace's boards: its own declaration, else its registry monitors."""
+    declared = list(workspace.get("boards") or [])
+    if declared:
+        return [str(ref) for ref in declared]
+    return registry_board_refs(registry)
+
+
+# --------------------------------------------------------------------------- #
+# Comment classification
+# --------------------------------------------------------------------------- #
+def comment_entry(
+    comment: Mapping[str, Any],
+    *,
+    board: str,
+    moment: datetime,
+    header_parser: Callable[[str], dict | None],
+    is_bot: Callable[[Mapping[str, Any]], bool] | None = None,
+    owner_handle: str = "",
+) -> dict[str, Any] | None:
+    """One comment → its digest entry (or ``None`` for bot/undated posts)."""
+    if comment is None:
+        return None
+    if is_bot is not None and is_bot(comment):
+        return None
+    posted = _comment_time(comment)
+    if posted is None:
+        return None
+    author = _comment_author(comment)
+    parsed = header_parser(_comment_body(comment))
+    entry: dict[str, Any] = {
+        "board": board,
+        "comment_id": _comment_id(comment),
+        "author": author,
+        "posted_at": _iso(posted),
+        "age_h": round((moment - posted).total_seconds() / 3600.0, 2),
+        "url": _comment_url(board, _comment_id(comment)),
+    }
+    if parsed is None:
+        entry.update({
+            "from": author,
+            "to": "",
+            "type": OWNER_PROSE_TYPE if _is_owner(author, owner_handle) else PROSE_TYPE,
+            "reply_to": None,
+            "message_id": "",
+            "structured": False,
+            "summary": _one_line(_comment_body(comment)),
+        })
+        entry["ask"] = _is_owner(author, owner_handle)
+        return entry
+    msg_type = _normalize_type(parsed.get("msg_type"))
+    to_role = str(parsed.get("to_role") or "")
+    entry.update({
+        "from": str(parsed.get("from_role") or author),
+        "to": to_role,
+        "type": msg_type,
+        "reply_to": parsed.get("reply_to"),
+        "message_id": str(parsed.get("message_id") or ""),
+        "structured": True,
+        "summary": _one_line(str(parsed.get("body") or "")),
+    })
+    entry["ask"] = _is_ask(msg_type, to_role)
+    return entry
+
+
+def split_comments(
+    board_comments: Mapping[str, Sequence[Mapping[str, Any]]],
+    *,
+    moment: datetime,
+    hours: float,
+    header_parser: Callable[[str], dict | None],
+    bot_check: Callable[[Mapping[str, Any]], bool],
+    owner_handle: str = "",
+) -> tuple[list[dict], list[dict], dict[str, int]]:
+    """``(asks, other, counts)`` for every comment created inside the window."""
+    asks: list[dict] = []
+    other: list[dict] = []
+    counts = {"comments_scanned": 0, "comments_in_window": 0, "asks": 0, "other": 0,
+              "prose": 0, "bots": 0}
+    for board, comments in board_comments.items():
+        for comment in comments or ():
+            counts["comments_scanned"] += 1
+            if bot_check(comment):
+                counts["bots"] += 1
+                continue
+            entry = comment_entry(comment, board=board, moment=moment,
+                                  header_parser=header_parser, is_bot=None,
+                                  owner_handle=owner_handle)
+            if entry is None:
+                continue
+            if entry["age_h"] > hours:
+                continue
+            counts["comments_in_window"] += 1
+            if not entry["structured"]:
+                counts["prose"] += 1
+            if entry.pop("ask"):
+                asks.append(entry)
+                counts["asks"] += 1
+            else:
+                other.append(entry)
+                counts["other"] += 1
+    asks.sort(key=lambda row: (row["age_h"], str(row["board"])))
+    other.sort(key=lambda row: (row["age_h"], str(row["board"])))
+    return asks, other, counts
+
+
+# --------------------------------------------------------------------------- #
+# Task rollup
+# --------------------------------------------------------------------------- #
+def task_buckets(workspace: Mapping[str, Any]) -> dict[str, Any]:
+    """Task rows bucketed by lane and project, from the caller's progress rollup.
+
+    ``workspace["git"]`` carries ``tasks_created`` / ``tasks_started_or_updated``
+    / ``tasks_completed``; ``workspace["hierarchy"]["by_id"]`` maps each project
+    to ``{release, lane}``, the join that keeps lane attribution identical to the
+    ``--group-by lane`` rollup.
+    """
+    git = workspace.get("git") or {}
+    by_id = ((workspace.get("hierarchy") or {}).get("by_id")) or {}
+    items: dict[str, list[dict]] = {"created": [], "started_or_updated": [], "completed": []}
+    lanes: dict[str, dict[str, int]] = {}
+    projects: dict[str, dict[str, int]] = {}
+    for field_name, key in (("created", "tasks_created"),
+                            ("started_or_updated", "tasks_started_or_updated"),
+                            ("completed", "tasks_completed")):
+        for row in git.get(key) or []:
+            project = str(row.get("project") or UNASSIGNED)
+            home = by_id.get(project) or {}
+            lane = str(home.get("lane") or UNASSIGNED)
+            items[field_name].append({
+                "id": row.get("id"),
+                "project": project,
+                "lane": lane,
+                "release": str(home.get("release") or UNASSIGNED),
+                "path": row.get("path"),
+                "kind": row.get("kind"),
+                "text": row.get("text"),
+            })
+            for bucket, name in ((lanes, lane), (projects, project)):
+                counter = bucket.setdefault(
+                    name, {"created": 0, "started_or_updated": 0, "completed": 0})
+                counter[field_name] += 1
+    return {
+        "counts": {name: len(rows) for name, rows in items.items()},
+        "by_lane": dict(sorted(lanes.items())),
+        "by_project": dict(sorted(projects.items())),
+        "items": items,
+    }
+
+
+# --------------------------------------------------------------------------- #
+# Commit / PR rollup
+# --------------------------------------------------------------------------- #
+def merged_card_ids(pull: Mapping[str, Any]) -> list[str]:
+    """The card ids named by the titles of the PRs merged inside the window.
+
+    ``tasks_completed`` counts rows a lane ticked; this answers the sharper
+    question — *which* cards actually landed — from the title, which is where a
+    card is written when a PR closes it. Newest first, de-duplicated.
+    """
+    found: list[str] = []
+    for row in pull.get("merged") or []:
+        for card in _CARD_ID_RE.findall(str(row.get("title") or "")):
+            if card not in found:
+                found.append(card)
+    return found
+
+
+def commit_rollup(pulls: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """The merge commits named by the window's merged/closed PRs, newest first."""
+    commits: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for pull in pulls:
+        repo = str(pull.get("repo") or "")
+        for bucket in ("merged", "closed"):
+            for row in pull.get(bucket) or []:
+                sha = str(row.get("merge_commit_sha") or row.get("merge_commit") or "")
+                key = f"{repo}:{sha}"
+                if not sha or key in seen:
+                    continue
+                seen.add(key)
+                commits.append({"repo": repo, "sha": sha, "number": row.get("number"),
+                                "title": row.get("title"), "url": row.get("url")})
+    return {"count": len(commits), "recent": commits[:20]}
+
+
+def _pull_row(pull: Mapping[str, Any]) -> dict[str, Any]:
+    user = pull.get("user") or {}
+    return {
+        "number": pull.get("number"),
+        "title": _collapse(pull.get("title"), 160),
+        "author": str((user or {}).get("login") or "") if isinstance(user, Mapping) else "",
+        "url": pull.get("html_url") or "",
+        "draft": bool(pull.get("draft")),
+        "head_ref": str((pull.get("head") or {}).get("ref") or "")
+        if isinstance(pull.get("head"), Mapping) else "",
+        "state": str(pull.get("state") or ""),
+        "created_at": pull.get("created_at"),
+        "merged_at": pull.get("merged_at"),
+        "closed_at": pull.get("closed_at"),
+        "updated_at": pull.get("updated_at"),
+        "merge_commit_sha": pull.get("merge_commit_sha"),
+    }
+
+
+def fetch_pull_requests(
+    client: Any,
+    repo: str,
+    *,
+    hours: float,
+    now: datetime | None = None,
+    limit: int = DEFAULT_PR_LIMIT,
+) -> dict[str, Any]:
+    """Pulls opened, merged or closed inside the window, newest first.
+
+    ``client`` is any object exposing ``get_json(path) -> list[dict]`` (an
+    ETag-cached reader in practice). A missing client, or a client error, is
+    recorded in place — "no movement" and "not read" must never look alike.
+    """
+    moment = _now(now)
+    start = moment - timedelta(hours=float(hours))
+    result: dict[str, Any] = {
+        "repo": repo,
+        "path": f"/repos/{repo}/pulls?state=all&sort=updated&direction=desc&per_page={int(limit)}",
+        "opened": [], "merged": [], "closed": [], "scanned": 0, "errors": [],
+    }
+    if client is None:
+        result["skipped"] = "no client"
+        return result
+    try:
+        data = client.get_json(result["path"])
+    except Exception as exc:  # noqa: BLE001 — one repo's failure never stops the digest
+        result["errors"].append(f"{type(exc).__name__}: {exc}")
+        return result
+    pulls = [p for p in (data or []) if isinstance(p, Mapping)]
+    result["scanned"] = len(pulls)
+    for pull in pulls:
+        row = _pull_row(pull)
+        opened = _parse_dt(row["created_at"])
+        merged = _parse_dt(row["merged_at"])
+        closed = _parse_dt(row["closed_at"])
+        if opened is not None and opened >= start:
+            row["age_h"] = round((moment - opened).total_seconds() / 3600.0, 2)
+            result["opened"].append(row)
+        if merged is not None and merged >= start:
+            result["merged"].append(
+                {**row, "age_h": round((moment - merged).total_seconds() / 3600.0, 2)})
+        elif closed is not None and closed >= start:
+            result["closed"].append(
+                {**row, "age_h": round((moment - closed).total_seconds() / 3600.0, 2)})
+    for bucket in ("opened", "merged", "closed"):
+        result[bucket].sort(key=lambda row: row.get("age_h") or 0.0)
+    return result
+
+
+# --------------------------------------------------------------------------- #
+# Supervisor / dispatcher health
+# --------------------------------------------------------------------------- #
+def read_dispatcher_health(path: Path | str | None = None) -> dict[str, Any]:
+    """A local supervisor's per-lane record, read-only.
+
+    ``path`` is caller-supplied; core names no operator path. The record carries
+    each lane's exit code, turns, exact ``cost.total`` USD and ``lastRunAt``.
+    An absent or unreadable path reports ``available: False`` — never an error.
+    """
+    report: dict[str, Any] = {
+        "available": False, "path": str(path) if path else None, "supervisor": None,
+        "lanes": [], "totals": {"lanes": 0, "turns": 0, "cost_usd": 0.0, "failing": []},
+        "capacity": None, "errors": [],
+    }
+    if not path:
+        return report
+    target = Path(path).expanduser()
+    if not target.is_file():
+        return report
+    try:
+        data = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        report["errors"].append(f"{type(exc).__name__}: {exc}")
+        return report
+    if not isinstance(data, dict):
+        report["errors"].append("supervisor record is not a JSON object")
+        return report
+
+    lanes = data.get("lanes") if isinstance(data.get("lanes"), dict) else {}
+    rows: list[dict[str, Any]] = []
+    for name, lane in lanes.items():
+        if not isinstance(lane, Mapping):
+            continue
+        cost = lane.get("cost") if isinstance(lane.get("cost"), Mapping) else {}
+        tokens = lane.get("tokens") if isinstance(lane.get("tokens"), Mapping) else {}
+        exit_code = lane.get("exitCode")
+        rows.append({
+            "lane": lane.get("lane") or name,
+            "board": lane.get("board"),
+            "release": lane.get("release"),
+            "role": lane.get("role"),
+            "model": lane.get("model"),
+            "exit_code": exit_code if isinstance(exit_code, int) else None,
+            "turns": lane.get("turns"),
+            "tokens_total": tokens.get("total"),
+            "cost_usd": float(cost.get("total") or 0.0),
+            "duration_sec": lane.get("durationSec"),
+            "last_run_at": lane.get("lastRunAt"),
+            "woken_at": lane.get("wokenAt"),
+            "dry_run": bool(lane.get("dryRun")),
+            "summary": _one_line(str(lane.get("stdoutTail") or ""), 180),
+        })
+    rows.sort(key=lambda row: str(row.get("lane")))
+    report.update({
+        "available": True,
+        "supervisor": {"pid": data.get("supervisorPid"),
+                       "updated_at": data.get("updatedAt"),
+                       "model": data.get("model")},
+        "lanes": rows,
+        "totals": {
+            "lanes": len(rows),
+            "turns": sum(row["turns"] or 0 for row in rows),
+            "cost_usd": sum(row["cost_usd"] for row in rows),
+            "failing": [row["lane"] for row in rows if row["exit_code"] not in (0, None)],
+        },
+        "capacity": data.get("capacity"),
+    })
+    return report
+
+
+# --------------------------------------------------------------------------- #
+# Zoom scoping (--lane / --project)
+#
+# Scoping is a pure filter over the assembled digest, so every zoom renders
+# identically.
+# --------------------------------------------------------------------------- #
+def lane_board_ref(dispatcher: Mapping[str, Any], lane: str | None) -> str | None:
+    """The board ref the dispatcher records for ``lane`` — never invented."""
+    if not lane:
+        return None
+    for row in dispatcher.get("lanes") or []:
+        if str(row.get("lane") or "") == lane and row.get("board"):
+            return str(row["board"])
+    return None
+
+
+def scope_lane_board_refs(refs: Sequence[str], *, lane_board: str | None,
+                          lead_board: str | None = None) -> list[str]:
+    """The lane's own board plus its lead board — nothing else.
+
+    With no recorded lane board the refs are left untouched (nothing can be
+    narrowed without inventing a board).
+    """
+    if not lane_board:
+        return list(refs)
+    kept = [ref for ref in refs if ref == lane_board or ref == lead_board]
+    return kept or [lane_board]
+
+
+def _on_board(row: Mapping[str, Any], ref: str | None) -> bool:
+    return bool(ref) and str(row.get("board") or "") == ref
+
+
+def _mentions_lane(row: Mapping[str, Any], lane: str | None) -> bool:
+    needle = str(lane or "").lower()
+    if not needle:
+        return False
+    hay = " ".join(str(row.get(key) or "")
+                   for key in ("from", "to", "summary", "board")).lower()
+    return needle in hay or needle.replace("-", " ") in hay
+
+
+def scope_lane_posts(asks: Sequence[dict], other: Sequence[dict], *, lane: str,
+                     lane_board: str | None) -> tuple[list[dict], list[dict]]:
+    """The lane's own-board posts, plus lead-board asks that name the lane."""
+    scoped_asks = [row for row in asks
+                   if _on_board(row, lane_board) or _mentions_lane(row, lane)]
+    scoped_other = [row for row in other if _on_board(row, lane_board)]
+    return scoped_asks, scoped_other
+
+
+def _keep_task(row: Mapping[str, Any], *, lane: str | None, project: str | None) -> bool:
+    if lane is not None and str(row.get("lane")) != lane:
+        return False
+    if project is not None and str(row.get("project")) != project:
+        return False
+    return True
+
+
+def scope_task_buckets(buckets: Mapping[str, Any], *, lane: str | None = None,
+                       project: str | None = None) -> dict[str, Any]:
+    """Filter task rows to the zoom and recompute the lane/project tallies."""
+    items = {
+        name: [row for row in (rows or []) if _keep_task(row, lane=lane, project=project)]
+        for name, rows in (buckets.get("items") or {}).items()
+    }
+    lanes: dict[str, dict[str, int]] = {}
+    projects: dict[str, dict[str, int]] = {}
+    for field_name, rows in items.items():
+        for row in rows:
+            for bucket, name in ((lanes, str(row.get("lane"))),
+                                 (projects, str(row.get("project")))):
+                counter = bucket.setdefault(
+                    name, {"created": 0, "started_or_updated": 0, "completed": 0})
+                counter[field_name] += 1
+    return {
+        "counts": {name: len(rows) for name, rows in items.items()},
+        "by_lane": dict(sorted(lanes.items())),
+        "by_project": dict(sorted(projects.items())),
+        "items": items,
+    }
+
+
+def _pull_in_scope(haystack: str, *, lane: str | None, lane_projects: Sequence[str],
+                   project: str | None) -> bool:
+    """A PR's ``head_ref``/title names the lane (or one of its projects), or the project."""
+    hay = str(haystack or "").lower()
+    if project is not None:
+        return str(project).lower() in hay
+    if lane is not None:
+        needle = str(lane).lower()
+        if f"{needle}/" in hay or needle in hay:
+            return True
+        return any(str(name).lower() in hay for name in lane_projects)
+    return True
+
+
+def scope_pull_requests(pulls: Sequence[Mapping[str, Any]], *, lane: str | None = None,
+                        lane_projects: Sequence[str] = (),
+                        project: str | None = None) -> list[dict[str, Any]]:
+    """Filter each repo's opened/merged/closed lists to the zoom."""
+    if lane is None and project is None:
+        return [dict(pull) for pull in pulls]
+    scoped: list[dict[str, Any]] = []
+    for pull in pulls:
+        row = dict(pull)
+        for bucket in ("opened", "merged", "closed"):
+            row[bucket] = [
+                item for item in (pull.get(bucket) or [])
+                if _pull_in_scope(f"{item.get('head_ref') or ''} {item.get('title') or ''}",
+                                  lane=lane, lane_projects=lane_projects, project=project)
+            ]
+        scoped.append(row)
+    return scoped
+
+
+def scope_dispatcher(dispatcher: Mapping[str, Any], lane: str | None) -> dict[str, Any]:
+    """One lane's dispatcher row with its totals recomputed."""
+    scoped = dict(dispatcher)
+    if not lane:
+        return scoped
+    rows = [row for row in dispatcher.get("lanes") or [] if str(row.get("lane")) == lane]
+    scoped["lanes"] = rows
+    scoped["totals"] = {
+        "lanes": len(rows),
+        "turns": sum(row.get("turns") or 0 for row in rows),
+        "cost_usd": sum(float(row.get("cost_usd") or 0.0) for row in rows),
+        "failing": [row["lane"] for row in rows if row.get("exit_code") not in (0, None)],
+    }
+    return scoped
+
+
+def scope_owner_waits(rows: Sequence[Mapping[str, Any]],
+                      project: str | None) -> list[dict[str, Any]]:
+    """Owner-waits whose record path lies in ``project``'s folder."""
+    if not project:
+        return [dict(row) for row in rows]
+    needle = str(project)
+    return [dict(row) for row in rows if needle in str(row.get("path") or "")]
+
+
+def scope_lane_projects(workspace: Mapping[str, Any], lane: str | None) -> set[str]:
+    """Every project the workspace's hierarchy assigns to ``lane``."""
+    if not lane:
+        return set()
+    by_id = ((workspace.get("hierarchy") or {}).get("by_id")) or {}
+    return {str(project) for project, home in by_id.items()
+            if str((home or {}).get("lane") or "") == lane}
+
+
+# --------------------------------------------------------------------------- #
+# The digest
+# --------------------------------------------------------------------------- #
+@dataclass(frozen=True)
+class DigestInputs:
+    """Everything the digest reads — supplied by the caller, never fetched here."""
+
+    workspaces: Sequence[Mapping[str, Any]] = ()
+    board_comments: Mapping[str, Sequence[Mapping[str, Any]]] = field(default_factory=dict)
+    pull_requests: Sequence[Mapping[str, Any]] = ()
+    dispatcher: Mapping[str, Any] = field(default_factory=dict)
+    registry: Mapping[str, Any] | None = None
+
+
+def _count_by(rows: Sequence[Mapping[str, Any]], field_name: str) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for row in rows:
+        key = str(row.get(field_name) or "")
+        counts[key] = counts.get(key, 0) + 1
+    return dict(sorted(counts.items()))
+
+
+def build_lead_digest(
+    inputs: DigestInputs | None = None,
+    *,
+    hours: float = DEFAULT_HOURS,
+    now: datetime | None = None,
+    lane: str | None = None,
+    project: str | None = None,
+    owner_handle: str = "",
+    header_parser: Callable[[str], dict | None],
+    bot_check: Callable[[Mapping[str, Any]], bool] | None = None,
+) -> dict[str, Any]:
+    """One Lead check-in over ``hours``, at the organisation, lane or project zoom.
+
+    ``lane`` keeps one lane's board, tasks, PRs and dispatcher row (plus the
+    lead board's asks that name the lane); ``project`` keeps one project's
+    tasks, PRs and owner-waits. The zoom is echoed under ``scope`` and in the
+    Markdown heading.
+    """
+    inputs = inputs or DigestInputs()
+    moment = _now(now)
+    window_start = moment - timedelta(hours=float(hours))
+    warnings: list[str] = []
+    checks = bot_check or _default_bot_check
+
+    dispatcher = dict(inputs.dispatcher or {})
+    lane_board = lane_board_ref(dispatcher, lane)
+
+    comments_by_ref = {str(ref): list(rows or [])
+                       for ref, rows in (inputs.board_comments or {}).items()}
+    pull_by_repo = {str(pull.get("repo") or ""): dict(pull) for pull in inputs.pull_requests}
+
+    workspace_reports: list[dict[str, Any]] = []
+    specs: list[dict[str, Any]] = []
+    for workspace in inputs.workspaces:
+        refs = resolve_board_refs(workspace, inputs.registry)
+        if lane and lane_board:
+            refs = scope_lane_board_refs(refs, lane_board=lane_board,
+                                        lead_board=str(workspace.get("lead_board") or "") or None)
+        spec = {"name": workspace.get("name"), "repo": workspace.get("repo"), "boards": refs}
+        specs.append(spec)
+        per_board = {ref: comments_by_ref.get(ref, []) for ref in refs}
+        asks, other, counts = split_comments(per_board, moment=moment, hours=float(hours),
+                                            header_parser=header_parser, bot_check=checks,
+                                            owner_handle=owner_handle)
+        if lane:
+            asks, other = scope_lane_posts(asks, other, lane=lane, lane_board=lane_board)
+            counts["asks"] = len(asks)
+            counts["other"] = len(other)
+        by_type: dict[str, int] = {}
+        for row in asks:
+            by_type[row["type"]] = by_type.get(row["type"], 0) + 1
+        other_by_type: dict[str, int] = {}
+        for row in other:
+            other_by_type[row["type"]] = other_by_type.get(row["type"], 0) + 1
+        counts["boards"] = len(refs)
+        counts["by_type"] = dict(sorted(by_type.items()))
+        workspace_reports.append({
+            "name": workspace.get("name"),
+            "repo": workspace.get("repo"),
+            "boards": refs,
+            "counts": counts,
+            "asks": asks,
+            "other": other,
+            "asks_by_board": _count_by(asks, "board"),
+            "asks_by_type": dict(sorted(by_type.items())),
+            "other_by_board": _count_by(other, "board"),
+            "other_by_type": dict(sorted(other_by_type.items())),
+            "tasks": scope_task_buckets(task_buckets(workspace), lane=lane, project=project),
+            "owner_waits": scope_owner_waits(workspace.get("waiting_on_owner") or [], project),
+            "signals": [signal for signal in (workspace.get("signals") or [])
+                        if signal.get("severity") == "urgent"
+                        or signal.get("kind") == "owner-wait"],
+        })
+
+    pulls: list[dict[str, Any]] = []
+    for spec in specs:
+        repo = str(spec.get("repo") or "")
+        if not repo:
+            continue
+        pulled = pull_by_repo.get(repo)
+        if pulled is None:
+            pulled = {"repo": repo, "path": None, "opened": [], "merged": [], "closed": [],
+                      "scanned": 0, "skipped": "not supplied"}
+        pulls.append(pulled)
+        warnings.extend(f"{repo}: {err}" for err in pulled.get("errors") or [])
+
+    lane_projects: set[str] = set()
+    if lane:
+        for workspace in inputs.workspaces:
+            lane_projects |= scope_lane_projects(workspace, lane)
+        pulls = scope_pull_requests(pulls, lane=lane, lane_projects=sorted(lane_projects))
+    elif project:
+        pulls = scope_pull_requests(pulls, project=project)
+
+    cards_by_repo = {str(pull.get("repo") or ""): merged_card_ids(pull) for pull in pulls}
+    for workspace_report in workspace_reports:
+        workspace_report["cards_merged"] = cards_by_repo.get(
+            str(workspace_report.get("repo") or ""), [])
+    cards_merged: list[str] = []
+    for pull in pulls:
+        for card in merged_card_ids(pull):
+            if card not in cards_merged:
+                cards_merged.append(card)
+
+    dispatcher = scope_dispatcher(dispatcher, lane)
+    commits = commit_rollup(pulls)
+    summary = {
+        "window_hours": float(hours),
+        "workspaces": len(workspace_reports),
+        "boards": sum(row["counts"]["boards"] for row in workspace_reports),
+        "comments_in_window": sum(row["counts"]["comments_in_window"]
+                                  for row in workspace_reports),
+        "asks": sum(row["counts"]["asks"] for row in workspace_reports),
+        "other": sum(row["counts"]["other"] for row in workspace_reports),
+        "tasks_created": sum(row["tasks"]["counts"]["created"] for row in workspace_reports),
+        "tasks_started_or_updated": sum(row["tasks"]["counts"]["started_or_updated"]
+                                        for row in workspace_reports),
+        "tasks_completed": sum(row["tasks"]["counts"]["completed"] for row in workspace_reports),
+        # The card ids the merged PR titles name — the evidence behind
+        # ``tasks_completed``, which only counts rows a lane ticked.
+        "cards_merged": cards_merged,
+        "commits": commits["count"],
+        "waiting_on_owner": sum(len(row["owner_waits"]) for row in workspace_reports),
+        "urgent_signals": sum(1 for row in workspace_reports
+                              for signal in row["signals"]
+                              if signal.get("severity") == "urgent"),
+        "prs_opened": sum(len(pull.get("opened") or []) for pull in pulls),
+        "prs_merged": sum(len(pull.get("merged") or []) for pull in pulls),
+        "prs_closed": sum(len(pull.get("closed") or []) for pull in pulls),
+        "prs_scanned": sum(int(pull.get("scanned") or 0) for pull in pulls),
+        "prs_skipped": bool(pulls) and all(pull.get("skipped") for pull in pulls),
+        "dispatcher_lanes": (dispatcher.get("totals") or {}).get("lanes", 0),
+        "dispatcher_cost_usd": (dispatcher.get("totals") or {}).get("cost_usd", 0.0),
+        "dispatcher_failing": list((dispatcher.get("totals") or {}).get("failing") or []),
+    }
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "kind": "lead-digest",
+        "as_of": _iso(moment),
+        "window_hours": float(hours),
+        "window_start": _iso(window_start),
+        "scope": {"lane": lane, "project": project},
+        "owner": owner_handle,
+        "workspaces": workspace_reports,
+        "pull_requests": pulls,
+        "commits": commits,
+        "dispatcher": dispatcher,
+        "summary": summary,
+        "warnings": warnings,
+    }
+
+
+# --------------------------------------------------------------------------- #
+# Markdown
+# --------------------------------------------------------------------------- #
+def _board_number(ref: str) -> str:
+    match = _REPO_SLUG_RE.match(str(ref))
+    return f"#{match.group(2)}" if match else str(ref or "")
+
+
+def _ask_line(row: Mapping[str, Any]) -> str:
+    reply = ""
+    if row.get("reply_to"):
+        tail = _REPLY_ID_RE.search(str(row["reply_to"]))
+        reply = f" · ↳ `{tail.group(1) if tail else _collapse(row['reply_to'], 40)}`"
+    return (f"- **{_board_number(str(row.get('board')))}** `{row.get('comment_id')}` · "
+            f"{row.get('age_h')}h · **{row.get('type')}** · "
+            f"{_collapse(row.get('from'), 48) or '?'} → {_collapse(row.get('to'), 48) or '—'}"
+            f"{reply} — {row.get('summary') or '(no body)'}")
+
+
+def _task_table(rows: Mapping[str, Mapping[str, int]], heading: str,
+                limit: int | None = None) -> list[str]:
+    items = sorted(rows.items(), key=lambda item: sum(item[1].values()), reverse=True)
+    if limit is not None:
+        items = items[:limit]
+    lines = [f"| {heading} | Created | Started/Updated | Completed |", "|---|---|---|---|"]
+    for name, counts in items:
+        lines.append(f"| {name} | {counts.get('created', 0)} | "
+                     f"{counts.get('started_or_updated', 0)} | {counts.get('completed', 0)} |")
+    return lines
+
+
+def _dispatcher_lines(dispatcher: Mapping[str, Any]) -> list[str]:
+    if not dispatcher.get("available"):
+        return [f"_(no supervisor record at `{dispatcher.get('path')}`)_"]
+    supervisor = dispatcher.get("supervisor") or {}
+    totals = dispatcher.get("totals") or {}
+    lines = [
+        f"- supervisor record updated **{supervisor.get('updated_at') or '—'}** · pid "
+        f"`{supervisor.get('pid')}` · {totals.get('lanes', 0)} lanes · "
+        f"**${float(totals.get('cost_usd') or 0.0):.4f}** total · "
+        f"{totals.get('turns', 0)} turns",
+    ]
+    if totals.get("failing"):
+        lines.append(f"- **failing lanes:** {', '.join(str(name) for name in totals['failing'])}")
+    lines.extend(["", "| Lane | Exit | Turns | Cost USD | Last run | Board |",
+                  "|---|---|---|---|---|---|"])
+    for lane in dispatcher.get("lanes") or []:
+        exit_code = lane.get("exit_code")
+        mark = "—" if exit_code is None else str(exit_code)
+        turns = lane.get("turns") if lane.get("turns") is not None else "—"
+        lines.append(f"| {lane.get('lane')} | {mark} | {turns} | "
+                     f"{float(lane.get('cost_usd') or 0.0):.4f} | "
+                     f"{lane.get('last_run_at') or '—'} | "
+                     f"{_board_number(str(lane.get('board') or '')) or '—'} |")
+    return lines
+
+
+def format_lead_digest_markdown(report: Mapping[str, Any]) -> str:
+    """Render the digest as the Lead's check-in briefing.
+
+    The heading carries the zoom — ``organisation``, ``organisation /
+    lane:<name>`` or ``organisation / project:<name>`` — so the Lead, a lane
+    orchestrator and a project manager all read the same tool at three zoom
+    levels.
+    """
+    summary = report.get("summary") or {}
+    workspaces = report.get("workspaces") or []
+    names = ", ".join(str(row.get("name")) for row in workspaces) or "—"
+    scope = report.get("scope") or {}
+    if scope.get("lane"):
+        names = f"{names} / lane:{scope['lane']}"
+    elif scope.get("project"):
+        names = f"{names} / project:{scope['project']}"
+    lines = [
+        f"# Lead digest — {names}",
+        "",
+        f"_{report.get('as_of') or '—'} · window {report.get('window_hours')}h · "
+        f"owner {report.get('owner') or '—'}_",
+        "",
+        "## Summary",
+        "",
+        f"- **{summary.get('asks', 0)}** asks · {summary.get('other', 0)} informational posts · "
+        f"{summary.get('comments_in_window', 0)} comments in window",
+        f"- tasks: **{summary.get('tasks_created', 0)}** created · "
+        f"{summary.get('tasks_started_or_updated', 0)} started/updated · "
+        f"**{summary.get('tasks_completed', 0)}** completed",
+        f"- pulls: {summary.get('prs_opened', 0)} opened · "
+        f"**{summary.get('prs_merged', 0)}** merged · {summary.get('prs_closed', 0)} closed · "
+        f"{summary.get('commits', 0)} commits",
+        f"- cards merged: {', '.join(summary.get('cards_merged') or []) or '—'}",
+        f"- waiting on owner: **{summary.get('waiting_on_owner', 0)}** · "
+        f"urgent signals: **{summary.get('urgent_signals', 0)}**",
+        f"- dispatcher: {summary.get('dispatcher_lanes', 0)} lanes · "
+        f"${float(summary.get('dispatcher_cost_usd') or 0.0):.4f} · "
+        f"failing {', '.join(summary.get('dispatcher_failing') or []) or '—'}",
+        "",
+    ]
+    for workspace in workspaces:
+        lines.extend([f"## {workspace.get('name') or '(unnamed)'} — {workspace.get('repo') or '—'}",
+                      ""])
+        counts = workspace.get("counts") or {}
+        lines.append(f"- boards: {', '.join(workspace.get('boards') or []) or '—'} · "
+                     f"{counts.get('comments_in_window', 0)} comments in window · "
+                     f"{counts.get('asks', 0)} asks")
+        asks = workspace.get("asks") or []
+        if asks:
+            lines.extend(["", "### Asks", ""])
+            lines.extend(_ask_line(row) for row in asks)
+        tasks = workspace.get("tasks") or {}
+        if tasks.get("by_lane"):
+            lines.extend(["", "### Tasks by lane", ""])
+            lines.extend(_task_table(tasks["by_lane"], "Lane"))
+        if tasks.get("by_project"):
+            lines.extend(["", "### Tasks by project", ""])
+            lines.extend(_task_table(tasks["by_project"], "Project", limit=12))
+        if workspace.get("cards_merged"):
+            lines.extend(["", f"**Cards merged:** {', '.join(workspace['cards_merged'])}"])
+        lines.append("")
+    lines.extend(["## Dispatcher", ""])
+    lines.extend(_dispatcher_lines(report.get("dispatcher") or {}))
+    if report.get("warnings"):
+        lines.extend(["", "## Warnings", ""])
+        lines.extend(f"- {warning}" for warning in report["warnings"])
+    return "\n".join(lines).rstrip() + "\n"

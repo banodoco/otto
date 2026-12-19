@@ -47,6 +47,30 @@ _DEFAULT_PATHS = {
 }
 _RESERVED_PATHS = frozenset((*_DEFAULT_PATHS, "pack_templates"))
 
+# Runtime declaration (C8). A workspace declares *what* runtime it needs and an
+# operator declares *where* work runs; nothing here names a cloud account, ARN,
+# endpoint or host, so a checkout stays publishable. The capability vocabulary
+# is the one schema an image layer is validated against
+# (`deploy/aws/image/image.py`), never a second list.
+DEFAULT_ISOLATION = "dedicated"
+RUNTIME_ISOLATIONS = ("dedicated", "shared")
+DEFAULT_CHECK_IN = "3h"
+RUNTIME_CAPABILITIES = (
+    "browser",
+    "docker",
+    "gpu",
+    "network",
+    "ssm-agent",
+)
+_DURATION = re.compile(r"^[1-9]\d*[smhd]$")
+_PRIVILEGE = ("sudo", "doas", "su", "pkexec")
+
+
+def runtime_capability_schema() -> frozenset[str]:
+    """The capability vocabulary every runtime or image layer is checked against."""
+
+    return frozenset(RUNTIME_CAPABILITIES)
+
 
 @dataclass(frozen=True)
 class DeclarationSourceMap:
@@ -364,11 +388,33 @@ class TransitionRegistration:
     register: str | None = None
     directory: str | None = None
     rules: str | None = None
+    packaged: str | None = None
 
 
 @dataclass(frozen=True)
 class DispatchRegistration:
     manifest: str
+
+
+@dataclass(frozen=True)
+class RuntimeConfig:
+    """What runtime a workspace needs, with no cloud identifier in it.
+
+    A workspace that declares no ``[runtime]`` block resolves these defaults
+    locally; only an operator profile can move the work elsewhere.
+    """
+
+    isolation: str = DEFAULT_ISOLATION
+    capabilities: tuple[str, ...] = ()
+    git_lfs: bool = False
+    setup_cmd: str | None = None
+
+
+@dataclass(frozen=True)
+class OrchestrationConfig:
+    """How often a lane is expected to check in."""
+
+    check_in: str = DEFAULT_CHECK_IN
 
 
 @dataclass(frozen=True)
@@ -397,6 +443,11 @@ class WorkspaceConfig:
     dispatch: DispatchRegistration | None = None
     organisation: OrganisationSelection | None = None
     settings: Mapping[str, EffectiveSetting] = field(default_factory=lambda: MappingProxyType({}))
+    # The workspace's runtime need and its expected cadence (C8). Both are
+    # declarative and cloud-free; the operator's host profile selects where
+    # the work actually runs.
+    runtime: RuntimeConfig = field(default_factory=RuntimeConfig)
+    orchestration: OrchestrationConfig = field(default_factory=OrchestrationConfig)
 
     def __post_init__(self):
         if self.issue_inventory is not None:
@@ -486,6 +537,14 @@ class Workspace:
     @property
     def relation_kinds(self) -> tuple[Mapping, ...]:
         return self.config.relation_kinds
+
+    @property
+    def runtime(self) -> RuntimeConfig:
+        return self.config.runtime
+
+    @property
+    def orchestration(self) -> OrchestrationConfig:
+        return self.config.orchestration
 
     @property
     def issue_repository(self) -> str | None:
@@ -624,6 +683,23 @@ def _directory(root: Path, path: Path, *, required: bool,
         raise _read_error(source, key, path.relative_to(root).as_posix(), exc) from exc
 
 
+def organisation_default_kinds(bundle) -> frozenset[str]:
+    """Compact kinds an organisation's own declaration fragments supply.
+
+    These are defaults, not authored policy: an explicit ``[[record_kinds]]``
+    schema in the workspace replaces them atomically.
+    """
+    names: set[str] = set()
+    for fragment in bundle.entry.declarations:
+        text = bundle.contents.get(fragment)
+        if text is None:
+            continue
+        kinds = tomllib.loads(text).get("kinds")
+        if isinstance(kinds, dict):
+            names.update(kinds)
+    return frozenset(names)
+
+
 class _Validator:
     def __init__(self, root: Path, data: dict, source: DeclarationSourceMap):
         self.root, self.data, self.source = root, data, source
@@ -692,15 +768,27 @@ class _Validator:
         return _inside(self.root, self.root / value, source=self.source,
                        key=key, label=label, output=output)
 
-    def compact_kinds(self, data: dict) -> dict:
+    def compact_kinds(self, data: dict, *, inherited: frozenset[str] = frozenset()) -> dict:
         """Expand the compact spelling once, before the existing validators.
 
         Retain authored locations for every derived field. Neither discovery
         nor downstream consumers need a second record or identity model.
+
+        ``inherited`` names the compact kinds an organisation's own declaration
+        fragments supply as defaults. Adopting such an organisation while
+        keeping an explicit legacy ``[[record_kinds]]`` + ``[ids.*]`` schema
+        replaces those defaults atomically: the explicit schema wins instead of
+        failing as a mixed dialect. A compact kind the workspace authors itself
+        beside an explicit schema is still refused.
         """
         if "kinds" not in data:
             return data
         raw = self.table(data["kinds"], ("kinds",))
+        explicit = "record_kinds" in data and "ids" in data
+        if explicit and set(raw) and set(raw) <= inherited:
+            # Drop the inherited defaults as one unit, with the ids and paths
+            # entries derived from them; the explicit schema stands alone.
+            return {key: value for key, value in data.items() if key != "kinds"}
         for legacy in ("record_kinds", "ids"):
             if legacy in data:
                 self.fail((legacy,), f"kinds cannot be combined with {legacy}")
@@ -1030,6 +1118,65 @@ class _Validator:
             self.fail(key + ("overrides",), str(exc))
         return bundle, settings
 
+    def overlay_bindings(self, raw, bundle, source_root: Path):
+        """Named additive overlays over known upstream guidance documents.
+
+        An overlay appends workspace guidance to one packaged document. It is
+        additive by construction, so it never consumes the narrow
+        ``replaceable`` whitelist, and its target must be a document the
+        installed catalogue actually ships: a target that disappeared with a
+        pin (an orphan) is refused instead of silently composing nothing.
+
+        ``source_root`` is the guidance tree: an overlay source is a fragment,
+        not a discovered document, so keeping it outside avoids a second
+        identity for the same bytes.
+        """
+        table = self.table(raw, ("guidance", "overlays"))
+        shipped = None
+        if bundle is not None:
+            shipped = {relative[len("guidance/"):-len(".md")] for relative in bundle.contents
+                       if relative.startswith("guidance/") and relative.endswith(".md")}
+        bindings = []
+        for name, value in table.items():
+            key = ("guidance", "overlays", name)
+            if not _NAME.fullmatch(name):
+                self.fail(key, f"invalid overlay name {name!r}; expected lowercase kebab-case")
+            entry = self.table(value, key, {"target", "source"}, ("target", "source"))
+            target = self.string(entry["target"], key + ("target",))
+            relative = target[len("otto:"):] if target.startswith("otto:") else ""
+            if relative.endswith(".md"):
+                relative = relative[:-len(".md")]
+            parts = Path(relative).parts
+            if not relative or not all(_NAME.fullmatch(part) for part in parts):
+                self.fail(key + ("target",),
+                          f"overlay {name!r} must target a packaged guidance document "
+                          "ID such as 'otto:workstreams/plan'")
+            if shipped is not None:
+                if relative not in shipped:
+                    self.fail(key + ("target",),
+                              f"overlay {name!r} is an orphan: {target!r} is not shipped by "
+                              f"organisation {bundle.selection.name!r}@{bundle.selection.version}")
+            else:
+                self.upstream_document(relative, key + ("target",), name)
+            source = self.path(entry["source"], key + ("source",), allow_dot=False)
+            if source.suffix != ".md" or source.is_symlink() or not source.is_file():
+                self.fail(key + ("source",),
+                          f"overlay {name!r} source must be an authored Markdown file")
+            if source.is_relative_to(source_root):
+                self.fail(key + ("source",),
+                          f"overlay {name!r} source must sit outside the guidance source root "
+                          f"{source_root.name!r}: it is a fragment, not a document")
+            bindings.append((name, target, Path(self.string(entry["source"], key + ("source",))).as_posix()))
+        return tuple(sorted(bindings))
+
+    def upstream_document(self, relative: str, key: KeyPath, name: str) -> None:
+        """Prove a packaged guidance document exists without a catalogue entry."""
+        from .templates import PACKAGE_ROOT
+
+        candidate = PACKAGE_ROOT / "guidance" / f"{relative}.md"
+        if candidate.is_symlink() or not candidate.is_file():
+            self.fail(key, f"overlay {name!r} is an orphan: 'otto:{relative}' is not shipped")
+
     def export_name(self, value, key: KeyPath) -> str:
         name = self.string(value, key, nonempty=False)
         if not name.isidentifier() or keyword.iskeyword(name):
@@ -1056,7 +1203,8 @@ class _Validator:
                     self.fail(key, "adapter record kinds require adapters.module and adapters.records")
                 transition_raw = data.get("transitions") if isinstance(data.get("transitions"), dict) else {}
                 needs_adapter = (isinstance(transition_raw, dict)
-                                 and any(name in transition_raw for name in ("register", "rules")))
+                                 and ("register" in transition_raw
+                                      or _adapter_rules_name(transition_raw) is not None))
                 if (any(name in raw for name in ("records", "tables", "grandfather"))
                         or "checks" in data or "views" in data or needs_adapter):
                     self.fail(key, "registrations require adapters.module")
@@ -1100,8 +1248,7 @@ class _Validator:
                         if "register" in raw else None)
             if register is not None and not adapters:
                 self.fail(key + ("register",), "registrations require adapters.module")
-            rules = (self.export_name(raw["rules"], key + ("rules",))
-                     if "rules" in raw else None)
+            rules, packaged = _rules_registration(self, raw, key)
             if rules is not None and not adapters:
                 self.fail(key + ("rules",), "registrations require adapters.module")
             directory = None
@@ -1110,7 +1257,7 @@ class _Validator:
                 self.path(authored, key + ("directory",), allow_dot=False)
                 parts = [part for part in authored.split("/") if part not in {"", "."}]
                 directory = "/".join(parts)
-            transitions = TransitionRegistration(register, directory, rules)
+            transitions = TransitionRegistration(register, directory, rules, packaged)
         return adapters, adapter_path, checks, views, transitions
 
     def paths(self, raw, kinds):
@@ -1323,7 +1470,8 @@ class _Validator:
         data = self.table(self.data, (), {
             "version", "otto", "workspace", "paths", "ids", "record_kinds", "kinds",
             "relation_kinds", "adapters", "checks", "views", "transitions", "skills", "link_anchors",
-            "issues", "boards", "check_policies", "guidance", "delivery", "dispatch", "organisation"},
+            "issues", "boards", "check_policies", "guidance", "delivery", "dispatch", "organisation",
+            "runtime", "orchestration"},
             ("version", "workspace"))
         if type(data["version"]) is not int:
             self.fail(("version",), "version must be an integer")
@@ -1342,20 +1490,24 @@ class _Validator:
                       "skill namespace must be lowercase kebab-case with a trailing hyphen")
         pin = self.pin(data["otto"]) if "otto" in data else None
         organisation, settings = None, MappingProxyType({})
+        inherited_kinds: frozenset[str] = frozenset()
         if "organisation" in data:
             bundle, settings = self.organisation(data["organisation"], bundle)
             organisation = bundle.selection
-        data = self.compact_kinds(data)
+            inherited_kinds = organisation_default_kinds(bundle)
+        data = self.compact_kinds(data, inherited=inherited_kinds)
         kinds = self.records(data.get("record_kinds", []))
         ids = self.ids(data.get("ids", {}), kinds)
         paths, authored = self.paths(data.get("paths", {}), kinds)
         relations = self.relations(data.get("relation_kinds", []))
         adapters, adapter_path, checks, views, transitions = self.registrations(kinds)
         skills = self.skills(data.get("skills", {}), namespace, paths)
-        guidance = self.table(data.get("guidance", {}), ("guidance",), {"replacements"})
+        guidance = self.table(data.get("guidance", {}), ("guidance",), {"replacements", "overlays"})
         replacements = self.table(guidance.get("replacements", {}), ("guidance", "replacements"))
         pairs = tuple((source, self.string(target, ("guidance", "replacements", source)))
                       for source, target in replacements.items())
+        overlays = self.overlay_bindings(guidance.get("overlays", {}),
+                                         bundle if organisation else None, paths["agent"])
         if organisation:
             for source, target in pairs:
                 if source not in bundle.entry.replaceable:
@@ -1363,7 +1515,7 @@ class _Validator:
                               f"organisation {organisation.name!r} does not allow replacing {source!r}")
             if len({target for _, target in pairs}) != len(pairs):
                 self.fail(("guidance", "replacements"), "ambiguous guidance replacement")
-        skills = replace(skills, workspace_name=name, replacements=pairs,
+        skills = replace(skills, workspace_name=name, replacements=pairs, overlays=overlays,
                          declared_pin=(pin.commit, pin.tag) if pin else None)
         pattern = self.link_anchor_target_pattern()
         self.bind_field_references(kinds, relations)
@@ -1378,16 +1530,79 @@ class _Validator:
                                  check_policies=self.check_policies(), transitions=transitions,
                                  issue_repository=issue_repository,
                                  issue_inventory=issue_inventory,
+                                 runtime=self.runtime_declaration(data.get("runtime", {})),
+                                 orchestration=self.orchestration_declaration(
+                                     data.get("orchestration", {})),
                                  dispatch=self.dispatch_registration(data["dispatch"], transitions)
                                  if "dispatch" in data else None)
         return config, authored, adapter_path
+
+    def runtime_declaration(self, raw) -> RuntimeConfig:
+        """Read the optional declarative ``[runtime]`` block.
+
+        The block carries no cloud identifier: it names the isolation, the
+        capability layers the workspace needs, whether it clones large files and
+        one unprivileged setup command. A workspace without the block resolves
+        the documented defaults locally.
+        """
+
+        key = ("runtime",)
+        table = self.table(raw, key, {"isolation", "capabilities", "git_lfs", "setup_cmd"})
+        isolation = DEFAULT_ISOLATION
+        if "isolation" in table:
+            isolation = self.string(table["isolation"], key + ("isolation",))
+            if isolation not in RUNTIME_ISOLATIONS:
+                self.fail(key + ("isolation",),
+                          "isolation must be " + " or ".join(RUNTIME_ISOLATIONS))
+        capabilities: tuple[str, ...] = ()
+        if "capabilities" in table:
+            location = key + ("capabilities",)
+            capabilities = self.strings(table["capabilities"], location)
+            schema = runtime_capability_schema()
+            seen: set[str] = set()
+            for index, capability in enumerate(capabilities):
+                if capability not in schema:
+                    self.fail(location + (index,),
+                              f"unknown capability {capability!r}; expected one of "
+                              + ", ".join(sorted(schema)))
+                if capability in seen:
+                    self.fail(location + (index,), f"duplicate capability {capability!r}")
+                seen.add(capability)
+        git_lfs = False
+        if "git_lfs" in table:
+            git_lfs = self.boolean(table["git_lfs"], key + ("git_lfs",))
+        setup_cmd = None
+        if "setup_cmd" in table:
+            location = key + ("setup_cmd",)
+            setup_cmd = self.string(table["setup_cmd"], location)
+            if "\n" in setup_cmd or "\r" in setup_cmd:
+                self.fail(location, "runtime.setup_cmd must be one line")
+            if setup_cmd.split()[0] in _PRIVILEGE:
+                self.fail(location, "runtime.setup_cmd must run unprivileged")
+        return RuntimeConfig(isolation=isolation, capabilities=capabilities,
+                             git_lfs=git_lfs, setup_cmd=setup_cmd)
+
+    def orchestration_declaration(self, raw) -> OrchestrationConfig:
+        """Read the optional ``[orchestration]`` block; ``check_in`` is a duration."""
+
+        key = ("orchestration",)
+        table = self.table(raw, key, {"check_in"})
+        check_in = DEFAULT_CHECK_IN
+        if "check_in" in table:
+            location = key + ("check_in",)
+            check_in = self.string(table["check_in"], location)
+            if not _DURATION.fullmatch(check_in):
+                self.fail(location,
+                          "orchestration.check_in must be a duration such as '3h' or '30m'")
+        return OrchestrationConfig(check_in=check_in)
 
     def dispatch_registration(self, raw, transitions):
         key = ("dispatch",)
         table = self.table(raw, key, {"manifest"}, ("manifest",))
         authored = self.string(table["manifest"], key + ("manifest",))
         path = self.path(authored, key + ("manifest",), allow_dot=False)
-        if transitions is None or transitions.directory is None or transitions.rules is None:
+        if (transitions is None or transitions.directory is None
+                or (transitions.rules is None and transitions.packaged is None)):
             self.fail(key, "dispatch requires a declared transitions directory and rules registration")
         directory = (self.root / transitions.directory).resolve()
         try:
@@ -1467,8 +1682,9 @@ class _Validator:
         if validate_registrations and config.transitions:
             if config.transitions.register:
                 result.export(config.transitions.register, declaration=("transitions", "register"))
-            if config.transitions.rules:
-                result.export(config.transitions.rules, declaration=("transitions", "rules"))
+            if config.transitions.rules or config.transitions.packaged:
+                from .declarations import rule_factory
+                rule_factory(result)
         return result
 
 
@@ -1718,6 +1934,33 @@ def _suspend_workspace_input_capture():
         yield
     finally:
         _input_read_capture.reset(token)
+
+
+_PACKAGED_RULES_PREFIX = "packaged:"
+
+
+def _adapter_rules_name(transition_raw: dict):
+    """Return the adapter export a `[transitions].rules` value needs, or None.
+
+    `packaged:<name>` names a rules factory shipped in the otto package and
+    needs no workspace adapter; every other value is an export name of the
+    adapter module, including a non-string that fails validation later.
+    """
+    value = transition_raw.get("rules")
+    if isinstance(value, str) and value.startswith(_PACKAGED_RULES_PREFIX):
+        return None
+    return value
+
+
+def _rules_registration(validator, raw: dict, key: KeyPath):
+    """Split `[transitions].rules` into (adapter export name, packaged name)."""
+    if "rules" not in raw:
+        return None, None
+    value = raw["rules"]
+    if isinstance(value, str) and value.startswith(_PACKAGED_RULES_PREFIX):
+        name = value[len(_PACKAGED_RULES_PREFIX):]
+        return None, validator.export_name(name, key + ("rules",))
+    return validator.export_name(value, key + ("rules",)), None
 
 
 def _load_adapter(root: Path, path: Path, declared: str,

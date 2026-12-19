@@ -20,9 +20,9 @@ A minute other than :30, unless the governing run binds an explicit schedule. Ve
 
 ## Route model families
 
-For new managed runs in a workspace with `managed-models.toml`, select its default profile unless the owner chose another. Resolve N, X, S and the independent completion reviewer before admission. Freeze the choice in the accepted run. Keep accepted assignments intact. A missing or incompatible selected binding is a hold. See [resolve bindings](workstreams/start-session.md#resolve-bindings).
+Concrete route→model bindings are **data, never code**: they live in the workspace's `model-routing.yaml` (or the operator's `~/.omp/agent/model-routing.yaml`), read by `otto.runtime.routing`. Add, change or delete a route in that file and no Python module changes; Otto core names no model id. For new managed runs in a workspace with a routing file, select its `default_route` (or the matching `defaults_by_role`) unless the owner chose another. Resolve each worker route, its delegation helper and the independent completion reviewer before admission, and freeze the chosen bindings together with the file's `sha256` in the accepted run. Keep accepted assignments intact. A missing or incompatible selected binding is a hold. See [resolve bindings](workstreams/start-session.md#resolve-bindings).
 
-For routes outside a managed profile use this family table through the run's actual bindings.
+For work outside the declared routes, use this family table through the run's actual bindings. Each route's model, effort, transport and one-line intent come from the routing file; this table only states which family a route should be chosen from. `otto check` validates `<workspace>/model-routing.yaml` when present: the file must parse to the routing schema and name a route for each of the four rubric bands (`N`, `X`, `S`, `T`), and any further route you add is yours.
 
 Default model for each route, using the newest available model of that family:
 
@@ -32,7 +32,7 @@ Choose the [execution route](#default-execution-route) first. Then look up its c
 | --- | --- | --- |
 | `N` | Haiku | Luna |
 | `X` | Sonnet | Terra |
-| `S` | Opus | Sol |
+| `S` | Opus | Astra |
 | `T` | Opus | Astra |
 
 When workers are on Codex, `T` work may run on the Codex taste family; Claude is recommended. The family choices here and under [judgment bindings](#judgment-bindings) are the sole live definitions; history records are exempt.
@@ -53,6 +53,8 @@ Split large work or isolate its difficult part. Importance, sensitivity, unfamil
 ## Judgment bindings
 <!-- applies_to: leader, manager, orchestrator -->
 Reviews, plan judgment and advice use a separate high-judgment role: Opus (Claude) or Astra (Codex); configure it in the run's bindings as `completion_reviewer`, `plan_judgment` and `advisor`. Choose these separately from execution routes. The actual run names the model, flags and permissions; [review evidence](workstreams/review.md#choose-review-evidence) governs verdicts.
+
+**Bind the judgment routes in the routing file,** not in prose: a `review` route (or `completion_reviewer`), `plan_judgment` and `advisor` carry `read_only: true` and `independent: true`, and both the brief and `python3 -B -m otto.managed_models --root WORKSPACE` render those flags from the YAML. Recommended workspace convention: **Astra via AWS** for `S`, `plan_judgment` and `review` — load-bearing work, complex plans and independent reviews — and **Opus 5.5 via AWS** for `T`, the UX, visual, interaction and editorial taste sense-checks. A taste check is a `T` route; it reviews a user-visible surface, while a load-bearing technical plan is judged on `plan_judgment` (see [sense-check a proposal](workstreams/sense-check.md#choose-the-check)).
 
 ## ChatGPT session modes
 <!-- applies_to: manager, orchestrator, worker -->
@@ -81,3 +83,15 @@ Two failures with the same signature. Diagnose or change the cause, fixture, env
 ## Review-round guidance
 <!-- applies_to: manager, orchestrator -->
 Recommend zero rounds for a simple bounded project where ordinary PR review is enough; one for meaningful complexity; two or three only for cross-repository, multi-project delivery, security or data work. The accepted project inputs record the actual agreed allowance; this recommendation never adds a round. See [choose review stops](workstreams/plan.md#choose-review-stops).
+
+## Programmatic dispatch
+<!-- applies_to: orchestrator, manager; when: lane.dispatch_mode=programmatic -->
+This lane is driven programmatically: hand every eligible READY card to its one trusted dispatcher entrypoint in the same pass. Never hand-pick a single card per wake, and read the dispatcher command from the run's bindings, never from lane or project prose. See [programmatic dispatch](workstreams/release-lane-delivery.md#programmatic-dispatch).
+
+## Loop projects
+<!-- applies_to: orchestrator, manager; when: project.template=loop -->
+A `loop` project advances on its own declared cadence and keeps its owner-visible loop intact. Do not convert it to one-shot delivery or start a competing pass; reconcile its next fire before any other action.
+
+## Owner holds
+<!-- applies_to: leader, orchestrator, manager; when: workspace.holds=* -->
+While the run carries an owner hold, prepare the exact decision needed and route it to the owner with a recommendation. Open no GO, worker, PR or migration for the held scope, and do not re-litigate the hold.

@@ -44,7 +44,9 @@ You act for the owner across projects and don't run tasks; in the workspace-owne
 | The owner wants regular updates on a run | 3. Check in |
 | The project's completion PR merged, or the owner says stop | 4. Close |
 
-**Report and check in as the [check-in rules](../workstreams/check-in.md#report-by-role) say.** **Between check-ins, stay idle** unless the active workstream calls for another action. Progress lives in each plan's `tasks.md`; the dispatch queue records handoffs, not a second task history.
+**Report and check in as the [check-in rules](../workstreams/check-in.md#report-by-role) say.** Between check-ins, stay idle **only while no unblocked work remains**: a scheduled wake, a board event or a resumed session is a call to read the board and advance the queue at once, and you idle again once every ready, independently authorised item is moving. Progress lives in each plan's `tasks.md`; the dispatch queue records handoffs, not a second task history.
+
+**Posture and tooling.** `N` is the cheap, fast model for clear work; `X`, `S` and reviews use the frontier model and delegate reading, mechanical edits and checks down to cheap `N` subagents ([route families](../settings.md#route-model-families), [managed worker brief](../workstreams/release-lane-delivery.md#managed-worker-brief)). Read a board by [cursor](../workstreams/boards.md#read-by-cursor), newest-first; never poll a single oldest comment per request, which hides every message after the first. Post a structured request or ruling ([format](../workstreams/boards.md#message-format)) only on a real state change; a routine pass needs only the STATUS the check-in rules require.
 
 **A queue is yours to keep moving.** For an ordered queue (phases of a plan, or several projects):
 
@@ -53,6 +55,8 @@ You act for the owner across projects and don't run tasks; in the workspace-owne
 - **Get the go once:** one standing go from the owner for the whole queue, given in the manager's session and recorded on each `Run start` line. Without it, every item waits for her.
 
 - **At each check-in, confirm the manager has moved on.** A finished item with an idle manager and a prepared next item is a stall: send the one next action.
+
+- **Carry on when a dispatcher is dormant.** When a separate dispatcher is stopped or unwakeable and the accepted brief already grants the lane, run the queue yourself in isolated worktrees rather than letting the lane freeze. Keep single-writer custody: confirm the outgoing holder cannot still write, take the current head ([resume and replace](../workstreams/release-lane-delivery.md#resume-and-replace)), add commits only, and report the changed holder at the next check-in. Do not widen scope or spend: if the brief does not already cover the work, stop and ask.
 
 ## Handoff
 
@@ -70,6 +74,8 @@ Report where managers stand and who must act next.
    - **the tests, already chosen.** Check that `tasks.md` names the test inventory and each task's exact proof files; if any are missing, you or the planner name them now, because choosing tests is judgment. Tell the manager to run only those, at the [load-bearing moments](../workstreams/green.md#load-bearing-moments), and never a full suite locally;
    - your session id for questions, as its advisor;
    - its route, [chosen below](#choose-the-managers-route).
+
+   Each ready card then runs under [Farm worker tasks](../workstreams/farm-worker-tasks.md) on a local isolated worktree or a configured remote driver, with its branch reconciled from the worker's push before promotion.
 
 4. **Schedule check-ins** if the owner wants them (path 3).
 
@@ -240,6 +246,8 @@ Choose the workstream that fits the environment and assignment; these are **path
 - [dispatch to fresh ChatGPT sessions](../workstreams/packet-dispatch.md#prepare-and-dispatch) — Dispatch and supervise Lead-approved packets in fresh ChatGPT sessions while leaving review and integration to the Lead.
 
 The Codex Cloud environment workstreams select **how sessions run** and can accompany fresh-session packet dispatch. The workspace-owned Codex Cloud and Codex-in-Claude environment guides retain their technical commands and scripts. Live supervision remains the responsible manager's job; no mailbox or timer by itself wakes a stopped session.
+
+Launch and claim each lane or project session through the one [launch pipeline](../workstreams/start-session.md#launch-pipeline); it names both orchestrator types — **programmatic-dispatcher** (`Programmatic dispatch: on`) and **direct / manual-worktree** (`Programmatic dispatch: off`).
 
 ## Shared workstreams
 

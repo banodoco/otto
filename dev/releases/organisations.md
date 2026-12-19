@@ -44,9 +44,12 @@ Deferred, in no release (owner, 8 December 2026): [workspace management](../proj
 | Lane | Projects, in order | Brief | Board | Orchestrator |
 | --- | --- | --- | --- | --- |
 | templates | organisation templates and software development template | [briefs/templates.md](organisations/briefs/templates.md) | [#133](https://github.com/banodoco/otto/issues/133) | `templates-orchestrator` with `templates-dispatcher` |
+| multi-repo-delivery | multi-repo delivery | [briefs/multi-repo-delivery.md](organisations/briefs/multi-repo-delivery.md) | pending — recorded at launch | `multi-repo-orchestrator` with `multi-repo-dispatcher` |
 | Lead | — | this page | [#174](https://github.com/banodoco/otto/issues/174) | `otto-lead` |
 
-**One lane:** the two projects build on each other: the software template is a template. The mechanism they build on is the [dispatch mechanism](dispatch-mechanism.md) release.
+**Templates lane:** its two projects build on each other: the software template is a template. The mechanism they build on is the [dispatch mechanism](dispatch-mechanism.md) release.
+
+**Multi-repo delivery lane:** prepared only. Its [project pack](../projects/multi-repo-delivery/plan.md) and six-card DAG are recorded; no session is launched and no card is started. Start it after the owner confirms its [open decisions](../projects/multi-repo-delivery/inputs.md#owner-decisions).
 
 ## Joins with the dispatch mechanism
 
@@ -112,3 +115,4 @@ Each project's remaining claims come to the Lead, who maps each to a promise, a 
 | Relation | Target | Role |
 | --- | --- | --- |
 | has-lane | lane:releases/organisations/briefs/templates | delivery |
+| has-lane | lane:releases/organisations/briefs/multi-repo-delivery | delivery |

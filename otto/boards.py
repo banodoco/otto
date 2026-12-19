@@ -217,6 +217,17 @@ def collect_task_row_ids(paths: Iterable[Path | str]) -> set[str]:
     return ids
 
 
+# OTTO-IDLE-1: the optional ``activity`` header is a self-declaration on a
+# STATUS message. It is a claim by the author, never evidence of liveness or
+# progress; ``otto.idle_detection`` treats it as one input among three
+# orthogonal axes and never lets it mask a stalled-output pattern.
+ACTIVITY_ACTIVE = "active"
+ACTIVITY_WAITING = "waiting"
+ACTIVITY_IDLE = "idle"
+ACTIVITY_VALUES = (ACTIVITY_ACTIVE, ACTIVITY_WAITING, ACTIVITY_IDLE)
+ACTIVITY_MESSAGE_TYPE = "STATUS"
+
+
 # One header layout for both serialization and parsing. The session fields
 # retain the routing information used by existing multi-session mailboxes.
 _HEADER = (
@@ -228,8 +239,9 @@ _HEADER = (
     ("to_session", "to_session"),
     ("type", "message_type"),
     ("reply_to", "reply_to"),
+    ("activity", "activity"),
 )
-_OPTIONAL = frozenset({"from_session", "to_session"})
+_OPTIONAL = frozenset({"from_session", "to_session", "activity"})
 REQUIRED_HEADER_FIELDS = tuple(key for key, _ in _HEADER if key not in _OPTIONAL)
 
 
@@ -248,6 +260,7 @@ class BoardMessage:
     body: str
     from_session: str | None = None
     to_session: str | None = None
+    activity: str | None = None
 
 
 def _validate_header_value(key, value):
@@ -267,6 +280,15 @@ def _validate_header(header, extra_types):
         _validate_header_value(key, value)
     if header["type"] not in board_types(extra_types):
         raise BoardFormatError(f"unknown board message type {header['type']!r}")
+    activity = header.get("activity")
+    if activity is not None:
+        if header["type"] != ACTIVITY_MESSAGE_TYPE:
+            raise BoardFormatError(
+                f"activity {activity!r} is only valid on a {ACTIVITY_MESSAGE_TYPE} message")
+        if activity not in ACTIVITY_VALUES:
+            raise BoardFormatError(
+                f"unknown activity {activity!r}: expected one of "
+                + ", ".join(ACTIVITY_VALUES))
 
 
 def parse_message(text: str, *, extra_types: Mapping[str, str] | None = None) -> BoardMessage:
@@ -472,21 +494,30 @@ class ConditionalBoardReader:
     Each exact endpoint/page is cached under `(scope, endpoint)`. A 304 is
     usable only with a valid matching cached body. Within one command each
     endpoint is requested once. Failure is visible, never an empty board.
+    An optional `coordinator` (see otto/shared_reads.py) coalesces equal reads
+    across readers and orders them against invalidations; without one, each
+    reader keeps only its own memo and cache.
     """
 
     def __init__(self, transport: Transport, *, scope: str,
-                 cache_dir: Path | None = None):
+                 cache_dir: Path | None = None, coordinator=None):
         if not isinstance(scope, str) or not scope:
             raise BoardReadError("board reader needs a nonempty credential scope")
         self._transport = transport
         self.scope = scope
         self.cache_dir = Path(cache_dir) if cache_dir is not None else None
+        self._coordinator = coordinator
         self._memo: dict[str, object] = {}
         self._stats = {"requests": 0, "cache_hits": 0, "cache_misses": 0}
 
     @property
     def stats(self) -> dict[str, int]:
         return dict(self._stats)
+
+    @property
+    def coordinator(self):
+        """The shared read coordinator in front of this reader, or None."""
+        return self._coordinator
 
     def _cache_path(self, endpoint: str) -> Path:
         key = hashlib.sha256(
@@ -529,10 +560,47 @@ class ConditionalBoardReader:
         except OSError:
             return  # An unwritable cache only costs the next request.
 
+    def invalidate_endpoint(self, endpoint: str) -> int:
+        """Revalidate this exact request on the next read, never reuse it.
+
+        With a coordinator this is the signed-event path: the read the event
+        names is refetched instead of served. Without one, the scoped ETag
+        cache still revalidates the body conditionally.
+        """
+        self._memo.pop(endpoint, None)
+        if self._coordinator is None:
+            return 0
+        return self._coordinator.invalidate(self.scope, endpoint)
+
+    def forget_observed(self) -> None:
+        """End this command's memo so the next read is a fresh observation.
+
+        A long-lived reader serving repeated polls (see otto/shared_reads.py)
+        must not let one poll's memoized page hide a later change. The scoped
+        ETag cache still revalidates conditionally, so the fresh observation
+        costs one conditional GET per page rather than a body download.
+        """
+        self._memo.clear()
+
     def get_json(self, endpoint: str):
-        """GET one exact endpoint as parsed JSON, memoized for this reader."""
+        """GET one exact endpoint as parsed JSON, memoized for this reader.
+
+        A coordinator, when configured, performs one upstream fetch for all
+        simultaneous equal requests and rejects a response superseded by an
+        invalidation.
+        """
         if endpoint in self._memo:
             return self._memo[endpoint]
+        if self._coordinator is None:
+            payload = self._fetch(endpoint)
+        else:
+            payload = self._coordinator.read(
+                self.scope, endpoint, lambda _generation: self._fetch(endpoint))
+        self._memo[endpoint] = payload
+        return payload
+
+    def _fetch(self, endpoint: str):
+        """One conditional GET, revalidated against this scope's cached body."""
         cached = self._load_cached(endpoint)
         etag = cached["etag"] if cached else None
         self._stats["requests"] += 1
@@ -553,7 +621,6 @@ class ConditionalBoardReader:
                 self._store_cached(endpoint, result.etag, payload)
         else:
             raise BoardReadError(f"board GET {endpoint} failed ({result.status})")
-        self._memo[endpoint] = payload
         return payload
 
     def get_issue(self, repository: str, number: int) -> dict:
@@ -574,9 +641,13 @@ class ConditionalBoardReader:
         return payload
 
 
-def default_board_reader(cache_dir: Path | None = None,
-                         scope: str | None = None) -> ConditionalBoardReader:
-    """The `gh`-backed reader, scoped to the current credential context."""
+def default_board_reader(cache_dir: Path | None = None, scope: str | None = None,
+                         coordinator=None) -> ConditionalBoardReader:
+    """The `gh`-backed reader, scoped to the current credential context.
+
+    Pass a `coordinator` (otto/shared_reads.py) to share and order these
+    reads across sessions on one account.
+    """
     if cache_dir is None and os.environ.get("OTTO_BOARD_CACHE", "1") != "0":
         base = os.environ.get("XDG_CACHE_HOME") or os.path.join(
             os.path.expanduser("~"), ".cache")
@@ -584,7 +655,7 @@ def default_board_reader(cache_dir: Path | None = None,
     elif cache_dir is None and os.environ.get("OTTO_BOARD_CACHE") == "0":
         cache_dir = None
     return ConditionalBoardReader(_gh_transport, scope=scope or board_credential_scope(),
-                                  cache_dir=cache_dir)
+                                  cache_dir=cache_dir, coordinator=coordinator)
 
 
 @dataclass(frozen=True)
@@ -1447,7 +1518,8 @@ def watch_board(reader: ConditionalBoardReader, state: BoardDeliveryState, *,
                 adapter=None, persist: Callable[[BoardDeliveryState], None] | None = None,
                 extra_types: Mapping[str, str] | None = None,
                 actionable_types=None, informational_types=None,
-                trusted_authors=None) -> WatchResult:
+                trusted_authors=None, known_logical: Mapping[str, str | None] | None = None,
+                ) -> WatchResult:
     """One watch poll (section 5.2 steps 2-6) for one recipient binding.
 
     Reads once, records every newly seen comment in the journal, and calls
@@ -1463,10 +1535,14 @@ def watch_board(reader: ConditionalBoardReader, state: BoardDeliveryState, *,
     real controllers must use watch_board_file or hold their binding's guard
     around loading state, this entire call, and durable persistence. A missing
     persist callback is suitable only for simulations, not a live adapter.
+    `known_logical` seeds identities already woken elsewhere (another binding
+    on the same account, say) so this binding records them as duplicates
+    instead of signalling them again.
     """
     _validate_delivery_state(state)
     adapter = adapter or NoBoardAdapter()
-    known_native, known_conflicts, original_native, known_logical = {}, set(), {}, {}
+    known_native, known_conflicts, original_native = {}, set(), {}
+    known_logical = dict(known_logical or {})
     known_filtered_edits = set()
     for entry in state.journal:
         native = (entry.segment_issue, entry.comment_id)
