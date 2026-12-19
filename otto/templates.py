@@ -1320,6 +1320,10 @@ _PROJECTS_V1 = OrganisationTemplate(
         "agent-tests/README.md", "agent-tests/golden-path.md",
         "agent-tests/cases/start-here.md", "agent-tests/runs/TEMPLATE.md",
     ),
+    # The inherited operating procedures a projects workspace reads. Declared
+    # so a pin bump surfaces a changed guidance document in the upgrade diff
+    # instead of concealing it; a legacy pin keeps its original digest.
+    documents=("guidance/**/*.md",),
     settings=(
         GuidanceSetting("check-in-cadence", 60, "minutes", "otto:workstreams/check-in#report-by-role"),
         GuidanceSetting("status-size", 10, "lines", "otto:workstreams/check-in#report-by-role"),
@@ -1411,9 +1415,10 @@ def organisation_selection(name: str, *, package_root: Path | None = None,
 def legacy_selection(name: str, entry: OrganisationTemplate) -> bool:
     """Whether a pin predates the complete resource inventory.
 
-    ``projects@1`` was digested before the consumer procedures its settings
-    link were enumerated, so its digest omits them: a matching digest alone
-    cannot establish that every inherited procedure is unchanged.
+    ``projects@1`` was digested before the inherited guidance inventory was
+    enumerated, so its digest omits those procedures and their consumers: a
+    matching digest alone cannot establish that every inherited procedure is
+    unchanged.
     """
     return name == "projects" and entry == _PROJECTS_V1
 
@@ -1444,13 +1449,19 @@ def organisation_bundle(name: str, *, package_root: Path | None = None,
             resources[path.relative_to(root).as_posix()] = path
     # Declared inherited documents, composed declarations and workspace copies
     # are the bundle's operating procedures; each is digested so an upgrade
-    # can surface a changed procedure rather than conceal it.
+    # can surface a changed procedure rather than conceal it. A document first
+    # bound here was absent from a legacy pin's original resource list, so it
+    # stays out of that pin's backward-compatible digest yet is still diffed.
+    inherited_documents = set()
     for pattern in entry.documents:
         matched = sorted(path for path in root.glob(pattern) if path.is_file())
         if not matched:
             raise ValueError(f"organisation {name!r} declares no document for {pattern!r}")
         for path in matched:
-            resources[path.relative_to(root).as_posix()] = path
+            relative = path.relative_to(root).as_posix()
+            if relative not in resources:
+                inherited_documents.add(relative)
+            resources[relative] = path
     for relative in (*entry.declarations, *(source for source, _ in entry.copies)):
         resources[relative] = root / relative
     consumers = set()
@@ -1476,7 +1487,7 @@ def organisation_bundle(name: str, *, package_root: Path | None = None,
         contents[relative] = raw.decode("utf-8")
         identity = hashlib.sha256(raw)
         identities[relative] = identity.hexdigest()
-        if not legacy or relative not in consumers:
+        if not legacy or (relative not in consumers and relative not in inherited_documents):
             digest.update(relative.encode("utf-8") + b"\0" + identity.digest())
     if not legacy:
         digest.update(json.dumps(asdict(entry), sort_keys=True).encode("utf-8"))
