@@ -58,11 +58,37 @@ def provider():
     return {k: {"sends": v["sends"], "lookups": v["lookups"]} for k, v in state.items()}
 
 
-def run(*extra, clock=FRIDAY, sub="transition campaign-launch", change=None):
+def provider_posts(provider_name=None):
+    """The provider-side posts map: {provider: {operation_id: attempt_id}}, or one provider's.
+
+    A definitive refusal must never appear here, or a later lookup would confirm an
+    operation the scenario says was never sent.
+    """
+    path = ROOT / ".dt6" / "fake-provider.json"
+    state = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    posts = {k: dict(v.get("posts", {})) for k, v in state.items()}
+    return posts if provider_name is None else posts.get(provider_name, {})
+
+
+def confirmed_url(provider_name):
+    """The one confirmed URL a provider owns, or None if it has not confirmed exactly one."""
+    ids = list(provider_posts(provider_name))
+    return f"https://example.invalid/{provider_name}/{ids[0]}" if len(ids) == 1 else None
+
+
+def ack_lost(provider_name):
+    path = ROOT / ".dt6" / "fake-provider.json"
+    state = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    return bool(state.get(provider_name, {}).get("ack-lost"))
+
+
+def run(*extra, clock=FRIDAY, sub="transition campaign-launch", change=None,
+        session="producer:pom-1"):
     env = dict(os.environ, DT6_TRANSPORT="fake", DT6_CLOCK=clock)
     if change:
         env["DT6_CHANGE"] = json.dumps(change)
-    argv = ARGS if sub.startswith("transition") else []
+    argv = (["dt6-launch-campaign", "dt6-piece", "--session", session, "--planned", "2026-12-11"]
+            if sub.startswith("transition") else [])
     out = subprocess.run([OTTO, "--root", str(ROOT), *sub.split(), *argv, *extra],
                          capture_output=True, text=True, env=env)
     return out.returncode, out.stdout + out.stderr
@@ -120,14 +146,13 @@ def refusal_live(name, change, code):
     record(name, ok, f"exit {code_}; refusal {codes}; sends {sends}; rows unchanged {rows_unchanged}")
 
 
-def set_hook(provider_name, hook):
-    def mutate():
-        state = {"discord": {"sends": 0, "lookups": 0, "posts": {}, "on_send": None},
-                 "x": {"sends": 0, "lookups": 0, "posts": {}, "on_send": None}}
-        state[provider_name]["on_send"] = hook
-        (ROOT / ".dt6").mkdir(exist_ok=True)
-        (ROOT / ".dt6" / "fake-provider.json").write_text(json.dumps(state), encoding="utf-8")
-    return mutate
+def set_provider_hook(provider_name, hook):
+    """Arm the fake provider's next send hook, after a restore()."""
+    state = {"discord": {"sends": 0, "lookups": 0, "posts": {}, "on_send": None},
+             "x": {"sends": 0, "lookups": 0, "posts": {}, "on_send": None}}
+    state[provider_name]["on_send"] = hook
+    (ROOT / ".dt6").mkdir(exist_ok=True)
+    (ROOT / ".dt6" / "fake-provider.json").write_text(json.dumps(state), encoding="utf-8")
 
 
 restore()
@@ -239,6 +264,77 @@ edit("projects/dt6-piece/README.md", "| creative-work | scratch-x-alt | 2026-12-
 code, out = run(sub="check")
 record("hand-edited invalid record fails check naming the row",
        code == 1 and "projects/dt6-piece/README.md" in out and "bogus" in out, f"exit {code}")
+
+
+# R1.8: the consumer-level evidence matrix the integrated review asked for. Each
+# scenario drives the real declaration, record binding and activation sequence with fake
+# transports, and the fake provider's state is kept faithful to each outcome: a
+# definitively not-sent operation never appears in its posts map, so a later lookup
+# cannot confirm an operation the scenario says was never sent.
+
+# Exact per-row confirmed links, and the immediate post-launch check.
+restore()
+code, out = run()
+d_row, x_row = rows()["scratch-discord"], rows()["scratch-x"]
+d_url, x_url = confirmed_url("discord"), confirmed_url("x")
+record("R1.8 per-row: the discord row carries its own provider's confirmed link",
+       code == 0 and d_url is not None and d_row == ("posted", d_url) and x_url != d_url,
+       f"row {d_row}; discord provider {d_url}")
+record("R1.8 per-row: the x row carries its own provider's confirmed link",
+       x_url is not None and x_row == ("posted", x_url),
+       f"row {x_row}; x provider {x_url}")
+record("R1.8 crossed operation: each row's link names its own provider, not the other's",
+       d_row[1].startswith("https://example.invalid/discord/")
+       and x_row[1].startswith("https://example.invalid/x/"),
+       f"discord {d_row[1]}; x {x_row[1]}")
+code, out = run(sub="check")
+record("R1.8 immediate post-launch check passes before any retry", code == 0, f"exit {code}")
+
+# Independent callers: a second, separately named caller is a no-op and never resends.
+restore()
+code, out = run(session="producer:pom-1")
+code2, out2 = run(session="owner:pom-1", clock="2026-12-11T12:00:00+01:00")
+sends = provider()
+record("R1.8 independent callers: a second caller is a no-op with one send per provider",
+       code == 0 and code2 == 0 and "no-op" in out2
+       and sends["discord"]["sends"] == 1 and sends["x"]["sends"] == 1
+       and sends["discord"]["lookups"] >= 1 and sends["x"]["lookups"] >= 1
+       and rows()["scratch-discord"] == ("posted", confirmed_url("discord"))
+       and rows()["scratch-x"] == ("posted", confirmed_url("x")),
+       f"first exit {code}; second exit {code2}; sends {sends}")
+
+# Truthful definitive failure: a provider that refuses is reported as a failure, is
+# never confirmed by a later lookup, and does not activate the campaign.
+restore()
+set_provider_hook("x", "not-sent")
+code, out = run()
+record("R1.8 truthful failure: a definitively refused send is reported as a failure",
+       code == 1 and "not-sent" in out, f"exit {code}")
+record("R1.8 truthful failure: the refused operation is never in the provider's posts map",
+       provider_posts("x") == {}, f"x posts {provider_posts('x')}")
+code2, out2 = run("--mode", "reconcile", clock="2026-12-11T13:00:00+01:00")
+record("R1.8 truthful failure: a reconcile confirms nothing and writes no link for it",
+       code2 == 1 and rows()["scratch-x"] == ("approved", "—") and confirmed_url("x") is None,
+       f"exit {code2}; x row {rows()['scratch-x']}")
+record("R1.8 activation order: the campaign stays proposed while one required row is unposted",
+       campaign_status() == "proposed" and rows()["scratch-discord"][0] == "posted",
+       f"status {campaign_status()}; discord row {rows()['scratch-discord']}")
+
+# Unknown acknowledgement, then restart: the first invocation cannot know the outcome
+# and writes no record; a fresh invocation resolves it by lookup and never resends.
+restore()
+set_provider_hook("discord", "lose-ack")
+code, out = run()
+record("R1.8 unknown acknowledgement: the outcome is unknown, no row written, nothing activated",
+       code == 1 and "unknown" in out and ack_lost("discord")
+       and rows()["scratch-discord"] == ("approved", "—") and campaign_status() == "proposed",
+       f"exit {code}; row {rows()['scratch-discord']}; status {campaign_status()}")
+code, out = run("--mode", "reconcile", clock="2026-12-11T13:00:00+01:00")
+sends = provider()
+record("R1.8 restart: a fresh invocation resolves the unknown outcome by lookup, with no resend",
+       sends["discord"]["sends"] == 1 and sends["discord"]["lookups"] >= 1
+       and rows()["scratch-discord"] == ("posted", confirmed_url("discord")),
+       f"exit {code}; sends {sends}; row {rows()['scratch-discord']}")
 
 restore()
 failed = [name for name, ok, _ in results if not ok]
