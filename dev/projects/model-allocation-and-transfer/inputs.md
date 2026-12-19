@@ -39,8 +39,9 @@
 - [ ] **Generic workspace enrollment (`MA-2`):** Ship an inert, neutral, wheel-packaged `model-allocation.yaml` example activated only by explicit workspace choice (recommended), vs. auto-activating a default rail policy in `otto new`?
 - [ ] **Frozen permit semantics (`MA-C` / `MA-4`):** Freeze one complete admitted decision (`binding` + `selection` + both hashes) and refuse on late unavailability without silent reselection (recommended), vs. permitting dynamic reselection within approved rails after admission?
 - [ ] **Calibration pinning (`MA-C` / `MA-7a`):** Keep explicit experimental arm pins hard and invalidate/flag any substituted trial rather than silently filing spillover under the original arm (recommended)?
+- [x] **Hard-break rubric cutover & project-scoped overrides (19 December 2026):** Owner explicitly approved a hard break replacing the duplicate static prose model-family rubric in `guidance/settings.md` with YAML-driven programmatic + semantic routing, adding project-scoped overrides (`--project <slug>`) above workspace overrides in the hard-pin ladder, and folding `MA-1b` execution-contract fixes directly into [PR #568](https://github.com/banodoco/otto/pull/568). Evidence: owner directive in session.
 - [ ] **Personal Relay dependency strategy (`MA-6`):** Import installed `otto.runtime` in `personal-relay` if compatible with deployment constraints (recommended), vs. maintaining a vendored `otto_allocation.py` with pinned SHA-256 and packaged-fallback proof?
-- [ ] **Release placement & Astrid authority (`MA-7b`):** Keep Otto's transfer & qualification cards (`MA-1b`–`MA-5`, `MA-7a`) as a standalone project and hand `MA-7b` adoption to Astrid's own release authority (recommended)?
+- [ ] **Release placement & Astrid authority (`MA-7b`):** Keep Otto's transfer & qualification cards (`MA-C`, `MA-2`–`MA-5`, `MA-7a`) as a standalone project and hand `MA-7b` adoption to Astrid's own release authority (recommended)?
 - [ ] **Review allowance confirmation:** Approve the recommended `RS1` (max 1 round) + `R` (max 1 round) independent `review` stops and the narrow `T` (`opus-taste`) UX check for `MA-2`/`MA-3`?
 
 ## Source identities

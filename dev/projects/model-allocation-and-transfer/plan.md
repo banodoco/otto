@@ -2,23 +2,23 @@
 
 **Project:** Model allocation and cross-workspace transfer
 
-**Goal:** Every Otto workspace, orchestrator dispatcher, and fleet runner can express billing-rail preferences, time-boxed credit windows, reactive quota cooldowns, and spoken owner overrides purely in data — for both standard (`N`/`X`/`S`/`T`) and newly invented task types — with one frozen end-to-end decision contract and opt-in cross-workspace transfer that never breaks static `model-routing.yaml` consumers.
+**Goal:** Replace the static prose model rubric with one declarative, extendable model & task-type inventory (`model-routing.yaml` + optional `model-allocation.yaml`) that feeds both programmatic dispatchers and semantic agent guidance, supports hard pins, soft billing-rail/credit preferences, and project-scoped overrides, always fails closed, and transfers cleanly across workspaces.
 
 **Status:** queued
 
 **Owner:** Unassigned
 
-**Estimate:** ~5–7 days across `MA-1b`, `MA-C`, `MA-2`–`MA-7b`, `RS1`, and `R` (`MA-1` initial engine & CLI open on [PR #568](https://github.com/banodoco/otto/pull/568)).
+**Estimate:** ~4–6 days across `MA-C`, `MA-2`–`MA-7b`, `RS1`, and `R` (`MA-1` + `MA-1b` execution-contract hardening and project overrides implemented on [PR #568](https://github.com/banodoco/otto/pull/568)).
 
-**Waiting on:** Merge of [PR #568](https://github.com/banodoco/otto/pull/568) (`feat/routing-rails`), clearance of `MA-1b` execution-contract gaps, and owner decisions in [inputs.md](inputs.md#owner-decisions). Outside the [current release order](../../releases/README.md#release-order).
+**Waiting on:** Merge of [PR #568](https://github.com/banodoco/otto/pull/568) (`feat/routing-rails`) and owner start authorization in [inputs.md](inputs.md#owner-decisions). Outside the [current release order](../../releases/README.md#release-order).
 
 ## Outcome and scope
 
 Six concrete end states define done:
 
-1. **Static routing stays 100% backwards-compatible.** `model-routing.yaml` remains the deterministic, OMP-valid canonical routing table (`sync-omp`, `otto check`, legacy permits, and vendored static readers never break). Dynamic billing rails live in an optional colocated sidecar (`model-allocation.yaml`) with its own `sha256`, and ephemeral local state lives in `~/.local/state/otto-routing/state.json`.
-2. **One frozen decision governs brief, appointment, subprocess invocation, and receipt.** `select_route()` advertises only executors that the target backend can actually invoke; `render_brief()` renders from the already-frozen binding rather than re-resolving a bare model string; native `LocalBackend` passes the selected model explicitly (or refuses an incompatible configured command); and the durable appointment/receipt preserves the full frozen decision.
-3. **Newly invented task types work purely in data.** Any valid route name beyond required `N`/`X`/`S`/`T` (subject to routing key syntax and reserved profile names, e.g. `video_qa` or `design`) declared in `model-routing.yaml` and optionally mapped in `model-allocation.yaml` resolves its preferred rail locally, spills cleanly to canonical on `ec2`, accepts `override`/`prefer` controls, and keeps `sync-omp` emitting OMP-valid canonical selectors even when an agent explicitly pins `@video_qa`.
+1. **Hard break from static prose rubrics — one declarative source of truth.** `model-routing.yaml` (+ optional colocated `model-allocation.yaml`) replaces the duplicate prose model-family table in `guidance/settings.md` as the single authoritative rubric for both programmatic dispatchers and semantic agent guidance (briefs, role docs, and rendered routing tables read directly from YAML, never maintained twice). Existing `model-routing.yaml` readers (`sync-omp`, legacy permits, vendored readers) keep working without schema breakage.
+2. **One frozen decision governs brief, appointment, subprocess invocation, and receipt.** `select_route()` advertises only executors that the target backend can actually invoke; `render_brief()` renders directly from the already-frozen binding rather than re-resolving a bare model string; native `LocalBackend` passes `--model <selected>` explicitly (and refuses incompatible configured commands for frozen CLI rails); and durable appointments preserve the full frozen decision.
+3. **Extendable task types + layered project overrides, always failing closed.** Any valid route name beyond `N`/`X`/`S`/`T` (e.g. `video_qa`, `design`, `frontend`) declared in YAML works immediately across local and EC2 dispatchers. Hard rules (`one-shot pin` > `project override` > `workspace override` > frozen permit / calibration arm pin) refuse on unavailability; soft rules (`credit window` > ordered `rail preferences`) skip unavailable/cooled-down rails cleanly and still fail closed if every approved rail is down.
 4. **Opt-in, wheel-packaged transfer reaches new and existing workspaces safely.** `otto new`, `otto setup`, and `otto upgrade` ship an inert, neutral example sidecar inside package data (never activating Otto Dev's Codex-first policy by default), preserve local rail edits across upgrades via reviewed previews, and validate workspace `model-allocation.yaml` against workspace `model-routing.yaml` (never operator-home fallback) in `otto check`.
 5. **Managed admission and live outcome feedback are trustworthy and fail closed.** A formal contract (`MA-C`, reviewed at `RS1`) defines the versioned frozen admission envelope (`binding` + `selection` + both source hashes, never silently re-selected after admission), an executor-neutral outcome taxonomy distinguishing confirmed exhaustion/substitution from transient 429s/unknowns/ordinary task failures, idempotent terminal fleet collection, and zero silent replay after uncertain execution.
 6. **Calibration and downstream consumers integrate across clean boundaries.** Otto calibration preserves hard experimental arm pins and separates `arm_model`, `frozen_selection`, and independently `observed_model` (`MA-7a`). External adoption in `personal-relay` (`MA-6`) and `astrid-dev` (`MA-7b`) consumes Otto's portable conformance fixture under each consumer's own repository authority, with old/new shadow comparison and tested revert.
@@ -42,21 +42,20 @@ Six concrete end states define done:
 ## Sequence and readiness
 
 ```text
-PR #568 merged
-  └── MA-1b (X) Close execution-contract gaps (adapter capability registry, render_brief frozen binding, native model enforcement)
-        ├── MA-2  (N) Packaged opt-in transfer (new/setup/upgrade) + workspace-local allocation-valid check
-        ├── MA-3  (N) Custom task-type guide + @video_qa conformance fixture & sync-omp isolation
-        └── MA-C  (S) Frozen execution / managed-admission / outcome / calibration provenance contract
-              ├── MA-4  (X) Managed permit producer + verifier qualification
-              └── MA-5  (X) Local structured outcome capture + idempotent fleet collector
-                    └── RS1 (review, max 1 round) Contract & runtime verification gate
-                          ├── MA-6  (X) Personal Relay integration (separate repo authority)
-                          ├── MA-7a (X) Otto calibration provenance & hard-pin separation
-                          └── MA-7b (X) Astrid Dev qualification & consumer-owned adoption handoff
-                                └── R (review, max 1 round) Final cross-consumer completion review
+PR #568 merged (MA-1 + MA-1b execution contract & project-scoped overrides)
+  ├── MA-2  (N) Packaged opt-in transfer (new/setup/upgrade) + workspace-local allocation-valid check
+  ├── MA-3  (N) Hard-break prose rubric retirement in guidance/settings.md + YAML-rendered semantic guidance + @video_qa conformance fixture
+  └── MA-C  (S) Frozen execution / managed-admission / outcome / calibration provenance contract
+        ├── MA-4  (X) Managed permit producer + verifier qualification
+        └── MA-5  (X) Local structured outcome capture + idempotent fleet collector
+              └── RS1 (review, max 1 round) Contract & runtime verification gate
+                    ├── MA-6  (X) Personal Relay integration (separate repo authority)
+                    ├── MA-7a (X) Otto calibration provenance & hard-pin separation
+                    └── MA-7b (X) Astrid Dev qualification & consumer-owned adoption handoff
+                          └── R (review, max 1 round) Final cross-consumer completion review
 ```
 
-Independent work that can run after `MA-1b` without waiting on downstream repo owners: `MA-2`, `MA-3`, `MA-C`, and recorded sanitized fixtures for `MA-5`. Work that must wait on explicit owner/consumer decisions: `MA-4` verifier wiring (until Astrid's admission verifier source identity is confirmed), `MA-6` (Relay packaging & owner sign-off), and `MA-7b` (Astrid release authority). See [tasks.md](tasks.md) for full scopes, routes, symbol lists, and focused proofs. Recording this plan does not authorize implementation beyond already-opened PR #568.
+Independent work that can run immediately once PR #568 merges without waiting on downstream repo owners: `MA-2`, `MA-3`, `MA-C`, and recorded sanitized fixtures for `MA-5`. Work that must wait on explicit owner/consumer decisions: `MA-4` verifier wiring (until Astrid's admission verifier source identity is confirmed), `MA-6` (Relay packaging & owner sign-off), and `MA-7b` (Astrid release authority). See [tasks.md](tasks.md) for full scopes, routes, symbol lists, and focused proofs. Recording this plan does not authorize implementation beyond already-opened PR #568.
 
 ## Interfaces and handoff
 
