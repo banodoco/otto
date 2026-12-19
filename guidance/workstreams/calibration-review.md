@@ -117,3 +117,16 @@ otto calibrate ledger status --campaign camp-xxxxxxxxxxxx
 ```
 
 `unblind` returns the task, arm and trial for each packet and, unless `--no-ledger` is passed, appends the judgments to the SQLite ledger at `~/.local/state/otto-calibration/ledger.sqlite3`. The ledger is the durable, queryable record — one row per trial joined to its judgment — and the CSV is what a report or a handed-off run-sheet is built from. `--format run-sheet` on the card gives the human-facing summary; the ledger is the machine-facing one.
+
+## Publish to the shared calibration log
+
+Post every completed, unblinded campaign to the shared tracking issue so future runs and routing reviews build on one living record:
+
+```sh
+otto calibrate post-issue \
+  --run ~/.local/state/otto-calibration/CAMPAIGN \
+  --reviews ~/.local/state/otto-calibration/CAMPAIGN/judge.json \
+  --repo banodoco/otto --issue 533
+```
+
+`post-issue` publishes the sanitized scorecard plus a collapsible per-task table and JSONL block under an idempotent HTML marker (`<!-- otto-calibration-card:<campaign>:<exp12> -->`), so reruns update in place without duplicating comments and raw patches or credentials never leave local state. When cumulative evidence clears a route change, update the pinned summary table on `banodoco/otto#533` and propose a new or updated profile in `dev/managed-models.toml` via a dedicated pull request — never flip `default` silently.
