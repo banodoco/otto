@@ -3,6 +3,7 @@
 import re
 
 from otto.dispatch_recovery import recovery_advice
+from scripts.otto_dev_grant import _ORCHESTRATORS
 
 
 _TASK = r"(?:[A-Z]+[0-9]*[.-][A-Z]?[0-9]+[a-z]?[0-9]*(?:\.[0-9]+)*|RS1|R)"
@@ -11,7 +12,11 @@ _BLOCK = re.compile(rf"^({_TASK}) (?:author )?BLOCKED\b")
 
 def summarize(entries, *, role, project):
     """Observe one chronological window. Never infer release or liveness from text."""
-    orchestrator = role.removesuffix("-manager").removesuffix("-dispatcher") + "-orchestrator"
+    # Interim issuers can have a different role name (Fleet, #422).
+    # Follow the same mapping as verify_grant, without granting authority here.
+    if role not in _ORCHESTRATORS:
+        return []
+    orchestrator, _ = _ORCHESTRATORS[role]
     grants, holders, results = {}, {}, []
     for event in entries:
         header, _, text = event["body"].partition("\n\n")
