@@ -162,5 +162,5 @@ Routing, capacity and holds are in this page's Schedule and capacity and Rulings
 
 | Relation | Target | Role |
 | --- | --- | --- |
-| has-lane | lane:transitions-and-dispatch | delivery |
-| has-lane | lane:boards-and-hosts | delivery |
+| has-lane | lane:releases/dispatch-mechanism/briefs/transitions-and-dispatch | delivery |
+| has-lane | lane:releases/dispatch-mechanism/briefs/boards-and-hosts | delivery |

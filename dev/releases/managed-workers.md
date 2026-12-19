@@ -53,4 +53,4 @@ For each milestone retain immutable input revisions, installation and negative c
 
 | Relation | Target | Role |
 | --- | --- | --- |
-| has-lane | lane:fleet-operations | delivery |
+| has-lane | lane:releases/managed-workers/briefs/fleet-operations | delivery |

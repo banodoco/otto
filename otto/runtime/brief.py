@@ -1153,13 +1153,17 @@ def parse_release_lane_refs(text: str) -> tuple[LaneRef, ...]:
     lane, so it is never listed. A page with neither still yields ``()``.
     """
     sections = _sections(text)
+    identities = _lane_identities(_table_rows(sections.get("Relationships", [])))
     table: dict[str, LaneRef] = {}
     order: list[str] = []
     for row in _table_rows(sections.get("Lanes", [])):
         if not row or not row[0]:
             continue
-        lane = _first_code(row[0]) or row[0].strip()
-        if not lane or lane.lower() == "lead" or lane in table:
+        label = _first_code(row[0]) or row[0].strip()
+        if not label or label.lower() == "lead":
+            continue
+        lane = _canonical_lane(label, identities)
+        if lane in table:
             continue
         table[lane] = LaneRef(
             lane=lane,
@@ -1169,15 +1173,39 @@ def parse_release_lane_refs(text: str) -> tuple[LaneRef, ...]:
             orchestrator=row[4].strip() if len(row) > 4 else None,
         )
         order.append(lane)
-    for row in _table_rows(sections.get("Relationships", [])):
-        if len(row) < 2 or row[0].strip() != "has-lane":
-            continue
-        lane = row[1].split(":", 1)[-1].strip()
-        if not lane or lane.lower() == "lead" or lane in table:
+    for lane in identities:
+        if lane in table:
             continue
         table[lane] = LaneRef(lane=lane)
         order.append(lane)
     return tuple(table[lane] for lane in order)
+
+
+def _lane_identities(rows: list[list[str]]) -> list[str]:
+    """The canonical ``has-lane`` identities a ``Relationships`` table declares."""
+    identities: list[str] = []
+    for row in rows:
+        if len(row) < 2 or row[0].strip() != "has-lane":
+            continue
+        lane = row[1].split(":", 1)[-1].strip()
+        if lane and lane.lower() != "lead" and lane not in identities:
+            identities.append(lane)
+    return identities
+
+
+def _canonical_lane(label: str, identities: list[str]) -> str:
+    """Resolve a ``Lanes`` row's slug to its canonical lane identity.
+
+    A lane's identity is its path under the kind root
+    (``releases/<release>/briefs/<lane>``), while the ``Lanes`` table names it
+    by its slug. The label resolves to the identity whose final path segment
+    it is, so a page may list a short label and still carry the canonical
+    identity the ``has-lane`` edge declares.
+    """
+    for identity in identities:
+        if identity == label or identity.rsplit("/", 1)[-1] == label:
+            return identity
+    return label
 
 
 def parse_release_conditions(text: str) -> tuple[str, ...]:
