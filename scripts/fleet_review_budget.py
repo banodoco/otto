@@ -17,8 +17,16 @@ ALLOCATION = "90f4f17c185a1d01c3f45a7951096f721bd8dc52"  # #421
 QUALIFICATION = "fleet-qualification"
 OTTO = "banodoco/otto"
 ASTRID = "banodoco/astrid-dev"
-REVIEWER = dict(role="completion_reviewer", provider="codex", model="gpt-6.3-astra",
-                effort="high", transport="native", independent=True, read_only=True)
+
+
+def _reviewer_binding(profile):
+    """The workspace's declared independent, read-only review route."""
+    route = profile["defaults_by_role"].get("reviewer")
+    binding = assignment(profile, kind="review", route=None)
+    if (not route or binding.get("role") != route
+            or not binding.get("read_only") or not binding.get("independent")):
+        raise ValueError("unknown Fleet review profile")
+    return binding
 
 
 def _declaration(text):
@@ -38,8 +46,7 @@ def bindings():
     budget.git("merge-base", "--is-ancestor", ALLOCATION, source)
     cards = fleet.plan(root)
     profile = load_profile(root / "dev")
-    if profile["name"] != "modal-v1":
-        raise ValueError("unknown Fleet review profile")
+    reviewer = _reviewer_binding(profile)
     stops = {}
     for key, card in cards.items():
         if card["kind"] != "review":
@@ -49,8 +56,8 @@ def bindings():
         policy = _declaration(budget.git("show", f"{ALLOCATION}:{path}"))
         if _declaration(budget.git("show", f"{source}:{path}")) != policy:
             raise ValueError(f"review allocation changed for {project}")
-        binding = assignment(profile, kind="review", route=card["route"])
-        if binding != REVIEWER or card["route"] != "N" or (project, row) in stops:
+        binding = fleet.requested(profile, card)
+        if binding != reviewer or card["route"] != "N" or (project, row) in stops:
             raise ValueError("unexpected or ambiguous reviewer binding")
         stops[project, row] = dict(binding=binding, source=source, done=card["done"],
                                    waiting=fleet.pending(cards, key), limit=1)
@@ -114,7 +121,8 @@ def _checked(authorize):
     """Require a live observation from the trusted supervisor on every authorization."""
     def check(request):
         session, observed, authors = authorize(request)
-        if session != request.reviewer or observed != REVIEWER:
+        stop = bindings().get((request.project, request.row))
+        if not stop or session != request.reviewer or observed != stop["binding"]:
             raise ValueError("reviewer identity or read-only route mismatch")
         return authors
     return check

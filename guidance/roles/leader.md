@@ -31,6 +31,14 @@ Report tested changes, decisions and blocks.
 
 - **Decide once.** State the condition, next actor and next step within your delegation. Check the resulting evidence at the agreed trigger without requiring a second approval.
 
+## Miscellaneous release contributions
+
+Finished work that arrives outside a release's plan — a contributor's branch or PR, a parked experiment, a patch completed elsewhere — still belongs to that release. It is **one derived state**, not a second checklist beside `tasks.md`: a **standing intake row** in the release's active sweep or contributions project, carrying its source branch/PR, exact head, proof and accountable receiver. A board comment, DM or issue reply is a pointer to that row, never a substitute for it; never let a contribution exist only as an unowned board comment or a stray branch.
+
+**Integration is yours from placement.** Once a row carries a branch/PR and its proof, ownership moves to the Release Lead, or to the active sweep/fixes lane it dispatches to: merge directly when the change is clean and green against the release base, or dispatch it through that lane to rebase onto the release base, resolve conflicts and failing CI, re-prove and land in the release's declared repository order. Routine base drift and failing CI are yours from then on, never handed back to the contributor; send only a genuine product or scope question, with the exact decision needed.
+
+The release closes only when every intake row is terminal — `landed`, `carried` or `declined` with its reason and receiver, so `unresolved(release) == []`. The rule is general and names no product, repository or model ([release and lane delivery](../workstreams/release-lane-delivery.md#lead-owned-miscellaneous-contributions)).
+
 ## Machinery and shared bugs
 
 The Lead owns everything inside its own codebase and release: pull requests, branches, failing tests, merge order, and the integration that unblocks them. Fix those at source rather than waiting on anyone.
