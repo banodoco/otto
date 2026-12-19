@@ -45,6 +45,20 @@ def author_environment(route: str) -> dict[str, str]:
     if route not in ("N", "X", "S"):
         raise ValueError("unsupported ordinary author route")
     env = {k: os.environ[k] for k in ("PATH", "HOME", "TMPDIR", "LANG") if k in os.environ}
+    # Hosted Cloud needs its approved outgoing HTTPS proxy and system trust bundle.
+    # Do not forward arbitrary parent settings or any credentials in proxy URLs.
+    from urllib.parse import urlsplit
+    for name in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"):
+        if value := os.environ.get(name):
+            entry = urlsplit(value)
+            if entry.scheme not in ("http", "https") or not entry.hostname or entry.username is not None or entry.password is not None or entry.query or entry.fragment:
+                raise RuntimeError("unexpected Cloud proxy configuration")
+            env[name] = value
+    for name in ("NO_PROXY", "no_proxy", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE"):
+        if value := os.environ.get(name):
+            env[name] = value
+    if "SSL_CERT_FILE" in env:
+        env["CODEX_CA_CERTIFICATE"] = env["SSL_CERT_FILE"]
     if route == "X":
         _modal_endpoint()
         token = os.environ.get("MODAL_PROXY_TOKEN", "")

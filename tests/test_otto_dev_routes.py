@@ -25,6 +25,18 @@ class AuthorRoutes(unittest.TestCase):
         self.version = self.enterContext(patch("otto_dev_routes.subprocess.check_output",
             side_effect=lambda argv, **_: VERSIONS[Path(argv[0]).name] + "\n"))
 
+    def test_cloud_network_inheritance(self):
+        with patch.dict(os.environ, {"HTTPS_PROXY":"http://proxy.example:8080","SSL_CERT_FILE":"/tmp/cloud-ca.pem",
+                                      "UNRELATED":"private","MODAL_PROXY_TOKEN":"fixture-only",
+                                      "OTTO_DEEPSEEK_BASE_URL":"https://deepseek.example/v1"},clear=True):
+            env=author_environment("N")
+            self.assertEqual(env["CODEX_CA_CERTIFICATE"],"/tmp/cloud-ca.pem")
+            self.assertEqual(env["HTTPS_PROXY"],"http://proxy.example:8080")
+            self.assertNotIn("UNRELATED",env)
+            os.environ["HTTPS_PROXY"]="https://example:fixture@proxy.example"
+            with self.assertRaises(RuntimeError):
+                author_environment("N")
+
     def test_only_deepseek_authors_receive_their_host_binding(self):
         with patch.dict(os.environ, {"MODAL_PROXY_TOKEN": "fixture-only", "OTHER": "private",
                                      "OTTO_DEEPSEEK_BASE_URL": "https://deepseek.example/v1",

@@ -140,6 +140,50 @@ class DispatcherGuardTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     guard(args)
 
+    def test_unwired_fleet_role_refuses_programmatic_calls_before_registry_write(self):
+        guard = runpy.run_path(str(SCRIPT))["guard"]
+        for action in ("bind", "status", "check", "transfer", "resume"):
+            args = type("Args", (), dict(action=action, state_dir=self.root / "new", role="fleet-operations-manager",
+                                         generation=0, pid=42, session=self.session, handoff="fixture"))()
+            with self.assertRaisesRegex(ValueError, "identity and custody gate"):
+                guard(args)
+            self.assertFalse(args.state_dir.exists())
+        args.role, args.action = "unknown-role", "bind"
+        with self.assertRaisesRegex(ValueError, "unknown dispatcher role or action"):
+            guard(args)
+        args.role, args.action = ROLE, "unknown-action"
+        with self.assertRaisesRegex(ValueError, "unknown dispatcher role or action"):
+            guard(args)
+        self.assertFalse(args.state_dir.exists())
+
+    def test_explicit_session_id_is_detected_but_prompt_text_is_not(self):
+        sessions = runpy.run_path(str(SCRIPT))["omp_sessions"]
+        self.assertEqual(sessions("?", ["omp", "--session-id", self.session]), {self.session})
+        self.assertEqual(sessions("?", ["omp", "--session-id=" + self.session]), {self.session})
+        for flag in ("-r", "--session", "--resume"):
+            self.assertEqual(sessions("?", ["omp", flag, "/tmp/session_" + self.session + ".jsonl"]), {self.session})
+        self.assertEqual(sessions("?", ["omp", "--", "--session-id", self.session]), set())
+        self.assertEqual(sessions("?", ["omp", "--session-id", "not-a-uuid"]), set())
+        fixed = "abcdefab-cdef-4abc-8def-abcdefabcdef"
+        self.assertEqual(sessions("?", ["omp", "--session-id", fixed.upper()]), set())
+
+    def test_conflicting_tty_session_refuses_guard(self):
+        sessions_fn = runpy.run_path(str(SCRIPT))["omp_sessions"]
+        other = str(uuid4())
+        record = self.root / ".omp" / "agent" / "terminal-sessions" / "ttys000"
+        record.parent.mkdir(parents=True)
+        record.write_text(f"/tmp\n/tmp/session_{other}.jsonl\n")
+        with patch.object(Path, "home", return_value=self.root):
+            found = sessions_fn("ttys000", ["omp", "--session-id", self.session])
+        self.assertEqual(found, {self.session, other})
+        module = runpy.run_path(str(SCRIPT))
+        check = module["guard"]
+        args = type("Args", (), dict(action="bind", state_dir=self.root, role=ROLE,
+                                     generation=0, pid=42, session=self.session))()
+        with patch.dict(check.__globals__, processes=lambda: ({42: "start"}, {42: found})):
+            with self.assertRaisesRegex(ValueError, "conflicting"):
+                check(args)
+
     def test_tty_metadata_identifies_omp_without_resume_arguments(self):
         sessions = runpy.run_path(str(SCRIPT))["omp_sessions"]
         record = self.root / ".omp" / "agent" / "terminal-sessions" / "ttys000"
