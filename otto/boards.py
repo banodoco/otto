@@ -468,23 +468,75 @@ def _gh_transport(endpoint: str, etag: str | None) -> FetchResult:
         raise BoardReadError(f"gh api GET {endpoint} returned invalid JSON") from exc
 
 
+def _raw_token() -> str:
+    """The raw GitHub token this host holds, or "".
+
+    A raw ``GH_TOKEN``/``GITHUB_TOKEN`` wins; else the ``gh`` CLI's own stored
+    login is asked for. A GitHub App broker host holds no raw token and refuses
+    ``gh auth token`` (exit 4) by design, so an empty answer here is not yet a
+    missing credential: `_gh_cli_scope` asks the CLI itself, read-only.
+    """
+    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
+    if token:
+        return token
+    try:
+        result = subprocess.run(["gh", "auth", "token", "--hostname", "github.com"],
+                                capture_output=True,
+                                encoding="utf-8", timeout=15, check=False)
+    except (OSError, UnicodeError, subprocess.TimeoutExpired):
+        return ""
+    return (result.stdout or "").strip() if result.returncode == 0 else ""
+
+
+def _gh_cli_scope() -> str | None:
+    """A cache scope for a host whose own ``gh`` CLI is the credential, or None.
+
+    The read transport is already a read-only ``gh api`` GET, so a host whose
+    ``gh`` answers one authenticated GET can read a board even when it holds no
+    raw token and refuses ``gh auth token`` — exactly a GitHub App broker host,
+    whose installed wrapper mints a short-lived installation token per call.
+
+    The probe is one strict GET of an endpoint only an authenticated
+    installation may read, so a missing ``gh``, the broker's refusal (exit 4),
+    any other non-zero exit or unparseable output all leave the context
+    unresolved and a genuinely unauthenticated host still fails closed. The
+    scope is a stable label, never a token: one host holds one installation
+    credential, and the cache key already names the exact endpoint, so there is
+    nothing else to keep apart.
+    """
+    try:
+        result = subprocess.run(["gh", "api", "--hostname", "github.com",
+                                 "/installation/repositories"],
+                                capture_output=True,
+                                encoding="utf-8", timeout=15, check=False)
+    except (OSError, UnicodeError, subprocess.TimeoutExpired):
+        return None
+    if result.returncode:
+        return None
+    try:
+        payload = json.loads(result.stdout or "")
+    except ValueError:
+        return None
+    if not isinstance(payload, dict):
+        return None
+    return "ctx-gh-cli"
+
+
 def board_credential_scope() -> str:
     """Fingerprint of the credential context, used only to scope the cache.
 
     The token itself is never stored or printed. A changed account gets a
-    different scope, so a previous account's cached body is never reused.
+    different scope, so a previous account's cached body is never reused. With
+    no raw token held, the host's own read-only ``gh`` CLI supplies the context
+    (`_gh_cli_scope`); when neither exists this refuses rather than risk
+    sharing a cache scope with whatever account wrote the cached body.
     """
-    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
+    token = _raw_token()
     if not token:
-        try:
-            result = subprocess.run(["gh", "auth", "token", "--hostname", "github.com"],
-                                    capture_output=True,
-                                    encoding="utf-8", timeout=15, check=False)
-            token = (result.stdout or "").strip() if result.returncode == 0 else ""
-        except (OSError, UnicodeError, subprocess.TimeoutExpired):
-            token = ""
-    if not token:
-        raise BoardReadError("cannot establish the GitHub credential context for board reads")
+        scope = _gh_cli_scope()
+        if scope is None:
+            raise BoardReadError("cannot establish the GitHub credential context for board reads")
+        return scope
     return "ctx-" + hashlib.sha256(token.encode("utf-8")).hexdigest()[:16]
 
 

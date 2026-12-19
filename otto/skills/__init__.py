@@ -61,6 +61,10 @@ class SkillConfig:
     # The declaration names the workspace independently of its skill namespace.
     workspace_name: str | None = field(default=None, kw_only=True)
     replacements: tuple[tuple[str, str], ...] = field(default=(), kw_only=True)
+    # The single per-operation override inventory an organisation declares. When
+    # set, every replacement source must appear here; ``None`` preserves the
+    # legacy unselected behaviour (no organisation inventory to enforce).
+    replaceable: frozenset[str] | None = field(default=None, kw_only=True)
     # Named additive overlays: (name, packaged target canonical ID, workspace source).
     overlays: tuple[tuple[str, str, str], ...] = field(default=(), kw_only=True)
     declared_pin: tuple[str, str | None] | None = field(default=None, kw_only=True)
@@ -96,6 +100,14 @@ class SkillConfig:
                 for pair in pairs):
             raise ValueError("guidance replacements must be pairs of canonical IDs")
         object.__setattr__(self, "replacements", tuple(tuple(pair) for pair in pairs))
+        replaceable = self.replaceable
+        if replaceable is not None:
+            if isinstance(replaceable, (str, bytes)) or not isinstance(
+                    replaceable, (tuple, list, set, frozenset)):
+                raise ValueError("replaceable must be a sequence of canonical IDs")
+            if any(not isinstance(value, str) or not value for value in replaceable):
+                raise ValueError("replaceable entries must be nonempty canonical IDs")
+            object.__setattr__(self, "replaceable", frozenset(replaceable))
         overlays = self.overlays
         if (not isinstance(overlays, (tuple, list)) or any(
                 not isinstance(item, (tuple, list)) or len(item) != 3

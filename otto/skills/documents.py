@@ -491,6 +491,7 @@ def discover_documents(root: Path, config: SkillConfig, *,
         if (original is None or selected is None or original.origin != "otto"
                 or selected.origin != f"workspace:{config.workspace_name}"
                 or source in replacements or target in claimed
+                or (config.replaceable is not None and source not in config.replaceable)
                 or original.kind != selected.kind or original.owner != selected.owner
                 or (original.kind == "role" and original.relative.stem != selected.relative.stem)
                 or original.relative in protected or selected.relative in protected):

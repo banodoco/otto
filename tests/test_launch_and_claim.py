@@ -884,7 +884,7 @@ class LeadLaunchRubricTests(LaunchCase):
         self.assertEqual(
             {lane["lane"]: lane["run_mode"] for lane in rubric["lanes"]},
             {"templates": "programmatic-dispatcher",
-             "multi-repo-delivery": "programmatic-dispatcher"})
+             "multi-repo-delivery": "frozen/read-only"})
         self.assertIn("`releases/organisations/briefs/templates.md`", text)
         self.assertIn("declared; not started yet", text)
         self.assertIn("owner hold: no migration", text)

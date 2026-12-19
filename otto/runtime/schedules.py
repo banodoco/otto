@@ -1,0 +1,272 @@
+"""``otto.runtime.schedules`` — derive the fleet wake slot table from the lane briefs.
+
+Core, workspace-neutral and read-only. The cadence authority is already landed and
+already exactly one: :func:`otto.hosts.schedule.plan_schedule` selects exactly one
+declared row for an exact ``(role, run, binding_id, generation, session)`` binding
+from a caller-supplied ``{"slots": [...]}`` table and refuses any inferred cadence,
+timezone or fallback row. The gap this module closes is the table's *provenance*:
+every deployment hand-maintains it, so a lane whose brief flips to ``state =
+"running"`` is silently unscheduled and a retired lane keeps waking.
+
+The projection is a pure function of the brief bytes. A lane brief is Markdown; it
+declares its wake by carrying **exactly one** fenced block whose info string is
+``otto-schedule``::
+
+    ```otto-schedule
+    role = "orchestrator"
+    run = "otto-organisations-2026-12"
+    binding_id = "lane:live-improvement-loop/orchestrator"
+    generation = 1
+    session = "i-0a04cbb936d0732fe"
+    timezone = "Europe/London"
+    due_minutes = [0, 30]
+    scope = "lane:live-improvement-loop"
+    resource_policy = "offline-only"
+    check_in = "3h"                   # optional; else the caller's declared default
+    ```
+
+Liveness is bound to the brief's **canonical Markdown state**, never to a second
+hand-maintained key, so a ``**State:**`` flip can never leave a dead lane waking:
+
+- If the brief carries a canonical ``**State:**`` / ``State:`` header, that header
+  is the liveness authority: ``running`` activates, any other value deactivates.
+  The block may also declare ``state``; when it does it must equal the header
+  exactly — anything else contradicts and fails closed.
+- If the brief carries no canonical header, the block **must** declare ``state`` as
+  an exact nonempty string: ``running`` activates, any other string deactivates, and
+  a missing or non-string ``state`` fails closed.
+
+Five invariants hold, and every one fails closed rather than guessing:
+
+(a) a lane is scheduled **iff** its canonical state is exactly running; a missing
+    block, a deactivating state or a malformed state schedules nothing;
+(b) ``schedule = "none"`` is the only opt-out and is honoured verbatim, so a
+    running lane may stand itself down in one declared word;
+(c) a declaration with no ``check_in`` resolves the caller's ``[orchestration]
+    check_in`` default, and never zero or an invented cadence;
+(d) the derivation is a pure function of the brief bytes, so two reads of one tree
+    produce one table;
+(e) the block is a **strict schema**: an unknown key, or a ``schedule`` value other
+    than the opt-out word, is unreadable — never a silent first-wins guess.
+
+A declaration that cannot be read into exactly one valid HB-3 row — an unclosed or
+duplicated fence, unparseable TOML, an unknown key, a missing or malformed field,
+a canonical/block state disagreement, or a duplicate ``(binding_id, generation)`` —
+is *unreadable or ambiguous*, and makes the whole projection empty: no slot is ever
+manufactured from a guess. The module authors no schedule, installs nothing, reads
+no host and calls no model. Standard library only (Python 3.11+).
+"""
+
+from __future__ import annotations
+
+import re
+import tomllib
+from collections.abc import Iterable, Sequence
+from pathlib import Path
+
+SCHEMA_VERSION = "schedules/1"
+
+#: The brief declares its wake in exactly one fenced block with this info string.
+BLOCK_INFO = "otto-schedule"
+
+#: The one state whose lane is scheduled; anything else schedules nothing.
+RUNNING = "running"
+
+#: The one declared opt-out word, honoured verbatim whatever ``state`` says.
+OPT_OUT = "none"
+
+#: HB-3's row fields that the projection requires the brief to declare.
+REQUIRED_FIELDS = ("role", "run", "binding_id", "generation", "session",
+                   "timezone", "due_minutes", "scope", "resource_policy")
+
+#: The complete ``otto-schedule`` key set; the required fields plus the three
+#: optional ones. Any other key is a schema error, never a forward-compatible extra.
+OPTIONAL_FIELDS = ("state", "check_in", "schedule")
+ALLOWED_FIELDS = frozenset(REQUIRED_FIELDS) | frozenset(OPTIONAL_FIELDS)
+
+_OPEN = re.compile(r"^[ \t]*```" + re.escape(BLOCK_INFO) + r"[ \t]*$")
+_CLOSE = re.compile(r"^[ \t]*```[ \t]*$")
+
+#: The brief's canonical Markdown state, in either bolded or plain header form.
+_STATE_HEADER = re.compile(r"^[ \t]*(?:\*\*State:\*\*|State:)[ \t]*(\S.*?)[ \t]*$",
+                           re.MULTILINE)
+
+_MISSING = object()
+
+
+def empty_table() -> dict:
+    """An empty, well-formed projection — what every unreadable input yields."""
+    return {"version": 1, "slots": []}
+
+
+def _blocks(text: str) -> list[str]:
+    """Every closed ``otto-schedule`` block body, or raise on an unclosed fence.
+
+    An opening ``otto-schedule`` fence with no matching closing fence is an
+    unreadable declaration, not "the brief declares none".
+    """
+    lines = (text or "").splitlines()
+    bodies: list[str] = []
+    index = 0
+    while index < len(lines):
+        if _OPEN.match(lines[index]):
+            close = index + 1
+            while close < len(lines) and not _CLOSE.match(lines[close]):
+                close += 1
+            if close >= len(lines):
+                raise ValueError("an otto-schedule fence is never closed")
+            bodies.append("\n".join(lines[index + 1:close]))
+            index = close + 1
+        else:
+            index += 1
+    return bodies
+
+
+def _block(text: str) -> str | None:
+    """The single ``otto-schedule`` block, or ``None`` when the brief declares none.
+
+    More than one block is an ambiguous declaration, not a first-wins guess.
+    """
+    blocks = _blocks(text)
+    if not blocks:
+        return None
+    if len(blocks) != 1:
+        raise ValueError("a brief declares at most one otto-schedule block")
+    return blocks[0]
+
+
+def _state_header(text: str) -> str | None:
+    """The value of the brief's canonical ``**State:**`` / ``State:`` line, or ``None``."""
+    match = _STATE_HEADER.search(text or "")
+    return match.group(1).strip() if match else None
+
+
+def _running(text: str, data: dict) -> bool:
+    """Whether the brief's canonical state is exactly running; raise when malformed.
+
+    The canonical Markdown header wins when present, and a fenced ``state`` that
+    disagrees with it is a contradiction (fail closed). With no canonical header the
+    block's own ``state`` must be an exact nonempty string.
+    """
+    header = _state_header(text)
+    declared = data.get("state", _MISSING)
+    if header is not None:
+        if declared is not _MISSING and (not isinstance(declared, str) or declared != header):
+            raise ValueError("the fenced state contradicts the canonical State header")
+        return header == RUNNING
+    if declared is _MISSING:
+        raise ValueError("a brief without a canonical State header must declare state")
+    if not isinstance(declared, str) or not declared or declared != declared.strip():
+        raise ValueError("state must be an exact nonempty string")
+    return declared == RUNNING
+
+
+def _minutes(value: object) -> list[int]:
+    if (not isinstance(value, list) or not value
+            or any(type(n) is not int or not 0 <= n < 60 for n in value)
+            or len(set(value)) != len(value)):
+        raise ValueError("due_minutes must be distinct integers in 0..59")
+    return sorted(value)
+
+
+def _text(data: dict, name: str) -> str:
+    value = data.get(name)
+    if not isinstance(value, str) or not value.strip() or value != value.strip():
+        raise ValueError(f"{name} must be a nonempty exact string")
+    return value
+
+
+def _row(source: str, data: dict, default_check_in: str) -> dict:
+    """One HB-3 slot row from one parsed declaration, or raise (never guess)."""
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+    timezone = _text(data, "timezone")
+    try:
+        ZoneInfo(timezone)
+    except (ZoneInfoNotFoundError, ValueError) as exc:
+        raise ValueError(f"unknown declared timezone {timezone!r}") from exc
+    generation = data.get("generation")
+    if type(generation) is not int or generation < 1:
+        raise ValueError("generation must be an integer >= 1")
+    check_in = data.get("check_in", default_check_in)
+    if (not isinstance(check_in, str) or not check_in or check_in != check_in.strip()
+            or len(check_in.splitlines()) != 1):
+        raise ValueError("check_in must be one exact nonempty declared line")
+    return {
+        "source": source,
+        **{name: _text(data, name) for name in
+           ("role", "run", "binding_id", "session", "scope", "resource_policy")},
+        "generation": generation,
+        "timezone": timezone,
+        "recurrence": "hourly",
+        "due_minutes": _minutes(data.get("due_minutes")),
+        "check_in": check_in,
+    }
+
+
+def derive_slots(briefs: Iterable[tuple[str, str]], *, default_check_in: str) -> dict:
+    """Derive HB-3's slot table from ``(source, text)`` lane-brief pairs.
+
+    ``default_check_in`` is the workspace's declared ``[orchestration] check_in``
+    (for example ``"3h"``); it is used only for a running lane that declares no
+    ``check_in`` of its own. The result is ``{"version": 1, "slots": [...]}`` in
+    HB-3's existing input shape, deterministically ordered by
+    ``(run, role, binding_id, generation, session)``.
+    """
+    rows: list[dict] = []
+    seen: set[tuple[object, object]] = set()
+    for source, text in briefs:
+        try:
+            block = _block(text)
+        except ValueError:
+            return empty_table()
+        if block is None:
+            continue
+        try:
+            data = tomllib.loads(block)
+        except Exception:  # noqa: BLE001 — an unreadable declaration is not a guess
+            return empty_table()
+        if not isinstance(data, dict):
+            return empty_table()
+        try:
+            unknown = set(data) - ALLOWED_FIELDS
+            if unknown:
+                raise ValueError(f"unknown otto-schedule key(s): {sorted(unknown)}")
+            if "schedule" in data and data["schedule"] != OPT_OUT:
+                raise ValueError("schedule is only ever the opt-out word 'none'")
+            if data.get("schedule") == OPT_OUT:
+                continue
+            if not _running(text, data):
+                continue
+            row = _row(str(source), data, default_check_in)
+        except ValueError:
+            return empty_table()
+        key = (row["binding_id"], row["generation"])
+        if key in seen:
+            # One binding/generation cannot be resolved by silently taking both.
+            return empty_table()
+        seen.add(key)
+        rows.append(row)
+    rows.sort(key=lambda row: (row["run"], row["role"], row["binding_id"],
+                               row["generation"], row["session"]))
+    return {"version": 1, "slots": rows}
+
+
+def read_briefs(paths: Sequence[Path | str]) -> list[tuple[str, str | None]]:
+    """Read ``(source, text)`` pairs from brief paths; unreadable text is ``None``."""
+    pairs: list[tuple[str, str | None]] = []
+    for path in paths:
+        try:
+            pairs.append((str(path), Path(path).read_text(encoding="utf-8")))
+        except OSError:
+            pairs.append((str(path), None))
+    return pairs
+
+
+def derive_from_paths(paths: Sequence[Path | str], *, default_check_in: str) -> dict:
+    """``derive_slots`` over brief paths; a brief that cannot be read is unreadable."""
+    briefs = read_briefs(paths)
+    if any(text is None for _, text in briefs):
+        return empty_table()
+    return derive_slots([(source, text) for source, text in briefs],
+                        default_check_in=default_check_in)

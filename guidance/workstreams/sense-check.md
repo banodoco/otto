@@ -18,6 +18,10 @@ The decision maker can see which assumptions held up, which changes matter and w
 
 Give the reader the exact draft and baseline, the requested outcome, original evidence, accepted constraints and alternatives. Identify the changed tasks, immediate consumers, live commitments and decisions already settled. Check the [judgement binding](../settings.md#judgment-bindings) and the scope of the request. Whatever the check is called, give the reader the layer boundary too: [build on Otto](building-on-otto.md) and the workspace's declared boundary document, before the code to test where the capability belongs and after it to test where the change landed.
 
+## Rule 0: tool-enabled live grounding
+
+Every lens below runs **read-only with live repository tools** — `read`/`grep`/`glob` and the workspace's other read-only commands — against real checkouts at the accepted revisions, never a blind text-only summary of the draft. A finding cites the exact file and line it read, and an unread claim is an uncertainty, not a finding. Read-only means no writes, no branches and no dispatches: the reader advises, it does not act.
+
 ## Procedure
 
 1. Restate the outcome in the user's terms. Compare the proposal with reuse, a smaller change and leaving things alone. Identify anything that could be removed without losing the outcome.
@@ -38,6 +42,36 @@ Two checks read differently, and the workspace's `model-routing.yaml` names the 
 - **A user-visible or editorial surface** — copy, layout, interaction, wording of a refusal — gets a taste check on the `T` route: a read-only reader judging against stated editorial intent. Split out any new behaviour first; a taste check never judges code correctness, recovery or an invariant, and never substitutes for a review stop.
 
 Declare the check a plan needs in its `inputs.md` as the **Taste / UX check** line next to `Challenge` and `Review rounds`, so the reader, route and required outcome are agreed before any task starts. When the work is neither load-bearing nor user-visible, record that in one line instead of leaving the field blank.
+
+Scale how much runs to the change: a [complexity tier](#three-complexity-tiers) sets how many of the [seven lenses](#the-seven-lenses) apply.
+
+## Three complexity tiers
+
+Pick the tier from what the change touches, record it with the check, and let it set how many lenses run. A simple reversible change stays fast; a whole release earns the full set.
+
+| Tier | Choose it when | Lenses |
+| --- | --- | --- |
+| **1 · scoped / reversible** | One repository, no shared engine, contract or protocol change. | Lens 1, plus Lens 4 when the change is user-visible. One pass. |
+| **2 · load-bearing / multi-plan** | A new protocol, a shared writer, or two or three coupled plans. | A light Lens 0 pass against the relevant vision gaps, then Lenses 1, 2 and 3. |
+| **3 · whole release / architectural inflection** | A multi-lane release, an engine swap, or a paradigm shift. | All seven lenses, a full Lens 0 vision-and-strategy check before the release locks, then the fresh-eyes convergence gate. |
+
+Escalate a tier when the work turns out more coupled than it looked, and say why in one line.
+
+## The seven lenses
+
+Run each lens as its own reader under Rule 0, so it stays sharp, and have it return numbered findings with a `file:line` citation. The route names are the workspace's, from `model-routing.yaml` ([judgment bindings](../settings.md#judgment-bindings) and the [route families](../settings.md#route-model-families)); nothing here fixes a model id.
+
+0. **Vision and strategy alignment** — the workspace's strategy and judgment route (`plan_judgment`, a fresh read-only reader). Read the vision, principles, gaps and strategy documents beside the release or plan draft and judge whether the work advances the highest-leverage gaps, contradicts a stated principle, omits an obvious high-leverage addition, or leaves an older vision document unrevised where a new architectural ruling supersedes it.
+1. **Codebase reality and technical fidelity** — `plan_judgment`, adversarial. Read the real target files to surface the singleton traps, disconnected pipelines and hidden couplings the draft assumes away.
+2. **Cross-plan seams and execution sequencing** — `plan_judgment`, adversarial. Produce a concrete wave schedule (Wave 0 / Wave 1 / Wave 2 / next release), name the hard joins, and reserve each hot-path file to a single writer.
+3. **Anti-caution and anti-ceremony** — the workspace's systems-taste route (`architecture_taste`). Hunt unnecessary stop gates, hidden locks and process friction; keep only the minimal invariants that prevent irreversible data loss.
+4. **End-user-in-the-chair UX** — the `T` taste route, with two complementary passes for a Tier 3 UI release. Assume all of the scope ships and walk one chaotic real session over the live UI components to catch chrome clutter, focus traps, surprise jumps and flow killers.
+5. **End-state elegance and deletion audit** — a dialectic pair: `architecture_taste` proposes the unification and the exact code deletions, then `plan_judgment` stress-tests it against over-abstraction. Name the existing code that dies so the system does not accumulate duplicate engines or registries. Govern it by one rule: **unify identity, authority and evidence — not lifecycle, execution or state representation.**
+6. **Fresh-eyes convergence gate** — mandatory after Tier 3 amendments, on the workspace's independent judgment route with zero prior conversation history. Verify the top-level release promises, the lane briefs, the plan prose and every `tasks.md` and `inputs.md` row agree, with no orphaned owner or stale hedge, before the PR is marked ready.
+
+## Anti-bloat taste filter
+
+Reviewers advise; they add no scope. The proposer reads every finding and either **adopts** it or **declines** it with a one-line reason — timid, ceremonial and over-formal findings included — so the record shows the judgment instead of a silent pile-up of rounds. Cap the convergence gate at one or two loops once no ownership or promise contradiction remains.
 
 ## Handoff example
 

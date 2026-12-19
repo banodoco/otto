@@ -224,6 +224,22 @@ def selected_settings(root: Path):
     return bundle.resolve_settings(selection.get("overrides", {}))
 
 
+def selected_setting_inventory(root: Path):
+    """The admitted setting anchors of the selected organisation, or ``None``.
+
+    ``None`` means no organisation is selected, so the renderer keeps the
+    legacy permissive behaviour. Otherwise the returned set is exactly the
+    inventory ``OrganisationBundle.resolve_settings`` enforces: a workspace
+    setting heading outside it can never be an effective override.
+    """
+    from .templates import organisation_bundle
+    selection = _workspace_data(root).get("organisation")
+    if not selection:
+        return None
+    return frozenset(setting.anchor
+                     for setting in organisation_bundle(selection["name"]).entry.settings)
+
+
 def _chain(doc: AgentDocument, by_id, link) -> str:
     return " → ".join(f"[{_label(by_id[key].title)}]({link(by_id[key])})"
                       for key in doc.extension_chain)
@@ -276,6 +292,7 @@ def role_sections(role: str | None, documents: tuple[AgentDocument, ...], *, lin
              if item.owner is None and role in item.applies_to]
     settings = []
     selected = selected_settings(root) if root is not None else {}
+    admitted_settings = selected_setting_inventory(root) if root is not None else None
     for binding in bindings:
         if role not in binding.roles:
             continue
@@ -283,9 +300,12 @@ def role_sections(role: str | None, documents: tuple[AgentDocument, ...], *, lin
         entry = f"- [{_label(binding.title)}]({target})"
         if binding.kind == "clause":
             binds.append(entry)
-            continue
         default = binding.document.origin == "otto"
         setting = selected.get(binding.anchor)
+        # The organisation admits only the settings it declares, so a workspace
+        # heading outside that inventory is never effective: this is exactly the
+        # inventory ``resolve_settings`` refuses an undeclared override against.
+        admitted = admitted_settings is None or binding.anchor in admitted_settings
         if setting and default:
             effective = f"otto:settings?effective#{binding.anchor}"
             entry += (f" (default {setting.default} {setting.unit}, "
@@ -294,11 +314,13 @@ def role_sections(role: str | None, documents: tuple[AgentDocument, ...], *, lin
         elif setting:
             entry += " (workspace guidance only, see the selected value above)"
         elif default:
-            overridden = any(other.kind == "setting" and other.anchor == binding.anchor
-                             and other.document.origin != "otto" for other in bindings)
+            overridden = admitted and any(
+                other.kind == "setting" and other.anchor == binding.anchor
+                and other.document.origin != "otto" for other in bindings)
             entry += " (default)" if overridden else " (default and effective)"
         else:
-            entry += " (effective workspace override)"
+            entry += (" (effective workspace override)" if admitted
+                      else " (not admitted by the selected organisation)")
         settings.append(entry)
     own = [item for item in result.workstreams if item.owner == role]
     shared = [item for item in result.workstreams if item.owner is None]

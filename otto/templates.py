@@ -1299,6 +1299,16 @@ class OrganisationBundle:
                 definition.overridable, explicit)
         return MappingProxyType(result)
 
+    def may_replace(self, anchor: str) -> bool:
+        """The one per-operation override inventory, read by every consumer.
+
+        A workspace may only replace a document whose anchor its organisation
+        declares ``replaceable``. The configuration reader, the guidance
+        renderer and ``otto upgrade`` all consult this method so an unlisted
+        anchor is refused everywhere and a listed one passes everywhere.
+        """
+        return anchor in self.entry.replaceable
+
 
 # Only the existing Foundation project workflow is ready for selection.
 # Record manifests are dependencies of a bundle, never organisation names.
@@ -1322,13 +1332,28 @@ _PROJECTS_V1 = OrganisationTemplate(
 # delivery declarations and pipeline, the contribution forms, the declared
 # dispatch transitions and the inherited guidance. Selecting it composes the
 # release/lane operating model instead of dropping the workspace to a skeleton.
+# The per-operation override inventory for the software pack. A software
+# workspace may override these shared roles and workstreams — the same rails
+# Otto dev and astrid-dev already customize — and nothing else. Two of them
+# (plan, iterate) were the whole inherited set; the narrow tuple caused eleven
+# hard refusals on astrid-dev, so the inventory is declared in full here and
+# shared by the configuration reader, the renderer and upgrade.
+_SOFTWARE_REPLACEABLE = (
+    "otto:roles/leader", "otto:roles/manager", "otto:roles/orchestrator",
+    "otto:roles/worker",
+    "otto:workstreams/check-in", "otto:workstreams/green",
+    "otto:workstreams/hand-over", "otto:workstreams/improve",
+    "otto:workstreams/iterate", "otto:workstreams/merge",
+    "otto:workstreams/plan", "otto:workstreams/release-qualification",
+    "otto:workstreams/start-session",
+)
 _SOFTWARE_V1 = OrganisationTemplate(
     version="1",
     project_templates=("standard", "loop"),
     starter_paths=_PROJECTS_V1.starter_paths,
     documents=("guidance/**/*.md", "templates/contribution/*",
                "templates/delivery/*", "templates/dispatch/*"),
-    replaceable=_PROJECTS_V1.replaceable,
+    replaceable=_SOFTWARE_REPLACEABLE,
     declarations=("templates/delivery/declarations.toml",),
     copies=(("templates/delivery/delivery.toml", "pipelines/delivery.toml"),),
 )
@@ -1383,6 +1408,16 @@ def organisation_selection(name: str, *, package_root: Path | None = None,
     return organisation_bundle(name, package_root=package_root, starter_root=starter_root).selection
 
 
+def legacy_selection(name: str, entry: OrganisationTemplate) -> bool:
+    """Whether a pin predates the complete resource inventory.
+
+    ``projects@1`` was digested before the consumer procedures its settings
+    link were enumerated, so its digest omits them: a matching digest alone
+    cannot establish that every inherited procedure is unchanged.
+    """
+    return name == "projects" and entry == _PROJECTS_V1
+
+
 def organisation_bundle(name: str, *, package_root: Path | None = None,
                         starter_root: Path | None = None,
                         version: str | None = None) -> OrganisationBundle:
@@ -1431,7 +1466,7 @@ def organisation_bundle(name: str, *, package_root: Path | None = None,
 
     # TM-2's projects@1 pin covered exactly the original resource list.
     # Bind the additional consumers and the complete manifest on new versions.
-    legacy = name == "projects" and entry == _PROJECTS_V1
+    legacy = legacy_selection(name, entry)
     digest = hashlib.sha256()
     identities, contents = {}, {}
     for relative, path in sorted(resources.items()):
