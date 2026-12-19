@@ -96,13 +96,26 @@ class _Handler(BaseHTTPRequestHandler):
 
     # -- helpers -----------------------------------------------------------
 
-    def _permitted(self, host: str, port: str | None) -> bool:
+    def _resolve_allowed(self, host: str, port: str | None) -> tuple[str, int] | None:
+        """Return the trusted ``(host, port)`` from the server allowlist, or ``None``."""
         allowed = self.server.allowed_hosts  # type: ignore[attr-defined]
         name = host.strip().lower().strip("[]")
-        if name in allowed:
-            return True
-        return bool(port) and f"{name}:{port}" in allowed
+        try:
+            port_num = int(port) if port else 0
+        except ValueError:
+            return None
+        if not name or not 1 <= port_num <= 65535:
+            return None
+        for entry in allowed:
+            if entry == name:
+                return (entry, port_num)
+            if entry == f"{name}:{port_num}":
+                trusted_host, _, trusted_port = entry.rpartition(":")
+                return (trusted_host, int(trusted_port))
+        return None
 
+    def _permitted(self, host: str, port: str | None) -> bool:
+        return self._resolve_allowed(host, port) is not None
     def _deny(self, target: str, reason: str) -> None:
         self.server.record(self.command, target, reason)  # type: ignore[attr-defined]
         self.close_connection = True
@@ -118,11 +131,13 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_CONNECT(self) -> None:  # noqa: N802 - stdlib hook
         host, port = split_host_port(self.path)
-        if not host or not self._permitted(host, port):
+        resolved = self._resolve_allowed(host, port) if host else None
+        if resolved is None:
             self._deny(self.path, "host-not-allowlisted")
             return
+        trusted_host, trusted_port = resolved
         try:
-            upstream = socket.create_connection((host, int(port)), timeout=CONNECT_TIMEOUT)
+            upstream = socket.create_connection((trusted_host, trusted_port), timeout=CONNECT_TIMEOUT)
         except OSError as error:
             self._deny(self.path, f"connect-failed:{error.__class__.__name__}")
             return
@@ -168,21 +183,28 @@ class _Handler(BaseHTTPRequestHandler):
             return
         host = parts.hostname or ""
         port = parts.port or DEFAULT_PORTS.get(parts.scheme)
-        if not host or not self._permitted(host, str(port) if port else None):
+        resolved = self._resolve_allowed(host, str(port) if port else None) if host else None
+        if resolved is None:
             self._deny(self.path, "host-not-allowlisted")
             return
+        trusted_host, trusted_port = resolved
         length = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(length) if length else None
         headers = {
             name: value
             for name, value in self.headers.items()
             if name.lower() not in HOP_HEADERS
+            and "\r" not in name and "\n" not in name
+            and "\r" not in value and "\n" not in value
         }
         target = parts.path or "/"
         if parts.query:
             target = f"{target}?{parts.query}"
+        if "\r" in target or "\n" in target:
+            self._deny(self.path, "invalid-request-target")
+            return
         try:
-            connection = http.client.HTTPConnection(host, port, timeout=CONNECT_TIMEOUT)
+            connection = http.client.HTTPConnection(trusted_host, trusted_port, timeout=CONNECT_TIMEOUT)
             connection.request(self.command, target, body=body, headers=headers)
             response = connection.getresponse()
             payload = response.read()
@@ -201,6 +223,8 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_response_only(response.status, response.reason)
             for name, value in response.getheaders():
                 if name.lower() in HOP_HEADERS or name.lower() in ("content-length", "date"):
+                    continue
+                if any(ch in name or ch in value for ch in ("\r", "\n")):
                     continue
                 self.send_header(name, value)
             self.send_header("Content-Length", str(len(payload)))
