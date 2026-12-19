@@ -65,6 +65,23 @@ def _write(path: Path, text: str, mode: int = 0o644) -> None:
     path.chmod(mode)
 
 
+def _hermetic_models_yml(root: Path) -> str:
+    """A host catalog that resolves every modal arm to a fixture endpoint.
+
+    A modal arm refuses to run until an endpoint resolves, and the resolution
+    order ends at the host's ``~/.omp/agent/models.yml`` -- which a CI runner
+    does not have. Pinning a catalog of our own keeps these tests independent of
+    the developer's machine instead of silently skipping the modal arms.
+    """
+    catalog = {
+        spec.yml_provider: {"baseUrl": f"https://otto-cal-fixture-{arm}.modal.direct/v1"}
+        for arm, spec in providers.ARMS.items() if spec.auth == "modal"
+    }
+    path = Path(root) / "models.yml"
+    path.write_text(json.dumps({"providers": catalog}, indent=2), encoding="utf-8")
+    return str(path)
+
+
 def _make_repo(root: Path) -> tuple[Path, str, str]:
     """A repo whose base commit fails the check and whose reference passes it."""
     repo = root / "origin"
@@ -1214,6 +1231,10 @@ class CheckInterpreterTests(unittest.TestCase):
         _write(self.tree / "scripts" / "test_local.py",
                "import unittest\n\n\nclass Local(unittest.TestCase):\n"
                "    def test_it_runs(self):\n        self.assertTrue(True)\n")
+        # ``scripts`` is a real package: a bare directory would resolve as a
+        # namespace portion, and a same-named package installed in the
+        # interpreter's own site-packages would then shadow the tree.
+        _write(self.tree / "scripts" / "__init__.py", "")
         self.pinned = self.root / "pinned"
         _write(self.pinned / "pinned_dep.py", "WHERE = 'pinned'\n")
         self.log = self.root / "logs" / "check.log"
@@ -1731,6 +1752,10 @@ class DelegatedTurnTests(unittest.TestCase):
         self.source.mkdir()
         self.out = self.root / "out"
         _ScriptedPopen.seen = []
+        catalog = mock.patch.dict(
+            os.environ, {"REPLAY_MODELS_YML": _hermetic_models_yml(self.root)})
+        catalog.start()
+        self.addCleanup(catalog.stop)
 
     def _run(self, *, arm="sonnet", subagent_arm="deepseek-flash", children=(), mode="dispatch"):
         def _run(cmd, **_kwargs):

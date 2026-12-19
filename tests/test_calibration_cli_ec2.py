@@ -49,6 +49,23 @@ CLI_CASES = (
 )
 
 
+def _hermetic_models_yml(root: Path) -> str:
+    """A host catalog that resolves every modal arm to a fixture endpoint.
+
+    A modal arm refuses to run until an endpoint resolves, and the resolution
+    order ends at the host's ``~/.omp/agent/models.yml`` -- which a CI runner
+    does not have. Pinning a catalog of our own keeps these tests independent of
+    the developer's machine instead of silently skipping the modal arms.
+    """
+    catalog = {
+        spec.yml_provider: {"baseUrl": f"https://otto-cal-fixture-{arm}.modal.direct/v1"}
+        for arm, spec in providers.ARMS.items() if spec.auth == "modal"
+    }
+    path = Path(root) / "models.yml"
+    path.write_text(json.dumps({"providers": catalog}, indent=2), encoding="utf-8")
+    return str(path)
+
+
 class CalibrateCliTests(unittest.TestCase):
     def test_help_lists_every_subcommand(self):
         proc = subprocess.run([sys.executable, "-m", "otto.cli", "calibrate", "--help"],
@@ -452,6 +469,10 @@ class CampaignGradingTests(unittest.TestCase):
             patch = mock.patch.object(controller.sandbox, name, value)
             patch.start()
             self.addCleanup(patch.stop)
+        catalog = mock.patch.dict(
+            os.environ, {"REPLAY_MODELS_YML": _hermetic_models_yml(self.tmp)})
+        catalog.start()
+        self.addCleanup(catalog.stop)
 
     # -- fixtures ----------------------------------------------------------
     def _git(self, *args):
