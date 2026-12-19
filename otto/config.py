@@ -700,6 +700,73 @@ def organisation_default_kinds(bundle) -> frozenset[str]:
     return frozenset(names)
 
 
+def organisation_declarations(bundle) -> dict:
+    """The declarations a selected organisation contributes as defaults.
+
+    A later selection must inherit the same operating model a fresh creation
+    composes, so every fragment's declarations are collected here and layered
+    beneath the workspace's own. Compact kinds merge by name (an entry the
+    workspace authors wins); relation kinds merge by name (authored entries
+    first); every other section is a default the workspace may override.
+    """
+    merged: dict = {}
+    for fragment in bundle.entry.declarations:
+        text = bundle.contents.get(fragment)
+        if text is None:
+            continue
+        for section, value in tomllib.loads(text).items():
+            if section == "kinds":
+                bucket = merged.setdefault("kinds", {})
+                for name, declaration in value.items():
+                    bucket.setdefault(name, declaration)
+            elif section == "relation_kinds":
+                bucket = merged.setdefault("relation_kinds", [])
+                known = {entry.get("name") for entry in bucket}
+                for declaration in value:
+                    if declaration.get("name") not in known:
+                        bucket.append(declaration)
+                        known.add(declaration.get("name"))
+            else:
+                merged.setdefault(section, value)
+    return merged
+
+
+def compose_organisation_declarations(data: dict, bundle) -> dict:
+    """Layer the selected organisation's declarations beneath the workspace's.
+
+    The result is the single effective model read by discovery, check runs and
+    upgrade, so a workspace that selects an organisation later resolves the
+    same record inventory a fresh creation wrote instead of an empty skeleton.
+    A malformed authored value is left untouched for the existing validators to
+    refuse at its own line.
+    """
+    declarations = organisation_declarations(bundle)
+    if not declarations:
+        return data
+    composed = dict(data)
+    fragment_kinds = declarations.get("kinds")
+    if fragment_kinds:
+        authored = composed.get("kinds")
+        if authored is None:
+            composed["kinds"] = dict(fragment_kinds)
+        elif isinstance(authored, dict):
+            composed["kinds"] = {**fragment_kinds, **authored}
+    fragment_relations = declarations.get("relation_kinds")
+    if fragment_relations:
+        authored = composed.get("relation_kinds")
+        if authored is None:
+            composed["relation_kinds"] = list(fragment_relations)
+        elif isinstance(authored, list):
+            named = {entry.get("name") for entry in authored if isinstance(entry, dict)}
+            composed["relation_kinds"] = [
+                *authored,
+                *(entry for entry in fragment_relations if entry.get("name") not in named)]
+    for section, value in declarations.items():
+        if section not in ("kinds", "relation_kinds"):
+            composed.setdefault(section, value)
+    return composed
+
+
 class _Validator:
     def __init__(self, root: Path, data: dict, source: DeclarationSourceMap):
         self.root, self.data, self.source = root, data, source
@@ -1495,6 +1562,11 @@ class _Validator:
             bundle, settings = self.organisation(data["organisation"], bundle)
             organisation = bundle.selection
             inherited_kinds = organisation_default_kinds(bundle)
+            # Compose the declared operating model before resolving kinds,
+            # relations and manifest dependencies, so a later selection yields
+            # the same effective model a fresh creation writes.
+            data = compose_organisation_declarations(data, bundle)
+            self.data = data
         data = self.compact_kinds(data, inherited=inherited_kinds)
         kinds = self.records(data.get("record_kinds", []))
         ids = self.ids(data.get("ids", {}), kinds)
