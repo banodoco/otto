@@ -1,0 +1,42 @@
+# Billing rails and model allocation for the Otto development workspace,
+# 19 December 2026.
+#
+# This file is the workspace-owned sidecar to `dev/model-routing.yaml`. The
+# routing file says which model a route binds to; this one says how that model
+# is paid for and which approved rail to try first. Both are data: add, change
+# or delete a rail here and no Python module needs editing.
+#
+# Fields (`rails`): `model` (required; an alias from `model-routing.yaml` or a
+# concrete model id), `transport` (`native` or `cli`), `executor` (the agent
+# CLI that runs it, default `omp`), `billing` (the key a cooldown is filed
+# under; default: the executor, else the model's provider), `effort` (optional,
+# inherits the route's effort) and `use_for` (one line of intent). An unknown
+# field, a missing model or a transport other than native/cli is refused.
+#
+# `preferences` maps a route name to an ordered, comma-separated list of rail
+# names to try before the canonical binding `model-routing.yaml` declares. That
+# canonical binding is always the implicit final fallback and is never repeated
+# here. A rail whose billing is on cooldown, or whose executor this host does
+# not have on PATH, is skipped with a reason and the next rail is tried.
+#
+# This workspace's owner choice: while the weekly Codex subscription allowance
+# lasts, the judgment routes (`S`, `review`, `plan_judgment`, `advisor`) run
+# there, and spill over to the canonical AWS binding of the same model once the
+# subscription is exhausted or paused. No endpoints and no credentials belong
+# in this file.
+
+name: otto-dev-allocation
+
+rails:
+  codex-astra:
+    model: gpt-6.3-astra
+    transport: cli
+    executor: codex
+    billing: codex-subscription
+    use_for: Free weekly Codex subscription allocation before AWS Bedrock spillover
+
+preferences:
+  S: codex-astra
+  review: codex-astra
+  plan_judgment: codex-astra
+  advisor: codex-astra

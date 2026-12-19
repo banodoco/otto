@@ -80,6 +80,7 @@ from .context import (
     resolve_check_in_policy,
 )
 from .lanes import flock
+from . import routing as _routing
 
 __all__ = [
     "LAUNCH_SCHEMA_VERSION",
@@ -633,6 +634,14 @@ class LaunchRequest:
     size: str | None = None
     timeout_seconds: int = 1800
 
+    #: The frozen allocation decision this request executes. Every field is
+    #: defaulted, so a caller that pins none of them is byte-for-byte unchanged.
+    executor: str = "omp"
+    transport: str = "native"
+    effort: str = "default"
+    read_only: bool = False
+    allocation: dict[str, Any] | None = None
+
     @property
     def payload_bytes(self) -> int:
         return len(self.text.encode("utf-8"))
@@ -714,11 +723,15 @@ class ExecBackend(HostBackend):
     def command(self) -> tuple[str, ...]:
         return _as_argv(self.config.get("command")) or tuple(self.default_command)
 
-    def plan(self, request: LaunchRequest, *, brief_path: str = "<brief>.md") -> tuple[str, ...]:
+    def _argv_for(self, request: LaunchRequest) -> tuple[str, ...]:
+        """The argv to run for one request; the configured command by default."""
         return self.command()
 
+    def plan(self, request: LaunchRequest, *, brief_path: str = "<brief>.md") -> tuple[str, ...]:
+        return self._argv_for(request)
+
     def deliver(self, request: LaunchRequest) -> DeliveryOutcome:
-        argv = self.command()
+        argv = self._argv_for(request)
         if not argv:
             return DeliveryOutcome(
                 self.name, "refused",
@@ -753,6 +766,28 @@ class LocalBackend(ExecBackend):
 
     name = "local"
     default_command = ("omp",)
+
+    def _local_command_for_request(self, request: LaunchRequest) -> tuple[str, ...]:
+        """The argv for one request: a configured command, else the CLI adapter.
+
+        An explicit ``[backends.local].command`` in the host profile always wins,
+        unchanged. Otherwise a frozen ``cli``/``codex`` allocation decision
+        becomes the real ``codex exec`` invocation that carries this one brief on
+        stdin; every other request keeps the ``omp`` default.
+        """
+        configured = self.command()
+        if configured != tuple(self.default_command):
+            return configured
+        if request.transport == "cli" and request.executor == "codex":
+            argv = ["codex", "exec", "--json", "--model", _routing.model_id_of(request.model),
+                    "--sandbox", "read-only" if request.read_only else "workspace-write"]
+            if request.effort and request.effort != "default":
+                argv += ["-c", f'model_reasoning_effort="{request.effort}"']
+            return tuple(argv + ["-"])
+        return configured
+
+    def _argv_for(self, request: LaunchRequest) -> tuple[str, ...]:
+        return self._local_command_for_request(request)
 
 
 class PluginBackend(ExecBackend):
@@ -1188,13 +1223,51 @@ def _parse_mode_pairs(pairs: Sequence[str], *, flag: str) -> dict[str, str]:
     return parsed
 
 
+def _allocation_target(backend: str) -> str:
+    """The allocation target one backend executes on (``aws-ec2`` → ``ec2``)."""
+    canonical = resolve_backend_name(backend)
+    return "ec2" if canonical == "aws-ec2" else canonical
+
+
+def _allocation_decision(*, role: str, route: str | None, model: str | None,
+                         root: Path, target: str,
+                         allocation_path: Path | str | None,
+                         state_path: Path | str | None) -> dict | None:
+    """Freeze one allocation decision before the brief is rendered, or ``None``.
+
+    A routing document is never invented here: with none discoverable and no
+    explicit ``allocation_path``, the launch keeps its historical behaviour and
+    :func:`otto.runtime.brief.render_brief` alone resolves the route.
+    """
+    from . import allocation as allocation_runtime
+
+    table = _routing.optional_routing(workspace=root)
+    if table is None and allocation_path is None:
+        return None
+    return allocation_runtime.select_route(
+        route, role=role, model=model, routing=table,
+        routing_path=(table or {}).get("path"), workspace=root,
+        allocation_path=allocation_path, state_path=state_path, target=target)
+
+
+def _refused_launch(role: str, target: str, reasons: Sequence[str]) -> dict:
+    """A launch refused before any appointment existed: nothing was written."""
+    return {"ok": False, "refused": True, "schema": LAUNCH_SCHEMA_VERSION,
+            "role": role, "target": target, "reasons": list(reasons),
+            "execution_context": None, "lead_rubric": None, "delivery": None,
+            "appointment": None, "launch_text": None, "allocation": None,
+            "schedule_status": SCHEDULE_OPERATOR_MANAGED}
+
+
 # --------------------------------------------------------------------------- #
 # launch
 # --------------------------------------------------------------------------- #
 def launch_role(*, role: str, target: str, workspace: Path | str = ".",
                 workspace_name: str | None = None, backend: str | None = None,
                 fallback: str | None = None, profile_path: Path | str | None = None,
-                state_dir: Path | str | None = None, release: str | None = None,
+                state_dir: Path | str | None = None,
+                allocation_path: Path | str | None = None,
+                state_path: Path | str | None = None, release: str | None = None,
                 lane: str | None = None, projects: Sequence[str] = (),
                 project_modes: Sequence[str] = (), lane_mode: str = "manual",
                 dispatcher_command: str | None = None, assignment: str | None = None,
@@ -1225,6 +1298,22 @@ def launch_role(*, role: str, target: str, workspace: Path | str = ".",
     if fallback_policy not in ("allow", "deny"):
         raise ValueError(f"fallback must be 'allow' or 'deny', got {fallback_policy!r}")
 
+    # One decision, taken once, before the brief is rendered: the brief, the
+    # appointment and the request must all name the same model, executor and
+    # transport. A pin that cannot be honoured is a refusal, never a substitution.
+    from . import allocation as allocation_runtime
+
+    primary_backend = resolve_backend_name(backend or profile.default_backend)
+    try:
+        decision = _allocation_decision(
+            role=role, route=route, model=model, root=root,
+            target=_allocation_target(primary_backend),
+            allocation_path=allocation_path, state_path=state_path)
+    except allocation_runtime.AllocationError as exc:
+        return _refused_launch(role, target, [str(exc)])
+    effective_model = decision["binding"]["model"] if decision is not None else model
+    allocation_selection = decision["selection"] if decision is not None else None
+
     resolved_release, resolved_lane = _primary_scope(role, target, release, lane)
     modes = _parse_mode_pairs(project_modes, flag="--project-mode")
     context = build_context(
@@ -1249,14 +1338,14 @@ def launch_role(*, role: str, target: str, workspace: Path | str = ".",
         projects=tuple(projects), focus=tuple(focus), owner_holds=tuple(owner_holds),
         role_guidance=tuple(role_guidance), context=context,
         reference_docs=docs, worktree=root, board=board, lead_board=lead_board,
-        repo=repo, test_cmd=test_cmd, run_id=run_id, route=route, model=model,
+        repo=repo, test_cmd=test_cmd, run_id=run_id, route=route, model=effective_model,
         otto_dir=name, release_page=release_page, cadence=cadence,
     )
     if not rendered.get("ok"):
         return {"ok": False, "refused": True, "schema": LAUNCH_SCHEMA_VERSION,
                 "role": role, "target": target, "reasons": list(rendered.get("reasons") or []),
                 "execution_context": rendered.get("execution_context"),
-                "lead_rubric": None,
+                "lead_rubric": None, "allocation": None,
                 "delivery": None, "appointment": None, "launch_text": None,
                 "schedule_status": SCHEDULE_OPERATOR_MANAGED}
 
@@ -1286,10 +1375,16 @@ def launch_role(*, role: str, target: str, workspace: Path | str = ".",
     # class the rubric recommends (the smallest the host profile maps) unless
     # the caller pinned one. Other roles keep whatever they asked for.
     rubric = rendered.get("lead_rubric")
-    request = LaunchRequest(appointment=appointment, text=launch_text,
-                            brief=rendered["brief"], workspace_root=str(root),
-                            model=rendered["model"], dry_run=dry_run, host=host,
-                            size=size or (rubric.machine_class if rubric else None))
+    binding = decision["binding"] if decision is not None else None
+    request = LaunchRequest(
+        appointment=appointment, text=launch_text, brief=rendered["brief"],
+        workspace_root=str(root), model=rendered["model"], dry_run=dry_run, host=host,
+        size=size or (rubric.machine_class if rubric else None),
+        executor=(allocation_selection or {}).get("executor", "omp"),
+        transport=binding["transport"] if binding else "native",
+        effort=binding["effort"] if binding else "default",
+        read_only=bool(binding["read_only"]) if binding else False,
+        allocation=allocation_selection)
     attempts = _backend_attempts(appointment.backend, profile, fallback_policy)
     delivery, fallbacks = _deliver(request, attempts, profile, stream=stream)
     next_command = claim_command(appointment, state_dir=_state_directory(state_dir))
@@ -1304,6 +1399,7 @@ def launch_role(*, role: str, target: str, workspace: Path | str = ".",
         "lane": resolved_lane,
         "route": rendered["route"],
         "model": rendered["model"],
+        "allocation": allocation_selection,
         "brief_sha256": rendered["brief_sha256"],
         "appointment": appointment.to_dict(),
         "execution_context": rendered.get("execution_context"),
@@ -1342,6 +1438,12 @@ def _deliver(request: LaunchRequest, attempts: Sequence[str], profile: HostProfi
     fallbacks: list[dict] = []
     last: DeliveryOutcome | None = None
     for name in attempts:
+        canonical = resolve_backend_name(name)
+        if request.transport == "cli" and canonical == "aws-ec2":
+            detail = "backend aws-ec2 cannot execute frozen cli/codex decision"
+            fallbacks.append({"backend": name, "status": "incompatible", "detail": detail})
+            last = DeliveryOutcome(name, "refused", detail=detail)
+            continue
         try:
             backend = resolve_backend(name, profile=profile, stream=stream)
         except BackendUnavailable as exc:

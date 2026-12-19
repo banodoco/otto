@@ -25,7 +25,7 @@ def _parser() -> argparse.ArgumentParser:
         epilog=(
             "Commands: new, settings, upgrade, list, check, views generate, skills build, "
             "skills check, skills install, pipeline list, pipeline show, guidance list, guidance show, "
-            "workstreams, wake-role, lanes, host-profile, agent-test, calibrate, transition, launch, claim, gh read, gh checks, "
+            "workstreams, wake-role, lanes, host-profile, agent-test, calibrate, transition, launch, claim, routing, gh read, gh checks, "
             "graph resolve, graph capture."
         ),
     )
@@ -496,6 +496,76 @@ def _parser() -> argparse.ArgumentParser:
                        help="write the CLAIM markdown fragment here for posting")
     claim.add_argument("--json", action="store_true")
 
+    routing = commands.add_parser(
+        "routing",
+        help="inspect and steer model allocation: status, overrides, windows and cooldowns",
+        epilog=("Reads the workspace's model-routing.yaml, its optional "
+                "model-allocation.yaml sidecar and the durable local allocation "
+                "state. An owner override or credit window is a durable pin; a "
+                "paused billing rail is skipped until it expires or is resumed."))
+    routing_commands = routing.add_subparsers(dest="routing_command", required=True)
+
+    routing_status = routing_commands.add_parser(
+        "status", help="report the frozen selection for every route")
+    routing_status.add_argument("--allocation", type=Path, default=None,
+                                help="explicit model-allocation.yaml sidecar")
+    _routing_args(routing_status, target=True)
+
+    routing_override = routing_commands.add_parser(
+        "override", help="pin one route to one rail, alias or model until it expires")
+    routing_override.add_argument("route", help="the logical route to pin")
+    routing_override.add_argument("target", help="a rail name, an alias or a model id")
+    routing_override.add_argument("--for", dest="duration", default=None, metavar="DUR",
+                                  help="lifetime, e.g. 30m, 2h, 1d")
+    routing_override.add_argument("--until", default=None, metavar="ISO",
+                                  help="absolute expiry (YYYY-MM-DDTHH:MM:SSZ)")
+    routing_override.add_argument("--reason", default="", help="why this pin exists")
+    _routing_args(routing_override)
+
+    routing_prefer = routing_commands.add_parser(
+        "prefer", help="open a bounded window preferring one target per route")
+    routing_prefer.add_argument("window", help="the window's name")
+    routing_prefer.add_argument("bindings", nargs="+", metavar="ROUTE=TARGET")
+    routing_prefer.add_argument("--until", required=True, metavar="ISO",
+                                help="absolute expiry (YYYY-MM-DDTHH:MM:SSZ)")
+    routing_prefer.add_argument("--reason", default="", help="why this window exists")
+    _routing_args(routing_prefer)
+
+    routing_pause = routing_commands.add_parser(
+        "pause", help="pause one billing rail until it expires or is resumed")
+    routing_pause.add_argument("billing", help="the billing rail to pause")
+    routing_pause.add_argument("--for", dest="duration", default=None, metavar="DUR",
+                               help="lifetime, e.g. 6h, 1d")
+    routing_pause.add_argument("--until", default=None, metavar="ISO",
+                               help="absolute expiry (YYYY-MM-DDTHH:MM:SSZ)")
+    routing_pause.add_argument("--reason", default="", help="why the rail is paused")
+    _routing_args(routing_pause, routing=False)
+
+    routing_resume = routing_commands.add_parser(
+        "resume", help="clear one billing pause early")
+    routing_resume.add_argument("billing", help="the billing rail to resume")
+    _routing_args(routing_resume, routing=False)
+
+    routing_clear = routing_commands.add_parser(
+        "clear", help="drop one override, window or cooldown")
+    routing_clear.add_argument("kind", choices=("override", "window", "cooldown"))
+    routing_clear.add_argument("key", help="the route, window or billing name")
+    _routing_args(routing_clear)
+
+    routing_record = routing_commands.add_parser(
+        "record-outcome", help="record one run's observed outcome for a billing rail")
+    routing_record.add_argument("--billing", required=True, help="the billing rail observed")
+    routing_record.add_argument("--quota-exhausted", action="store_true",
+                                help="the rail refused because its quota is exhausted")
+    routing_record.add_argument("--requested", default=None, metavar="MODEL",
+                                help="the model the run asked for")
+    routing_record.add_argument("--observed", default=None, metavar="MODEL",
+                                help="the model the run actually reported")
+    routing_record.add_argument("--for", dest="duration", default=None, metavar="DUR",
+                                help="cooldown length (default: 6h)")
+    routing_record.add_argument("--reason", default=None, help="why the rail is paused")
+    _routing_args(routing_record, routing=False)
+
     session = commands.add_parser(
         "session", help="read-only task and session history lookup (SR-1)")
     session_commands = session.add_subparsers(dest="session_command", required=True)
@@ -573,6 +643,40 @@ def _parser() -> argparse.ArgumentParser:
                 command.add_argument("record")
 
     return parser
+
+
+def _routing_args(parser, *, routing: bool = True, target: bool = False) -> None:
+    """The flags one ``otto routing`` subcommand accepts, in one place."""
+    if routing:
+        parser.add_argument("--workspace", type=Path, default=None,
+                            help="workspace root holding model-routing.yaml")
+        parser.add_argument("--routing", type=Path, default=None,
+                            help="explicit model-routing.yaml")
+    if target:
+        parser.add_argument("--target", choices=("local", "ec2"), default="local",
+                            help="the host the selection is made for")
+    parser.add_argument("--state", type=Path, default=None,
+                        help="allocation state file (default: ~/.local/state/otto-routing/state.json)")
+    parser.add_argument("--json", action="store_true")
+
+
+def _routing_scope(args):
+    """The allocation scope a write targets: the routing document's own path."""
+    from .runtime import routing as routing_runtime
+
+    table = routing_runtime.optional_routing(path=args.routing, workspace=args.workspace)
+    return (table or {}).get("path")
+
+
+def _routing_bindings(pairs):
+    """Parse ``ROUTE=TARGET`` arguments into an ordered mapping."""
+    bindings: dict[str, str] = {}
+    for pair in pairs:
+        route, separator, target = str(pair).partition("=")
+        if not separator or not route.strip() or not target.strip():
+            raise ValueError(f"expected ROUTE=TARGET, got {pair!r}")
+        bindings[route.strip()] = target.strip()
+    return bindings
 
 
 def _task_views_parser(parser):
@@ -2535,6 +2639,55 @@ def _schedule_command(args) -> int:
     return emit(payload, 0)
 
 
+def _routing_command(args) -> int:
+    """`otto routing ...`: inspect and steer the durable model allocation."""
+    from .runtime import allocation as allocation_runtime
+
+    def emit(payload, code: int = 0) -> int:
+        if not args.json and args.routing_command == "status":
+            print(allocation_runtime.format_status_table(payload))
+        else:
+            print(json.dumps(payload, indent=2, sort_keys=True))
+        return code
+
+    command = args.routing_command
+    if command == "status":
+        return emit(allocation_runtime.status_report(
+            routing_path=args.routing, allocation_path=args.allocation,
+            workspace=args.workspace, state_path=args.state, target=args.target))
+    if command == "override":
+        return emit(allocation_runtime.set_override(
+            args.route, args.target, duration=args.duration, until=args.until,
+            reason=args.reason, scope=_routing_scope(args), state_path=args.state))
+    if command == "prefer":
+        return emit(allocation_runtime.set_window(
+            args.window, _routing_bindings(args.bindings), until=args.until,
+            reason=args.reason, scope=_routing_scope(args), state_path=args.state))
+    if command == "pause":
+        return emit(allocation_runtime.pause_billing(
+            args.billing, duration=args.duration, until=args.until,
+            reason=args.reason, state_path=args.state))
+    if command == "resume":
+        resumed = allocation_runtime.resume_billing(args.billing, state_path=args.state)
+        return emit({"action": "resume", "billing": args.billing, "resumed": resumed})
+    if command == "clear":
+        cleared = allocation_runtime.clear_state(args.kind, args.key,
+                                                 scope=_routing_scope(args),
+                                                 state_path=args.state)
+        return emit({"action": "clear", "kind": args.kind, "key": args.key,
+                     "cleared": cleared}, 0 if cleared else 1)
+    if command == "record-outcome":
+        extra = {}
+        if args.duration:
+            extra["cooldown_hours"] = allocation_runtime.parse_duration(
+                args.duration).total_seconds() / 3600.0
+        return emit(allocation_runtime.record_outcome(
+            {"billing": args.billing, "requested_model": args.requested or ""},
+            quota_exhausted=args.quota_exhausted, observed_model=args.observed,
+            state_path=args.state, reason=args.reason, **extra))
+    raise ValueError(f"unknown routing command: {command}")
+
+
 def _launch_command(args) -> int:
     """`otto launch`: render the brief, mint the appointment, deliver it (exit 0 ok, 1 refused)."""
     from .runtime import launch as launch_runtime
@@ -2671,6 +2824,8 @@ def main(argv: list[str] | None = None) -> int:
             return _launch_command(args)
         if args.command == "claim":
             return _claim_command(args)
+        if args.command == "routing":
+            return _routing_command(args)
         if args.command == "usage":
             from .usage import run_usage_command
             return run_usage_command(args)
