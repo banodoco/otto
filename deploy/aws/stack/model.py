@@ -1,0 +1,209 @@
+"""Stack values for the AWS worker environment (AW-4).
+
+The manifest is the AW-1 deployment manifest (``deploy/aws/plan/preview.py``).
+Its ``resources[]`` inventory already splits ``owned`` from ``shared`` and
+marks ``persist_at_zero`` / ``delete_on_teardown``; this module turns that
+inventory into the immutable values the provisioner reconciles and reports, and
+defines the durable stack state an expiry handler can act on with no
+coordinator running.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, Mapping, Sequence, Tuple
+
+from .errors import StackError
+
+# Ownership vocabulary, kept identical to the AW-1 planner so one manifest
+# reads the same in both modules.
+OWNED = "owned"
+SHARED = "shared"
+OWNERSHIPS = frozenset({OWNED, SHARED})
+
+# Bump when the retained state shape changes incompatibly.
+STATE_VERSION = 1
+
+
+def _text(value: Any) -> str:
+    """Return a stripped string for a scalar, or "" for anything else."""
+
+    return value.strip() if isinstance(value, str) else ""
+
+
+@dataclass(frozen=True)
+class Resource:
+    """One resource in the deployment inventory.
+
+    ``persist_at_zero`` marks a resource that must survive teardown as retained
+    evidence (for example a log group read by the retrospective report), so a
+    resource is removed only when it is owned, marked ``delete_on_teardown``
+    **and** not marked ``persist_at_zero``.
+    """
+
+    id: str
+    kind: str
+    ownership: str
+    persist_at_zero: bool = False
+    delete_on_teardown: bool = False
+
+    @classmethod
+    def from_manifest(cls, entry: Mapping[str, Any]) -> "Resource":
+        """Build a resource from one ``resources[]`` manifest entry."""
+
+        entry = entry if isinstance(entry, Mapping) else {}
+        resource_id = _text(entry.get("id"))
+        if not resource_id:
+            raise StackError("resource entry requires an id")
+        ownership = _text(entry.get("ownership"))
+        if ownership not in OWNERSHIPS:
+            raise StackError(
+                f"resource {resource_id} has unknown ownership {ownership!r}",
+                resource=resource_id,
+            )
+        return cls(
+            id=resource_id,
+            kind=_text(entry.get("kind")),
+            ownership=ownership,
+            persist_at_zero=bool(entry.get("persist_at_zero")),
+            delete_on_teardown=bool(entry.get("delete_on_teardown")),
+        )
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> "Resource":
+        return cls.from_manifest(data)
+
+    @property
+    def ephemeral(self) -> bool:
+        """True when teardown removes this resource."""
+
+        return (
+            self.ownership == OWNED
+            and self.delete_on_teardown
+            and not self.persist_at_zero
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "kind": self.kind,
+            "ownership": self.ownership,
+            "persist_at_zero": self.persist_at_zero,
+            "delete_on_teardown": self.delete_on_teardown,
+        }
+
+
+@dataclass(frozen=True)
+class StackState:
+    """The durable stack record, sufficient to run expiry with no coordinator.
+
+    It retains the deployment identity, the plan fingerprint (so a teardown
+    cannot be pointed at a different plan), the expiry deadline and the full
+    resource inventory — never a credential, account identifier or ARN.
+    """
+
+    deployment_id: str
+    fingerprint: str
+    expires_at: float
+    expiry_handler: str
+    resources: Tuple[Resource, ...] = ()
+    present: Tuple[str, ...] = ()
+
+    def resource_map(self) -> dict[str, Resource]:
+        return {resource.id: resource for resource in self.resources}
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "version": STATE_VERSION,
+            "deployment_id": self.deployment_id,
+            "fingerprint": self.fingerprint,
+            "expires_at": self.expires_at,
+            "expiry_handler": self.expiry_handler,
+            "resources": [resource.to_dict() for resource in self.resources],
+            "present": list(self.present),
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> "StackState":
+        if not isinstance(data, Mapping) or data.get("version") != STATE_VERSION:
+            raise StackError("unsupported stack state")
+        resources = data.get("resources")
+        if not isinstance(resources, Sequence):
+            raise StackError("malformed stack state: resources")
+        return cls(
+            deployment_id=_text(data.get("deployment_id")),
+            fingerprint=_text(data.get("fingerprint")),
+            expires_at=float(data.get("expires_at") or 0.0),
+            expiry_handler=_text(data.get("expiry_handler")),
+            resources=tuple(Resource.from_dict(r) for r in resources),
+            present=tuple(str(p) for p in (data.get("present") or ())),
+        )
+
+
+@dataclass(frozen=True)
+class ApplyResult:
+    """What one reconcile pass created, reused, failed and still owes."""
+
+    deployment_id: str
+    fingerprint: str
+    created: Tuple[str, ...]
+    reused: Tuple[str, ...]
+    failed: Tuple[str, ...]
+    remaining: Tuple[str, ...]
+    foreign: Tuple[str, ...]
+    present: Tuple[str, ...]
+
+    @property
+    def complete(self) -> bool:
+        """True when every owned resource is present and none failed."""
+
+        return not self.remaining and not self.failed
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "deployment_id": self.deployment_id,
+            "fingerprint": self.fingerprint,
+            "created": list(self.created),
+            "reused": list(self.reused),
+            "failed": list(self.failed),
+            "remaining": list(self.remaining),
+            "foreign": list(self.foreign),
+            "present": list(self.present),
+            "complete": self.complete,
+        }
+
+
+@dataclass(frozen=True)
+class TeardownReport:
+    """What one teardown removed, preserved and still owes.
+
+    ``owned_running`` is the safety line: any owned, ephemeral resource still
+    present after a teardown. It must be empty for a clean removal.
+    """
+
+    deployment_id: str
+    actor: str
+    deleted: Tuple[str, ...]
+    preserved_shared: Tuple[str, ...]
+    preserved_persistent: Tuple[str, ...]
+    remaining: Tuple[Resource, ...]
+    foreign: Tuple[str, ...]
+    owned_running: Tuple[str, ...]
+    reason: str = "teardown"
+
+    @property
+    def clean(self) -> bool:
+        return not self.owned_running
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "deployment_id": self.deployment_id,
+            "actor": self.actor,
+            "reason": self.reason,
+            "deleted": list(self.deleted),
+            "preserved_shared": list(self.preserved_shared),
+            "preserved_persistent": list(self.preserved_persistent),
+            "remaining": [resource.to_dict() for resource in self.remaining],
+            "foreign": list(self.foreign),
+            "owned_running": list(self.owned_running),
+        }

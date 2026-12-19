@@ -1,0 +1,369 @@
+"""AW-4 focused proof: provision and remove the AWS worker stack offline.
+
+The card is ``dev/projects/aws-worker-environment/tasks.md`` row AW-4 and the
+checklist is ``dev/releases/managed-workers/aws.md``. The proof drives the
+provisioner against ``stack.SimulatedStack`` only, so no account, credential,
+socket or billing permission is involved:
+
+- applying the same manifest twice creates each owned resource once;
+- a create that fails — or is applied and then loses its reply — is reconciled
+  by stable identity, so a lost reply is never launched twice and a definite
+  failure stays owed for the next pass; shared resources are never created;
+- teardown removes only owned, non-persistent resources and preserves shared
+  network/storage, retained evidence and a foreign deployment's resources;
+- the expiry handler acts on the retained state alone, so it still removes an
+  expired deployment with the coordinator gone;
+- two concurrent teardowns serialize, so no resource is deleted twice;
+- the package makes no AWS call and reads no credential.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import socket
+import sys
+import tempfile
+import threading
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "deploy" / "aws"))
+
+import stack  # noqa: E402  (imported from the deploy tree, not the package)
+from stack import (  # noqa: E402
+    ExpiryHandler,
+    ForeignResource,
+    PlanRefused,
+    SimulatedStack,
+    StackProvisioner,
+    UnknownDeployment,
+    read_state,
+    render_report,
+    run_expiry,
+)
+from stack import provisioner  # noqa: E402
+
+FORBIDDEN_SOURCE_TOKENS = (
+    "boto3",
+    "botocore",
+    "AWS_ACCESS_KEY",
+    "AWS_SECRET",
+    "AWS_SESSION_TOKEN",
+    "os.environ",
+    "getenv",
+)
+SOURCE_FILES = ("__init__.py", "errors.py", "model.py", "provisioner.py", "simulator.py")
+
+EPHEMERAL = {"cluster-aw", "taskdef-aw"}
+PERSISTENT = {"logs-aw"}
+SHARED = {"vpc-0abc", "subnet-1", "subnet-2"}
+
+
+def manifest() -> dict:
+    """A valid AW-1 deployment manifest."""
+
+    return {
+        "deployment_id": "aw-dev-0001",
+        "account": {"id": "123456789012", "name": "astrid-dev"},
+        "region": "eu-central-1",
+        "pool_owner": "fleet-ops",
+        "cleanup_owner": "fleet-ops",
+        "escalation_owner": "otto-lead",
+        "stop_authority": "fleet-ops",
+        "permitted_repositories": ["banodoco/otto"],
+        "image": {
+            "repository": "123456789012.dkr.ecr.eu-central-1.amazonaws.com/astrid",
+            "digest": "sha256:" + "a" * 64,
+        },
+        "task": {"vcpu": 1, "memory_mib": 2048, "max_parallelism": 2},
+        "quota": {"available_vcpu": 8, "available_memory_mib": 16384},
+        "network": {
+            "vpc_id": "vpc-0abc",
+            "subnets": [
+                {"id": "subnet-1", "free_addresses": 16, "availability_zone": "eu-central-1a"},
+                {"id": "subnet-2", "free_addresses": 16, "availability_zone": "eu-central-1b"},
+            ],
+            "egress": "nat",
+            "endpoints": ["ecr.api", "logs"],
+            "cross_region_transfer": False,
+            "public_addresses": False,
+        },
+        "lifetime": {
+            "max_seconds": 3600,
+            "cleanup_deadline_seconds": 7200,
+            "expiry_handler": "scheduled-expiry-lambda",
+        },
+        "model_routes": ["deepseek-v3"],
+        "attempt_limits": {"max_attempts": 3},
+        "resources": [
+            {"id": "vpc-0abc", "kind": "vpc", "ownership": "shared",
+             "persist_at_zero": True, "delete_on_teardown": False},
+            {"id": "subnet-1", "kind": "subnet", "ownership": "shared",
+             "persist_at_zero": True, "delete_on_teardown": False},
+            {"id": "subnet-2", "kind": "subnet", "ownership": "shared",
+             "persist_at_zero": True, "delete_on_teardown": False},
+            {"id": "cluster-aw", "kind": "ecs-cluster", "ownership": "owned",
+             "persist_at_zero": False, "delete_on_teardown": True},
+            {"id": "taskdef-aw", "kind": "task-definition", "ownership": "owned",
+             "persist_at_zero": False, "delete_on_teardown": True},
+            {"id": "logs-aw", "kind": "log-group", "ownership": "owned",
+             "persist_at_zero": True, "delete_on_teardown": True},
+        ],
+    }
+
+
+class StackCase(unittest.TestCase):
+    """A stack whose shared network already exists in the account."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.state = Path(self.tmp.name) / "stack-state.json"
+        self.provider = SimulatedStack()
+        for resource_id, kind in (("vpc-0abc", "vpc"), ("subnet-1", "subnet"), ("subnet-2", "subnet")):
+            self.provider.seed(resource_id, kind, "shared", "aw-dev-0001")
+        self.provisioner = StackProvisioner(self.provider, self.state, clock=lambda: 1000.0)
+
+
+class PlanGate(unittest.TestCase):
+    """A manifest is previewed, or refused with the planner's own codes."""
+
+    def test_valid_manifest_previews(self) -> None:
+        pv = StackProvisioner(SimulatedStack(), "/dev/null").plan(manifest())
+        self.assertEqual(pv["deployment_id"], "aw-dev-0001")
+        self.assertEqual(sorted(pv["owned"]), sorted(EPHEMERAL | PERSISTENT))
+
+    def test_invalid_manifest_refused(self) -> None:
+        bad = manifest()
+        bad["region"] = "xx-nowhere-1"
+        with self.assertRaises(PlanRefused) as caught:
+            StackProvisioner(SimulatedStack(), "/dev/null").plan(bad)
+        self.assertIn("region.unapproved", caught.exception.context["codes"])
+
+
+class IdempotentApply(StackCase):
+    """Applying the same plan twice reconciles instead of duplicating."""
+
+    def test_apply_twice_creates_once(self) -> None:
+        first = self.provisioner.apply(manifest())
+        self.assertEqual(set(first.created), EPHEMERAL | PERSISTENT)
+        self.assertTrue(first.complete)
+
+        second = self.provisioner.apply(manifest())
+        self.assertEqual(second.created, ())
+        self.assertEqual(set(second.reused), EPHEMERAL | PERSISTENT)
+        self.assertTrue(second.complete)
+
+        created = [rid for call, rid in self.provider.calls if call == "create"]
+        self.assertEqual(sorted(created), sorted(EPHEMERAL | PERSISTENT))
+
+    def test_apply_persists_state(self) -> None:
+        self.provisioner.apply(manifest())
+        state = read_state(self.state)
+        self.assertIsNotNone(state)
+        self.assertEqual(state.deployment_id, "aw-dev-0001")
+        self.assertEqual(state.expires_at, 1000.0 + 3600)
+
+
+class PartialProvision(StackCase):
+    """A definite failure stays owed; a later pass creates only what is missing."""
+
+    def test_failed_create_stays_owed(self) -> None:
+        self.provider.fail_create.add("taskdef-aw")
+        first = self.provisioner.apply(manifest())
+        self.assertEqual(set(first.created), (EPHEMERAL | PERSISTENT) - {"taskdef-aw"})
+        self.assertEqual(first.failed, ("taskdef-aw",))
+        self.assertEqual(first.remaining, ("taskdef-aw",))
+        self.assertFalse(first.complete)
+        self.assertNotIn("taskdef-aw", self.provider.present)
+
+        self.provider.fail_create.clear()
+        second = self.provisioner.apply(manifest())
+        self.assertEqual(second.created, ("taskdef-aw",))
+        self.assertTrue(second.complete)
+        self.assertEqual(self.provider.delete_calls("taskdef-aw"), 0)
+
+    def test_shared_resources_never_created(self) -> None:
+        self.provisioner.apply(manifest())
+        created = {rid for call, rid in self.provider.calls if call == "create"}
+        self.assertEqual(created & SHARED, set())
+
+
+class LostReply(StackCase):
+    """A create whose reply was lost is present, so a retry never relaunches it."""
+
+    def test_lost_reply_is_present_not_double_created(self) -> None:
+        self.provider.drop_reply.add("taskdef-aw")
+        first = self.provisioner.apply(manifest())
+        self.assertIn("taskdef-aw", first.created)
+        self.assertEqual(first.failed, ())
+        self.assertTrue(first.complete)
+        self.assertIn("taskdef-aw", self.provider.present)
+
+        before = sum(1 for call, rid in self.provider.calls if call == "create" and rid == "taskdef-aw")
+        second = self.provisioner.apply(manifest())
+        after = sum(1 for call, rid in self.provider.calls if call == "create" and rid == "taskdef-aw")
+        self.assertEqual(second.created, ())
+        self.assertEqual(before, after)
+
+
+class TeardownPreserves(StackCase):
+    """Teardown removes only owned, non-persistent resources."""
+
+    def test_teardown_removes_only_ephemeral(self) -> None:
+        self.provisioner.apply(manifest())
+        report = self.provisioner.teardown(manifest(), actor="fleet-ops")
+        self.assertEqual(set(report.deleted), EPHEMERAL)
+        self.assertEqual(set(report.preserved_shared), SHARED)
+        self.assertEqual(report.preserved_persistent, ("logs-aw",))
+        self.assertEqual(report.owned_running, ())
+        self.assertTrue(report.clean)
+        self.assertEqual(sorted(r.id for r in report.remaining), sorted(SHARED | PERSISTENT))
+        self.assertEqual(sorted(self.provider.present), sorted(SHARED | PERSISTENT))
+
+    def test_teardown_refuses_another_plan(self) -> None:
+        self.provisioner.apply(manifest())
+        other = manifest()
+        other["deployment_id"] = "aw-dev-0002"
+        with self.assertRaises(ForeignResource):
+            self.provisioner.teardown(other)
+
+    def test_render_report(self) -> None:
+        self.provisioner.apply(manifest())
+        text = render_report(self.provisioner.teardown(manifest()))
+        self.assertIn("cluster-aw", text)
+        self.assertIn("logs-aw", text)
+        self.assertIn("owned still running: none", text)
+
+
+class ForeignInfrastructure(StackCase):
+    """Another deployment's resources are itemised, never deleted."""
+
+    def test_foreign_preserved(self) -> None:
+        self.provider.seed("shared-alb", "load-balancer", "shared", "other-deployment-77")
+        self.provisioner.apply(manifest())
+        report = self.provisioner.teardown(manifest())
+        self.assertIn("shared-alb", report.foreign)
+        self.assertIn("shared-alb", self.provider.present)
+        self.assertEqual(self.provider.delete_calls("shared-alb"), 0)
+
+
+class ExpiryDuringOutage(StackCase):
+    """Expiry acts on the retained state file alone, with no coordinator."""
+
+    def test_expiry_is_quiet_before_the_deadline(self) -> None:
+        self.provisioner.apply(manifest())
+        handler = ExpiryHandler(self.provider, self.state)
+        self.assertIsNone(handler.run(now=4599.0))
+        self.assertIn("cluster-aw", self.provider.present)
+
+    def test_expiry_removes_ephemeral_from_state_alone(self) -> None:
+        self.provisioner.apply(manifest())
+        # A brand-new handler has no manifest and no coordinator: only the
+        # retained state file on disk.
+        report = ExpiryHandler(self.provider, self.state).run(now=4600.0)
+        self.assertIsNotNone(report)
+        self.assertEqual(report.reason, "expiry")
+        self.assertEqual(report.actor, "expiry-handler")
+        self.assertEqual(set(report.deleted), EPHEMERAL)
+        self.assertEqual(sorted(r.id for r in report.remaining), sorted(SHARED | PERSISTENT))
+        self.assertEqual(report.owned_running, ())
+        self.assertTrue(report.clean)
+        self.assertEqual(sorted(self.provider.present), sorted(SHARED | PERSISTENT))
+
+    def test_run_expiry_wrapper(self) -> None:
+        self.provisioner.apply(manifest())
+        report = run_expiry(self.state, self.provider, now=4600.0)
+        self.assertEqual(set(report.deleted), EPHEMERAL)
+
+    def test_expiry_removes_nothing_twice(self) -> None:
+        self.provisioner.apply(manifest())
+        ExpiryHandler(self.provider, self.state).run(now=4600.0)
+        again = ExpiryHandler(self.provider, self.state).run(now=4700.0)
+        self.assertEqual(again.deleted, ())
+
+    def test_expiry_without_state_is_refused(self) -> None:
+        with self.assertRaises(UnknownDeployment):
+            run_expiry(Path(self.tmp.name) / "absent.json", self.provider)
+
+
+class ConcurrentTeardown(StackCase):
+    """Two teardowns serialize; no resource is deleted twice."""
+
+    def test_two_teardowns_delete_once(self) -> None:
+        self.provisioner.apply(manifest())
+        reports: list = []
+        errors: list = []
+        barrier = threading.Barrier(2)
+
+        def run() -> None:
+            try:
+                barrier.wait()
+                reports.append(self.provisioner.teardown(manifest(), actor=threading.current_thread().name))
+            except Exception as exc:  # pragma: no cover - failure path
+                errors.append(exc)
+
+        threads = [threading.Thread(target=run) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+
+        self.assertEqual(errors, [])
+        self.assertEqual(self.provider.delete_calls("cluster-aw"), 1)
+        self.assertEqual(self.provider.delete_calls("taskdef-aw"), 1)
+        combined = sorted(rid for report in reports for rid in report.deleted)
+        self.assertEqual(combined, sorted(EPHEMERAL))
+        for report in reports:
+            self.assertTrue(report.clean)
+            self.assertEqual(self.provider.delete_calls("logs-aw"), 0)
+
+
+class CommandLine(StackCase):
+    """The operator CLI previews a good plan and refuses a bad one."""
+
+    def test_plan_prints_preview(self) -> None:
+        path = Path(self.tmp.name) / "manifest.json"
+        path.write_text(json.dumps(manifest()), encoding="utf-8")
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = provisioner.main(["plan", str(path)])
+        self.assertEqual(code, 0)
+        self.assertIn("Deployment preview: aw-dev-0001", out.getvalue())
+
+    def test_plan_refuses_bad_manifest(self) -> None:
+        bad = manifest()
+        bad["region"] = "xx-nowhere-1"
+        path = Path(self.tmp.name) / "bad.json"
+        path.write_text(json.dumps(bad), encoding="utf-8")
+        err = io.StringIO()
+        with redirect_stderr(err):
+            code = provisioner.main(["plan", str(path)])
+        self.assertEqual(code, 2)
+        self.assertIn("region.unapproved", err.getvalue())
+
+
+class OfflineGuarantee(StackCase):
+    """The stack package makes no AWS call and no network call."""
+
+    def test_mode_is_offline(self) -> None:
+        self.assertEqual(stack.MODE, "offline")
+
+    def test_no_socket_is_opened(self) -> None:
+        with mock.patch.object(socket, "socket", side_effect=AssertionError("network")):
+            self.provisioner.apply(manifest())
+            self.provisioner.teardown(manifest())
+
+    def test_source_has_no_sdk_or_credentials(self) -> None:
+        for name in SOURCE_FILES:
+            text = (ROOT / "deploy" / "aws" / "stack" / name).read_text(encoding="utf-8")
+            for token in FORBIDDEN_SOURCE_TOKENS:
+                self.assertNotIn(token, text, f"{name} must not reference {token}")
+
+
+if __name__ == "__main__":
+    unittest.main()
