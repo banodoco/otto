@@ -77,6 +77,10 @@ def authority(request):
 
 
 def record(db, action, request, evidence):
+    return _record(db, action, request, evidence, check=authority)
+
+
+def _record(db, action, request, evidence, *, check):
     """One reservation per project/stop/round, independent of head or session."""
     if action == "start":
         db.execute("""CREATE TABLE IF NOT EXISTS reviews (
@@ -95,7 +99,7 @@ def record(db, action, request, evidence):
             raise ValueError("no prior review reservation")
         if db.execute("SELECT 1 FROM reviews WHERE reviewer=?", (request["reviewer"],)).fetchone():
             raise ValueError("each review round requires a fresh reviewer")
-        source = authority(request)
+        source = check(request)
         receipt = secrets.token_hex(24)
         db.execute("INSERT INTO reviews VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)",
                    (*key, *identity, source, receipt))
@@ -110,10 +114,10 @@ def record(db, action, request, evidence):
         if action == "reserved":
             if result is not None or report is not None:
                 raise ValueError("review round already closed")
-            authority(request)
+            check(request)
         elif result is None and action == "verdict":
             # Never accept a stale head or an allowance already closed on main.
-            authority(request)
+            check(request)
             result, report = evidence["result"], evidence["report"]
             db.execute("UPDATE reviews SET result=?, report=? WHERE receipt=?",
                        (result, report, receipt))
@@ -128,7 +132,12 @@ def run(action, request, evidence):
         raise ValueError("Otto dev's project ledger supports single-repository reviews only")
     if request["project"] not in PROJECTS or request["row"] not in ("RS1", "R"):
         raise ValueError("only a declared lane review can be reserved")
-    if request["round"] != 1:
+    return _apply(action, request, evidence, record)
+
+
+def _apply(action, request, evidence, transact):
+    """Validate common fields and commit one operation in the shared round ledger."""
+    if type(request["round"]) is not int or request["round"] != 1:
         raise ValueError("each declared stop allows only round 1")
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,159}", request["reviewer"]):
         raise ValueError("expected a single reviewer session identifier")
@@ -148,7 +157,7 @@ def run(action, request, evidence):
         with db:
             if mode != "ro":
                 db.execute("BEGIN IMMEDIATE")
-            return record(db, action, request, evidence)
+            return transact(db, action, request, evidence)
 
 
 def main(argv=None):
