@@ -48,6 +48,11 @@ MODAL_COMPAT = {
     "supportsReasoningEffort": True,
     "reasoningContentField": "reasoning_content",
 }
+BEDROCK_CACHE_COMPAT = {
+    "promptCacheMode": "explicit",
+    "promptCacheMaximumCheckpoints": 4,
+    "supportsLongPromptCacheRetention": True,
+}
 OLLAMA_PLACEHOLDER = "ollama-local"
 
 
@@ -124,6 +129,7 @@ _ARM_TABLE: dict[str, dict] = {
         "max_tokens": 64000,
         "reasoning": True,
         "thinking": {"mode": "anthropic-adaptive", "efforts": ["low", "medium", "high"], "default": "high"},
+        "compat": BEDROCK_CACHE_COMPAT,
         "cost": {"input": 1.0, "output": 5.0, "cacheRead": 0.1, "cacheWrite": 1.25},
     },
     "sonnet": {
@@ -136,6 +142,7 @@ _ARM_TABLE: dict[str, dict] = {
         "max_tokens": 64000,
         "reasoning": True,
         "thinking": {"mode": "anthropic-adaptive", "efforts": ["low", "medium", "high"], "default": "high"},
+        "compat": BEDROCK_CACHE_COMPAT,
         "cost": {"input": 3.0, "output": 15.0, "cacheRead": 0.3, "cacheWrite": 3.75},
     },
     "opus": {
@@ -148,6 +155,7 @@ _ARM_TABLE: dict[str, dict] = {
         "max_tokens": 64000,
         "reasoning": True,
         "thinking": {"mode": "anthropic-adaptive", "efforts": ["low", "medium", "high"], "default": "high"},
+        "compat": BEDROCK_CACHE_COMPAT,
         "cost": None,
         "identity_scope": "OMP selector only, serving revision unverified",
     },
@@ -960,16 +968,13 @@ def _model_entry_lines(arm: str) -> list[str]:
             f"          defaultLevel: {spec.default_thinking or 'off'}",
         ]
     if spec.compat:
-        compat = spec.compat
-        lines += [
-            "        compat:",
-            "          supportsDeveloperRole: "
-            + ("true" if compat.get("supportsDeveloperRole") else "false"),
-            "          supportsReasoningEffort: "
-            + ("true" if compat.get("supportsReasoningEffort") else "false"),
-        ]
-        if compat.get("reasoningContentField"):
-            lines.append(f"          reasoningContentField: {compat['reasoningContentField']}")
+        lines.append("        compat:")
+        for key, value in spec.compat.items():
+            if isinstance(value, bool):
+                rendered = "true" if value else "false"
+            else:
+                rendered = str(value)
+            lines.append(f"          {key}: {rendered}")
     return lines
 
 
