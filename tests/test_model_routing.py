@@ -702,6 +702,57 @@ class ModelRoutingCheckTests(unittest.TestCase):
         self.assertEqual(self.findings(root), [])
 
 
+
+class AllocationValidCheckTests(unittest.TestCase):
+    """The built-in ``allocation-valid`` check in ``otto.checks.workspace_registry``."""
+
+    CONFIG = ('version = 1\n\n[workspace]\nname = "allocation-fixture"\n'
+              'skill_namespace = "allocation-fixture-"\n')
+    ROUTING = ("default_route: N\n"
+               "routes:\n  N:\n    model: local/n\n  X:\n    model: local/x\n"
+               "  S:\n    model: local/s\n  T:\n    model: local/t\n")
+    SIDECAR = ("rails:\n  cheap:\n    model: local/n\n"
+               "preferences:\n  N: cheap\n")
+
+    def workspace(self, sidecar=None, routing=True):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name).resolve()
+        (root / "otto.toml").write_text(self.CONFIG, encoding="utf-8")
+        if routing:
+            (root / "model-routing.yaml").write_text(self.ROUTING, encoding="utf-8")
+        if sidecar is not None:
+            (root / "model-allocation.yaml").write_text(sidecar, encoding="utf-8")
+        return root
+
+    def findings(self, root):
+        registry = checks.workspace_registry(load_workspace(root))
+        entry = next(entry for entry in registry if entry.id == "allocation-valid")
+        return entry.run(checks.Context(root))
+
+    def test_a_workspace_without_a_sidecar_passes_silently(self):
+        self.assertEqual(self.findings(self.workspace()), [])
+
+    def test_a_valid_sidecar_passes(self):
+        self.assertEqual(self.findings(self.workspace(self.SIDECAR)), [])
+
+    def test_a_misspelled_preference_route_is_refused(self):
+        findings = self.findings(self.workspace(
+            "rails:\n  cheap:\n    model: local/n\npreferences:\n  Nope: cheap\n"))
+        self.assertEqual(len(findings), 1, findings)
+        self.assertTrue(findings[0].startswith("model-allocation.yaml: "), findings)
+        self.assertIn("Nope", findings[0])
+
+    def test_a_preference_naming_an_unknown_rail_is_refused(self):
+        findings = self.findings(self.workspace(
+            "rails:\n  cheap:\n    model: local/n\npreferences:\n  N: absent\n"))
+        self.assertEqual(len(findings), 1, findings)
+        self.assertIn("absent", findings[0])
+
+    def test_a_sidecar_without_a_workspace_routing_file_is_ignored(self):
+        self.assertEqual(self.findings(self.workspace(self.SIDECAR, routing=False)), [])
+
+
 SYNC_ROUTING = """\
 default_route: N
 
