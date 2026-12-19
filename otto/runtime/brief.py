@@ -43,6 +43,7 @@ import subprocess
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from . import routing as _routing
 
@@ -1445,7 +1446,7 @@ def render_brief(
     role: str = "worker",
     route: str | None = None,
     model: str | None = None,
-    # Layer 1 — caller prose and the customization cascade.
+    binding: Mapping[str, Any] | None = None,
     role_text: str | None = None,
     posture_text: str | None = None,
     customization_files: Sequence = (),
@@ -1528,7 +1529,10 @@ def render_brief(
     ``<workspace|otto_dir>/model-routing.yaml``, else the operator's
     ``~/.omp/agent/model-routing.yaml``. With none of those, the model is
     reported as unbound rather than invented. An explicit ``model`` always
-    wins, so a caller may pin one concrete id.
+    wins, so a caller may pin one concrete id. A caller that already froze the
+    decision passes ``binding`` instead: the brief then renders that binding's
+    own ``role`` and ``model`` directly, so it can never drift from the
+    appointment and the delivery command drawn from the same decision.
 
     Cross-project dependencies: a ``Depends on`` entry ``<project>:<card>`` is
     resolved against the producer project's ``tasks.md`` (under
@@ -1545,20 +1549,27 @@ def render_brief(
     """
     routing_table = _routing.optional_routing(routing=routing, path=routing_path,
                                               workspace=workspace or otto_dir, env=env)
-    try:
-        binding = _routing.resolve_route(
-            route, role=role, model=model, routing=routing_table,
-            path=routing_path, workspace=workspace or otto_dir, env=env)
-    except FileNotFoundError:
-        # No routing document anywhere: report the binding as unbound instead of
-        # naming a model that no workspace accepted. An unknown route still
-        # raises, because that is a real configuration error.
-        resolved_route = route or DEFAULT_ROUTE_BY_ROLE.get(role, "")
-        resolved_model = str(model) if model else ""
+    if binding is not None:
+        # A frozen decision: render straight from it rather than resolving the
+        # route a second time, so the brief can never disagree with the
+        # appointment or the delivered command about route, model or effort.
+        resolved_route = str(binding["role"])
+        resolved_model = str(binding["model"])
     else:
-        # The label the file chose (``defaults_by_role`` → ``default_route``).
-        resolved_route = binding["role"]
-        resolved_model = binding["model"]
+        try:
+            resolved = _routing.resolve_route(
+                route, role=role, model=model, routing=routing_table,
+                path=routing_path, workspace=workspace or otto_dir, env=env)
+        except FileNotFoundError:
+            # No routing document anywhere: report the binding as unbound instead
+            # of naming a model that no workspace accepted. An unknown route still
+            # raises, because that is a real configuration error.
+            resolved_route = route or DEFAULT_ROUTE_BY_ROLE.get(role, "")
+            resolved_model = str(model) if model else ""
+        else:
+            # The label the file chose (``defaults_by_role`` → ``default_route``).
+            resolved_route = resolved["role"]
+            resolved_model = resolved["model"]
     resolved_repo = repo or _repo_from_ref(lead_board) or _repo_from_ref(board)
     # A coordinating role with a lane gets lane scope; a generic non-orchestrator
     # spawn that passes reference_docs keeps the bare reference view unchanged.

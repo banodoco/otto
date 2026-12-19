@@ -49,12 +49,13 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
 import tomllib
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
@@ -349,6 +350,11 @@ class Appointment:
     release: str | None = None
     lane: str | None = None
     schema: str = APPOINTMENT_SCHEMA_VERSION
+    #: The frozen allocation decision this appointment carries (``route``,
+    #: ``source``, ``chosen``, ``executor``, ``billing`` and the two hashes), or
+    #: ``None`` for a launch that took no allocation. Written only when present,
+    #: so an appointment recorded before this field existed still reads back.
+    allocation: dict[str, Any] | None = None
 
     @property
     def slot(self) -> str:
@@ -359,7 +365,7 @@ class Appointment:
         return parse_stamp(self.expires_at) <= _utc(at)
 
     def to_dict(self) -> dict:
-        return {
+        data = {
             "appointment_id": self.appointment_id,
             "schema": self.schema,
             "workspace": self.workspace,
@@ -381,6 +387,9 @@ class Appointment:
             "brief_sha256": self.brief_sha256,
             "slot": self.slot,
         }
+        if self.allocation is not None:
+            data["allocation"] = self.allocation
+        return data
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> "Appointment":
@@ -761,33 +770,94 @@ class ExecBackend(HostBackend):
                                command=argv, payload_bytes=request.payload_bytes)
 
 
+# --------------------------------------------------------------------------- #
+# local delivery adapters — the executors this module can really run
+# --------------------------------------------------------------------------- #
+#: The executor the local backend runs when nothing else is configured.
+DEFAULT_LOCAL_EXECUTOR = "omp"
+
+
+def _codex_delivery_argv(request: LaunchRequest) -> tuple[str, ...]:
+    """The real ``codex exec`` argv that carries one brief on stdin."""
+    argv = ["codex", "exec", "--json", "--model", _routing.model_id_of(request.model),
+            "--sandbox", "read-only" if request.read_only else "workspace-write"]
+    if request.effort and request.effort != "default":
+        argv += ["-c", f'model_reasoning_effort="{request.effort}"']
+    return tuple(argv + ["-"])
+
+
+#: Every local CLI executor this module can build a real command for. A rail
+#: naming an executor outside this registry has no adapter, so it is never
+#: selected — an installed binary that cannot run the frozen decision is not a
+#: delivery path, and is skipped rather than run under the wrong model.
+LOCAL_CLI_ADAPTERS: Mapping[str, Callable[[LaunchRequest], tuple[str, ...]]] = {
+    "codex": _codex_delivery_argv,
+}
+
+
+def supported_local_executors(*, which=None) -> frozenset[str]:
+    """The executors ``local`` can actually deliver to on this host.
+
+    The native harness is always available; a registry entry counts only when
+    its binary is installed. :func:`launch_role` and ``otto routing status
+    --target local`` both consult this one set, so the selector and a real
+    launch agree about which rails this host can run.
+    """
+    which = shutil.which if which is None else which
+    names = {DEFAULT_LOCAL_EXECUTOR}
+    names.update(name for name in LOCAL_CLI_ADAPTERS if which(name))
+    return frozenset(names)
+
+
+def _executable_of(argv: Sequence[str]) -> str:
+    """The basename of an argv's leading executable, or ``""``."""
+    return Path(argv[0]).name if argv else ""
+
+
 class LocalBackend(ExecBackend):
     """``local``: pipe the brief to a local CLI (``omp`` unless configured)."""
 
     name = "local"
-    default_command = ("omp",)
+    default_command = (DEFAULT_LOCAL_EXECUTOR,)
 
-    def _local_command_for_request(self, request: LaunchRequest) -> tuple[str, ...]:
-        """The argv for one request: a configured command, else the CLI adapter.
+    def _resolve_local(self, request: LaunchRequest) -> tuple[tuple[str, ...], str]:
+        """The argv for one request and, when it cannot run, the refusal reason.
 
-        An explicit ``[backends.local].command`` in the host profile always wins,
-        unchanged. Otherwise a frozen ``cli``/``codex`` allocation decision
-        becomes the real ``codex exec`` invocation that carries this one brief on
-        stdin; every other request keeps the ``omp`` default.
+        An explicit ``[backends.local].command`` always wins for a native
+        request, unchanged, and for a frozen ``cli`` rail it is honoured only
+        when its binary is that executor's own. Otherwise a ``cli`` rail is
+        built by its registered adapter, and a native request carrying a model
+        names it on the harness command line.
         """
         configured = self.command()
-        if configured != tuple(self.default_command):
-            return configured
-        if request.transport == "cli" and request.executor == "codex":
-            argv = ["codex", "exec", "--json", "--model", _routing.model_id_of(request.model),
-                    "--sandbox", "read-only" if request.read_only else "workspace-write"]
-            if request.effort and request.effort != "default":
-                argv += ["-c", f'model_reasoning_effort="{request.effort}"']
-            return tuple(argv + ["-"])
-        return configured
+        explicit = configured != tuple(self.default_command)
+        if request.transport == "cli":
+            if explicit:
+                if _executable_of(configured) == request.executor:
+                    return configured, ""
+                return (), (f"[backends.local].command {shlex.join(configured)} is not the "
+                            f"{request.executor!r} CLI the frozen rail names")
+            adapter = LOCAL_CLI_ADAPTERS.get(request.executor)
+            if adapter is None:
+                return (), (f"no delivery adapter is registered for executor "
+                            f"{request.executor!r}; refusing rather than running the brief "
+                            "under a different model")
+            return adapter(request), ""
+        if explicit:
+            return configured, ""
+        if request.model:
+            return (DEFAULT_LOCAL_EXECUTOR, "--model", request.model), ""
+        return configured, ""
 
     def _argv_for(self, request: LaunchRequest) -> tuple[str, ...]:
-        return self._local_command_for_request(request)
+        return self._resolve_local(request)[0]
+
+    def deliver(self, request: LaunchRequest) -> DeliveryOutcome:
+        argv, refusal = self._resolve_local(request)
+        if refusal:
+            return DeliveryOutcome(self.name, "refused", detail=refusal,
+                                   payload_bytes=request.payload_bytes)
+        return super().deliver(request)
 
 
 class PluginBackend(ExecBackend):
@@ -1232,12 +1302,16 @@ def _allocation_target(backend: str) -> str:
 def _allocation_decision(*, role: str, route: str | None, model: str | None,
                          root: Path, target: str,
                          allocation_path: Path | str | None,
-                         state_path: Path | str | None) -> dict | None:
+                         state_path: Path | str | None,
+                         project: str | None = None,
+                         supported_executors: Sequence[str] | None = None) -> dict | None:
     """Freeze one allocation decision before the brief is rendered, or ``None``.
 
     A routing document is never invented here: with none discoverable and no
     explicit ``allocation_path``, the launch keeps its historical behaviour and
     :func:`otto.runtime.brief.render_brief` alone resolves the route.
+    ``supported_executors`` is the set this host can actually deliver to, so a
+    rail naming an executor with no adapter is never frozen into a decision.
     """
     from . import allocation as allocation_runtime
 
@@ -1247,7 +1321,8 @@ def _allocation_decision(*, role: str, route: str | None, model: str | None,
     return allocation_runtime.select_route(
         route, role=role, model=model, routing=table,
         routing_path=(table or {}).get("path"), workspace=root,
-        allocation_path=allocation_path, state_path=state_path, target=target)
+        allocation_path=allocation_path, state_path=state_path, target=target,
+        project=project, supported_executors=supported_executors)
 
 
 def _refused_launch(role: str, target: str, reasons: Sequence[str]) -> dict:
@@ -1269,6 +1344,7 @@ def launch_role(*, role: str, target: str, workspace: Path | str = ".",
                 allocation_path: Path | str | None = None,
                 state_path: Path | str | None = None, release: str | None = None,
                 lane: str | None = None, projects: Sequence[str] = (),
+                project: str | None = None,
                 project_modes: Sequence[str] = (), lane_mode: str = "manual",
                 dispatcher_command: str | None = None, assignment: str | None = None,
                 cadence: str | None = None, claimant: str | None = None,
@@ -1308,7 +1384,8 @@ def launch_role(*, role: str, target: str, workspace: Path | str = ".",
         decision = _allocation_decision(
             role=role, route=route, model=model, root=root,
             target=_allocation_target(primary_backend),
-            allocation_path=allocation_path, state_path=state_path)
+            allocation_path=allocation_path, state_path=state_path, project=project,
+            supported_executors=supported_local_executors())
     except allocation_runtime.AllocationError as exc:
         return _refused_launch(role, target, [str(exc)])
     effective_model = decision["binding"]["model"] if decision is not None else model
@@ -1332,13 +1409,17 @@ def launch_role(*, role: str, target: str, workspace: Path | str = ".",
     # from this module. A non-lead role reads no release page at all.
     release_page = read_release_page(root, resolved_release) \
         if canonical_role(role) == "leader" else None
+    # The brief renders straight from the frozen decision, so its route, model
+    # and effort are exactly the ones the appointment and the command carry.
+    brief_route = decision["selection"]["route"] if decision is not None else route
     rendered = render_brief(
         role=role, lane=resolved_lane, release=resolved_release, role_text=role_text,
         posture_text=posture_text, customization_files=tuple(customization_files),
         projects=tuple(projects), focus=tuple(focus), owner_holds=tuple(owner_holds),
         role_guidance=tuple(role_guidance), context=context,
         reference_docs=docs, worktree=root, board=board, lead_board=lead_board,
-        repo=repo, test_cmd=test_cmd, run_id=run_id, route=route, model=effective_model,
+        repo=repo, test_cmd=test_cmd, run_id=run_id, route=brief_route,
+        model=effective_model, binding=(decision["binding"] if decision is not None else None),
         otto_dir=name, release_page=release_page, cadence=cadence,
     )
     if not rendered.get("ok"):
@@ -1360,7 +1441,7 @@ def launch_role(*, role: str, target: str, workspace: Path | str = ".",
         expires_at=_stamp(at + timedelta(seconds=max(int(ttl_seconds), 1))),
         created_at=_stamp(at), backend=resolve_backend_name(backend or profile.default_backend),
         model=rendered["model"], brief_sha256=rendered["brief_sha256"],
-        release=resolved_release, lane=resolved_lane)
+        release=resolved_release, lane=resolved_lane, allocation=allocation_selection)
     launch_text = render_launch_text(
         appointment, rendered["brief"], state_dir=_state_directory(state_dir),
         board=board, release=resolved_release, lane=resolved_lane,

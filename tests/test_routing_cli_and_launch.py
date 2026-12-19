@@ -60,6 +60,68 @@ tools = "on"
 """
 
 
+#: A workspace whose own routing file adds a custom ``video_qa`` route beside a
+#: read-only ``review``, so a launch can freeze a decision for a route this repo
+#: never names in code.
+CONTRACT_ROUTING = """\
+default_route: N
+
+defaults_by_role:
+  worker: N
+  orchestrator: video_qa
+  reviewer: review
+  lead: lead
+
+aliases:
+  astra: aws/us.openai.gpt-6.3-astra
+
+routes:
+  N:
+    model: astra
+  video_qa:
+    model: astra
+    read_only: true
+    use_for: Video QA sweeps
+  S:
+    model: astra
+  review:
+    model: astra
+    read_only: true
+    independent: true
+  lead:
+    model: astra
+"""
+
+#: Its sidecar: one real ``codex`` rail, one installed CLI (``agent-cli``) that
+#: has no delivery adapter, and a native rail. ``video_qa`` prefers the
+#: adapter-less rail on purpose, so the selector must skip it rather than run
+#: the brief under a model nothing can reach.
+CONTRACT_ALLOCATION = """\
+name: contract
+
+rails:
+  codex-rail:
+    model: gpt-6.3-astra
+    transport: cli
+    executor: codex
+    billing: codex-subscription
+  agent-rail:
+    model: gpt-6.3-astra
+    transport: cli
+    executor: agent-cli
+    billing: agent-cli-plan
+  native-rail:
+    model: astra
+    transport: native
+    executor: omp
+
+preferences:
+  S: codex-rail
+  review: codex-rail
+  video_qa: agent-rail
+"""
+
+
 def _invoke(*args):
     """Run the CLI in-process, exactly as ``otto`` would."""
     stdout, stderr = io.StringIO(), io.StringIO()
@@ -284,6 +346,53 @@ class RoutingStateTests(RoutingCliCase):
         self.assertEqual(exhausted["reason"], "quota_exhausted")
         self.assertIn("aws", self.status("--target", "ec2", "--json")["cooldowns"])
 
+    def test_a_project_override_beats_the_workspace_override_without_leaking(self):
+        self.pin("S", "sonnet")
+        self.pin("S", "codex-astra", "--project", "alpha")
+
+        alpha = self.status("--target", "local", "--project", "alpha", "--json")
+        self.assertEqual(alpha["routes"]["S"]["selection"]["source"], "project_override")
+        self.assertEqual(alpha["routes"]["S"]["selection"]["chosen"], "codex-astra")
+        self.assertEqual(alpha["routes"]["S"]["binding"]["model"], CODEX_MODEL)
+        self.assertIn("alpha", alpha["project_overrides"])
+
+        beta = self.status("--target", "local", "--project", "beta", "--json")
+        self.assertEqual(beta["routes"]["S"]["selection"]["source"], "owner_override")
+        self.assertEqual(beta["routes"]["S"]["binding"]["model"],
+                         "aws/us.anthropic.claude-sonnet-5-5")
+
+        default = self.status("--target", "local", "--json")
+        self.assertEqual(default["routes"]["S"]["selection"]["source"], "owner_override")
+        self.assertNotIn("beta", default["project_overrides"])
+
+        code, out, err = _invoke("routing", "clear", "project-override", "S",
+                                 "--project", "alpha", "--routing", str(DEV_ROUTING),
+                                 "--state", str(self.state), "--json")
+        self.assertEqual(code, 0, err)
+        self.assertTrue(json.loads(out)["cleared"])
+        after = self.status("--target", "local", "--project", "alpha", "--json")
+        self.assertEqual(after["routes"]["S"]["selection"]["source"], "owner_override")
+        self.assertNotIn("alpha", after["project_overrides"])
+
+    def test_a_project_override_at_a_paused_rail_is_reported_as_an_error(self):
+        self.pin("S", "codex-astra", "--project", "alpha")
+        code, _, err = _invoke("routing", "pause", "codex-subscription", "--for", "6h",
+                               "--state", str(self.state), "--json")
+        self.assertEqual(code, 0, err)
+
+        report = self.status("--target", "local", "--project", "alpha", "--json")
+
+        self.assertIn("project override for 'S' in 'alpha' names 'codex-astra'",
+                      report["routes"]["S"]["error"])
+        self.assertIn("is paused until", report["routes"]["S"]["error"])
+
+    def pin(self, route, target, *extra):
+        code, out, err = _invoke("routing", "override", route, target, "--for", "2h",
+                                 *extra, "--routing", str(DEV_ROUTING),
+                                 "--state", str(self.state), "--json")
+        self.assertEqual(code, 0, err)
+        return json.loads(out)
+
     def record(self, *extra):
         code, out, err = _invoke("routing", "record-outcome", "--billing", "aws",
                                  *extra, "--state", str(self.state), "--json")
@@ -369,17 +478,33 @@ class LaunchAllocationTests(LaunchAllocationCase):
         command = payload["delivery"]["command"]
         self.assertEqual(command[command.index("--sandbox") + 1], "read-only")
 
-    def test_an_explicit_local_command_still_wins_over_the_cli_adapter(self):
+    def test_an_explicit_local_command_still_wins_for_a_native_rail(self):
         tee = self.root / "delivered.md"
         self.profile.write_text(
             PROFILE + f'\n[backends.local]\ncommand = ["tee", "{tee}"]\n',
             encoding="utf-8")
 
-        payload = self.launch(route="S", backend="local")
+        payload = self.launch(route="N", backend="local", dry_run=False)
 
-        self.assertEqual(payload["allocation"]["executor"], "codex")
-        self.assertEqual(payload["model"], CODEX_MODEL)
+        self.assertTrue(payload["ok"], payload["reasons"])
+        self.assertEqual(payload["allocation"]["source"], "canonical")
         self.assertEqual(payload["delivery"]["command"], ["tee", str(tee)])
+        self.assertEqual(tee.read_text(encoding="utf-8"), payload["launch_text"])
+
+    def test_an_incompatible_local_command_is_refused_for_a_frozen_cli_rail(self):
+        tee = self.root / "delivered.md"
+        self.profile.write_text(
+            PROFILE + f'\n[backends.local]\ncommand = ["tee", "{tee}"]\n',
+            encoding="utf-8")
+
+        payload = self.launch(route="S", backend="local", fallback="deny")
+
+        self.assertFalse(payload["ok"])
+        self.assertTrue(payload["refused"])
+        self.assertEqual(payload["allocation"]["executor"], "codex")
+        self.assertEqual(payload["delivery"]["status"], "refused")
+        self.assertIn("is not the 'codex' CLI the frozen rail names",
+                      payload["delivery"]["detail"])
         self.assertFalse(tee.exists())
 
     def test_a_paused_rail_falls_back_to_the_canonical_binding_everywhere(self):
@@ -395,7 +520,8 @@ class LaunchAllocationTests(LaunchAllocationCase):
         self.assertIn(f"**Model:** `{CANONICAL_ASTRA}`", payload["launch_text"])
         self.assertEqual(Appointment.from_dict(payload["appointment"]).model,
                          CANONICAL_ASTRA)
-        self.assertEqual(payload["delivery"]["command"], ["omp"])
+        self.assertEqual(payload["delivery"]["command"],
+                         ["omp", "--model", CANONICAL_ASTRA])
 
     def test_an_ec2_target_freezes_the_canonical_aws_binding_and_model_flag(self):
         payload = self.launch(route="S", backend="aws-ec2")
@@ -448,6 +574,37 @@ class LaunchAllocationTests(LaunchAllocationCase):
         self.assertEqual(outcome.backend, "manual")
         self.assertTrue(outcome.ok)
 
+    def test_a_project_override_freezes_its_own_decision_for_that_project_only(self):
+        allocation_runtime.set_override("S", "codex-astra", project="alpha",
+                                       scope=str(DEV_ROUTING), state_path=self.state)
+
+        alpha = self.launch(route="S", backend="local", project="alpha")
+
+        self.assertTrue(alpha["ok"], alpha["reasons"])
+        self.assertEqual(alpha["allocation"]["source"], "project_override")
+        self.assertEqual(alpha["allocation"]["chosen"], "codex-astra")
+        self.assertEqual(alpha["model"], CODEX_MODEL)
+        self.assertEqual(alpha["appointment"]["allocation"], alpha["allocation"])
+        self.assertIn(f"**Model:** `{CODEX_MODEL}`", alpha["launch_text"])
+
+        beta = self.launch(route="S", backend="local", project="beta")
+        self.assertEqual(beta["allocation"]["source"], "configured_preference")
+
+    def test_a_project_override_at_a_paused_rail_refuses_the_launch(self):
+        allocation_runtime.set_override("S", "codex-astra", project="alpha",
+                                       scope=str(DEV_ROUTING), state_path=self.state)
+        allocation_runtime.pause_billing("codex-subscription", duration="6h",
+                                        state_path=self.state)
+
+        payload = self.launch(route="S", backend="local", project="alpha")
+
+        self.assertFalse(payload["ok"])
+        self.assertTrue(payload["refused"])
+        self.assertEqual(payload["reasons"], [
+            "project override for 'S' in 'alpha' names 'codex-astra', which is "
+            "unusable: billing 'codex-subscription' is paused until "
+            + _until(self.state, "codex-subscription")])
+
     def test_with_no_routing_document_the_launch_behaviour_is_unchanged(self):
         with unittest.mock.patch.dict(os.environ,
                                       {"HOME": str(self.root / "empty-home")},
@@ -459,6 +616,132 @@ class LaunchAllocationTests(LaunchAllocationCase):
         self.assertIsNone(payload["allocation"])
         self.assertEqual(payload["model"], "")
         self.assertEqual(payload["delivery"]["command"], ["omp"])
+
+
+# --------------------------------------------------------------------------- #
+# the execution contract — one decision, every artefact
+# --------------------------------------------------------------------------- #
+class LaunchContractCase(unittest.TestCase):
+    """A workspace declaring its own routes and rails, on a real ``codex``.
+
+    Both ``codex`` and ``agent-cli`` are installed on ``PATH``, but only
+    ``codex`` has a delivery adapter, so the selector must never freeze the
+    adapter-less rail into a decision (and never run its brief under ``omp``).
+    """
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.workspace = self.root / "workspace"
+        self.workspace.mkdir()
+        (self.workspace / "model-routing.yaml").write_text(CONTRACT_ROUTING,
+                                                          encoding="utf-8")
+        (self.workspace / "model-allocation.yaml").write_text(CONTRACT_ALLOCATION,
+                                                             encoding="utf-8")
+        self.launch_state = self.root / "launch-state"
+        self.state = self.root / "allocation-state.json"
+        self.profile = self.root / "host-profile.toml"
+        self.profile.write_text(PROFILE, encoding="utf-8")
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        for name in ("codex", "agent-cli"):
+            tool = self.bin / name
+            tool.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            tool.chmod(0o755)
+        patcher = unittest.mock.patch.dict(
+            os.environ,
+            {"PATH": f"{self.bin}{os.pathsep}{os.environ.get('PATH', '')}",
+             "OTTO_HOME": str(self.root / "otto-home")},
+            clear=False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        for name in ("OTTO_MODEL_ROUTING", "OTTO_MODEL_ALLOCATION", "OTTO_ROUTING_STATE"):
+            self.addCleanup(os.environ.pop, name, None)
+            os.environ.pop(name, None)
+
+    def launch(self, **overrides):
+        kwargs = dict(role="worker", target="qa-lane", workspace=self.workspace,
+                      workspace_name="contract", profile_path=self.profile,
+                      state_dir=self.launch_state, state_path=self.state,
+                      reference_docs=(), dry_run=True, stream=io.StringIO())
+        kwargs.update(overrides)
+        return launch_role(**kwargs)
+
+    def test_a_custom_route_runs_on_the_rail_it_actually_names(self):
+        payload = self.launch(route="S", backend="local")
+
+        self.assertTrue(payload["ok"], payload["reasons"])
+        self.assertEqual(payload["route"], "S")
+        self.assertIn("**Route:** `S`", payload["launch_text"])
+        self.assertIn(f"**Model:** `{CODEX_MODEL}`", payload["launch_text"])
+        self.assertEqual(payload["allocation"]["chosen"], "codex-rail")
+        self.assertEqual(payload["allocation"]["executor"], "codex")
+        self.assertEqual(payload["allocation"]["billing"], "codex-subscription")
+        self.assertEqual(payload["model"], CODEX_MODEL)
+        self.assertEqual(Appointment.from_dict(payload["appointment"]).model, CODEX_MODEL)
+        self.assertEqual(Appointment.from_dict(payload["appointment"]).allocation,
+                         payload["allocation"])
+        command = payload["delivery"]["command"]
+        self.assertEqual(command[:4], ["codex", "exec", "--json", "--model"])
+        self.assertEqual(command[command.index("--model") + 1], CODEX_MODEL)
+
+    def test_an_installed_executor_with_no_adapter_is_never_dispatched_to_omp(self):
+        payload = self.launch(route="video_qa", backend="local")
+
+        self.assertTrue(payload["ok"], payload["reasons"])
+        self.assertEqual(payload["route"], "video_qa")
+        self.assertEqual(payload["allocation"]["skipped"][0]["rail"], "agent-rail")
+        self.assertEqual(payload["allocation"]["source"], "canonical")
+        self.assertEqual(payload["allocation"]["executor"], "omp")
+        self.assertEqual(payload["delivery"]["command"],
+                         ["omp", "--model", CANONICAL_ASTRA])
+        self.assertEqual(Appointment.from_dict(payload["appointment"]).allocation,
+                         payload["allocation"])
+
+    def test_a_read_only_independent_route_agrees_across_every_artefact(self):
+        payload = self.launch(route="review", role="reviewer", backend="local")
+
+        self.assertTrue(payload["ok"], payload["reasons"])
+        self.assertEqual(payload["route"], "review")
+        self.assertIn("**Route:** `review`", payload["launch_text"])
+        self.assertIn(f"**Model:** `{CODEX_MODEL}`", payload["launch_text"])
+        self.assertEqual(payload["allocation"]["chosen"], "codex-rail")
+        self.assertEqual(payload["allocation"]["executor"], "codex")
+        appointment = Appointment.from_dict(payload["appointment"])
+        self.assertEqual(appointment.model, CODEX_MODEL)
+        self.assertEqual(appointment.allocation, payload["allocation"])
+        command = payload["delivery"]["command"]
+        self.assertEqual(command[command.index("--sandbox") + 1], "read-only")
+
+    def test_the_claim_receipt_carries_the_same_frozen_decision(self):
+        payload = self.launch(route="S", backend="local")
+
+        claimed = launch_mod.claim_role(
+            appointment_id=payload["appointment"]["appointment_id"],
+            claimant="worker-1", state_dir=self.launch_state)
+
+        self.assertTrue(claimed["ok"], claimed)
+        self.assertIn(f"- model: `{CODEX_MODEL}`", claimed["receipt_markdown"])
+        self.assertEqual(AppointmentStore(self.launch_state).get(
+            payload["appointment"]["appointment_id"]).allocation,
+            payload["allocation"])
+
+    def test_status_and_launch_agree_on_the_deliverable_executors(self):
+        report = allocation_runtime.status_report(
+            routing_path=self.workspace / "model-routing.yaml", workspace=self.workspace,
+            state_path=self.state, target="local",
+            supported_executors=launch_mod.supported_local_executors())
+
+        self.assertEqual(report["capabilities"]["executors"], ["codex", "omp"])
+        for route, role in (("S", "worker"), ("review", "reviewer"), ("video_qa", "worker")):
+            with self.subTest(route=route):
+                payload = self.launch(route=route, role=role, backend="local")
+                frozen = payload["allocation"]
+                self.assertEqual(report["routes"][route]["selection"], frozen)
+                self.assertEqual(report["routes"][route]["binding"]["model"], payload["model"])
+                self.assertNotEqual(frozen["executor"], "agent-cli")
+
 
 
 def _until(state_path: Path, billing: str) -> str:

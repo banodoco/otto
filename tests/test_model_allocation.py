@@ -220,6 +220,26 @@ class SidecarTests(AllocationTestCase):
             with self.subTest(route=route):
                 self.assertIn(route, routing["routes"])
 
+    def test_a_preference_for_a_route_the_routing_file_lacks_is_refused(self):
+        with self.assertRaises(AllocationError) as caught:
+            self.load("rails:\n  r:\n    model: a/b\npreferences:\n  reveiw: r\n",
+                      routing=ROUTING)
+
+        message = str(caught.exception)
+        self.assertIn("unknown route(s) reveiw", message)
+        self.assertIn("review", message)
+
+    def test_the_same_sidecar_loads_when_no_routing_file_is_given(self):
+        table = self.load("rails:\n  r:\n    model: a/b\npreferences:\n  reveiw: r\n")
+
+        self.assertEqual(sorted(table["preferences"]), ["reveiw"])
+
+    def test_a_preference_for_a_route_the_routing_file_names_loads(self):
+        table = self.load("rails:\n  r:\n    model: a/b\npreferences:\n  review: r\n",
+                          routing=ROUTING)
+
+        self.assertEqual(table["preferences"]["review"], ("r",))
+
     def test_a_missing_sidecar_is_not_an_error(self):
         with unittest.mock.patch.object(Path, "home", return_value=self.root / "empty-home"):
             self.assertIsNone(find_allocation_file(workspace=self.root / "nowhere", env={}))
@@ -352,7 +372,8 @@ class StateTests(AllocationTestCase):
         self.assertEqual(list(on_disk), ["cooldowns", "scopes", "version"])
         self.assertEqual(on_disk["scopes"]["workspace-a"]["overrides"]["review"], entry)
         self.assertEqual(load_state(state_path=self.state)["scopes"]["workspace-a"],
-                         {"overrides": {"review": entry}, "windows": {}})
+                         {"overrides": {"review": entry}, "windows": {},
+                          "project_overrides": {}})
         self.assertEqual([p.name for p in self.root.iterdir() if p.suffix == ".tmp"], [])
         self.assertTrue((self.root / "state.json.lock").exists())
 
@@ -400,7 +421,9 @@ class StateTests(AllocationTestCase):
         self.assertTrue(clear_state("window", "credit", scope="a", state_path=self.state))
         self.assertTrue(clear_state("cooldown", "plan-one", state_path=self.state))
         self.assertEqual(load_state(state_path=self.state),
-                         {"version": 1, "scopes": {"a": {"overrides": {}, "windows": {}}},
+                         {"version": 1,
+                          "scopes": {"a": {"overrides": {}, "windows": {},
+                                           "project_overrides": {}}},
                           "cooldowns": {}})
         with self.assertRaises(AllocationError) as caught:
             clear_state("sale", "review", state_path=self.state)
