@@ -37,6 +37,7 @@ python3 -m deploy.aws.driver.ec2_cli stop   --instance-id i-EXAMPLE
 python3 -m deploy.aws.driver.ec2_cli terminate --instance-id i-EXAMPLE --confirm i-EXAMPLE
 python3 -m deploy.aws.driver.ec2_cli status --instance-id i-EXAMPLE
 python3 -m deploy.aws.driver.ec2_cli ready  --instance-id i-EXAMPLE
+python3 -m deploy.aws.driver.ec2_cli extend --instance-id i-EXAMPLE --minutes 60 --owner otto-a
 python3 -m deploy.aws.driver.ec2_cli run --instance-id i-EXAMPLE \
     --prompt-file task.md --route X --minutes 30 \
     --workspace home --tools on --detach
@@ -51,10 +52,16 @@ python3 -m deploy.aws.driver.ec2_cli reconcile-branch --repo-url <repo-url> --br
 ```
 
 Each command maps to one action on the fleet function: `list`, `launch`,
-`start`, `stop`, `terminate`, `status`, `ready`, `run`, `messages`, `outputs`
-and `result`. A job's `--workspace` is one of `home` or `astrid`, and `--tools`
-is one of `on` or `off`; instance sizes come from the same closed set the
-function accepts.
+`start`, `stop`, `terminate`, `status`, `ready`, `extend`, `run`, `messages`,
+`outputs` and `result`. A job's `--workspace` is one of `home` or `astrid`, and
+`--tools` is one of `on` or `off`; instance sizes come from the same closed set
+the function accepts.
+
+Each host-level command (`launch`, `run`, `extend`) also takes an optional
+`--owner <label>` (1-40 lowercase letters, digits or hyphens, starting with a
+letter) that claims the host's lease for that label; omitting it leaves the
+request exactly as before. `extend` adds `--minutes` (10-480) to an already
+`running` host's lease, capped by the function at 24 hours from now.
 
 `run` takes exactly one of `--model` and `--route`. `--route` names a route in
 `model-routing.yaml` and is resolved through `otto.runtime.routing` — an
@@ -99,8 +106,10 @@ cover both providers:
 - **Bearer token through the environment.** `OTTO_AWS_BEARER_FILE` is read and
   passed to the child process as `OTTO_FLEET_BEARER`, never on the command line.
 - **Bounded requests.** Prompts are limited to 3000 UTF-8 bytes, runtimes to
-  10–120 minutes, workspaces and tool modes to closed sets, and job identities
-  to a 32-hex token, so a retry with the same `job_id` is idempotent.
+  10–120 minutes, lease extensions to 10–480 minutes, workspaces and tool modes
+  to closed sets, owner labels to a 1-40 character lowercase token, and job
+  identities to a 32-hex token, so a retry with the same `job_id` is
+  idempotent.
 - **Guarded termination.** `terminate` requires `--confirm` to repeat the
   instance id exactly, so a destructive call cannot be a typo.
 - **Read-only reconciliation.** `reconcile_branch` runs `git ls-remote` so a
