@@ -1,0 +1,288 @@
+"""``otto.runtime.supervisor`` — one pass over every configured lane.
+
+:mod:`otto.runtime.lanes` holds the primitives; this module is the join that runs
+them together. The caller supplies the lane config and a ``launch`` callable —
+core names no command, no workspace and no operator path — and gets back the run
+record the Lead's digest already reads through
+:func:`otto.runtime.lead_digest.read_dispatcher_health`.
+
+One pass is:
+
+* **every enabled lane, once, under the single writer lock.** A second pass
+  while one is running is refused, never run beside it.
+* **admitted before it starts.** A lane whose host-wide, per-lane or disk cap is
+  exhausted is *deferred*; the refusal is recorded rather than hidden.
+* **watched by the circuit breaker.** A lane that burns its ``usd_per_hour`` or
+  repeats one identical failure ``repeat_fail_limit`` times is *paused*, and one
+  urgent alert is sent through the caller's notifier, de-duplicated by
+  ``operation_id``.
+* **published mid-tick and on completion**, both through a temp file and a
+  rename. A lane is written ``running`` with its carry-forward spend before its
+  worker starts, so a reader never sees a zeroed lane mid-pass.
+
+The status document is the ``lane-status.json`` contract: ``supervisorPid``,
+``updatedAt``, ``model``, ``capacity`` and a ``lanes`` object keyed by lane name,
+each row carrying ``exitCode``, ``turns``, ``tokens.total``, ``cost.total``,
+``durationSec``, ``lastRunAt``, ``wokenAt``, ``dryRun`` and ``stdoutTail``,
+beside the row's own ``state``, ``admission``, ``breaker`` and ``alert``.
+
+Standard library only (Python 3.11+).
+"""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from .lanes import (
+    Admission,
+    CircuitBreaker,
+    HostLimits,
+    LaneConfig,
+    acquire_flock,
+    atomic_write_json,
+    carry_usage,
+    parse_host_limits,
+    parse_session_usage,
+    release_flock,
+    select_lanes,
+)
+
+__all__ = ["LOCK_NAME", "STATUS_NAME", "LaneRun", "Supervisor"]
+
+#: The run record the Lead's digest reads, and the lock that admits one pass.
+STATUS_NAME = "lane-status.json"
+LOCK_NAME = "lanes.lock"
+
+
+def _stamp(moment: datetime) -> str:
+    """``YYYY-MM-DDTHH:MM:SSZ`` (UTC) for ``moment``; naive input is read as UTC."""
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+@dataclass(frozen=True)
+class LaneRun:
+    """One lane's executed outcome, exactly as the caller observed it."""
+
+    exit_code: int = 0
+    stdout_tail: str = ""
+    stderr_tail: str = ""
+    session_path: str | None = None
+    started_at: str | None = None
+    finished_at: str | None = None
+    duration_sec: float | None = None
+    dry_run: bool = False
+
+
+class Supervisor:
+    """Run every configured lane once, under one writer lock and one breaker.
+
+    ``launch`` is the workspace's own policy: core calls it with a
+    :class:`~otto.runtime.lanes.LaneConfig` and reads back a :class:`LaneRun`.
+    ``notifier`` is any object with ``send(**kwargs) -> dict`` (the same protocol
+    :meth:`CircuitBreaker.alert` already targets).
+    """
+
+    def __init__(self, config: Mapping[str, Any], *,
+                 launch: Callable[[LaneConfig], LaneRun],
+                 notifier: Any = None,
+                 control_dir: Path | str | None = None,
+                 session_root: Path | str | None = None,
+                 pid: int | None = None,
+                 model: str | None = None,
+                 status_name: str = STATUS_NAME,
+                 lock_name: str = LOCK_NAME) -> None:
+        self.config = dict(config or {})
+        self.launch = launch
+        self.notifier = notifier
+        self.control_dir = Path(control_dir) if control_dir else Path.cwd()
+        self.limits: HostLimits = parse_host_limits(self.config)
+        self.session_root = (Path(session_root) if session_root
+                             else self.control_dir / "sessions")
+        self.pid = os.getpid() if pid is None else pid
+        self.model = model if model is not None else self.config.get("model")
+        self.status_path = self.control_dir / status_name
+        self.lock_path = self.control_dir / lock_name
+        self.breaker = CircuitBreaker(self.config.get("budget") or {},
+                                      session_root=self.session_root)
+
+    # ------------------------------------------------------------------ #
+    # one pass
+    # ------------------------------------------------------------------ #
+    def run_once(self, *, lane: str | None = None, running_by_lane=None,
+                 free_disk_gib: float | None = None, resume: bool = False,
+                 now: datetime | None = None) -> dict[str, Any]:
+        """Run every enabled lane once and return the status document.
+
+        A lane already ``paused`` by the breaker stays paused and is not
+        launched again until the caller passes ``resume=True`` — so a broken
+        lane alerts once, not on every pass. Returns immediately with
+        ``state: "locked"`` when another pass holds the writer lock; nothing is
+        launched in that case.
+        """
+        moment = now or datetime.now(timezone.utc)
+        stamp = _stamp(moment)
+        self.control_dir.mkdir(parents=True, exist_ok=True)
+        held = acquire_flock(self.lock_path)
+        if held is None:
+            return self._document(stamp, state="locked", lanes={},
+                                  note="another supervisor holds the writer lock")
+        try:
+            previous = self._read_status().get("lanes") or {}
+            counts = {str(name): int(value or 0)
+                      for name, value in (running_by_lane or {}).items()}
+            plan: list[tuple[LaneConfig, Any, bool, Mapping[str, Any]]] = []
+            for config in select_lanes(self.config, lane=lane):
+                if not config.enabled:
+                    continue
+                prev = previous.get(config.name)
+                prev = prev if isinstance(prev, Mapping) else {}
+                paused = prev.get("state") == "paused" and not resume
+                admission = (Admission(True) if paused else self.limits.admits(
+                    lane=config.name, running_by_lane=counts, free_disk_gib=free_disk_gib))
+                plan.append((config, admission, paused, prev))
+
+            # Publish the pass before a worker starts: each admitted lane reads as
+            # running with its spend carried forward, never reset to zero.
+            running_rows: dict[str, Any] = {}
+            for config, admission, paused, prev in plan:
+                if paused:
+                    running_rows[config.name] = dict(prev)
+                elif admission.ok:
+                    running_rows[config.name] = self._running_row(config, stamp, prev)
+                else:
+                    running_rows[config.name] = self._row(
+                        config, stamp, state="deferred", admission=admission)
+            atomic_write_json(self.status_path, self._document(stamp, state="running",
+                                                               lanes=running_rows))
+
+            rows: dict[str, Any] = {}
+            for config, admission, paused, prev in plan:
+                if paused or not admission.ok:
+                    rows[config.name] = running_rows[config.name]
+                    continue
+                rows[config.name] = self._run_lane(config, stamp, counts,
+                                                   admission=admission, previous=prev,
+                                                   now=moment)
+            document = self._document(stamp, state="ran", lanes=rows)
+            atomic_write_json(self.status_path, document)
+            return document
+        finally:
+            release_flock(held)
+
+    # ------------------------------------------------------------------ #
+    # one lane
+    # ------------------------------------------------------------------ #
+    def _run_lane(self, config: LaneConfig, stamp: str, counts: dict[str, int], *,
+                  admission, previous: Mapping[str, Any],
+                  now: datetime) -> dict[str, Any]:
+        counts[config.name] = counts.get(config.name, 0) + 1
+        try:
+            run = self.launch(config)
+            if not isinstance(run, LaneRun):
+                raise TypeError(f"launch returned {type(run).__name__}, not LaneRun")
+        except Exception as exc:  # a launch failure is a failed wake, not a crash
+            run = LaneRun(exit_code=1, stderr_tail=f"{type(exc).__name__}: {exc}")
+        finally:
+            counts[config.name] = max(0, counts.get(config.name, 1) - 1)
+
+        observation = self.breaker.observe(
+            config.name, exit_code=run.exit_code, stdout_tail=run.stdout_tail,
+            stderr_tail=run.stderr_tail,
+            previous=previous.get("breaker"), now=now)
+        alert: Any = None
+        if observation["breached"]:
+            alert = (self.breaker.alert(self.notifier, config.name, observation)
+                     if self.notifier is not None else {"skipped": "no notifier configured"})
+        state = ("paused" if observation["breached"]
+                 else "ran" if run.exit_code == 0 else "failed")
+        return self._row(config, stamp, state=state, run=run, admission=admission,
+                         observation=observation, alert=alert)
+
+    # ------------------------------------------------------------------ #
+    # row and document builders
+    # ------------------------------------------------------------------ #
+    def _running_row(self, config: LaneConfig, stamp: str,
+                     previous: Mapping[str, Any]) -> dict[str, Any]:
+        row: dict[str, Any] = {
+            "lane": config.name,
+            "board": config.board,
+            "release": config.release,
+            "role": config.role,
+            "model": config.model or self.model,
+            "state": "running",
+            "exitCode": None,
+            "lastRunAt": stamp,
+            "wokenAt": stamp,
+            "dryRun": False,
+            "stdoutTail": "",
+        }
+        row.update(carry_usage(previous, previous.get("sessionPath")))
+        return row
+
+    def _row(self, config: LaneConfig, stamp: str, *, state: str, run: LaneRun | None = None,
+             admission=None, observation: Mapping[str, Any] | None = None,
+             alert: Any = None) -> dict[str, Any]:
+        usage = parse_session_usage(run.session_path) if run and run.session_path else None
+        row: dict[str, Any] = {
+            "lane": config.name,
+            "board": config.board,
+            "release": config.release,
+            "role": config.role,
+            "model": config.model or self.model,
+            "state": state,
+            "exitCode": run.exit_code if run else None,
+            "turns": usage["turns"] if usage else None,
+            "tokens": {"total": usage["tokens"]["total"]} if usage else None,
+            "cost": {"total": usage["cost"]["total"]} if usage else None,
+            "durationSec": run.duration_sec if run else None,
+            "lastRunAt": stamp,
+            "wokenAt": (run.started_at or stamp) if run else stamp,
+            "dryRun": bool(run.dry_run) if run else False,
+            "stdoutTail": run.stdout_tail if run else "",
+            "stderrTail": run.stderr_tail if run else "",
+        }
+        if usage is not None:
+            row["sessionPath"] = usage["sessionPath"]
+        if admission is not None and not admission.ok:
+            row["admission"] = admission.as_dict()
+        if observation is not None:
+            row["breaker"] = dict(observation)
+            row["failureHash"] = observation.get("failure_hash")
+        if alert is not None:
+            row["alert"] = alert
+        return row
+
+    def _document(self, stamp: str, *, state: str, lanes: Mapping[str, Any],
+                  note: str | None = None) -> dict[str, Any]:
+        document: dict[str, Any] = {
+            "state": state,
+            "supervisorPid": self.pid,
+            "updatedAt": stamp,
+            "model": self.model,
+            "capacity": {
+                "maxConcurrentLocalWorkers": self.limits.max_concurrent_local_workers,
+                "maxLocalWorkersPerLane": self.limits.max_local_workers_per_lane,
+                "minFreeDiskGib": self.limits.min_free_disk_gib,
+                "targetedTestsOnly": self.limits.targeted_tests_only,
+            },
+            "lanes": dict(lanes),
+        }
+        if note:
+            document["note"] = note
+        return document
+
+    def _read_status(self) -> dict[str, Any]:
+        """The previous status document, or ``{}`` — a missing record is not an error."""
+        import json
+        try:
+            data = json.loads(self.status_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return data if isinstance(data, dict) else {}
