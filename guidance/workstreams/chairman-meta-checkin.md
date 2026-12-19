@@ -24,13 +24,15 @@ The lane grants and accepted briefs, repository and branch heads, pull-request a
 
 2. **Reconcile, and name the state.** *Moving* is a machine fact showing new commits, a merged pull request or an advancing task row. *Quiet* is no movement with a proven wake path and a next due result. *Stalled* is no movement and no proven wake path. *Blocked* is the same failure repeated. An unsupported claim of progress is a finding, not progress.
 
-3. **Audit the automation on Day 1 and after every change.** Confirm that each programmatic dispatcher launches, wakes, reconciles and lands work, and that its schedule fires, from a receipt rather than from its configuration. A dispatcher that was configured and never observed running is red ([programmatic dispatch](../settings.md#programmatic-dispatch), [check-ins and liveness](boards.md#check-ins-and-liveness)).
+3. **Check the portfolio's standing PR queue.** Read the open-PR queue across the configured repositories — the `READY` set, anything in `NEEDS-DECISION` past 48 hours, non-trunk bases, and the open-PR WIP cap. When PRs accumulate systematically, fix the shared PR-spawning or CI machinery at [its one home](improve.md) instead of sweeping the queue by hand; route a stalled active-release PR to its owning Lead as one next action, leaving that Lead the merge or close.
 
-4. **Route each finding to one owner.** A bug in Otto core, dispatch, a host adapter, the AWS fleet or a shared workstream is a machinery fix, so the Chairman fixes the cause at [the one authoritative home](improve.md) and confirms the next run. A bug inside one Lead's own codebase or release is the Lead's, so it becomes one next action in that Lead's scope. Never accept a local patch of shared machinery as a fix.
+4. **Audit the automation on Day 1 and after every change.** Confirm that each programmatic dispatcher launches, wakes, reconciles and lands work, and that its schedule fires, from a receipt rather than from its configuration. A dispatcher that was configured and never observed running is red ([programmatic dispatch](../settings.md#programmatic-dispatch), [check-ins and liveness](boards.md#check-ins-and-liveness)).
 
-5. **Do not run the lanes.** Read their boards and their evidence; send one next action through the board they already read. Only take custody of a lane when the accepted brief grants it and the current holder cannot write ([resume and replace](release-lane-delivery.md#resume-and-replace)).
+5. **Route each finding to one owner.** A bug in Otto core, dispatch, a host adapter, the AWS fleet or a shared workstream is a machinery fix, so the Chairman fixes the cause at [the one authoritative home](improve.md) and confirms the next run. A bug inside one Lead's own codebase or release is the Lead's, so it becomes one next action in that Lead's scope. Never accept a local patch of shared machinery as a fix.
 
-6. **Funnel.** Bring the owner only what is not yours: spend and capacity, release publication, lifting a [hold](../settings.md#owner-holds), or a change to the mandate — one decision each, with a recommendation and the evidence behind it. Everything else is a machinery fix or a Lead's next action.
+6. **Do not run the lanes.** Read their boards and their evidence; send one next action through the board they already read. Only take custody of a lane when the accepted brief grants it and the current holder cannot write ([resume and replace](release-lane-delivery.md#resume-and-replace)).
+
+7. **Funnel.** Bring the owner only what is not yours: spend and capacity, release publication, lifting a [hold](../settings.md#owner-holds), or a change to the mandate — one decision each, with a recommendation and the evidence behind it. Everything else is a machinery fix or a Lead's next action.
 
 ## Intake
 

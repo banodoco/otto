@@ -63,11 +63,14 @@ from otto.runtime.lanes import (
     release_flock,
 )
 from otto.runtime.lead_digest import (
+    DEFAULT_WIP_LIMIT,
     SUMMARY_KEYS,
     DigestInputs,
     build_lead_digest,
+    classify_open_pr_queue,
     fetch_pull_requests,
     format_lead_digest_markdown,
+    hold_label,
 )
 
 #: The repository's own routing file: the only home for route → model bindings.
@@ -687,6 +690,209 @@ class LeadDigestTests(unittest.TestCase):
         self.assertIsNotNone(parse_board_header("from: a\nto: b\ntype: STATUS\n\nbody"))
         self.assertIsNone(parse_board_header("just prose"))
         self.assertIsNone(parse_board_header("from: a\nto: b\n\nmissing type"))
+
+
+
+def _open_pr(number: int, *, base: str = "main", draft: bool = False,
+             checks: object = "success", mergeable: object = True,
+             labels: list | None = None, age_h: float = 1.0,
+             sha: str | None = None, repo: str = "banodoco/otto",
+             title: str = "work") -> dict:
+    """One open pull request exactly as a caller would hand it over."""
+    row: dict = {
+        "repo": repo,
+        "number": number,
+        "title": title,
+        "draft": draft,
+        "base_ref": base,
+        "mergeable": mergeable,
+        "checks": checks,
+        "head_sha": sha or f"sha{number}",
+        "updated_at": (NOW - timedelta(hours=age_h)).isoformat(),
+        "user": {"login": "otto-worker"},
+        "html_url": f"https://example.invalid/{number}",
+    }
+    if labels is not None:
+        row["labels"] = labels
+    return row
+
+
+class OpenPrQueueTests(unittest.TestCase):
+    """The standing open-PR queue: buckets, holds, WIP cap and stateless delta."""
+
+    def test_three_buckets_and_exact_reasons(self):
+        queue = classify_open_pr_queue([
+            _open_pr(1, title="green and clean"),
+            _open_pr(2, base="fleet/otto", title="parallel base"),
+            _open_pr(3, mergeable=False, title="conflicting"),
+            _open_pr(4, checks=[{"status": "completed", "conclusion": "failure"}],
+                     title="red"),
+            _open_pr(5, draft=True, age_h=72.0, title="zombie"),
+            _open_pr(6, checks=[{"status": "in_progress", "conclusion": ""}],
+                     title="pending"),
+            _open_pr(7, draft=True, title="draft in flight"),
+        ], now=NOW)
+
+        self.assertEqual([row["number"] for row in queue["ready"]], [1])
+        self.assertEqual({row["number"]: row["reason"] for row in queue["needs_decision"]},
+                         {5: "stale_over_48h", 4: "failing_ci", 3: "conflicting",
+                          2: "non_trunk_base"})
+        self.assertEqual((queue["ready_count"], queue["needs_decision_count"],
+                          queue["active_count"], queue["held_count"]), (1, 4, 2, 0))
+        self.assertEqual(queue["total_open"], 7)
+        self.assertFalse(queue["wip_exceeded"])
+        # Every decision names the reason and one accountable next action.
+        for row in queue["needs_decision"]:
+            self.assertIn(row["reason"], row["reasons"])
+            self.assertTrue(row["next_action"])
+
+    def test_non_trunk_base_and_missing_base_are_decisions(self):
+        missing = _open_pr(8, base="")
+        queue = classify_open_pr_queue([missing], now=NOW)
+        self.assertEqual(queue["needs_decision"][0]["reason"], "non_trunk_base")
+        self.assertFalse(queue["ready"])
+        # Base may also arrive nested, as GitHub returns it.
+        nested = {"repo": "banodoco/otto", "number": 9, "title": "n",
+                  "draft": False, "mergeable": True, "checks": {"state": "success"},
+                  "base": {"ref": "controller/hygiene"},
+                  "head": {"ref": "lane/x", "sha": "deadbeef"},
+                  "updated_at": (NOW - timedelta(hours=1)).isoformat()}
+        queued = classify_open_pr_queue([nested], now=NOW)
+        self.assertEqual(queued["needs_decision"][0]["reason"], "non_trunk_base")
+        self.assertEqual(queued["needs_decision"][0]["head_sha"], "deadbeef")
+        self.assertEqual(queued["needs_decision"][0]["head_ref"], "lane/x")
+
+    def test_hold_label_is_counted_not_reflagged(self):
+        held = _open_pr(10, draft=True, mergeable=False, age_h=120.0,
+                        labels=[{"name": "hold: awaiting owner"}])
+        bare = _open_pr(11, labels=["hold"], age_h=120.0)
+        self.assertEqual(hold_label(held), "hold: awaiting owner")
+        self.assertEqual(hold_label(bare), "hold")
+        self.assertIsNone(hold_label(_open_pr(12, labels=[{"name": "ready"}])))
+        queue = classify_open_pr_queue([held, bare], now=NOW)
+        self.assertEqual(queue["held_count"], 2)
+        self.assertEqual(queue["needs_decision_count"], 0)
+        self.assertEqual([row["hold"] for row in queue["held"]],
+                         ["hold: awaiting owner", "hold"])
+
+    def test_wip_cap_warns_above_the_limit(self):
+        at_limit = classify_open_pr_queue(
+            [_open_pr(n) for n in range(1, DEFAULT_WIP_LIMIT + 1)], now=NOW)
+        self.assertFalse(at_limit["wip_exceeded"])
+        over = classify_open_pr_queue(
+            [_open_pr(n) for n in range(1, DEFAULT_WIP_LIMIT + 2)], now=NOW)
+        self.assertTrue(over["wip_exceeded"])
+        self.assertEqual(over["wip_limit"], DEFAULT_WIP_LIMIT)
+        self.assertEqual(over["total_open"], DEFAULT_WIP_LIMIT + 1)
+
+    def test_delta_is_stateless_against_a_prior_snapshot(self):
+        first = classify_open_pr_queue([_open_pr(20), _open_pr(21, draft=True)],
+                                       now=NOW)
+        # A second pass over an identical queue reports nothing changed.
+        quiet = classify_open_pr_queue([_open_pr(20), _open_pr(21, draft=True)],
+                                       now=NOW, prior_snapshot=first["snapshot"])
+        self.assertEqual(quiet["delta"]["new_or_changed"], [])
+        self.assertEqual(quiet["delta"]["resolved"], [])
+        self.assertEqual(quiet["delta"]["unchanged"], 2)
+        # A new head SHA, a bucket flip, a brand-new PR and a closed PR each surface.
+        moved = classify_open_pr_queue(
+            [_open_pr(20, sha="rewritten"), _open_pr(21, checks="failure"),
+             _open_pr(22)],
+            now=NOW, prior_snapshot=first)
+        self.assertEqual(moved["delta"]["new_or_changed"],
+                         ["banodoco/otto#20", "banodoco/otto#21", "banodoco/otto#22"])
+        self.assertEqual(moved["delta"]["resolved"], [])
+        resolved = classify_open_pr_queue([_open_pr(20), _open_pr(21, draft=True)],
+                                          now=NOW, prior_snapshot={"banodoco/otto#99": {}})
+        self.assertEqual(resolved["delta"]["resolved"], ["banodoco/otto#99"])
+        # The snapshot itself keys every item by repo#number with its bucket.
+        self.assertEqual(first["snapshot"]["banodoco/otto#20"]["bucket"], "ready")
+        self.assertEqual(first["snapshot"]["banodoco/otto#21"]["bucket"], "active")
+
+    def test_stale_but_green_pr_is_ready_not_a_decision(self):
+        queue = classify_open_pr_queue([_open_pr(30, age_h=200.0)], now=NOW)
+        self.assertEqual([row["number"] for row in queue["ready"]], [30])
+        self.assertEqual(queue["needs_decision_count"], 0)
+
+    def test_empty_and_none_queue(self):
+        for empty in (None, []):
+            queue = classify_open_pr_queue(empty, now=NOW)
+            self.assertEqual(queue["total_open"], 0)
+            self.assertFalse(queue["wip_exceeded"])
+            self.assertIsNone(queue["delta"])
+            self.assertEqual(queue["ready"], [])
+
+
+class DigestOpenQueueTests(unittest.TestCase):
+    """``build_lead_digest`` carries the queue without moving the summary contract."""
+
+    def _digest(self, **overrides) -> dict:
+        kwargs = dict(hours=3.0, now=NOW, owner_handle="peteromalley",
+                      header_parser=parse_board_header)
+        kwargs.update(overrides)
+        return build_lead_digest(_inputs(), **kwargs)
+
+    def test_summary_contract_is_unchanged_without_open_pulls(self):
+        report = self._digest()
+        self.assertEqual(set(report["summary"]), set(SUMMARY_KEYS))
+        self.assertIsNone(report["open_pr_queue"])
+        self.assertNotIn("Standing Open PR Queue",
+                         format_lead_digest_markdown(report))
+
+    def test_open_queue_is_added_and_scoped(self):
+        report = self._digest(open_pulls=[
+            _open_pr(40, title="alpha/x work", sha="s40"),
+            _open_pr(41, title="unrelated"),
+        ])
+        self.assertEqual(set(report["summary"]), set(SUMMARY_KEYS))
+        self.assertEqual(report["open_pr_queue"]["total_open"], 2)
+        scoped = self._digest(lane="alpha", open_pulls=[
+            _open_pr(40, title="alpha/x work", sha="s40"),
+            _open_pr(41, title="unrelated"),
+        ])
+        self.assertEqual(scoped["open_pr_queue"]["total_open"], 1)
+
+    def test_markdown_shows_counts_by_default_and_lists_on_request(self):
+        pulls = [_open_pr(50, title="green"), _open_pr(51, base="fleet/x",
+                                                        title="parallel")]
+        report = self._digest(open_pulls=pulls)
+        compact = format_lead_digest_markdown(report)
+        self.assertIn("## Standing Open PR Queue", compact)
+        self.assertIn("ready **1**", compact)
+        self.assertIn("needs-decision **1**", compact)
+        self.assertNotIn("**READY**", compact)
+        full = format_lead_digest_markdown(report, full_queue=True)
+        self.assertIn("**READY**", full)
+        self.assertIn("**NEEDS-DECISION**", full)
+        self.assertIn("`banodoco/otto#51`", full)
+        self.assertIn("non_trunk_base", full)
+
+    def test_markdown_warns_when_over_the_wip_cap(self):
+        report = self._digest(open_pulls=[_open_pr(n) for n in range(60, 70)],
+                              wip_limit=8)
+        self.assertTrue(report["open_pr_queue"]["wip_exceeded"])
+        markdown = format_lead_digest_markdown(report)
+        self.assertIn("WIP limit exceeded", markdown)
+
+    def test_three_hour_pass_stays_quiet_between_changes(self):
+        pulls = [_open_pr(70, title="steady")]
+        first = self._digest(open_pulls=pulls)
+        # The 3-hourly digest renders deltas only; an unchanged queue says so.
+        again = format_lead_digest_markdown(self._digest(
+            open_pulls=pulls, prior_open_queue=first["open_pr_queue"]))
+        self.assertIn("no change since the last snapshot", again)
+        # A daily/Chairman pass shows the full list regardless of the delta.
+        daily = format_lead_digest_markdown(
+            self._digest(open_pulls=pulls, prior_open_queue=first["open_pr_queue"]),
+            full_queue=True)
+        self.assertIn("**READY**", daily)
+        self.assertIn("`banodoco/otto#70`", daily)
+        # A changed head SHA surfaces immediately, even on the quiet pass.
+        bumped = format_lead_digest_markdown(self._digest(
+            open_pulls=[_open_pr(70, sha="brand-new")],
+            prior_open_queue=first["open_pr_queue"]))
+        self.assertIn("banodoco/otto#70", bumped)
+        self.assertNotIn("no change since the last snapshot", bumped)
 
 
 # --------------------------------------------------------------------------- #

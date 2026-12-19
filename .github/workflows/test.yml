@@ -5,6 +5,12 @@ on:
   push:
     branches: [main]
 
+# PR pushes cancel stale runs of the same PR; pushes to main never cancel each
+# other, so every merged commit still gets its own full result.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 

@@ -31,6 +31,8 @@ __all__ = [
     "DEFAULT_HOURS",
     "DEFAULT_COMMENT_LIMIT",
     "DEFAULT_PR_LIMIT",
+    "DEFAULT_WIP_LIMIT",
+    "STALE_OPEN_PR_HOURS",
     "ASK_TYPES",
     "INFORMATIONAL_TYPES",
     "LEAD_TOKENS",
@@ -39,6 +41,8 @@ __all__ = [
     "UNASSIGNED",
     "SUMMARY_KEYS",
     "DigestInputs",
+    "classify_open_pr_queue",
+    "hold_label",
     "comment_entry",
     "split_comments",
     "task_buckets",
@@ -64,6 +68,11 @@ SCHEMA_VERSION = 1
 DEFAULT_HOURS = 3.0
 DEFAULT_COMMENT_LIMIT = 100
 DEFAULT_PR_LIMIT = 30
+
+#: The standing open-PR queue: the open-PR cap, and how long a pull request may
+#: sit untouched before it becomes an accountable decision rather than momentum.
+DEFAULT_WIP_LIMIT = 8
+STALE_OPEN_PR_HOURS = 48.0
 
 #: A post of one of these types is an ask wherever it is addressed.
 ASK_TYPES: tuple[str, ...] = ("REQUEST", "ASK", "BLOCKED", "HOLD", "ESCALATION",
@@ -722,6 +731,309 @@ def scope_lane_projects(workspace: Mapping[str, Any], lane: str | None) -> set[s
 
 
 # --------------------------------------------------------------------------- #
+# Standing open-PR queue (portfolio hygiene)
+#
+# Opening a PR is not free: every open pull request is a claim on review
+# attention and a merge queue. This classifier turns the caller's open pull
+# requests into three accountable buckets — ``ready`` (merge when green),
+# ``needs_decision`` (an explicit Lead/Chairman call, never an automatic age
+# closure) and ``active`` (healthy in-flight work) — plus ``held``, the PRs a
+# recorded ``hold`` label already claims. It reads nothing and writes nothing:
+# the caller supplies ``open_pulls`` exactly as GitHub returned them.
+# --------------------------------------------------------------------------- #
+_HOLD_LABEL_RE = re.compile(r"^hold(?:\b|:|\s)", re.IGNORECASE)
+#: Conclusions that mean a check did not pass.
+_FAILURE_CONCLUSIONS = frozenset({
+    "failure", "cancelled", "canceled", "timed_out", "action_required",
+    "startup_failure", "stale", "error",
+})
+#: Conclusions that mean a check passed (a skipped/neutral check is not a failure).
+_OK_CONCLUSIONS = frozenset({"success", "neutral", "skipped"})
+#: Check states that mean the run has not finished.
+_PENDING_STATES = frozenset({"pending", "queued", "in_progress", "requested",
+                             "waiting", "expected", "created"})
+#: Why a PR needs a decision, most severe first; the first is the primary reason.
+_DECISION_REASONS: tuple[str, ...] = (
+    "non_trunk_base", "conflicting", "failing_ci", "stale_over_48h",
+)
+#: The one accountable next action per reason — a decision, never automatic closure.
+_NEXT_ACTIONS: dict[str, str] = {
+    "non_trunk_base": ("Owning Lead decides: retarget onto the default branch or "
+                       "close; a parallel base is not a merge queue."),
+    "conflicting": ("Owning Lead decides: rebase onto the default branch or close "
+                    "the dead branch."),
+    "failing_ci": ("Owning Lead repairs the failing checks on the exact head or "
+                   "closes with a reason; green alone is not authorization."),
+    "stale_over_48h": ("Accountable Lead/Chairman decision: merge if ready, else "
+                       "route to the owning Lead or close with a reason — never on age."),
+}
+
+
+def _label_names(pull: Mapping[str, Any]) -> list[str]:
+    """Every label name on a PR, as written; ``labels`` may be dicts or strings."""
+    names: list[str] = []
+    for label in pull.get("labels") or []:
+        name = label.get("name") if isinstance(label, Mapping) else label
+        text = str(name or "").strip()
+        if text:
+            names.append(text)
+    return names
+
+
+def hold_label(pull: Mapping[str, Any]) -> str | None:
+    """The explicit hold label on a PR (``hold``, ``hold:reason``, ``hold reason``).
+
+    A held PR is one a recorded owner already claims: it is counted, never
+    re-flagged into ``needs_decision``.
+    """
+    for name in _label_names(pull):
+        if _HOLD_LABEL_RE.match(name):
+            return name
+    return None
+
+
+def _check_token(run: Mapping[str, Any]) -> str:
+    return str(run.get("conclusion") or run.get("state") or run.get("status")
+               or "").strip().lower().replace(" ", "_")
+
+
+def _checks_state(pull: Mapping[str, Any]) -> str:
+    """``passing``/``failing``/``pending``/``unknown`` from whatever the caller has.
+
+    ``checks`` may be GitHub check runs (a list of ``{status, conclusion}``), a
+    rolled-up ``{"state": ...}`` mapping, a bare state string or a bool; the
+    caller may also set ``checks_passed``/``ci_green``. Nothing is fetched here.
+    """
+    rolled = pull.get("checks")
+    if isinstance(rolled, Mapping):
+        rolled = (rolled.get("state") or rolled.get("conclusion")
+                  or rolled.get("status"))
+    if isinstance(rolled, bool):
+        return "passing" if rolled else "failing"
+    if isinstance(rolled, str):
+        state = rolled.strip().lower().replace(" ", "_").replace("-", "_")
+        if state in _OK_CONCLUSIONS:
+            return "passing"
+        if state in _FAILURE_CONCLUSIONS:
+            return "failing"
+        if state in _PENDING_STATES:
+            return "pending"
+        return "unknown"
+    if isinstance(rolled, Sequence):
+        tokens = [_check_token(run) for run in rolled if isinstance(run, Mapping)]
+        if any(token in _FAILURE_CONCLUSIONS for token in tokens):
+            return "failing"
+        if not tokens:
+            return "unknown"
+        if any(token not in _OK_CONCLUSIONS for token in tokens):
+            return "pending"
+        return "passing"
+    for key in ("checks_passed", "ci_green"):
+        if isinstance(pull.get(key), bool):
+            return "passing" if pull[key] else "failing"
+    return "unknown"
+
+
+def _pull_base_ref(pull: Mapping[str, Any]) -> str:
+    base = pull.get("base_ref") or pull.get("baseRef")
+    if not base:
+        nested = pull.get("base")
+        base = nested.get("ref") if isinstance(nested, Mapping) else nested
+    return str(base or "").strip()
+
+
+def _pull_head_ref(pull: Mapping[str, Any]) -> str:
+    head = pull.get("head_ref") or pull.get("headRef")
+    if not head:
+        nested = pull.get("head")
+        head = nested.get("ref") if isinstance(nested, Mapping) else nested
+    return str(head or "").strip()
+
+
+def _pull_head_sha(pull: Mapping[str, Any]) -> str:
+    sha = pull.get("head_sha") or pull.get("headSha")
+    if not sha:
+        nested = pull.get("head")
+        sha = nested.get("sha") if isinstance(nested, Mapping) else ""
+    return str(sha or "").strip()
+
+
+def _pull_repo(pull: Mapping[str, Any]) -> str:
+    repo = str(pull.get("repo") or "").strip()
+    if repo:
+        return repo
+    for side in ("base", "head"):
+        nested = pull.get(side)
+        if isinstance(nested, Mapping):
+            owner = str(nested.get("full_name") or "")
+            if owner:
+                return owner
+            holder = nested.get("repo")
+            if isinstance(holder, Mapping) and holder.get("full_name"):
+                return str(holder["full_name"])
+    return ""
+
+
+def _pull_touched(pull: Mapping[str, Any]) -> datetime | None:
+    for key in ("updated_at", "updatedAt", "created_at", "createdAt"):
+        moment = _parse_dt(pull.get(key))
+        if moment is not None:
+            return moment
+    return None
+
+
+def _pull_conflicting(pull: Mapping[str, Any]) -> bool:
+    if pull.get("mergeable") is False:
+        return True
+    state = str(pull.get("mergeable_state") or pull.get("mergeableState")
+                or "").strip().lower()
+    return state in {"dirty", "conflicting"}
+
+
+def _queue_item(pull: Mapping[str, Any], *, base_ref: str, checks: str,
+                age_h: float | None, draft: bool) -> dict[str, Any]:
+    return {
+        "repo": _pull_repo(pull),
+        "number": pull.get("number"),
+        "title": _collapse(pull.get("title"), 120),
+        "url": str(pull.get("url") or pull.get("html_url") or ""),
+        "author": str((pull.get("user") or {}).get("login")
+                      or pull.get("author") or ""),
+        "head_ref": _pull_head_ref(pull),
+        "head_sha": _pull_head_sha(pull),
+        "base_ref": base_ref,
+        "draft": draft,
+        "checks": checks,
+        "age_h": age_h,
+    }
+
+
+def classify_open_pr_queue(
+    open_pulls: Sequence[Mapping[str, Any]] | None = None,
+    *,
+    now: datetime | None = None,
+    stale_hours: float = STALE_OPEN_PR_HOURS,
+    wip_limit: int = DEFAULT_WIP_LIMIT,
+    default_branch: str = "main",
+    prior_snapshot: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Bucket the standing open-PR queue into accountable next actions.
+
+    ``ready`` — not a draft, on the default branch, no conflict and every check
+    passing. ``needs_decision`` — one of ``non_trunk_base``, ``conflicting``,
+    ``failing_ci`` or ``stale_over_48h``, each carrying the exact reason and one
+    accountable Lead/Chairman next action (never an automatic age closure).
+    ``active`` — healthy in-flight work. ``held`` — a recorded ``hold`` label,
+    counted but not re-flagged. ``wip_exceeded`` warns when more than
+    ``wip_limit`` pull requests are open at once.
+
+    The returned ``snapshot`` (``repo#number`` → head/bucket/reason) makes the
+    report stateless: pass the previous ``open_pr_queue`` (or just its
+    ``snapshot``) as ``prior_snapshot`` and ``delta.new_or_changed`` names only
+    the PRs whose head or bucket moved — so a 3-hourly digest can stay quiet
+    between real changes.
+    """
+    moment = _now(now)
+    limit = int(wip_limit)
+    ready: list[dict[str, Any]] = []
+    needs_decision: list[dict[str, Any]] = []
+    active: list[dict[str, Any]] = []
+    held: list[dict[str, Any]] = []
+    snapshot: dict[str, dict[str, Any]] = {}
+
+    for pull in open_pulls or []:
+        repo = _pull_repo(pull)
+        base_ref = _pull_base_ref(pull)
+        checks = _checks_state(pull)
+        draft = bool(pull.get("draft"))
+        touched = _pull_touched(pull)
+        age_h = (round((moment - touched).total_seconds() / 3600.0, 2)
+                 if touched is not None else None)
+        item = _queue_item(pull, base_ref=base_ref, checks=checks, age_h=age_h,
+                           draft=draft)
+
+        conflicting = _pull_conflicting(pull)
+        reasons: list[str] = []
+        if base_ref != default_branch:
+            reasons.append("non_trunk_base")
+        if conflicting:
+            reasons.append("conflicting")
+        if checks == "failing":
+            reasons.append("failing_ci")
+        if age_h is not None and age_h >= float(stale_hours):
+            reasons.append("stale_over_48h")
+
+        is_ready = (not draft and base_ref == default_branch
+                    and checks == "passing" and not conflicting)
+        hold = hold_label(pull)
+        reason: str | None = None
+        if hold:
+            bucket = "held"
+            item["hold"] = hold
+            held.append(item)
+        elif is_ready:
+            bucket = "ready"
+            ready.append(item)
+        elif reasons:
+            bucket = "needs_decision"
+            reason = next(name for name in _DECISION_REASONS if name in reasons)
+            item["reasons"] = reasons
+            item["reason"] = reason
+            item["next_action"] = _NEXT_ACTIONS[reason]
+            needs_decision.append(item)
+        else:
+            bucket = "active"
+            active.append(item)
+        snapshot[f"{repo}#{pull.get('number')}"] = {
+            "head_sha": item["head_sha"], "bucket": bucket, "reason": reason,
+        }
+
+    ready.sort(key=lambda row: (row["repo"], str(row["number"])))
+    needs_decision.sort(key=lambda row: (-(row["age_h"] or 0.0), row["repo"],
+                                         str(row["number"])))
+    active.sort(key=lambda row: (row["repo"], str(row["number"])))
+    held.sort(key=lambda row: (row["repo"], str(row["number"])))
+
+    total = len(snapshot)
+    delta: dict[str, Any] | None = None
+    if prior_snapshot is not None:
+        prior_raw = prior_snapshot.get("snapshot") if isinstance(
+            prior_snapshot.get("snapshot"), Mapping) else prior_snapshot
+        prior = {str(key): (value if isinstance(value, Mapping) else {})
+                 for key, value in dict(prior_raw).items()}
+        new_or_changed = sorted(
+            key for key, row in snapshot.items()
+            if key not in prior
+            or str(prior[key].get("head_sha") or "") != str(row.get("head_sha") or "")
+            or str(prior[key].get("bucket") or "") != str(row.get("bucket") or "")
+            or str(prior[key].get("reason") or "") != str(row.get("reason") or "")
+        )
+        resolved = sorted(key for key in prior if key not in snapshot)
+        delta = {
+            "new_or_changed": new_or_changed,
+            "resolved": resolved,
+            "unchanged": max(total - len(new_or_changed), 0),
+        }
+
+    return {
+        "wip_limit": limit,
+        "wip_exceeded": total > limit,
+        "total_open": total,
+        "stale_hours": float(stale_hours),
+        "default_branch": default_branch,
+        "ready_count": len(ready),
+        "needs_decision_count": len(needs_decision),
+        "active_count": len(active),
+        "held_count": len(held),
+        "ready": ready,
+        "needs_decision": needs_decision,
+        "held": held,
+        "snapshot": snapshot,
+        "delta": delta,
+    }
+
+
+# --------------------------------------------------------------------------- #
 # The digest
 # --------------------------------------------------------------------------- #
 @dataclass(frozen=True)
@@ -753,6 +1065,9 @@ def build_lead_digest(
     owner_handle: str = "",
     header_parser: Callable[[str], dict | None],
     bot_check: Callable[[Mapping[str, Any]], bool] | None = None,
+    open_pulls: Sequence[Mapping[str, Any]] | None = None,
+    prior_open_queue: Mapping[str, Any] | None = None,
+    wip_limit: int = DEFAULT_WIP_LIMIT,
 ) -> dict[str, Any]:
     """One Lead check-in over ``hours``, at the organisation, lane or project zoom.
 
@@ -760,6 +1075,12 @@ def build_lead_digest(
     lead board's asks that name the lane); ``project`` keeps one project's
     tasks, PRs and owner-waits. The zoom is echoed under ``scope`` and in the
     Markdown heading.
+
+    ``open_pulls`` is the caller's standing open-PR queue (everything still
+    open, not just the window); when supplied, the report carries
+    ``open_pr_queue`` from :func:`classify_open_pr_queue`, scoped to the same
+    zoom, with ``prior_open_queue`` giving the stateless delta and ``wip_limit``
+    the open-PR cap. ``None`` (the default) leaves the report exactly as before.
     """
     inputs = inputs or DigestInputs()
     moment = _now(now)
@@ -848,6 +1169,19 @@ def build_lead_digest(
                 cards_merged.append(card)
 
     dispatcher = scope_dispatcher(dispatcher, lane)
+    open_pr_queue: dict[str, Any] | None = None
+    if open_pulls is not None:
+        selected = list(open_pulls)
+        if lane or project:
+            selected = [
+                pull for pull in selected
+                if _pull_in_scope(f"{_pull_head_ref(pull)} {pull.get('title') or ''}",
+                                  lane=lane, lane_projects=sorted(lane_projects),
+                                  project=project)
+            ]
+        open_pr_queue = classify_open_pr_queue(selected, now=moment,
+                                              wip_limit=wip_limit,
+                                              prior_snapshot=prior_open_queue)
     commits = commit_rollup(pulls)
     summary = {
         "window_hours": float(hours),
@@ -891,6 +1225,7 @@ def build_lead_digest(
         "commits": commits,
         "dispatcher": dispatcher,
         "summary": summary,
+        "open_pr_queue": open_pr_queue,
         "warnings": warnings,
     }
 
@@ -952,13 +1287,66 @@ def _dispatcher_lines(dispatcher: Mapping[str, Any]) -> list[str]:
     return lines
 
 
-def format_lead_digest_markdown(report: Mapping[str, Any]) -> str:
+def _queue_item_line(row: Mapping[str, Any]) -> str:
+    marks: list[str] = []
+    if row.get("draft"):
+        marks.append("draft")
+    if row.get("reason"):
+        marks.append(str(row["reason"]))
+    if row.get("hold"):
+        marks.append(f"hold:{row['hold']}")
+    tail = f" · {', '.join(marks)}" if marks else ""
+    line = (f"- `{row.get('repo')}#{row.get('number')}` · {row.get('age_h')}h · "
+            f"base `{row.get('base_ref') or '?'}` · "
+            f"{row.get('title') or '(no title)'}{tail}")
+    if row.get("next_action"):
+        line = f"{line} — {row['next_action']}"
+    return line
+
+
+def _open_queue_lines(queue: Mapping[str, Any], *, full_queue: bool) -> list[str]:
+    """The standing open-PR queue: counts and WIP always, lists on request."""
+    total = queue.get("total_open", 0)
+    lines = [
+        f"- **{total}** open · ready **{queue.get('ready_count', 0)}** · "
+        f"needs-decision **{queue.get('needs_decision_count', 0)}** · "
+        f"active **{queue.get('active_count', 0)}** · held **{queue.get('held_count', 0)}**",
+    ]
+    if queue.get("wip_exceeded"):
+        lines.append(f"- **WIP limit exceeded:** {total} open pull requests > "
+                     f"{queue.get('wip_limit')} — stop opening PRs and route the "
+                     f"queue to its owners.")
+    delta = queue.get("delta")
+    if delta is not None:
+        changed = delta.get("new_or_changed") or []
+        resolved = delta.get("resolved") or []
+        if changed:
+            lines.append("- **new or changed:** "
+                         + ", ".join(f"`{key}`" for key in changed))
+        if resolved:
+            lines.append("- **resolved:** " + ", ".join(f"`{key}`" for key in resolved))
+        if not changed and not resolved:
+            lines.append("- no change since the last snapshot")
+    if full_queue:
+        for heading, key in (("READY", "ready"), ("NEEDS-DECISION", "needs_decision"),
+                             ("HELD", "held")):
+            rows = queue.get(key) or []
+            if rows:
+                lines.extend(["", f"**{heading}**", ""])
+                lines.extend(_queue_item_line(row) for row in rows)
+    return lines
+
+
+def format_lead_digest_markdown(report: Mapping[str, Any], *,
+                                full_queue: bool = False) -> str:
     """Render the digest as the Lead's check-in briefing.
 
     The heading carries the zoom — ``organisation``, ``organisation /
     lane:<name>`` or ``organisation / project:<name>`` — so the Lead, a lane
     orchestrator and a project manager all read the same tool at three zoom
-    levels.
+    levels. ``full_queue`` expands the standing open-PR queue into the full
+    ``READY``/``NEEDS-DECISION`` lists (daily and Chairman check-ins); the
+    default shows only counts, the WIP banner and the delta (three-hourly wakes).
     """
     summary = report.get("summary") or {}
     workspaces = report.get("workspaces") or []
@@ -992,6 +1380,11 @@ def format_lead_digest_markdown(report: Mapping[str, Any]) -> str:
         f"failing {', '.join(summary.get('dispatcher_failing') or []) or '—'}",
         "",
     ]
+    queue = report.get("open_pr_queue")
+    if queue:
+        lines.extend(["## Standing Open PR Queue", ""])
+        lines.extend(_open_queue_lines(queue, full_queue=full_queue))
+        lines.append("")
     for workspace in workspaces:
         lines.extend([f"## {workspace.get('name') or '(unnamed)'} — {workspace.get('repo') or '—'}",
                       ""])
