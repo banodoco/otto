@@ -70,7 +70,7 @@ Each row is a merge on `banodoco/otto` `origin/main` on 18 December 2026, read f
 
 ### Round 2 follow-on landings (18–19 December 2026)
 
-Verified against `banodoco/otto` `origin/main` (`55cc3c7`):
+Verified against `banodoco/otto` `origin/main` (`2984ba7`):
 
 | Receipt | Commit | What it proved |
 | --- | --- | --- |
@@ -84,3 +84,6 @@ Verified against `banodoco/otto` `origin/main` (`55cc3c7`):
 | [#529](https://github.com/banodoco/otto/pull/529) `C8-1` workspace `[runtime]` / `[orchestration]` declarations | `77c0009` | Declarative `[runtime]` / `[orchestration]` config parsing and image capability validation (`otto/config.py`, `deploy/aws/image/image.py`, `tests/test_runtime_config.py` green); C8-2 (`otto/host_profile.py`) and C8-3 (`otto/dedication.py`) remain open. |
 | [#541](https://github.com/banodoco/otto/pull/541) `MR-6` external non-Astrid graduation proof | `2338557` | End-to-end MR-1..MR-5 graduation on disposable non-Astrid Git repos (`116/116` tests green; exposes missing default `release_train_gate` exports on `landing_scope`/`consumer_contract`). |
 | [#550](https://github.com/banodoco/otto/pull/550) `IL-1` core multi-lane supervisor and `otto lanes` caller | `c1c714d` | Single writer lock, host/disk caps, rolling `$/h` + `3×`-repeat breaker, and `otto lanes` CLI (`tests/test_lane_supervisor.py` + `tests/test_lanes_command.py` green); `personal-relay` thin consumer wiring remains open. |
+| [#553](https://github.com/banodoco/otto/pull/553) `live-improvement-loop` records reconciliation | `e00a690` | Reconciled `tasks.md` and `rounds.md` against Round 2 follow-on landings through `55cc3c7`. |
+| [#554](https://github.com/banodoco/otto/pull/554) `C3-2` worker image parity (pinned Chromium and raised host cap) | `5a4fcc1` | Pinned four-part Chromium version check and raised `[host] cap = 8` on the offline worker image (`deploy/aws/image/image.toml`, `image.py`; `186/186` `tests/aws` + `20/20` `test_runtime_config` green); authorised EC2 proof run remains owner-held. |
+| [#556](https://github.com/banodoco/otto/pull/556) `C8-2` operator host profile and four-criteria readiness gate | `87c6a47` | `~/.otto/host-profile.toml` resolution via reused `otto.runtime.launch.load_host_profile` (`otto/host_profile.py`, `otto host-profile resolve`; `15/15` `test_host_profile` + `18/18` `test_cli` green); `C8-3` (`otto/dedication.py`) is now unblocked. |
