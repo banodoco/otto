@@ -281,7 +281,6 @@ def plan_handoff(index, *, checkpoints, repo=None, issue=None, run=None, task=No
     if alias is not None:
         resolve_alias(checkpoints, attempt.attempt_id, alias)
 
-    latest_committed = committed[-1].sequence if committed else restored.sequence
     gaps = list(restored.gaps) + list(selection.missing)
     for item in committed:
         if item.sequence > restored.sequence and not item.complete:
@@ -300,7 +299,8 @@ def plan_handoff(index, *, checkpoints, repo=None, issue=None, run=None, task=No
         alias=checkpoint_alias(restored.sequence),
         digest=restored_digest(committed, restored.sequence),
         revision=restored.base_revision,
-        uploaded_at=getattr(committed[-1], "uploaded_at", None) if committed else None,
+        uploaded_at=getattr(_committed_item(committed, restored.sequence),
+                            "uploaded_at", None),
         evidence=tuple(redactor.redact_list(list(restored.evidence))),
         receipts=tuple(restored.receipts),
         next_step=redactor.redact(restored.next_step or ""),
@@ -310,12 +310,18 @@ def plan_handoff(index, *, checkpoints, repo=None, issue=None, run=None, task=No
     )
 
 
-def restored_digest(committed, sequence):
-    """The archive-reference digest for one committed sequence, or ``None``."""
+def _committed_item(committed, sequence):
+    """The committed reference at ``sequence``, or ``None``."""
     for item in committed:
         if item.sequence == sequence:
-            return item.digest
+            return item
     return None
+
+
+def restored_digest(committed, sequence):
+    """The archive-reference digest for one committed sequence, or ``None``."""
+    item = _committed_item(committed, sequence)
+    return item.digest if item is not None else None
 
 
 def render_handoff(handoff, *, redactor=None):
@@ -363,9 +369,10 @@ def render_handoffs(handoffs, *, redactor=None):
         if not isinstance(item, Handoff):
             raise HandoffError("render_handoffs needs Handoff values")
     r = redactor or worker_checkpoint.DEFAULT_REDACTOR
-    open_count = sum(1 for item in items if item.state != "complete")
+    ready_count = sum(1 for item in items if item.state == "ready")
+    open_count = len(items) - ready_count
     header = (f"issue handoff — {len(items)} task(s), "
-              f"{len(items) - open_count} ready, {open_count} incomplete")
+              f"{ready_count} ready, {open_count} incomplete")
     body = "\n".join(r.redact(_fragment(item)) for item in items)
     return header + "\n\n" + body
 

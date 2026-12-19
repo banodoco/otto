@@ -76,7 +76,7 @@ class HandoffCase(unittest.TestCase):
     def commit(self, target=None, *, sequence=None, next_step="finish SR-4",
                base_revision="abc1234", pushed=b"pushed", unpushed=b"local",
                evidence=("evidence/ref-1",), blobs=(b"evidence",), gaps=(),
-               status="complete"):
+               status="complete", uploaded_at="2026-12-19T00:00:00Z"):
         target = target or assignment()
         refs = [self.store.upload(target, 0, pushed, pushed=True),
                 self.store.upload(target, 1, unpushed)]
@@ -84,7 +84,7 @@ class HandoffCase(unittest.TestCase):
             refs.append(self.store.upload(target, 2 + offset, blob, kind="evidence"))
         return self.store.commit(
             target, refs, base_revision=base_revision, next_step=next_step,
-            uploaded_at="2026-12-19T00:00:00Z", evidence=evidence,
+            uploaded_at=uploaded_at, evidence=evidence,
             gaps=gaps, status=status, sequence=sequence)
 
     def index(self):
@@ -195,6 +195,14 @@ class PlanTests(HandoffCase):
         self.assertTrue(any("newer checkpoint C2 is incomplete" in gap
                             for gap in result.gaps))
 
+    def test_the_uploaded_time_is_the_restored_checkpoint_not_a_skipped_one(self):
+        self.commit(sequence=1, uploaded_at="2026-12-19T00:00:00Z")
+        self.commit(sequence=2, uploaded_at="2026-12-19T09:59:59Z",
+                    gaps=("lost blob",))
+        result = self.plan()
+        self.assertEqual(result.alias, "C1")
+        self.assertEqual(result.uploaded_at, "2026-12-19T00:00:00Z")
+
     def test_the_latest_generation_is_selected_and_the_rest_superseded(self):
         self.commit(assignment(attempt_id="att-1", generation=1))
         self.commit(assignment(attempt_id="att-2", generation=3))
@@ -268,8 +276,22 @@ class RenderTests(HandoffCase):
         second = self.plan(task="proj/beta")
         text = handoff.render_handoffs([first, second])
         self.assertIn("2 task(s)", text)
+        self.assertIn("2 ready, 0 incomplete", text)
         self.assertIn("proj/alpha", text)
         self.assertIn("proj/beta", text)
+
+    def test_a_mixed_batch_counts_ready_and_incomplete_separately(self):
+        self.commit(assignment(attempt_id="att-1", task="proj/alpha"))
+        self.commit(assignment(attempt_id="att-2", task="proj/beta"), sequence=1)
+        self.commit(assignment(attempt_id="att-2", task="proj/beta"), sequence=2,
+                    gaps=("lost blob",))
+        ready = self.plan(task="proj/alpha")
+        incomplete = self.plan(task="proj/beta")
+        self.assertEqual(ready.state, "ready")
+        self.assertEqual(incomplete.state, "incomplete")
+        text = handoff.render_handoffs([ready, incomplete])
+        self.assertIn("2 task(s)", text)
+        self.assertIn("1 ready, 1 incomplete", text)
 
     def test_batching_needs_at_least_one_handoff(self):
         with self.assertRaises(handoff.HandoffError):
