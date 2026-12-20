@@ -377,6 +377,56 @@ class RetirementTests(unittest.TestCase):
                     resource_id=RESOURCE, state=RetirementState.RUNNING,
                     eligible_at=1000.0, requested_at=float("inf"), observed_at=1120.0)
 
+    # -- retained ids survive a later sweep and single-pass iterables (P1) -
+    def test_retained_ids_survive_a_later_sweep_that_confirms_the_exit(self):
+        # A receipt written while the resource was still live keeps its retained
+        # ids when a later sweep (with no retained arg) confirms the exit; the
+        # merge must union retained, never overwrite it with the sweep's ().
+        stop = FakeStop()
+        provider = FakeProvider([resource(state="running"),
+                                 resource(state="running"), None])
+        retirer = self.retirer(stop, provider)
+        first = retirer.retire(intent(), now=100.0, retained={"vol-1", "vol-2"})
+        self.assertIs(first.state, RetirementState.RUNNING)
+        self.assertEqual(first.retained, ("vol-1", "vol-2"))
+
+        report = retirer.sweep(kind=STARTUP, now=200.0)     # default retained=()
+        self.assertTrue(report.complete)
+        final = self.store.get_receipt(OP, GEN)
+        self.assertIs(final.state, RetirementState.STOPPED)
+        self.assertEqual(final.retained, ("vol-1", "vol-2"))  # never wiped
+
+    def test_sweep_consumes_a_single_pass_retained_iterable_once(self):
+        # A generator must not be exhausted by the first attempt: every attempt
+        # in the same sweep sees the full retained set.
+        store = RetirementStore(self.root)
+        for op in ("op-a", "op-b"):
+            store.write_attempt(StopAttempt(operation_id=op, generation=1,
+                                            provider="aws", resource_id="i-" + op,
+                                            workspace=WORKSPACE, run=RUN, task=TASK,
+                                            attempt=ATTEMPT, eligible_at=1.0,
+                                            requested_at=2.0))
+
+        class Gone:
+            def describe(self, provider, resource_id):
+                return None
+
+        report = Retirer(store, FakeStop(), Gone(), self.capacity).sweep(
+            kind=SCHEDULED, now=50.0, retained=(v for v in ("vol-1", "vol-2")))
+        self.assertTrue(report.complete)
+        self.assertEqual([r.retained for r in report.receipts],
+                         [("vol-1", "vol-2"), ("vol-1", "vol-2")])
+
+    def test_retire_consumes_a_single_pass_retained_iterable_once(self):
+        # retire() reads the binding before and after the stop; a generator must
+        # still be readable on the second read.
+        stop = FakeStop()
+        provider = FakeProvider([resource(state="running"), None])
+        receipt = self.retirer(stop, provider).retire(
+            intent(), now=1120.0, retained=(v for v in ("vol-1", "vol-2")))
+        self.assertIs(receipt.state, RetirementState.STOPPED)
+        self.assertEqual(receipt.retained, ("vol-1", "vol-2"))
+
 
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()

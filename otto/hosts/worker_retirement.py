@@ -421,8 +421,10 @@ class RetirementStore:
                         f"refusing to downgrade to {receipt.state.value}")
                 if existing.released and not receipt.released:
                     raise RetirementError("a released slot is never re-held")
-                merged = replace(receipt,
-                                 sweeps=tuple(dict.fromkeys(existing.sweeps + receipt.sweeps)))
+                merged = replace(
+                    receipt,
+                    retained=tuple(sorted(set(existing.retained) | set(receipt.retained))),
+                    sweeps=tuple(dict.fromkeys(existing.sweeps + receipt.sweeps)))
             else:
                 merged = receipt
             _atomic_write(self._receipt_path(*receipt.key),
@@ -544,6 +546,7 @@ class Retirer:
         never sends a second stop.
         """
         when = _epoch(self.clock() if now is None else now, "now")
+        retained = tuple(retained)
         if sweep is not None and sweep not in SWEEP_KINDS:
             raise RetirementError(f"unknown sweep kind {sweep!r}")
         attempt = self.store.write_attempt(StopAttempt.from_intent(intent, requested_at=when))
@@ -689,6 +692,7 @@ class Retirer:
         """
         if kind not in SWEEP_KINDS:
             raise RetirementError(f"unknown sweep kind {kind!r}")
+        retained = tuple(retained)
         receipts = []
         for attempt in self.store.attempts():
             receipts.append(self._reconcile_attempt(attempt, kind, now, retained))
