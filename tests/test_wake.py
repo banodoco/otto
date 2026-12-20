@@ -1263,6 +1263,10 @@ class LaunchOnWakeWatchTests(unittest.TestCase):
             {"author": "outsider", "body": board_message(message_id="req-untrusted")},
             {"author": "otto-lead", "body": board_message(message_id="req-wrong-run",
                                                           run="another-run")},
+            {"author": "otto-lead", "body": board_message(message_id="req-other-role",
+                                                          to_role="manager")},
+            {"author": "otto-lead", "body": board_message(
+                message_id="req-other-mailbox", to_session="another-mailbox")},
             {"author": "otto-lead", "body": board_message(message_id="req-1")},
         ]
         with tempfile.TemporaryDirectory() as temporary:
