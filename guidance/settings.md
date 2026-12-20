@@ -32,7 +32,7 @@ python3 -m otto.runtime.routing --route video_qa  # one route (or --role <name>)
 otto routing status                               # the frozen selection for every route
 ```
 
-The four rubric bands (`N`, `X`, `S`, `T`) are the routes `otto check` requires. A workspace may declare any further task-type route purely in YAML — `video_qa`, `design`, `frontend` — and it resolves, renders into briefs and syncs into `sync-omp` with no code change. The [judgment bindings](#judgment-bindings) are chosen from the same file, the same way. No vendor or model-family table is kept in this document; history records are exempt.
+The four rubric bands (`N`, `X`, `S`, `T`) are the routes `otto check` requires. A workspace may declare any further task-type route purely in YAML — `video_qa`, `design`, `frontend` — and it resolves, renders into briefs and syncs into `sync-omp` with no code change. The [judgment bindings](#judgment-bindings) are chosen from the same file, the same way. No vendor or model-family table is kept in this document; history records are exempt. To move a route or alias onto another model, transport or credit rail, follow [switch a model route](workstreams/switching-models.md).
 
 ## Default execution route
 <!-- applies_to: manager, orchestrator -->
