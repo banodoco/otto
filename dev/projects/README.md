@@ -44,6 +44,8 @@ The [workspace delivery release](../releases/workspace-delivery.md) closed with 
 
 **Proposed.** After the shared template proves itself, [independent organisation templates](independent-organisation-templates/plan.md) would demonstrate a locally authored template and a fork that works without its original template. The [programmatic dispatcher proposal #304](https://github.com/banodoco/otto/pull/304) and [bounded autonomy draft #287](https://github.com/banodoco/otto/pull/287) are separate draft PRs. The [approved development handoff](https://github.com/banodoco/otto/issues/174#issuecomment-7652672524) uses the installed dispatcher while its upstream PR remains open. Neither draft adds a project to the current lane queues.
 
+**Queued.** [Organisational communication](organisational-communication/plan.md) helps a new role holder find outstanding questions and reply on the right board. [Try two exchanges offline](organisational-communication/first-turn.md) or [see how Boards, Dispatch and Runtime fit together](organisational-communication/evidence/coverage.md). The first proposed change is a read-only view in the existing brief. Runtime owns reachability and wake behaviour.
+
 **Deferred.** [Workspace management](workspace-management/plan.md) would show due and blocked work across workspaces. [Guided organisation design](guided-organisation-design/plan.md) would help a team choose a structure from its actual work. External template distribution remains deferred as [TM-6 in organisation templates](organisation-templates/tasks.md).
 
 **Superseded.** Declared workspace shapes replaced [declarative workspace modelling](declarative-workspace-modelling/plan.md) and [milestones and calendar](milestones-calendar/plan.md).

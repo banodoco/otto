@@ -22,20 +22,17 @@ A minute other than :30, unless the governing run binds an explicit schedule. Ve
 
 Concrete route→model bindings are **data, never code**: they live in the workspace's `model-routing.yaml` (or the operator's `~/.omp/agent/model-routing.yaml`), read by `otto.runtime.routing`. Add, change or delete a route in that file and no Python module changes; Otto core names no model id. For new managed runs in a workspace with a routing file, select its `default_route` (or the matching `defaults_by_role`) unless the owner chose another. Resolve each worker route, its delegation helper and the independent completion reviewer before admission, and freeze the chosen bindings together with the file's `sha256` in the accepted run. Keep accepted assignments intact. A missing or incompatible selected binding is a hold. See [resolve bindings](workstreams/start-session.md#resolve-bindings).
 
-For work outside the declared routes, use this family table through the run's actual bindings. Each route's model, effort, transport and one-line intent come from the routing file; this table only states which family a route should be chosen from. `otto check` validates `<workspace>/model-routing.yaml` when present: the file must parse to the routing schema and name a route for each of the four rubric bands (`N`, `X`, `S`, `T`), and any further route you add is yours.
+For work outside the declared routes, read the workspace's routing file: the route→model table is rendered from `model-routing.yaml`, never maintained here, so a rendered table can never drift from what the dispatchers actually invoke. `otto check` validates `<workspace>/model-routing.yaml` when present: the file must parse to the routing schema and name a route for each of the four rubric bands (`N`, `X`, `S`, `T`), and any further route you add is yours.
 
-Default model for each route, using the newest available model of that family:
+Choose the [execution route](#default-execution-route) first, then read its configured binding straight from the file:
 
-Choose the [execution route](#default-execution-route) first. Then look up its configured family.
+```text
+python3 -m otto.runtime.routing                   # every route: model, effort, transport, intent
+python3 -m otto.runtime.routing --route video_qa  # one route (or --role <name>)
+otto routing status                               # the frozen selection for every route
+```
 
-| Route | Claude | Codex |
-| --- | --- | --- |
-| `N` | Haiku | Luna |
-| `X` | Sonnet | Terra |
-| `S` | Opus | Astra |
-| `T` | Opus | Astra |
-
-When workers are on Codex, `T` work may run on the Codex taste family; Claude is recommended. The family choices here and under [judgment bindings](#judgment-bindings) are the sole live definitions; history records are exempt.
+The four rubric bands (`N`, `X`, `S`, `T`) are the routes `otto check` requires. A workspace may declare any further task-type route purely in YAML — `video_qa`, `design`, `frontend` — and it resolves, renders into briefs and syncs into `sync-omp` with no code change. The [judgment bindings](#judgment-bindings) are chosen from the same file, the same way. No vendor or model-family table is kept in this document; history records are exempt.
 
 ## Default execution route
 <!-- applies_to: manager, orchestrator -->
