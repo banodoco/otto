@@ -42,8 +42,10 @@
 "session-log-backup" = { stops = ["R"], routes = ["N"], counters = false }
 "fleet-qualification" = { stops = ["R"], routes = ["N"], counters = false }
 
-# Queued and unallocated: the pack declares its two stops from its own DAG, but
-# no run is authorized, so it records them without the legacy counters.
+# Queued and unallocated: the pack declares the two stops from its own DAG --
+# RS1 reviews the write boundary, R closes the candidate -- but no run is
+# authorized and its allowance is still the open owner decision AG-D4, so it
+# records them without the legacy counters.
 "actor-agenda" = { stops = ["RS1", "R"], routes = ["S", "S"], counters = false }
 
 # --- Explicit exemptions ---------------------------------------------------
