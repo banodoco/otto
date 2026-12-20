@@ -1228,6 +1228,7 @@ def create_project(workspace: Workspace, folder: str, *, template: str = "standa
         raise ValueError(f"project identity already exists: {ref}")
     files = project_template_files(workspace, template, title=folder if title is None else title,
                                    package_root=package_root)
+    root.mkdir(parents=True, exist_ok=True)  # an inherited pack folder may be unfilled
     target.mkdir()  # exclusive; a racing destination is a refusal
     for path, content in files.items():
         destination = target / path
