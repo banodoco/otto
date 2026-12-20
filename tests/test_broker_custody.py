@@ -1,4 +1,4 @@
-"""C12-1: server-side pull-request and merge custody with per-branch leases.
+"""C12: server-side pull-request and merge custody, its exported schema and the ``otto broker`` surface.
 
 Custody is decided where the branch lives, not by the client that asks. The
 contract is exercised in both directions: a worker may push and open *draft*
@@ -10,10 +10,18 @@ unreadable input refuses rather than passing, since a pass is never inferred
 from an absent reason. The exported schema and the reader are proved to read the
 same decisions: a deployer validating against ``decision_schema()`` never
 refuses a decision ``verify()`` reads, and never admits one it refuses.
+The ``otto broker`` verb exports that schema and answers a decision offline, so
+the contract, its schema and their verification land in-repo while the AWS
+broker deploy stays owner-gated.
 """
+import io
 import json
 import re
+import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest import mock
 
 try:
     import jsonschema
@@ -45,6 +53,8 @@ from otto.broker import (
     render_decision,
     verify,
 )
+
+from otto.cli import main
 
 COMMIT = "a" * 40
 OTHER_COMMIT = "b" * 40
@@ -467,6 +477,92 @@ class ReferenceValidatorTests(unittest.TestCase):
                 expected = verify(payload)["reason"] != UNREADABLE_DECISION
                 self.assertEqual(validator.is_valid(payload), expected, label)
                 self.assertEqual(validator.is_valid(payload), schema_admits(schema, payload))
+
+
+class BrokerCommandTests(unittest.TestCase):
+    """C12-2: ``otto broker`` verifies a supplied custody decision offline.
+
+    The verb is the surface over :func:`otto.broker.verify`; these cases pin its
+    own contract - an admitted decision exits ``0``, a refusal exits ``1`` naming
+    its reason, input it cannot read exits ``2`` rather than crashing, ``--json``
+    round-trips the verdict, ``--decision -`` reads stdin, and ``schema`` exports
+    exactly the shape the reader enforces, with no GitHub or AWS call.
+    """
+
+    def invoke(self, *args):
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            try:
+                status = main(list(args))
+            except SystemExit as exc:
+                status = exc.code
+        return status, stdout.getvalue(), stderr.getvalue()
+
+    def write(self, payload):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        path = Path(temporary.name) / "decision.json"
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        return path
+
+    def test_an_admitted_decision_exits_zero(self):
+        status, out, err = self.invoke("broker", "verify",
+                                       "--decision", str(self.write(decision())))
+        self.assertEqual((status, err), (0, ""))
+        self.assertIn(ADMITTED, out)
+
+    def test_a_refusal_exits_non_zero_and_names_its_reason(self):
+        payload = self.write(decision(allowlist=["release"]))
+        status, out, _ = self.invoke("broker", "verify", "--decision", str(payload))
+        self.assertEqual(status, 1)
+        self.assertIn(BASE_NOT_ALLOWLISTED, out)
+
+    def test_a_worker_non_draft_pull_request_is_refused_by_the_verb(self):
+        payload = self.write(decision(
+            request={"role": "worker", "action": "open-pull-request", "draft": False}))
+        status, out, _ = self.invoke("broker", "verify", "--decision", str(payload))
+        self.assertEqual(status, 1)
+        self.assertIn(WORKER_NON_DRAFT_PULL_REQUEST, out)
+
+    def test_the_json_verdict_round_trips(self):
+        status, out, _ = self.invoke("broker", "verify", "--json",
+                                     "--decision", str(self.write(decision())))
+        self.assertEqual(status, 0)
+        self.assertTrue(json.loads(out)["ok"])
+
+    def test_a_document_that_is_not_json_exits_two(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        path = Path(temporary.name) / "decision.json"
+        path.write_text("{not json", encoding="utf-8")
+        status, _, err = self.invoke("broker", "verify", "--decision", str(path))
+        self.assertEqual(status, 2)
+        self.assertIn("not readable JSON", err)
+
+    def test_a_missing_decision_file_exits_two(self):
+        status, _, err = self.invoke("broker", "verify", "--decision", "/no/such/decision.json")
+        self.assertEqual(status, 2)
+        self.assertIn("cannot read", err)
+
+    def test_a_decision_on_stdin_is_read(self):
+        with mock.patch("sys.stdin", io.StringIO(json.dumps(decision()))):
+            status, out, err = self.invoke("broker", "verify", "--decision", "-")
+        self.assertEqual((status, err), (0, ""))
+        self.assertIn(ADMITTED, out)
+
+    def test_schema_exports_the_decision_contract(self):
+        status, out, err = self.invoke("broker", "schema")
+        self.assertEqual((status, err), (0, ""))
+        self.assertEqual(json.loads(out), decision_schema())
+
+    def test_schema_can_write_to_a_file(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        destination = Path(temporary.name) / "schema.json"
+        status, out, _ = self.invoke("broker", "schema", "--out", str(destination))
+        self.assertEqual(status, 0)
+        self.assertEqual(out, "")
+        self.assertEqual(json.loads(destination.read_text(encoding="utf-8")), decision_schema())
 
 
 if __name__ == "__main__":
