@@ -94,6 +94,7 @@ In the workspace tasks template, every task has a **scope** (the paths, and any 
 ## Dependencies and proof
 
 - **Dependencies,** only where one task needs another's result or where the [shared-writer rule](packet-dispatch.md#dependencies-and-shared-writers) requires ordering. Sharing a file is not itself a dependency; see that section for parallel disjoint functions and merge order. The same applies across other active projects. If a shared surface needs one model first, consult the advisor.
+- **Depend on the earliest usable result, not the whole card.** The unit of dependency is the first result a consumer can build against — often a frozen protocol, fixture or interface — while the producer's landing is a separate, later condition. Name the start prerequisite and, where they differ, the landing prerequisite, so a consumer begins against the frozen contract immediately and its full integration proof waits for the producer.
 
 - **The critical path:** state it in `tasks.md`, and keep it as short as the work allows. Chain tasks only where the rule above requires it.
 
