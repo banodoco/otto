@@ -4,7 +4,7 @@
 
 **Chunk:** C12 · **Class:** complex · **Target repository:** `banodoco/otto` · **`pr_base`:** `main` · **Branch:** `loop/c12-broker-custody` · **Depends on:** [C2](C2-policy-check-pr.md), [C10](C10-fail-loud-adherence-invariants.md)
 
-**Admission:** `ACCEPT` — receipt `chunk_sha256` `80030e6a00912c8265be353eddd8df557d3c022b85e1f8331fd3355f9bba803a` bound to this page's canonical text with this line removed ([Classification](#classification)); the class, `pr_base` and rows above and below are covered.
+**Admission:** `ACCEPT` — receipt `chunk_sha256` `3eaaa1b78ba80ceaf2dae6c7641c48bfd75bdf0b706f793827bc6f9478b7a10f` bound to this page's canonical text with this line removed ([Classification](#classification)); the class, `pr_base` and rows above and below are covered.
 
 One chunk, one page, one pull request: custody moves out of the client. The right to open a pull request, to request a merge and to merge is decided by the broker that owns the branch — not by whatever wrapper a worker happens to run — and a lane must hold the branch to merge to it. The six lines below are answered in place; the classification is mechanical, not asserted.
 
@@ -26,6 +26,17 @@ One chunk, one page, one pull request: custody moves out of the client. The righ
 | --- | --- | --- | --- | --- | --- |
 | C12-1 **Broker custody contract and per-branch lease.** Define the server-side custody contract and its JSON schema — worker push + draft pull request only, Lead pull request and merge request, and a merge gated on an allowlisted base, green checks, the review/Chairman gate and a held `lane/job` lease epoch — with an offline verifier and no client `gh` wrapper. | N | C2, C10 | `otto/broker.py`, `tests/test_broker_custody.py` | `python3 -m unittest tests.test_broker_custody` green and offline; a worker's non-draft pull request is refused; a merge missing any one condition, or holding a stale lease epoch, is refused; a fully-qualified Lead merge is admitted. | [ ] |
 | C12-2 **`otto broker` surface and chunk record.** Surface the contract as `otto broker` for offline verification, state that the AWS broker/IAM deploy is owner-gated while the contract, schema and tests land in-repo, and record this chunk: the six rubric lines, its rows, its classification inputs and its ACCEPT receipt. | N | C12-1 | `otto/cli.py`, `dev/projects/live-improvement-loop/chunks/C12-server-side-broker-custody-and-leases.md` | `otto broker` verifies a supplied custody decision offline; the page states the owner-gated deploy and lands the contract, schema and tests in-repo; this page classifies as `complex` and its `chunk_sha256` recomputes; `otto check` stays green in `dev/`. | [ ] |
+
+## Record
+
+C12 was admitted by [#566](https://github.com/banodoco/otto/pull/566) (`c3ac03b`) on 19 December 2026 as the chunk card alone, and executed afterwards as one pull request per row — both on this repository (`banodoco/otto`) and this lane (`live-improvement-loop`), so "one chunk, one page, one pull request" reads here as one pull request per row rather than one for the whole chunk. The rows above landed as:
+
+| Row | Pull request | Merge | What it proved |
+| --- | --- | --- | --- |
+| C12-1 | [#619](https://github.com/banodoco/otto/pull/619) | `fa9d1569` | The custody contract and its JSON schema arrive in `otto/broker.py` with an offline verifier and no client `gh` wrapper: a worker may push and open a draft pull request only, and a merge is admitted only when the base is allowlisted, the checks are green, the review/Chairman gate is met on the exact head and the lane holds the current `lane/job` lease epoch — any single miss, a mismatched owner or a superseded epoch refuses. |
+| C12-2 | [#623](https://github.com/banodoco/otto/pull/623) | `3f7e2c68` | `otto broker verify` answers a supplied custody decision offline and `otto broker schema` exports the decision schema the owner-gated broker deploys from, while the AWS broker/IAM deploy stays owner-gated; the chunk record itself is this page. |
+
+Both rows landed after admission, and neither moves a pin, tag, package or consumer. This is a record edit, so the `**Admission:**` line above is re-taken over the page's current body; reproduce the receipt with the command at the foot of this page. Admission is still not activation, integration, publication or deployment authority.
 
 ## Classification
 
