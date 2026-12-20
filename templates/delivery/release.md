@@ -46,6 +46,13 @@ Use **Lead check-in** in `otto guidance show otto:workstreams/release-lane-deliv
 
 At the trigger, check the landing and the consumer's readiness against the ruling. Link the result or name the remaining block and who acts next.
 
+## Miscellaneous contributions
+
+Out-of-plan work contributed to this release keeps one standing intake row here from the moment it is placed, so no contribution is left as an unowned comment or a stray branch. It is a derived state, not a second checklist beside `tasks.md`: the row reflects the source branch/PR, proof and accountable receiver. Ownership moves to the Release Lead (or the active sweep/fixes lane) on placement, and routine base drift and failing CI are the Lead's, never returned to the contributor. The release closes only when every row is terminal — `landed`, `carried` or `declined` with reason and receiver. See **Lead-owned miscellaneous contributions** in `otto guidance show otto:workstreams/release-lane-delivery`.
+
+| Item | Source branch/PR | Proof | Disposition | Receiver |
+| --- | --- | --- | --- | --- |
+
 ## Qualification and handoff
 
 For each promise, enter its milestone, claim, accountable receiver and requirement (`pass` or `owner-disposition`). Distinguish source checks, installed proof and live observations. Mark missing proof as pending or blocked. Link the results and limitations here. Cut identifies the exact integrated inputs, including any component or artifact pins.

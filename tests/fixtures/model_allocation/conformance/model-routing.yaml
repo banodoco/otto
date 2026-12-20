@@ -1,0 +1,42 @@
+# Portable conformance fixture — model-routing.yaml half.
+#
+# A workspace declares its models, rails and task types once, in data. This
+# file names the four required rubric bands (`N`, `X`, `S`, `T`) and one
+# custom task-type route, `video_qa`, declared purely in YAML: every reader —
+# the programmatic dispatcher, the rendered brief and `sync-omp` — resolves it
+# with no code change. Copy this directory beside `model-allocation.yaml` to
+# prove a custom route resolves, renders and syncs.
+default_route: N
+
+defaults_by_role:
+  worker: N
+  orchestrator: N
+  reviewer: review
+
+aliases:
+  primary: vendor-a/team.primary-model
+  spare: vendor-b/team.spare-model
+
+routes:
+  N:
+    model: local/fast-model
+    effort: low
+    use_for: Routine edits
+  X:
+    model: primary
+    effort: high
+    delegate_to: N
+  S:
+    model: primary
+    effort: high
+  T:
+    model: spare
+    read_only: true
+  review:
+    model: primary
+    read_only: true
+    independent: true
+    use_for: Independent reviews
+  video_qa:
+    model: primary
+    use_for: A custom task type declared purely in YAML
