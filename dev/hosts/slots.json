@@ -29,7 +29,7 @@
       ],
       "scope": "Transitions-and-dispatch lane (board #175)",
       "check_in": "Read dev/releases/dispatch-mechanism/briefs/transitions-and-dispatch.md and serve its due queue",
-      "resource_policy": "No browser; opens no chats"
+      "resource_policy": "No browser relay; runs and invokes native route-S reviews on EC2 via AWS Bedrock aws/us.openai.gpt-6.3-astra (dev/model-routing.yaml); opens no chats"
     },
     {
       "role": "transitions-dispatch-manager",
@@ -45,7 +45,7 @@
       ],
       "scope": "Transitions-and-dispatch dispatcher for declared-transitions and task-dispatch-and-flow",
       "check_in": "Read the transitions-and-dispatch brief and serve admitted cards at :12 and :42",
-      "resource_policy": "OMP browser relay in own tabs under the lane sentinel; one writer per tab"
+      "resource_policy": "Native host; runs route-S reviews on EC2 via AWS Bedrock aws/us.openai.gpt-6.3-astra (dev/model-routing.yaml) with no browser relay; one writer per card"
     },
     {
       "role": "boards-hosts-orchestrator",
@@ -61,7 +61,7 @@
       ],
       "scope": "Boards-and-hosts lane (board #176)",
       "check_in": "Read dev/releases/dispatch-mechanism/briefs/boards-and-hosts.md and serve its due queue",
-      "resource_policy": "No browser; opens no chats"
+      "resource_policy": "No browser relay; runs and invokes native route-S reviews on EC2 via AWS Bedrock aws/us.openai.gpt-6.3-astra (dev/model-routing.yaml); opens no chats"
     },
     {
       "role": "boards-hosts-manager",
@@ -77,7 +77,7 @@
       ],
       "scope": "Boards-and-hosts dispatcher for agent-hosts-and-boards and declared workspace shapes",
       "check_in": "Read the boards-and-hosts brief and serve admitted cards at :27 and :57",
-      "resource_policy": "OMP browser relay in own tabs under the lane sentinel; one writer per tab"
+      "resource_policy": "Native host; runs route-S reviews on EC2 via AWS Bedrock aws/us.openai.gpt-6.3-astra (dev/model-routing.yaml) with no browser relay; one writer per card"
     }
   ]
 }

@@ -17,9 +17,9 @@
 
 **Orchestrator:** `boards-hosts-orchestrator`, signing the same, an OMP session on the owner's computer with banodoco/otto push through the owner's `gh` login: session `omp-local-boards-hosts-orchestrator-20261210`; it has no public session URL.
 
-**Dispatcher:** one for both projects, signing `boards-hosts-manager`: an OMP session on the owner's computer, with the OMP Browser Relay connected to Chrome signed in to the owner's ChatGPT account and Muse Code signed in, which the owner opens from the orchestrator's `LAUNCH`. Wherever the bootstrap or a bound page says "the manager", read the dispatcher.
+**Dispatcher:** one for both projects, signing `boards-hosts-manager`: an OMP session on the owner's computer with banodoco/otto push — no browser relay, no Chrome and no ChatGPT Pro web tabs — which the owner opens from the orchestrator's `LAUNCH`. It runs each card's route natively: `N` Modal DeepSeek, `X` Bedrock Sonnet 5.5, and `S` and every review on AWS Bedrock `aws/us.openai.gpt-6.3-astra` (`dev/model-routing.yaml`). Wherever the bootstrap or a bound page says "the manager", read the dispatcher.
 
-**Reviewer:** one fresh ChatGPT Pro chat per declared review (RS1 and R in each project), opened by the dispatcher on the orchestrator's `GO` after the [launch checks](../../organisations/references/astrid-execution.md#dispatch-mechanism-launch-checks).
+**Reviewer:** one fresh independent route-`S` review per declared review (RS1 and R in each project), run natively on EC2 via AWS Bedrock `aws/us.openai.gpt-6.3-astra` (`dev/model-routing.yaml`, the `review` route), invoked directly by the orchestrator or dispatcher on the orchestrator's `GO` after the [launch checks](../../organisations/references/astrid-execution.md#dispatch-mechanism-launch-checks). No browser tab is opened.
 
 **Board:** [#176](https://github.com/banodoco/otto/issues/176). Each project keeps its own board for its cards: [agent hosts and boards #132](https://github.com/banodoco/otto/issues/132) and [declared workspace shapes #130](https://github.com/banodoco/otto/issues/130).
 
@@ -33,9 +33,9 @@ Board post, read and watch, with checks at write time, are released. Host adapte
 
 | Project | Starts when | Branch |
 | --- | --- | --- |
-| [Agent hosts and boards](../../../projects/agent-hosts-and-boards/plan.md) | **At launch:** HB-1, the read-only contracts and inventory, in a ChatGPT chat at Pro (route S) started by the dispatcher. HB-1 also cuts Plan 119's delivery-guarantee list to what both witnesses need. HB-2a follows its RS1; HB-2b also waits for DT-3b on main. | `project/agent-hosts-and-boards` from main |
+| [Agent hosts and boards](../../../projects/agent-hosts-and-boards/plan.md) | **At launch:** HB-1, the read-only contracts and inventory, on route S, run natively on EC2 via AWS Bedrock `aws/us.openai.gpt-6.3-astra` by the dispatcher. HB-1 also cuts Plan 119's delivery-guarantee list to what both witnesses need. HB-2a follows its RS1; HB-2b also waits for DT-3b on main. | `project/agent-hosts-and-boards` from main |
 | [Organisational communication](../../../projects/organisational-communication/plan.md) | After HB-10, alongside DS. RS1 first. | `project/organisational-communication` from main |
-| [Declared workspace shapes](../../../projects/declared-workspace-shapes/plan.md) | **At launch:** DS-1, the prototype in disposable copies, in a ChatGPT chat at Pro (route S) started by the dispatcher. Then by its own cards. | `project/declared-workspace-shapes` from main |
+| [Declared workspace shapes](../../../projects/declared-workspace-shapes/plan.md) | **At launch:** DS-1, the prototype in disposable copies, on route S, run natively on EC2 via AWS Bedrock `aws/us.openai.gpt-6.3-astra` by the dispatcher. Then by its own cards. | `project/declared-workspace-shapes` from main |
 
 Agent hosts and boards leads this lane: its HB-2a/HB-2b, HB-3 and HB-4 are joins the other lane waits on.
 
@@ -49,17 +49,17 @@ The cards in each project's tasks table are the queue. Do not copy them here.
 ## How it runs
 
 - **Option:** the bootstrap's [dispatcher option](../../organisations/references/astrid-execution.md#the-dispatcher-option), with one dispatcher for the lane. Where the bootstrap says "your project", read "the card's project". The dispatcher reads both projects' boards.
-- **Ember:** on (owner, 8 December 2026). `N` cards run as Muse Ember workers; `X` and `S` cards and every review run in ChatGPT.
-- **Initial cards:** HB-1 and DS-1 are route S and run as ChatGPT chats at Pro, which the dispatcher starts on the orchestrator's `GO` (owner, 10 December 2026, replacing Claude cloud workers). HB-1 is read-only and returns one document at `dev/projects/agent-hosts-and-boards/evidence/hb-1.md`. DS-1 returns `dev/projects/declared-workspace-shapes/evidence/ds-1.md` plus its declared prototype and fixtures on `task/declared-workspace-shapes/DS-1`, using only disposable consumer copies; it writes neither Otto main nor any consumer main. The bootstrap's Claude cloud session and its `ds-1-worker` do not apply to this lane.
+- **Ember:** on (owner, 8 December 2026). `N` cards run as Muse Ember workers; `X` cards run on Bedrock Sonnet 5.5, and `S` cards and every review run natively on EC2 via AWS Bedrock `aws/us.openai.gpt-6.3-astra` (`dev/model-routing.yaml`). No browser is used.
+- **Initial cards:** HB-1 and DS-1 are route S and run natively on EC2 via AWS Bedrock `aws/us.openai.gpt-6.3-astra`, which the dispatcher starts on the orchestrator's `GO` (owner, 10 December 2026, replacing Claude cloud workers). HB-1 is read-only and returns one document at `dev/projects/agent-hosts-and-boards/evidence/hb-1.md`. DS-1 returns `dev/projects/declared-workspace-shapes/evidence/ds-1.md` plus its declared prototype and fixtures on `task/declared-workspace-shapes/DS-1`, using only disposable consumer copies; it writes neither Otto main nor any consumer main. The bootstrap's Claude cloud session and its `ds-1-worker` do not apply to this lane.
 - **Slots:** the orchestrator checks in at :17 and :47, and the dispatcher at :27 and :57. Nothing checks in between its two minutes.
-- **Cap:** as the release page's [capacity](../../dispatch-mechanism.md#schedule-and-capacity) says: no lane cap on Ember; up to six ChatGPT sessions at a time, review chats included (owner, 9 December 2026). A ChatGPT `GO` holds its slot until the task is MERGED, its review report is merged, or the dispatcher posts `RELEASE <task>`.
-- **Proof:** the dispatcher proves each task on its own Otto checkout, on the task head and again on the merged project head, whether a chat or an Ember worker wrote it.
+- **Cap:** as the release page's [capacity](../../dispatch-mechanism.md#schedule-and-capacity) says: no lane cap on Ember; `X`, `S` and review sessions run natively on EC2 at the release page's cap (owner, 9 December 2026). A native `GO` holds its slot until the task is MERGED, its review report is merged, or the dispatcher posts `RELEASE <task>`.
+- **Proof:** the dispatcher proves each task on its own Otto checkout, on the task head and again on the merged project head, whether a native session or an Ember worker wrote it.
 - **Merges:** the dispatcher merges tasks into their project branch and ticks `tasks.md` on main. The orchestrator prepares accepted slices as PRs to main, and the Lead merges them. HB-2a/HB-2b, HB-3 and HB-4 land on main as soon as each is accepted.
 
 ## Roles
 
 - **Orchestrator:** advises both projects, coordinates within this brief and the cards, gives every `GO`, and records each decision in one line in `tasks.md`. It creates no task worker.
-- **Dispatcher:** the accountable manager for both projects; it runs every card's worker or chat, and its proof, in this lane.
+- **Dispatcher:** the accountable manager for both projects; it runs every card's worker or review, and its proof, in this lane.
 - **Advisor:** the Lead, `otto-lead`, on the Lead's board.
 
 ## Standing rulings
@@ -96,7 +96,7 @@ The owner's launch message as sent also said to create one Claude cloud worker e
 
 ### Dispatcher launch
 
-The dispatcher's filled `LAUNCH boards-hosts-manager` is [on the lane board](https://github.com/banodoco/otto/issues/176#issuecomment-7571672685). The owner pastes it into a new OMP session on the owner's computer. It assigns every worker to `boards-hosts-manager`: HB-1 and DS-1 go to ChatGPT chats at Pro on the orchestrator's `GO`, and no author starts before the dispatcher.
+The dispatcher's filled `LAUNCH boards-hosts-manager` is [on the lane board](https://github.com/banodoco/otto/issues/176#issuecomment-7571672685). The owner pastes it into a new OMP session on the owner's computer. It assigns every worker to `boards-hosts-manager`: HB-1 and DS-1 go to native route-`S` sessions on EC2 via AWS Bedrock `aws/us.openai.gpt-6.3-astra` on the orchestrator's `GO`, and no author starts before the dispatcher.
 
 ## Relationships
 
