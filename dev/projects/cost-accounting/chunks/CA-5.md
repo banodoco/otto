@@ -15,7 +15,7 @@ Route `X`. Depends on `CA-2` only (not `CA-3`), so the financial engine, the see
 
 - Reads the single append-only `~/.otto/pricing.yaml` (hash equals version) and resolves each model to a rate by `effective_from`.
 - `per_token`: input, output, `cache_read`, `cache_write` and `reasoning` are disjoint units; output includes reasoning tokens and is not double-counted.
-- `capacity_endpoint`: imported Modal GPU-hours are allocated across projects by token share within each billing window, and idle warm-container spend is reported explicitly as `idle_capacity_usd`.
+- `capacity_endpoint`: only documented shared endpoint GPU-hours are allocated across projects by token share within each billing window, and idle warm-container spend is reported explicitly as `idle_capacity_usd`.
 - `host_interval`: EC2/EBS is charged by host interval, once per boot.
 - Prints `basis: omp_writetime` or `basis: otto_repriced` per row so a repriced row is distinguishable from an OMP-supplied one.
 
@@ -26,6 +26,8 @@ Route `X`. Depends on `CA-2` only (not `CA-3`), so the financial engine, the see
 - An `unpriced: <reason>` entry is the explicit escape and is never reported as `$0`.
 
 ## Invoices and credit pools
+
+Use [the collector contract](../tools/README.md) as input evidence. Retain the account alias, date, time zone, currency, charge dimensions, snapshot revision and collection time. Distinguish provisional exports from settled invoices. Keep native currency through reconciliation and attach a dated exchange rate to any separate USD view. Classify token resources by token class, dedicated compute by its own receipt and shared capacity by a recorded allocation rule. A provider name alone never selects the cost basis.
 
 - `import-invoice` accepts provider exports; two invoices that overlap in time but have distinct IDs dedupe cleanly, and a late invoice supersedes the matching estimate.
 - Credit pools are allocated deterministically across projects before any filtering, in one pass, so the sum of project amounts equals the pool.

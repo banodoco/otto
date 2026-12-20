@@ -14,6 +14,8 @@
 
 ## Outcome and scope
 
+The [Accountant and Chairman check-in](accountant.md) are an opt-in competence pack. Every dispatch should answer what the whole task cost, including children, reviews, retries and GPU work. An independent provider comparison should explain where those totals diverge from the bill across all participating projects. The [collector](tools/README.md) is available for that comparison. CA-9 owns the reporting workflow and [PK-17](../interoperable-packs/tasks.md) proves pack composition and removal.
+
 Deliver an authoritative, offline-first cost accounting and reconciliation subsystem in `banodoco/otto` (`otto/accounting/`, the `otto accounting` CLI, and an HB-5 v2 evolution) split into three independently valuable phases. GitHub issues are a write-only, edit-in-place private visibility view — never the raw event store and never read back for `org-rollup`.
 
 Included, Phase 1 — Local-Only Core (unblocked today, ~80% of daily value):
@@ -37,7 +39,7 @@ Included, Phase 3 — AWS EC2 3-Ring Capture, Isolated S3 Prefix, and Host-Boot 
 Deferred and excluded:
 
 - The three verified one-line live bugs (`run-otto-lanes.py:589-590`, `lead_digest.py:549`, `relay/fleet.py:483-490`) ship immediately as standalone hotfix pull requests outside this project.
-- No live AWS Cost Explorer, Pricing API or Billing IAM permissions anywhere (the AW-3 boundary is preserved).
+- No live AWS billing calls or permissions in Otto core, workers, fleet control, shutdown or CI. The separately run private collector exports snapshots for offline import. It grants no access to the fleet.
 - No modification to `managed-workers` / `fleet-operations` (#422)'s 7-project graph or to `FQ-3a` (`otto/run_report.py`) unless the owner chooses an atomic transfer in D1.
 - No broadening of EC2 reaping to foreign/unowned hosts.
 - No GitHub readback for `org-rollup` (the local `~/.otto/accounting/` store is the sole rollup source of truth).
@@ -62,7 +64,7 @@ The full findings, challenge rounds and the owner's choices are in [inputs.md](i
 Pre-project, today: three one-line hotfix pull requests (`run-otto-lanes.py:589-590`, `lead_digest.py:549`, `relay/fleet.py:483-490`).
 
 - **Phase 1 — Local-Only Core (~4–5 days):** `CA-1a` then `RS1` (one round, route `review`) then `CA-2` and `CA-3` and `CA-5`; `CA-5` depends on `CA-2` (not `CA-3`, so the financial engine, the seeded `pricing.yaml` and the local `org-rollup` ship immediately). `CA-5` also carries the Phase 1 automated-trigger slice (Relay sweep to `ingest-local`, lane wake-exit ingest, and daily/closeout `reconcile` that skips GitHub publishing until `CA-6` lands), because the local triggers depend only on `CA-2` and `CA-5`. The one-week `observe` breaker clock starts after `CA-5` seeds the rates.
-- **Phase 2 — Automated Local Triggers, Edit-in-Place GitHub View and Cutover (~2–3 days):** `CA-6` (depends on `CA-5`), then `CA-7` (depends on `CA-2`, `CA-3`, `CA-6`), then `CA-8` (route `T`, depends on `CA-7`), then `R1` (one round, route `review` plus `opus-taste` on `CA-8`), then the post-`R1` Otto release tag and `[accounting]` workspace pin activation.
+- **Phase 2 — Automated Local Triggers, Edit-in-Place GitHub View and Cutover (~2–3 days):** `CA-6` (depends on `CA-5`), then `CA-7` (depends on `CA-2`, `CA-3`, `CA-6`), then `CA-8` (route `T`, depends on `CA-7`). In parallel, `CA-9` depends on `CA-3` and `CA-5`. Both CA-8 and CA-9 feed `R1` (one round, route `review` plus `opus-taste` on `CA-8`), then the post-`R1` Otto release tag and `[accounting]` workspace pin activation.
 - **Phase 3 — AWS EC2 3-Ring Capture and Host Clock (~4–5 days, gated on D4):** `CA-4a` (depends on `CA-1a` and D4), then `RS2` (one round, route `review`), then `CA-4b` (depends on `RS2`, `CA-2`, `CA-5`, `CA-7`), then `R2` (one round, route `review`, gating the owner-authorized live infra deploy).
 
 Gates: Phase 1 starts on D1, D3, D5a and D6; Phase 2 on D2 and D8; Phase 3 on D4 and D7. Phases 1–2 do not wait on D4. Budget and environment limits: all proof runs on deterministic fixtures and mock transports with zero live billing APIs and zero live GitHub writes; a live EC2 deploy is additionally gated on `R2`. Task detail is in [tasks.md](tasks.md); card contracts are in [chunks/](chunks/CA-1a.md). Recording this plan does not authorize implementation.
@@ -77,7 +79,7 @@ Compatibility limits: the HB-5 v1 verifier stays frozen byte-for-byte and v2 is 
 
 ## Completion
 
-All proof runs on deterministic fixtures and mock transports (zero live AWS billing APIs, zero live GitHub writes).
+Project checks use deterministic fixtures and mock transports. Include the [two-project reconciliation test](accountant.md#reconciliation-acceptance-test) at R1. The separate collector comparison is recorded in [tools](tools/README.md#verification).
 
 1. **Phase 1 proof:** A mixed pre-change HB-5 v1 plus v2 fixture (root plus 3 subagents plus 1 advisor plus a reverse-ordered fork plus an unrelated-host collision plus a retry plus `TaskToolDetails.usage` plus the OMP 17.4.0 shape guard) proves zero double-counting and a byte-frozen v1; the `pricing.yaml` lint passes on every `model-routing.yaml` route (Bedrock Astra/Opus, Mantle, Gemini and DeepSeek all priced, zero `$0` blind spots); `capacity_endpoint` allocates Modal GPU-hours by token share with an explicit `idle_capacity_usd`; overlapping distinct-ID invoices dedupe cleanly; credit pools allocate deterministically before filtering; the local `org-rollup` produces one consistent snapshot; and the `lanes.py` breaker runs accurately in `observe` mode.
 2. **Phase 2 proof:** The automated triggers keep `last_ingested_at` fresh; mock GitHub tests prove the `repo_id` plus `private == true` pre-write check refuses flips, redirects and unknowns; the default public output emits 0 comments; edit-in-place body updates emit 0 writes on an unchanged `effective_report_sha256`; closed work issues stay closed; Otto dispatchers and Relay monitors ignore `otto:accounting` (including forged labels); the encrypted backup restores on a clean machine; and old/new reader checks pass across `astrid-dev`, `2nd-Renaissance-Man` and `astrid-marketing` before the `R1` release cutover.
