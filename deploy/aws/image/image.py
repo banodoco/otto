@@ -41,7 +41,7 @@ import sys
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
 # The workspace runtime declaration owns the capability vocabulary; this image
 # layer is validated against it rather than keeping a second list. The import is
@@ -94,6 +94,16 @@ CPU = "cpu"
 HOST_CAP_FIELD = "cap"
 HOST_CAP_CEILING = 16
 
+
+# The tools the worker image installs which must actually run before it accepts
+# work (chunk C11). Each is invoked as ``<tool> --version`` and must exit 0 with
+# non-empty, tool-identifying output, so a zero-byte shim fails the preflight
+# instead of being trusted. The runner is injected at the call site so this
+# module keeps its offline guarantee and imports no ``subprocess``.
+DEFAULT_TOOLS = ("omp", "uv")
+
+# A runner takes an ``argv`` sequence and returns ``(returncode, output)``.
+Runner = Callable[[Sequence[str]], tuple[int, str]]
 
 # Exact ``MAJOR.MINOR.PATCH`` pins only. A floating tag, a range or a channel
 # name is refused before an installation is trusted.
@@ -587,6 +597,48 @@ def _check_assignment(
             )
         ]
     return []
+
+
+def preflight_tool(tool: str, *, run: Runner) -> list[Finding]:
+    """Run ``<tool> --version`` through ``run`` and require it to identify itself.
+
+    ``run`` is injected (``argv`` -> ``(returncode, output)``) so this module
+    keeps its offline guarantee and imports no ``subprocess``; it must translate
+    a missing or non-executable file -- a zero-byte shim -- into a non-zero
+    returncode rather than raising. Returns every failure; an empty list means
+    the tool ran and named itself.
+    """
+
+    name = _text(tool)
+    if not name:
+        return [Finding("tool.unnamed", "tool", "a preflight tool must be named")]
+    try:
+        returncode, output = run([name, "--version"])
+    except OSError as exc:
+        return [Finding("tool.version_failed", name, f"'{name} --version' did not run: {exc}")]
+    text = (output or "").strip()
+    if returncode != 0:
+        return [Finding("tool.version_failed", name, f"'{name} --version' exited {returncode}")]
+    if not text:
+        return [Finding("tool.version_empty", name, f"'{name} --version' produced no output")]
+    if name.lower() not in text.lower():
+        return [
+            Finding(
+                "tool.version_unidentified",
+                name,
+                f"'{name} --version' output does not name the tool: {text!r}",
+            )
+        ]
+    return []
+
+
+def preflight_tools(tools: Sequence[str] = DEFAULT_TOOLS, *, run: Runner) -> list[Finding]:
+    """Refuse every installed tool whose ``<tool> --version`` does not identify it."""
+
+    findings: list[Finding] = []
+    for tool in tools:
+        findings.extend(preflight_tool(tool, run=run))
+    return findings
 
 
 def is_ready(findings: Sequence[Finding]) -> bool:
