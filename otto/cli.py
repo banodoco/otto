@@ -14,8 +14,9 @@ from .workstreams import render_workstreams, search_workstreams
 from .pipelines import list_pipelines, show_pipeline
 from .skills.builder import build_packages
 from .skills.installer import install_packages
-from .templates import (ORGANISATION_CATALOGUE, PACKAGE_ROOT, create_project,
-                        organisation_selection, workspace_files)
+from .templates import (ALLOCATION_EXAMPLE, ORGANISATION_CATALOGUE, PACKAGE_ROOT,
+                        allocation_example, create_project, organisation_selection,
+                        workspace_files)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -1646,6 +1647,11 @@ def _upgrade_command(args) -> int:
     files = {relative: edited} if edited != raw else {}
     updates = {relative: {"before": identity, "owner": args.owner,
                           "authority": args.authority}} if files else {}
+    # Hand an existing workspace the inert example once; never observe or
+    # overwrite a copy it already holds, so local rail edits survive a pin bump.
+    example = root / ALLOCATION_EXAMPLE
+    if not example.exists() and not example.is_symlink():
+        files[example.relative_to(repo).as_posix()] = allocation_example()
     options = dict(owner=args.owner, intake=args.intake, package=package, context=context,
                    reviewed_updates=updates, protected_paths=protected)
     if args.apply is None:
@@ -1685,6 +1691,12 @@ def _setup_command(args) -> int:
         raise ValueError("setup context must be a JSON object of canonical references and observations")
     files = {".github/ISSUE_TEMPLATE/intake.md":
              (Path(__file__).resolve().parent / "starter/.github/ISSUE_TEMPLATE/intake.md").read_bytes()}
+    # The inert example is supplied once, on adoption only, and never re-read or
+    # replaced afterwards: an existing copy of any content is left exactly as the
+    # workspace holds it.
+    example = root / ALLOCATION_EXAMPLE
+    if not example.exists() and not example.is_symlink():
+        files[example.relative_to(repo).as_posix()] = allocation_example()
     if args.ci:
         if not package["verified_tag_commit"]:
             raise ValueError("CI setup requires an exact verified release pin; candidate alone is not a pin")

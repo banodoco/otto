@@ -54,7 +54,8 @@ from otto import managed_models as managed_mod
 REPO = Path(__file__).resolve().parents[1]
 DEV_ROUTING = REPO / "dev" / "model-routing.yaml"
 DEV_ALLOCATION = REPO / "dev" / "model-allocation.yaml"
-EXAMPLE_ALLOCATION = REPO / "examples" / "model-allocation.yaml"
+#: The wheel-packaged inert example, written into every fresh workspace.
+EXAMPLE_ALLOCATION = REPO / "otto" / "starter" / "model-allocation.example.yaml"
 
 #: The portable conformance fixture: one workspace declaring a custom task-type
 #: route (`video_qa`) purely in YAML, with its sidecar and a pinning agent file.
