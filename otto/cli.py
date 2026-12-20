@@ -2664,6 +2664,23 @@ def _schedule_command(args) -> int:
     return emit(payload, 0)
 
 
+def _declared_check_in(root: Path) -> str | None:
+    """The workspace's declared ``[orchestration] check_in``, or ``None`` when absent.
+
+    Read without discovery or adapter execution, exactly as ``otto settings`` does,
+    and probed with ``lstat()`` so only a genuinely missing ``otto.toml`` returns
+    ``None``. A broken or circular symlink, a directory, or any other unreadable
+    declaration is raised for the caller to refuse rather than silently default.
+    """
+    try:
+        (root / "otto.toml").lstat()
+    except FileNotFoundError:
+        return None
+    from .config import _read_validator
+
+    return _read_validator(root).declaration()[0].orchestration.check_in
+
+
 def _schedules_command(args) -> int:
     """`otto schedules`: print the brief-derived wake slot table, read-only (C9-2).
 
@@ -2671,17 +2688,26 @@ def _schedules_command(args) -> int:
     their declared otto-schedule blocks into HB-3's slot-table shape. A lane is
     scheduled iff its brief reads a canonical ``State: running``; any unreadable
     or ambiguous brief yields an empty table rather than a guessed cadence. It
-    installs nothing, wakes nothing and calls no model.
+    installs nothing, wakes nothing, calls no model and executes no workspace
+    adapter code: the declaration is resolved without discovery.
     """
     import glob
 
-    from .config import DEFAULT_CHECK_IN
+    from .config import DEFAULT_CHECK_IN, _DURATION
     from .runtime.schedules import derive_from_paths, empty_table
+
+    if args.default_check_in is not None and not _DURATION.fullmatch(args.default_check_in):
+        print("otto schedules: --default-check-in must be a duration such as '3h' or "
+              f"'30m': {args.default_check_in!r}", file=sys.stderr)
+        return 2
 
     candidates: list[Path] = []
     for pattern in args.briefs:
         matches = sorted(glob.glob(str(pattern), recursive=True))
-        files = [Path(match) for match in matches if Path(match).is_file()]
+        # A directory names no brief. A symlink is kept whether or not it resolves:
+        # an unreadable brief must reach the derivation and fail closed, never be
+        # silently dropped from the table (C9 invariant (a)).
+        files = [Path(match) for match in matches if not Path(match).is_dir()]
         if files:
             candidates.extend(files)
         elif not matches:
@@ -2692,26 +2718,29 @@ def _schedules_command(args) -> int:
     paths: list[Path] = []
     seen: set[Path] = set()
     for path in candidates:
-        key = path.resolve()
+        try:
+            key = path.resolve()
+        except (OSError, RuntimeError):
+            # A path that cannot be resolved (a symlink loop, an unreadable parent)
+            # is an unreadable brief: keep it so the projection fails closed.
+            paths.append(path)
+            continue
         if key not in seen:  # one brief named by two patterns is still one brief
             seen.add(key)
             paths.append(path)
 
     default_check_in = args.default_check_in
     if default_check_in is None:
-        if (args.root / "otto.toml").is_file():
-            try:
-                default_check_in = load_workspace(
-                    args.root, validate_registrations=False).orchestration.check_in
-            except (OSError, ValueError) as exc:
-                # A declaration that exists but cannot be read or is invalid is a
-                # refusal, never a silently invented cadence (C9 invariant (c)).
-                print(f"otto schedules: the workspace declaration is invalid: {exc}",
-                      file=sys.stderr)
-                return 3
-        else:
-            # No workspace declaration to read: the config default stands.
-            default_check_in = DEFAULT_CHECK_IN
+        try:
+            declared = _declared_check_in(args.root)
+        except (OSError, ValueError) as exc:
+            # A declaration that exists but cannot be read or is invalid is a
+            # refusal, never a silently invented cadence (C9 invariant (c)).
+            print(f"otto schedules: the workspace declaration is invalid: {exc}",
+                  file=sys.stderr)
+            return 3
+        # No workspace declaration to read: the config default stands.
+        default_check_in = DEFAULT_CHECK_IN if declared is None else declared
 
     table = (derive_from_paths(paths, default_check_in=default_check_in)
              if paths else empty_table())
