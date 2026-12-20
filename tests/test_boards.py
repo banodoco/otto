@@ -191,6 +191,54 @@ def issue(number, comments, body="board"):
     return {"number": number, "comments": comments, "body": body}
 
 
+class BrokerGhRun:
+    """A GitHub App broker ``gh``: no raw token, refuses ``gh auth token``
+    (exit 4), and serves read-only ``gh api`` GETs. The credential probe
+    (``/installation/repositories``) returns a plain JSON body; the reader's
+    conditional GET (``--include``) returns an HTTP status line and JSON."""
+
+    AUTH = "gh: To use GitHub CLI in automation, set the GH_TOKEN environment variable.\n"
+
+    def __init__(self, issues, comments, *, missing=False, refuse_api=False, probe_body=None):
+        self.issues, self.comments = issues, comments
+        self.missing, self.refuse_api = missing, refuse_api
+        self.probe_body = probe_body
+        self.calls = []
+
+    def __call__(self, command, **_options):
+        if self.missing:
+            raise FileNotFoundError("[Errno 2] No such file or directory: 'gh'")
+        self.calls.append(list(command))
+        if command[1:3] == ["auth", "token"]:
+            return subprocess.CompletedProcess(command, 4, stdout="", stderr=self.AUTH)
+        assert command[1] == "api", command
+        endpoint = command[-1]
+        if self.refuse_api:
+            return subprocess.CompletedProcess(command, 4, stdout="", stderr=self.AUTH)
+        if endpoint == "/installation/repositories":
+            body = (json.dumps({"total_count": 1, "repositories": []})
+                    if self.probe_body is None else self.probe_body)
+            return subprocess.CompletedProcess(command, 0, stdout=body, stderr="")
+        assert "--include" in command, command
+        return subprocess.CompletedProcess(
+            command, 0,
+            stdout='HTTP/2 200 OK\r\nETag: "v1"\r\n\r\n' + json.dumps(self._payload(endpoint)),
+            stderr="")
+
+    def _payload(self, endpoint):
+        import re as _re
+        match = _re.fullmatch(r"/repos/[^/]+/[^/]+/issues/(\d+)", endpoint)
+        if match:
+            return dict(self.issues[int(match.group(1))])
+        match = _re.fullmatch(
+            r"/repos/[^/]+/[^/]+/issues/(\d+)/comments\?per_page=100&page=(\d+)", endpoint)
+        if match:
+            items = self.comments[int(match.group(1))]
+            page = int(match.group(2))
+            return [dict(item) for item in items[(page - 1) * 100:page * 100]]
+        raise AssertionError(f"unexpected endpoint {endpoint}")
+
+
 class AcceptingAdapter:
     def __init__(self):
         self.batches = []
@@ -706,7 +754,8 @@ class BoardReadWatchTests(unittest.TestCase):
     def test_retry_is_durably_pending_before_submission_and_crash_does_not_resend(self):
         transport = FakeTransport({1: issue(1, 1)}, {1: [comment(1, board_text("m-1"))]})
         path = Path(self.tmp.name) / "retry.json"
-        persist = lambda state: save_delivery_state(path, state)
+        def persist(state):
+            return save_delivery_state(path, state)
         first = watch_board(self.reader(transport), self._state(), persist=persist)
         at_signal = []
 
@@ -967,6 +1016,46 @@ class BoardReadWatchTests(unittest.TestCase):
                     [], 1, stdout="", stderr="not logged in")):
             with self.assertRaisesRegex(BoardReadError, "credential context"):
                 boards.board_credential_scope()
+
+    def test_broker_gh_host_resolves_a_credential_scope_without_a_raw_token(self):
+        run = BrokerGhRun({1: issue(1, 0)}, {1: []})
+        with patch.dict(boards.os.environ, {}, clear=True), patch.object(
+                boards.subprocess, "run", new=run):
+            scope = boards.board_credential_scope()
+        self.assertTrue(scope.startswith("ctx-"))
+        self.assertEqual(run.calls[0], ["gh", "auth", "token", "--hostname", "github.com"])
+        self.assertEqual(
+            run.calls[1:],
+            [["gh", "api", "--hostname", "github.com", "/installation/repositories"]])
+
+    def test_broker_gh_host_reads_a_board_through_the_default_reader(self):
+        run = BrokerGhRun({1: issue(1, 2)},
+                          {1: [comment(11, board_text("m-1")), comment(12, board_text("m-2"))]})
+        with patch.dict(boards.os.environ, {}, clear=True), patch.object(
+                boards.subprocess, "run", new=run):
+            reader = boards.default_board_reader(cache_dir=self.cache)
+            result = read_board(reader, repository="example/board-repo", root_issue=1,
+                                run="run-1", recipient_role="manager",
+                                recipient_session="mgr-1")
+        self.assertEqual([m.message.message_id for m in result.messages if m.message],
+                         ["m-1", "m-2"])
+
+    def test_broker_gh_failure_modes_still_fail_closed(self):
+        for run in (BrokerGhRun({1: issue(1, 1)}, {1: []}, refuse_api=True),
+                    BrokerGhRun({1: issue(1, 1)}, {1: []}, missing=True),
+                    BrokerGhRun({1: issue(1, 1)}, {1: []}, probe_body="not-json")):
+            with self.subTest(run=run), patch.dict(boards.os.environ, {}, clear=True), \
+                    patch.object(boards.subprocess, "run", new=run):
+                with self.assertRaisesRegex(BoardReadError, "credential context"):
+                    boards.board_credential_scope()
+
+    def test_a_raw_token_never_consults_the_gh_cli(self):
+        run = BrokerGhRun({1: issue(1, 1)}, {1: []}, missing=True)
+        with patch.dict(boards.os.environ, {"GH_TOKEN": "raw-token"}, clear=True), \
+                patch.object(boards.subprocess, "run", new=run):
+            scope = boards.board_credential_scope()
+        self.assertTrue(scope.startswith("ctx-"))
+        self.assertEqual(run.calls, [])
 
     def test_cli_uses_declared_vocabulary_and_explicit_wake_and_author_filters(self):
         from otto.cli import main
@@ -2038,6 +2127,78 @@ print("HTTP/2 200 OK\nETag: W/" + opaque + "\n\n" + json.dumps(payload))
         self.assertEqual([e["message_id"] for e in self.journal()], ["launch-gap"])
         with self.assertRaisesRegex(BoardReadError, "only for creating"):
             self.watch(transport=transport, initial=initial, capture=True)
+
+
+class BrokerBoardReadCliTests(unittest.TestCase):
+    """``otto board read`` on a GitHub App broker host.
+
+    No raw token is set and ``gh auth token`` is refused (exit 4), exactly as
+    the host's installed wrapper behaves; the credential probe and the read are
+    both served by the same read-only ``gh api``. Only ``gh`` is a fixture — the
+    production CLI dispatcher runs for real in a child interpreter.
+    """
+
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name)
+        self.cache = self.root / "cache"
+        self.board_file = self.root / "board.json"
+        self.board_file.write_text(json.dumps({
+            "issues": {"1": issue(1, 2)},
+            "comments": {"1": [comment(11, board_text("m-1")),
+                               comment(12, board_text("m-2"))]}}))
+        self.gh = self.root / "gh"
+        self.gh.write_text("#!" + sys.executable + "\n" + r'''
+import json, os, re, sys
+from pathlib import Path
+if sys.argv[1:3] == ["auth", "token"]:
+    sys.stderr.write("gh: To use GitHub CLI in automation, set the GH_TOKEN environment variable.\n")
+    sys.exit(4)
+assert sys.argv[1:3] == ["api", "--hostname"], sys.argv
+endpoint = sys.argv[-1]
+if endpoint == "/installation/repositories":
+    print(json.dumps({"total_count": 1, "repositories": []}))
+    sys.exit(0)
+data = json.loads(Path(os.environ["BROKER_BOARD_FIXTURE"]).read_text())
+issue_match = re.fullmatch(r"/repos/example/repo/issues/(\d+)", endpoint)
+comment_match = re.fullmatch(
+    r"/repos/example/repo/issues/(\d+)/comments\?per_page=100&page=(\d+)", endpoint)
+if issue_match:
+    payload = data["issues"][issue_match.group(1)]
+elif comment_match:
+    page = int(comment_match.group(2))
+    payload = data["comments"][comment_match.group(1)][(page - 1) * 100:page * 100]
+else:
+    sys.exit(4)
+sys.stdout.write('HTTP/2 200 OK\r\nETag: "v1"\r\n\r\n' + json.dumps(payload))
+''')
+        self.gh.chmod(0o700)
+        self.env = {**os.environ,
+                    "PATH": str(self.root) + os.pathsep + os.environ.get("PATH", ""),
+                    "BROKER_BOARD_FIXTURE": str(self.board_file),
+                    "PYTHONPATH": str(Path(boards.__file__).resolve().parent.parent)}
+        for name in ("GH_TOKEN", "GITHUB_TOKEN"):
+            self.env.pop(name, None)
+
+    def read(self, *, code=0):
+        result = subprocess.run(
+            [sys.executable, "-c", "from otto.cli import main; raise SystemExit(main())",
+             "board", "read", "--repo", "example/repo", "--issue", "1", "--run", "run-1",
+             "--to", "manager", "--to-session", "mgr-1", "--cache-dir", str(self.cache),
+             "--json"],
+            cwd=self.root, env=self.env, text=True, capture_output=True, timeout=30)
+        self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+        return result
+
+    def test_board_read_succeeds_without_a_raw_token(self):
+        payload = json.loads(self.read().stdout)
+        self.assertEqual([m["logical_id"] for m in payload["messages"]], ["m-1", "m-2"])
+
+    def test_board_read_fails_closed_when_gh_is_unauthenticated(self):
+        self.gh.write_text("#!" + sys.executable + "\nimport sys\nsys.exit(4)\n")
+        self.gh.chmod(0o700)
+        self.assertIn("credential context", self.read(code=1).stderr)
 
 
 class BoundBoardJournalOrderTests(unittest.TestCase):

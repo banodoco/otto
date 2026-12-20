@@ -45,11 +45,14 @@ Deferred, in no release (owner, 8 December 2026): [workspace management](../proj
 | --- | --- | --- | --- | --- |
 | templates | organisation templates and software development template | [briefs/templates.md](organisations/briefs/templates.md) | [#133](https://github.com/banodoco/otto/issues/133) | `templates-orchestrator` with `templates-dispatcher` |
 | multi-repo-delivery | multi-repo delivery | [briefs/multi-repo-delivery.md](organisations/briefs/multi-repo-delivery.md) | closed — MR-1..MR-6 landed on main | `multi-repo-orchestrator` with `multi-repo-dispatcher` |
+| runtime-and-allocation | model allocation and cross-workspace transfer and workspace runtime and coordination | [briefs/runtime-and-allocation.md](organisations/briefs/runtime-and-allocation.md) | [#590](https://github.com/banodoco/otto/issues/590) | `runtime-and-allocation-orchestrator` with `runtime-and-allocation-dispatcher` |
 | Lead | — | this page | [#174](https://github.com/banodoco/otto/issues/174) | `otto-lead` |
 
 **Templates lane:** its two projects build on each other: the software template is a template. The mechanism they build on is the [dispatch mechanism](dispatch-mechanism.md) release.
 
 **Multi-repo delivery lane:** closed. Its [project pack](../projects/multi-repo-delivery/plan.md) and six-card DAG are recorded, and MR-1..MR-6 have all landed on main ([tasks](../projects/multi-repo-delivery/tasks.md)); no separate lane launch is needed.
+
+**Runtime and allocation lane:** running on the owner's 19 December 2026 authorization. `MA-C`, `MA-2` and `MA-3` start at once, in parallel; the `WR` cards start once [PR #583](https://github.com/banodoco/otto/pull/583) merges. Its [sequence guards](organisations/briefs/runtime-and-allocation.md#projects-and-order) hold `MA-5` on fleet-operations `RT-3` ([#581](https://github.com/banodoco/otto/pull/581)) and `WR-1`/`WR-4` on the live-improvement-loop landings [C11-1, #585](https://github.com/banodoco/otto/pull/585) and [C9-2, #578](https://github.com/banodoco/otto/pull/578); the lane consumes those, it does not repeat them.
 
 ## Joins with the dispatch mechanism
 
@@ -116,3 +119,4 @@ Each project's remaining claims come to the Lead, who maps each to a promise, a 
 | --- | --- | --- |
 | has-lane | lane:templates | delivery |
 | has-lane | lane:multi-repo-delivery | delivery |
+| has-lane | lane:runtime-and-allocation | delivery |
