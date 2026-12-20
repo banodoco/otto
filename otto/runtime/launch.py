@@ -1325,6 +1325,50 @@ def _allocation_decision(*, role: str, route: str | None, model: str | None,
         project=project, supported_executors=supported_executors)
 
 
+def _frozen_allocation_refusal(appointment: Appointment, backend: str) -> str | None:
+    """The drift reason that refuses this claim, or ``None`` when it verifies.
+
+    The appointment's frozen ``selection`` is Otto's allocation-aware permit
+    (MA-C §3), so redemption is where the pin is re-checked: a routing or
+    sidecar change since admission, a tampered selection, or a target other
+    than the one frozen at admission refuses the claim outright. Rules ``A2``
+    and ``A3`` forbid re-selecting the route to suit the new workspace, so this
+    reports the drift rather than falling back to the canonical binding.
+
+    A launch that froze no allocation carries a legacy permit, and a workspace
+    that is no longer present has nothing to compare: both are ``None``.
+    """
+    selection = appointment.allocation
+    if not isinstance(selection, Mapping):
+        return None
+    root = Path(appointment.workspace_root).expanduser() \
+        if appointment.workspace_root else None
+    if root is None or not root.is_dir():
+        return None
+
+    from otto import managed_models as managed_models_mod
+    from . import allocation as allocation_runtime
+
+    routing = _routing.optional_routing(workspace=root)
+    sidecar = allocation_runtime.load_allocation(routing=routing, workspace=root)
+    permit = {
+        "routing_sha256": selection.get("routing_sha256"),
+        "version": managed_models_mod.PERMIT_VERSION,
+        managed_models_mod.ALLOCATION_PERMIT_KEY:
+            selection.get(managed_models_mod.ALLOCATION_PERMIT_KEY),
+        "selection": selection,
+    }
+    try:
+        managed_models_mod.verify_permit(
+            permit,
+            routing_sha256=(routing or {}).get("sha256"),
+            allocation_sha256=(sidecar or {}).get("sha256"),
+            target=_allocation_target(backend))
+    except managed_models_mod.PermitError as exc:
+        return str(exc)
+    return None
+
+
 def _refused_launch(role: str, target: str, reasons: Sequence[str]) -> dict:
     """A launch refused before any appointment existed: nothing was written."""
     return {"ok": False, "refused": True, "schema": LAUNCH_SCHEMA_VERSION,
@@ -1592,6 +1636,10 @@ def claim_role(*, appointment_id: str, claimant: str, state_dir: Path | str | No
                 f"{appointment.slot!r} is at epoch {current}, "
                 f"this appointment expects {appointment.expected_epoch}; "
                 "a newer holder exists — fail closed and re-launch")
+
+        drift = _frozen_allocation_refusal(appointment, appointment.backend)
+        if drift is not None:
+            return _refusal(appointment_id, claimant, "allocation_drift", drift)
 
         receipt_id = f"claim-{uuid.uuid4().hex[:12]}"
         holder = _bump_custody(bindings, appointment, claimant, at, receipt_id)
