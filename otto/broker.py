@@ -1,0 +1,357 @@
+"""Server-side pull-request and merge custody with per-branch leases (C12-1).
+
+Custody is decided where the branch lives, not by the client that asks. The
+broker answers one question - may this actor take this action on this branch? -
+from the facts it is handed: the actor's role, the branch's declared policy, the
+pull request's check rollup, the review gate and the lane's branch lease.
+Enforcement is server-side, so a client that skips a wrapper is still refused
+and a decision naming any authority but the broker is refused outright.
+
+Custody is fail-closed on four invariants:
+
+* **Enforcement is the broker's** (a). The decision carries
+  ``decided_by = "broker"``; a decision an actor produced for itself is refused.
+* **A worker drafts** (b). A worker may ``push`` and open a pull request only in
+  ``draft``; opening a non-draft pull request, requesting a merge or merging is
+  refused for a worker, while a Lead may open a pull request and request a merge.
+* **A merge meets all four together** (c). The base branch is allowlisted, the
+  checks are green, the required review/Chairman gate is met on the exact head
+  commit, and the lane holds the branch lease keyed by its ``lane/job`` owner -
+  and any single miss refuses.
+* **A superseded epoch refuses** (d). The lease must name the branch's current
+  ``epoch``, so a stale holder cannot merge.
+
+The module is pure, workspace-neutral and offline: the caller supplies every
+fact and this module reads nothing, names no repository, account, ARN or
+credential, and makes no GitHub or AWS call. The AWS broker and its IAM deploy
+stay owner-gated; only this contract, its JSON schema and its offline verifier
+land in-repo.
+
+Standard library only.
+"""
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+
+from .dispatch_events import (
+    FormError,
+    boolean,
+    enum,
+    nullable,
+    obj,
+    positive,
+    repository,
+    sequence,
+    sha,
+    text,
+    token,
+    version,
+)
+
+__all__ = [
+    "SCHEMA",
+    "BrokerError",
+    "BROKER",
+    "WORKER",
+    "LEAD",
+    "ROLES",
+    "PUSH",
+    "OPEN_PULL_REQUEST",
+    "REQUEST_MERGE",
+    "MERGE",
+    "ACTIONS",
+    "ADMITTED",
+    "UNREADABLE_DECISION",
+    "CLIENT_DECISION_REFUSED",
+    "WORKER_NON_DRAFT_PULL_REQUEST",
+    "WORKER_CANNOT_REQUEST_MERGE",
+    "WORKER_CANNOT_MERGE",
+    "BASE_NOT_ALLOWLISTED",
+    "CHECKS_NOT_GREEN",
+    "REVIEW_GATE_MISSING",
+    "REVIEW_GATE_STALE",
+    "LEASE_NOT_HELD",
+    "LEASE_OWNER_MISMATCH",
+    "STALE_LEASE_EPOCH",
+    "Lease",
+    "CustodyRequest",
+    "decision_schema",
+    "verify",
+    "render_decision",
+]
+
+#: The decision document's schema version; a reader refuses any other.
+SCHEMA = 1
+
+BROKER = "broker"
+WORKER = "worker"
+LEAD = "lead"
+ROLES = (WORKER, LEAD)
+
+PUSH = "push"
+OPEN_PULL_REQUEST = "open-pull-request"
+REQUEST_MERGE = "request-merge"
+MERGE = "merge"
+ACTIONS = (PUSH, OPEN_PULL_REQUEST, REQUEST_MERGE, MERGE)
+
+#: The fixed refusal vocabulary. A pass is ``admitted``; every other word is a
+#: refusal, so a reader never has to infer a pass from the absence of a reason.
+ADMITTED = "admitted"
+UNREADABLE_DECISION = "unreadable-decision"
+CLIENT_DECISION_REFUSED = "client-decision-refused"
+WORKER_NON_DRAFT_PULL_REQUEST = "worker-non-draft-pull-request"
+WORKER_CANNOT_REQUEST_MERGE = "worker-cannot-request-merge"
+WORKER_CANNOT_MERGE = "worker-cannot-merge"
+BASE_NOT_ALLOWLISTED = "base-not-allowlisted"
+CHECKS_NOT_GREEN = "checks-not-green"
+REVIEW_GATE_MISSING = "review-gate-missing"
+REVIEW_GATE_STALE = "review-gate-stale"
+LEASE_NOT_HELD = "lease-not-held"
+LEASE_OWNER_MISMATCH = "lease-owner-mismatch"
+STALE_LEASE_EPOCH = "stale-lease-epoch"
+
+GREEN = "success"
+
+
+class BrokerError(ValueError):
+    """An identity, a lease or a request that cannot be trusted is refused."""
+
+
+def _lane_job(value, path):
+    """A custody owner is exactly ``lane/job``: two nonempty, slash-free tokens."""
+    token(value, path)
+    if value.count("/") != 1 or not all(value.split("/")):
+        raise FormError(path, "expected lane/job")
+    return value
+
+
+def _owner(lane, job):
+    """The single place a ``lane/job`` owner is spelled, so it cannot drift."""
+    return f"{lane}/{job}"
+
+
+_REQUEST = obj({"repository": repository, "base": token, "actor": token,
+                "role": enum(*ROLES), "action": enum(*ACTIONS), "lane": token, "job": token},
+               {"head": token, "commit": sha, "draft": boolean})
+_LEASE = obj({"repository": repository, "base": token, "owner": _lane_job, "epoch": positive})
+_CHECKS = obj({"state": enum(GREEN, "failure", "pending"), "total": positive},
+              {"failing": sequence(text)})
+_REVIEW = obj({"gate": enum("met", "refused", "pending"), "reviewer": token, "commit": sha})
+_DECISION = obj({"schema": version, "decided_by": token, "request": _REQUEST,
+                 "current_epoch": positive, "allowlist": sequence(token, nonempty=True, unique=True)},
+                {"lease": nullable(_LEASE), "checks": nullable(_CHECKS), "review": nullable(_REVIEW)})
+
+
+@dataclass(frozen=True)
+class Lease:
+    """One lane's fenced hold on one branch, keyed by its ``lane/job`` owner.
+
+    The epoch is the branch's monotonic lease counter: a later holder carries a
+    higher epoch, so a superseded holder's ``Lease`` no longer matches the
+    branch's current epoch and is refused.
+    """
+
+    repository: str
+    base: str
+    owner: str
+    epoch: int
+
+    def __post_init__(self):
+        try:
+            _LEASE({"repository": self.repository, "base": self.base,
+                    "owner": self.owner, "epoch": self.epoch}, "/lease")
+        except FormError as exc:
+            raise BrokerError(str(exc)) from exc
+
+    def to_dict(self) -> dict:
+        return {"repository": self.repository, "base": self.base,
+                "owner": self.owner, "epoch": self.epoch}
+
+
+@dataclass(frozen=True)
+class CustodyRequest:
+    """One actor's request to act on one branch, as the broker reads it."""
+
+    repository: str
+    base: str
+    actor: str
+    role: str
+    action: str
+    lane: str
+    job: str
+    head: str | None = None
+    commit: str | None = None
+    draft: bool | None = None
+
+    def __post_init__(self):
+        try:
+            _REQUEST(self.to_dict(), "/request")
+        except FormError as exc:
+            raise BrokerError(str(exc)) from exc
+
+    @property
+    def owner(self) -> str:
+        return _owner(self.lane, self.job)
+
+    def to_dict(self) -> dict:
+        payload = {"repository": self.repository, "base": self.base, "actor": self.actor,
+                   "role": self.role, "action": self.action,
+                   "lane": self.lane, "job": self.job}
+        for key in ("head", "commit", "draft"):
+            value = getattr(self, key)
+            if value is not None:
+                payload[key] = value
+        return payload
+
+
+def decision_schema() -> dict:
+    """The JSON schema of the decision document ``verify`` reads, as data.
+
+    The schema is the contract the owner-gated AWS broker is deployed from: it
+    is exported so a caller can validate a decision against the same shape this
+    module enforces, without importing the reader.
+    """
+    request = {"type": "object", "additionalProperties": False,
+               "required": ["repository", "base", "actor", "role", "action", "lane", "job"],
+               "properties": {
+                   "repository": {"type": "string",
+                                  "pattern": r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"},
+                   "base": {"type": "string"},
+                   "actor": {"type": "string"},
+                   "role": {"enum": list(ROLES)},
+                   "action": {"enum": list(ACTIONS)},
+                   "lane": {"type": "string"},
+                   "job": {"type": "string"},
+                   "head": {"type": "string"},
+                   "commit": {"type": "string", "pattern": r"[a-f0-9]{40}"},
+                   "draft": {"type": "boolean"}}}
+    return {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "otto-broker-custody-decision",
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["schema", "decided_by", "request", "current_epoch", "allowlist"],
+        "properties": {
+            "schema": {"const": SCHEMA},
+            "decided_by": {"const": BROKER},
+            "request": request,
+            "current_epoch": {"type": "integer", "minimum": 1},
+            "allowlist": {"type": "array", "minItems": 1, "uniqueItems": True,
+                          "items": {"type": "string"}},
+            "lease": {"type": "object", "additionalProperties": False,
+                      "required": ["repository", "base", "owner", "epoch"],
+                      "properties": {"repository": {"type": "string"},
+                                     "base": {"type": "string"},
+                                     "owner": {"type": "string", "pattern": r"[^\s/]+/[^\s/]+"},
+                                     "epoch": {"type": "integer", "minimum": 1}}},
+            "checks": {"type": "object", "additionalProperties": False,
+                       "required": ["state", "total"],
+                       "properties": {"state": {"enum": [GREEN, "failure", "pending"]},
+                                      "total": {"type": "integer", "minimum": 1},
+                                      "failing": {"type": "array", "items": {"type": "string"}}}},
+            "review": {"type": "object", "additionalProperties": False,
+                       "required": ["gate", "reviewer", "commit"],
+                       "properties": {"gate": {"enum": ["met", "refused", "pending"]},
+                                      "reviewer": {"type": "string"},
+                                      "commit": {"type": "string", "pattern": r"[a-f0-9]{40}"}}}}}
+
+
+def _refused(reason: str, detail: str, request=None) -> dict:
+    """One refusal, carrying the fixed word and the sentence that explains it."""
+    verdict = {"ok": False, "reason": reason, "detail": detail, "reasons": [detail]}
+    if request is not None:
+        verdict.update(action=request["action"], role=request["role"],
+                       repository=request["repository"], base=request["base"],
+                       owner=_owner(request["lane"], request["job"]))
+    return verdict
+
+
+def _review_verdict(payload, request):
+    """``(met, reason, detail)`` for the review/Chairman gate over the head commit."""
+    review = payload.get("review")
+    if review is None or review["gate"] != "met":
+        return False, REVIEW_GATE_MISSING, "the required review/Chairman gate is not met"
+    commit = request.get("commit")
+    if commit is None:
+        return False, REVIEW_GATE_MISSING, "the request names no head commit to review"
+    if review["commit"] != commit:
+        return (False, REVIEW_GATE_STALE,
+                f"the review is over {review['commit']}, not the head {commit}")
+    return True, "", ""
+
+
+def verify(decision) -> dict:
+    """Decide one custody request against the four invariants, entirely offline.
+
+    ``decision`` is the broker's documented request (see :func:`decision_schema`).
+    The verdict is ``ok`` only when every applicable condition holds; every miss
+    is refused with one word from the fixed vocabulary and a sentence naming what
+    was missing, so a refusal can be read at its line.
+    """
+    try:
+        payload = _DECISION(decision, "/decision")
+    except (FormError, TypeError, ValueError) as exc:
+        return _refused(UNREADABLE_DECISION, f"the decision is unreadable: {exc}")
+
+    request = payload["request"]
+    admitted = {"ok": True, "reason": ADMITTED, "detail": "", "reasons": [],
+                "action": request["action"], "role": request["role"],
+                "repository": request["repository"], "base": request["base"],
+                "owner": _owner(request["lane"], request["job"])}
+
+    # (a) Enforcement is the broker's: a decision any other authority produced is
+    # refused outright, whatever it claims.
+    if payload["decided_by"] != BROKER:
+        return _refused(CLIENT_DECISION_REFUSED,
+                        f"custody is the broker's, not {payload['decided_by']!r}",
+                        request=request)
+
+    role, action = request["role"], request["action"]
+
+    # (b) A worker drafts.
+    if role == WORKER:
+        if action == OPEN_PULL_REQUEST and not request.get("draft"):
+            return _refused(WORKER_NON_DRAFT_PULL_REQUEST,
+                            "a worker opens a pull request only in draft", request=request)
+        if action == REQUEST_MERGE:
+            return _refused(WORKER_CANNOT_REQUEST_MERGE,
+                            "a worker may not request a merge", request=request)
+        if action == MERGE:
+            return _refused(WORKER_CANNOT_MERGE, "a worker may not merge", request=request)
+
+    if action != MERGE:
+        return admitted
+
+    # (c) A merge meets all four together.
+    if request["base"] not in payload["allowlist"]:
+        return _refused(BASE_NOT_ALLOWLISTED,
+                        f"the base {request['base']!r} is not allowlisted", request=request)
+    checks = payload.get("checks")
+    if checks is None or checks["state"] != GREEN or checks.get("failing"):
+        return _refused(CHECKS_NOT_GREEN, "the checks are not green", request=request)
+    met, reason, detail = _review_verdict(payload, request)
+    if not met:
+        return _refused(reason, detail, request=request)
+    lease = payload.get("lease")
+    if lease is None:
+        return _refused(LEASE_NOT_HELD, "the lane holds no lease on the branch", request=request)
+    if lease["repository"] != request["repository"] or lease["base"] != request["base"]:
+        return _refused(LEASE_NOT_HELD, "the lease is for another branch", request=request)
+    if lease["owner"] != _owner(request["lane"], request["job"]):
+        return _refused(LEASE_OWNER_MISMATCH,
+                        f"the branch lease is held by {lease['owner']!r}", request=request)
+    # (d) A superseded epoch refuses.
+    if lease["epoch"] != payload["current_epoch"]:
+        return _refused(STALE_LEASE_EPOCH,
+                        f"the lease is at epoch {lease['epoch']}, "
+                        f"the branch at {payload['current_epoch']}", request=request)
+    return admitted
+
+
+def render_decision(verdict: Mapping) -> str:
+    """Render a verdict as deterministic text: the action, then the refusal."""
+    head = f"{verdict['role']} {verdict['action']} on {verdict['repository']}@{verdict['base']}"
+    if verdict["ok"]:
+        return f"admitted: {head} (owner {verdict['owner']})\n"
+    return f"refused [{verdict['reason']}]: {head}\n  {verdict['detail']}\n"
