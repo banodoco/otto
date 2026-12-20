@@ -16,11 +16,14 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stdout
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 from otto import adherence
 from otto.adherence import (
@@ -243,6 +246,32 @@ class EvaluateTests(unittest.TestCase):
                           window_seconds=WINDOW, artifact_windows=2, now=NOW)
         self.assertEqual(report["lanes"][0]["state"], UNKNOWN)
 
+    def test_an_empty_grid_is_not_a_pass(self):
+        # No lane is known, so nothing was checked: the grid must not read GREEN.
+        report = evaluate([], lanes=[], windows=["w1"], window_seconds=WINDOW, now=NOW)
+        self.assertEqual(report["state"], UNKNOWN)
+        self.assertEqual(report["reasons"], ["no_lanes"])
+
+    def test_a_naive_artifact_stamp_is_read_as_utc(self):
+        ticks = [self._tick("alpha", window_key(window_start(NOW, width_seconds=WINDOW)),
+                            artifact_at="2026-01-01T12:00:00")]
+        report = evaluate(ticks, lanes=["alpha"],
+                          windows=[window_key(window_start(NOW, width_seconds=WINDOW))],
+                          window_seconds=WINDOW, artifact_windows=2, now=NOW)
+        lane = report["lanes"][0]
+        self.assertEqual(lane["state"], GREEN)
+        self.assertEqual(lane["artifact_age_windows"], 0)
+
+    def test_a_malformed_artifact_stamp_reads_red_not_a_crash(self):
+        ticks = [self._tick("alpha", window_key(window_start(NOW, width_seconds=WINDOW)),
+                            artifact_at="not-a-timestamp")]
+        report = evaluate(ticks, lanes=["alpha"],
+                          windows=[window_key(window_start(NOW, width_seconds=WINDOW))],
+                          window_seconds=WINDOW, artifact_windows=2, now=NOW)
+        lane = report["lanes"][0]
+        self.assertEqual(lane["state"], RED)
+        self.assertIn("artifact_invalid", lane["reasons"])
+
 
 class SupervisorAdherenceTests(unittest.TestCase):
     """The supervisor writes the record: a lock skip and a refusal are not silent."""
@@ -396,6 +425,75 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(payload["schema_version"], adherence.SCHEMA_VERSION)
         self.assertEqual(payload["state"], RED)
         self.assertEqual(code, 1)
+
+    def test_an_empty_record_without_a_lane_reads_unknown(self):
+        # The Lead's reproducer: a missing record with no ``--lane`` must not read
+        # GREEN just because no lane was named; nothing was checked, so it is unknown.
+        code, out = self._run("adherence", "--record", str(self.record), "--windows", "1")
+        self.assertEqual(code, 1)
+        self.assertIn(UNKNOWN, out)
+
+
+class TimezoneTests(unittest.TestCase):
+    """C10 P1-3: a naive instant is UTC, never the host's local time."""
+
+    def _with_tz(self, name):
+        original = os.environ.get("TZ")
+        os.environ["TZ"] = name
+        time.tzset()
+
+        def restore():
+            if original is None:
+                os.environ.pop("TZ", None)
+            else:
+                os.environ["TZ"] = original
+            time.tzset()
+
+        self.addCleanup(restore)
+
+    def test_window_start_reads_naive_input_as_utc(self):
+        self._with_tz("America/New_York")
+        self.assertEqual(window_start(datetime(2026, 1, 1, 12, 0, 0), width_seconds=3600),
+                         datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc))
+
+    def test_parse_stamp_reads_naive_input_as_utc(self):
+        self.assertEqual(adherence.parse_stamp("2026-01-01T12:00:00"),
+                         datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc))
+
+
+class ReadBackStrictnessTests(unittest.TestCase):
+    """C10 P1-4: a record's own ``ok`` cannot hide a dropped field."""
+
+    _BASE = {"lane": "alpha", "window": "w1", "outcome": "ran",
+             "at": "2026-01-01T12:00:00Z"}
+
+    def test_a_missing_ok_field_is_not_green(self):
+        tick = Tick.from_dict(dict(self._BASE))
+        self.assertFalse(tick.ok)
+        self.assertIn("ok_invalid", tick.reasons)
+
+    def test_a_non_boolean_ok_is_not_green(self):
+        for value in ("false", "true", 0, 1, None):
+            with self.subTest(value=value):
+                self.assertFalse(Tick.from_dict({**self._BASE, "ok": value}).ok)
+
+    def test_an_ok_true_record_without_its_prompt_fields_is_refused(self):
+        tick = Tick.from_dict({**self._BASE, "ok": True})
+        self.assertFalse(tick.ok)
+        self.assertIn("model_id_missing", tick.reasons)
+        self.assertIn("prompt_sha256_missing", tick.reasons)
+        report = evaluate([tick], lanes=["alpha"], windows=["w1"],
+                          window_seconds=WINDOW, artifact_windows=0, now=NOW)
+        self.assertEqual(report["lanes"][0]["windows"][0]["state"], RED)
+
+    def test_a_consistent_record_still_reads_green(self):
+        digest, size = prompt_fingerprint("p")
+        tick = Tick.from_dict({
+            **self._BASE, "ok": True, "model_id": "test-model",
+            "prompt_sha256": digest, "prompt_bytes": size,
+            "markers": list(brief_runtime.LAYERS), "artifact_at": "2026-01-01T12:00:00Z"})
+        self.assertTrue(tick.ok, tick.reasons)
+
 
 
 if __name__ == "__main__":  # pragma: no cover

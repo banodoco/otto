@@ -24,7 +24,7 @@ import hashlib
 import json
 import re
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -88,16 +88,23 @@ def _stamp(moment: datetime) -> str:
 
 
 def parse_stamp(text: str) -> datetime:
-    """Parse a ``…Z`` stamp produced by :func:`_stamp` (and ``+00:00``)."""
-    return datetime.fromisoformat(str(text).replace("Z", "+00:00"))
+    """Parse a ``…Z``/``+00:00`` stamp; naive input is read as UTC, as written."""
+    moment = datetime.fromisoformat(str(text).replace("Z", "+00:00"))
+    return moment if moment.tzinfo is not None else moment.replace(tzinfo=timezone.utc)
 
 
 def window_start(moment: datetime, *, width_seconds: int) -> datetime:
-    """Floor ``moment`` to the start of its ``width_seconds``-wide UTC window."""
+    """Floor ``moment`` to the start of its ``width_seconds``-wide UTC window.
+
+    Naive input is read as UTC, matching :func:`_stamp`, so a host in another
+    timezone cannot drift the window grid away from the stamps it is compared to.
+    """
     if not isinstance(width_seconds, int) or isinstance(width_seconds, bool):
         raise TypeError("width_seconds must be an int")
     if width_seconds <= 0:
         raise ValueError("width_seconds must be positive")
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
     base = moment.astimezone(timezone.utc)
     epoch = datetime(1970, 1, 1, tzinfo=timezone.utc)
     elapsed = int((base - epoch).total_seconds())
@@ -168,10 +175,18 @@ class Tick:
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> "Tick":
-        """Rebuild a tick from its record; a missing field is ``None``, never a guess."""
+        """Rebuild a tick from its record, re-checking every field it carries.
+
+        A field the record omits is ``None``/empty, never a guessed default: an
+        ``ok`` that is missing or not a boolean fails rather than defaulting to
+        ``True``, and an executed outcome is re-validated for its model id, prompt
+        digest, byte count and layer markers, so a record edited to drop a field
+        can no longer read green on its own word.
+        """
         markers = data.get("markers")
         reasons = data.get("reasons")
-        return cls(
+        recorded_ok = data.get("ok")
+        tick = cls(
             lane=str(data.get("lane") or ""),
             window=str(data.get("window") or ""),
             outcome=str(data.get("outcome") or "unknown"),
@@ -183,12 +198,57 @@ class Tick:
                           if isinstance(data.get("prompt_bytes"), int)
                           and not isinstance(data.get("prompt_bytes"), bool) else None),
             markers=tuple(str(m) for m in markers) if isinstance(markers, list) else (),
-            ok=bool(data.get("ok", True)),
+            ok=recorded_ok is True,
             reasons=tuple(str(r) for r in reasons) if isinstance(reasons, list) else (),
             artifact_at=(data.get("artifact_at")
                          if isinstance(data.get("artifact_at"), str) else None),
             detail=data.get("detail") if isinstance(data.get("detail"), str) else None,
         )
+        problems = list(tick.reasons)
+        if recorded_ok is not True and recorded_ok is not False:
+            problems.append("ok_invalid")
+        elif recorded_ok is False and not problems:
+            problems.append("ok_false")
+        problems.extend(_invariant_problems(
+            lane=tick.lane, outcome=tick.outcome, at=tick.at, model_id=tick.model_id,
+            prompt_sha256=tick.prompt_sha256, prompt_bytes=tick.prompt_bytes,
+            markers=tick.markers))
+        deduped = tuple(dict.fromkeys(problems))
+        return replace(tick, ok=not deduped, reasons=deduped)
+
+
+def _invariant_problems(*, lane: str, outcome: str, at: str, model_id: str | None,
+                        prompt_sha256: str | None, prompt_bytes: int | None,
+                        markers: Iterable[str]) -> list[str]:
+    """The field invariants for one tick, shared by :func:`build_tick` and read-back.
+
+    An executed outcome (:data:`EXECUTED`) must carry a model id, a prompt digest,
+    a byte count and every required marker; a refusal, deferral or lock skip
+    legitimately renders no prompt. Read-back runs the same checks, so a record
+    that dropped a field no longer passes just because it says ``ok: true``.
+    """
+    problems: list[str] = []
+    if not str(lane or "").strip():
+        problems.append("lane_empty")
+    if outcome not in OUTCOMES:
+        problems.append(f"outcome_unknown:{outcome}")
+    if not str(at or "").strip():
+        problems.append("at_missing")
+    if outcome in EXECUTED:
+        if not (isinstance(model_id, str) and model_id.strip()):
+            problems.append("model_id_missing")
+        if not isinstance(prompt_sha256, str):
+            problems.append("prompt_sha256_missing")
+        elif not _SHA256.match(prompt_sha256):
+            problems.append("prompt_sha256_invalid")
+        if not isinstance(prompt_bytes, int) or isinstance(prompt_bytes, bool):
+            problems.append("prompt_bytes_missing")
+        elif prompt_bytes < 0:
+            problems.append("prompt_bytes_invalid")
+        missing = missing_markers(markers)
+        if missing:
+            problems.append("markers_missing:" + ",".join(missing))
+    return problems
 
 
 def build_tick(lane: str, window: str, outcome: str, *, at: str,
@@ -208,12 +268,6 @@ def build_tick(lane: str, window: str, outcome: str, *, at: str,
     refusal, deferral or lock skip legitimately renders no prompt.
     """
     problems: list[str] = []
-    if not str(lane or "").strip():
-        problems.append("lane_empty")
-    if outcome not in OUTCOMES:
-        problems.append(f"outcome_unknown:{outcome}")
-    if not str(at or "").strip():
-        problems.append("at_missing")
 
     if brief is not None:
         if not isinstance(brief, Mapping):
@@ -248,21 +302,9 @@ def build_tick(lane: str, window: str, outcome: str, *, at: str,
             problems.append("prompt_bytes_mismatch")
 
     marker_tuple = tuple(str(marker) for marker in (markers or ()))
-
-    if outcome in EXECUTED:
-        if not (isinstance(model_id, str) and model_id.strip()):
-            problems.append("model_id_missing")
-        if not isinstance(prompt_sha256, str):
-            problems.append("prompt_sha256_missing")
-        elif not _SHA256.match(prompt_sha256):
-            problems.append("prompt_sha256_invalid")
-        if not isinstance(prompt_bytes, int) or isinstance(prompt_bytes, bool):
-            problems.append("prompt_bytes_missing")
-        elif prompt_bytes < 0:
-            problems.append("prompt_bytes_invalid")
-        missing = missing_markers(marker_tuple)
-        if missing:
-            problems.append("markers_missing:" + ",".join(missing))
+    problems.extend(_invariant_problems(
+        lane=lane, outcome=outcome, at=at, model_id=model_id,
+        prompt_sha256=prompt_sha256, prompt_bytes=prompt_bytes, markers=marker_tuple))
 
     return Tick(
         lane=str(lane), window=str(window), outcome=str(outcome), at=str(at),
@@ -353,7 +395,8 @@ def evaluate(ticks: Sequence[Tick], *, lanes: Iterable[str],
 
     lane_reports: list[dict[str, Any]] = []
     green = red = unknown = 0
-    for lane in lanes:
+    lane_list = list(lanes)
+    for lane in lane_list:
         cells: list[dict[str, Any]] = []
         for window in windows:
             matches = by_cell.get((lane, window), [])
@@ -379,11 +422,17 @@ def evaluate(ticks: Sequence[Tick], *, lanes: Iterable[str],
 
         lane_ticks = [tick for tick in ticks if tick.lane == lane]
         artifact_at = _latest_artifact(lane_ticks)
+        unreadable_artifact = any(
+            tick.artifact_at and _artifact_instant(tick.artifact_at) is None
+            for tick in lane_ticks)
         age_windows: int | None = None
         reasons = [cell["reason"] for cell in cells
                    if cell["state"] == RED and cell.get("reason")]
         state = RED if any(cell["state"] == RED for cell in cells) else GREEN
-        if artifact_at is not None:
+        if unreadable_artifact:
+            reasons.append("artifact_invalid")
+            state = RED
+        elif artifact_at is not None:
             age_windows = _age_windows(artifact_at, moment, window_seconds)
             if artifact_windows and age_windows >= artifact_windows:
                 reasons.append("artifact_stale")
@@ -411,7 +460,13 @@ def evaluate(ticks: Sequence[Tick], *, lanes: Iterable[str],
             "windows": cells,
         })
 
-    overall = RED if red else UNKNOWN if unknown else GREEN
+    if lane_list:
+        overall = RED if red else UNKNOWN if unknown else GREEN
+        grid_reasons: list[str] = []
+    else:
+        # No lane is known, so nothing was checked: an empty grid is not a pass.
+        overall = UNKNOWN
+        grid_reasons = ["no_lanes"]
     return {
         "schema_version": SCHEMA_VERSION,
         "kind": "adherence",
@@ -419,16 +474,28 @@ def evaluate(ticks: Sequence[Tick], *, lanes: Iterable[str],
         "window_seconds": window_seconds,
         "artifact_windows": artifact_windows,
         "counts": {"green": green, "red": red, "unknown": unknown},
+        "reasons": grid_reasons,
         "lanes": lane_reports,
     }
 
 
-def _latest_artifact(ticks: Sequence[Tick]) -> str | None:
-    """The newest ``artifact_at`` among ``ticks``, or ``None`` when unrecorded."""
-    stamps = [tick.artifact_at for tick in ticks if tick.artifact_at]
-    if not stamps:
+def _artifact_instant(text: str) -> datetime | None:
+    """The instant a record's ``artifact_at`` names, or ``None`` when unreadable."""
+    try:
+        moment = parse_stamp(text)
+    except (TypeError, ValueError):
         return None
-    return max(stamps, key=parse_stamp)
+    return moment if moment.tzinfo is not None else moment.replace(tzinfo=timezone.utc)
+
+
+def _latest_artifact(ticks: Sequence[Tick]) -> str | None:
+    """The newest readable ``artifact_at`` among ``ticks``, or ``None``."""
+    ranked = [(text, _artifact_instant(text)) for text in
+              (tick.artifact_at for tick in ticks) if text]
+    valid = [(text, instant) for text, instant in ranked if instant is not None]
+    if not valid:
+        return None
+    return max(valid, key=lambda pair: pair[1])[0]
 
 
 def _age_windows(artifact_at: str, now: datetime, window_seconds: int) -> int:
