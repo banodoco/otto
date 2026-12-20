@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 import re
 import tempfile
 import unittest
@@ -1322,6 +1323,123 @@ class PermitTests(AllocationTestCase):
 
         self.assertTrue(claimed["ok"], claimed)
         self.assertEqual(claimed["state"], "redeemed")
+
+    # -- a frozen custom sidecar path is re-read on redemption (Rule P1-4) -- #
+
+    def launch_from(self, allocation_path):
+        """Launch a dry appointment whose allocation came from ``allocation_path``."""
+        from otto.runtime.launch import launch_role
+
+        workspace = self.root / "ws"
+        workspace.mkdir()
+        write_file(workspace, "model-routing.yaml", ROUTING)
+        state_dir = self.root / "launch-state"
+        result = launch_role(
+            role="worker", target="qa-lane", workspace=workspace, backend="manual",
+            state_dir=state_dir, allocation_path=allocation_path,
+            role_text="Worker", posture_text="Posture", dry_run=True)
+        self.assertTrue(result["ok"], result)
+        return state_dir, result["appointment"]
+
+    def custom_sidecar(self):
+        return write_file(self.root / "custom", "model-allocation.yaml", ALLOCATION)
+
+    def redeem(self, state_dir, appointment):
+        from otto.runtime.launch import claim_role
+
+        return claim_role(appointment_id=appointment["appointment_id"],
+                          claimant="worker-1", state_dir=state_dir)
+
+    def test_a_custom_allocation_path_is_frozen_and_redeemed(self):
+        """A sidecar outside the workspace is pinned on the appointment."""
+        sidecar = self.custom_sidecar()
+
+        state_dir, appointment = self.launch_from(sidecar)
+
+        self.assertEqual(appointment["allocation_path"], str(sidecar))
+        claimed = self.redeem(state_dir, appointment)
+        self.assertTrue(claimed["ok"], claimed)
+        self.assertEqual(claimed["state"], "redeemed")
+
+    def test_a_claim_refuses_a_custom_sidecar_that_drifted(self):
+        sidecar = self.custom_sidecar()
+        state_dir, appointment = self.launch_from(sidecar)
+        sidecar.write_text(ALLOCATION + "# edited\n", encoding="utf-8")
+
+        claimed = self.redeem(state_dir, appointment)
+
+        self.assertFalse(claimed["ok"])
+        self.assertEqual(claimed["reason"], "allocation_drift")
+        self.assertIn("sidecar drifted", claimed["detail"])
+
+    def test_a_claim_refuses_a_custom_sidecar_that_vanished(self):
+        sidecar = self.custom_sidecar()
+        state_dir, appointment = self.launch_from(sidecar)
+        sidecar.unlink()
+
+        claimed = self.redeem(state_dir, appointment)
+
+        self.assertFalse(claimed["ok"])
+        self.assertEqual(claimed["reason"], "allocation_drift")
+        self.assertIn("sidecar drifted", claimed["detail"])
+
+    @unittest.skipIf(os.geteuid() == 0, "an unreadable file needs a non-root user")
+    def test_a_claim_reports_drift_when_the_routing_file_is_unreadable(self):
+        """An unreadable routing file is drift, never an uncaught ``OSError``."""
+        sidecar = self.custom_sidecar()
+        state_dir, appointment = self.launch_from(sidecar)
+        routing = self.root / "ws" / "model-routing.yaml"
+        routing.chmod(0o000)
+        self.addCleanup(routing.chmod, 0o644)
+
+        claimed = self.redeem(state_dir, appointment)
+
+        self.assertFalse(claimed["ok"])
+        self.assertEqual(claimed["reason"], "allocation_drift")
+
+    @unittest.skipIf(os.geteuid() == 0, "an unreadable file needs a non-root user")
+    def test_a_claim_reports_drift_when_the_sidecar_is_unreadable(self):
+        """An unreadable sidecar is drift, never an uncaught ``OSError``."""
+        sidecar = self.custom_sidecar()
+        state_dir, appointment = self.launch_from(sidecar)
+        sidecar.chmod(0o000)
+        self.addCleanup(sidecar.chmod, 0o644)
+
+        claimed = self.redeem(state_dir, appointment)
+
+        self.assertFalse(claimed["ok"])
+        self.assertEqual(claimed["reason"], "allocation_drift")
+
+    # -- an uncanonical or unknown-shaped permit is refused, never crashed -- #
+
+    def test_a_decision_value_json_cannot_serialise_refuses_the_permit(self):
+        _, permit = self.aware()
+        uncanonical = self.copy(permit)
+        uncanonical["selection"] = dict(permit["selection"], chosen={1, 2})
+
+        with self.assertRaises(managed_mod.PermitError) as caught:
+            self.verify(uncanonical)
+        self.assertIn("uncanonical", str(caught.exception))
+
+    def test_an_aware_permit_with_an_unknown_outer_key_refuses(self):
+        _, permit = self.aware()
+
+        with self.assertRaises(managed_mod.PermitError) as caught:
+            self.verify(dict(permit, rogue="x"))
+        self.assertIn("unexpected key", str(caught.exception))
+
+    def test_the_minter_refuses_a_selection_that_disagrees_with_the_permit(self):
+        decision = self.select_file()
+
+        for override, needle in (({"routing_sha256": "f" * 64}, "routing_sha256"),
+                                 ({"version": 99}, "selection.version")):
+            with self.subTest(override=override):
+                with self.assertRaises(managed_mod.PermitError) as caught:
+                    managed_mod.frozen_permit(
+                        routing_sha256=decision["selection"]["routing_sha256"],
+                        managed_profile="fixture", binding=decision["binding"],
+                        selection=dict(decision["selection"], **override))
+                self.assertIn(needle, str(caught.exception))
 
 
 if __name__ == "__main__":

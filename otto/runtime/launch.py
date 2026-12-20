@@ -361,6 +361,13 @@ class Appointment:
     #: redemption re-verifies the decision itself rather than synthesising a
     #: permit from the fields it is meant to check. Written only when present.
     allocation_permit: dict[str, Any] | None = None
+    #: The explicit sidecar path the launch froze its allocation from, when one
+    #: was supplied (``--allocation-path``), or ``None`` when the sidecar was
+    #: discovered inside the workspace. Redemption must re-read the *same*
+    #: sidecar: a custom path outside the workspace would otherwise resolve to
+    #: the workspace's ``model-allocation.yaml`` (absent) and refuse a
+    #: legitimately undrifted appointment. Written only when present.
+    allocation_path: str | None = None
 
     @property
     def slot(self) -> str:
@@ -397,6 +404,8 @@ class Appointment:
             data["allocation"] = self.allocation
         if self.allocation_permit is not None:
             data["allocation_permit"] = self.allocation_permit
+        if self.allocation_path is not None:
+            data["allocation_path"] = self.allocation_path
         return data
 
     @classmethod
@@ -1345,10 +1354,15 @@ def _frozen_allocation_refusal(appointment: Appointment, backend: str) -> str | 
     and ``A3`` forbid re-selecting the route to suit the new workspace, so this
     reports the drift rather than falling back to the canonical binding.
 
+    The sidecar is re-read from the path frozen at launch
+    (``Appointment.allocation_path``) when one was supplied, else from the
+    workspace, so a custom ``--allocation-path`` outside the workspace is
+    verified against the same file it was admitted from.
+
     Fail closed: an appointment that froze an allocation must present a permit
-    that verifies here, so a workspace that has vanished, a routing file that
-    cannot be read and a corrupt permit all refuse rather than pass. Only an
-    appointment with no frozen allocation at all is the legacy no-op.
+    that verifies here, so a workspace that has vanished, a routing or sidecar
+    file that cannot be read and a corrupt permit all refuse rather than pass.
+    Only an appointment with no frozen allocation at all is the legacy no-op.
     """
     if appointment.allocation is None and appointment.allocation_permit is None:
         return None  # no frozen allocation: nothing to re-check
@@ -1371,7 +1385,8 @@ def _frozen_allocation_refusal(appointment: Appointment, backend: str) -> str | 
                 f"present here, so the frozen allocation cannot be verified")
     try:
         routing = _routing.optional_routing(workspace=root)
-        sidecar = allocation_runtime.load_allocation(routing=routing, workspace=root)
+        sidecar = allocation_runtime.load_allocation(
+            path=appointment.allocation_path, routing=routing, workspace=root)
         routing_sha256 = (routing or {}).get("sha256")
         if not routing_sha256:
             return ("the workspace declares no model-routing.yaml, so the frozen "
@@ -1380,9 +1395,10 @@ def _frozen_allocation_refusal(appointment: Appointment, backend: str) -> str | 
             permit, routing_sha256=routing_sha256,
             allocation_sha256=(sidecar or {}).get("sha256"),
             target=_allocation_target(backend))
-    except ValueError as exc:
-        # PermitError and the routing/allocation parse errors are all ValueErrors;
-        # every one of them is drift the claim must report, never a pass.
+    except (ValueError, OSError) as exc:
+        # PermitError and the routing/allocation parse errors are ValueErrors;
+        # an unreadable routing or sidecar file is an OSError. Every one of them
+        # is drift the claim must report as a refusal, never an uncaught crash.
         return str(exc)
     return None
 
@@ -1515,7 +1531,8 @@ def launch_role(*, role: str, target: str, workspace: Path | str = ".",
         created_at=_stamp(at), backend=resolve_backend_name(backend or profile.default_backend),
         model=rendered["model"], brief_sha256=rendered["brief_sha256"],
         release=resolved_release, lane=resolved_lane, allocation=allocation_selection,
-        allocation_permit=allocation_permit)
+        allocation_permit=allocation_permit,
+        allocation_path=(str(allocation_path) if allocation_path is not None else None))
     launch_text = render_launch_text(
         appointment, rendered["brief"], state_dir=_state_directory(state_dir),
         board=board, release=resolved_release, lane=resolved_lane,

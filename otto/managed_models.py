@@ -35,9 +35,11 @@ RESERVED_KEYS = ("name", "path", "sha256", "default_route", "defaults_by_role",
                  "aliases", "routes")
 
 
-#: The permit key that marks an **allocation-aware** permit. Its *absence* is
-#: what makes a permit legacy (MA-C Rule P2): legacy is never upgraded by
-#: inference, so a sidecar added after admission is not silently adopted.
+#: The permit key that carries the frozen **allocation-aware** sidecar digest
+#: (MA-C §2). Dispatch between legacy and allocation-aware permits keys off the
+#: ``version`` key, not this one (Rule P2): legacy is never upgraded by
+#: inference, so a sidecar key appearing after admission is not silently adopted
+#: — it is refused as an unexpected key on a legacy permit.
 ALLOCATION_PERMIT_KEY = "allocation_sha256"
 
 #: The integer version an allocation-aware permit carries. A reader refuses a
@@ -212,6 +214,14 @@ def frozen_permit(*, routing_sha256, managed_profile, binding, selection):
         missing = [field for field in fields if field not in block]
         if missing:
             raise PermitError(f"frozen {label} is missing " + ", ".join(missing))
+    if selection.get("routing_sha256") != routing_sha256:
+        raise PermitError(
+            "frozen permit needs a selection whose routing_sha256 matches the "
+            "permit's routing_sha256")
+    if type(selection.get("version")) is not int \
+            or selection.get("version") != PERMIT_VERSION:
+        raise PermitError(
+            f"frozen permit needs selection.version == {PERMIT_VERSION}")
     frozen_binding = dict(binding)
     frozen_selection = dict(selection)
     return {
@@ -279,6 +289,12 @@ def verify_permit(permit, *, routing_sha256, allocation_sha256=None, target=None
     for field in PERMIT_KEYS:
         if field not in permit:
             raise PermitError(f"allocation-aware permit carries no {field}")
+    unexpected = sorted(set(permit) - set(PERMIT_KEYS)
+                        - {"routing_sha256", "managed_profile"})
+    if unexpected:
+        raise PermitError(
+            "allocation-aware permit carries unexpected key(s): "
+            + ", ".join(unexpected))
     selection = permit["selection"]
     binding = permit["binding"]
     if not isinstance(selection, Mapping):
@@ -307,7 +323,12 @@ def verify_permit(permit, *, routing_sha256, allocation_sha256=None, target=None
         raise PermitError(
             f"allocation sidecar drifted: permit is bound to {pinned_sidecar}, "
             f"the workspace is now {allocation_sha256}")
-    expected = allocation_runtime.decision_digest(binding, selection)
+    try:
+        expected = allocation_runtime.decision_digest(binding, selection)
+    except (TypeError, ValueError) as exc:
+        # A binding/selection carrying a value json cannot serialise is not a
+        # decision the permit can bind: refuse it rather than crash the claim.
+        raise PermitError(f"permit carries an uncanonical decision: {exc}") from exc
     carried = permit["decision_sha256"]
     if not isinstance(carried, str) or carried != expected:
         raise PermitError(
