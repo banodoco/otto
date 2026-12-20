@@ -64,3 +64,8 @@
 "templates/project" = { stops = [] }
 "workspace-environments" = { stops = [] }
 "workspace-management" = { stops = [] }
+# Queued in the transitions-and-dispatch lane of the dispatch mechanism release
+# and not launched. Its one RS1 and one R round are the pack's recommendation
+# only -- the allowance is an open owner decision (MV-D3 in its inputs.md) -- so
+# it is declared exempt until the owner records the agreed stops.
+"momentum-and-stall-visibility" = { stops = [] }
