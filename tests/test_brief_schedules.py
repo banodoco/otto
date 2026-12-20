@@ -1,11 +1,17 @@
-"""Focused proof for C9-1: the brief-derived wake slot table (``otto.runtime.schedules``)."""
+"""Focused proof for C9: the brief-derived wake slot table (``otto.runtime.schedules``)
+and its read-only ``otto schedules`` verb (C9-1 derivation, C9-2 surface)."""
 from __future__ import annotations
 
+import contextlib
+import io
+import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
+from otto.cli import main
+from otto.config import DEFAULT_CHECK_IN
 from otto.hosts.schedule import plan_schedule
 from otto.runtime.schedules import (
     OPT_OUT,
@@ -221,6 +227,249 @@ class FromPaths(unittest.TestCase):
             table = derive_from_paths([path], default_check_in="3h")
         self.assertEqual(len(table["slots"]), 1)
         self.assertEqual(table["slots"][0]["source"], str(path))
+
+
+class SchedulesVerb(unittest.TestCase):
+    """C9-2: ``otto schedules`` surfaces the derived table and feeds HB-3 unchanged."""
+
+    def _run(self, argv):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = main(argv)
+        return code, out.getvalue()
+
+    def _brief(self, tmp, text, name="loop.md"):
+        briefs = Path(tmp, "briefs")
+        briefs.mkdir(exist_ok=True)
+        path = Path(briefs, name)
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def test_json_verb_prints_the_derived_table(self):
+        with TemporaryDirectory() as tmp:
+            path = self._brief(tmp, brief(GOOD))
+            expected = derive_from_paths([path], default_check_in="3h")
+            code, out = self._run(["schedules", "--json", "--default-check-in", "3h", str(path)])
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out), expected)
+
+    def test_the_printed_table_feeds_plan_schedule_unchanged(self):
+        with TemporaryDirectory() as tmp:
+            path = self._brief(tmp, brief(GOOD))
+            _, out = self._run(["schedules", "--json", "--default-check-in", "3h", str(path)])
+        binding = SimpleNamespace(actor="orchestrator", run="otto-organisations-2026-12",
+                                  binding_id="lane:loop/orchestrator", generation=1,
+                                  session="i-0a04cbb936d0732fe")
+        plan = plan_schedule(binding, json.loads(out))
+        self.assertEqual(tuple(plan.due_minutes), (0, 30))
+        self.assertEqual(plan.check_in, "3h")
+
+    def test_a_non_running_brief_yields_an_empty_table(self):
+        with TemporaryDirectory() as tmp:
+            path = self._brief(tmp, brief(GOOD.replace(RUNNING, "done")))
+            code, out = self._run(["schedules", "--json", "--default-check-in", "3h", str(path)])
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out), empty_table())
+
+    def test_the_default_check_in_flag_is_honoured(self):
+        with TemporaryDirectory() as tmp:
+            path = self._brief(tmp, brief(GOOD))
+            _, out = self._run(["schedules", "--json", "--default-check-in", "90m", str(path)])
+        self.assertEqual(json.loads(out)["slots"][0]["check_in"], "90m")
+
+    def test_a_glob_expands_to_every_matching_brief(self):
+        with TemporaryDirectory() as tmp:
+            self._brief(tmp, brief(GOOD))
+            self._brief(tmp, brief(GOOD.replace("lane:loop/orchestrator", "lane:loop/manager")),
+                        name="manager.md")
+            _, out = self._run(["schedules", "--json", "--default-check-in", "3h",
+                                str(Path(tmp, "briefs", "*.md"))])
+        self.assertEqual(len(json.loads(out)["slots"]), 2)
+
+    def test_an_unreadable_brief_path_yields_an_empty_table(self):
+        code, out = self._run(["schedules", "--json", "--default-check-in", "3h",
+                               "/nonexistent/brief.md"])
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out), empty_table())
+
+    def test_human_output_lists_the_slot(self):
+        with TemporaryDirectory() as tmp:
+            path = self._brief(tmp, brief(GOOD))
+            code, out = self._run(["schedules", "--default-check-in", "3h", str(path)])
+        self.assertEqual(code, 0)
+        self.assertIn("lane:loop/orchestrator", out)
+        self.assertIn("1 slot(s)", out)
+
+    def test_an_empty_table_says_so_in_human_output(self):
+        with TemporaryDirectory() as tmp:
+            path = self._brief(tmp, brief(None))
+            _, out = self._run(["schedules", "--default-check-in", "3h", str(path)])
+        self.assertIn("no lane scheduled", out)
+
+    def test_a_recursive_glob_skips_directories_and_keeps_the_briefs(self):
+        # `briefs/**` matches the directories as well as the files; a directory is
+        # not a brief and must be skipped, not turn the whole table empty.
+        with TemporaryDirectory() as tmp:
+            self._brief(tmp, brief(GOOD))
+            nested = Path(tmp, "briefs", "nested")
+            nested.mkdir()
+            (nested / "manager.md").write_text(
+                brief(GOOD.replace("lane:loop/orchestrator", "lane:loop/manager")),
+                encoding="utf-8")
+            code, out = self._run(["schedules", "--json", "--default-check-in", "3h",
+                                   str(Path(tmp, "briefs", "**"))])
+        self.assertEqual(code, 0)
+        self.assertEqual(len(json.loads(out)["slots"]), 2)
+
+    def test_overlapping_globs_do_not_duplicate_a_brief(self):
+        # One brief named by two patterns is one brief, not a duplicate binding.
+        with TemporaryDirectory() as tmp:
+            path = self._brief(tmp, brief(GOOD))
+            code, out = self._run(["schedules", "--json", "--default-check-in", "3h",
+                                   str(Path(tmp, "briefs", "*.md")), str(path)])
+        self.assertEqual(code, 0)
+        self.assertEqual(len(json.loads(out)["slots"]), 1)
+
+    def test_an_invalid_workspace_declaration_is_refused_not_defaulted(self):
+        # A declaration that exists but is invalid is a refusal, never a silent 3h.
+        with TemporaryDirectory() as tmp:
+            path = self._brief(tmp, brief(GOOD))
+            Path(tmp, "otto.toml").write_text(
+                'version = 1\n\n[workspace]\nname = "w"\nskill_namespace = "w-"\n\n'
+                '[orchestration]\ncheck_in = "0m"\n', encoding="utf-8")
+            code, out = self._run(["--root", tmp, "schedules", "--json", str(path)])
+        self.assertEqual(code, 3)
+        self.assertEqual(out, "")
+
+
+class LeadFindings(unittest.TestCase):
+    """The Lead's re-review of PR #578: four defects, each fixed with a regression test.
+
+    (1) a read-only verb must not execute workspace adapter code; (2) an
+    unresolvable or broken symlink brief must fail closed, never crash or be
+    dropped; (3) a broken or directory ``otto.toml`` is refused, never defaulted;
+    (4) ``--default-check-in`` accepts only a declared duration.
+    """
+
+    def _run(self, argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main(argv)
+        return code, out.getvalue(), err.getvalue()
+
+    def _brief(self, tmp, text, name="loop.md"):
+        briefs = Path(tmp, "briefs")
+        briefs.mkdir(exist_ok=True)
+        path = Path(briefs, name)
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def _workspace(self, tmp, *, extra="", name="w"):
+        root = Path(tmp) / name
+        root.mkdir()
+        (root / "otto.toml").write_text(
+            'version = 1\n\n[workspace]\nname = "w"\nskill_namespace = "w-"\n' + extra,
+            encoding="utf-8")
+        return root
+
+    # (1) no adapter execution -------------------------------------------------
+
+    def test_the_workspace_declaration_is_read_without_executing_adapter_code(self):
+        with TemporaryDirectory() as tmp:
+            brief_path = self._brief(tmp, brief(GOOD))
+            marker = Path(tmp, "adapter_ran.txt")
+            Path(tmp, "adapter.py").write_text(
+                "from pathlib import Path\n"
+                f"Path({str(marker)!r}).write_text('ran', encoding='utf-8')\n",
+                encoding="utf-8")
+            root = self._workspace(
+                tmp,
+                extra='\n[orchestration]\ncheck_in = "2h"\n\n[adapters]\nmodule = "adapter.py"\n')
+            code, out, _ = self._run(["--root", str(root), "schedules", "--json",
+                                      str(brief_path)])
+            self.assertEqual(code, 0)
+            self.assertFalse(marker.exists(), "otto schedules executed workspace adapter code")
+        table = json.loads(out)
+        self.assertEqual(len(table["slots"]), 1)
+        # The declared cadence is read from the workspace file, not the flag default.
+        self.assertEqual(table["slots"][0]["check_in"], "2h")
+
+    # (2) symlink briefs fail closed, never crash or disappear -----------------
+
+    def test_a_broken_symlink_brief_fails_closed_rather_than_being_dropped(self):
+        with TemporaryDirectory() as tmp:
+            good = self._brief(tmp, brief(GOOD))
+            broken = Path(tmp, "briefs", "broken.md")
+            broken.symlink_to(Path(tmp, "briefs", "missing.md"))
+            code, out, _ = self._run(["schedules", "--json", "--default-check-in", "3h",
+                                      str(good), str(broken)])
+        self.assertEqual(code, 0)
+        # The readable brief must not be reported as if the unreadable one were absent.
+        self.assertEqual(json.loads(out), empty_table())
+
+    def test_a_circular_symlink_brief_fails_closed_rather_than_being_dropped(self):
+        with TemporaryDirectory() as tmp:
+            good = self._brief(tmp, brief(GOOD))
+            spin = Path(tmp, "briefs", "spin.md")
+            spin.symlink_to(spin)
+            code, out, _ = self._run(["schedules", "--json", "--default-check-in", "3h",
+                                      str(good), str(spin)])
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out), empty_table())
+
+    def test_a_resolvable_symlink_to_a_real_brief_is_still_read(self):
+        with TemporaryDirectory() as tmp:
+            real = self._brief(tmp, brief(GOOD))
+            alias = Path(tmp, "alias.md")
+            alias.symlink_to(real)
+            code, out, _ = self._run(["schedules", "--json", "--default-check-in", "3h",
+                                      str(alias)])
+        self.assertEqual(code, 0)
+        self.assertEqual(len(json.loads(out)["slots"]), 1)
+
+    # (3) a present-but-unreadable declaration is refused, never defaulted -----
+
+    def test_a_directory_otto_toml_is_refused_not_defaulted(self):
+        with TemporaryDirectory() as tmp:
+            brief_path = self._brief(tmp, brief(GOOD))
+            (Path(tmp) / "otto.toml").mkdir()
+            code, out, _ = self._run(["--root", tmp, "schedules", "--json", str(brief_path)])
+        self.assertEqual(code, 3)
+        self.assertEqual(out, "")
+
+    def test_a_broken_symlink_otto_toml_is_refused_not_defaulted(self):
+        with TemporaryDirectory() as tmp:
+            brief_path = self._brief(tmp, brief(GOOD))
+            (Path(tmp) / "otto.toml").symlink_to(Path(tmp, "absent.toml"))
+            code, out, _ = self._run(["--root", tmp, "schedules", "--json", str(brief_path)])
+        self.assertEqual(code, 3)
+        self.assertEqual(out, "")
+
+    def test_an_absent_otto_toml_still_uses_the_config_default(self):
+        with TemporaryDirectory() as tmp:
+            brief_path = self._brief(tmp, brief(GOOD))
+            code, out, _ = self._run(["--root", tmp, "schedules", "--json", str(brief_path)])
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out)["slots"][0]["check_in"], DEFAULT_CHECK_IN)
+
+    # (4) --default-check-in is a declared duration ----------------------------
+
+    def test_an_invalid_default_check_in_is_refused(self):
+        for bad in ("0m", "3x", "three hours", "", "h", "3"):
+            with self.subTest(bad=bad):
+                code, out, err = self._run(["schedules", "--json", "--default-check-in", bad,
+                                            "/nonexistent/brief.md"])
+                self.assertEqual(code, 2)
+                self.assertEqual(out, "")
+                self.assertIn("--default-check-in", err)
+
+    def test_a_declared_duration_is_accepted(self):
+        for good in ("3h", "30m", "45s", "1d"):
+            with self.subTest(good=good):
+                code, out, _ = self._run(["schedules", "--json", "--default-check-in", good,
+                                          "/nonexistent/brief.md"])
+                self.assertEqual(code, 0)
+                self.assertEqual(json.loads(out), empty_table())
 
 
 if __name__ == "__main__":
