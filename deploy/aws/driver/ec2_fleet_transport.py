@@ -55,6 +55,9 @@ MAX_EXTEND_MINUTES = 480
 #: A job identity is 32 lowercase hexadecimal characters (``uuid4().hex``).
 JOB_ID_PATTERN = re.compile(r"\A[0-9a-f]{32}\Z")
 
+#: The prompt directive, on its own first line, that continues an earlier job.
+RESUME_JOB_HEADER = "RESUME_JOB: "
+
 #: An EC2 instance id, as the fleet function reports and accepts it.
 INSTANCE_ID_PATTERN = re.compile(r"\Ai-[0-9a-f]{17}\Z")
 
@@ -286,10 +289,18 @@ def _job_id(value: Any) -> str:
     return value
 
 
+
 def _matching(value: Any, pattern: re.Pattern[str], field_name: str, expectation: str) -> str:
     if not isinstance(value, str) or not pattern.match(value):
         raise ValidationError(f"{field_name} must be {expectation}", field=field_name)
     return value
+
+
+def _resume_job(value: Any) -> str:
+    """The 32-hex id of the job whose session this job continues."""
+
+    return _matching(value, JOB_ID_PATTERN, "resume_job",
+                     "32 lowercase hexadecimal characters")
 
 
 def _instance_id(value: Any) -> str:
@@ -520,6 +531,7 @@ class Ec2FleetTransport:
         tools: str = "on",
         job_id: str | None = None,
         owner: str | None = None,
+        resume_job: str | None = None,
     ) -> Mapping[str, Any]:
         """Submit one bounded job and return its identity.
 
@@ -528,11 +540,16 @@ class Ec2FleetTransport:
         token, so a retry with the same ``job_id`` is idempotent. ``workspace``
         selects one of :data:`WORKSPACES`; ``tools`` selects one of
         :data:`TOOL_MODES`. ``owner``, when given, claims the host's lease for
-        that label and is otherwise left off the request entirely.
+        that label and is otherwise left off the request entirely. ``resume_job``,
+        when given, prepends a ``RESUME_JOB: <id>`` first line so the worker's
+        ``omp-job`` continues that earlier job's session; the directive counts
+        against :data:`PROMPT_LIMIT_BYTES`.
         """
 
         instance = _instance_id(instance_id)
         text = _require_text(prompt, "prompt")
+        if resume_job is not None:
+            text = f"{RESUME_JOB_HEADER}{_resume_job(resume_job)}\n{text}"
         encoded = text.encode("utf-8")
         if len(encoded) > PROMPT_LIMIT_BYTES:
             raise ValidationError(
@@ -633,6 +650,7 @@ __all__ = [
     "OWNER_PATTERN",
     "PAYLOAD_FILE_MODE",
     "PROMPT_LIMIT_BYTES",
+    "RESUME_JOB_HEADER",
     "TOOL_MODES",
     "ValidationError",
     "WORKSPACES",

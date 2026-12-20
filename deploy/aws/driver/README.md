@@ -44,6 +44,9 @@ python3 -m deploy.aws.driver.ec2_cli run --instance-id i-EXAMPLE \
 python3 -m deploy.aws.driver.ec2_cli run --instance-id i-EXAMPLE \
     --prompt-file task.md --model <provider>/<model> \
     --routing-file ./model-routing.yaml --minutes 30 --workspace home --detach
+python3 -m deploy.aws.driver.ec2_cli run --instance-id i-EXAMPLE \
+    --prompt-file followup.md --model codex-astra --minutes 30 \
+    --workspace home --resume-job 0123456789abcdef0123456789abcdef --detach
 python3 -m deploy.aws.driver.ec2_cli messages --job-id 0123456789abcdef0123456789abcdef
 python3 -m deploy.aws.driver.ec2_cli outputs  --job-id 0123456789abcdef0123456789abcdef
 python3 -m deploy.aws.driver.ec2_cli result --job-id 0123456789abcdef0123456789abcdef \
@@ -71,6 +74,13 @@ file is available it also accepts a route or alias name there. The file is
 found through `--routing-file`, then `OTTO_MODEL_ROUTING`, then
 `<workspace>/model-routing.yaml`, then `~/.omp/agent/model-routing.yaml`.
 Routes, models and efforts are data: edit that YAML, never this driver.
+
+`--resume-job <32-hex>` continues an earlier job's session instead of starting
+empty: `run` prepends a `RESUME_JOB: <id>` first line to the prompt, and the
+worker copies that job's stored session into the new one, so the model resumes
+the exact prior conversation. The directive counts against the 3000-byte prompt
+limit, and a malformed id is refused before any request leaves the machine. A
+worker model such as `codex-astra` is named with `--model` like any other id.
 
 Each command prints one JSON object and exits `0` on success or `2` on a
 launcher refusal.
