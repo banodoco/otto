@@ -42,6 +42,10 @@
 "session-log-backup" = { stops = ["R"], routes = ["N"], counters = false }
 "fleet-qualification" = { stops = ["R"], routes = ["N"], counters = false }
 
+# Queued and unallocated: the pack declares its two stops from its own DAG, but
+# no run is authorized, so it records them without the legacy counters.
+"actor-agenda" = { stops = ["RS1", "R"], routes = ["S", "S"], counters = false }
+
 # --- Explicit exemptions ---------------------------------------------------
 # Declared, not inferred: an exempt pack is listed here on purpose, so a pack
 # leaving coverage is always a visible manifest edit and never a silent skip.
