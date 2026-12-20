@@ -60,6 +60,26 @@ TERMINAL_STATES = frozenset(
     {"Success", "Failed", "Cancelled", "TimedOut", "Undeliverable", "Terminated"}
 )
 
+#: The margin, in seconds, added to a job's own ``--minutes`` budget when the
+#: ``run`` poll deadline is derived from it (H1). The driver must wait past the
+#: worker's runtime budget long enough for the worker to upload its output and
+#: the fleet to report a terminal status, so a poll never abandons a job whose
+#: own budget is still open.
+DRAIN_MARGIN_SECONDS = 300.0
+
+
+def poll_deadline_seconds(minutes: int, timeout: float | None) -> float:
+    """The ``run`` poll deadline in seconds: an explicit ``--timeout`` wins (H1).
+
+    Without one the deadline is the job's own ``--minutes`` budget plus
+    :data:`DRAIN_MARGIN_SECONDS`, so a long job (``--minutes 90`` = 5400s) is
+    never abandoned at a fixed 1800s.
+    """
+
+    if timeout is not None:
+        return float(timeout)
+    return float(minutes) * 60.0 + DRAIN_MARGIN_SECONDS
+
 
 def _config_parser() -> argparse.ArgumentParser:
     parent = argparse.ArgumentParser(add_help=False)
@@ -145,7 +165,8 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--detach", action="store_true", help="return after submit, do not poll")
     run.add_argument("--command-id", default=None, help="poll with this command id")
     run.add_argument("--interval", type=float, default=15.0, help="poll interval seconds")
-    run.add_argument("--timeout", type=float, default=1800.0, help="poll deadline seconds")
+    run.add_argument("--timeout", type=float, default=None,
+                     help="poll deadline seconds (default: --minutes + 300s drain)")
 
     messages = commands.add_parser("messages", parents=[config], help="Read a job's messages.")
     messages.add_argument("--job-id", required=True)
@@ -244,7 +265,7 @@ def _run(args: argparse.Namespace, fleet: Ec2FleetTransport) -> Mapping[str, Any
     command_id = args.command_id or job.get("command_id")
     if not job_id or command_id is None:
         return job
-    deadline = time.monotonic() + args.timeout
+    deadline = time.monotonic() + poll_deadline_seconds(args.minutes, args.timeout)
     while True:
         result = fleet.poll_result(str(job_id), args.instance_id, str(command_id))
         if result.get("status") in TERMINAL_STATES or time.monotonic() >= deadline:

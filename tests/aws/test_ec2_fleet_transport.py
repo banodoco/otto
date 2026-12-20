@@ -289,6 +289,14 @@ class ValidationTests(unittest.TestCase):
         self.submit(minutes=90)
         self.assertEqual(self.recorder.last_payload["minutes"], "90")
 
+    def test_a_budget_over_1800_seconds_is_accepted_and_sent_as_minutes(self):
+        # 1800s is exactly 30 minutes, the elapsed budget a job is timed on; a
+        # longer budget must still reach the worker as an integer of minutes.
+        for minutes in (fleet.MIN_MINUTES, 30, 31, 90, fleet.MAX_MINUTES):
+            with self.subTest(minutes=minutes):
+                self.submit(minutes=minutes)
+                self.assertEqual(self.recorder.last_payload["minutes"], str(minutes))
+
     def test_run_owner_is_threaded_when_given_and_omitted_when_absent(self):
         self.submit(owner="otto-a")
         self.assertEqual(self.recorder.last_payload["owner"], "otto-a")
@@ -296,6 +304,58 @@ class ValidationTests(unittest.TestCase):
         self.assertNotIn("owner", self.recorder.last_payload)
         with self.assertRaises(fleet.ValidationError):
             self.submit(owner="Otto_A")
+
+
+class DeadlineTests(unittest.TestCase):
+    """H1: ``--minutes`` drives the run poll deadline, not a fixed 1800s."""
+
+    def setUp(self):
+        # Keep model resolution hermetic: no operator routing file is consulted.
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        home = patch.object(Path, "home", staticmethod(lambda: Path(directory.name)))
+        home.start()
+        self.addCleanup(home.stop)
+
+    def args(self, minutes, timeout=None):
+        return argparse.Namespace(
+            instance_id=INSTANCE_ID, prompt="hi", prompt_file=None, model="vendor/model-x",
+            route=None, routing_file=None, minutes=minutes, workspace="home", tools="on",
+            job_id=None, resume_job=None, owner=None, detach=False, command_id=None,
+            interval=600.0, timeout=timeout)
+
+    def test_the_deadline_is_the_budget_plus_a_drain_margin(self):
+        self.assertEqual(ec2_cli.poll_deadline_seconds(90, None),
+                         5400.0 + ec2_cli.DRAIN_MARGIN_SECONDS)
+        self.assertEqual(ec2_cli.poll_deadline_seconds(fleet.MIN_MINUTES, None),
+                         600.0 + ec2_cli.DRAIN_MARGIN_SECONDS)
+        # An explicit --timeout still wins, unchanged.
+        self.assertEqual(ec2_cli.poll_deadline_seconds(90, 42.0), 42.0)
+
+    def test_a_run_over_1800s_polls_until_the_job_is_terminal(self):
+        class Clock:
+            def __init__(self):
+                self.t = 0.0
+
+            def monotonic(self):
+                return self.t
+
+            def sleep(self, seconds):
+                self.t += seconds
+
+        clock = Clock()
+
+        class Fleet:
+            def submit_job(self, **kwargs):
+                return {"job_id": JOB_ID, "command_id": COMMAND_ID}
+
+            def poll_result(self, *args):
+                return {"status": "Success" if clock.t >= 2000.0 else "InProgress"}
+
+        with patch.object(ec2_cli, "time", clock):
+            result = ec2_cli._run(self.args(minutes=90), Fleet())
+        self.assertEqual(result["status"], "Success")
+        self.assertGreaterEqual(clock.t, 2000.0)
 
 
 class OperationTests(unittest.TestCase):
@@ -562,6 +622,16 @@ class CliTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(json.loads(out)["job_id"], JOB_ID)
         self.assertEqual(json.loads(out)["command_id"], COMMAND_ID)
+
+    def test_run_minutes_reaches_the_request_payload(self):
+        transport = self.transport({"ok": True, "job_id": JOB_ID, "command_id": COMMAND_ID})
+        code, out, err = self.run_cli(
+            ["run", "--instance-id", INSTANCE_ID, "--prompt", "hi", "--model", "X",
+             "--minutes", "90", "--workspace", "home", "--tools", "on", "--detach"],
+            transport=transport)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(transport._invoker.last_payload["minutes"], "90")
+        self.assertEqual(json.loads(out)["job_id"], JOB_ID)
 
     def test_run_resume_job_prepends_a_single_directive_line(self):
         transport = self.transport({"ok": True})

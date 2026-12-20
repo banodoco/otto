@@ -85,6 +85,37 @@ worker model such as `codex-astra` is named with `--model` like any other id.
 Each command prints one JSON object and exits `0` on success or `2` on a
 launcher refusal.
 
+## Job budgets, Vertex segments and continuation safety
+
+`--minutes` is the job's runtime budget and travels with the request: `run`
+validates it to the fleet's `10`–`120` window and sends it as the `minutes`
+field the worker's `omp-job` reads, so the driver, the host and the worker all
+agree on one number (H1). The budget is bounded by the **remaining host and job
+timers**, so a request that would outlive the host lease is refused rather than
+silently shortened. The launcher's own wait derives from the same number:
+without an explicit `--timeout`, `run` polls for `--minutes` × 60s plus a 300s
+drain margin, so a long job (`--minutes 90` = 5400s) is never abandoned at a
+fixed 1800s. Pass `--timeout` to wait for an exact deadline instead.
+
+**Vertex segments (H5 interim).** A Vertex OAuth token is minted with a finite
+lifetime and this driver does not refresh it in process. Until in-process
+refresh is demonstrated, bound each Vertex-backed segment to **≤55 minutes from
+a fresh mint**, checkpoint the job before the token can expire, then **resume
+serially under a valid lease with freshly minted credentials**. Never run two
+segments at once on one host.
+
+**Continuation safety (`#609`).** Resume needs **reconciled paid-call
+receipts**. `--resume-job` continues a session; it is **not exactly-once
+spend**, so a job that may have settled a paid call is reconciled before it is
+resumed, and an **unknown settlement stops the run** rather than retrying it.
+
+**Where to change the worker side.** The driver-side budget lives here; the
+worker-side `omp-job` that enforces it at runtime is provisioned by
+`omp-setup.sh`. Review and version that change on `otto` `main`;
+**promotion of `omp-setup.sh` to the live S3 object is separately authorized**
+(with rollback and fresh-worker verification), so this repository never writes
+the live setup script on its own.
+
 ## Driving the fleet through the AW-3 seam
 
 `ec2_task_driver.Ec2TaskDriverTransport` presents one fleet endpoint through the
@@ -119,7 +150,8 @@ cover both providers:
   10–120 minutes, lease extensions to 10–480 minutes, workspaces and tool modes
   to closed sets, owner labels to a 1-40 character lowercase token, and job
   identities to a 32-hex token, so a retry with the same `job_id` is
-  idempotent.
+  idempotent. The `run` poll deadline is derived from `--minutes` plus a 300s
+  drain margin unless `--timeout` names an exact deadline.
 - **Guarded termination.** `terminate` requires `--confirm` to repeat the
   instance id exactly, so a destructive call cannot be a typo.
 - **Read-only reconciliation.** `reconcile_branch` runs `git ls-remote` so a
