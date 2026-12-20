@@ -20,7 +20,9 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 from otto.config import load_workspace
-from otto.declarations import load_rule_registry
+from otto.declarations import Invocation, load_rule_registry
+from otto.ids import RecordRef, SourceLocation
+from otto.records import Record
 from otto.software_lifecycle import (_STARTER_BOILERPLATE, bold_fields,
                                      is_placeholder, normalise_pack,
                                      owner_decision_findings, pack_revision,
@@ -270,6 +272,96 @@ class InstalledSelectionTests(unittest.TestCase):
         receipt = invoke(self.workspace, "project-ready", ("alpha",))
         self.assertEqual(receipt.status, "refused", receipt.render())
         self.assertIn("pending-scope", {g.code for g in receipt.findings}, receipt.render())
+
+
+class LifecyclePackFactTests(unittest.TestCase):
+    """SW R1.1: the reader supplies the pack-local facts the manifests guard.
+
+    A fresh ``otto new --template software`` workspace declares no ``[dispatch]``,
+    so authority and custody facts (``actor``, ``allowed``, ``board``,
+    ``holder``, ``run-start``) stay unset and the transition fails closed with
+    ``authority-unresolved`` -- the ruled behaviour -- while the pack-local
+    facts it does own are resolved rather than reported missing.
+    """
+
+    def setUp(self):
+        self._dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._dir.cleanup)
+        self.outer = Path(self._dir.name)
+        self.root = self.outer / "work"
+        subprocess.run(["git", "init", "-q", str(self.outer)], check=True)
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = cli.main(["new", str(self.root), "--template", "software"])
+        self.assertEqual(code, 0, err.getvalue() + out.getvalue())
+        self.workspace = load_workspace(self.root)
+
+    def read(self, command, records=(), **arguments):
+        return read_lifecycle(Invocation(command, self.root, arguments,
+                                         tuple(records), self.workspace))
+
+    def test_project_new_resolves_the_manifest_bytes_and_is_vacant(self):
+        state = self.read("project-new", project="demo", title="Demo")
+        fields = state.values["evidence"].record.fields
+        self.assertEqual(fields["occupancy"], "vacant")
+        pack = state.values["pack"]
+        self.assertEqual(set(pack), {"plan", "inputs", "tasks"})
+        for stem, document in pack.items():
+            self.assertEqual(document["path"], f"projects/demo/{stem}.md")
+            self.assertTrue(document["text"].strip(), stem)
+
+    def test_project_new_refuses_on_authority_alone(self):
+        receipt = invoke(self.workspace, "project-new", ("demo", "Demo"))
+        self.assertEqual(receipt.status, "refused", receipt.render())
+        self.assertEqual({g.code for g in receipt.findings}, {"authority-unresolved"},
+                         receipt.render())
+
+    def test_existing_pack_is_occupied_and_the_vacant_guard_denies(self):
+        pack = self.root / "projects" / "demo"
+        pack.mkdir(parents=True)
+        (pack / "plan.md").write_text(
+            _authored(STARTER, "plan.md", Project="demo", Status="queued"),
+            encoding="utf-8")
+        (pack / "inputs.md").write_text(_authored(STARTER, "inputs.md"), encoding="utf-8")
+        (pack / "tasks.md").write_text(_authored(STARTER, "tasks.md"), encoding="utf-8")
+        self.workspace = load_workspace(self.root)
+        self.assertEqual(
+            self.read("project-new", project="demo", title="Demo")
+            .values["evidence"].record.fields["occupancy"], "occupied")
+        receipt = invoke(self.workspace, "project-new", ("demo", "Demo"))
+        self.assertIn("field-in-denied", {g.code for g in receipt.findings}, receipt.render())
+
+    def test_task_new_reports_a_free_id_and_a_used_one(self):
+        pack = self.root / "projects" / "demo"
+        pack.mkdir(parents=True)
+        (pack / "tasks.md").write_text(
+            "# Tasks\n\n| Task / outcome | Route | Depends on | Scope | Focused proof | Progress |\n"
+            "| --- | --- | --- | --- | --- | --- |\n"
+            "| T-1 Build | N | — | lib | test | [ ] |\n", encoding="utf-8")
+        self.workspace = load_workspace(self.root)
+        free = self.read("task-new", project="demo", task="T-2", lane="lane")
+        used = self.read("task-new", project="demo", task="T-1", lane="lane")
+        self.assertEqual(free.values["evidence"].record.fields["matches"], "0")
+        self.assertEqual(used.values["evidence"].record.fields["matches"], "1")
+
+    def test_project_move_reports_no_live_lane_for_an_unallocated_project(self):
+        state = self.read("project-move", project="demo", **{"from": "old", "to": "new"})
+        self.assertEqual(state.values["evidence"].record.fields["current-lanes"], "0")
+
+    def test_project_complete_surfaces_incomplete_rows_as_findings(self):
+        pack = self.root / "projects" / "demo"
+        pack.mkdir(parents=True)
+        (pack / "tasks.md").write_text(
+            "# Tasks\n\n| Task / outcome | Route | Depends on | Scope | Focused proof | Progress |\n"
+            "| --- | --- | --- | --- | --- | --- |\n"
+            "| T-1 Build | N | — | lib | test | [ ] |\n", encoding="utf-8")
+        record = Record(RecordRef("project", "demo"),
+                        SourceLocation("projects/demo/inputs.md", 1),
+                        status="active", fields={})
+        state = self.read("project-complete", records=(record,), project="demo")
+        self.assertIn("completion-errors", state.values["evidence"].record.fields)
+        self.assertIn("incomplete", {finding.code for finding in state.findings})
+
 
 
 

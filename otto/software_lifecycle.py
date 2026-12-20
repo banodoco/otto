@@ -210,6 +210,61 @@ def normalise_pack(root: Path, project_ref: str) -> tuple[dict[str, str], tuple]
             fields["dependencies"] = ", ".join(dict.fromkeys(depends))
     return fields, tuple(findings)
 
+def _is_vacant(pack_dir: Path) -> bool:
+    """Whether the canonical project directory holds no authored pack document."""
+    return not (pack_dir.is_dir()
+                and any((pack_dir / name).is_file() for name in _DOCUMENTS))
+
+
+def _pack_facts(workspace, name: str, title) -> dict[str, dict[str, str]]:
+    """The creation-time bytes ``project-new`` writes, keyed by document stem.
+
+    ``project-new`` authors a pack that does not exist yet, so the reader
+    resolves it from the selected manifest through the creation-only
+    ``project_template_files`` seam -- the same bytes ``create_project`` would
+    write, at the canonical ``projects/<name>/`` path. No file is written.
+    """
+    from .templates import project_template_files
+
+    files = project_template_files(workspace, title=(title or "Project name"))
+    return {Path(path).stem: {"path": f"projects/{name}/{path}",
+                              "text": content.decode("utf-8")}
+            for path, content in files.items()}
+
+
+def _task_matches(pack_dir: Path, task) -> str:
+    """Task rows already carrying this identity; ``"0"`` means the id is free."""
+    tasks = pack_dir / "tasks.md"
+    if not tasks.is_file():
+        return "0"
+    rows = read_task_rows(tasks.read_text(encoding="utf-8"))
+    return str(sum(1 for row in rows if row.task_id == str(task)))
+
+
+def _current_lanes(workspace, name: str) -> str:
+    """Live lane memberships for this project, as ``project-move`` reads them."""
+    from .delivery_guards import CURRENT, _graph
+    from .ids import RecordRef
+
+    records, index = _graph(workspace)
+    memberships = index.incoming(RecordRef("project", name), "includes-project")
+    return str(sum(1 for edge in memberships if records[edge.source].status in CURRENT))
+
+
+def _completion_errors(invocation, name: str):
+    """``_project_done`` errors for this project, or ``None`` when it is unread."""
+    from dataclasses import replace
+
+    from .delivery_guards import _project_done
+
+    project = next((record for record in invocation.records
+                    if str(record.ref) == f"project:{name}"), None)
+    if project is None:
+        return None
+    return _project_done(invocation.workspace, replace(project, status="done"))
+
+
+
 
 def project_name(arguments) -> str | None:
     """The project identity an invocation names, or ``None`` when it names none."""
@@ -224,21 +279,36 @@ def read_lifecycle(invocation):
     """The packaged ``software.lifecycle`` state reader (SW R1.1).
 
     Composes the manifest's ``evidence`` RecordHandle from the workspace's own
-    authored pack and its content-addressed source revision. Authored values are
-    data: an absent pack exposes no field, an unedited starter exposes no field,
-    and an unchecked owner decision is a finding, never evidence, so the declared
-    guards refuse rather than fabricate.
+    authored pack and its content-addressed source revision, and supplies the
+    pack-local facts the nine installed lifecycle manifests guard
+    (``occupancy`` and ``pack.*`` for ``project-new``, ``matches`` for
+    ``task-new``, ``current-lanes`` for ``project-move``, ``completion-errors``
+    for ``project-complete``).
+
+    Authored values are data: an absent pack exposes no field, an unedited
+    starter exposes no field, and an unchecked owner decision is a finding,
+    never evidence, so the declared guards refuse rather than fabricate.
+
+    Authority and custody facts (``actor``, ``allowed``, ``brief``, ``board``,
+    ``holder``, ``run-start``) are never inferred from arguments or pack prose.
+    They are resolved only from a workspace's declared ``[dispatch]`` binding
+    -- by the packaged dispatch composition the rules factory adds -- and stay
+    unset otherwise, so a fresh clone without an authorized run fails closed
+    with ``authority-unresolved``.
     """
     from .declarations import RecordHandle, StateRead
     from .ids import RecordRef, SourceLocation
     from .records import Record
+    from .transitions import Gate
 
+    workspace = invocation.workspace
     root = Path(invocation.root)
     name = project_name(invocation.arguments)
     if name is None:
         return StateRead({}, ())
     pack_dir = root / "projects" / name
     fields, findings = normalise_pack(root, name)
+    findings = list(findings)
     path = f"projects/{name}/inputs.md"
     # The argument carries the identity; the pack carries the evidence.
     fields["project"] = name
@@ -247,6 +317,24 @@ def read_lifecycle(invocation):
         revision = pack_revision(pack_dir)
         fields["source"] = revision
         values["source"] = revision
+    # Pack-local facts only: what this workspace has authored or is about to
+    # author. Nothing here is authority or custody.
+    if invocation.command == "project-new":
+        values["pack"] = _pack_facts(workspace, name,
+                                     invocation.arguments.get("title"))
+        fields["occupancy"] = "vacant" if _is_vacant(pack_dir) else "occupied"
+    elif invocation.command == "task-new":
+        fields["matches"] = _task_matches(pack_dir, invocation.arguments.get("task"))
+    elif invocation.command == "project-move":
+        fields["current-lanes"] = _current_lanes(workspace, name)
+    elif invocation.command == "project-complete":
+        errors = _completion_errors(invocation, name)
+        if errors is not None:
+            fields["completion-errors"] = str(len(errors))
+            findings.extend(
+                Gate("incomplete", message, f"projects/{name}/tasks.md",
+                     step="reconcile the original project rows")
+                for message in errors)
     record = Record(RecordRef("project", name), SourceLocation(path, 1),
                     status=fields.get("status"), fields=fields)
     values["evidence"] = RecordHandle("evidence", record.ref, path,
