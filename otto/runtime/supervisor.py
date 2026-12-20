@@ -19,12 +19,23 @@ One pass is:
 * **published mid-tick and on completion**, both through a temp file and a
   rename. A lane is written ``running`` with its carry-forward spend before its
   worker starts, so a reader never sees a zeroed lane mid-pass.
+* **recorded per tick, fail-loud.** With a window declared (``adherence.
+  windowSeconds``, or ``window_seconds`` from the caller) every lane writes one
+  durable record per ``(lane, window)`` — a cap refusal and a lock skip each
+  write their own — so a tick that did not happen reads ``RED`` rather than a
+  silent pass, and each executed record carries the prompt digest it sent.
+  Without a window the record is not written: this is additive and inert until
+  a caller names one.
 
 The status document is the ``lane-status.json`` contract: ``supervisorPid``,
 ``updatedAt``, ``model``, ``capacity`` and a ``lanes`` object keyed by lane name,
 each row carrying ``exitCode``, ``turns``, ``tokens.total``, ``cost.total``,
 ``durationSec``, ``lastRunAt``, ``wokenAt``, ``dryRun`` and ``stdoutTail``,
 beside the row's own ``state``, ``admission``, ``breaker`` and ``alert``.
+
+The adherence record is the ``adherence.jsonl`` contract: one line per lane
+tick, read back through :mod:`otto.adherence` and surfaced as ``otto
+adherence``. ``lane-status.json`` keeps its existing keys.
 
 Standard library only (Python 3.11+).
 """
@@ -52,6 +63,35 @@ from .lanes import (
     select_lanes,
 )
 
+
+def _adherence():
+    """``otto.adherence``, imported on use.
+
+    :mod:`otto.runtime` imports this module eagerly, so a top-level import of
+    :mod:`otto.adherence` (which reads the render layers from
+    :mod:`otto.runtime.brief`) would close a cycle. Resolving it on first use
+    keeps the record's one definition in :mod:`otto.adherence`.
+    """
+    from .. import adherence
+    return adherence
+
+
+def _declared_window(config: Mapping[str, Any]) -> int | None:
+    """The workspace's declared adherence window, or ``None`` when it declares none.
+
+    The chunk is inert unless the caller names one: a lane window belongs to the
+    workspace, and an unusable declaration leaves the record unwritten rather
+    than inventing a cadence.
+    """
+    block = config.get("adherence")
+    if not isinstance(block, Mapping):
+        return None
+    value = block.get("windowSeconds")
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        return None
+    return value
+
+
 __all__ = ["LOCK_NAME", "STATUS_NAME", "LaneRun", "Supervisor"]
 
 #: The run record the Lead's digest reads, and the lock that admits one pass.
@@ -78,6 +118,8 @@ class LaneRun:
     finished_at: str | None = None
     duration_sec: float | None = None
     dry_run: bool = False
+    brief: Mapping[str, Any] | None = None
+    artifact_at: str | None = None
 
 
 class Supervisor:
@@ -96,8 +138,10 @@ class Supervisor:
                  session_root: Path | str | None = None,
                  pid: int | None = None,
                  model: str | None = None,
+                 window_seconds: int | None = None,
                  status_name: str = STATUS_NAME,
-                 lock_name: str = LOCK_NAME) -> None:
+                 lock_name: str = LOCK_NAME,
+                 adherence_name: str | None = None) -> None:
         self.config = dict(config or {})
         self.launch = launch
         self.notifier = notifier
@@ -109,6 +153,9 @@ class Supervisor:
         self.model = model if model is not None else self.config.get("model")
         self.status_path = self.control_dir / status_name
         self.lock_path = self.control_dir / lock_name
+        self.window_seconds = (window_seconds if window_seconds is not None
+                               else _declared_window(self.config))
+        self.adherence_name = adherence_name or _adherence().ADHERENCE_NAME
         self.breaker = CircuitBreaker(self.config.get("budget") or {},
                                       session_root=self.session_root)
 
@@ -128,9 +175,15 @@ class Supervisor:
         """
         moment = now or datetime.now(timezone.utc)
         stamp = _stamp(moment)
+        window = self._window(moment)
         self.control_dir.mkdir(parents=True, exist_ok=True)
         held = acquire_flock(self.lock_path)
         if held is None:
+            # A skipped pass still writes its record: a lock skip is an accounted
+            # window, never a silent quiet lane (C10 invariant (a)).
+            for config in select_lanes(self.config, lane=lane):
+                if config.enabled:
+                    self._record(config.name, window, "locked", now=moment)
             return self._document(stamp, state="locked", lanes={},
                                   note="another supervisor holds the writer lock")
         try:
@@ -154,11 +207,16 @@ class Supervisor:
             for config, admission, paused, prev in plan:
                 if paused:
                     running_rows[config.name] = dict(prev)
+                    self._record(config.name, window, "refused",
+                                 detail="paused", now=moment)
                 elif admission.ok:
                     running_rows[config.name] = self._running_row(config, stamp, prev)
                 else:
                     running_rows[config.name] = self._row(
                         config, stamp, state="deferred", admission=admission)
+                    self._record(config.name, window, "deferred",
+                                 detail=admission.detail or admission.code or "cap",
+                                 now=moment)
             atomic_write_json(self.status_path, self._document(stamp, state="running",
                                                                lanes=running_rows))
 
@@ -167,7 +225,7 @@ class Supervisor:
                 if paused or not admission.ok:
                     rows[config.name] = running_rows[config.name]
                     continue
-                rows[config.name] = self._run_lane(config, stamp, counts,
+                rows[config.name] = self._run_lane(config, stamp, counts, window,
                                                    admission=admission, previous=prev,
                                                    now=moment)
             document = self._document(stamp, state="ran", lanes=rows)
@@ -179,8 +237,8 @@ class Supervisor:
     # ------------------------------------------------------------------ #
     # one lane
     # ------------------------------------------------------------------ #
-    def _run_lane(self, config: LaneConfig, stamp: str, counts: dict[str, int], *,
-                  admission, previous: Mapping[str, Any],
+    def _run_lane(self, config: LaneConfig, stamp: str, counts: dict[str, int],
+                  window: str | None, *, admission, previous: Mapping[str, Any],
                   now: datetime) -> dict[str, Any]:
         counts[config.name] = counts.get(config.name, 0) + 1
         try:
@@ -202,8 +260,40 @@ class Supervisor:
                      if self.notifier is not None else {"skipped": "no notifier configured"})
         state = ("paused" if observation["breached"]
                  else "ran" if run.exit_code == 0 else "failed")
+        # An executed tick carries its prompt integrity: the caller's rendered
+        # brief (when it has one) supplies the prompt, digest, bytes and layer
+        # markers, and a mismatch records the tick invalid rather than warning.
+        self._record(config.name, window, "ran" if run.exit_code == 0 else "failed",
+                     run=run, detail=observation.get("failure_hash"), now=now)
         return self._row(config, stamp, state=state, run=run, admission=admission,
                          observation=observation, alert=alert)
+
+    # ------------------------------------------------------------------ #
+    # the adherence record
+    # ------------------------------------------------------------------ #
+    def _window(self, moment: datetime) -> str | None:
+        """The window a tick belongs to, or ``None`` while adherence is unconfigured."""
+        if self.window_seconds is None:
+            return None
+        module = _adherence()
+        return module.window_key(
+            module.window_start(moment, width_seconds=self.window_seconds))
+
+    def _record(self, lane: str, window: str | None, outcome: str, *,
+                run: LaneRun | None = None, detail: str | None = None,
+                now: datetime | None = None) -> None:
+        """Append one durable record. Inert until the caller names a window width."""
+        if self.window_seconds is None or window is None:
+            return
+        module = _adherence()
+        moment = now or datetime.now(timezone.utc)
+        tick = module.build_tick(
+            lane, window, outcome, at=_stamp(moment),
+            brief=(run.brief if run is not None else None),
+            artifact_at=(run.artifact_at if run is not None else None),
+            detail=detail,
+        )
+        module.append_tick(self.control_dir, tick, name=self.adherence_name)
 
     # ------------------------------------------------------------------ #
     # row and document builders
