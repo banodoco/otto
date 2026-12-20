@@ -26,6 +26,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from ..repos import RepositoryRegistry, UnlistedRepository
+
 __all__ = [
     "SCHEMA_VERSION",
     "DEFAULT_HOURS",
@@ -50,6 +52,9 @@ __all__ = [
     "fetch_pull_requests",
     "read_dispatcher_health",
     "registry_board_refs",
+    "registry_repository_refs",
+    "require_registered_repository",
+    "UnlistedRepository",
     "lane_board_ref",
     "scope_lane_board_refs",
     "scope_lane_posts",
@@ -251,6 +256,28 @@ def registry_board_refs(registry: Mapping[str, Any] | None) -> list[str]:
         if ref and str(ref) not in refs:
             refs.append(str(ref))
     return refs
+
+
+
+def registry_repository_refs(registry: Mapping[str, Any] | None) -> list[str]:
+    """The workspace's repositories, read from the one registry (``otto.repos``).
+
+    This is the same list every other consumer reads: the board refs above and
+    the repository names here come from the one document, so a consumer cannot
+    drift onto a second source. See :meth:`RepositoryRegistry.refs`.
+    """
+    return list(RepositoryRegistry.from_document(registry).refs)
+
+
+def require_registered_repository(repository: Any,
+                                  registry: Mapping[str, Any] | None = None) -> str:
+    """Return the repository if the registry names it, else refuse it.
+
+    A caller that must not guess — a digest run, a contribution read, a broker
+    scope — calls this first. An unlisted repository raises
+    :class:`~otto.repos.UnlistedRepository` rather than being inferred.
+    """
+    return RepositoryRegistry.from_document(registry).require(repository)
 
 
 def resolve_board_refs(workspace: Mapping[str, Any],
