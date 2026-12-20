@@ -113,18 +113,21 @@ EXACT_PIN = re.compile(r"^\d+\.\d+\.\d+$")
 # Digest shape shared with the AW-1 planner.
 DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
 
-# A tool identifies itself by naming itself as a whole token -- not as a
-# substring of another word -- and by carrying a version on the same line,
-# immediately after its name. So ``luv 1.0.0``, ``chomp 1.0.0`` and
-# ``uv: command not found`` are refused, and so is an error banner that merely
-# mentions the tool beside an unrelated number.
-TOOL_TOKEN_EDGE = r"[0-9A-Za-z_.-]"
+# A tool identifies itself by opening the line with its own name -- optionally
+# reached through a path -- and coupling a version to it on that line, across
+# ``/`` or whitespace and an optional ``v``/``version`` label: ``omp/17.4.0``,
+# ``uv 0.13.17 (...)``, ``git version 2.43.0`` and ``omp v1.2`` all identify the
+# tool, while ``luv 1.0.0`` and ``chomp 1.0.0`` do not. Because the name must
+# open the line, a banner that merely mentions the tool beside a number
+# (``[ERROR] uv 0.4.0 ...``, ``bash: uv 0.4.0: permission denied``,
+# ``uv: error: ...``) never identifies it.
 TOOL_VERSION = re.compile(r"\d+\.\d+")
-# An error or warning opened line is a failure banner, never a version report,
-# whatever version-looking token it happens to carry (``Error: uv requires
-# Python 3.12``, ``[12:34:56.789] ERROR: uv: command not found``).
-TOOL_ERROR_LINE = re.compile(
-    r"^\s*(?:\[[^\]]*\]\s*)?(?:error|err|fatal|warning|warn|failed|failure)\b[:\-!]?",
+# A line carrying a failure word is a banner, never a version report, even when
+# it opens with the tool name and a version (``uv 0.4.0: cannot ...``).
+TOOL_FAILURE = re.compile(
+    r"(?<![\w-])(?:err(?:or)?|fatal|warn(?:ing)?|fail(?:ed|ure|s)?|"
+    r"not\s+found|not\s+installed|no\s+such\s+file|permission\s+denied|"
+    r"refused|unrecogni[sz]ed|traceback|cannot|can't)\b",
     re.IGNORECASE)
 
 # Where an installation lives inside a home, mirroring the Astrid convention.
@@ -615,20 +618,22 @@ def _check_assignment(
 
 
 def _identifies(name: str, text: str) -> bool:
-    """Whether ``text`` reports ``name`` and a version, coupled on one line.
+    """Whether ``text`` reports ``name`` and its version, coupled on one line.
 
-    The name must be a whole token -- not a substring, so ``luv`` for ``uv`` or
-    ``chomp`` for ``omp`` does not count -- and the version must follow it on the
-    same line: ``uv 0.5.1``, ``omp v1.2``, ``git version 2.43.0``. A line opened
-    by an error or warning token is a failure banner, so a version-like number
-    elsewhere in it never identifies the tool.
+    The name opens the line -- optionally reached through a path -- as a whole
+    token, and its version follows immediately, across ``/`` or whitespace and an
+    optional ``v``/``version`` label: ``omp/17.4.0``, ``uv 0.13.17 (...)``,
+    ``git version 2.43.0``, ``omp v1.2``. A longer word containing the name
+    (``luv`` for ``uv``, ``chomp`` for ``omp``) does not count, and neither does
+    a banner that only mentions the tool beside a number, because the name never
+    opens the line there. Returns True as soon as one line reports the tool.
     """
 
-    pattern = (rf"(?<!{TOOL_TOKEN_EDGE}){re.escape(name)}(?!{TOOL_TOKEN_EDGE})"
-               rf"\s+(?:v|version\s+)?{TOOL_VERSION.pattern}")
-    identifies = re.compile(pattern, re.IGNORECASE)
-    return any(identifies.search(line) for line in text.splitlines()
-               if not TOOL_ERROR_LINE.match(line))
+    report = re.compile(
+        rf"^[ \t]*(?:\S*/)?{re.escape(name)}(?:/|\s+(?:version\s+)?v?)"
+        rf"{TOOL_VERSION.pattern}", re.IGNORECASE)
+    return any(report.match(line) and not TOOL_FAILURE.search(line)
+               for line in text.splitlines())
 
 
 def preflight_tool(tool: str, *, run: Runner) -> list[Finding]:

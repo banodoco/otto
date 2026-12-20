@@ -239,6 +239,42 @@ class CoupledVersionTests(unittest.TestCase):
         self.assertEqual(image.preflight_tools(["uv"], run=run), [])
 
 
+class LeadRegressions(unittest.TestCase):
+    """The P0/P1 defects the Lead reproduced on the C11-2 preflight (PR #614)."""
+
+    def test_a_real_slash_version_report_identifies_the_tool(self):
+        # A real ``omp --version`` writes ``omp/17.4.0``; the preflight must admit
+        # it, or every live worker refuses its own tools.
+        for tool, output in (("omp", "omp/17.4.0"), ("uv", "uv/0.5.1"),
+                             ("uv", "/usr/local/bin/uv 0.13.17")):
+            with self.subTest(tool=tool, output=output):
+                run = lambda argv, out=output: (0, out)
+                self.assertEqual(image.preflight_tools([tool], run=run), [])
+
+    def test_a_banner_that_merely_mentions_the_tool_is_refused(self):
+        # Every one of these names the tool beside a version-looking number, but
+        # the name never opens the line, so none is a version report.
+        cases = (("uv", "[ERROR] uv 0.4.0 not installed"),
+                 ("uv", "[12:34:56] [ERROR] uv 0.4.0 failed"),
+                 ("uv", "2026-12-20 ERROR: uv 0.4.0 failed"),
+                 ("uv", "uv: error: requires uv 0.5.0 or higher"),
+                 ("uv", "bash: uv 0.4.0: permission denied"))
+        for tool, output in cases:
+            with self.subTest(tool=tool, output=output):
+                run = lambda argv, out=output: (0, out)
+                findings = image.preflight_tools([tool], run=run)
+                self.assertEqual(codes(findings), {"tool.version_unidentified"})
+
+    def test_a_line_opening_with_name_version_and_a_failure_word_is_refused(self):
+        run = lambda argv: (0, "uv 0.4.0: cannot open shared object file")
+        self.assertEqual(codes(image.preflight_tools(["uv"], run=run)),
+                         {"tool.version_unidentified"})
+
+    def test_a_real_version_line_carrying_a_suffix_still_passes(self):
+        run = lambda argv: (0, "uv 0.13.17 (a1b2c3d 2024-01-01)")
+        self.assertEqual(image.preflight_tools(["uv"], run=run), [])
+
+
 class ToolSequenceTests(unittest.TestCase):
     """C11 second half: the tool list is materialised, never half-read."""
 

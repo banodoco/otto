@@ -13,10 +13,10 @@ import difflib
 import hashlib
 import re
 from types import MappingProxyType
-from typing import Callable, Mapping
+from typing import Callable, Iterable, Mapping
 from urllib.parse import quote
 
-from . import markdown
+from . import boards, markdown
 from .config import Workspace
 from .effects import _api, _repository
 from .ids import RecordRef, identity_from_path, validate_identity, _IDENTITY_PATTERNS
@@ -24,6 +24,63 @@ from .markdown import key_value_lines
 from .records import RecordBatch
 
 UNUSUAL_LINE_BREAKS = frozenset("\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029")
+
+
+# --- Unparsed REQUEST detection (chunk C11, invariant (b)) ------------------
+#
+# The board reader classifies each comment, and one that fails to classify is
+# silently dropped -- so a REQUEST written in a form the parser rejects would go
+# unanswered. This counts those comments from their own text: a structural read
+# of the header and the opening token, never a natural-language guess.
+
+#: Classifications meaning a comment *did not classify*: the parser refused its
+#: header (``filtered_malformed``) or read a type with no wake semantics
+#: (``filtered_unknown_type``). A comment routed elsewhere -- wrong run, recipient
+#: or session, a broadcast, an untrusted author -- did classify and is excluded.
+UNCLASSIFIED = frozenset({boards.FILTERED_MALFORMED, boards.FILTERED_UNKNOWN_TYPE})
+
+#: A header line declaring ``type: REQUEST`` exactly as the board writes it; the
+#: key and value are read case-insensitively, but nothing else counts.
+_REQUEST_TYPE_LINE = re.compile(r"^[ \t]*type[ \t]*:[ \t]*REQUEST[ \t]*$",
+                                re.IGNORECASE | re.MULTILINE)
+#: The opening ``REQUEST`` token on the first non-blank line (``REQUEST: ...``,
+#: ``REQUEST - ...``), never part of a longer word (``REQUESTED``, ``REQUESTING``).
+_REQUEST_OPENER = re.compile(r"^[ \t]*REQUEST(?![\w-])")
+
+
+def looks_like_request(text: object) -> bool:
+    """Whether ``text`` declares itself a REQUEST structurally, not by free text.
+
+    True when a header line reads ``type: REQUEST`` or the first non-blank line
+    opens with the ``REQUEST`` token; both read the board's own vocabulary
+    exactly, so no natural-language parsing is involved.
+    """
+    if not isinstance(text, str):
+        return False
+    if _REQUEST_TYPE_LINE.search(text):
+        return True
+    for line in text.splitlines():
+        if line.strip():
+            return bool(_REQUEST_OPENER.match(line))
+    return False
+
+
+def count_unparsed_request_comments(comments: Iterable[object]) -> int:
+    """Count comments that look REQUEST-like but did not classify as one.
+
+    ``comments`` is an iterable of classified board comments, each exposing a
+    ``classification`` and the raw comment in ``body``. A comment counts when its
+    classification is a failure to classify (:data:`UNCLASSIFIED`) and its text
+    looks like a REQUEST; a comment that parsed and was merely routed elsewhere
+    did classify, so it never counts.
+    """
+    total = 0
+    for comment in comments:
+        if getattr(comment, "classification", None) not in UNCLASSIFIED:
+            continue
+        if looks_like_request(getattr(comment, "body", "")):
+            total += 1
+    return total
 
 
 def planning_precheck(draft, author_association, labels, body, changed_paths, file_entries=None, *,
