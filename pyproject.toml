@@ -39,6 +39,9 @@ include-package-data = false
     "templates/*/*/*.md",
     "guidance/*.md",
     "guidance/**/*.md",
+    "guidance/**/*.py",
+    "guidance/**/*.json",
+    "guidance/**/*.toml",
     "docs/contract.md",
 ]
 
