@@ -32,12 +32,20 @@ import importlib.util
 import json
 import os
 import sys
+import tempfile
 import threading
 import time
 from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence, Tuple
+
+# ``python3 -m deploy.aws.stack.provisioner`` sets ``__package__``; the
+# documented direct invocation ``python3 deploy/aws/stack/provisioner.py``
+# leaves it empty, so bind the enclosing package before the relative imports.
+if __package__ in (None, ""):  # pragma: no cover - direct script execution
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    __package__ = "stack"
 
 from .errors import ForeignResource, PlanRefused, StackError, UnknownDeployment
 from .model import (
@@ -55,6 +63,10 @@ MODE = "offline"
 # in memory while the ``flock`` serializes separate processes.
 _GUARDS: dict[str, threading.RLock] = {}
 _GUARDS_LOCK = threading.Lock()
+
+# Per-thread set of locks already held, so a nested acquisition on one thread
+# is a no-op instead of a second ``flock`` that would deadlock against itself.
+_LOCAL = threading.local()
 
 
 def _load_preview() -> Any:
@@ -76,8 +88,19 @@ def _load_preview() -> Any:
 preview = _load_preview()
 
 
-def _guard_for(state_path: Path) -> threading.RLock:
-    key = str(state_path)
+def _canonical(state_path: str | os.PathLike[str]) -> Path:
+    """The one true path for a state file.
+
+    ``realpath`` makes two spellings of one file — for example through a
+    symlinked directory — share a single lock, so they cannot both win a
+    mutation and never deadlock on two descriptors.
+    """
+
+    return Path(os.path.realpath(os.fspath(state_path)))
+
+
+def _guard_for(lock_path: Path) -> threading.RLock:
+    key = str(lock_path)
     with _GUARDS_LOCK:
         guard = _GUARDS.get(key)
         if guard is None:
@@ -86,45 +109,112 @@ def _guard_for(state_path: Path) -> threading.RLock:
         return guard
 
 
-@contextmanager
-def _exclusive(state_path: Path):
-    """Serialize a stack mutation across threads and processes."""
+def _held_locks() -> dict[str, int]:
+    """The locks this thread already holds, keyed by canonical lock path."""
 
-    state_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    lock_path = state_path.with_name(state_path.name + ".lock")
-    with _guard_for(state_path):
+    held = getattr(_LOCAL, "locks", None)
+    if held is None:
+        held = {}
+        _LOCAL.locks = held
+    return held
+
+
+@contextmanager
+def _exclusive(state_path: str | os.PathLike[str]):
+    """Serialize a stack mutation across threads and processes.
+
+    Re-entering the same lock on one thread is a no-op: the outer acquisition
+    already holds the ``flock``, and a second ``flock`` on a new descriptor
+    would block forever. The in-process ``RLock`` serializes separate threads
+    and the on-disk ``flock`` serializes separate processes.
+    """
+
+    path = _canonical(state_path)
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    lock_path = path.with_name(path.name + ".lock")
+    held = _held_locks()
+    if str(lock_path) in held:
+        yield
+        return
+    with _guard_for(lock_path):
         with open(lock_path, "a+", encoding="utf-8") as handle:
             fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+            held[str(lock_path)] = 1
             try:
                 yield
             finally:
+                held.pop(str(lock_path), None)
                 fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
 def read_state(state_path: str | os.PathLike[str]) -> StackState | None:
-    """Read the retained stack state, or ``None`` when there is none."""
+    """Read the retained stack state, or ``None`` when there is none.
 
-    path = Path(state_path)
+    A present but unreadable file is a refusal, never a silent "no state": an
+    empty or truncated state must not let a teardown skip its identity check.
+    """
+
+    path = _canonical(state_path)
     if not path.exists():
         return None
-    text = path.read_text(encoding="utf-8").strip()
-    if not text:
-        return None
-    return StackState.from_dict(json.loads(text))
+    text = path.read_text(encoding="utf-8")
+    if not text.strip():
+        raise StackError(f"malformed stack state at {path}: empty file")
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise StackError(f"malformed stack state at {path}: {exc}") from exc
+    return StackState.from_dict(data)
 
 
 def write_state(state_path: str | os.PathLike[str], state: StackState) -> None:
-    """Persist ``state`` atomically, readable only by its owner."""
+    """Persist ``state`` atomically, readable only by its owner.
 
-    path = Path(state_path)
+    Each write uses its own temporary file, so concurrent writers never race on
+    one shared name, and ``fsync`` plus ``os.replace`` make the swap atomic.
+    """
+
+    path = _canonical(state_path)
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    temporary = path.with_name(path.name + ".tmp")
-    temporary.write_text(
-        json.dumps(state.to_dict(), indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
+    payload = json.dumps(state.to_dict(), indent=2, sort_keys=True) + "\n"
+    descriptor, temporary = tempfile.mkstemp(
+        dir=str(path.parent), prefix=path.name + ".", suffix=".tmp"
     )
-    os.chmod(temporary, 0o600)
-    os.replace(temporary, path)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            os.chmod(temporary, 0o600)
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+    except BaseException:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
+
+
+def _partition_rows(
+    rows: Sequence[Mapping[str, Any]], deployment_id: str
+) -> tuple[dict[str, Mapping[str, Any]], dict[str, Mapping[str, Any]]]:
+    """Split provider rows into this deployment's and every foreign owner's.
+
+    The provider identifies a resource only by ``id``; ``deployment_id`` is
+    what tells our own resources apart from another deployment's, so a teardown
+    or expiry pass that trusted the id alone could delete a foreign resource
+    that happens to share the name.
+    """
+
+    own: dict[str, Mapping[str, Any]] = {}
+    foreign: dict[str, Mapping[str, Any]] = {}
+    for row in rows:
+        resource_id = str(row.get("id"))
+        if str(row.get("deployment_id")) == deployment_id:
+            own[resource_id] = row
+        else:
+            foreign[resource_id] = row
+    return own, foreign
 
 
 class StackProvisioner:
@@ -158,15 +248,21 @@ class StackProvisioner:
         entries = manifest.get("resources") or ()
         return tuple(Resource.from_manifest(entry) for entry in entries)
 
-    def _state_from_manifest(
-        self, manifest: Mapping[str, Any], pv: Mapping[str, Any], present: Sequence[str]
-    ) -> StackState:
+    def _deadline(self, manifest: Mapping[str, Any]) -> float:
         lifetime = manifest.get("lifetime") or {}
-        max_seconds = int(lifetime.get("max_seconds") or 0)
+        return self._clock() + int(lifetime.get("max_seconds") or 0)
+
+    def _state_from_manifest(
+        self,
+        manifest: Mapping[str, Any],
+        pv: Mapping[str, Any],
+        present: Sequence[str],
+        expires_at: float,
+    ) -> StackState:
         return StackState(
             deployment_id=str(pv["deployment_id"]),
             fingerprint=str(pv["plan_fingerprint"]),
-            expires_at=self._clock() + max_seconds,
+            expires_at=float(expires_at),
             expiry_handler=str(pv["lifetime"]["expiry_handler"]),
             resources=self._desired(manifest),
             present=tuple(sorted(present)),
@@ -174,12 +270,43 @@ class StackProvisioner:
 
     # -- operations --------------------------------------------------------
     def apply(self, manifest: Mapping[str, Any]) -> ApplyResult:
-        """Create every missing owned resource; reconcile by stable id."""
+        """Create every missing owned resource; reconcile by stable id.
+
+        A first apply sets the deployment deadline; a later apply of the same
+        plan preserves the deadline already recorded, so a retry never extends
+        the lifetime. State is written before the first create, so an apply
+        interrupted by a provider fault is still discoverable by the expiry
+        handler instead of leaking an unrecorded resource.
+        """
 
         pv = self.plan(manifest)
+        deployment_id = str(pv["deployment_id"])
+        fingerprint = str(pv["plan_fingerprint"])
         with _exclusive(self.state_path):
+            prior = read_state(self.state_path)
+            if prior is not None and (
+                prior.deployment_id != deployment_id or prior.fingerprint != fingerprint
+            ):
+                raise ForeignResource(
+                    "retained stack state belongs to a different deployment",
+                    retained=prior.deployment_id,
+                    offered=deployment_id,
+                )
             desired = self._desired(manifest)
-            present = {row["id"] for row in self.transport.list()}
+            own, foreign_rows = _partition_rows(self.transport.list(), deployment_id)
+            hijacked = sorted(r.id for r in desired if r.id in foreign_rows)
+            if hijacked:
+                raise ForeignResource(
+                    "resource id is owned by another deployment",
+                    resources=hijacked,
+                    deployment_id=deployment_id,
+                )
+            present = set(own)
+            deadline = prior.expires_at if prior is not None else self._deadline(manifest)
+            write_state(
+                self.state_path,
+                self._state_from_manifest(manifest, pv, present, deadline),
+            )
             reused: list[str] = []
             attempted: list[str] = []
             for resource in desired:
@@ -190,12 +317,13 @@ class StackProvisioner:
                     continue
                 attempted.append(resource.id)
                 try:
-                    self.transport.create(resource, str(pv["deployment_id"]))
+                    self.transport.create(resource, deployment_id)
                 except StackError:
                     pass
             # Reconcile: a create whose reply was lost is present and must not
             # be launched again; only an absent resource stays owed.
-            present = {row["id"] for row in self.transport.list()}
+            own, foreign_rows = _partition_rows(self.transport.list(), deployment_id)
+            present = set(own)
             created = [rid for rid in attempted if rid in present]
             failed = [rid for rid in attempted if rid not in present]
             manifest_ids = {resource.id for resource in desired}
@@ -204,12 +332,14 @@ class StackProvisioner:
                 for resource in desired
                 if resource.ownership == OWNED and resource.id not in present
             ]
-            foreign = sorted(present - manifest_ids)
-            state = self._state_from_manifest(manifest, pv, present)
-            write_state(self.state_path, state)
+            foreign = sorted(set(foreign_rows) | (present - manifest_ids))
+            write_state(
+                self.state_path,
+                self._state_from_manifest(manifest, pv, present, deadline),
+            )
             return ApplyResult(
-                deployment_id=str(pv["deployment_id"]),
-                fingerprint=str(pv["plan_fingerprint"]),
+                deployment_id=deployment_id,
+                fingerprint=fingerprint,
                 created=tuple(created),
                 reused=tuple(reused),
                 failed=tuple(failed),
@@ -224,58 +354,68 @@ class StackProvisioner:
         actor: str = "operator",
         reason: str = "teardown",
     ) -> TeardownReport:
-        """Remove this deployment's ephemeral resources, preserving the rest."""
+        """Remove this deployment's ephemeral resources, preserving the rest.
+
+        Teardown acts only on resources this deployment owns and refuses unless
+        the retained state matches the offered plan, so it can never be pointed
+        at another deployment's infrastructure or run without a record of what
+        it created.
+        """
 
         pv = self.plan(manifest)
+        deployment_id = str(pv["deployment_id"])
+        fingerprint = str(pv["plan_fingerprint"])
         with _exclusive(self.state_path):
             state = read_state(self.state_path)
-            fingerprint = str(pv["plan_fingerprint"])
-            if state is not None and state.fingerprint != fingerprint:
+            if state is None:
+                raise UnknownDeployment(f"no retained stack state at {self.state_path}")
+            if state.deployment_id != deployment_id or state.fingerprint != fingerprint:
                 raise ForeignResource(
-                    "retained stack state belongs to a different plan",
-                    retained=state.fingerprint,
-                    offered=fingerprint,
+                    "retained stack state belongs to a different deployment",
+                    retained=state.deployment_id,
+                    offered=deployment_id,
                 )
             desired = self._desired(manifest)
-            present = {row["id"] for row in self.transport.list()}
+            own, _foreign = _partition_rows(self.transport.list(), deployment_id)
             deleted: list[str] = []
             for resource in desired:
-                if not resource.ephemeral or resource.id not in present:
+                if not resource.ephemeral or resource.id not in own:
                     continue
                 try:
                     self.transport.delete(resource.id)
                     deleted.append(resource.id)
                 except StackError:
                     continue
-            present = {row["id"] for row in self.transport.list()}
-            desired_ids = {r.id for r in desired}
-            remaining = tuple(r for r in desired if r.id in present)
+            own, foreign_rows = _partition_rows(self.transport.list(), deployment_id)
+            remaining = tuple(r for r in desired if r.id in own)
             owned_running = tuple(r.id for r in remaining if r.ephemeral)
-            if state is not None:
-                write_state(self.state_path, replace(state, present=tuple(sorted(present))))
+            write_state(self.state_path, replace(state, present=tuple(sorted(own))))
             return TeardownReport(
-                deployment_id=str(pv["deployment_id"]),
+                deployment_id=deployment_id,
                 actor=actor,
                 deleted=tuple(deleted),
                 preserved_shared=tuple(
-                    r.id for r in desired if r.ownership == SHARED and r.id in present
+                    r.id for r in desired if r.ownership == SHARED and r.id in own
                 ),
                 preserved_persistent=tuple(
                     r.id
                     for r in desired
-                    if r.ownership == OWNED and r.persist_at_zero and r.id in present
+                    if r.ownership == OWNED and r.persist_at_zero and r.id in own
                 ),
                 remaining=remaining,
-                foreign=tuple(sorted(rid for rid in present if rid not in desired_ids)),
+                foreign=tuple(sorted(foreign_rows)),
                 owned_running=owned_running,
                 reason=reason,
             )
 
     def remaining(self, manifest: Mapping[str, Any]) -> Tuple[Resource, ...]:
-        """Return the manifest resources still present in the provider."""
+        """Return this deployment's manifest resources still present."""
 
-        present = {row["id"] for row in self.transport.list()}
-        return tuple(r for r in self._desired(manifest) if r.id in present)
+        pv = self.plan(manifest)
+        own, _foreign = _partition_rows(
+            self.transport.list(), str(pv["deployment_id"])
+        )
+        return tuple(r for r in self._desired(manifest) if r.id in own)
 
 
 class ExpiryHandler:
@@ -310,9 +450,11 @@ class ExpiryHandler:
             if moment < state.expires_at:
                 return None
             wanted = state.resource_map()
-            present = {row["id"] for row in self.transport.list()}
+            own, foreign_rows = _partition_rows(
+                self.transport.list(), state.deployment_id
+            )
             deleted: list[str] = []
-            for resource_id in sorted(present):
+            for resource_id in sorted(own):
                 resource = wanted.get(resource_id)
                 if resource is None or not resource.ephemeral:
                     continue
@@ -321,24 +463,25 @@ class ExpiryHandler:
                     deleted.append(resource_id)
                 except StackError:
                     continue
-            present = {row["id"] for row in self.transport.list()}
-            remaining = tuple(r for r in state.resources if r.id in present)
-            known = state.resource_map()
-            write_state(self.state_path, replace(state, present=tuple(sorted(present))))
+            own, foreign_rows = _partition_rows(
+                self.transport.list(), state.deployment_id
+            )
+            remaining = tuple(r for r in state.resources if r.id in own)
+            write_state(self.state_path, replace(state, present=tuple(sorted(own))))
             return TeardownReport(
                 deployment_id=state.deployment_id,
                 actor="expiry-handler",
                 deleted=tuple(deleted),
                 preserved_shared=tuple(
-                    r.id for r in state.resources if r.ownership == SHARED and r.id in present
+                    r.id for r in state.resources if r.ownership == SHARED and r.id in own
                 ),
                 preserved_persistent=tuple(
                     r.id
                     for r in state.resources
-                    if r.ownership == OWNED and r.persist_at_zero and r.id in present
+                    if r.ownership == OWNED and r.persist_at_zero and r.id in own
                 ),
                 remaining=remaining,
-                foreign=tuple(sorted(rid for rid in present if rid not in known)),
+                foreign=tuple(sorted(foreign_rows)),
                 owned_running=tuple(r.id for r in remaining if r.ephemeral),
                 reason="expiry",
             )
@@ -398,11 +541,24 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     try:
         manifest = load_manifest(args.manifest)
+    except FileNotFoundError:
+        print(f"no manifest at {args.manifest}", file=sys.stderr)
+        return 2
+    except (OSError, ValueError) as exc:
+        print(f"cannot read manifest {args.manifest}: {exc}", file=sys.stderr)
+        return 2
+    if not isinstance(manifest, Mapping):
+        print(f"manifest {args.manifest} must be an object", file=sys.stderr)
+        return 2
+    try:
         pv = StackProvisioner(transport=_NoTransport(), state_path="/dev/null").plan(manifest)
     except PlanRefused as refused:
         for code in refused.context.get("codes", []):
             print(code, file=sys.stderr)
         print(refused.message, file=sys.stderr)
+        return 2
+    except (StackError, TypeError, AttributeError, ValueError) as exc:
+        print(f"invalid manifest {args.manifest}: {exc}", file=sys.stderr)
         return 2
     if args.json:
         print(json.dumps(pv, indent=2, sort_keys=True))

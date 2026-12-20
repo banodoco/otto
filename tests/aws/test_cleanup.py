@@ -365,5 +365,176 @@ class OfflineGuarantee(StackCase):
                 self.assertNotIn(token, text, f"{name} must not reference {token}")
 
 
+from stack import StackError, write_state  # noqa: E402
+import subprocess  # noqa: E402
+
+
+class RegressionFindings(unittest.TestCase):
+    """The six blocking findings from the Lead review of PR #597."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = Path(self.tmp.name)
+
+    def _stack(self, clock=lambda: 1000.0):
+        state = self.dir / "stack-state.json"
+        provider = SimulatedStack()
+        for rid, kind in (("vpc-0abc", "vpc"), ("subnet-1", "subnet"), ("subnet-2", "subnet")):
+            provider.seed(rid, kind, "shared", "aw-dev-0001")
+        return StackProvisioner(provider, state, clock=clock), provider, state
+
+    # finding 1: foreign / cross-deployment resources are never hijacked
+    def test_foreign_resource_sharing_id_is_refused(self) -> None:
+        prov, provider, _ = self._stack()
+        provider.seed("cluster-aw", "ecs-cluster", "owned", "foreign-dep-999")
+        with self.assertRaises(ForeignResource):
+            prov.apply(manifest())
+        self.assertEqual(provider.delete_calls("cluster-aw"), 0)
+
+    def test_second_deployment_cannot_overwrite_state(self) -> None:
+        prov, _provider, state = self._stack()
+        prov.apply(manifest())
+        other = manifest()
+        other["deployment_id"] = "aw-dev-0002"
+        with self.assertRaises(ForeignResource):
+            prov.apply(other)
+        self.assertEqual(read_state(state).deployment_id, "aw-dev-0001")
+
+    def test_teardown_without_state_is_refused(self) -> None:
+        prov, provider, _ = self._stack()
+        provider.seed("cluster-aw", "ecs-cluster", "owned", "aw-dev-0001")
+        with self.assertRaises(UnknownDeployment):
+            prov.teardown(manifest())
+        self.assertEqual(provider.delete_calls("cluster-aw"), 0)
+
+    def test_expiry_never_deletes_foreign_owner(self) -> None:
+        prov, provider, state = self._stack()
+        prov.apply(manifest())
+        provider.seed("cluster-aw", "ecs-cluster", "owned", "foreign-dep-999")
+        ExpiryHandler(provider, state).run(now=4600.0)
+        self.assertEqual(provider.delete_calls("cluster-aw"), 0)
+
+    # finding 2: a retry must not extend the deadline
+    def test_retry_preserves_deadline(self) -> None:
+        prov, provider, state = self._stack(clock=lambda: 1000.0)
+        prov.apply(manifest())
+        prov._clock = lambda: 4500.0
+        prov.apply(manifest())
+        self.assertEqual(read_state(state).expires_at, 4600.0)
+        self.assertIsNotNone(ExpiryHandler(provider, state).run(now=4600.0))
+
+    # finding 3: an interrupted apply is still discoverable by expiry
+    def test_crash_mid_apply_leaves_state(self) -> None:
+        prov, provider, state = self._stack()
+        original = provider.create
+        calls = {"n": 0}
+
+        def flaky(resource, deployment_id):
+            calls["n"] += 1
+            if calls["n"] == 2:
+                raise RuntimeError("provider exploded")
+            return original(resource, deployment_id)
+
+        provider.create = flaky
+        with self.assertRaises(RuntimeError):
+            prov.apply(manifest())
+        self.assertTrue(state.exists())
+        self.assertEqual(read_state(state).deployment_id, "aw-dev-0001")
+        self.assertIsNotNone(ExpiryHandler(provider, state).run(now=4600.0))
+
+    # finding 4: malformed state is refused, never silently defaulted
+    def test_malformed_state_is_refused(self) -> None:
+        state = self.dir / "stack-state.json"
+        good = {
+            "version": 1, "deployment_id": "aw-dev-0001", "fingerprint": "f",
+            "expires_at": 4600.0, "expiry_handler": "x", "resources": [], "present": [],
+        }
+        cases = {
+            "truncated": "{not json",
+            "empty": "   ",
+            "null deadline": json.dumps({**good, "expires_at": None}),
+            "nan deadline": json.dumps({**good, "expires_at": float("nan")}),
+            "string deadline": json.dumps({**good, "expires_at": "soon"}),
+            "bool version": json.dumps({**good, "version": True}),
+            "string present": json.dumps({**good, "present": "abc"}),
+        }
+        for label, text in cases.items():
+            state.write_text(text, encoding="utf-8")
+            with self.assertRaises(StackError, msg=label):
+                read_state(state)
+
+    # finding 5: canonical locking and atomic writes
+    def test_symlinked_path_shares_one_lock(self) -> None:
+        real = self.dir / "real"
+        real.mkdir()
+        alias = self.dir / "alias"
+        alias.symlink_to(real, target_is_directory=True)
+        self.assertEqual(
+            provisioner._canonical(real / "s.json"),
+            provisioner._canonical(alias / "s.json"),
+        )
+
+    def test_nested_acquisition_does_not_deadlock(self) -> None:
+        state = self.dir / "stack-state.json"
+        done: list = []
+
+        def run() -> None:
+            with provisioner._exclusive(state):
+                with provisioner._exclusive(state):
+                    done.append(True)
+
+        thread = threading.Thread(target=run, daemon=True)
+        thread.start()
+        thread.join(timeout=5)
+        self.assertEqual(done, [True])
+
+    def test_concurrent_writes_do_not_race(self) -> None:
+        state = self.dir / "stack-state.json"
+        prov, _provider, _ = self._stack()
+        prov.apply(manifest())
+        errors: list = []
+
+        def run() -> None:
+            try:
+                write_state(state, read_state(state))
+            except Exception as exc:  # pragma: no cover - failure path
+                errors.append(exc)
+
+        threads = [threading.Thread(target=run) for _ in range(16)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.assertEqual(errors, [])
+
+    # finding 6: the documented CLI runs as a script and refuses bad input
+    def test_cli_script_form_and_bad_input(self) -> None:
+        script = ROOT / "deploy" / "aws" / "stack" / "provisioner.py"
+        path = self.dir / "m.json"
+        path.write_text(json.dumps(manifest()), encoding="utf-8")
+        good = subprocess.run(
+            [sys.executable, str(script), "plan", str(path)],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(good.returncode, 0, good.stderr)
+        self.assertIn("Deployment preview: aw-dev-0001", good.stdout)
+
+        missing = subprocess.run(
+            [sys.executable, str(script), "plan", str(self.dir / "nope.json")],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(missing.returncode, 2)
+        self.assertIn("no manifest", missing.stderr)
+
+        bad = self.dir / "bad.json"
+        bad.write_text("{ not json", encoding="utf-8")
+        broken = subprocess.run(
+            [sys.executable, str(script), "plan", str(bad)],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(broken.returncode, 2)
+
+
 if __name__ == "__main__":
     unittest.main()

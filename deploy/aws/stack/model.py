@@ -10,6 +10,7 @@ coordinator running.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Sequence, Tuple
 
@@ -23,6 +24,17 @@ OWNERSHIPS = frozenset({OWNED, SHARED})
 
 # Bump when the retained state shape changes incompatibly.
 STATE_VERSION = 1
+
+
+def _deadline_value(value: Any) -> float:
+    """A finite epoch deadline, or a refusal — never a silent ``0.0``."""
+
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise StackError(f"malformed stack state: expires_at {value!r}")
+    moment = float(value)
+    if not math.isfinite(moment):
+        raise StackError(f"malformed stack state: expires_at {value!r}")
+    return moment
 
 
 def _text(value: Any) -> str:
@@ -125,18 +137,42 @@ class StackState:
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> "StackState":
-        if not isinstance(data, Mapping) or data.get("version") != STATE_VERSION:
-            raise StackError("unsupported stack state")
+        """Rebuild retained state, refusing anything malformed.
+
+        A corrupt or hostile state file must be a refusal, never a silent
+        default: coercing ``null``/``NaN``/absent ``expires_at`` to ``0.0``
+        would trigger an immediate teardown, a bare-string ``present`` would
+        unpack character by character, and ``version: true`` would pass a
+        ``!= 1`` check because ``True == 1``.
+        """
+
+        if not isinstance(data, Mapping):
+            raise StackError("malformed stack state: not an object")
+        version = data.get("version")
+        if type(version) is not int or version != STATE_VERSION:
+            raise StackError(
+                f"unsupported stack state version {version!r}",
+                expected=STATE_VERSION,
+            )
+        deployment_id = _text(data.get("deployment_id"))
+        if not deployment_id:
+            raise StackError("malformed stack state: missing deployment_id")
+        fingerprint = _text(data.get("fingerprint"))
+        if not fingerprint:
+            raise StackError("malformed stack state: missing fingerprint")
         resources = data.get("resources")
-        if not isinstance(resources, Sequence):
+        if isinstance(resources, (str, bytes)) or not isinstance(resources, Sequence):
             raise StackError("malformed stack state: resources")
+        present_raw = data.get("present") or ()
+        if isinstance(present_raw, (str, bytes)) or not isinstance(present_raw, Sequence):
+            raise StackError("malformed stack state: present")
         return cls(
-            deployment_id=_text(data.get("deployment_id")),
-            fingerprint=_text(data.get("fingerprint")),
-            expires_at=float(data.get("expires_at") or 0.0),
+            deployment_id=deployment_id,
+            fingerprint=fingerprint,
+            expires_at=_deadline_value(data.get("expires_at")),
             expiry_handler=_text(data.get("expiry_handler")),
             resources=tuple(Resource.from_dict(r) for r in resources),
-            present=tuple(str(p) for p in (data.get("present") or ())),
+            present=tuple(str(p) for p in present_raw),
         )
 
 
