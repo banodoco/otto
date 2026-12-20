@@ -32,6 +32,7 @@ returns ``0`` on success or ``2`` on a launcher refusal.
 from __future__ import annotations
 
 import argparse
+import datetime
 import json
 import os
 import sys
@@ -44,15 +45,22 @@ from otto.runtime import allocation as allocation_mod
 from otto.runtime import launch as launch_mod
 from .ec2_fleet_transport import (
     DEFAULT_REGION,
+    DEFAULT_RETRY_ATTEMPTS,
+    DEFAULT_RETRY_BASE_DELAY,
     INSTANCE_TYPES,
+    SESSION_PROVIDERS,
     TOOL_MODES,
     WORKSPACES,
     Ec2FleetConfig,
     Ec2FleetTransport,
     FleetError,
+    RetryPolicy,
     ValidationError,
+    codex_models,
     detect_aws_bin,
+    session_provider,
 )
+from .job_store import JobRecord, JobStore, default_jobs_path
 
 #: Every status the fleet function reports for a finished job; anything else is
 #: still running. These are the SSM command states the controller passes through.
@@ -93,7 +101,38 @@ def _config_parser() -> argparse.ArgumentParser:
     parent.add_argument("--aws-bin", default=None,
                         help="aws CLI path (auto-detected: ~/.local/opt/omp-aws-cli/aws, "
                              "/snap/bin/aws, aws)")
+    parent.add_argument("--retry-attempts", type=int, default=None,
+                        help="attempts for a transient Fleet busy refusal "
+                             f"(env OTTO_AWS_RETRY_ATTEMPTS, default {DEFAULT_RETRY_ATTEMPTS})")
+    parent.add_argument("--no-retry", action="store_true",
+                        help="fail on the first transient refusal instead of backing off")
+    parent.add_argument("--retry-base-delay", type=float, default=None,
+                        help="first backoff in seconds, doubled and jittered each retry "
+                             "(env OTTO_AWS_RETRY_BASE_DELAY)")
     return parent
+
+
+def retry_policy_from_args(args: argparse.Namespace, env: Mapping[str, str] | None = None) -> RetryPolicy:
+    """Resolve the transient-refusal retry policy from flags, then the environment.
+
+    The fleet function serialises every action behind one global lock, so 4-5
+    parallel project lanes collide by design. Retries are on by default;
+    ``--no-retry`` (or ``OTTO_AWS_RETRY_ATTEMPTS=1``) fails on the first refusal.
+    """
+
+    environ = os.environ if env is None else env
+    if args.no_retry:
+        return RetryPolicy(max_attempts=1)
+    attempts = args.retry_attempts
+    if attempts is None:
+        attempts = environ.get("OTTO_AWS_RETRY_ATTEMPTS") or DEFAULT_RETRY_ATTEMPTS
+    base = args.retry_base_delay
+    if base is None:
+        base = environ.get("OTTO_AWS_RETRY_BASE_DELAY") or DEFAULT_RETRY_BASE_DELAY
+    try:
+        return RetryPolicy(max_attempts=int(attempts), base_delay=float(base))
+    except (TypeError, ValueError) as exc:
+        raise ValidationError(f"invalid retry configuration: {exc}") from exc
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -160,6 +199,13 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--job-id", default=None, help="32-hex idempotency token")
     run.add_argument("--resume-job", default=None,
                      help="continue the session of this 32-hex job id")
+    run.add_argument("--resume-provider", default=None, choices=list(SESSION_PROVIDERS),
+                     help="the client family that produced --resume-job's session "
+                          "(codex or omp); refused if it differs from this job's")
+    run.add_argument("--allow-cross-provider-resume", action="store_true",
+                     help="permit resuming a session under a different client family")
+    run.add_argument("--jobs-file", default=None,
+                     help="local job-metadata store (env OTTO_AWS_JOBS_FILE)")
     run.add_argument("--owner", default=None,
                      help="optional owner label to claim the host's lease")
     run.add_argument("--detach", action="store_true", help="return after submit, do not poll")
@@ -247,11 +293,77 @@ def _resolve_model(args: argparse.Namespace) -> str:
         raise ValidationError(f"cannot resolve the job model: {exc}") from exc
 
 
-def _run(args: argparse.Namespace, fleet: Ec2FleetTransport) -> Mapping[str, Any]:
+def _job_store(args: argparse.Namespace) -> JobStore:
+    """The local job-metadata store named by ``--jobs-file`` or the environment."""
+
+    return JobStore(args.jobs_file or default_jobs_path())
+
+
+def _guard_resume(args: argparse.Namespace, provider: str, store: JobStore | None) -> None:
+    """Refuse a ``--resume-job`` whose session was written by another client.
+
+    ``omp-job`` copies the prior job's ``session.jsonl`` verbatim, and the Oh My
+    Pi and Codex clients write different formats, so resuming across families is
+    the crash this guard stops. The source family comes from ``--resume-provider``
+    when given, else the local store; an unknown job is only a warning, since the
+    store speaks only for this operator's own launches.
+    """
+
+    record = store.get(args.resume_job) if store is not None else None
+    declared = args.resume_provider
+    if declared is None and record is not None:
+        declared = record.provider
+    if declared is None:
+        print(f"warning: job {args.resume_job} is not in the local job store, so its "
+              f"client family cannot be checked; pass --resume-provider to declare it",
+              file=sys.stderr)
+        return
+    if declared == provider:
+        return
+    if args.allow_cross_provider_resume:
+        print(f"warning: resuming job {args.resume_job} ({declared}) under the {provider} "
+              f"client; their session formats are not interchangeable", file=sys.stderr)
+        return
+    raise ValidationError(
+        f"--resume-job {args.resume_job} was launched with the {declared!r} client, but "
+        f"this job uses the {provider!r} client; their sessions are not interchangeable. "
+        f"Pass --allow-cross-provider-resume to override, or --resume-provider to declare "
+        f"the source client."
+    )
+
+
+def _record_job(store: JobStore | None, job: Mapping[str, Any], *, model: str,
+                provider: str, args: argparse.Namespace) -> None:
+    """Best-effort: remember which client launched ``job`` for a later resume.
+
+    The job is already running by the time this is called, so a store that cannot
+    be written is a warning, never a failed launch.
+    """
+
+    if store is None:
+        return
+    job_id = job.get("job_id")
+    if not job_id:
+        return
+    started = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    try:
+        store.record(JobRecord(job_id=str(job_id), model=model, provider=provider,
+                               instance_id=str(args.instance_id),
+                               workspace=str(args.workspace), started=started))
+    except (OSError, ValueError) as exc:
+        print(f"warning: could not record job {job_id} locally: {exc}", file=sys.stderr)
+
+
+def _run(args: argparse.Namespace, fleet: Ec2FleetTransport,
+         store: JobStore | None = None) -> Mapping[str, Any]:
+    model = _resolve_model(args)
+    provider = session_provider(model, codex=codex_models())
+    if args.resume_job is not None:
+        _guard_resume(args, provider, store)
     job = fleet.submit_job(
         instance_id=args.instance_id,
         prompt=_read_run_prompt(args),
-        model=_resolve_model(args),
+        model=model,
         minutes=args.minutes,
         workspace=args.workspace,
         tools=args.tools,
@@ -259,6 +371,7 @@ def _run(args: argparse.Namespace, fleet: Ec2FleetTransport) -> Mapping[str, Any
         resume_job=args.resume_job,
         owner=args.owner,
     )
+    _record_job(store, job, model=model, provider=provider, args=args)
     if args.detach:
         return job
     job_id = job.get("job_id")
@@ -319,7 +432,8 @@ def _collect(args: argparse.Namespace, fleet: Ec2FleetTransport) -> Mapping[str,
         raise ValidationError(str(exc)) from exc
 
 
-def _dispatch(args: argparse.Namespace, fleet: Ec2FleetTransport, parser: argparse.ArgumentParser) -> Mapping[str, Any]:
+def _dispatch(args: argparse.Namespace, fleet: Ec2FleetTransport, parser: argparse.ArgumentParser,
+              store: JobStore | None = None) -> Mapping[str, Any]:
     command = args.command
     if command == "list":
         return fleet.list_hosts()
@@ -348,7 +462,7 @@ def _dispatch(args: argparse.Namespace, fleet: Ec2FleetTransport, parser: argpar
     if command == "collect":
         return _collect(args, fleet)
     if command == "run":
-        return _run(args, fleet)
+        return _run(args, fleet, store)
     parser.error(f"unknown command {command!r}")
     raise AssertionError("unreachable")
 
@@ -364,8 +478,10 @@ def main(
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
-        fleet = transport if transport is not None else Ec2FleetTransport(config_from_args(args, env))
-        result = _dispatch(args, fleet, parser)
+        store = _job_store(args) if args.command == "run" else None
+        fleet = transport if transport is not None else Ec2FleetTransport(
+            config_from_args(args, env), retry=retry_policy_from_args(args, env))
+        result = _dispatch(args, fleet, parser, store=store)
     except FleetError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
