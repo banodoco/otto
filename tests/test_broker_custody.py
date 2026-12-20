@@ -544,6 +544,22 @@ class BrokerCommandTests(unittest.TestCase):
         self.assertEqual(status, 2)
         self.assertIn("cannot read", err)
 
+    def test_a_decision_that_is_not_utf8_exits_two(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        path = Path(temporary.name) / "decision.json"
+        path.write_bytes(b"\xff\xfe\x00\x01")
+        status, _, err = self.invoke("broker", "verify", "--decision", str(path))
+        self.assertEqual(status, 2)
+        self.assertIn("cannot read", err)
+
+    def test_a_non_utf8_decision_on_stdin_exits_two(self):
+        stream = io.TextIOWrapper(io.BytesIO(b"\xff\xfe\x00\x01"), encoding="utf-8")
+        with mock.patch("sys.stdin", stream):
+            status, _, err = self.invoke("broker", "verify", "--decision", "-")
+        self.assertEqual(status, 2)
+        self.assertIn("cannot read", err)
+
     def test_a_decision_on_stdin_is_read(self):
         with mock.patch("sys.stdin", io.StringIO(json.dumps(decision()))):
             status, out, err = self.invoke("broker", "verify", "--decision", "-")

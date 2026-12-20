@@ -2333,17 +2333,15 @@ def _broker_command(args) -> int:
             args.out.write_text(payload, encoding="utf-8")
         return 0
 
-    if str(args.decision) == "-":
-        raw = sys.stdin.read()
-    else:
-        try:
-            raw = args.decision.read_text(encoding="utf-8")
-        except OSError as exc:
-            print(f"otto broker verify: cannot read the decision: {exc}", file=sys.stderr)
-            return 2
+    try:
+        raw = (sys.stdin.read() if str(args.decision) == "-"
+               else args.decision.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError) as exc:
+        print(f"otto broker verify: cannot read the decision: {exc}", file=sys.stderr)
+        return 2
     try:
         decision = json.loads(raw)
-    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+    except json.JSONDecodeError as exc:
         print(f"otto broker verify: the decision is not readable JSON: {exc}", file=sys.stderr)
         return 2
     verdict = verify(decision)
