@@ -96,12 +96,30 @@ HOST_CAP_FIELD = "cap"
 HOST_CAP_CEILING = 16
 
 
+# The base apt packages every profile installs (F8/P1). Each carries an exact
+# pin -- ``MAJOR.MINOR.PATCH`` with an optional ``-N`` Debian revision -- and a
+# floating pin is refused. ``git-lfs`` is required: a worker must hydrate the
+# real LFS objects a task references (astrid checkpoints, model archives), so
+# its absence is refused like a floating pin rather than silently accepted.
+PACKAGES_FIELD = "packages"
+LFS_PACKAGE = "git-lfs"
+PACKAGE_PIN = re.compile(r"^\d+\.\d+\.\d+(?:-\d+)?$")
+
+# The startup verification a worker runs before it accepts work (P3). The
+# command is invoked with the injected runner and must exit 0; ``sync-omp
+# --check`` proves the OMP ``modelRoles`` mirror the routing document (no drift)
+# and writes nothing, so a drifted worker refuses work instead of running on a
+# stale mirror.
+STARTUP_FIELD = "startup"
+STARTUP_MODEL_ROUTING_FIELD = "model_routing"
+SYNC_OMP_COMMAND = ("python3", "-m", "otto.runtime.routing", "sync-omp", "--check")
+
 # The tools the worker image installs which must actually run before it accepts
 # work (chunk C11). Each is invoked as ``<tool> --version`` and must exit 0 with
 # non-empty, tool-identifying output, so a zero-byte shim fails the preflight
 # instead of being trusted. The runner is injected at the call site so this
 # module keeps its offline guarantee and imports no ``subprocess``.
-DEFAULT_TOOLS = ("omp", "uv")
+DEFAULT_TOOLS = ("omp", "uv", LFS_PACKAGE)
 
 # A runner takes an ``argv`` sequence and returns ``(returncode, output)``.
 Runner = Callable[[Sequence[str]], tuple[int, str]]
@@ -260,6 +278,10 @@ def validate_spec(spec: Mapping[str, Any]) -> list[Finding]:
         findings.append(finding)
     for finding in validate_host_cap(spec):
         findings.append(finding)
+    for finding in validate_packages(spec):
+        findings.append(finding)
+    for finding in validate_startup(spec):
+        findings.append(finding)
     return findings
 
 
@@ -353,6 +375,82 @@ def validate_host_cap(spec: Mapping[str, Any]) -> list[Finding]:
     return findings
 
 
+def package_pins(spec: Mapping[str, Any]) -> dict[str, str]:
+    """The image's base package pins, keyed by apt package name (F8/P1)."""
+
+    return {str(name): _text(pin) for name, pin in _mapping(spec.get(PACKAGES_FIELD)).items()}
+
+
+def validate_packages(spec: Mapping[str, Any]) -> list[Finding]:
+    """Validate the image's pinned base packages (F8/P1). Never raises.
+
+    ``git-lfs`` is required: a worker must hydrate the real LFS objects a task
+    references, so its absence is refused like a floating pin.
+    """
+
+    packages = spec.get(PACKAGES_FIELD)
+    if packages is None:
+        return [Finding("packages.missing", PACKAGES_FIELD,
+                        "the image must declare its base packages")]
+    if not isinstance(packages, Mapping) or not packages:
+        return [Finding("packages.invalid", PACKAGES_FIELD,
+                        "packages must be a non-empty mapping of name to pin")]
+    findings: list[Finding] = []
+    if LFS_PACKAGE not in packages:
+        findings.append(Finding("packages.lfs_missing", f"{PACKAGES_FIELD}.{LFS_PACKAGE}",
+                                f"the worker image must install '{LFS_PACKAGE}'"))
+    for name, raw in packages.items():
+        pin = _text(raw)
+        if not PACKAGE_PIN.fullmatch(pin):
+            findings.append(Finding("package.floating", f"{PACKAGES_FIELD}.{name}",
+                                    f"'{name}' must carry an exact pin, not '{pin}'"))
+    return findings
+
+
+def startup_command(spec: Mapping[str, Any]) -> tuple[str, ...]:
+    """The worker's startup model-routing command as an argv tuple (P3)."""
+
+    startup = _mapping(spec.get(STARTUP_FIELD))
+    return tuple(str(part) for part in _sequence(startup.get(STARTUP_MODEL_ROUTING_FIELD)))
+
+
+def validate_startup(spec: Mapping[str, Any]) -> list[Finding]:
+    """Validate the worker's startup verification (P3). Never raises.
+
+    The worker must run ``sync-omp --check`` before it accepts work: it proves
+    the OMP ``modelRoles`` mirror the routing document (no drift) and writes
+    nothing. A missing section, a non-command value or any other command is
+    refused.
+    """
+
+    startup = spec.get(STARTUP_FIELD)
+    if startup is None:
+        return [Finding("startup.missing", STARTUP_FIELD,
+                        "the worker's startup checks are required")]
+    if not isinstance(startup, Mapping):
+        return [Finding("startup.invalid", STARTUP_FIELD, "startup must be a mapping")]
+    label = f"{STARTUP_FIELD}.{STARTUP_MODEL_ROUTING_FIELD}"
+    argv = startup.get(STARTUP_MODEL_ROUTING_FIELD)
+    if not isinstance(argv, (list, tuple)) or not argv:
+        return [Finding("startup.invalid", label,
+                        "a startup command must be a non-empty array of arguments")]
+    if any(not isinstance(part, str) or not part for part in argv):
+        return [Finding("startup.invalid", label,
+                        "each startup argument must be a non-empty string")]
+    if tuple(argv) != SYNC_OMP_COMMAND:
+        return [Finding("startup.sync_omp_missing", label,
+                        "the worker must run '" + " ".join(SYNC_OMP_COMMAND) + "' at startup")]
+    return []
+
+
+def _apt_packages(spec: Mapping[str, Any], entry: Mapping[str, Any]) -> str:
+    """The exact-pinned apt arguments the recipe installs."""
+
+    items = [f"{BROWSER_PACKAGE}={_text(entry.get(BROWSER_COMPONENT))}"]
+    items += [f"{name}={pin}" for name, pin in sorted(package_pins(spec).items())]
+    return " ".join(items)
+
+
 def validate_roles(spec: Mapping[str, Any]) -> list[Finding]:
     """Validate the four separated role bindings and their scopes."""
 
@@ -402,6 +500,8 @@ def render_build(spec: Mapping[str, Any], profile: str) -> str:
     if profile not in profiles:
         raise ImageRejected([Finding("profile.unknown", "profile", f"unknown profile '{profile}'")])
 
+    lfs_pin = package_pins(spec).get(LFS_PACKAGE, "")
+    startup = " ".join(startup_command(spec))
     lines = [
         "# Rendered from deploy/aws/image/image.toml (AW-2).",
         "# Offline artefact for review; not built here.",
@@ -412,16 +512,19 @@ def render_build(spec: Mapping[str, Any], profile: str) -> str:
         f'LABEL org.banodoco.astrid.accelerator="{_text(spec.get("accelerator"))}"',
         f'LABEL org.banodoco.astrid.browser="{BROWSER_COMPONENT}"',
         f'LABEL org.banodoco.astrid.host_cap="{host_cap(spec)}"',
+        f'LABEL org.banodoco.astrid.git_lfs_pin="{lfs_pin}"',
+        f'LABEL org.banodoco.astrid.startup_model_routing="{startup}"',
         "ENV "
         + " \\\n    ".join(
             [f'ASTRID_MANAGED_PROFILE="{profile}"']
             + [f'ASTRID_{c.upper()}_PIN="{_text(entry.get(c))}"' for c in IMAGE_COMPONENTS]
         ),
-        # A proof run needs a real browser on the worker (chunk C3), so the
-        # image installs the pinned Chromium instead of reaching for the
-        # owner's machine.
+        # A proof run needs a real browser on the worker (chunk C3) and every
+        # worker hydrates the objects a task references with git-lfs (F8/P1),
+        # so the image installs the pinned browser and base packages instead of
+        # reaching for the owner's machine.
         f"RUN apt-get update && apt-get install -y --no-install-recommends "
-        f"{BROWSER_PACKAGE}={_text(entry.get(BROWSER_COMPONENT))} "
+        f"{_apt_packages(spec, entry)} "
         f"&& rm -rf /var/lib/apt/lists/*",
         f'USER {_text(spec.get("worker_user"))}',
         f"COPY --chown={_text(spec.get('worker_user'))} managed/ "
@@ -719,6 +822,47 @@ def preflight_tools(tools: Iterable[str] = DEFAULT_TOOLS, *, run: Runner) -> lis
     for tool in names:
         findings.extend(preflight_tool(tool, run=run))
     return findings
+
+
+def preflight_command(argv: Sequence[str], *, run: Runner) -> list[Finding]:
+    """Run one startup command through ``run`` and require it to exit 0 (P3).
+
+    ``run`` is injected (``argv`` -> ``(returncode, output)``) so this module
+    keeps its offline guarantee and imports no ``subprocess``. A non-zero exit
+    -- drift under ``sync-omp --check``, or a missing module -- refuses the
+    worker. Returns every failure; an empty list means the command exited 0.
+    """
+
+    command = tuple(str(part) for part in argv)
+    if not command:
+        return [Finding("startup.invalid", "command", "a startup command must not be empty")]
+    label = " ".join(command)
+    try:
+        result = run(command)
+    except Exception as exc:
+        return [Finding("startup.failed", label, f"'{label}' did not run: {exc}")]
+    if not isinstance(result, tuple) or len(result) != 2:
+        return [
+            Finding("startup.failed", label,
+                    f"'{label}' returned {result!r}, expected (returncode, output)")
+        ]
+    returncode, output = result
+    if type(returncode) is not int:
+        return [
+            Finding("startup.failed", label,
+                    f"'{label}' returned a non-integer status {returncode!r}")
+        ]
+    if returncode != 0:
+        detail = str(output).strip().splitlines()
+        tail = f": {detail[-1]}" if detail else ""
+        return [Finding("startup.failed", label, f"'{label}' exited {returncode}{tail}")]
+    return []
+
+
+def preflight_startup(spec: Mapping[str, Any], *, run: Runner) -> list[Finding]:
+    """Run the spec's startup verification through ``run`` (P3)."""
+
+    return preflight_command(startup_command(spec), run=run)
 
 
 def is_ready(findings: Sequence[Finding]) -> bool:

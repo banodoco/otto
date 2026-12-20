@@ -26,6 +26,9 @@ The proof below covers, for both ``astrid-dev`` and ``otto-dev``:
 
 - the spec is digest-pinned, ``x86_64``/CPU, every component pin is exact, and
   the image installs a pinned ``chromium`` and states the raised host cap;
+- the spec pins ``git-lfs`` as a required base package (F8/P1), the recipe
+  installs it at its pin, and the worker runs ``sync-omp --check`` at startup
+  (P3), with an absent or floating pin and a missing drift check refused;
 - the profile installs twice, identically, and the installed revisions match
   the pin;
 - four separated role bindings with no escalation or wildcard;
@@ -471,6 +474,74 @@ class CommandLine(unittest.TestCase):
         with redirect_stdout(out):
             self.assertEqual(image.main(["render", "--profile", "astrid-dev"]), 0)
         self.assertIn("FROM ", out.getvalue())
+
+
+class BasePackages(unittest.TestCase):
+    """``git-lfs`` is pinned in the spec and installed by the recipe (F8/P1)."""
+
+    def test_git_lfs_is_pinned_exactly(self):
+        packages = spec()["packages"]
+        self.assertIn(image.LFS_PACKAGE, packages)
+        self.assertTrue(image.PACKAGE_PIN.fullmatch(packages[image.LFS_PACKAGE]))
+
+    def test_the_pinned_spec_has_no_package_findings(self):
+        self.assertEqual(image.validate_packages(spec()), [])
+
+    def test_a_missing_package_table_is_refused(self):
+        bad = copy.deepcopy(spec())
+        bad.pop("packages", None)
+        self.assertIn("packages.missing", {f.code for f in image.validate_packages(bad)})
+
+    def test_a_missing_git_lfs_is_refused(self):
+        bad = copy.deepcopy(spec())
+        bad["packages"] = {"curl": "8.5.0"}
+        self.assertIn("packages.lfs_missing", {f.code for f in image.validate_packages(bad)})
+
+    def test_a_floating_package_pin_is_refused(self):
+        bad = copy.deepcopy(spec())
+        bad["packages"][image.LFS_PACKAGE] = "latest"
+        self.assertIn("package.floating", {f.code for f in image.validate_packages(bad)})
+
+    def test_the_recipe_installs_git_lfs_at_its_pin(self):
+        loaded = spec()
+        pin = loaded["packages"][image.LFS_PACKAGE]
+        text = image.render_build(loaded, "astrid-dev")
+        self.assertIn(f"{image.LFS_PACKAGE}={pin}", text)
+        self.assertIn(f'LABEL org.banodoco.astrid.git_lfs_pin="{pin}"', text)
+
+    def test_git_lfs_is_a_preflighted_tool(self):
+        self.assertIn(image.LFS_PACKAGE, image.DEFAULT_TOOLS)
+        real = "git-lfs/3.5.1 (GitHub; linux amd64; go 1.21.5)"
+        self.assertEqual(
+            image.preflight_tools([image.LFS_PACKAGE], run=lambda argv: (0, real)), [])
+
+
+class StartupVerification(unittest.TestCase):
+    """The worker runs ``sync-omp --check`` before it accepts work (P3)."""
+
+    def test_the_spec_pins_the_sync_omp_check(self):
+        self.assertEqual(image.startup_command(spec()), image.SYNC_OMP_COMMAND)
+        self.assertEqual(image.validate_startup(spec()), [])
+
+    def test_a_missing_startup_section_is_refused(self):
+        bad = copy.deepcopy(spec())
+        bad.pop("startup", None)
+        self.assertIn("startup.missing", {f.code for f in image.validate_startup(bad)})
+
+    def test_a_startup_check_without_check_is_refused(self):
+        bad = copy.deepcopy(spec())
+        bad["startup"]["model_routing"] = ["python3", "-m", "otto.runtime.routing", "sync-omp"]
+        self.assertIn("startup.sync_omp_missing", {f.code for f in image.validate_startup(bad)})
+
+    def test_a_clean_check_passes_and_drift_refuses(self):
+        loaded = spec()
+        self.assertEqual(image.preflight_startup(loaded, run=lambda argv: (0, "no drift")), [])
+        drift = image.preflight_startup(loaded, run=lambda argv: (1, "modelRoles.task: (missing)"))
+        self.assertEqual([f.code for f in drift], ["startup.failed"])
+
+    def test_the_recipe_states_the_startup_command(self):
+        text = image.render_build(spec(), "astrid-dev")
+        self.assertIn(" ".join(image.SYNC_OMP_COMMAND), text)
 
 
 if __name__ == "__main__":

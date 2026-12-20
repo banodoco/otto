@@ -55,6 +55,18 @@ refused (`host.cap_invalid`) and one above the planning ceiling is refused
 (`host.cap_exceeded`). The rendered recipe carries
 `LABEL org.banodoco.astrid.browser` and `LABEL org.banodoco.astrid.host_cap`.
 
+## Base packages (F8/P1)
+
+`packages` pins the apt packages every profile installs on top of the browser.
+`git-lfs` is **required**: a worker must hydrate the real LFS objects a task
+references (astrid checkpoints, model archives) rather than commit a pointer
+file, so a missing table is refused (`packages.missing`) and a missing or
+floating `git-lfs` pin is refused (`packages.lfs_missing`,
+`package.floating`). The rendered recipe installs each at its exact pin and
+carries `LABEL org.banodoco.astrid.git_lfs_pin`. `git-lfs` is also a
+preflighted tool, so a worker whose `git-lfs --version` does not identify it is
+refused on the same `tool.version_*` path as `omp` and `uv`.
+
 ## Role bindings
 
 The checklist asks for four separated identities. `roles` in `image.toml`
@@ -78,6 +90,15 @@ master credentials never appear in the image.
   (`workspace.mismatch`);
 - access the task role was not granted (`binding.unassigned`) and a stale
   holder generation (`binding.stale_generation`).
+
+`check_startup` reads files only. The runtime verification a worker runs before
+it accepts work is the `startup.model_routing` command (P3): `sync-omp --check`
+proves the worker's OMP `modelRoles` mirror the routing document (no drift) and
+writes nothing, so a drifted worker refuses work instead of running on a stale
+mirror. `validate_startup` requires exactly that command (`startup.missing`,
+`startup.invalid`, `startup.sync_omp_missing`) and `preflight_startup` runs it
+through an injected runner, refusing a non-zero exit (`startup.failed`). The
+rendered recipe carries `LABEL org.banodoco.astrid.startup_model_routing`.
 
 An empty finding list means the worker may become eligible for work.
 
