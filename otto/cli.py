@@ -25,7 +25,7 @@ def _parser() -> argparse.ArgumentParser:
         epilog=(
             "Commands: new, settings, upgrade, list, check, views generate, skills build, "
             "skills check, skills install, pipeline list, pipeline show, guidance list, guidance show, "
-            "workstreams, wake-role, lanes, schedules, host-profile, agent-test, calibrate, transition, launch, claim, routing, gh read, gh checks, "
+            "workstreams, wake-role, lanes, schedules, adherence, host-profile, agent-test, calibrate, transition, launch, claim, routing, gh read, gh checks, "
             "graph resolve, graph capture."
         ),
     )
@@ -642,6 +642,32 @@ def _parser() -> argparse.ArgumentParser:
                            help="the cadence a running lane inherits when it declares none "
                                 "(default: this workspace's [orchestration] check_in)")
     schedules.add_argument("--json", action="store_true")
+
+    adherence = commands.add_parser(
+        "adherence",
+        help="read the fail-loud per-tick adherence record, read-only",
+        epilog=("Reads the record the supervisor appends to (one line per lane tick) "
+                "and reports, for an independent grid of windows the caller names, "
+                "whether each lane wrote exactly one valid record per window, carries "
+                "the prompt digests the rendered brief produces, and produced a real "
+                "artifact recently enough. A missing, duplicated or gapped (lane, "
+                "window) reads RED; an unreadable record reads UNKNOWN. This verb "
+                "installs nothing, wakes nothing and calls no model."))
+    adherence.add_argument("--record", type=Path, default=None, metavar="PATH",
+                           help="the adherence record (default: control/adherence.jsonl)")
+    adherence.add_argument("--lane", action="append", default=None, metavar="NAME",
+                           help="an expected lane; repeat for each (default: lanes found "
+                                "in the record)")
+    adherence.add_argument("--window-seconds", type=int, default=10800, metavar="SEC",
+                           help="window width in seconds (default: 10800 = the 3h cadence)")
+    adherence.add_argument("--windows", type=int, default=8, metavar="N",
+                           help="how many trailing windows to check (default: 8)")
+    adherence.add_argument("--artifact-windows", type=int, default=2, metavar="N",
+                           help="windows without a new artifact before a lane reads RED "
+                                "(default: 2; 0 disables the check)")
+    adherence.add_argument("--now", default=None, metavar="ISO",
+                           help="the instant to read the grid at (default: now)")
+    adherence.add_argument("--json", action="store_true")
 
     from .host_profile import add_arguments as add_host_profile_arguments
     add_host_profile_arguments(commands)
@@ -2786,6 +2812,71 @@ def _render_derived_schedules(table: dict, default_check_in: str) -> None:
               f"hourly at {minutes} {row['timezone']} — {row['source']}")
 
 
+def _adherence_command(args) -> int:
+    """`otto adherence`: read the per-tick adherence record against a named grid.
+
+    The grid is the caller's: the lanes to expect and the trailing windows to
+    check come from the flags, never from what the record happens to contain —
+    so a window that wrote nothing is a gap, not an absent key. This verb reads
+    the record only: it installs nothing, wakes nothing and calls no model.
+    """
+    from datetime import datetime, timedelta, timezone
+
+    from .adherence import evaluate, read_ticks, window_key, window_start
+
+    record = Path(args.record).expanduser() if args.record else Path("control/adherence.jsonl")
+    window_seconds = args.window_seconds
+    if window_seconds <= 0:
+        print("otto adherence: --window-seconds must be positive", file=sys.stderr)
+        return 2
+    if args.windows <= 0:
+        print("otto adherence: --windows must be positive", file=sys.stderr)
+        return 2
+
+    moment = datetime.now(timezone.utc)
+    if args.now:
+        try:
+            moment = datetime.fromisoformat(str(args.now).replace("Z", "+00:00"))
+        except ValueError as exc:
+            print(f"otto adherence: --now is not a timestamp: {exc}", file=sys.stderr)
+            return 2
+
+    ticks, error = read_ticks(record)
+    latest = window_start(moment, width_seconds=window_seconds)
+    windows = [window_key(latest - timedelta(seconds=window_seconds * step))
+               for step in reversed(range(args.windows))]
+    lanes = args.lane or sorted({tick.lane for tick in ticks if tick.lane})
+
+    report = evaluate(ticks, lanes=lanes, windows=windows,
+                      window_seconds=window_seconds,
+                      artifact_windows=int(args.artifact_windows), now=moment)
+    if error:
+        report["state"] = "UNKNOWN"
+        report["read_error"] = error
+    report["record"] = str(record)
+
+    if args.json:
+        print(json.dumps(report, indent=2, sort_keys=True))
+        return 0 if report["state"] == "GREEN" else 1
+
+    print(f"otto adherence: {report['state']} — {len(lanes)} lane(s), "
+          f"{len(windows)} window(s) of {window_seconds}s (record: {record})")
+    if error:
+        print(f"  unreadable record: {error}")
+    for lane in report["lanes"]:
+        age = lane["artifact_age_windows"]
+        age_text = "no artifact" if age is None else f"artifact age {age} window(s)"
+        print(f"  {lane['lane']}: {lane['state']} — {age_text}")
+        for cell in lane["windows"]:
+            digest = (cell.get("prompt_sha256") or "")[:12]
+            body = (f"model={cell.get('model_id') or '-'} sha256={digest or '-'} "
+                    f"bytes={cell.get('prompt_bytes') if cell.get('prompt_bytes') is not None else '-'}")
+            reason = f" ({cell['reason']})" if cell.get("reason") else ""
+            print(f"    {cell['window']} {cell['state']} "
+                  f"{cell.get('outcome') or '-'} {body}{reason}")
+    return 0 if report["state"] == "GREEN" else 1
+
+
 def _routing_command(args) -> int:
     """`otto routing ...`: inspect and steer the durable model allocation."""
     from .runtime import allocation as allocation_runtime
@@ -3001,6 +3092,8 @@ def main(argv: list[str] | None = None) -> int:
             return run_lanes_command(args)
         if args.command == "schedules":
             return _schedules_command(args)
+        if args.command == "adherence":
+            return _adherence_command(args)
         if args.command == "host-profile":
             from .host_profile import run_host_profile_command
             return run_host_profile_command(args)
