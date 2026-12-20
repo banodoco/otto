@@ -364,6 +364,51 @@ class LegacySchemaAdoptionTests(CheckoutTestCase):
         with self.assertRaisesRegex(ValueError, "kinds cannot be combined with record_kinds"):
             _read_validator(root).declaration()
 
+    def complete(self, name, paths, root, *, organisation=True):
+        """A complete ``otto new`` workspace whose declaration is the legacy pair."""
+        workspace = self.outer / name
+        self.command("new", workspace, "--without-vision")
+        selection = templates.organisation_selection("software")
+        table = "" if not organisation else (
+            f'\n[organisation]\nname = "software"\nversion = "{selection.version}"\n'
+            f'sha256 = "{selection.sha256}"\n')
+        (workspace / "otto.toml").write_text(
+            'version = 1\n\n[workspace]\nname = "%s"\nskill_namespace = "%s-"\n\n'
+            '[check_policies.skill-packages-current]\nallow_missing_output = true\n\n'
+            '[paths]\n%s\n\n'
+            '[[record_kinds]]\nname = "note"\nroot = "%s"\nfiles = ["*.md"]\nreader = "headers"\n\n'
+            '[ids.note]\npolicy = "slug"\nsource = "stem"\n%s'
+            % (name, name, paths, root, table), encoding="utf-8")
+        return workspace
+
+    def test_explicit_schema_takes_the_inherited_relations_with_it(self):
+        # R1.3 (PR #587) P1: composing the organisation's relation kinds beside
+        # an explicit legacy schema left ``has-lane`` naming an undeclared
+        # ``release``, so ``otto check`` failed with "relation has-lane names
+        # unknown record kind 'release'" on a workspace that passed before the
+        # organisation was selected. The defaults are replaced as one unit —
+        # the compact kinds and the relations that run between them.
+        root = self.complete("relations-adopted", 'notes = "notes"', "notes")
+        (root / "notes").mkdir()
+        workspace = load_workspace(root)
+        self.assertEqual([kind.name for kind in workspace.record_kinds], ["note"])
+        self.assertEqual(workspace.relation_kinds, ())
+        self.command("--root", root, "check")
+
+    def test_explicit_schema_owes_every_root_it_names(self):
+        # R1.3 (PR #587) P1: the organisation-supplied folder allowance leaked
+        # into an explicit legacy schema, so a root the schema itself named was
+        # accepted while missing on disk. It is refused, with and without a
+        # selected organisation.
+        for label, organisation in (("adopted", True), ("plain", False)):
+            with self.subTest(organisation=label):
+                root = self.complete(f"root-owed-{label}",
+                                     '"kinds.project" = "missing-dir"', "kinds.project",
+                                     organisation=organisation)
+                with self.assertRaisesRegex(
+                        ValueError, "paths.kinds.project must name a directory"):
+                    _read_validator(root).declaration()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -752,6 +752,18 @@ def organisation_default_kinds(bundle) -> frozenset[str]:
     return frozenset(organisation_declarations(bundle).get("kinds", {}))
 
 
+def organisation_default_relations(bundle) -> frozenset[str]:
+    """Relation kinds an organisation declares as defaults.
+
+    These are the same defaults as the compact kinds and go with them: an
+    explicit legacy schema that drops the kinds must drop the relations too, or
+    a composed relation names a kind the surviving schema does not declare.
+    """
+    declarations = organisation_declarations(bundle).get("relation_kinds", ())
+    return frozenset(entry.get("name") for entry in declarations
+                     if isinstance(entry, dict))
+
+
 def compose_organisation_declarations(data: dict, bundle) -> dict:
     """Layer the selected organisation's declarations beneath the workspace's.
 
@@ -857,27 +869,43 @@ class _Validator:
         return _inside(self.root, self.root / value, source=self.source,
                        key=key, label=label, output=output)
 
-    def compact_kinds(self, data: dict, *, inherited: frozenset[str] = frozenset()) -> dict:
+    def compact_kinds(self, data: dict, *, inherited: frozenset[str] = frozenset(),
+                      inherited_relations: frozenset[str] = frozenset()) -> dict:
         """Expand the compact spelling once, before the existing validators.
 
         Retain authored locations for every derived field. Neither discovery
         nor downstream consumers need a second record or identity model.
 
         ``inherited`` names the compact kinds an organisation's own declaration
-        fragments supply as defaults. Adopting such an organisation while
-        keeping an explicit legacy ``[[record_kinds]]`` + ``[ids.*]`` schema
-        replaces those defaults atomically: the explicit schema wins instead of
-        failing as a mixed dialect. A compact kind the workspace authors itself
-        beside an explicit schema is still refused.
+        fragments supply as defaults, and ``inherited_relations`` the relation
+        kinds supplied beside them. Adopting such an organisation while keeping
+        an explicit legacy ``[[record_kinds]]`` + ``[ids.*]`` schema replaces
+        those defaults as one unit — the compact kinds, the relations that run
+        between them, and the ids and paths derived from them — so the explicit
+        schema stands alone instead of failing as a mixed dialect or leaving a
+        relation that names a kind it does not declare. A compact kind the
+        workspace authors itself beside an explicit schema is still refused.
         """
         if "kinds" not in data:
             return data
         raw = self.table(data["kinds"], ("kinds",))
         explicit = "record_kinds" in data and "ids" in data
         if explicit and set(raw) and set(raw) <= inherited:
-            # Drop the inherited defaults as one unit, with the ids and paths
-            # entries derived from them; the explicit schema stands alone.
-            return {key: value for key, value in data.items() if key != "kinds"}
+            # Drop the inherited defaults as one unit, and stop claiming their
+            # folders: a root the surviving schema names is the workspace's own
+            # and still owes its directory.
+            self._inherited_kind_roots = frozenset()
+            dropped = {key: value for key, value in data.items() if key != "kinds"}
+            relations = dropped.get("relation_kinds")
+            if isinstance(relations, list) and inherited_relations:
+                kept = [entry for entry in relations
+                        if not (isinstance(entry, dict)
+                                and entry.get("name") in inherited_relations)]
+                if kept:
+                    dropped["relation_kinds"] = kept
+                else:
+                    dropped.pop("relation_kinds")
+            return dropped
         for legacy in ("record_kinds", "ids"):
             if legacy in data:
                 self.fail((legacy,), f"kinds cannot be combined with {legacy}")
@@ -1587,6 +1615,7 @@ class _Validator:
         pin = self.pin(data["otto"]) if "otto" in data else None
         organisation, settings = None, MappingProxyType({})
         inherited_kinds: frozenset[str] = frozenset()
+        inherited_relations: frozenset[str] = frozenset()
         declared = data.get("kinds")
         authored_kinds = frozenset(declared) if isinstance(declared, dict) else frozenset()
         self._inherited_kind_roots = frozenset()
@@ -1594,6 +1623,7 @@ class _Validator:
             bundle, settings = self.organisation(data["organisation"], bundle)
             organisation = bundle.selection
             inherited_kinds = organisation_default_kinds(bundle)
+            inherited_relations = organisation_default_relations(bundle)
             # A kind the organisation supplies and the workspace does not author
             # is the organisation's model, not a directory the workspace
             # promised: its folder may be filled later. A workspace that authors
@@ -1605,7 +1635,8 @@ class _Validator:
             # the same effective model a fresh creation writes.
             data = compose_organisation_declarations(data, bundle)
             self.data = data
-        data = self.compact_kinds(data, inherited=inherited_kinds)
+        data = self.compact_kinds(data, inherited=inherited_kinds,
+                                  inherited_relations=inherited_relations)
         kinds = self.records(data.get("record_kinds", []))
         ids = self.ids(data.get("ids", {}), kinds)
         paths, authored = self.paths(data.get("paths", {}), kinds)
