@@ -179,6 +179,11 @@ def write_state(state_path: str | os.PathLike[str], state: StackState) -> None:
     one shared name, and ``fsync`` plus ``os.replace`` make the swap atomic.
     """
 
+    if not isinstance(state.deployment_id, str) or not state.deployment_id.strip():
+        raise StackError(
+            "refusing to write stack state with a blank deployment_id: "
+            f"{state.deployment_id!r}")
+
     path = _canonical(state_path)
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     try:
@@ -303,6 +308,15 @@ class StackProvisioner:
 
         findings = preview.validate(manifest)
         rejections = [f for f in findings if f.severity == "reject"]
+        deployment_id = manifest.get("deployment_id") if isinstance(manifest, Mapping) else None
+        if (not isinstance(deployment_id, str) or not deployment_id.strip()) \
+                and not any(f.field == "deployment_id" for f in rejections):
+            # A blank or non-string identity collapses to "" downstream, which
+            # would hijack unowned provider rows and write a state file that
+            # ``read_state`` refuses to load. Refuse it with the planner's code.
+            rejections.append(preview.Finding(
+                "manifest.missing_field", "deployment_id",
+                "deployment_id must be a non-empty string"))
         if rejections:
             summary = "; ".join(f"{f.code} ({f.field})" for f in rejections)
             raise PlanRefused(

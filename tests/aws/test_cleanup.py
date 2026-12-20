@@ -712,5 +712,45 @@ class ThirdReviewFindings(unittest.TestCase):
             StackState.from_dict(payload)
 
 
+class FourthReviewFindings(unittest.TestCase):
+    """The Lead's third re-review of PR #597 (2026-12-20T10:16Z): a blank or
+    non-string deployment_id must be refused, never normalized to ""."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.state = Path(self.tmp.name) / "stack-state.json"
+
+    def _provider(self) -> SimulatedStack:
+        provider = SimulatedStack()
+        for rid, kind in (("vpc-0abc", "vpc"), ("subnet-1", "subnet"), ("subnet-2", "subnet")):
+            provider.seed(rid, kind, "shared", "aw-dev-0001")
+        # An unowned row whose id the manifest also names: a blank identity would
+        # let ``apply`` reuse it as if this deployment owned it.
+        provider.seed("cluster-aw", "ecs-cluster", "owned", "")
+        return provider
+
+    def test_blank_or_non_string_deployment_id_is_refused(self) -> None:
+        for bad in ("   ", 123, ""):
+            prov = StackProvisioner(self._provider(), self.state, clock=lambda: 1000.0)
+            bad_manifest = manifest()
+            bad_manifest["deployment_id"] = bad
+            with self.assertRaises(PlanRefused, msg=repr(bad)) as caught:
+                prov.plan(bad_manifest)
+            self.assertIn("manifest.missing_field", caught.exception.context["codes"])
+            # apply() refuses on the same plan, and never persists a record that
+            # read_state would later refuse to load.
+            with self.assertRaises(PlanRefused):
+                prov.apply(bad_manifest)
+        self.assertFalse(self.state.exists())
+
+    def test_write_state_refuses_a_blank_deployment_id(self) -> None:
+        state = StackState(deployment_id="   ", fingerprint="f", expires_at=1.0,
+                           expiry_handler="x", resources=(), present=())
+        with self.assertRaises(StackError):
+            provisioner.write_state(self.state, state)
+        self.assertFalse(self.state.exists())
+
+
 if __name__ == "__main__":
     unittest.main()
