@@ -37,11 +37,6 @@ from otto.views import workstream_index_views
 from skills.empty_package import empty_package
 
 PLAN = "guidance/workstreams/plan.md"
-ADOPTION_FRAGMENT = "templates/delivery/declarations.toml"
-
-
-def fragment_text() -> str:
-    return templates.organisation_bundle("software").contents[ADOPTION_FRAGMENT]
 
 
 class CheckoutTestCase(unittest.TestCase):
@@ -319,7 +314,7 @@ class OverlayTests(CheckoutTestCase):
 class LegacySchemaAdoptionTests(CheckoutTestCase):
     """An existing legacy schema adopts ``organisation = "software"``."""
 
-    def adopted(self, extra_kinds="", organisation=True):
+    def adopted(self, extra="", organisation=True):
         root = self.outer / "legacy"
         root.mkdir(exist_ok=True)
         (root / "notes").mkdir(exist_ok=True)
@@ -333,8 +328,8 @@ class LegacySchemaAdoptionTests(CheckoutTestCase):
             '[paths]\nnotes = "notes"\n\n'
             '[[record_kinds]]\nname = "note"\nroot = "notes"\nfiles = ["*.md"]\nreader = "headers"\n\n'
             '[ids.note]\npolicy = "slug"\nsource = "stem"\n'
-            + extra_kinds
-            + "\n" + fragment_text() + table, encoding="utf-8")
+            + extra
+            + "\n" + table, encoding="utf-8")
         return root
 
     def test_explicit_schema_replaces_inherited_compact_defaults_atomically(self):
@@ -350,7 +345,7 @@ class LegacySchemaAdoptionTests(CheckoutTestCase):
                          templates.organisation_selection("software"))
 
     def test_workspace_authored_compact_kinds_still_reject_the_mixed_dialect(self):
-        root = self.adopted(extra_kinds='\n[kinds.extra]\nname = "extras"\nfiles = ["extras/*.md"]\n')
+        root = self.adopted(extra='\n[kinds.extra]\nname = "extras"\nfiles = ["extras/*.md"]\n')
         with self.assertRaisesRegex(ValueError, "kinds cannot be combined with record_kinds"):
             _read_validator(root).declaration()
 
@@ -408,6 +403,37 @@ class LegacySchemaAdoptionTests(CheckoutTestCase):
                 with self.assertRaisesRegex(
                         ValueError, "paths.kinds.project must name a directory"):
                     _read_validator(root).declaration()
+
+    def test_authored_kind_shadowing_a_default_is_still_refused(self):
+        # R1.3 (PR #587) P1: a compact ``[kinds.<name>]`` the workspace writes
+        # itself beside an explicit ``[[record_kinds]]`` schema was dropped
+        # whenever its name happened to match an organisation default
+        # (``release``, ``project``), silently discarding authored policy
+        # instead of refusing the mixed dialect at its line. The atomic
+        # replacement is only for the organisation's *composed* defaults.
+        for label, kind in (
+                ("release", '[kinds.release]\nname = "my-releases"\nfiles = ["my-releases/*.md"]\n'),
+                ("project", '[kinds.project]\nname = "projects"\nfolder = "projects"\n'),
+                ("empty", "[kinds]\n")):
+            with self.subTest(kind=label):
+                root = self.adopted(extra="\n" + kind)
+                with self.assertRaisesRegex(
+                        ValueError, "kinds cannot be combined with record_kinds"):
+                    _read_validator(root).declaration()
+
+    def test_authored_relation_survives_a_default_name_collision(self):
+        # R1.3 (PR #587) P1: replacing the composed defaults also dropped a
+        # ``[[relation_kinds]]`` the workspace authored itself whenever its name
+        # matched a default (``has-lane``), deleting real authored policy. The
+        # workspace's own relation is kept; only the organisation's composed
+        # ``includes-project`` goes.
+        root = self.adopted(extra='\n[[relation_kinds]]\nname = "has-lane"\n'
+                                  'sources = ["note"]\ntargets = ["note"]\nroles = ["owns"]\n')
+        workspace = load_workspace(root)
+        self.assertEqual([relation["name"] for relation in workspace.relation_kinds],
+                         ["has-lane"])
+        self.assertEqual(workspace.relation_kinds[0]["targets"], ("note",))
+        self.assertEqual([kind.name for kind in workspace.record_kinds], ["note"])
 
 
 if __name__ == "__main__":

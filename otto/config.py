@@ -870,7 +870,9 @@ class _Validator:
                        key=key, label=label, output=output)
 
     def compact_kinds(self, data: dict, *, inherited: frozenset[str] = frozenset(),
-                      inherited_relations: frozenset[str] = frozenset()) -> dict:
+                      inherited_relations: frozenset[str] = frozenset(),
+                      authored_schema: bool = False,
+                      authored_relations: frozenset[str] = frozenset()) -> dict:
         """Expand the compact spelling once, before the existing validators.
 
         Retain authored locations for every derived field. Neither discovery
@@ -880,27 +882,34 @@ class _Validator:
         fragments supply as defaults, and ``inherited_relations`` the relation
         kinds supplied beside them. Adopting such an organisation while keeping
         an explicit legacy ``[[record_kinds]]`` + ``[ids.*]`` schema replaces
-        those defaults as one unit — the compact kinds, the relations that run
-        between them, and the ids and paths derived from them — so the explicit
-        schema stands alone instead of failing as a mixed dialect or leaving a
-        relation that names a kind it does not declare. A compact kind the
-        workspace authors itself beside an explicit schema is still refused.
+        those composed defaults as one unit — the compact kinds, the relations
+        that run between them, and the ids and paths derived from them — so the
+        explicit schema stands alone instead of failing as a mixed dialect or
+        leaving a relation that names a kind it does not declare.
+
+        The replacement is exactly for the composed defaults: a workspace that
+        authors a compact ``[kinds]`` of its own beside an explicit schema
+        (``authored_schema``) is still refused, and a relation it authors
+        itself survives even when its name collides with a default.
         """
         if "kinds" not in data:
             return data
         raw = self.table(data["kinds"], ("kinds",))
         explicit = "record_kinds" in data and "ids" in data
-        if explicit and set(raw) and set(raw) <= inherited:
-            # Drop the inherited defaults as one unit, and stop claiming their
-            # folders: a root the surviving schema names is the workspace's own
-            # and still owes its directory.
+        if explicit and set(raw) and not authored_schema:
+            # Every kind here is the organisation's own composed default, not
+            # the workspace's: drop them as one unit, and stop claiming their
+            # folders — a root the surviving schema names is the workspace's own
+            # and still owes its directory. A relation the workspace authored
+            # itself is kept even when its name collides with a default.
             self._inherited_kind_roots = frozenset()
             dropped = {key: value for key, value in data.items() if key != "kinds"}
             relations = dropped.get("relation_kinds")
-            if isinstance(relations, list) and inherited_relations:
+            if isinstance(relations, list):
                 kept = [entry for entry in relations
                         if not (isinstance(entry, dict)
-                                and entry.get("name") in inherited_relations)]
+                                and entry.get("name") in inherited_relations
+                                and entry.get("name") not in authored_relations)]
                 if kept:
                     dropped["relation_kinds"] = kept
                 else:
@@ -1618,6 +1627,15 @@ class _Validator:
         inherited_relations: frozenset[str] = frozenset()
         declared = data.get("kinds")
         authored_kinds = frozenset(declared) if isinstance(declared, dict) else frozenset()
+        # Whether the workspace authored a compact ``[kinds]`` table at all: an
+        # explicit legacy schema replaces the organisation's *composed* defaults
+        # but still refuses a compact kind the workspace writes itself.
+        authored_schema = "kinds" in data
+        declared_relations = data.get("relation_kinds")
+        authored_relations = (
+            frozenset(entry["name"] for entry in declared_relations
+                      if isinstance(entry, dict) and isinstance(entry.get("name"), str))
+            if isinstance(declared_relations, list) else frozenset())
         self._inherited_kind_roots = frozenset()
         if "organisation" in data:
             bundle, settings = self.organisation(data["organisation"], bundle)
@@ -1636,7 +1654,9 @@ class _Validator:
             data = compose_organisation_declarations(data, bundle)
             self.data = data
         data = self.compact_kinds(data, inherited=inherited_kinds,
-                                  inherited_relations=inherited_relations)
+                                  inherited_relations=inherited_relations,
+                                  authored_schema=authored_schema,
+                                  authored_relations=authored_relations)
         kinds = self.records(data.get("record_kinds", []))
         ids = self.ids(data.get("ids", {}), kinds)
         paths, authored = self.paths(data.get("paths", {}), kinds)
