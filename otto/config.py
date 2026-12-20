@@ -24,7 +24,7 @@ import sys
 import tomllib
 from uuid import uuid4
 from types import MappingProxyType, ModuleType
-from typing import Callable, Mapping
+from typing import Callable, Iterable, Mapping
 
 from .boards import DEFAULT_BOARD_TYPES, DEFAULT_ISSUE_TYPES, board_types, issue_types
 from .checks import CheckPolicy
@@ -34,6 +34,7 @@ from .skills import (
     SkillConfig, _checkout_relative_path, _legacy_path, _single_name,
     _validate_generated_header,
 )
+from .repos import REF_PATTERN, RepositoryRegistry
 
 KeyPath = tuple[str | int, ...]
 _NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
@@ -410,6 +411,51 @@ class RuntimeConfig:
     setup_cmd: str | None = None
 
 
+class UnverifiedRuntime(ValueError):
+    """A workspace declared repositories but no runtime to prepare them."""
+
+
+@dataclass(frozen=True)
+class RuntimePreflight:
+    """The facts a controller starts from: the declared repositories and runtime.
+
+    ``repositories`` is the one :class:`~otto.repos.RepositoryRegistry` the
+    workspace declared, so a controller keeps no ``PR_REPOS`` or
+    ``REPOSITORIES`` list of its own; ``require`` refuses an undeclared
+    repository before the controller writes.
+    """
+
+    repositories: RepositoryRegistry
+    runtime: RuntimeConfig
+
+    def require(self, repository: str) -> str:
+        """The exact declared repository, or a refusal — never a guess."""
+
+        return self.repositories.require(repository)
+
+
+def preflight_runtime(workspace: "Workspace",
+                      repositories: Iterable[str] = ()) -> RuntimePreflight:
+    """Verify the declared repositories and runtime before a controller writes.
+
+    Refuses a repository the declaration does not name
+    (:class:`~otto.repos.UnlistedRepository`) and a declared repository set
+    whose ``[runtime].setup_cmd`` is absent (:class:`UnverifiedRuntime`) — the
+    bare-``python3`` fallback this declaration removes. Reads only the
+    workspace's own declaration: no network, no cloud call, no write.
+    """
+
+    registry = workspace.repositories
+    for ref in repositories:
+        registry.require(ref)
+    runtime = workspace.runtime
+    if registry.refs and runtime.setup_cmd is None:
+        raise UnverifiedRuntime(
+            "workspace declares repositories but no runtime.setup_cmd; "
+            "a controller cannot start from an undeclared runtime")
+    return RuntimePreflight(registry, runtime)
+
+
 @dataclass(frozen=True)
 class OrchestrationConfig:
     """How often a lane is expected to check in."""
@@ -448,6 +494,9 @@ class WorkspaceConfig:
     # the work actually runs.
     runtime: RuntimeConfig = field(default_factory=RuntimeConfig)
     orchestration: OrchestrationConfig = field(default_factory=OrchestrationConfig)
+    # The repositories this workspace's fleet spans (WR-1), resolved into the
+    # one registry in ``otto.repos``; empty when the workspace declares none.
+    repositories: RepositoryRegistry = field(default_factory=RepositoryRegistry)
 
     def __post_init__(self):
         if self.issue_inventory is not None:
@@ -541,6 +590,10 @@ class Workspace:
     @property
     def runtime(self) -> RuntimeConfig:
         return self.config.runtime
+
+    @property
+    def repositories(self) -> RepositoryRegistry:
+        return self.config.repositories
 
     @property
     def orchestration(self) -> OrchestrationConfig:
@@ -1471,7 +1524,7 @@ class _Validator:
             "version", "otto", "workspace", "paths", "ids", "record_kinds", "kinds",
             "relation_kinds", "adapters", "checks", "views", "transitions", "skills", "link_anchors",
             "issues", "boards", "check_policies", "guidance", "delivery", "dispatch", "organisation",
-            "runtime", "orchestration"},
+            "runtime", "orchestration", "repos"},
             ("version", "workspace"))
         if type(data["version"]) is not int:
             self.fail(("version",), "version must be an integer")
@@ -1534,9 +1587,48 @@ class _Validator:
                                  runtime=self.runtime_declaration(data.get("runtime", {})),
                                  orchestration=self.orchestration_declaration(
                                      data.get("orchestration", {})),
+                                 repositories=self.repos_declaration(data.get("repos")),
                                  dispatch=self.dispatch_registration(data["dispatch"], transitions)
                                  if "dispatch" in data else None)
         return config, authored, adapter_path
+
+    def repos_declaration(self, raw) -> RepositoryRegistry:
+        """Read the optional ``repos`` / ``[[repos]]`` declaration into one registry.
+
+        A workspace declares the repositories its fleet spans once — as bare
+        ``owner/name`` strings or as ``[[repos]]`` tables carrying ``ref`` — and
+        every controller, relay and driver reads that declaration instead of
+        hardcoding its own list. The grammar and the refusal are
+        :mod:`otto.repos`'s: the validated entries resolve into its one
+        ``RepositoryRegistry``, so there is no second list to drift, and an
+        undeclared repository is refused by ``RepositoryRegistry.require`` at
+        the point a controller acts, never guessed. A workspace that declares
+        nothing keeps today's behaviour.
+        """
+
+        key = ("repos",)
+        if raw is None:
+            return RepositoryRegistry()
+        if not isinstance(raw, list):
+            self.fail(key, "repos must be an array of repositories")
+        if not raw:
+            self.fail(key, "repos must name at least one repository")
+        refs: list[str] = []
+        for index, entry in enumerate(raw):
+            location = key + (index,)
+            if isinstance(entry, Mapping):
+                table = self.table(entry, location, {"ref"}, ("ref",))
+                value, location = table["ref"], location + ("ref",)
+            else:
+                value = entry
+            ref = self.string(value, location)
+            if not REF_PATTERN.fullmatch(ref):
+                self.fail(location,
+                          f"invalid repository ref {ref!r}; expected owner/name")
+            if ref in refs:
+                self.fail(location, f"duplicate repository {ref!r}")
+            refs.append(ref)
+        return RepositoryRegistry(tuple(refs))
 
     def runtime_declaration(self, raw) -> RuntimeConfig:
         """Read the optional declarative ``[runtime]`` block.
