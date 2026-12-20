@@ -238,6 +238,13 @@ class ContractSurfaceTests(unittest.TestCase):
         self.assertIn("refused [base-not-allowlisted]",
                       render_decision(verify(decision(allowlist=["release/1"]))))
 
+    def test_an_unreadable_verdict_renders_without_naming_a_request(self):
+        verdict = verify(["not", "a", "mapping"])
+        self.assertEqual(verdict["reason"], UNREADABLE_DECISION)
+        self.assertEqual(render_decision(verdict),
+                         f"refused [{UNREADABLE_DECISION}]: the request\n"
+                         f"  {verdict['detail']}\n")
+
     def test_the_exported_schema_pins_the_broker_authority(self):
         schema = decision_schema()
         self.assertEqual(schema["properties"]["decided_by"], {"const": "broker"})

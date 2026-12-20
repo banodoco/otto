@@ -258,8 +258,14 @@ def decision_schema() -> dict:
 
 
 def _refused(reason: str, detail: str, request=None) -> dict:
-    """One refusal, carrying the fixed word and the sentence that explains it."""
-    verdict = {"ok": False, "reason": reason, "detail": detail, "reasons": [detail]}
+    """One refusal, carrying the fixed word and the sentence that explains it.
+
+    Every key the admitted verdict carries is present here too - ``None`` when
+    the decision was too malformed to name the actor - so a reader never has to
+    branch on which kind of verdict it holds.
+    """
+    verdict = {"ok": False, "reason": reason, "detail": detail, "reasons": [detail],
+               "action": None, "role": None, "repository": None, "base": None, "owner": None}
     if request is not None:
         verdict.update(action=request["action"], role=request["role"],
                        repository=request["repository"], base=request["base"],
@@ -351,7 +357,10 @@ def verify(decision) -> dict:
 
 def render_decision(verdict: Mapping) -> str:
     """Render a verdict as deterministic text: the action, then the refusal."""
-    head = f"{verdict['role']} {verdict['action']} on {verdict['repository']}@{verdict['base']}"
+    named = (verdict.get("role") and verdict.get("action")
+             and verdict.get("repository") and verdict.get("base"))
+    head = (f"{verdict['role']} {verdict['action']} on "
+            f"{verdict['repository']}@{verdict['base']}") if named else "the request"
     if verdict["ok"]:
         return f"admitted: {head} (owner {verdict['owner']})\n"
     return f"refused [{verdict['reason']}]: {head}\n  {verdict['detail']}\n"
