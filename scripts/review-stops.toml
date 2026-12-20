@@ -69,3 +69,4 @@
 # decision (SC-D4 in its inputs.md) -- so it is declared exempt until the owner
 # records the agreed stops.
 "structured-sense-checks" = { stops = [] }
+"actor-agenda" = { stops = ["RS1", "R"], routes = ["S", "S"], counters = false }
