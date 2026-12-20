@@ -70,3 +70,4 @@
 # records the agreed stops.
 "structured-sense-checks" = { stops = [] }
 "actor-agenda" = { stops = ["RS1", "R"], routes = ["S", "S"], counters = false }
+"momentum-and-stall-visibility" = { stops = ["RS1", "R"], routes = ["S", "S"], counters = false }
