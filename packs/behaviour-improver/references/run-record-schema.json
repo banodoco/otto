@@ -1,0 +1,253 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "packs/behaviour-improver/references/run-record-schema.json",
+  "title": "Behaviour-improver Run record (provisional)",
+  "description": "One dated run of the behaviour-improver loop: the grounded grades for every live Lead and Orchestrator, at most three interventions each carrying one pre-registered mechanical GitHub product metric and its baseline, the durable verification of those interventions, and the meta lessons a later run may act on. Provisional: additionalProperties stays true while the pack is authored, so a run may add fields it has not yet ratified without editing this file.",
+  "type": "object",
+  "additionalProperties": true,
+  "required": ["run_id", "timestamp_utc", "role_grades", "interventions", "verification"],
+  "properties": {
+    "run_id": {
+      "type": "string",
+      "description": "Stable run identifier, e.g. 2026-12-20-run-001."
+    },
+    "timestamp_utc": {
+      "type": "string",
+      "description": "UTC timestamp the run was written, RFC 3339."
+    },
+    "window": {
+      "type": "string",
+      "description": "The evidence window the grades cover, e.g. 24h."
+    },
+    "wave_pattern": {
+      "type": "string",
+      "description": "The harvest/grading wave pattern used, and the date it was true. A current harness environment fact, not permanent doctrine."
+    },
+    "sample": {
+      "type": "object",
+      "additionalProperties": true,
+      "description": "What the run actually read, so a reader can tell a trend from a three-comment accident.",
+      "properties": {
+        "comments_read": { "type": "integer", "minimum": 0 },
+        "roles_grounded": { "type": "integer", "minimum": 0 },
+        "documents_resolved": { "type": "boolean" }
+      }
+    },
+    "role_grades": {
+      "type": "array",
+      "description": "One grounded grade per live Lead and Orchestrator.",
+      "items": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": ["role", "grade", "evidence"],
+        "properties": {
+          "role": { "type": "string", "description": "The role identity, e.g. otto-lead." },
+          "kind": {
+            "type": "string",
+            "enum": ["lead", "orchestrator"],
+            "description": "Which rubric, the Lead six boxes or the Orchestrator six boxes, was applied."
+          },
+          "grade": {
+            "type": "string",
+            "description": "One letter A-F, optionally with + or -.",
+            "pattern": "^[A-F][+-]?$"
+          },
+          "evidence": {
+            "type": "string",
+            "description": "The single piece of machine evidence that decided the band."
+          },
+          "root_cause": {
+            "type": "string",
+            "description": "The root cause behind the grade, if any."
+          },
+          "side": {
+            "type": "string",
+            "enum": ["behaviour", "environment", "authority", "none"],
+            "description": "The environment-versus-behaviour split for the miss."
+          },
+          "soft_signals": {
+            "type": "array",
+            "description": "The four soft signals present, if any.",
+            "items": {
+              "type": "string",
+              "enum": [
+                "two-roles-same-miss",
+                "repeat-after-inform",
+                "post-compaction-amnesia",
+                "capability-ceiling"
+              ]
+            }
+          },
+          "grounded": {
+            "type": "boolean",
+            "description": "Whether the rendered role and workstream documents were read before grading."
+          },
+          "north_star": {
+            "type": "string",
+            "description": "The lane's North Star: the one outcome the lane's accepted brief names, quoted from the brief."
+          },
+          "north_star_aligned": {
+            "type": "boolean",
+            "description": "Whether the role's behaviour in the window advanced that lane's North Star."
+          }
+        }
+      }
+    },
+    "interventions": {
+      "type": "array",
+      "description": "At most three interventions per run; a fourth cause is recorded as deferred, never as a fourth intervention.",
+      "maxItems": 3,
+      "items": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": ["id", "root_cause", "action_type", "mechanical_metric", "baseline", "receipt"],
+        "properties": {
+          "id": { "type": "string", "description": "Intervention identifier, e.g. RUN-001-1." },
+          "root_cause": {
+            "type": "string",
+            "description": "The root cause this intervention answers, from the Run record's graded causes."
+          },
+          "action_type": {
+            "type": "string",
+            "description": "The closed outcome vocabulary from the Root-Cause x Intervention matrix.",
+            "enum": [
+              "fix-one-home",
+              "inform-on-board",
+              "restart-session",
+              "fix-tool",
+              "fix-harness",
+              "unblock-input",
+              "upgrade-route",
+              "escalate-owner",
+              "no-op"
+            ]
+          },
+          "mechanical_metric": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "One mechanical, GitHub-observed product metric. Never an LLM grade and never a self-report.",
+            "required": ["name", "source", "direction"],
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "The metric, e.g. merged_pull_requests, gates_passed, stall_hours, bare_claim_count."
+              },
+              "source": {
+                "type": "string",
+                "description": "The GitHub observation the metric is read from, the same one the baseline came from."
+              },
+              "direction": {
+                "type": "string",
+                "enum": ["up", "down"],
+                "description": "The direction that counts as improvement."
+              },
+              "baseline_value": {
+                "type": ["number", "string", "null"],
+                "description": "The value read before the intervention."
+              },
+              "observed_value": {
+                "type": ["number", "string", "null"],
+                "description": "The value read at verification; null while pending."
+              },
+              "could_move_if_idle": {
+                "type": "string",
+                "description": "One sentence stating why this metric could still move if the intervention did nothing, so the Goodhart trap is refused explicitly."
+              }
+            }
+          },
+          "baseline": {
+            "type": ["number", "string"],
+            "description": "The pre-registered baseline for the mechanical metric, read before any change."
+          },
+          "cost_note": {
+            "type": "string",
+            "description": "Required for upgrade-route: what the route raise costs in money and time."
+          },
+          "receipt": {
+            "type": "string",
+            "description": "What the intervention changed and where: pull request, commit, board message or record."
+          },
+          "deferred": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "Set when a ranked cause beyond the three-slot cap is recorded rather than acted on.",
+            "properties": {
+              "reason": { "type": "string" }
+            }
+          },
+          "verification": { "$ref": "#/$defs/verification" }
+        }
+      }
+    },
+    "verification": { "$ref": "#/$defs/verification" },
+    "meta_lessons": {
+      "type": "array",
+      "description": "Lessons a later run may act on. A lesson becomes a reviewed edit to this pack only after the same miss recurs across two or more runs.",
+      "items": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": ["lesson", "evidence"],
+        "properties": {
+          "lesson": { "type": "string" },
+          "evidence": { "type": "string" },
+          "runs": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "The run ids that showed the same miss."
+          },
+          "status": {
+            "type": "string",
+            "enum": ["recorded", "proposed", "landed"]
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "verification": {
+      "type": "object",
+      "additionalProperties": true,
+      "description": "The durable verification entry: due on a real scheduler at +3h or N role actions, whichever is later, and judged on the mechanical delta before any grade.",
+      "required": ["due_after", "status", "metric_deltas", "outcome"],
+      "properties": {
+        "due_after": {
+          "type": "string",
+          "description": "The durable trigger, e.g. +3h or 20 role actions, whichever is later."
+        },
+        "scheduler": {
+          "type": "string",
+          "description": "The real scheduler that owns the trigger: otto schedule, launchd or personal-relay. Never a session-only timer."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "verified", "missed"],
+          "description": "pending until the trigger runs; missed is a failed state, not a neutral one."
+        },
+        "metric_deltas": {
+          "type": "array",
+          "description": "The mechanical deltas, read before any grade.",
+          "items": {
+            "type": "object",
+            "additionalProperties": true,
+            "properties": {
+              "intervention_id": { "type": "string" },
+              "metric": { "type": "string" },
+              "baseline": { "type": ["number", "string", "null"] },
+              "observed": { "type": ["number", "string", "null"] },
+              "delta": { "type": ["number", "string", "null"] }
+            }
+          }
+        },
+        "outcome": {
+          "type": ["string", "null"],
+          "enum": ["improved", "no-effect", "inconclusive", "regressed", "verify-missed", null],
+          "description": "The mechanical-delta verdict. Null while status is pending; verify-missed is a failed state."
+        },
+        "restart_or_escalate": {
+          "type": "string",
+          "description": "The branch taken for no-effect, regressed, inconclusive or verify-missed."
+        }
+      }
+    }
+  }
+}
