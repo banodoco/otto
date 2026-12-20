@@ -6,7 +6,7 @@
 
 **Status:** active
 
-**Owner:** boards-hosts-orchestrator
+**Owner:** `boards-hosts-manager`, the boards-and-hosts lane's dispatcher, under `boards-hosts-orchestrator`
 
 **Estimate:** One read-only pilot first. Size the remaining work from the mismatches it finds.
 
