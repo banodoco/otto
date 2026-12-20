@@ -49,7 +49,7 @@ The decision this round is the **sweet-spot architecture** validated with an Ast
 
 ## Sequence and readiness
 
-WR-1 → RS1 → {WR-2, WR-3, WR-4} → R. WR-1 is the declaration every other card reads, so it goes first and RS1 reviews its contract before anything consumes it. WR-3 and WR-4 are independent after RS1; WR-2 is the ordering- and concurrency-sensitive card and can run beside them but not before the declaration it names, and WR-4's custody-timeout check consumes the WR-2 ref, so it integrates after that ref exists. R is the final review before integration. The critical path is WR-1 → RS1 → WR-2 → R. Integration requires the lane's launch and a recorded holder per card. See the [cards and checks](tasks.md).
+WR-1 → RS1 → WR-2 → R, with WR-3 in parallel from the start. WR-1 is the declaration every other card reads, so it goes first and RS1 reviews its contract before anything consumes it. WR-3 is the review-budget guard and its manifest-driven discovery in `scripts/check_review_limits.py` — disjoint from the repository/runtime declaration — so it is independent of RS1 and runs at once, beside WR-1 and WR-2. WR-2 is the ordering- and concurrency-sensitive card and can run beside WR-3 but not before the declaration it names, and WR-4's custody-timeout check consumes the WR-2 ref, so WR-4 runs beside WR-2 after RS1 and integrates after that ref exists. R is the final review before integration and depends on WR-2, WR-3 and WR-4. The critical path is WR-1 → RS1 → WR-2 → R; WR-3 and WR-4 do not hold R. Integration requires the lane's launch and a recorded holder per card. See the [cards and checks](tasks.md).
 
 ## Interfaces and handoff
 
