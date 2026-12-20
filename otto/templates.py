@@ -62,6 +62,12 @@ PACKAGE_ROOT = _resource_root(Path(__file__))
 COMMON = ("plan.md", "inputs.md", "tasks.md")
 NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 TASK_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9]*(?:[.-][A-Za-z0-9]+)*")
+#: The neutral, inert allocation example every fresh workspace receives beside
+#: its routing file. Otto's readers only ever load ``model-allocation.yaml``, so
+#: this example changes nothing until a workspace copies it to that name:
+#: packaging and ``otto new``/``setup``/``upgrade`` can hand it out without ever
+#: activating a rail policy, and Otto Dev's Codex-first policy is never shipped.
+ALLOCATION_EXAMPLE = "model-allocation.example.yaml"
 
 
 @dataclass(frozen=True)
@@ -1415,7 +1421,8 @@ _HISTORICAL_ENTRIES = MappingProxyType({("projects", "1"): _PROJECTS_V1,
                                         ("hub", "1"): _HUB_V1})
 _STARTER_ROOT = Path(__file__).resolve().parent / "starter"
 _BASE_PATHS = (".gitignore", "otto.toml", "README.md", "agent/start.md",
-               "agent/stand-up.md", "gaps/templates/gap.md", "vision.md")
+               "agent/stand-up.md", ALLOCATION_EXAMPLE,
+               "gaps/templates/gap.md", "vision.md")
 _VISION_PATHS = (
     ("subject.md", "vision/templates/subject.md"),
     ("aspiration.md", "vision/templates/aspiration.md"),
@@ -1560,6 +1567,7 @@ def starter_files(*, vision: bool = True, package_root: Path = PACKAGE_ROOT,
     files = {path.relative_to(starter).as_posix(): path.read_bytes()
              for path in sorted(starter.rglob("*"))
              if path.is_file() and "__pycache__" not in path.parts and path.suffix != ".pyc"}
+    # Starter resources include the inert allocation example by their own glob.
     _select_vision(files, vision, package_root, projects=True)
     return MappingProxyType(files)
 
@@ -1607,6 +1615,15 @@ def _select_vision(files: dict[str, bytes], vision: bool, package_root: Path, *,
         change("agent-tests/cases/start-here.md",
                "Read the workspace README, then its vision and the relevant project.",
                "Read the workspace README and the relevant project.")
+
+
+def allocation_example() -> bytes:
+    """The packaged neutral sidecar example, exactly as shipped.
+
+    It lives in the starter tree, so ``otto new`` writes it from ``_BASE_PATHS``
+    and this accessor feeds ``otto setup``/``otto upgrade`` the same bytes.
+    """
+    return (_STARTER_ROOT / ALLOCATION_EXAMPLE).read_bytes()
 
 
 def workspace_files(selection: OrganisationSelection | None, *, vision: bool = True) -> dict[str, bytes]:

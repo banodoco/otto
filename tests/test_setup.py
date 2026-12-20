@@ -217,6 +217,41 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(json.loads(out)["status"], "refused")
         self.assertEqual(self.snapshot(root), changed)
 
+    def test_setup_supplies_the_inert_example_once_and_preserves_local_edits(self):
+        from otto.templates import allocation_example
+        root = self.populated()
+        example = root / "model-allocation.example.yaml"
+        args = ("--root", root, "setup", "--repo-root", root, "--owner", "README.md",
+                "--intake", "agent/triage.md", "--candidate")
+        # `otto new` already supplied it, so adoption leaves it alone.
+        self.assertEqual(example.read_bytes(), allocation_example())
+        # An edited copy is never observed, hashed or rewritten: it is absent
+        # from the effects entirely, so no preview can replace it.
+        example.write_bytes(b"# local rails only\n")
+        preview = json.loads(self.ok(*args))
+        self.assertEqual([effect["path"] for effect in preview["effects"]],
+                         [".github/ISSUE_TEMPLATE/intake.md"])
+        self.ok(*args, "--apply", preview["preview_id"])
+        self.assertEqual(example.read_bytes(), b"# local rails only\n")
+
+    def test_setup_hands_a_workspace_without_the_example_the_exact_packaged_bytes(self):
+        from otto.templates import allocation_example
+        root = self.populated()
+        example = root / "model-allocation.example.yaml"
+        example.unlink()
+        args = ("--root", root, "setup", "--repo-root", root, "--owner", "README.md",
+                "--intake", "agent/triage.md", "--candidate")
+        preview = json.loads(self.ok(*args))
+        states = {effect["path"]: effect["state"] for effect in preview["effects"]}
+        self.assertEqual(states["model-allocation.example.yaml"], "create")
+        result = json.loads(self.ok(*args, "--apply", preview["preview_id"]))
+        self.assertEqual(result["status"], "applied")
+        self.assertEqual(example.read_bytes(), allocation_example())
+        # Supplied once: the next adoption pass finds nothing to write.
+        again = json.loads(self.ok(*args))
+        self.assertEqual([effect["path"] for effect in again["effects"]],
+                         [".github/ISSUE_TEMPLATE/intake.md"])
+
     def test_protected_setup_paths_never_open_and_ordinary_preservation(self):
         import builtins
         import os
