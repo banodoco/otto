@@ -42,8 +42,9 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-from otto import wake
+from otto import boards, wake
 from otto.hosts import worker_checkpoint, worker_health
+from otto.runtime import launch as launch_runtime, schedules
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = "banodoco/otto"
@@ -931,6 +932,381 @@ class CommandTests(unittest.TestCase):
         source = (ROOT / "otto" / "wake.py").read_text(encoding="utf-8")
         self.assertNotIn("from driver import", source.split("def load_ec2_task_driver")[0])
 
+
+# --------------------------------------------------------------------------- #
+# WR-6: a board message launches a fresh session (headless reachability)
+# --------------------------------------------------------------------------- #
+
+MAILBOX = "runtime-and-allocation-orchestrator"
+BOARD = f"{REPO}#590"
+RUN = "otto-organisations-2026-12"
+BINDING = "lane:runtime-and-allocation/orchestrator"
+
+
+def route_row(**overrides):
+    row = {"role": "orchestrator", "run": RUN, "binding_id": BINDING, "generation": 1,
+           "session": MAILBOX, "board": BOARD, "trusted": ["otto-lead"]}
+    row.update(overrides)
+    return row
+
+
+def board_message(message_id="req-1", *, message_type="REQUEST", run=RUN,
+                  to_role="orchestrator", to_session=MAILBOX,
+                  body="work the next card"):
+    return boards.format_message(boards.BoardMessage(
+        run=run, message_id=message_id, from_role="otto-lead", to_role=to_role,
+        message_type=message_type, reply_to=None, body=body,
+        from_session="otto-lead-mailbox", to_session=to_session))
+
+
+class BoardReader:
+    """The conditional reader ``watch_board`` drives: one issue, its comments."""
+
+    def __init__(self, comments):
+        self.comments = list(comments)
+        self.stats = {"requests": 0, "cache_hits": 0, "cache_misses": 0}
+
+    def get_issue(self, repository, number):
+        return {"comments": len(self.comments), "body": ""}
+
+    def get_comments_page(self, repository, number, page):
+        if page != 1:
+            return []
+        return [
+            {"id": index, "body": entry["body"],
+             "user": {"login": entry["author"]},
+             "html_url": f"https://github.com/{repository}/issues/{number}"
+                         f"#issuecomment-{index}",
+             "created_at": "2026-12-20T00:00:00Z",
+             "updated_at": "2026-12-20T00:00:00Z"}
+            for index, entry in enumerate(self.comments, start=1)]
+
+
+class FakeJobs:
+    """An injected observation of the fleet: one running job id, one state."""
+
+    def __init__(self, running=None, default_state=wake.JOB_ABSENT):
+        self.running = running
+        self.default_state = default_state
+        self.asked = []
+
+    def running_job(self, route):
+        return self.running
+
+    def job_state(self, job_id):
+        self.asked.append(job_id)
+        return self.default_state
+
+
+class FakeBackend:
+    """The ``AwsEc2Backend`` seam: its own job id, and a recorded submission."""
+
+    def __init__(self, outcome=None):
+        self.real = launch_runtime.AwsEc2Backend({"instance_id": "i-0123456789abcdef0"})
+        self.outcome = outcome
+        self.submitted = []
+
+    def job_id(self, request):
+        return self.real.job_id(request)
+
+    def deliver(self, request):
+        self.submitted.append(request)
+        if self.outcome is not None:
+            return self.outcome
+        return launch_runtime.DeliveryOutcome(
+            "aws-ec2", "delivered", detail="brief submitted as one bounded fleet job",
+            identity={"job_id": self.job_id(request)})
+
+
+def brief_renderer(brief="role orchestrator\n\nwork the next card\n", **overrides):
+    def render(request):
+        result = {"ok": True, "brief": brief, "model": "test-model",
+                  "brief_sha256": "0" * 64, "reasons": [], "layers": {"role": "orchestrator"}}
+        result.update(overrides)
+        return result
+    return render
+
+
+def adapter(temporary, *, jobs=None, backend=None, routes=None, row=None, render=None,
+            state_dir=None):
+    return wake.LaunchOnWake(
+        route=wake.WakeRoute.from_route(row if row is not None else route_row()),
+        workspace=temporary, renderer=render or brief_renderer(),
+        jobs=FakeJobs() if jobs is None else jobs,
+        backend=backend or FakeBackend(), routes=routes,
+        state_dir=state_dir if state_dir is not None else Path(temporary) / "launch")
+
+
+def comment(comment_id=7, *, logical_id="req-1", digest="d" * 64, body="work the next card"):
+    message = boards.parse_message(board_message(message_id=logical_id, body=body))
+    return boards.ClassifiedComment(comment_id, 590, "otto-lead", None, boards.ACTIONABLE,
+                                    "REQUEST addressed to this recipient", digest, body,
+                                    message)
+
+
+LANE_BRIEF = '''# Runtime and allocation
+
+**State:** running - launched 20 December 2026
+
+```otto-schedule
+role = "orchestrator"
+run = "otto-organisations-2026-12"
+binding_id = "lane:runtime-and-allocation/orchestrator"
+generation = 1
+session = "runtime-and-allocation-orchestrator"
+timezone = "UTC"
+due_minutes = [0]
+scope = "lane"
+resource_policy = "standard"
+board = "banodoco/otto#590"
+trusted = ["otto-lead"]
+```
+'''
+
+
+class WakeRouteTests(unittest.TestCase):
+    def test_a_route_names_a_mailbox_label_and_never_an_instance_id(self):
+        with self.assertRaises(wake.WakeRefused) as caught:
+            wake.WakeRoute.from_route(route_row(session="i-0a04cbb936d0732fe"))
+        self.assertIn("mailbox label", str(caught.exception))
+        parsed = wake.WakeRoute.from_route(route_row())
+        self.assertEqual(parsed.session, MAILBOX)
+        self.assertEqual(parsed.identity, (BINDING, 1, MAILBOX))
+        self.assertNotIn("i-0", json.dumps(parsed.to_dict()))
+
+    def test_a_real_derive_routes_row_is_a_valid_route(self):
+        routes = schedules.derive_routes([("dev/releases/brief.md", LANE_BRIEF)],
+                                         default_check_in="3h")
+        self.assertEqual(len(routes["routes"]), 1)
+        parsed = wake.WakeRoute.from_route(routes["routes"][0])
+        self.assertEqual(parsed.identity, (BINDING, 1, MAILBOX))
+        self.assertEqual((parsed.repository, parsed.issue), (REPO, 590))
+        self.assertEqual(parsed.trusted, ("otto-lead",))
+        self.assertTrue(parsed.wake)
+        # A projection round-trips: the adapter reads nothing the row does not carry.
+        self.assertEqual(wake.WakeRoute.from_route(parsed.to_dict()), parsed)
+
+    def test_a_route_refuses_a_field_the_adapter_does_not_read(self):
+        for field in ("instance_id", "native_id", "secret_id"):
+            with self.subTest(field=field):
+                with self.assertRaises(wake.WakeRefused) as caught:
+                    wake.WakeRoute.from_route(route_row(**{field: "i-0123456789abcdef0"}))
+                self.assertIn("no field this adapter reads", str(caught.exception))
+
+    def test_a_route_missing_a_field_refuses_rather_than_defaulting(self):
+        for missing in ("role", "run", "binding_id", "generation", "session", "board"):
+            with self.subTest(missing=missing):
+                row = route_row()
+                row.pop(missing)
+                with self.assertRaises(wake.WakeRefused) as caught:
+                    wake.WakeRoute.from_route(row)
+                self.assertIn(missing, str(caught.exception))
+
+    def test_a_wake_eligible_route_needs_a_trusted_author(self):
+        with self.assertRaises(wake.WakeRefused) as caught:
+            wake.WakeRoute.from_route(route_row(trusted=[]))
+        self.assertIn("allowlist is not a permit", str(caught.exception))
+        self.assertFalse(wake.WakeRoute.from_route(route_row(trusted=[], wake=False)).wake)
+
+    def test_a_route_board_must_be_one_owner_repo_issue(self):
+        for board in ("", "banodoco/otto", "banodoco/otto#0", "otto#590"):
+            with self.subTest(board=board):
+                with self.assertRaises(wake.WakeRefused):
+                    wake.WakeRoute.from_route(route_row(board=board))
+        parsed = wake.WakeRoute.from_route(route_row())
+        self.assertEqual((parsed.repository, parsed.issue), (REPO, 590))
+
+
+class LaunchOnWakeTests(unittest.TestCase):
+    def test_one_trusted_request_mints_one_appointment_and_one_job_id(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            backend = FakeBackend()
+            adapter_ = adapter(temporary, backend=backend)
+            outcome = adapter_.deliver_one(comment())
+            self.assertEqual(outcome.status, "woken")
+            self.assertEqual(len(backend.submitted), 1)
+            appointment_id = adapter_.appointment_id("req-1", "d" * 64)
+            self.assertTrue(outcome.receipt)
+            self.assertEqual(outcome.receipt, adapter_.job_id("req-1", "d" * 64))
+            stored = launch_runtime.AppointmentStore(Path(temporary) / "launch").get(
+                appointment_id)
+            self.assertIsNotNone(stored)
+            self.assertEqual(stored.role, "orchestrator")
+            self.assertEqual(stored.target, BINDING)
+            # The job id is the backend's own derivation from that appointment.
+            request = launch_runtime.LaunchRequest(
+                appointment=stored, text="", brief="", workspace_root=temporary)
+            self.assertEqual(outcome.receipt, backend.real.job_id(request))
+
+    def test_the_appointment_is_derived_from_the_message_and_not_from_a_clock(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            adapter_ = adapter(temporary)
+            self.assertEqual(adapter_.appointment_id("req-1", "d" * 64),
+                             adapter_.appointment_id("req-1", "d" * 64))
+            self.assertNotEqual(adapter_.appointment_id("req-1", "d" * 64),
+                                adapter_.appointment_id("req-2", "d" * 64))
+            self.assertNotEqual(adapter_.appointment_id("req-1", "d" * 64),
+                                adapter_.appointment_id("req-1", "e" * 64))
+
+    def test_a_replay_returns_the_same_id_and_launches_nothing_again(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            backend = FakeBackend()
+            jobs = FakeJobs(default_state=wake.JOB_RUNNING)
+            adapter_ = adapter(temporary, backend=backend, jobs=jobs)
+            first = adapter_.deliver_one(comment())
+            second = adapter_.deliver_one(comment())
+            self.assertEqual(first.receipt, second.receipt)
+            self.assertEqual(first.status, second.status)
+            self.assertEqual(len(backend.submitted), 1)
+
+    def test_a_message_during_a_running_job_is_queued_on_it(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            backend = FakeBackend()
+            adapter_ = adapter(temporary, backend=backend, jobs=FakeJobs(running="job-77"))
+            outcome = adapter_.deliver_one(comment())
+            self.assertEqual((outcome.status, outcome.receipt), ("queued", "job-77"))
+            self.assertEqual(backend.submitted, [])
+
+    def test_an_unknown_job_state_blocks_and_names_the_next_mover(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            backend = FakeBackend()
+            adapter_ = adapter(temporary, backend=backend,
+                               jobs=FakeJobs(running=wake.JOB_UNKNOWN))
+            outcome = adapter_.deliver_one(comment())
+            self.assertEqual(outcome.status, "unknown")
+            self.assertIn(wake.NEXT_MOVER, outcome.reason)
+            self.assertEqual(backend.submitted, [])
+
+    def test_the_default_with_no_fleet_observation_refuses_to_start_a_holder(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            backend = FakeBackend()
+            adapter_ = wake.LaunchOnWake(
+                route=wake.WakeRoute.from_route(route_row()),
+                workspace=temporary, renderer=brief_renderer(), jobs=None,
+                backend=backend, state_dir=Path(temporary) / "launch")
+            outcome = adapter_.deliver_one(comment())
+            self.assertEqual(outcome.status, "unknown")
+            self.assertEqual(backend.submitted, [])
+            self.assertEqual(wake.UnobservedJobs().running_job(adapter_.route),
+                             wake.JOB_UNKNOWN)
+
+    def test_a_route_paused_mid_batch_launches_nothing(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            backend = FakeBackend()
+            stopped = adapter(temporary, backend=backend,
+                              routes=lambda: {"version": 1, "routes": []})
+            outcome = stopped.deliver_one(comment())
+            self.assertEqual(outcome.status, "refused")
+            self.assertIn("not wake-eligible", outcome.reason)
+            self.assertEqual(backend.submitted, [])
+            dormant = adapter(temporary, backend=FakeBackend(),
+                              row=route_row(wake=False))
+            self.assertEqual(dormant.deliver_one(comment()).status, "refused")
+
+    def test_an_unreadable_renderer_stops_the_launch(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            backend = FakeBackend()
+            adapter_ = adapter(temporary, backend=backend,
+                               render=brief_renderer(ok=False, reasons=["no lane brief"]))
+            with self.assertRaises(wake.WakeRefused) as caught:
+                adapter_.deliver_one(comment())
+            self.assertIn("no lane brief", str(caught.exception))
+            self.assertEqual(backend.submitted, [])
+
+    def test_a_refused_submission_is_retryable_and_keeps_its_appointment(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            refused = launch_runtime.DeliveryOutcome("aws-ec2", "refused",
+                                                     detail="no instance")
+            backend = FakeBackend(outcome=refused)
+            adapter_ = adapter(temporary, backend=backend)
+            outcome = adapter_.deliver_one(comment())
+            self.assertEqual(outcome.status, "refused")
+            self.assertIn("no instance", outcome.reason)
+            self.assertIsNotNone(
+                launch_runtime.AppointmentStore(Path(temporary) / "launch").get(
+                    adapter_.appointment_id("req-1", "d" * 64)))
+
+    def test_an_uncertain_submission_is_unknown_not_refused(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            adapter_ = adapter(temporary, backend=FakeBackend(
+                outcome=launch_runtime.DeliveryOutcome("aws-ec2",
+                                                       launch_runtime.UNCERTAIN_AFTER_START,
+                                                       detail="driver timed out")))
+            self.assertEqual(adapter_.deliver_one(comment()).status, "unknown")
+
+    def test_reconcile_settles_by_the_deterministic_job_id(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            entry = SimpleNamespace(logical_id="req-1", digest="d" * 64)
+            job_id = adapter(temporary).job_id("req-1", "d" * 64)
+            running = adapter(temporary, jobs=FakeJobs(default_state=wake.JOB_RUNNING))
+            self.assertEqual(running.reconcile(entry),
+                             boards.DeliveryOutcome("queued", receipt=job_id))
+            unknown = adapter(temporary, jobs=FakeJobs(default_state=wake.JOB_UNKNOWN))
+            refusal = unknown.reconcile(entry)
+            self.assertEqual(refusal.status, "unknown")
+            self.assertIn(wake.NEXT_MOVER, refusal.reason)
+            absent = adapter(temporary)
+            unlaunched = absent.reconcile(entry)
+            self.assertEqual(unlaunched.status, "refused")
+            absent.deliver_one(comment())
+            self.assertEqual(absent.reconcile(entry),
+                             boards.DeliveryOutcome("woken", receipt=job_id))
+
+
+class LaunchOnWakeWatchTests(unittest.TestCase):
+    """The watcher itself: one poll, bound to the mailbox label."""
+
+    def test_the_watcher_delivers_one_trusted_request_and_nothing_else(self):
+        comments = [
+            {"author": "otto-lead", "body": board_message(message_id="status-1",
+                                                          message_type="STATUS")},
+            {"author": "outsider", "body": board_message(message_id="req-untrusted")},
+            {"author": "otto-lead", "body": board_message(message_id="req-wrong-run",
+                                                          run="another-run")},
+            {"author": "otto-lead", "body": board_message(message_id="req-1")},
+        ]
+        with tempfile.TemporaryDirectory() as temporary:
+            backend = FakeBackend()
+            adapter_ = adapter(temporary, backend=backend)
+            state_path = Path(temporary) / "board.json"
+            result = adapter_.watch(BoardReader(comments), state_path)
+            self.assertEqual([c.logical_id for c in result.batch], ["req-1"])
+            self.assertEqual(len(backend.submitted), 1)
+            self.assertEqual(result.state.recipient_session, MAILBOX)
+            self.assertEqual(result.state.recipient_role, "orchestrator")
+            self.assertEqual(result.state.repository, REPO)
+
+    def test_a_second_poll_of_the_same_request_launches_nothing(self):
+        comments = [{"author": "otto-lead", "body": board_message(message_id="req-1")}]
+        with tempfile.TemporaryDirectory() as temporary:
+            backend = FakeBackend()
+            adapter_ = adapter(temporary, backend=backend)
+            state_path = Path(temporary) / "board.json"
+            first = adapter_.watch(BoardReader(comments), state_path)
+            second = adapter_.watch(BoardReader(comments), state_path)
+            self.assertEqual(len(backend.submitted), 1)
+            self.assertEqual([e.state for e in second.state.journal], ["woken"])
+            self.assertEqual([e.receipt for e in second.state.journal],
+                             [first.state.journal[0].receipt])
+
+    def test_the_watcher_honours_the_captured_watermark(self):
+        comments = [{"author": "otto-lead", "body": board_message(message_id="req-1")}]
+        with tempfile.TemporaryDirectory() as temporary:
+            backend = FakeBackend()
+            adapter_ = adapter(temporary, backend=backend)
+            state_path = Path(temporary) / "board.json"
+            result = adapter_.watch(BoardReader(comments), state_path, capture=True)
+            self.assertEqual(backend.submitted, [])
+            self.assertEqual(result.state.frontier_comment_id, 1)
+
+    def test_a_delivery_state_bound_to_another_mailbox_is_refused(self):
+        comments = [{"author": "otto-lead", "body": board_message(message_id="req-1")}]
+        with tempfile.TemporaryDirectory() as temporary:
+            state_path = Path(temporary) / "board.json"
+            adapter(temporary).watch(BoardReader(comments), state_path)
+            other = adapter(temporary, row=route_row(session="another-mailbox"))
+            with self.assertRaises(boards.BoardReadError):
+                other.watch(BoardReader(comments), state_path)
 
 if __name__ == "__main__":
     unittest.main()

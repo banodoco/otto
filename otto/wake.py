@@ -49,11 +49,13 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import sys
 import tempfile
 import time
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field, replace
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Mapping, Protocol, Sequence
 
@@ -111,8 +113,14 @@ __all__ = [
     "EXIT_REFUSED",
     "EXIT_UNKNOWN",
     "FLEET_HOOKS",
+    "JOB_ABSENT",
+    "JOB_RUNNING",
+    "JOB_STATES",
+    "JOB_UNKNOWN",
     "LEASE_FIELDS",
+    "NEXT_MOVER",
     "PROMPT_LIMIT_BYTES",
+    "ROUTE_FIELDS",
     "SCHEMA",
     "UNRESOLVED_DRIVER_CODES",
     "BoardTailEntry",
@@ -121,13 +129,17 @@ __all__ = [
     "ExclusiveOwnership",
     "HookContext",
     "InstanceStopper",
+    "JobObservation",
+    "LaunchOnWake",
     "Lease",
     "LeaseStore",
     "TriggerComment",
     "TurnOneBrief",
+    "UnobservedJobs",
     "Wake",
     "WakeRefused",
     "WakeRequest",
+    "WakeRoute",
     "WakeSeam",
     "WakeUnresolved",
     "acknowledge_checkpoint",
@@ -1116,6 +1128,391 @@ class WakeSeam:
             to_dict = getattr(entry, "to_dict", None)
             entries.append(dict(to_dict()) if callable(to_dict) else {"key": str(entry)})
         return tuple(entries)
+
+# --- WR-6: one board message launches a fresh session, headless -----------
+#
+# ``WakeSeam`` boots a role that is already on a host; this adapter is what
+# puts one there. It is the ``watch_board_file`` adapter (``deliver_one`` /
+# ``reconcile``) for one assignment route, and it owns no native session: the
+# only session identity it names is the route's mailbox label, never an EC2
+# instance id, so a role stays reachable across process, session and host
+# lifetimes.
+#
+# Determinism is the point. The appointment id is derived from the exact
+# message identity, so the fleet job id ``AwsEc2Backend`` derives from that
+# appointment is the same on a replay and an ambiguous entry is settled by
+# that id instead of being re-baselined into a second holder. The brief comes
+# from an injected ``renderer`` -- exactly as ``WakeSeam`` takes one -- so this
+# seam names no workspace, repository or operator path of its own.
+
+#: A route's ``session`` is a mailbox label -- the name a board message
+#: addresses -- and never one machine. An EC2 instance id is refused, because
+#: binding a role to an instance is the pet host this card removes.
+_INSTANCE_ID = re.compile(r"^i-[0-9a-f]{8,}$")
+
+#: ``owner/repo#issue``: the one board a route's messages arrive on.
+_BOARD_REF = re.compile(r"^(?P<repository>[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+)"
+                        r"#(?P<issue>[1-9][0-9]*)$")
+
+#: What an observation of the fleet says about one job. ``unknown`` is a real
+#: answer: a watcher that cannot see the running job must never start a second
+#: holder, so it blocks and names the next mover instead.
+JOB_RUNNING = "running"
+JOB_ABSENT = "absent"
+JOB_UNKNOWN = "unknown"
+JOB_STATES = (JOB_RUNNING, JOB_ABSENT, JOB_UNKNOWN)
+
+#: Who moves next whenever the watcher blocks. Named in every blocked receipt.
+NEXT_MOVER = "the operator or the dispatcher reconciles the fleet job and retries"
+
+#: Every field :func:`otto.runtime.schedules.derive_routes` puts on one route row:
+#: the HB-3 slot row (``schedules._row``) plus the three fields a route adds
+#: (``board``, ``trusted``, ``wake``). A row carrying anything else is refused
+#: rather than read, so a second declaration cannot be smuggled in beside the
+#: first -- and a machine identity is not a route field at all.
+ROUTE_FIELDS = frozenset({"source", "role", "run", "binding_id", "generation",
+                          "session", "timezone", "recurrence", "due_minutes",
+                          "check_in", "scope", "resource_policy",
+                          "board", "trusted", "wake"})
+
+_ROUTE_REQUIRED = ("role", "run", "binding_id", "generation", "session", "board")
+
+
+def _route_text(value: Any, name: str) -> str:
+    if (not isinstance(value, str) or not value or value != value.strip()
+            or not value.isprintable()):
+        raise WakeRefused(f"a route's {name} must be one nonempty line")
+    return value
+
+
+def _launch_module() -> Any:
+    """``otto.runtime.launch``, imported on use.
+
+    A watcher that never launches (and a wheel without the fleet tree) still
+    imports this seam; the launch module is reached only from a delivery.
+    """
+    from .runtime import launch as launch_runtime
+    return launch_runtime
+
+
+@dataclass(frozen=True)
+class WakeRoute:
+    """One running assignment's reachability, exactly as ``derive_routes`` emits it.
+
+    A route is the mailbox (``session``), the trust set and the board of one
+    ``binding_id``+``generation``. It carries no instance id, account or
+    credential: a route that named one would tie a role to one machine again.
+    """
+
+    role: str
+    run: str
+    binding_id: str
+    generation: int
+    session: str
+    board: str
+    trusted: tuple[str, ...] = ()
+    wake: bool = True
+
+    def __post_init__(self) -> None:
+        for name in ("role", "run", "binding_id", "session"):
+            _route_text(getattr(self, name), name)
+        if _INSTANCE_ID.match(self.session):
+            raise WakeRefused("a route's session is a mailbox label, never the "
+                              f"instance id {self.session!r}")
+        if type(self.generation) is not int or self.generation < 1:
+            raise WakeRefused("a route's generation must be an integer >= 1")
+        if not isinstance(self.wake, bool):
+            raise WakeRefused("a route's wake must be true or false")
+        if not isinstance(self.board, str) or not _BOARD_REF.match(self.board):
+            raise WakeRefused(f"a route's board must read owner/repo#issue, not {self.board!r}")
+        trusted = tuple(_route_text(login, "trusted login")
+                        for login in (self.trusted or ()))
+        if self.wake and not trusted:
+            # The same rule the wake seam applies to its own allowlist: an
+            # empty trust set is not a permit, so a message from anyone could
+            # start a holder.
+            raise WakeRefused("a wake-eligible route needs at least one trusted author; "
+                              "an empty allowlist is not a permit")
+        object.__setattr__(self, "trusted", trusted)
+
+    @classmethod
+    def from_route(cls, route: Mapping[str, Any]) -> "WakeRoute":
+        """One ``derive_routes`` row, validated. Anything else refuses."""
+        if not isinstance(route, Mapping):
+            raise WakeRefused("a route must be a mapping")
+        unknown = sorted(str(field) for field in set(route) - ROUTE_FIELDS)
+        if unknown:
+            raise WakeRefused("a route carries no field this adapter reads: "
+                              + ", ".join(unknown))
+        missing = [name for name in _ROUTE_REQUIRED if name not in route]
+        if missing:
+            raise WakeRefused("a route is missing " + ", ".join(missing))
+        return cls(role=route["role"], run=route["run"], binding_id=route["binding_id"],
+                   generation=route["generation"], session=route["session"],
+                   board=route["board"], trusted=tuple(route.get("trusted") or ()),
+                   wake=route.get("wake", True))
+
+    @property
+    def repository(self) -> str:
+        return _BOARD_REF.match(self.board).group("repository")
+
+    @property
+    def issue(self) -> int:
+        return int(_BOARD_REF.match(self.board).group("issue"))
+
+    @property
+    def target(self) -> str:
+        """The launch target. One assignment is one custody slot, so the slot is
+        keyed by ``binding_id`` and never by a machine."""
+        return self.binding_id
+
+    @property
+    def identity(self) -> tuple[str, int, str]:
+        return (self.binding_id, self.generation, self.session)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"role": self.role, "run": self.run, "binding_id": self.binding_id,
+                "generation": self.generation, "session": self.session,
+                "board": self.board, "trusted": list(self.trusted), "wake": self.wake}
+
+
+class JobObservation(Protocol):
+    """What the watcher may ask the fleet. Injected, never guessed."""
+
+    def running_job(self, route: WakeRoute) -> str | None:
+        """The job id holding this route's slot now, ``None`` if unheld, or
+        :data:`JOB_UNKNOWN` when the state cannot be observed."""
+
+    def job_state(self, job_id: str) -> str:
+        """One job's observed state: running, absent or unknown."""
+
+
+class UnobservedJobs:
+    """The honest default with no fleet observation: nothing may be launched.
+
+    A watcher that cannot see whether a job already runs must never start a
+    second holder, so both answers are ``unknown`` and the route blocks with a
+    named next mover rather than beginning work.
+    """
+
+    def running_job(self, route: WakeRoute) -> str:
+        return JOB_UNKNOWN
+
+    def job_state(self, job_id: str) -> str:
+        return JOB_UNKNOWN
+
+
+class LaunchOnWake:
+    """WR-6: one eligible board message launches one fresh session, or queues to the running one.
+
+    The adapter implements the ``watch_board_file`` contract for one route.
+    ``deliver_one`` admits one logical message at a time -- boards' own rule,
+    so a partial batch can never lend one message's receipt to another -- and
+    ``reconcile`` settles an ambiguous entry by its deterministic job id.
+    ``watch`` runs one durable poll whose only session identity is the route's
+    mailbox label.
+
+    The brief is rendered by an injected ``renderer`` (a ``render_brief``
+    result for this role), exactly as :class:`WakeSeam` takes one, so this seam
+    names no workspace, repository or operator path of its own.
+    """
+
+    def __init__(self, *, route: WakeRoute | Mapping[str, Any], workspace: Path | str,
+                 renderer: Any, jobs: JobObservation | None = None, backend: Any = None,
+                 routes: Any = None, state_dir: Path | str | None = None,
+                 ttl_seconds: int | None = None, clock=time.time) -> None:
+        self.route = route if isinstance(route, WakeRoute) else WakeRoute.from_route(route)
+        self.workspace = Path(workspace).expanduser().resolve()
+        if not callable(renderer):
+            raise WakeRefused("a launch-on-wake adapter needs a brief renderer")
+        if state_dir is None:
+            raise WakeRefused("a launch-on-wake adapter needs a durable state directory")
+        self.renderer = renderer
+        self.jobs = jobs or UnobservedJobs()
+        self.state_dir = Path(state_dir).expanduser().resolve()
+        #: Optional: a fresh ``derive_routes`` projection, re-read before every
+        #: launch so a route paused mid-batch launches nothing.
+        self.routes = routes
+        self._backend = backend
+        launch = _launch_module()
+        self.ttl_seconds = _number(
+            launch.DEFAULT_TTL_SECONDS if ttl_seconds is None else ttl_seconds, "ttl_seconds")
+        if self.ttl_seconds <= 0:
+            raise WakeRefused("an appointment needs a positive TTL")
+        self.clock = clock
+
+    # -- identity ---------------------------------------------------------
+    def launch_key(self, logical_id: Any, digest: Any) -> str:
+        """The one key a message's launch is derived from: the binding, its
+        generation and the exact logical identity, so a replay can only
+        reproduce the same appointment."""
+        material = json.dumps([self.route.binding_id, self.route.generation,
+                               str(logical_id or ""), str(digest or "")],
+                              separators=(",", ":"))
+        return hashlib.sha256(material.encode("utf-8")).hexdigest()
+
+    def appointment_id(self, logical_id: Any, digest: Any) -> str:
+        """The deterministic appointment this exact message mints."""
+        return _launch_module().APPOINTMENT_PREFIX + self.launch_key(logical_id, digest)[:12]
+
+    def job_id(self, logical_id: Any, digest: Any) -> str:
+        """The fleet job id for one message: exactly what ``AwsEc2Backend``
+        derives from the appointment it is handed."""
+        return self._backend_instance().job_id(
+            self._stub_request(self.appointment_id(logical_id, digest)))
+
+    # -- the ``watch_board_file`` adapter contract ------------------------
+    def deliver_one(self, comment: Any) -> "boards.DeliveryOutcome":
+        """Admit one actionable message: queue it on the running job, or launch one."""
+        refusal = self._eligibility_refusal()
+        if refusal is not None:
+            return boards.DeliveryOutcome("refused", reason=refusal)
+        running = self.jobs.running_job(self.route)
+        if running == JOB_UNKNOWN:
+            return boards.DeliveryOutcome(
+                "unknown",
+                reason=(f"the job holding {self.route.binding_id} generation "
+                        f"{self.route.generation} cannot be observed, so a second "
+                        f"holder is never started — {NEXT_MOVER}"))
+        if running:
+            return boards.DeliveryOutcome("queued", receipt=str(running))
+        return self._launch(comment)
+
+    def reconcile(self, entry: Any) -> "boards.DeliveryOutcome":
+        """Settle one ambiguous entry by its deterministic job id, never a re-baseline."""
+        job_id = self.job_id(entry.logical_id, entry.digest)
+        state = self.jobs.job_state(job_id)
+        if state == JOB_RUNNING:
+            return boards.DeliveryOutcome("queued", receipt=job_id)
+        if state == JOB_ABSENT:
+            if self._appointment(entry.logical_id, entry.digest) is not None:
+                return boards.DeliveryOutcome("woken", receipt=job_id)
+            return boards.DeliveryOutcome(
+                "refused", reason="no appointment was ever minted for this message; "
+                                  "it will be delivered on the next poll")
+        return boards.DeliveryOutcome(
+            "unknown", reason=f"the job {job_id} cannot be observed — {NEXT_MOVER}")
+
+    def watch(self, reader: Any, path: Path | str, *, capture: bool = False,
+              **watch_options: Any) -> "boards.WatchResult":
+        """One durable poll, bound to the route's mailbox label and nothing else."""
+        initial = boards.initial_delivery_state(
+            repository=self.route.repository, root_issue=self.route.issue,
+            run=self.route.run, recipient_role=self.route.role,
+            recipient_session=self.route.session,
+            binding_generation=self.route.generation)
+        options: dict[str, Any] = {
+            "adapter": self, "trusted_authors": frozenset(self.route.trusted)}
+        options.update(watch_options)
+        return boards.watch_board_file(reader, path, initial, capture=capture, **options)
+
+    # -- internals --------------------------------------------------------
+    def _backend_instance(self) -> Any:
+        if self._backend is None:
+            self._backend = _launch_module().AwsEc2Backend()
+        return self._backend
+
+    def _stub_request(self, appointment_id: str) -> Any:
+        """A ``LaunchRequest`` carrying only the appointment identity, for the
+        backend's own deterministic ``job_id`` derivation."""
+        launch = _launch_module()
+        appointment = launch.Appointment(
+            appointment_id=appointment_id, workspace=self.workspace.name,
+            workspace_root=str(self.workspace), role=self.route.role,
+            target=self.route.target, expected_epoch=0, expires_at="", created_at="")
+        return launch.LaunchRequest(appointment=appointment, text="", brief="",
+                                    workspace_root=str(self.workspace))
+
+    def _appointment(self, logical_id: Any, digest: Any) -> Any:
+        launch = _launch_module()
+        return launch.AppointmentStore(self.state_dir).get(
+            self.appointment_id(logical_id, digest))
+
+    def _eligibility_refusal(self) -> str | None:
+        """Why this route may not be launched right now, or ``None``.
+
+        The route's own ``wake`` flag is the first fence; an injected
+        ``routes`` projection re-reads the brief's canonical state as the
+        second, so a route paused after the poll began launches nothing.
+        """
+        if not self.route.wake:
+            return (f"route {self.route.binding_id} generation {self.route.generation} "
+                    "declares wake = false")
+        if self.routes is None:
+            return None
+        live = {WakeRoute.from_route(row).identity for row in
+                (self.routes() or {}).get("routes", [])}
+        if self.route.identity not in live:
+            return (f"route {self.route.binding_id} generation {self.route.generation} "
+                    "is not wake-eligible in the brief's canonical state")
+        return None
+
+    def _render(self, comment: Any) -> Mapping[str, Any]:
+        """The workspace's brief for this launch, or a refusal."""
+        request = WakeRequest(
+            role=self.route.role, session=self.route.session, account="",
+            repository=self.route.repository,
+            comment_id=int(getattr(comment, "comment_id", 0) or 0),
+            root_issue=self.route.issue, run=self.route.run,
+            ttl_seconds=float(self.ttl_seconds))
+        rendered = self.renderer(request)
+        if not isinstance(rendered, Mapping):
+            raise WakeRefused("the brief renderer returned no render_brief result")
+        if not rendered.get("ok"):
+            reasons = ", ".join(str(reason) for reason in rendered.get("reasons") or ())
+            raise WakeRefused(f"the brief renderer refused: {reasons or 'no reason given'}")
+        brief = rendered.get("brief")
+        if not isinstance(brief, str) or not brief.strip():
+            raise WakeRefused("the brief renderer returned no brief text")
+        return rendered
+
+    def _mint(self, launch: Any, appointment_id: str, rendered: Mapping[str, Any]) -> Any:
+        """The deterministic appointment for one message, minted once."""
+        store = launch.BindingStore(self.state_dir / "custody")
+        now = datetime.now(timezone.utc)
+        return launch.Appointment(
+            appointment_id=appointment_id, workspace=self.workspace.name,
+            workspace_root=str(self.workspace), role=self.route.role,
+            target=self.route.target,
+            expected_epoch=launch.custody_epoch(
+                store, launch.slot_key(self.workspace.name, self.route.role,
+                                       self.route.target)),
+            expires_at=(now + timedelta(seconds=int(self.ttl_seconds)))
+            .strftime("%Y-%m-%dT%H:%M:%SZ"),
+            created_at=now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            backend=launch.resolve_backend_name("aws-ec2"),
+            model=str(rendered.get("model") or ""),
+            brief_sha256=str(rendered.get("brief_sha256") or ""))
+
+    def _launch(self, comment: Any) -> "boards.DeliveryOutcome":
+        """Mint the one appointment for this message and submit its one job."""
+        launch = _launch_module()
+        logical_id = getattr(comment, "logical_id", None)
+        digest = getattr(comment, "digest", "")
+        appointment_id = self.appointment_id(logical_id, digest)
+        job_id = self.job_id(logical_id, digest)
+        appointments = launch.AppointmentStore(self.state_dir)
+        appointment = appointments.get(appointment_id)
+        if appointment is not None and self.jobs.job_state(job_id) == JOB_RUNNING:
+            # A replay whose job already runs: same appointment, same job id,
+            # and no second launch.
+            return boards.DeliveryOutcome("woken", receipt=job_id)
+        rendered = self._render(comment)
+        if appointment is None:
+            appointment = self._mint(launch, appointment_id, rendered)
+            appointments.put(appointment)
+        text = launch.render_launch_text(appointment, rendered["brief"],
+                                        state_dir=self.state_dir, board=self.route.board)
+        launch.assert_no_credentials(text, where="rendered launch text")
+        request = launch.LaunchRequest(
+            appointment=appointment, text=text, brief=rendered["brief"],
+            workspace_root=str(self.workspace), model=str(rendered.get("model") or ""))
+        delivery = self._backend_instance().deliver(request)
+        if delivery.ok:
+            return boards.DeliveryOutcome("woken", receipt=job_id)
+        status = "unknown" if delivery.status == launch.UNCERTAIN_AFTER_START else "refused"
+        return boards.DeliveryOutcome(
+            status, reason=f"the {delivery.backend} backend {delivery.status}: {delivery.detail}")
 
 
 # --- the #502 driver, loaded from the operator's checkout ----------------
