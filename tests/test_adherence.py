@@ -494,6 +494,63 @@ class ReadBackStrictnessTests(unittest.TestCase):
             "markers": list(brief_runtime.LAYERS), "artifact_at": "2026-01-01T12:00:00Z"})
         self.assertTrue(tick.ok, tick.reasons)
 
+class OutcomeAndArtifactStrictnessTests(unittest.TestCase):
+    """A record whose outcome or artifact fact cannot be read never reads green."""
+
+    _BASE = {"lane": "alpha", "window": "w1", "outcome": "ran",
+             "at": "2026-01-01T12:00:00Z"}
+
+    def _record(self, **overrides):
+        digest, size = prompt_fingerprint("p")
+        return {**self._BASE, "ok": True, "model_id": "test-model",
+                "prompt_sha256": digest, "prompt_bytes": size,
+                "markers": list(brief_runtime.LAYERS),
+                "artifact_at": "2026-01-01T12:00:00Z", **overrides}
+
+    def test_an_omitted_outcome_is_not_green(self):
+        record = self._record()
+        record.pop("outcome")
+        tick = Tick.from_dict(record)
+        self.assertFalse(tick.ok)
+        report = evaluate([tick], lanes=["alpha"], windows=["w1"],
+                          window_seconds=WINDOW, artifact_windows=0, now=NOW)
+        self.assertEqual(report["lanes"][0]["windows"][0]["state"], RED)
+
+    def test_an_empty_or_non_string_outcome_is_not_green(self):
+        for value in ("", 5, None):
+            with self.subTest(value=value):
+                self.assertFalse(Tick.from_dict(self._record(outcome=value)).ok)
+
+    def test_an_unknown_outcome_is_not_green(self):
+        tick = Tick.from_dict(self._record(outcome="unknown"))
+        report = evaluate([tick], lanes=["alpha"], windows=["w1"],
+                          window_seconds=WINDOW, artifact_windows=0, now=NOW)
+        cell = report["lanes"][0]["windows"][0]
+        self.assertEqual(cell["state"], RED)
+        self.assertEqual(cell["reason"], "outcome_unknown")
+
+    def test_a_non_string_artifact_at_is_flagged(self):
+        for value in (12345, True, {"a": 1}, ["x"]):
+            with self.subTest(value=value):
+                tick = Tick.from_dict(self._record(artifact_at=value))
+                self.assertFalse(tick.ok)
+                self.assertIn("artifact_at_invalid", tick.reasons)
+
+    def test_a_non_string_artifact_at_cannot_hide_behind_a_fresh_tick(self):
+        # The defect: the tick being judged dropped its invalid artifact fact,
+        # letting an older tick's fresh stamp read the lane green.
+        fresh = Tick.from_dict(self._record(window="w1"))
+        invalid = Tick.from_dict(self._record(window="w2", artifact_at=12345))
+        report = evaluate([fresh, invalid], lanes=["alpha"], windows=["w1", "w2"],
+                          window_seconds=WINDOW, artifact_windows=0, now=NOW)
+        self.assertEqual(report["state"], RED)
+
+    def test_build_tick_refuses_a_non_string_artifact_at(self):
+        tick = build_tick("alpha", "w1", "locked", at="2026-01-01T12:00:00Z",
+                          artifact_at=12345)
+        self.assertFalse(tick.ok)
+        self.assertIn("artifact_at_invalid", tick.reasons)
+
 
 
 if __name__ == "__main__":  # pragma: no cover

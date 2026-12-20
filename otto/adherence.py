@@ -186,10 +186,14 @@ class Tick:
         markers = data.get("markers")
         reasons = data.get("reasons")
         recorded_ok = data.get("ok")
+        # A field the record omits is ``None``/empty, never a guessed default: a
+        # missing, non-string or empty ``outcome`` stays empty and fails the
+        # outcome invariant rather than becoming a benign ``"unknown"``.
+        raw_outcome = data.get("outcome")
         tick = cls(
             lane=str(data.get("lane") or ""),
             window=str(data.get("window") or ""),
-            outcome=str(data.get("outcome") or "unknown"),
+            outcome=raw_outcome if isinstance(raw_outcome, str) else "",
             at=str(data.get("at") or ""),
             model_id=data.get("model_id") if isinstance(data.get("model_id"), str) else None,
             prompt_sha256=(data.get("prompt_sha256")
@@ -209,6 +213,12 @@ class Tick:
             problems.append("ok_invalid")
         elif recorded_ok is False and not problems:
             problems.append("ok_false")
+        raw_artifact = data.get("artifact_at")
+        if raw_artifact is not None and not isinstance(raw_artifact, str):
+            # A present-but-unreadable artifact fact is a failure, not a field to
+            # silently drop: dropping it would let another tick's fresh artifact
+            # hide this one.
+            problems.append("artifact_at_invalid")
         problems.extend(_invariant_problems(
             lane=tick.lane, outcome=tick.outcome, at=tick.at, model_id=tick.model_id,
             prompt_sha256=tick.prompt_sha256, prompt_bytes=tick.prompt_bytes,
@@ -305,6 +315,11 @@ def build_tick(lane: str, window: str, outcome: str, *, at: str,
     problems.extend(_invariant_problems(
         lane=lane, outcome=outcome, at=at, model_id=model_id,
         prompt_sha256=prompt_sha256, prompt_bytes=prompt_bytes, markers=marker_tuple))
+
+    if artifact_at is not None and not isinstance(artifact_at, str):
+        # A caller-supplied artifact fact that is not a stamp is a failure, not a
+        # value to drop: dropping it would read the lane green on no evidence.
+        problems.append("artifact_at_invalid")
 
     return Tick(
         lane=str(lane), window=str(window), outcome=str(outcome), at=str(at),
@@ -416,6 +431,10 @@ def evaluate(ticks: Sequence[Tick], *, lanes: Iterable[str],
                     cell.update(state=RED, reason="invalid:" + ",".join(tick.reasons))
                 elif tick.outcome == "failed":
                     cell.update(state=RED, reason="failed")
+                elif tick.outcome == "unknown":
+                    # An outcome the writer could not classify proves nothing: a
+                    # record that says "unknown" never reads green.
+                    cell.update(state=RED, reason="outcome_unknown")
                 else:
                     cell.update(state=GREEN)
             cells.append(cell)
