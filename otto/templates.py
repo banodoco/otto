@@ -1350,7 +1350,7 @@ _SOFTWARE_REPLACEABLE = (
     "otto:workstreams/hand-over", "otto:workstreams/improve",
     "otto:workstreams/iterate", "otto:workstreams/merge",
     "otto:workstreams/plan", "otto:workstreams/release-qualification",
-    "otto:workstreams/start-session",
+    "otto:workstreams/start-session", "otto:workstreams/switching-models",
 )
 # SW R1.1: the packaged dispatch transitions the software selection installs as
 # its own declared transitions. Each declares `[state] reader =

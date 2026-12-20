@@ -25,7 +25,7 @@ def _parser() -> argparse.ArgumentParser:
         epilog=(
             "Commands: new, settings, upgrade, list, check, views generate, skills build, "
             "skills check, skills install, pipeline list, pipeline show, guidance list, guidance show, "
-            "workstreams, wake-role, lanes, schedules, adherence, host-profile, agent-test, calibrate, transition, launch, claim, routing, gh read, gh checks, "
+            "workstreams, broker schema, broker verify, wake-role, lanes, schedules, adherence, host-profile, agent-test, calibrate, transition, launch, claim, routing, gh read, gh checks, "
             "graph resolve, graph capture."
         ),
     )
@@ -171,6 +171,19 @@ def _parser() -> argparse.ArgumentParser:
                                  help="contract declaration JSON")
     contract_verify.add_argument("--json", action="store_true",
                                  help="print the verdict as JSON")
+    broker = commands.add_parser(
+        "broker", help="verify a server-side custody decision offline, or export its schema")
+    broker_commands = broker.add_subparsers(dest="broker_command", required=True)
+    broker_schema = broker_commands.add_parser(
+        "schema", help="print the custody-decision JSON schema the owner-gated broker deploys from")
+    broker_schema.add_argument("--out", type=Path,
+                               help="write the schema here (default: stdout)")
+    broker_verify = broker_commands.add_parser(
+        "verify", help="decide one custody request against the four custody invariants")
+    broker_verify.add_argument("--decision", type=Path, required=True,
+                               help="the decision document (JSON); '-' reads stdin")
+    broker_verify.add_argument("--json", action="store_true",
+                               help="print the verdict as JSON")
     run = commands.add_parser("run", help="read-only run preparation and start checks")
     run_commands = run.add_subparsers(dest="run_command", required=True)
     from .runs import add_arguments as add_run_arguments
@@ -2297,6 +2310,48 @@ def _contract(args) -> int:
     return 0 if verdict["compatible"] else 1
 
 
+def _broker_command(args) -> int:
+    """`otto broker`: verify a server-side custody decision offline (C12-2).
+
+    Custody is the broker's, not the client's: this verb reads one decision the
+    owner-gated broker would produce and answers it against the four custody
+    invariants, entirely offline. It names no repository, account, ARN or
+    credential and makes no GitHub or AWS call, so the contract, its schema and
+    its verification land in-repo while the AWS deploy stays owner-gated.
+    ``schema`` exports the decision JSON schema the broker is deployed from, so a
+    caller can validate against the same shape ``verify`` reads; ``verify`` exits
+    ``0`` only on an admitted decision, ``1`` on a refusal, and ``2`` on input it
+    cannot read, and never infers a pass from an absent reason.
+    """
+    from .broker import decision_schema, render_decision, verify
+
+    if args.broker_command == "schema":
+        payload = json.dumps(decision_schema(), indent=2, sort_keys=True) + "\n"
+        if args.out is None:
+            print(payload, end="")
+        else:
+            args.out.write_text(payload, encoding="utf-8")
+        return 0
+
+    try:
+        raw = (sys.stdin.read() if str(args.decision) == "-"
+               else args.decision.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError) as exc:
+        print(f"otto broker verify: cannot read the decision: {exc}", file=sys.stderr)
+        return 2
+    try:
+        decision = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        print(f"otto broker verify: the decision is not readable JSON: {exc}", file=sys.stderr)
+        return 2
+    verdict = verify(decision)
+    if args.json:
+        print(json.dumps(verdict, sort_keys=True, indent=2))
+    else:
+        print(render_decision(verdict), end="")
+    return 0 if verdict["ok"] else 1
+
+
 def _gh(args) -> int:
     from . import gh
     if args.gh_command == "read":
@@ -3088,6 +3143,8 @@ def main(argv: list[str] | None = None) -> int:
             return _graph(args)
         if args.command == "contract":
             return _contract(args)
+        if args.command == "broker":
+            return _broker_command(args)
         if args.command == "transitions":
             return _transitions_inspect(args)
         if args.command == "run":
