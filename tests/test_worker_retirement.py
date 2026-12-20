@@ -75,6 +75,8 @@ class FakeProvider:
             raise ReadbackError(self.error)
         if callable(self.result):
             return self.result()
+        if isinstance(self.result, list):
+            return self.result.pop(0) if self.result else None
         return self.result
 
 
@@ -98,7 +100,7 @@ class RetirementTests(unittest.TestCase):
     # -- the happy path ----------------------------------------------------
     def test_confirmed_exit_releases_one_slot_with_a_receipt(self):
         stop = FakeStop()
-        provider = FakeProvider(None)
+        provider = FakeProvider([resource(state="running"), None])
         receipt = self.retirer(stop, provider).retire(
             intent(), now=1120.0, retained={"vol-1", "vol-2"})
 
@@ -124,13 +126,13 @@ class RetirementTests(unittest.TestCase):
     # -- lost replies ------------------------------------------------------
     def test_lost_stop_reply_is_reconciled_not_reissued(self):
         stop = FakeStop(mode="lost")
-        provider = FakeProvider(None)
+        provider = FakeProvider([resource(state="running"), None])
         retirer = self.retirer(stop, provider)
 
         first = retirer.retire(intent(), now=1120.0)
         self.assertIs(first.state, RetirementState.STOPPED)
         self.assertEqual(stop.calls, [OP])
-        self.assertEqual(provider.calls, [("aws", RESOURCE)])
+        self.assertEqual(provider.calls, [("aws", RESOURCE), ("aws", RESOURCE)])
 
         # A retry reconciles by readback; it never sends a second stop.
         second = retirer.retire(intent(), now=1180.0)
@@ -141,12 +143,13 @@ class RetirementTests(unittest.TestCase):
 
     def test_stop_refused_before_transmission_leaves_no_sent_marker(self):
         stop = FakeStop(mode="unsent")
-        provider = FakeProvider(None)
+        provider = FakeProvider(resource(state="running"))   # live: a stop is attempted
         retirer = self.retirer(stop, provider)
 
         receipt = retirer.retire(intent(), now=1120.0)
-        self.assertIs(receipt.state, RetirementState.STOPPED)
+        self.assertIs(receipt.state, RetirementState.RUNNING)  # nothing proven stopped
         self.assertIn("not sent", receipt.detail)
+        self.assertEqual(stop.calls, [OP])
         self.assertFalse(self.store.stop_sent(OP, GEN))
 
     # -- restart and both sweeps ------------------------------------------
@@ -213,6 +216,7 @@ class RetirementTests(unittest.TestCase):
         self.assertIn("readback failed", receipt.escalates)
         self.assertFalse(receipt.released)
         self.assertEqual(self.capacity.released, [])
+        self.assertEqual(stop.calls, [])                 # never blindly stopped
 
         report = retirer.sweep(kind=SCHEDULED, now=1180.0)
         self.assertFalse(report.complete)
@@ -231,6 +235,8 @@ class RetirementTests(unittest.TestCase):
         receipt = self.retirer(stop, provider).retire(intent(), now=1120.0)
 
         self.assertIs(receipt.state, RetirementState.REFUSED)
+        self.assertEqual(stop.calls, [])                 # the replacement was not stopped
+        self.assertFalse(self.store.stop_sent(OP, GEN))  # and no sent marker
         self.assertFalse(receipt.released)
         self.assertEqual(self.capacity.released, [])
         self.assertIn("replacement was left untouched", receipt.detail)
@@ -268,7 +274,8 @@ class RetirementTests(unittest.TestCase):
 
     def test_attempt_intent_is_written_before_the_stop(self):
         stop = FakeStop(mode="lost")
-        self.retirer(stop, FakeProvider(None)).retire(intent(), now=1120.0)
+        self.retirer(stop, FakeProvider([resource(state="running"), None])).retire(
+            intent(), now=1120.0)
         attempt = self.store.get_attempt(OP, GEN)
         self.assertEqual(attempt.requested_at, 1120.0)
         self.assertEqual(attempt.identity,
@@ -306,6 +313,69 @@ class RetirementTests(unittest.TestCase):
         text = retirer.render(retirer.sweep(kind=STARTUP, now=1200.0))
         self.assertIn("UNRESOLVED", text)
         self.assertIn("still reports running", text)
+
+    # -- a transient release failure never records a leak (P1) -------------
+    def test_a_transient_release_failure_is_retried_not_recorded_as_released(self):
+        class FlakyCapacity:
+            def __init__(self):
+                self.calls = 0
+                self.released = []
+
+            def release(self, operation_id, generation):
+                self.calls += 1
+                if self.calls == 1:
+                    raise RuntimeError("ledger temporarily unavailable")
+                self.released.append((operation_id, generation))
+
+        capacity = FlakyCapacity()
+        provider = FakeProvider([resource(state="running"), None])
+        retirer = Retirer(self.store, FakeStop(), provider, capacity)
+
+        with self.assertRaises(RuntimeError):
+            retirer.retire(intent(), now=1120.0)
+        self.assertEqual(self.store.read_released(), ())    # nothing was recorded
+
+        # The next pass releases exactly once; the slot is not leaked.
+        report = retirer.sweep(kind=SCHEDULED, now=1180.0)
+        self.assertTrue(report.complete)
+        self.assertEqual(capacity.released, [(OP, GEN)])
+        self.assertEqual(self.store.read_released(), (f"{OP}\x00{GEN}",))
+
+    # -- a confirmed exit replayed after id reuse is idempotent (P1) -------
+    def test_a_confirmed_exit_replayed_after_id_reuse_is_idempotent(self):
+        stop = FakeStop()
+        provider = FakeProvider([resource(state="running"), None])
+        retirer = self.retirer(stop, provider)
+        first = retirer.retire(intent(), now=1120.0)
+        self.assertIs(first.state, RetirementState.STOPPED)
+        self.assertEqual(self.capacity.released, [(OP, GEN)])
+
+        # The id is later reused by a newer generation and a stale pass replays
+        # the same attempt: the exit is terminal, so there is no second stop,
+        # no downgrade to REFUSED and no crash.
+        provider.result = [resource(state="running", generation=GEN + 1)]
+        second = retirer.retire(intent(), now=1250.0)
+        self.assertIs(second.state, RetirementState.STOPPED)
+        self.assertEqual(stop.calls, [OP])
+        self.assertEqual(self.capacity.released, [(OP, GEN)])
+
+    # -- non-finite timestamps are refused (P1) ----------------------------
+    def test_non_finite_now_is_refused(self):
+        retirer = self.retirer(FakeStop(), FakeProvider(None))
+        for bad in (float("nan"), float("inf"), float("-inf")):
+            with self.assertRaises(RetirementError):
+                retirer.retire(intent(), now=bad)
+
+    def test_non_finite_record_fields_are_refused(self):
+        with self.assertRaises(RetirementError):
+            StopAttempt(operation_id=OP, generation=GEN, provider="aws",
+                        resource_id=RESOURCE, workspace=WORKSPACE, run=RUN,
+                        task=TASK, attempt=ATTEMPT,
+                        eligible_at=float("nan"), requested_at=1.0)
+        with self.assertRaises(RetirementError):
+            Receipt(operation_id=OP, generation=GEN, provider="aws",
+                    resource_id=RESOURCE, state=RetirementState.RUNNING,
+                    eligible_at=1000.0, requested_at=float("inf"), observed_at=1120.0)
 
 
 if __name__ == "__main__":  # pragma: no cover

@@ -32,6 +32,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
+import os
 import time
 from dataclasses import dataclass, field, replace
 from enum import Enum
@@ -48,7 +50,8 @@ SCHEMA = 1
 #: Provider lifecycle words that prove the resource is gone.
 STOPPED_STATES = ("stopped", "terminated", "exited", "deleted", "absent")
 #: Provider lifecycle words that prove the resource is still live.
-RUNNING_STATES = ("running", "pending", "starting", "stopping", "provisioning")
+RUNNING_STATES = ("running", "pending", "starting", "stopping", "shutting-down",
+                  "provisioning")
 
 STARTUP = "startup"
 SCHEDULED = "scheduled"
@@ -89,6 +92,8 @@ def _token(value, name):
 def _epoch(value, name):
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise RetirementError(f"{name} must be a number")
+    if not math.isfinite(value):
+        raise RetirementError(f"{name} must be finite")
     return float(value)
 
 
@@ -234,6 +239,14 @@ class Receipt:
             raise RetirementError("only a confirmed exit may release the slot")
         if not isinstance(self.released, bool):
             raise RetirementError("released must be a bool")
+        _epoch(self.eligible_at, "eligible_at")
+        _epoch(self.requested_at, "requested_at")
+        _epoch(self.observed_at, "observed_at")
+        for value, name in ((self.stopped_at, "stopped_at"),
+                            (self.idle_seconds, "idle_seconds"),
+                            (self.stop_delay_seconds, "stop_delay_seconds")):
+            if value is not None:
+                _epoch(value, name)
         for value in self.retained:
             _token(value, "retained resource id")
         if any(kind not in SWEEP_KINDS for kind in self.sweeps):
@@ -327,7 +340,7 @@ class RetirementStore:
     """
 
     def __init__(self, root):
-        self.root = Path(root)
+        self.root = Path(os.path.realpath(root))
         self.attempts_dir = self.root / "attempts"
         self.sent_dir = self.root / "sent"
         self.receipts_dir = self.root / "receipts"
@@ -350,7 +363,8 @@ class RetirementStore:
                         f"{attempt.generation} already names another attempt")
                 return existing
             _atomic_write(self._attempt_path(*attempt.key),
-                          json.dumps(attempt.to_dict(), sort_keys=True).encode("utf-8"))
+                          json.dumps(attempt.to_dict(), sort_keys=True,
+                                     allow_nan=False).encode("utf-8"))
             return attempt
 
     def get_attempt(self, operation_id, generation):
@@ -377,7 +391,8 @@ class RetirementStore:
             path = self._sent_path(*attempt.key)
             if path.exists():
                 return False
-            _atomic_write(path, json.dumps({"at": at}, sort_keys=True).encode("utf-8"))
+            _atomic_write(path, json.dumps({"at": at}, sort_keys=True,
+                                           allow_nan=False).encode("utf-8"))
             return True
 
     def stop_sent(self, operation_id, generation) -> bool:
@@ -411,7 +426,8 @@ class RetirementStore:
             else:
                 merged = receipt
             _atomic_write(self._receipt_path(*receipt.key),
-                          json.dumps(merged.to_dict(), sort_keys=True).encode("utf-8"))
+                          json.dumps(merged.to_dict(), sort_keys=True,
+                                     allow_nan=False).encode("utf-8"))
             return merged
 
     def get_receipt(self, operation_id, generation):
@@ -439,6 +455,10 @@ class RetirementStore:
             raise RetirementError("released set must be a list of keys")
         return tuple(payload)
 
+    def is_released(self, operation_id, generation) -> bool:
+        """Whether this (operation, generation) slot has already been released."""
+        return f"{operation_id}\x00{generation}" in self.read_released()
+
     def mark_released(self, operation_id, generation) -> bool:
         """Release one slot; ``True`` only for the call that released it."""
         key = f"{operation_id}\x00{generation}"
@@ -448,7 +468,8 @@ class RetirementStore:
                 return False
             released.add(key)
             _atomic_write(self.released_path,
-                          json.dumps(sorted(released), sort_keys=True).encode("utf-8"))
+                          json.dumps(sorted(released), sort_keys=True,
+                                     allow_nan=False).encode("utf-8"))
             return True
 
     def _read_all(self, directory, loader):
@@ -516,21 +537,37 @@ class Retirer:
                retained: Iterable[str] = (), sweep: str | None = None) -> Receipt:
         """Stop one exact attempt (at most once) and account for what remains.
 
-        Ordering is the policy's: intent first, then one stop, then a provider
-        readback.  A stop is transmitted only when no attempt record exists;
-        every later call -- a retry, a restart, either sweep -- reconciles by
-        readback and never sends a second stop.
+        Ordering is the policy's: intent first, then a readback that proves the
+        exact binding, then at most one stop, then a readback that confirms the
+        exit.  A stop is transmitted only when no attempt record exists; a later
+        call -- a retry, a restart, either sweep -- reconciles by readback and
+        never sends a second stop.
         """
         when = _epoch(self.clock() if now is None else now, "now")
         if sweep is not None and sweep not in SWEEP_KINDS:
             raise RetirementError(f"unknown sweep kind {sweep!r}")
         attempt = self.store.write_attempt(StopAttempt.from_intent(intent, requested_at=when))
+        existing = self.store.get_receipt(*attempt.key)
+        if existing is not None and existing.resolved:
+            # A confirmed exit is terminal: a replay re-affirms it and never
+            # re-sends a stop or downgrades an earlier verdict.
+            if sweep is not None:
+                existing = self.store.write_receipt(existing.with_sweep(sweep))
+            return existing
 
-        sent_detail = ""
-        if not self.store.stop_sent(*attempt.key):
-            sent_detail = self._send_stop(intent, attempt, when)
-
-        receipt = self._readback(attempt, when, retained=retained, sent_detail=sent_detail)
+        # Prove *this* binding before any effect.  A stop is transmitted only
+        # once the provider read shows our exact attempt is still present; a
+        # failed read, a moved-on identity or an already-gone resource resolves
+        # with no stop, so a stale cancellation can never reach a replacement.
+        observation = self._observe(attempt, self._base(attempt, when, retained))
+        if isinstance(observation, Receipt):
+            receipt = observation
+        else:
+            sent_detail = ""
+            if not self.store.stop_sent(*attempt.key):
+                sent_detail = self._send_stop(intent, attempt, when)
+            receipt = self._readback(attempt, when, retained=retained,
+                                     sent_detail=sent_detail)
         if sweep is not None:
             receipt = receipt.with_sweep(sweep)
         return self.store.write_receipt(receipt)
@@ -557,13 +594,20 @@ class Retirer:
             return f"stop not accepted ({receipt.detail or 'no detail'}); reconciling by readback"
         return "stop accepted; awaiting provider readback"
 
-    def _readback(self, attempt: StopAttempt, when: float,
-                  *, retained: Iterable[str], sent_detail: str) -> Receipt:
-        retained = tuple(sorted(set(retained)))
-        base = dict(operation_id=attempt.operation_id, generation=attempt.generation,
+    def _base(self, attempt: StopAttempt, when: float, retained: Iterable[str]) -> dict:
+        return dict(operation_id=attempt.operation_id, generation=attempt.generation,
                     provider=attempt.provider, resource_id=attempt.resource_id,
                     eligible_at=attempt.eligible_at, requested_at=attempt.requested_at,
-                    observed_at=when, retained=retained)
+                    observed_at=when, retained=tuple(sorted(set(retained))))
+
+    def _observe(self, attempt: StopAttempt, base: dict, sent_detail: str = ""):
+        """Read the provider once and validate the binding.
+
+        Returns a terminal :class:`Receipt` when the attempt is resolved or
+        cannot be proven without an effect -- a failed read, an unusable port,
+        a moved-on identity or an already-gone resource -- or the live matching
+        :class:`Resource`, the only outcome a stop may follow.
+        """
         try:
             resource = self.provider.describe(attempt.provider, attempt.resource_id)
         except ReadbackError as exc:
@@ -574,9 +618,8 @@ class Retirer:
             return Receipt(state=RetirementState.UNKNOWN,
                            escalates=f"provider readback errored: {exc.__class__.__name__}",
                            detail=sent_detail or "awaiting readback", **base)
-
         if resource is None:
-            return self._confirm_exit(attempt, base, when, sent_detail)
+            return self._confirm_exit(attempt, base, sent_detail)
         if not isinstance(resource, Resource):
             return Receipt(state=RetirementState.UNKNOWN,
                            escalates="provider readback returned an unusable resource",
@@ -595,7 +638,17 @@ class Retirer:
                            detail=("identity moved on; nothing was stopped for this attempt "
                                    "and the replacement was left untouched"), **base)
         if resource.state in STOPPED_STATES:
-            return self._confirm_exit(attempt, base, when, sent_detail)
+            return self._confirm_exit(attempt, base, sent_detail)
+        return resource
+
+    def _readback(self, attempt: StopAttempt, when: float,
+                  *, retained: Iterable[str], sent_detail: str) -> Receipt:
+        """Classify one attempt after any stop; never transmits an effect."""
+        base = self._base(attempt, when, retained)
+        observed = self._observe(attempt, base, sent_detail)
+        if isinstance(observed, Receipt):
+            return observed
+        resource = observed
         if resource.state in RUNNING_STATES:
             return Receipt(state=RetirementState.RUNNING,
                            escalates=(f"provider still reports {resource.state} at "
@@ -605,16 +658,21 @@ class Retirer:
                        escalates=f"unrecognized provider state {resource.state!r}",
                        detail=sent_detail or "awaiting readback", **base)
 
-    def _confirm_exit(self, attempt: StopAttempt, base: dict, when: float,
-                      sent_detail: str) -> Receipt:
-        """A confirmed exit: release the slot once and record the durations."""
-        released = self.store.mark_released(*attempt.key)
-        if released:
+    def _confirm_exit(self, attempt: StopAttempt, base: dict, sent_detail: str) -> Receipt:
+        """A confirmed exit: release the slot once, then record the durations.
+
+        The release is idempotent, and ``released.json`` is written only after
+        ``capacity.release`` returns, so a transient failure is retried on the
+        next pass instead of being recorded as done and the slot leaked.
+        """
+        when = base["observed_at"]
+        if not self.store.is_released(*attempt.key):
             self.capacity.release(*attempt.key)
+            self.store.mark_released(*attempt.key)
         return Receipt(state=RetirementState.STOPPED,
                        stopped_at=when,
-                       idle_seconds=round(when - attempt.eligible_at, 6),
-                       stop_delay_seconds=round(when - attempt.requested_at, 6),
+                       idle_seconds=max(0.0, round(when - attempt.eligible_at, 6)),
+                       stop_delay_seconds=max(0.0, round(when - attempt.requested_at, 6)),
                        released=True,
                        detail=sent_detail or "provider confirmed the resource is gone",
                        **base)
