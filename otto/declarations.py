@@ -906,23 +906,66 @@ def _packaged_dispatch_rules(workspace: Workspace) -> RuleRegistry:
         bind_dispatch_rules(workspace, register_command_decisions(RuleRegistry())))
 
 
+#: The optional workspace-adapter export that supplies the ``[dispatch]`` domain
+#: ports (``cards``/``actors``/``boards``/``authority``/``proofs``/…) for a
+#: workspace whose ``rules = "packaged:software"``. Its registry is merged
+#: beneath the packaged dispatch composition, so the manifest's ``[bindings]``
+#: resolve through the same lookup a workspace adapter uses. Absent, a
+#: ``[dispatch]`` workspace resolves only the packaged defaults and fails closed
+#: on any binding it cannot provide.
+SOFTWARE_DISPATCH_EXPORT = "software_dispatch_rules"
+
+
+def _adapter_dispatch_registry(workspace: Workspace) -> RuleRegistry:
+    """The workspace adapter's optional ``[dispatch]`` port registry, or empty."""
+    if workspace.config.adapters is None or workspace._module is None:
+        return RuleRegistry()
+    export = getattr(workspace._module, SOFTWARE_DISPATCH_EXPORT, None)
+    if not callable(export):
+        return RuleRegistry()
+    supplied = export(workspace)
+    if isinstance(supplied, RuleRegistry):
+        return supplied
+    if isinstance(supplied, Mapping):
+        return RuleRegistry(supplied.get("readers", {}), supplied.get("predicates", {}),
+                            supplied.get("effects", {}), supplied.get("decisions", {}))
+    raise workspace.source_map.error(
+        ("adapters", "module"),
+        f"export {SOFTWARE_DISPATCH_EXPORT!r} must return a rule registry")
+
+
 def _packaged_software_rules(workspace: Workspace) -> RuleRegistry:
     """The packaged software rules factory: `software.lifecycle` needs no adapter.
 
     Named as `rules = "packaged:software"`. It supplies the lifecycle reader the
     selected software workspace's dispatch manifests declare (``[state] reader =
-    "software.lifecycle"``), composed over the workspace's own declared manifest,
-    so a selected software workspace needs no adapter module of its own.
-    """
-    from .software_lifecycle import read_lifecycle
+    "software.lifecycle"``). For ``task-close`` the reader joins the authored
+    pack to the workspace's declared ``[dispatch]`` snapshot and its
+    ``software_proofs`` export through ``software_close_state``; every other
+    command is the pack reader alone. Without the declared dispatch binding the
+    join fails closed, so a plain selected workspace needs no adapter module of
+    its own.
 
-    registry = RuleRegistry(readers={"software.lifecycle": RuleEntry(read_lifecycle)})
-    if workspace.config.dispatch is None:
-        return registry
-    from .dispatch_commands import bind_command_rules, register_command_decisions
-    from .dispatch_ports import bind_dispatch_rules
-    return bind_command_rules(
-        bind_dispatch_rules(workspace, register_command_decisions(registry)))
+    A workspace that declares ``[dispatch]`` supplies its domain ports through
+    the optional ``software_dispatch_rules`` adapter export (mirroring
+    ``[transitions].rules``); the packaged factory only composes them.
+    """
+    from .software_lifecycle import software_lifecycle_reader
+
+    dispatch = RuleRegistry()
+    if workspace.config.dispatch is not None:
+        from .dispatch_commands import bind_command_rules, register_command_decisions
+        from .dispatch_ports import bind_dispatch_rules
+        supplied = _adapter_dispatch_registry(workspace)
+        dispatch = bind_command_rules(
+            bind_dispatch_rules(workspace, register_command_decisions(supplied)))
+    snapshot = dispatch.readers.get("dispatch.snapshot")
+    readers = dict(dispatch.readers)
+    readers["software.lifecycle"] = RuleEntry(
+        software_lifecycle_reader(workspace, snapshot.func if snapshot else None),
+        source="packaged:software")
+    return RuleRegistry(readers, dict(dispatch.predicates),
+                        dict(dispatch.effects), dict(dispatch.decisions))
 
 
 PACKAGED_RULES = MappingProxyType({"dispatch": _packaged_dispatch_rules,

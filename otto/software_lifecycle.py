@@ -372,3 +372,73 @@ def read_lifecycle(invocation):
     values["evidence"] = RecordHandle("evidence", record.ref, path,
                                       "software.lifecycle", record)
     return StateRead(values, tuple(findings))
+
+
+#: The workspace-adapter export that supplies the ``task-close`` proof binding.
+#: A workspace that declares ``[dispatch]`` and wants the TD-snapshot join
+#: exports ``software_proofs(invocation, session) -> (bindings, read_receipt,
+#: read_results)``. It is the one input ``read_lifecycle`` cannot derive: the
+#: ``SoftwareBinding`` set and the two receipt readers carry live
+#: ``PromotionTarget`` values per invocation.
+PROOFS_EXPORT = "software_proofs"
+#: The located home a ``software-closure`` refusal names.
+CLOSE_SOURCE = "templates/dispatch/task-close.toml#integrated-proof"
+_CLOSE_STEP = "declare [dispatch] and export software_proofs"
+
+
+def _refuse_closure(lifecycle, message):
+    """The pack state plus one located ``software-closure`` refusal."""
+    from .declarations import StateRead
+    from .transitions import Gate
+    return StateRead(dict(lifecycle.values), tuple(lifecycle.findings) + (
+        Gate("software-closure", message, CLOSE_SOURCE, step=_CLOSE_STEP),))
+
+
+def _proofs_export(workspace):
+    """The loaded workspace module's optional ``software_proofs`` export, or None."""
+    module = workspace._module
+    export = getattr(module, PROOFS_EXPORT, None) if module is not None else None
+    return export if callable(export) else None
+
+
+def _session(snapshot_reader, invocation):
+    """Build the TD ``Session`` the close join consumes from the bound snapshot."""
+    from .dispatch_commands import (CapacityStore, CommandInputs, Session,
+                                    command_port)
+    value = snapshot_reader(invocation)
+    ports = value.values["dispatch_ports"]
+    inputs = command_port(ports, invocation, "command_inputs", CommandInputs)
+    store = command_port(ports, invocation, "command_store", CapacityStore)
+    return Session(invocation, value.values["snapshot"], ports, inputs, store)
+
+
+def software_lifecycle_reader(workspace, snapshot_reader=None):
+    """The installed ``software.lifecycle`` reader (SW R1.1).
+
+    ``task-close`` joins the authored pack state to the workspace's TD session
+    and its supplied proof binding through ``software_close_state``; every other
+    command is ``read_lifecycle`` alone. The join fails closed -- a located
+    ``software-closure`` gate, never a fabricated fact -- when the workspace
+    declares no ``[dispatch]`` binding (``snapshot_reader`` is None) or exports
+    no ``software_proofs``. Authority and custody stay unset otherwise, so the
+    declared guards refuse rather than pass on invented evidence.
+    """
+    def reader(invocation):
+        lifecycle = read_lifecycle(invocation)
+        if invocation.command != "task-close":
+            return lifecycle
+        if snapshot_reader is None:
+            return _refuse_closure(
+                lifecycle, "task-close needs a declared [dispatch] binding for the TD snapshot")
+        prover = _proofs_export(workspace)
+        if prover is None:
+            return _refuse_closure(
+                lifecycle, f"task-close needs the workspace's {PROOFS_EXPORT}(invocation, session) export")
+        from .delivery_guards import software_close_state
+        try:
+            session = _session(snapshot_reader, invocation)
+            bindings, read_receipt, read_results = prover(invocation, session)
+        except (ValueError, KeyError, TypeError, AttributeError, OSError) as exc:
+            return _refuse_closure(lifecycle, str(exc))
+        return software_close_state(session, lifecycle, bindings, read_receipt, read_results)
+    return reader

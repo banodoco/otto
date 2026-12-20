@@ -262,7 +262,10 @@ class InstalledSelectionTests(unittest.TestCase):
     def test_the_reader_is_bound_by_packaged_code_not_a_fixture(self):
         self.workspace = load_workspace(self.root)
         registry = load_rule_registry(self.workspace)
-        self.assertIs(registry.readers["software.lifecycle"].func, read_lifecycle)
+        # The bound reader is the packaged composition (``software_lifecycle``),
+        # never a fixture reader registered by the test.
+        self.assertEqual(registry.readers["software.lifecycle"].func.__module__,
+                         "otto.software_lifecycle")
 
     def test_populated_pack_passes_the_declared_readiness(self):
         self.write_pack(self.PLAN, self.INPUTS, self.TASKS)
@@ -480,7 +483,8 @@ class SoftwareSelectionBindingTests(unittest.TestCase):
 
     def test_installed_selection_binds_the_packaged_reader(self):
         registry = load_rule_registry(self.workspace)
-        self.assertIs(registry.readers["software.lifecycle"].func, read_lifecycle)
+        self.assertEqual(registry.readers["software.lifecycle"].func.__module__,
+                         "otto.software_lifecycle")
 
     def test_installed_selection_refuses_absent_evidence(self):
         receipt = invoke(self.workspace, "project-ready", ("alpha",))
@@ -517,8 +521,9 @@ class OrganisationSelectionInterfaceTests(unittest.TestCase):
                 f'version = "{selection.version}"\nsha256 = "{selection.sha256}"\n')
             workspace = load_workspace(root)
             self.assertEqual(workspace.config.transitions.packaged, "software")
-            self.assertIs(load_rule_registry(workspace).readers["software.lifecycle"].func,
-                          read_lifecycle)
+            self.assertEqual(
+                load_rule_registry(workspace).readers["software.lifecycle"].func.__module__,
+                "otto.software_lifecycle")
 
     def test_selection_bundle_declares_the_transitions_binding_and_manifests(self):
         # #587 composes the [transitions] table as a default and shipments the
@@ -529,6 +534,119 @@ class OrganisationSelectionInterfaceTests(unittest.TestCase):
         targets = {target for _, target in ORGANISATION_CATALOGUE[selection.name].copies}
         for name in _SOFTWARE_TRANSITIONS:
             self.assertIn(f"transitions/{name}.toml", targets)
+
+
+class TaskCloseJoinTests(unittest.TestCase):
+    """SW R1.1 (b): the packaged factory composes the ``task-close`` TD join.
+
+    ``task-close`` joins the authored pack to the workspace's declared
+    ``[dispatch]`` snapshot through ``software_close_state``, using the
+    workspace's ``software_proofs`` export. Without the declared dispatch
+    binding or that export the reader refuses with a located
+    ``software-closure`` gate; it never fabricates the accepted task, its
+    landing or its review disposition.
+    """
+
+    CONFIG = (
+        'version = 1\n[workspace]\nname = "example"\nskill_namespace = "example-"\n'
+        '[kinds.project]\nname = "projects"\nfolder = "projects"\n'
+        '[transitions]\ndirectory = "transitions"\nrules = "packaged:software"\n'
+    )
+
+    def setUp(self):
+        self._dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._dir.cleanup)
+        self.root = Path(self._dir.name)
+        (self.root / "projects").mkdir()
+        (self.root / "transitions").mkdir()
+        (self.root / "transitions/task-close.toml").write_bytes(
+            (REPO / "templates/dispatch/task-close.toml").read_bytes())
+        (self.root / "otto.toml").write_text(self.CONFIG, encoding="utf-8")
+        self.workspace = load_workspace(self.root)
+
+    def reader(self):
+        return load_rule_registry(self.workspace).readers["software.lifecycle"].func
+
+    def invocation(self, command, **arguments):
+        return Invocation(command, self.root, arguments, workspace=self.workspace)
+
+    def test_the_join_is_bound_by_packaged_code(self):
+        self.assertEqual(self.reader().__module__, "otto.software_lifecycle")
+
+    def test_task_close_without_dispatch_refuses_closure(self):
+        state = self.reader()(self.invocation("task-close", project="alpha", task="A-1"))
+        self.assertIn("software-closure", {g.code for g in state.findings})
+        # The join invented no accepted task, landing or review disposition.
+        self.assertNotIn("task", state.values)
+        self.assertNotIn("merged", state.values)
+
+    def test_task_close_without_the_proofs_export_refuses_closure(self):
+        from otto.software_lifecycle import software_lifecycle_reader
+        # A bound snapshot with no ``software_proofs`` export still fails closed.
+        reader = software_lifecycle_reader(self.workspace, snapshot_reader=lambda _: None)
+        state = reader(self.invocation("task-close", project="alpha", task="A-1"))
+        self.assertIn("software-closure", {g.code for g in state.findings})
+        self.assertTrue(any("software_proofs" in g.message for g in state.findings))
+
+    def test_pack_commands_are_not_gated_by_the_close_join(self):
+        state = self.reader()(self.invocation("project-ready", project="alpha"))
+        self.assertNotIn("software-closure", {g.code for g in state.findings})
+
+
+class InstalledReleaseCompositionTests(unittest.TestCase):
+    """SW R1.1 (c): the reader, the SW-4 checks and the SW-5 release commands
+    compose on an installed ``otto new --template software`` workspace.
+
+    The packaged ``software.lifecycle`` reader, the automatic SW-4 decision
+    checks and a consumer adapter that registers ``software_release_transitions``
+    load together with zero name or registration clash.
+    """
+
+    BINDING = (
+        "from otto.delivery import software_release_transitions\n\n\n"
+        "def commands(workspace):\n"
+        "    return software_release_transitions(workspace, evidence='local:observe',\n"
+        "                                        publication='local:verify')\n\n\n"
+        "def observe(ref):\n    return None\n\n\n"
+        "def verify(ref, cut, receipt):\n    return False\n"
+    )
+
+    def setUp(self):
+        self._dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._dir.cleanup)
+        self.outer = Path(self._dir.name)
+        self.root = self.outer / "work"
+        subprocess.run(["git", "init", "-q", str(self.outer)], check=True)
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = cli.main(["new", str(self.root), "--template", "software"])
+        self.assertEqual(code, 0, err.getvalue() + out.getvalue())
+        config = (self.root / "otto.toml").read_text(encoding="utf-8").replace(
+            '[transitions]\ndirectory = "transitions"\nrules = "packaged:software"\n',
+            '[adapters]\nmodule = "binding.py"\n'
+            '[transitions]\ndirectory = "transitions"\nrules = "packaged:software"\n'
+            'register = "commands"\n')
+        (self.root / "otto.toml").write_text(config, encoding="utf-8")
+        (self.root / "binding.py").write_text(self.BINDING, encoding="utf-8")
+        self.workspace = load_workspace(self.root)
+
+    def test_sw4_checks_and_sw5_release_compose_with_the_reader(self):
+        from otto import checks, transitions
+        from otto.delivery_guards import (delivery_selected, register_checks,
+                                          register_transitions)
+        self.assertTrue(delivery_selected(self.workspace))
+        # SW-4 decision checks are automatically active through the delivery seam.
+        self.assertLessEqual({"delivery-invariants", "delivery-qualification-policy"},
+                             {c.id for c in register_checks(self.workspace)})
+        self.assertLessEqual(
+            {"delivery-invariants", "delivery-qualification-policy"},
+            {c.id for c in checks.workspace_registry(self.workspace)})
+        # The common release rails and the consumer adapter compose with no clash.
+        self.assertTrue(register_transitions(self.workspace))
+        entries = {t.name for t in transitions.workspace_registry(self.workspace)}
+        self.assertLessEqual({"release-finalize", "release-publication"}, entries)
+        # The packaged lifecycle reader loads in the same rules registry.
+        self.assertIn("software.lifecycle", load_rule_registry(self.workspace).readers)
 
 
 if __name__ == "__main__":
