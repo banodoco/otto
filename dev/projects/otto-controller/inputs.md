@@ -1,0 +1,46 @@
+# Inputs — Otto Controller
+
+[Plan](plan.md) · [Tasks](tasks.md)
+
+## Planning evidence
+
+**Scope decision:** Pending — the pack is **unallocated**: `Status: queued`, `Owner: Unassigned`, and no lane brief holds it. The end state is one host-agnostic controller loop that runs the declared schedule on the owner's local Mac or Linux host and on AWS EC2 without a code fork, keeps every machine binding and authority host-local, and retires the relay's duplicate. Next: the owner records the allocation and the decisions below before any card starts.
+
+**Prior art:** Inspected and reused. The pieces exist in-repo and are proven — the brief-derived slot table and its `otto schedules` verb ([`otto/runtime/schedules.py`](../../../otto/runtime/schedules.py)); the single-writer supervisor with the writer lock, circuit breaker and per-tick adherence record ([`otto/runtime/supervisor.py`](../../../otto/runtime/supervisor.py), [`otto/adherence.py`](../../../otto/adherence.py)); the host-backend plug with `Local`, `Exec` and `AwsEc2` implementations ([`otto/runtime/launch.py`](../../../otto/runtime/launch.py)); the Linux durable scheduler with `systemd --user` and `cron` ([`otto/hosts/linux_scheduler.py`](../../../otto/hosts/linux_scheduler.py)); and the wake seam with its boot order, lease and durable stop ([`otto/wake.py`](../../../otto/wake.py)). The only existing implementation of the join this project adds lives outside the package in `personal-relay` (`relay/daemon.py`, `relay/scheduler.py`, `otto_tools/aws_tick.py`), which is the second home this project retires. Negative finding: no `launchd` backend exists — `resolve_backend("launchd", …)` is refused today ([`tests/test_linux_scheduler.py`](../../../tests/test_linux_scheduler.py)) — so the macOS writer is new work, not a rename.
+
+**Approach:** one loop, four seams, zero new engines. Select due work from `derive_slots` and feed each due lane into the existing `Supervisor.run_once` through its `launch` callback returning the observed `LaneRun`; claim each occurrence durably before entry so an overlapping pass records a lock skip and a replay yields exactly one launch and one record; reuse `WR-6`/`WR-7` for board-triggered wakes and `WR-9` for warm expiry; stop a host only under a current lease, a durable checkpoint acknowledgement and exclusive ownership, reconciling a lost reply; and keep configuration and authority host-local. Local and EC2 differ only in the host backend and a thin IaC tree.
+
+**Challenge:** two independent frontier sense-checks judged the first draft, read-only, against `banodoco/otto@5f9bea9` — Claude Opus 5.5 on the local-machine plus EC2 architecture, and Codex GPT-6.3 Astra as the formal check. Opus returned the folded architecture; Astra returned `HOLD` with three blocking findings and one non-blocking finding. All four are adopted: the second supervisor, wake engine and slot registry were deleted in favour of the existing seams (CT-2); the occurrence claim was moved ahead of entry so a duplicate `(lane, window)` record is unrepresentable (CT-2); the repository's authority surface was cut to symbolic declarations with the host-local file carrying every binding, and the one board authority was narrowed to a read-only GitHub-issue intake adapter whose actor is verified against the host-local `owner_login` (CT-1, CT-3); and the graph was settled at nine ordered rows with `RS1`, `RS2` and `R` and a gated live AWS witness. Both transcripts, every finding and every disposition are in the [sense-check record](evidence/sense-check-opus-astra.md).
+
+**Proof and limits:** the local witness is a real tick on the owner's own Mac and Linux hosts with zero AWS environment, import or credential; the EC2 witness is offline through a mocked provider, and the live run waits on the AWS `R` review and a dated owner spend authorization. The cutover shadow runs 48 hours effect-free against the personal relay before any writer switch, and its rollback is drilled. Limits: a mocked provider proves the adapter's contract, not the account's configuration; the shadow proves slot agreement, not every consumer of the relay; and no consumer pin moves by this project's authority.
+
+**Review rounds:** Recommend `RS1` (at most one round, on the CT-1 to CT-3 contract, before CT-4 and CT-5 consume it), `RS2` (at most one round, joining the local and AWS witnesses before the cutover) and the closing `R` (at most one round, strictly independent and read-only on the evidence alone). **Pending owner confirmation** — until the owner records it, the pack is declared exempt in [`scripts/review-stops.toml`](../../../scripts/review-stops.toml) rather than dropping silently out of coverage.
+
+**Run start:** Pending — no run is authorized. Next: record the lane allocation, the branch policy, the accountable session, permissions, limits and advisor before any `GO`.
+
+## Owner decisions
+
+- [ ] **CT-D1 — Allocation and AWS supply.** Options: allocate to the `runtime-and-allocation` lane ([#590](https://github.com/banodoco/otto/issues/590), [brief](../../releases/organisations/briefs/runtime-and-allocation.md)) and let the [fleet operations lane](../../releases/managed-workers/briefs/fleet-operations.md) supply the AWS host capacity it already qualifies, or keep the pack standalone and allocate later. Recommendation: `runtime-and-allocation`, because the loop consumes `WR-1`/`WR-4` and rides the same owners. The lane brief's project table is the owner's edit; this pack adds no lane relation.
+- [ ] **CT-D2 — Host-local authority boundary.** Options: repositories hold symbolic declarations only, with authority and machine bindings in a host-local `~/.config/otto/controller.toml` at mode `0600` and any authority key in git refused at load (recommended, per the sense-check), or a repo-declared `controller.toml` alongside the workspace declaration. Recommendation: host-local only. A committed binding is a credential-shaped fact and cannot be un-leaked.
+- [ ] **CT-D3 — Review allowance.** Options: the recommended `RS1` + `RS2` + `R`, one round each, or the closing `R` only. Recommendation: all three, because the configuration and stop-gate contract is consumed by two later cards and the local and AWS witnesses are independent evidence. Pending; the pack stays declared exempt until this is recorded.
+- [ ] **CT-D4 — Live AWS witness authority.** Options: run the live EC2 witness only after the AWS `R` review lands and the owner records a dated spend authorization (recommended), or run it on the existing dev host on this plan. Recommendation: gate it. The operating contract makes a plan, an inferred status or a relayed approval no authority to execute.
+- [ ] **CT-D5 — Dev cutover authority.** Options: authorize the CT-6 cutover with a 48-hour effect-free shadow, a drilled rollback and an owner-landed removal of `relay/daemon.py`, `relay/scheduler.py` and `otto_tools/aws_tick.py` (recommended), or stop at the witnesses and keep both writers. Recommendation: authorize the full cutover, because the shadow and the rollback are the safety, and leaving two writers is the failure this project exists to remove.
+
+## Source identities
+
+Record the exact revisions, retained changes, dependencies and intended integration destination before implementation.
+
+- Otto `main`: the sense-checks ran against `banodoco/otto@5f9bea9`; the implementation pins its own base at each card's `GO`.
+- Consumed in-repo, read-only: the slot table and `otto schedules`; `Supervisor.run_once` and `LaneRun`; the adherence record contract; the host-backend plug and host profile; the Linux durable-scheduler manifest contract; the wake seam.
+- Consumed from other projects: `C10` (fail-loud adherence), `WR-1`/`WR-4` (workspace repository/runtime declaration and native schedule consumption), `WR-6`/`WR-7`/`WR-9` (board wake and warm expiry), `AW-2`–`AW-4` (AWS worker runtime and its `R` review).
+- To be replaced, outside this repository: `personal-relay` `relay/daemon.py`, `relay/scheduler.py` and `otto_tools/aws_tick.py`. Their removal is the owner's landing, recorded at CT-6.
+- Host-local, never in git: the controller's authority and machine bindings, including the machine identity, `owner_login`, the repository allowlist, spend ceilings and notifier secrets.
+- The dev host's identity is deliberately not reproduced here; the host-local `controller.toml` alone names it, per the sense-check's host-local boundary finding.
+
+## References
+
+- [Sense-check record — Opus 5.5 architecture and Astra's formal check](evidence/sense-check-opus-astra.md).
+- [Runtime and allocation lane brief](../../releases/organisations/briefs/runtime-and-allocation.md) and [Organisations from Otto](../../releases/organisations.md).
+- [Workspace runtime and coordination](../workspace-runtime-and-coordination/plan.md), [AWS worker environment](../aws-worker-environment/plan.md) and [fleet operations lane](../../releases/managed-workers/briefs/fleet-operations.md).
+- [Live improvement loop](../live-improvement-loop/tasks.md) `C10` and `C12`, whose supervisor, adherence record and broker custody are consumed unchanged.
+- [Operating contract](../../../guidance/operating-contract.md) for the authority rule the live witnesses obey, and [review guidance](../../../guidance/workstreams/review.md) for the independence the stops require.
