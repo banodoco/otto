@@ -6,7 +6,7 @@
 
 **Status:** active
 
-**State:** active — launched on 10 December 2026 by the owner's launch message, sent to the orchestrator in an OMP session on the owner's computer. The dispatcher launches every task worker, including HB-1 and DS-1 (owner's correction, 10 December 2026): the orchestrator creates no Claude cloud, local Claude Code or OMP subagent worker, and no author starts before the dispatcher. The owner starts the dispatcher session from the orchestrator's `LAUNCH`.
+**State:** active — launched on 10 December 2026 by the owner's launch message, sent to the orchestrator in an OMP session on the owner's computer. The dispatcher launches every task worker, including HB-1 and DS-1 (owner's correction, 10 December 2026): the orchestrator creates no Claude cloud, local Claude Code or OMP subagent worker, and no author starts before the dispatcher. The owner starts the dispatcher session from the orchestrator's `LAUNCH`. Three projects run in this lane: agent hosts and boards, declared workspace shapes, and **organisational communication** (`organisational-communication`, whose `RS1` is ready and owner-authorized 20 December 2026) — admit `RS1` on the orchestrator's very next wake, alongside HB and DS.
 
 **Go:** given for this brief (owner, 8 December 2026, approving the [release order](../../README.md#release-order)). It covers this brief, its projects' recorded owner decisions and their review rounds, and delegates merging accepted slices and project PRs to main to the Lead. The lane starts when the release does: now (owner, 8 December 2026; release page, State).
 
@@ -62,7 +62,7 @@ The cards in each project's tasks table are the queue. Do not copy them here.
 - For [changes to active plans](../../dispatch-mechanism.md#changes-to-active-plans), compare the landed revision with the execution branch and report the effect on eligibility to the Lead. Before issuing or amending a GO, [check the assignment](../../../../guidance/workstreams/packet-dispatch.md#check-the-assignment-before-dispatch) against the actual base and reserved symbols. On recovery or after long proof, [catch up](../../../../guidance/workstreams/check-in.md#act-on-current-instructions) and use the [dispatch checks](../../organisations/references/astrid-execution.md#dispatch-mechanism-launch-checks).
 
 - **Routes:** as the release page's Routes ruling says. HB-2a/2b and DS-4a/4b are already split and rated in their packs. Before each `GO`, recheck the route and exact row dependencies; any further split is recorded in `tasks.md`.
-- **astrid-dev and Marketing cards:** no `GO` for HB-9, DS-10 or DS-11 until the owner rules who lands them; DS-9, Astrid Marketing's adoption, stays owner-only (owner, 8 December 2026).
+- **astrid-dev and Marketing cards:** the owner ruled who lands them (20 December 2026, `@peteromallet`): astrid-dev's Release 18 / 19 Lead lands HB-9, DS-10 and DS-11 as astrid-dev pull requests, so the 8 December hold is lifted and each may take its `GO` on its own dependencies (release page, Rulings). DS-9, Astrid Marketing's adoption, stays owner-only (owner, 8 December 2026).
 
 ## Cut line and coordination
 

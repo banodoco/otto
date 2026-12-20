@@ -26,6 +26,7 @@ The [templates lane](../releases/organisations/briefs/templates.md) has prepared
 
 - [Organisation templates](organisation-templates/plan.md) provide an empty base and optional pinned templates. TM-5 connects each role and parent procedure to the applicable guidance. Two workspaces sharing a pin must preview an upgrade and retain local choices. Marketing tests the mechanism outside software development.
 - [Software development template](software-development-template/plan.md) packages shared engineering procedures, including [how a lane acts on a plan change](software-development-template/plan.md#changing-an-active-plan). Prove them in Otto dev, then demonstrate a complete release from a fresh workspace using the installed package alone. Consumer owners control adoption.
+- [Structured sense-checks](structured-sense-checks/plan.md) is **queued third** on the lane, behind every open `R1` correction and `T1`, and is not started. It gives a sense-check a declared durable record, a typed target and one reusable question set, and runs the whole idea-to-queued-project loop from a single shared idea. Two sense-checks hold the folded contract in its [evidence](structured-sense-checks/evidence/sense-check-astra-opus.md).
 
 ### Workspace delivery
 

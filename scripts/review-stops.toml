@@ -42,6 +42,13 @@
 "session-log-backup" = { stops = ["R"], routes = ["N"], counters = false }
 "fleet-qualification" = { stops = ["R"], routes = ["N"], counters = false }
 
+# Queued and unallocated on the transitions-and-dispatch lane: the pack declares
+# the two stops from its own chain -- RS1 reviews the domain-neutral contract,
+# R closes the integrated candidate -- but no run is authorized and the
+# allowance is still the open owner decision MV-D3, so it records them without
+# the legacy counters.
+"momentum-and-stall-visibility" = { stops = ["RS1", "R"], routes = ["S", "S"], counters = false }
+
 # --- Explicit exemptions ---------------------------------------------------
 # Declared, not inferred: an exempt pack is listed here on purpose, so a pack
 # leaving coverage is always a visible manifest edit and never a silent skip.
@@ -64,8 +71,8 @@
 "templates/project" = { stops = [] }
 "workspace-environments" = { stops = [] }
 "workspace-management" = { stops = [] }
-# Queued in the transitions-and-dispatch lane of the dispatch mechanism release
-# and not launched. Its one RS1 and one R round are the pack's recommendation
-# only -- the allowance is an open owner decision (MV-D3 in its inputs.md) -- so
-# it is declared exempt until the owner records the agreed stops.
-"momentum-and-stall-visibility" = { stops = [] }
+# Queued third on the templates lane and not launched. Its one RS1 and one R
+# round are the pack's recommendation only -- the allowance is an open owner
+# decision (SC-D4 in its inputs.md) -- so it is declared exempt until the owner
+# records the agreed stops.
+"structured-sense-checks" = { stops = [] }

@@ -48,6 +48,7 @@ PACKAGE_DOCUMENTS = {
     "workstreams/calibration-capture",
     "workstreams/calibration-run",
     "workstreams/calibration-review",
+    "workstreams/switching-models",
 }
 PACKAGE_SKILLS = {
     "otto-chairman", "otto-leader", "otto-manager", "otto-orchestrator", "otto-worker",
