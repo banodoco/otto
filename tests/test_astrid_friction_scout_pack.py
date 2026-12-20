@@ -1,0 +1,121 @@
+"""Contract test for the provisional Astrid friction-scout pack.
+
+The pack is authored at the repository root rather than under ``otto/`` because
+PK-3 of ``dev/projects/interoperable-packs`` creates the pure ``otto/packs.py``
+module there, which an ``otto/packs/`` package would shadow; PK-14
+(``packs/desloppify/``) and PK-17 (``packs/cost-accounting/``) fix the same
+repository-root ``packs/`` layout.
+"""
+from pathlib import Path
+from urllib.parse import unquote, urlsplit
+import re
+import tomllib
+import unittest
+
+from otto.markdown import headings, markdown_heading_anchors
+from otto.skills import SkillConfig
+from otto.skills.documents import parse_document, validate_documents
+
+ROOT = Path(__file__).resolve().parents[1]
+RELATIVE_PACK = Path("packs") / "astrid-friction-scout"
+PACK = ROOT / RELATIVE_PACK
+CONFIG = SkillConfig("astrid-friction-scout-", RELATIVE_PACK, Path(".generated/skills"))
+
+FILES = (
+    "pack.toml",
+    "README.md",
+    "workstreams/scout-friction.md",
+    "references/friction-log.md",
+    "references/routing-matrix.md",
+    "examples/minkhole-r18-walkthrough.md",
+)
+WORKSTREAM = RELATIVE_PACK / "workstreams" / "scout-friction.md"
+SECTIONS = ("When to use", "Outcome", "Inputs", "Procedure", "Completion")
+
+# The decided provisional v1 surface (interoperable-packs plan, outcome 11).
+# PK-1 owns the ratified contract, so an unratified key fails loudly here.
+MANIFEST_KEYS = {"version", "applies_to", "requires"}
+CAPABILITIES = ["releases", "checks", "boards"]
+
+_LINK = re.compile(r"!?\[[^\]]*\]\(\s*([^)\s]+)")
+
+
+def prose(text: str) -> str:
+    """Drop fenced code blocks, so an example never contributes a link."""
+    kept: list[str] = []
+    fence: str | None = None
+    for line in text.splitlines():
+        marker = re.match(r"[ ]{0,3}(`{3,}|~{3,})", line)
+        if fence is None:
+            if marker:
+                fence = marker.group(1)
+                continue
+        elif marker and marker.group(1)[0] == fence[0] and len(marker.group(1)) >= len(fence):
+            fence = None
+            continue
+        else:
+            continue
+        kept.append(line)
+    return "\n".join(kept)
+
+
+class ManifestTests(unittest.TestCase):
+    def test_manifest_parses_with_only_the_decided_keys(self):
+        manifest = tomllib.loads((PACK / "pack.toml").read_text(encoding="utf-8"))
+        self.assertEqual(set(manifest), MANIFEST_KEYS)
+        self.assertEqual(manifest["version"], 1)
+        self.assertEqual(manifest["applies_to"], ["software"])
+        self.assertEqual(set(manifest["requires"]), {"capabilities"})
+        self.assertEqual(manifest["requires"]["capabilities"], CAPABILITIES)
+
+
+class DocumentTests(unittest.TestCase):
+    def test_the_pack_holds_exactly_the_declared_files(self):
+        for name in FILES:
+            with self.subTest(name=name):
+                self.assertTrue((RELATIVE_PACK / name).is_file())
+
+    def test_scout_workstream_is_a_valid_otto_workstream(self):
+        document = parse_document(ROOT, WORKSTREAM, CONFIG)
+        self.assertEqual(document.kind, "workstream")
+        self.assertEqual(document.skill_name, "astrid-friction-scout-scout-friction")
+        self.assertEqual(headings(document.body)[: len(SECTIONS)], list(SECTIONS))
+
+    def test_every_pack_document_passes_the_real_validator(self):
+        self.assertEqual(validate_documents(ROOT, CONFIG), [])
+
+
+class LinkTests(unittest.TestCase):
+    def test_relative_links_resolve_to_real_files_and_headings(self):
+        checked = 0
+        for path in sorted(RELATIVE_PACK.rglob("*.md")):
+            source = ROOT / path
+            for raw in _LINK.findall(prose(source.read_text(encoding="utf-8"))):
+                url = urlsplit(unquote(raw))
+                if url.scheme or raw.startswith("//"):
+                    continue
+                self.assertFalse(url.path.startswith("/"), f"{path}: {raw!r} must be relative")
+                destination = source if not url.path else source.parent / url.path
+                if url.path:
+                    self.assertTrue(destination.exists(), f"{path}: {raw!r} does not resolve")
+                if url.fragment:
+                    self.assertTrue(destination.is_file(), f"{path}: {raw!r} cannot carry a heading anchor")
+                    anchors = {anchor for _, _, anchor in
+                               markdown_heading_anchors(destination.read_text(encoding="utf-8"))}
+                    self.assertIn(url.fragment, anchors, f"{path}: {raw!r} names a missing heading")
+                checked += 1
+        self.assertGreaterEqual(checked, 10, "the pack should link its own files")
+
+
+class LayoutTests(unittest.TestCase):
+    def test_pack_keeps_the_repository_root_layout(self):
+        self.assertEqual(RELATIVE_PACK.parts, ("packs", "astrid-friction-scout"))
+
+    def test_pack_does_not_shadow_the_otto_packs_module(self):
+        # PK-3 creates otto/packs.py; an otto/packs/ package would shadow it.
+        self.assertFalse((ROOT / "otto" / "packs").exists())
+        self.assertEqual(RELATIVE_PACK.parts[0], "packs")
+
+
+if __name__ == "__main__":
+    unittest.main()
