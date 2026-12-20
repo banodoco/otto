@@ -906,7 +906,27 @@ def _packaged_dispatch_rules(workspace: Workspace) -> RuleRegistry:
         bind_dispatch_rules(workspace, register_command_decisions(RuleRegistry())))
 
 
-PACKAGED_RULES = MappingProxyType({"dispatch": _packaged_dispatch_rules})
+def _packaged_software_rules(workspace: Workspace) -> RuleRegistry:
+    """The packaged software rules factory: `software.lifecycle` needs no adapter.
+
+    Named as `rules = "packaged:software"`. It supplies the lifecycle reader the
+    selected software workspace's dispatch manifests declare (``[state] reader =
+    "software.lifecycle"``), composed over the workspace's own declared manifest,
+    so a selected software workspace needs no adapter module of its own.
+    """
+    from .software_lifecycle import read_lifecycle
+
+    registry = RuleRegistry(readers={"software.lifecycle": RuleEntry(read_lifecycle)})
+    if workspace.config.dispatch is None:
+        return registry
+    from .dispatch_commands import bind_command_rules, register_command_decisions
+    from .dispatch_ports import bind_dispatch_rules
+    return bind_command_rules(
+        bind_dispatch_rules(workspace, register_command_decisions(registry)))
+
+
+PACKAGED_RULES = MappingProxyType({"dispatch": _packaged_dispatch_rules,
+                                   "software": _packaged_software_rules})
 
 
 def rule_factory(workspace: Workspace) -> Callable:

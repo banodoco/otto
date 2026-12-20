@@ -60,6 +60,10 @@ _HEADING = re.compile(r"^(?P<level>#{1,6})[ \t]+(?P<title>.+?)[ \t]*$", re.MULTI
 _UNCHECKED = re.compile(r"^[ \t]*[-*][ \t]+\[ \][ \t]*(?P<text>.+?)[ \t]*$", re.MULTILINE)
 _PENDING = re.compile(r"^(?:pending|tbd|todo)\b", re.IGNORECASE)
 
+# A bare dash in a dependency position is an authored "no prerequisites", not
+# an unedited starter placeholder: the reader contract keeps it as a value.
+_DASH_AS_NONE = frozenset({"dependencies"})
+
 
 def _slug(label: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", label.strip().lower()).strip("-")
@@ -86,7 +90,8 @@ def bold_fields(text: str) -> dict[str, str]:
         parts = [match.group("inline").strip()]
         parts.extend(line.strip() for line in match.group("rest").splitlines())
         value = "\n".join(part for part in parts if part).strip()
-        if not value or is_placeholder(value):
+        if not value or (is_placeholder(value)
+                         and not (key in _DASH_AS_NONE and value in {"-", "—"})):
             continue
         fields[key] = value
     return fields
@@ -152,10 +157,61 @@ def normalise_pack(root: Path, project_ref: str) -> tuple[dict[str, str], tuple]
             findings.extend(owner_decision_findings(text, f"projects/{name}/{document}"))
     tasks = pack_dir / "tasks.md"
     if tasks.is_file():
+        proofs: list[str] = []
         rows = read_task_rows(tasks.read_text(encoding="utf-8"))
         for row in rows:
             if row.task_id is None or not row.well_formed:
                 continue
             # Depends on = "—" is a valid populated value (no prerequisites).
             fields.setdefault(f"task:{row.task_id}:depends", row.depends_on.strip() or "—")
+            proof = row.proof.strip()
+            if proof and not is_placeholder(proof):
+                proofs.append(proof)
+                fields.setdefault(f"task:{row.task_id}:focused-proof", proof)
+        # The pack-level focused proof is the distinct rows' promised proof.
+        if proofs:
+            fields.setdefault("focused-proof", " • ".join(dict.fromkeys(proofs)))
     return fields, tuple(findings)
+
+
+def project_name(arguments) -> str | None:
+    """The project identity an invocation names, or ``None`` when it names none."""
+    raw = arguments.get("project")
+    if raw is None:
+        return None
+    name = str(raw).split(":", 1)[1] if ":" in str(raw) else str(raw)
+    return name.strip() or None
+
+
+def read_lifecycle(invocation):
+    """The packaged ``software.lifecycle`` state reader (SW R1.1).
+
+    Composes the manifest's ``evidence`` RecordHandle from the workspace's own
+    authored pack and its content-addressed source revision. Authored values are
+    data: an absent pack exposes no field, an unedited starter exposes no field,
+    and an unchecked owner decision is a finding, never evidence, so the declared
+    guards refuse rather than fabricate.
+    """
+    from .declarations import RecordHandle, StateRead
+    from .ids import RecordRef, SourceLocation
+    from .records import Record
+
+    root = Path(invocation.root)
+    name = project_name(invocation.arguments)
+    if name is None:
+        return StateRead({}, ())
+    pack_dir = root / "projects" / name
+    fields, findings = normalise_pack(root, name)
+    path = f"projects/{name}/inputs.md"
+    # The argument carries the identity; the pack carries the evidence.
+    fields["project"] = name
+    values: dict[str, object] = {"project": name}
+    if all((pack_dir / document).is_file() for document in _DOCUMENTS):
+        revision = pack_revision(pack_dir)
+        fields["source"] = revision
+        values["source"] = revision
+    record = Record(RecordRef("project", name), SourceLocation(path, 1),
+                    status=fields.get("status"), fields=fields)
+    values["evidence"] = RecordHandle("evidence", record.ref, path,
+                                      "software.lifecycle", record)
+    return StateRead(values, tuple(findings))
