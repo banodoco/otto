@@ -25,6 +25,7 @@ import re
 import subprocess
 import sys
 import tomllib
+import urllib.parse
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -307,6 +308,29 @@ NETWORK_MODULES = {"urllib", "http", "socket", "requests", "httpx", "aiohttp",
                    "urllib3", "ftplib", "smtplib", "asyncio"}
 
 
+# --------------------------------------------------------------------------- #
+# URL host matching (whole-label, never a bare substring)
+# --------------------------------------------------------------------------- #
+_URL_RE = re.compile(r"[a-z][a-z0-9+.\-]*://[^\s\"'`<>()\[\]{},]+", re.IGNORECASE)
+_BARE_HOST_RE = re.compile(
+    r"(?<![\w.\-])[a-z0-9\-]+(?:\.[a-z0-9\-]+)+(?![\w.\-])", re.IGNORECASE)
+
+
+def _host_matches(text: str, suffix: str) -> bool:
+    """True when *text* names a URL whose host is *suffix* or a subdomain of it.
+
+    Candidates are parsed with :mod:`urllib.parse` and compared against whole
+    host labels, so ``github.com`` never matches an unrelated domain that merely
+    embeds it (e.g. ``github.com.example.net``). Scheme-less hosts are accepted.
+    """
+    for candidate in _URL_RE.findall(text) + _BARE_HOST_RE.findall(text):
+        host = urllib.parse.urlparse(
+            candidate if "//" in candidate else "//" + candidate).hostname or ""
+        if host == suffix or host.endswith("." + suffix):
+            return True
+    return False
+
+
 def io_signals(tree: ast.AST | None, path: str, text: str) -> list[str]:
     if tree is None:
         return []
@@ -338,7 +362,6 @@ def io_signals(tree: ast.AST | None, path: str, text: str) -> list[str]:
                         opens_write = True
 
     sig: set[str] = set()
-    lower = text.lower()
 
     if ("markdown" in imports or "markdown" in path.lower()
             or re.search(r"\|\s*:?-{3,}", text)):
@@ -350,12 +373,12 @@ def io_signals(tree: ast.AST | None, path: str, text: str) -> list[str]:
     if imports & {"git"} or "otto.git" in imports or re.search(r'["\']git["\']', text) \
             or re.search(r"\bgit\s+-C\b", text):
         sig.add("git")
-    if "api.github.com" in lower or imports & {"gh"} or "otto.gh" in text \
-            or re.search(r"\botto\.effects\b", text) or "github.com" in lower:
+    if imports & {"gh"} or "otto.gh" in text or _host_matches(text, "github.com") \
+            or re.search(r"\botto\.effects\b", text):
         sig.add("github-api")
     if "subprocess" in imports:
         sig.add("subprocess")
-    if imports & {"boto3", "botocore"} or "amazonaws.com" in lower:
+    if imports & {"boto3", "botocore"} or _host_matches(text, "amazonaws.com"):
         sig.add("aws-api")
     if imports & NETWORK_MODULES:
         sig.add("http-network")

@@ -25,6 +25,7 @@ import math
 import re
 import subprocess
 import sys
+import urllib.parse
 from datetime import datetime, timezone
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -572,6 +573,29 @@ WRITE_DOTTED = {
 }
 
 
+# --------------------------------------------------------------------------- #
+# URL host matching (whole-label, never a bare substring)
+# --------------------------------------------------------------------------- #
+_URL_RE = re.compile(r"[a-z][a-z0-9+.\-]*://[^\s\"'`<>()\[\]{},]+", re.IGNORECASE)
+_BARE_HOST_RE = re.compile(
+    r"(?<![\w.\-])[a-z0-9\-]+(?:\.[a-z0-9\-]+)+(?![\w.\-])", re.IGNORECASE)
+
+
+def _host_matches(text: str, suffix: str) -> bool:
+    """True when *text* names a URL whose host is *suffix* or a subdomain of it.
+
+    Candidates are parsed with :mod:`urllib.parse` and compared against whole
+    host labels, so ``github.com`` never matches an unrelated domain that merely
+    embeds it (e.g. ``github.com.example.net``). Scheme-less hosts are accepted.
+    """
+    for candidate in _URL_RE.findall(text) + _BARE_HOST_RE.findall(text):
+        host = urllib.parse.urlparse(
+            candidate if "//" in candidate else "//" + candidate).hostname or ""
+        if host == suffix or host.endswith("." + suffix):
+            return True
+    return False
+
+
 def _dotted(node) -> str:
     if isinstance(node, ast.Name):
         return node.id
@@ -643,9 +667,9 @@ class SignalLocator:
                 result["git-literal"].append(idx)
             if re.search(r"\bgit\s+-C\b", line):
                 result["git-c"].append(idx)
-            if "api.github.com" in line.lower() or "github.com" in line.lower():
+            if _host_matches(line, "github.com"):
                 result["github-host"].append(idx)
-            if "amazonaws.com" in line.lower():
+            if _host_matches(line, "amazonaws.com"):
                 result["aws-host"].append(idx)
         result["_imports"] = sorted(imports)
         result["_lower"] = lower
