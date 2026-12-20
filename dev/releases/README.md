@@ -23,6 +23,7 @@ The owner set this order on 8 December 2026, superseding 6 December. The stages 
 <!-- Generated view: delivery-map-index; sources: release, lane and project records. Do not edit. -->
 | Release | Lanes |
 | --- | --- |
+| [Consolidate Otto around one neutral core](architecture-consolidation.md) (draft) | [architecture-consolidation](architecture-consolidation/briefs/architecture-consolidation.md) (queued) |
 | [Dispatch mechanism](dispatch-mechanism.md) (active) | [Boards and hosts](dispatch-mechanism/briefs/boards-and-hosts.md) (active) · [Transitions and dispatch](dispatch-mechanism/briefs/transitions-and-dispatch.md) (active) |
 | [Extend an organisation with packs](extensions.md) (draft) | [Cost accounting](extensions/briefs/accounting.md) (draft) · [Pack integration](extensions/briefs/pack-integration.md) (draft) |
 | [Managed workers](managed-workers.md) (active) | [Fleet operations](managed-workers/briefs/fleet-operations.md) (active) |
@@ -57,6 +58,7 @@ The [strategy](../strategy.md#release-sequencing-and-gating-rules) explains why 
 | [Operational control](operational-control.md#timeline) | Work visibility and Controller | Review the three pending records and their owner decisions. Pulse and agenda can use fixtures while the controller proves safe local recovery. |
 | [Extensions](extensions.md#timeline) | [Pack integration](extensions/briefs/pack-integration.md) and [Cost accounting](extensions/briefs/accounting.md) | Decide local accounting scope independently of Templates. Pack work needs the repaired template contract. Combine the two for a Hub rehearsal before considering adoption. |
 | [Workspace independence](workspace-independence.md#timeline) | [Workspace portability](workspace-independence/briefs/workspace-portability.md) | Compare environment evidence during the clean-install proof. Only take up independent templates after SW-10. |
+| [Architecture consolidation](architecture-consolidation.md#timeline) | [Architecture consolidation](architecture-consolidation/briefs/architecture-consolidation.md): one neutral core across five projects | Rule RS0-2 and confirm PK-3 as the pack loader. P1-0 and P1-7 can start at opening. The rest waits for file custody after T1 and its own RS0 ruling. |
 
 ## Package dependencies
 
@@ -100,7 +102,7 @@ flowchart TD
 
 ## Beyond the current releases
 
-[Managed workers](managed-workers.md) now runs alongside the original programme. Its M1–M3 proofs qualify worker behaviour independently of the D1, D2 and T1 package milestones. The former environment and independent-template proposals now share a [draft](workspace-independence.md).
+[Managed workers](managed-workers.md) now runs alongside the original programme. Its M1–M3 proofs qualify worker behaviour independently of the D1, D2 and T1 package milestones. The former environment and independent-template proposals now share a [draft](workspace-independence.md). The [technical philosophy](../technical-philosophy.md) binds Architecture consolidation only. Other releases consult it at sense-check and never wait for it to open.
 
 - **Deferred by the owner on 8 December.** Revisit [workspace management](../projects/workspace-management/plan.md), [guided organisation design](../projects/guided-organisation-design/plan.md) and [external template distribution (TM-6)](../projects/organisation-templates/tasks.md) when there are more than about three workspaces. All three remain outside any release.
 
