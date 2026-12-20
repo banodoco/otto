@@ -52,6 +52,22 @@ neither of them specifies. Every fix it makes is applied under
 [improve](../../guidance/workstreams/improve.md)'s one-authoritative-home rule,
 and every fix's proof is recorded in the layer that owns it.
 
+## Layer 1: the principles it grades
+
+Every grade is set by six **Layer-1 general role-behaviour principles** first
+and by the role's own boxes second, and a role that satisfies its boxes while
+breaking one of them grades no higher than a `C`. They are: product movement
+over records theatre; self-unblock everything inside your authority before
+escalating; escalate cleanly, once, to the right role; fail loud and
+falsifiably, never passively wait; respect your altitude; and leave the board
+quieter and clearer than you found it. The wording lives in
+[`guidance/roles/leader.md`](../../guidance/roles/leader.md) and
+[`guidance/roles/orchestrator.md`](../../guidance/roles/orchestrator.md);
+[references/rubric-and-taxonomy.md](references/rubric-and-taxonomy.md#layer-1-general-role-behaviour-principles)
+owns their machine test. Each grade also records whether the role's behaviour
+advanced its lane's **North Star**, the one outcome the lane's accepted brief
+names.
+
 ## The loop, and why it is bounded
 
 One turn of the loop is a 24-hour audit: ground, grade, root-cause, intervene,

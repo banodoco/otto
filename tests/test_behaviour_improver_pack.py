@@ -145,7 +145,9 @@ class DocumentTests(unittest.TestCase):
                        "wave 1", "wave 2", "deepseek", "neon",
                        "current harness environment fact",
                        "diagnose-role-behaviour.md",
-                       "audit-fleet-behaviour.md"):
+                       "audit-fleet-behaviour.md",
+                       "north star",
+                       "layer-1 general role-behaviour principles"):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, flow(parse_document(ROOT, HARVEST, CONFIG).body))
 
@@ -183,11 +185,14 @@ class DocumentTests(unittest.TestCase):
 
     def test_rubric_carries_both_rubrics_the_matrix_and_the_soft_signals(self):
         body = flow(parse_document(ROOT, RUBRIC, CONFIG).body)
-        for phrase in ("lead rubric, six boxes", "orchestrator rubric, six boxes",
+        for phrase in ("layer 1: general role-behaviour principles",
+                       "lead rubric, six boxes", "orchestrator rubric, six boxes",
                        "root-cause x intervention decision matrix",
                        "environment versus behaviour",
                        "current harness environment fact",
-                       "never permanent doctrine"):
+                       "never permanent doctrine",
+                       "product movement over records theatre",
+                       "respect your altitude"):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, body)
         for outcome in OUTCOMES:
@@ -195,6 +200,13 @@ class DocumentTests(unittest.TestCase):
                 self.assertIn(outcome, body)
         self.assertIn("fix-one-home", body)
         self.assertIn("never `fix-doc`", body)
+
+    def test_readme_states_the_layer_1_principles(self):
+        body = flow((RELATIVE_PACK / "README.md").read_text(encoding="utf-8"))
+        for phrase in ("layer 1", "product movement over records theatre",
+                       "respect your altitude", "north star"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, body)
 
 
 class RunRecordTests(unittest.TestCase):
@@ -217,6 +229,15 @@ class RunRecordTests(unittest.TestCase):
         outcome = verification["properties"]["outcome"]
         self.assertEqual(set(outcome["enum"]) - {None}, VERDICTS)
         self.assertEqual(self.schema["properties"]["interventions"]["maxItems"], 3)
+
+    def test_schema_and_record_carry_north_star_alignment(self):
+        item = self.schema["properties"]["role_grades"]["items"]["properties"]
+        self.assertEqual(item["north_star_aligned"]["type"], "boolean")
+        self.assertEqual(item["north_star"]["type"], "string")
+        for entry in self.record["role_grades"]:
+            with self.subTest(role=entry["role"]):
+                self.assertIsInstance(entry["north_star_aligned"], bool)
+                self.assertTrue(entry["north_star"].strip())
 
     def test_run_record_grades_every_live_role(self):
         grades = {entry["role"]: entry["grade"] for entry in self.record["role_grades"]}

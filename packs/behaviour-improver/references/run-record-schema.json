@@ -81,6 +81,14 @@
           "grounded": {
             "type": "boolean",
             "description": "Whether the rendered role and workstream documents were read before grading."
+          },
+          "north_star": {
+            "type": "string",
+            "description": "The lane's North Star: the one outcome the lane's accepted brief names, quoted from the brief."
+          },
+          "north_star_aligned": {
+            "type": "boolean",
+            "description": "Whether the role's behaviour in the window advanced that lane's North Star."
           }
         }
       }

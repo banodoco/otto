@@ -18,8 +18,12 @@
       "evidence": "One cross-lane ruling recorded and answered; the digest was posted hourly but its STATUS re-pasted the full open-pull-request table and no ruling followed the two flat product windows.",
       "root_cause": "Lead contract drifts between 'report' and 'rule', and no throughput gate forces a redirect when the product is flat.",
       "side": "behaviour",
-      "soft_signals": ["two-roles-same-miss"],
-      "grounded": true
+      "soft_signals": [
+        "two-roles-same-miss"
+      ],
+      "grounded": true,
+      "north_star": "Otto organisation delivery keeps moving across every lane",
+      "north_star_aligned": false
     },
     {
       "role": "release-18-lead",
@@ -28,8 +32,12 @@
       "evidence": "Intake rows closed and integration owned from placement, but two windows passed with no merged pull request and no named next actor for the blocked lane.",
       "root_cause": "Same Lead-report-versus-rule drift; the throughput gate is missing.",
       "side": "behaviour",
-      "soft_signals": ["two-roles-same-miss"],
-      "grounded": true
+      "soft_signals": [
+        "two-roles-same-miss"
+      ],
+      "grounded": true,
+      "north_star": "Release 18 ships its lanes",
+      "north_star_aligned": false
     },
     {
       "role": "release-19-lead",
@@ -39,7 +47,9 @@
       "root_cause": "None load-bearing; STATUS length is at the cap.",
       "side": "none",
       "soft_signals": [],
-      "grounded": true
+      "grounded": true,
+      "north_star": "Release 19 ships its lanes",
+      "north_star_aligned": true
     },
     {
       "role": "agent-green",
@@ -49,7 +59,9 @@
       "root_cause": "None.",
       "side": "none",
       "soft_signals": [],
-      "grounded": true
+      "grounded": true,
+      "north_star": "CI gates flip green and stay green",
+      "north_star_aligned": true
     },
     {
       "role": "molten-workspace",
@@ -59,7 +71,9 @@
       "root_cause": "None.",
       "side": "none",
       "soft_signals": [],
-      "grounded": true
+      "grounded": true,
+      "north_star": "The workspace lane advances every window",
+      "north_star_aligned": true
     },
     {
       "role": "templates",
@@ -69,7 +83,9 @@
       "root_cause": "Minor check-in discipline gap.",
       "side": "behaviour",
       "soft_signals": [],
-      "grounded": true
+      "grounded": true,
+      "north_star": "Organisation templates ship",
+      "north_star_aligned": true
     },
     {
       "role": "boards-hosts",
@@ -79,7 +95,9 @@
       "root_cause": "Minor.",
       "side": "behaviour",
       "soft_signals": [],
-      "grounded": true
+      "grounded": true,
+      "north_star": "Boards and hosts stay reconciled",
+      "north_star_aligned": true
     },
     {
       "role": "runtime-allocation",
@@ -89,7 +107,9 @@
       "root_cause": "Wake path needs a durable scheduler.",
       "side": "environment",
       "soft_signals": [],
-      "grounded": true
+      "grounded": true,
+      "north_star": "Capacity stays inside the approved budget",
+      "north_star_aligned": true
     },
     {
       "role": "timeline-fit",
@@ -99,7 +119,9 @@
       "root_cause": "Passivity.",
       "side": "behaviour",
       "soft_signals": [],
-      "grounded": true
+      "grounded": true,
+      "north_star": "The timeline-fit lane lands its work",
+      "north_star_aligned": true
     },
     {
       "role": "timeline-format",
@@ -109,7 +131,9 @@
       "root_cause": "Check-in chatter and shallow supervision.",
       "side": "behaviour",
       "soft_signals": [],
-      "grounded": true
+      "grounded": true,
+      "north_star": "The timeline-format lane lands its work",
+      "north_star_aligned": false
     },
     {
       "role": "portable-generation",
@@ -119,7 +143,9 @@
       "root_cause": "Brief field stale; the role was starved of the current path.",
       "side": "environment",
       "soft_signals": [],
-      "grounded": true
+      "grounded": true,
+      "north_star": "The portable-generation lane lands its work",
+      "north_star_aligned": false
     },
     {
       "role": "transitions",
@@ -129,7 +155,9 @@
       "root_cause": "Reported without ruling.",
       "side": "behaviour",
       "soft_signals": [],
-      "grounded": true
+      "grounded": true,
+      "north_star": "Declared transitions land",
+      "north_star_aligned": false
     },
     {
       "role": "fleet",
@@ -139,7 +167,9 @@
       "root_cause": "Fleet fault not routed to its harness home.",
       "side": "environment",
       "soft_signals": [],
-      "grounded": true
+      "grounded": true,
+      "north_star": "Fleet jobs complete on the managed worker",
+      "north_star_aligned": false
     },
     {
       "role": "generation-speed",
@@ -149,7 +179,9 @@
       "root_cause": "Shallow supervision.",
       "side": "behaviour",
       "soft_signals": [],
-      "grounded": true
+      "grounded": true,
+      "north_star": "Generation speed improves measurably",
+      "north_star_aligned": false
     },
     {
       "role": "fixes",
@@ -159,7 +191,9 @@
       "root_cause": "Reported without ruling.",
       "side": "behaviour",
       "soft_signals": [],
-      "grounded": true
+      "grounded": true,
+      "north_star": "The fixes lane lands its work",
+      "north_star_aligned": false
     },
     {
       "role": "live-improvement-loop",
@@ -169,7 +203,9 @@
       "root_cause": "Meta-work without a mechanical metric; the anti-Goodhart gate was absent.",
       "side": "behaviour",
       "soft_signals": [],
-      "grounded": true
+      "grounded": true,
+      "north_star": "The loop makes a bounded, metric-verified change",
+      "north_star_aligned": false
     },
     {
       "role": "timeline-integration",
@@ -178,8 +214,12 @@
       "evidence": "A box failed on machine evidence: the lane sat blocked with no next actor named, and the silence is the reason another actor could not proceed.",
       "root_cause": "The lane was informed of the rule and did not apply it; a repeat after inform.",
       "side": "behaviour",
-      "soft_signals": ["repeat-after-inform"],
-      "grounded": true
+      "soft_signals": [
+        "repeat-after-inform"
+      ],
+      "grounded": true,
+      "north_star": "The timeline-integration lane unblocks",
+      "north_star_aligned": false
     },
     {
       "role": "steerable-motion",
@@ -188,8 +228,12 @@
       "evidence": "A box failed and the role's passivity is itself the cause of the stall: no check-in, no dispatch and no named next actor for the window.",
       "root_cause": "Role ran against its contract; the brief and the lane board disagreed about the owned queue.",
       "side": "behaviour",
-      "soft_signals": ["two-roles-same-miss"],
-      "grounded": true
+      "soft_signals": [
+        "two-roles-same-miss"
+      ],
+      "grounded": true,
+      "north_star": "The steerable-motion lane delivers",
+      "north_star_aligned": false
     }
   ],
   "interventions": [
@@ -324,7 +368,9 @@
     {
       "lesson": "The harvest ran as two nested-subagent waves: Wave 1 nested DeepSeek scout subagents harvested raw role traces read-only, and Wave 2 nested Neon grading subagents judged them against the A-F rubric. The split exists because reading is cheap and judging is not, and the nested-subagent spawn is what let eighteen roles be grounded and graded inside one run.",
       "evidence": "Run 2026-12-20-run-001 graded all eighteen live roles with zero ungrounded grades and read 214 comments in one pass.",
-      "runs": ["2026-12-20-run-001"],
+      "runs": [
+        "2026-12-20-run-001"
+      ],
       "status": "recorded",
       "note": "This is a current harness environment fact to re-check, never permanent doctrine: it is a property of which routes the organisation can pay for today. It becomes a reviewed edit to the pack only after the same pattern is confirmed across two or more runs."
     }

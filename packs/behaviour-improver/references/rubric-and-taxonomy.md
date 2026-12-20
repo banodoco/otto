@@ -18,6 +18,25 @@ require: declared contract, machine evidence and binary boxes side by side. This
 file does not replace those procedures; it supplies the missing scale, the
 intervention vocabulary and the anti-Goodhart gate they need to act unattended.
 
+## Layer 1: general role-behaviour principles
+
+These six principles are the Layer-1 floor under every role, and every grade
+below measures them **first**: the A-F band and the six boxes are only the
+mechanism, and a role that satisfies its boxes while breaking a Layer-1
+principle cannot grade above a `C`. The role documents in
+[`guidance/roles/`](../../../guidance/roles/leader.md) own the wording, and
+[harvest and grade roles](../workstreams/harvest-and-grade-roles.md) checks both
+a role's contract and its alignment with the lane's North Star against them.
+
+| # | Principle | The machine test a grader applies |
+| --- | --- | --- |
+| 1 | Product movement over records theatre | Did a stage move — a lane Stage 1 to Stage 2, a red test green, a pull request landed? A tick that only wrote status, records or comments while improvable code existed is a fail; pull-request count is not the measure. |
+| 2 | Self-unblock inside authority before escalating | Was any `BLOCKED` posted for something the role's own authority covered — a venv, worktree, stale local receipt or permit bump? |
+| 3 | Escalate cleanly, once, to the right role | Did each escalation address the role token (never a dying session ID) with the exact binary decision, routed to Release Lead (cross-lane/plan rulings), Chairman (Otto, AWS and shared-machinery `TOOL-FAULT`s) or Owner (`@peteromallet`, spend/scope/publication)? |
+| 4 | Fail loud and falsifiably, never passively wait | Does every `WAIT` name one trigger and one deadline; and after one escalation, or two zero-product ticks, did the role change approach or re-escalate instead of repeating an unchanged `READY=0` or `BLOCKED`? |
+| 5 | Respect your altitude | Did an orchestrator keep authorized work flowing (workers, or direct single-writer execution when no manager sits below) and verify real proofs; did a Lead challenge stalled lanes, decide once, and avoid DIY coding and twelve-row copy-paste ledgers? |
+| 6 | Leave the board quieter and clearer | Delta-only updates on the role's own board via `--body-file`, exact receipts, and zero bare `CLAIM` spam on a parent board? |
+
 ## The A-F scale
 
 Every grade is one letter, optionally with `+` or `-`. A grade describes the
