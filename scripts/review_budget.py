@@ -1,4 +1,4 @@
-"""Reserve one declared lane review or bind its verdict.
+"""Reserve one declared pack review or bind its verdict.
 
 Run in the trusted dispatcher checkout after fetching origin/main and the
 project branch. Use the same checkout (or linked worktree) for every operation.
@@ -20,9 +20,9 @@ import sys
 from urllib.parse import urlsplit
 
 if __package__:
-    from .check_review_limits import PROJECTS, parse
+    from .check_review_limits import load_manifest, parse
 else:
-    from check_review_limits import PROJECTS, parse
+    from check_review_limits import load_manifest, parse
 
 
 def git(*args):
@@ -33,7 +33,7 @@ def git(*args):
     return result.stdout.strip()
 
 
-def require_ready(tasks, row):
+def require_ready(tasks, row, spec):
     """Use the declared predecessors, not every card (some follow R)."""
     cards = {}
     for line in tasks.splitlines():
@@ -46,29 +46,42 @@ def require_ready(tasks, row):
         if task in cards:
             raise ValueError(f"duplicate task {task}")
         cards[task] = cells
-    if row not in cards or cards[row][1] != "S":
+    if row not in cards or cards[row][1] != spec["routes"][spec["stops"].index(row)]:
         raise ValueError("missing declared review row")
-    needs = {key.strip() for key in cards[row][2].split(",")}
-    if row == "R":
-        needs.add("RS1")
-        needs.update(key for key in cards if key.startswith("RS1."))
+    needs = {key.strip() for key in cards[row][2].split(",")} - {"", "—"}
+    for earlier in spec["stops"][:spec["stops"].index(row)]:
+        needs.add(earlier)
+        needs.update(key for key in cards if key.startswith(earlier + "."))
     waiting = sorted(key for key in needs if key not in cards
                      or not cards[key][-1].startswith("[x]"))
     if waiting:
         raise ValueError("open or missing review dependencies: " + ", ".join(waiting))
 
 
+def spec_for(manifest, project, row):
+    """Only a pack the manifest declares may reserve one of its stops."""
+    spec = manifest.get(project)
+    if spec is None or row not in spec["stops"]:
+        raise ValueError("only a declared pack review can be reserved")
+    return spec
+
+
+def manifest_for(ref):
+    return load_manifest(git("show", f"{ref}:scripts/review-stops.toml"))
+
+
 def authority(request):
     """Candidate files never supply the limits or task completion record."""
     project, row = request["project"], request["row"]
     source = git("rev-parse", "--verify", "refs/remotes/origin/main^{commit}")
+    spec = spec_for(manifest_for(source), project, row)
     directory = f"{source}:dev/projects/{project}"
     inputs = git("show", directory + "/inputs.md")
     tasks = git("show", directory + "/tasks.md")
-    used, limit = parse(inputs, tasks)[row]
+    used, limit = parse(inputs, tasks, spec)[row]
     if used >= limit or request["round"] != used + 1:
         raise ValueError(f"{row}: expected next available round, used {used} of {limit}")
-    require_ready(tasks, row)
+    require_ready(tasks, row, spec)
     head = git("rev-parse", "--verify", f"refs/remotes/origin/project/{project}^{{commit}}")
     if request["head"] != head or request["base"] == head:
         raise ValueError("review requires a nonempty range ending at the fetched project head")
@@ -130,8 +143,8 @@ def _record(db, action, request, evidence, *, check):
 def run(action, request, evidence):
     if "ranges" in request:
         raise ValueError("Otto dev's project ledger supports single-repository reviews only")
-    if request["project"] not in PROJECTS or request["row"] not in ("RS1", "R"):
-        raise ValueError("only a declared lane review can be reserved")
+    spec_for(manifest_for(git("rev-parse", "--verify", "refs/remotes/origin/main^{commit}")),
+             request["project"], request["row"])
     return _apply(action, request, evidence, record)
 
 
