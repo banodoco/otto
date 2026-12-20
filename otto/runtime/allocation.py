@@ -83,6 +83,7 @@ __all__ = [
     "DEFAULT_COOLDOWN_HOURS",
     "STATE_VERSION",
     "ENVELOPE_VERSION",
+    "OUTCOME_VERSION",
     "STATE_KINDS",
     "TIME_FORMAT",
     "AllocationError",
@@ -144,6 +145,9 @@ STATE_VERSION = 1
 #: P3). The envelope PR #568 shipped without the key is version 1 by
 #: convention; a reader refuses a version it does not know rather than guessing.
 ENVELOPE_VERSION = 1
+
+#: The schema version of one outcome record (MA-C §6, Rule O1).
+OUTCOME_VERSION = 1
 
 #: The kinds :func:`clear_state` understands.
 STATE_KINDS = ("override", "window", "cooldown")
@@ -674,38 +678,54 @@ def _read_state(path: Path) -> dict:
 
 
 def _write_state(path: Path, state: dict) -> None:
-    """Write ``state`` through a same-directory temporary file and rename."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    handle = tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent,
-                                         prefix=path.name + ".", suffix=".tmp",
-                                         delete=False)
-    temporary = Path(handle.name)
+    """Write ``state`` through a same-directory temporary file and rename.
+
+    Any I/O failure — an unwritable or read-only parent, a full disk — is
+    wrapped as :class:`AllocationStateError` (MA-C Rule O5), so a failed write
+    surfaces as a distinct error and never passes as an applied cooldown.
+    """
+    temporary: Path | None = None
     try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        handle = tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent,
+                                             prefix=path.name + ".", suffix=".tmp",
+                                             delete=False)
+        temporary = Path(handle.name)
         with handle:
             json.dump(state, handle, indent=2, sort_keys=True)
             handle.write("\n")
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(temporary, path)
-    except BaseException:
-        with contextlib.suppress(OSError):
-            temporary.unlink()
+    except BaseException as exc:
+        if temporary is not None:
+            with contextlib.suppress(OSError):
+                temporary.unlink()
+        if isinstance(exc, OSError):
+            raise AllocationStateError(f"cannot write {path}: {exc}") from exc
         raise
 
 
 def _update(*, state_path=None, env=None, mutate: Callable[[dict], object]):
-    """Read-modify-write the state file under an exclusive lock."""
+    """Read-modify-write the state file under an exclusive lock.
+
+    A failed lock, read or write surfaces as :class:`AllocationStateError`
+    (Rule O5), never as a raw ``OSError`` and never as an applied cooldown.
+    """
     path = _state_file(state_path, env)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    lock = path.with_name(path.name + ".lock")
-    with open(lock, "a+", encoding="utf-8") as handle:
-        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
-        try:
-            state = _read_state(path)
-            result = mutate(state)
-            _write_state(path, state)
-        finally:
-            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        lock = path.with_name(path.name + ".lock")
+        with open(lock, "a+", encoding="utf-8") as handle:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+            try:
+                state = _read_state(path)
+                result = mutate(state)
+                _write_state(path, state)
+            finally:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+    except OSError as exc:
+        raise AllocationStateError(f"cannot update {path}: {exc}") from exc
     return result
 
 
@@ -1230,18 +1250,19 @@ def record_outcome(decision, *, quota_exhausted=False, observed_model=None, stat
         entry = pause_billing(billing, duration=timedelta(hours=cooldown_hours),
                               reason=reason or "quota_exhausted", state_path=state_path,
                               env=env, now=now)
-        return {"action": "cooldown", "billing": billing, "reason": entry["reason"],
-                "until": entry["until"]}
+        return {"version": OUTCOME_VERSION, "action": "cooldown", "billing": billing,
+                "reason": entry["reason"], "until": entry["until"]}
     observed = "" if observed_model is None else str(observed_model).strip()
     if not observed:
-        return {"action": "unknown", "billing": billing}
+        return {"version": OUTCOME_VERSION, "action": "unknown", "billing": billing}
     if models_match(requested, observed):
-        return {"action": "ok", "billing": billing, "observed": observed}
+        return {"version": OUTCOME_VERSION, "action": "ok", "billing": billing,
+                "observed": observed}
     entry = pause_billing(billing, duration=timedelta(hours=cooldown_hours),
                           reason=reason or "model_mismatch", state_path=state_path,
                           env=env, now=now)
-    return {"action": "cooldown_mismatch", "billing": billing, "requested": requested,
-            "observed": observed, "until": entry["until"]}
+    return {"version": OUTCOME_VERSION, "action": "cooldown_mismatch", "billing": billing,
+            "requested": requested, "observed": observed, "until": entry["until"]}
 
 
 # --------------------------------------------------------------------------- #

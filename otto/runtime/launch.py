@@ -102,6 +102,7 @@ __all__ = [
     "HostProfile",
     "LaunchRequest",
     "DeliveryOutcome",
+    "UNCERTAIN_AFTER_START",
     "discover_reference_docs",
     "RELEASE_DIRS",
     "resolve_release_page",
@@ -673,12 +674,17 @@ class LaunchRequest:
         return len(self.text.encode("utf-8"))
 
 
+#: The terminal delivery state for a post-start failure whose outcome is
+#: unknown: execution may have begun, so it is surfaced and never replayed
+#: (MA-C Rule O3). It is never ``ok`` and never ``unknown``.
+UNCERTAIN_AFTER_START = "uncertain_after_start"
+
 @dataclass(frozen=True)
 class DeliveryOutcome:
     """What a backend did (or would do). ``status`` is the whole contract."""
 
     backend: str
-    status: str  # printed | delivered | dry-run | refused
+    status: str  # printed | delivered | dry-run | refused | uncertain_after_start
     detail: str = ""
     command: tuple[str, ...] = ()
     payload_bytes: int = 0
@@ -771,7 +777,18 @@ class ExecBackend(HostBackend):
             completed = subprocess.run(argv, input=request.text, text=True,
                                        capture_output=True,
                                        timeout=request.timeout_seconds, check=False)
-        except (OSError, subprocess.SubprocessError) as exc:
+        except subprocess.TimeoutExpired:
+            # The process started and ran past its deadline, so execution may
+            # have begun and its outcome is unknown. This is terminal and is
+            # never silently replayed (MA-C Rule O3).
+            return DeliveryOutcome(
+                self.name, UNCERTAIN_AFTER_START,
+                detail=f"{shlex.join(argv)} did not finish within "
+                       f"{request.timeout_seconds}s; its outcome is unknown",
+                command=argv, payload_bytes=request.payload_bytes)
+        except OSError as exc:
+            # No process was started (for example the binary is missing), so
+            # nothing has run and the next backend may still be tried.
             return DeliveryOutcome(self.name, "refused",
                                    detail=f"cannot run {shlex.join(argv)}: {exc}",
                                    command=argv, payload_bytes=request.payload_bytes)
@@ -981,7 +998,19 @@ class AwsEc2Backend(HostBackend):
                 argv = list(self.plan(request, brief_path=str(brief_path)))
                 completed = subprocess.run(argv, capture_output=True, text=True,
                                            timeout=request.timeout_seconds, check=False)
+        except subprocess.TimeoutExpired:
+            # The driver started and ran past its deadline, so the fleet job may
+            # already have been submitted even though no reply came back. This is
+            # terminal and is never silently replayed by a fallback backend
+            # (MA-C Rule O3) — replaying would submit the same job twice.
+            return DeliveryOutcome(
+                self.name, UNCERTAIN_AFTER_START,
+                detail=f"the fleet driver did not finish within "
+                       f"{request.timeout_seconds}s; the job's outcome is unknown",
+                command=plan, payload_bytes=request.payload_bytes)
         except (OSError, subprocess.SubprocessError) as exc:
+            # No fleet submission was made (for example the driver binary is
+            # missing), so nothing has run and the next backend may be tried.
             return DeliveryOutcome(self.name, "refused",
                                    detail=f"cannot run the fleet driver: {exc}",
                                    command=plan, payload_bytes=request.payload_bytes)
@@ -1631,6 +1660,13 @@ def _deliver(request: LaunchRequest, attempts: Sequence[str], profile: HostProfi
             last = DeliveryOutcome(name, "refused", detail=str(exc))
             continue
         outcome = backend.deliver(request)
+        if outcome.status == UNCERTAIN_AFTER_START:
+            # Execution may have begun and its outcome is unknown: surface the
+            # terminal state and never fall back to another backend, which would
+            # silently replay the job (MA-C Rule O3).
+            fallbacks.append({"backend": name, "status": outcome.status,
+                              "detail": outcome.detail})
+            return outcome, fallbacks
         if outcome.ok:
             return outcome, fallbacks
         fallbacks.append({"backend": name, "status": outcome.status, "detail": outcome.detail})
