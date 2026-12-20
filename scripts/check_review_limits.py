@@ -1,29 +1,49 @@
-"""Protect the agreed review stops of the dispatch and templates lanes.
+"""Protect the agreed review stops of every project pack.
 
 Run at the repo root with --base <trusted commit> [--candidate <merge commit>].
-Without --candidate, read the working tree. A policy amendment needs a separate
-human-approved PR changing this base policy with the owner's recorded decision
-before a records PR can use it. There is deliberately no PR-text override.
+Without --candidate, read the working tree. The declared stops live in
+scripts/review-stops.toml, a base policy read at the trusted commit, and
+discovery walks dev/projects at both the trusted base and the candidate, so a
+pack cannot leave coverage by moving or by being added. A policy amendment
+needs a separate human-approved PR changing that manifest with the owner's
+recorded decision before a records PR can use it. There is deliberately no
+PR-text override.
 """
 import argparse
 from collections import Counter
-import re
 from pathlib import Path
+import re
 import subprocess
 import sys
+import tomllib
 
 
+MANIFEST = Path("scripts/review-stops.toml")
+PROJECTS_ROOT = Path("dev/projects")
+# The counted packs this ledger owns (the six legacy counted projects). The
+# manifest below is the single home for the guard's discovery across every
+# pack; this tuple is the ledger's own allow-list, so review_budget.py can
+# refuse a Fleet pack with no discovery read.
 PROJECTS = ("declared-transitions", "task-dispatch-and-flow",
             "agent-hosts-and-boards", "declared-workspace-shapes",
             "organisation-templates", "software-development-template")
 STOPS = ("RS1", "R")
+LEGACY_SPEC = {"stops": STOPS, "routes": ("S", "S"), "counters": True}
 DECLARATIONS = (
     "RS1 and R, one round each",
     "At most one read-only RS1 round after TD-1b and one integrated R round before TD-5a",
 )
+STOP_ROW = re.compile(r"RS?\d*", re.I)
+COUNTER = re.compile(r"\brounds\s+used\b", re.I)
+# Counted form: the prior linked verdict plus its counter. Consumed non-counted
+# form: the canonical review entry alone, with no second wording to drift.
 PROGRESS = re.compile(
     r"\[x\] \[(?:ACCEPT|HOLD)(?: 1/1)?\]\(https://github\.com/banodoco/otto/issues/"
     r"([1-9]\d*)#issuecomment-([1-9]\d*)\) rounds used: 1 of 1"
+)
+ENTRY = re.compile(
+    r"\[x\] \[(?:ACCEPT|HOLD)\]\(https://github\.com/banodoco/otto/issues/"
+    r"([1-9]\d*)#issuecomment-([1-9]\d*)\)"
 )
 # Match explicit additional gates, not references to an approval in a fixture,
 # a route change, a rework row (RS1.1, R1.1), or a focused test.
@@ -36,79 +56,162 @@ EXTRA = re.compile(
 )
 
 
-def declaration(inputs):
+def read_record(ref, path):
+    if ref is None:
+        return path.read_text(encoding="utf-8")
+    return subprocess.check_output(["git", "show", f"{ref}:{path.as_posix()}"],
+                                   encoding="utf-8")
+
+
+def present(ref, path):
+    if ref is None:
+        return path.is_file()
+    return subprocess.run(["git", "cat-file", "-e", f"{ref}:{path.as_posix()}"],
+                          capture_output=True).returncode == 0
+
+
+def load_manifest(text):
+    """Read the declared stops, refusing an ambiguous or half-written entry."""
+    data = tomllib.loads(text)
+    projects = {}
+    for slug, spec in data.get("projects", {}).items():
+        stops = tuple(spec.get("stops", ()))
+        routes = tuple(spec.get("routes", ()))
+        counters = bool(spec.get("counters", False))
+        if len(stops) != len(routes):
+            raise ValueError(f"{slug}: stops and routes differ in length")
+        if len(set(stops)) != len(stops) or not all(stops):
+            raise ValueError(f"{slug}: duplicate or empty stop")
+        if not all(routes):
+            raise ValueError(f"{slug}: empty route")
+        if counters and not stops:
+            raise ValueError(f"{slug}: a counted pack declares at least one stop")
+        projects[slug] = {"stops": stops, "routes": routes, "counters": counters}
+    return projects
+
+
+def discovered(*refs):
+    """Every project pack at any of the given refs (None reads the working tree)."""
+    slugs = set()
+    for ref in refs:
+        if ref is None:
+            listing = [path.relative_to(PROJECTS_ROOT).as_posix()
+                       for path in PROJECTS_ROOT.glob("**/plan.md")]
+        else:
+            listing = subprocess.check_output(
+                ["git", "ls-tree", "-r", "--name-only", f"{ref}:{PROJECTS_ROOT.as_posix()}"],
+                encoding="utf-8").splitlines()
+        slugs |= {name[:-len("/plan.md")] for name in listing if name.endswith("/plan.md")}
+    return slugs
+
+
+def spec_for(manifest, slug):
+    spec = manifest.get(slug)
+    if spec is None:
+        raise ValueError(f"undeclared project: declare it in {MANIFEST.as_posix()}")
+    return spec
+
+
+def declaration(inputs, spec=LEGACY_SPEC):
     lines = [line.strip() for line in inputs.splitlines()
              if line.strip().startswith("**Review rounds:**")]
     if len(lines) != 1:
         raise ValueError("expected one Review rounds declaration in inputs.md")
     policy, separator, _ = lines[0].partition(").")
-    terms, owner, _ = policy.removeprefix("**Review rounds:** ").partition(" (owner")
-    if not separator or not owner or terms not in DECLARATIONS:
-        raise ValueError("unrecognized inputs.md budget, expected one RS1 and one R")
+    if spec["counters"]:
+        terms, owner, _ = policy.removeprefix("**Review rounds:** ").partition(" (owner")
+        if not separator or not owner or terms not in DECLARATIONS:
+            raise ValueError("unrecognized inputs.md budget, expected one RS1 and one R")
     return policy
 
 
-def review_rows(tasks):
+def review_rows(tasks, spec=LEGACY_SPEC):
+    stops, routes = spec["stops"], spec["routes"]
+    counters = len(stops) if spec["counters"] else 0
+    if len(re.findall(r"\brounds\s+used\b", tasks, re.I)) != counters:
+        raise ValueError(f"expected exactly {counters} review counters")
     rows = {}
-    if len(re.findall(r"\brounds\s+used\b", tasks, re.I)) != len(STOPS):
-        raise ValueError("expected exactly two review counters")
     for line in tasks.splitlines():
         if "|" not in line:
             continue
         cells = tuple(cell.strip() for cell in line.strip().strip("|").split("|"))
         name = cells[0].split(maxsplit=1)[0] if cells[0] else ""
-        if name not in STOPS:
-            if (re.fullmatch(r"RS?\d*", name, re.I)
+        if name not in stops:
+            if (STOP_ROW.fullmatch(name)
                     or re.search(r"\brounds\s+used\b", line, re.I)
                     or re.match(r"\S+\s+(?:final |integrated |code )?review\b",
                                 cells[0].strip("* ").replace("**", ""), re.I)):
                 raise ValueError("unexpected review row or counter")
             continue
-        if name in rows or len(cells) != 6 or cells[1] != "S" or not line.startswith("|"):
+        if name in rows or len(cells) != 6 or not line.startswith("|"):
             raise ValueError(f"{name}: duplicate or malformed review row")
-        if not re.search(r"\b(?:at most 1|one) round\b", cells[0]):
+        if cells[1] != routes[stops.index(name)]:
+            raise ValueError(f"{name}: expected route {routes[stops.index(name)]}")
+        if spec["counters"] and not re.search(r"\b(?:at most 1|one) round\b", cells[0]):
             raise ValueError(f"{name}: expected one round in task description")
         rows[name] = cells
-    if set(rows) != set(STOPS):
-        raise ValueError("expected exactly RS1 and R in tasks.md")
+    if set(rows) != set(stops):
+        raise ValueError("missing declared stop: "
+                         + ", ".join(sorted(set(stops) - set(rows))))
     return rows
 
 
-def parse(inputs: str, tasks: str) -> dict[str, tuple[int, int]]:
-    """Read the two declared (used, limit) pairs, refusing ambiguous records."""
-    declaration(inputs)
+def progress(cell, name, spec):
+    """Read one stop's (used, receipt) pair from its Progress cell."""
+    if spec["counters"]:
+        if cell == "[ ] rounds used: 0 of 1":
+            return 0, None
+        receipt = PROGRESS.fullmatch(cell)
+        if receipt is None:
+            raise ValueError(f"{name}: expected 0 of 1 or a linked ACCEPT/HOLD and 1 of 1")
+        return 1, receipt.groups()
+    if cell == "[ ]":
+        return 0, None
+    if COUNTER.search(cell):
+        raise ValueError(f"{name}: this pack declares no counted rounds")
+    receipt = ENTRY.fullmatch(cell)
+    if receipt is None:
+        raise ValueError(f"{name}: a consumed stop needs its own canonical review entry")
+    return 1, receipt.groups()
+
+
+def parse(inputs, tasks, spec=LEGACY_SPEC):
+    """Read each declared stop's (used, limit) pair, refusing ambiguous records."""
+    declaration(inputs, spec)
     budget = {}
     reports = {}
-    for stage, cells in review_rows(tasks).items():
-        if cells[-1] == "[ ] rounds used: 0 of 1":
-            used = 0
-        elif receipt := PROGRESS.fullmatch(cells[-1]):
-            used = 1
-            reports[stage] = receipt.groups()
-        else:
-            raise ValueError(f"{stage}: expected 0 of 1 or a linked ACCEPT/HOLD and 1 of 1")
-        for state, count, limit in re.findall(
-                rf"\b{stage} is (unused|consumed),? (\d+) of (\d+)", inputs):
-            if (int(count), int(limit)) != (used, 1) or (state == "consumed") != bool(used):
-                raise ValueError(f"{stage}: inputs.md disagrees with tasks.md")
+    for stage, cells in review_rows(tasks, spec).items():
+        used, receipt = progress(cells[-1], stage, spec)
+        if receipt is not None:
+            reports[stage] = receipt
+        if spec["counters"]:
+            for state, count, limit in re.findall(
+                    rf"\b{stage} is (unused|consumed),? (\d+) of (\d+)", inputs):
+                if (int(count), int(limit)) != (used, 1) or (state == "consumed") != bool(used):
+                    raise ValueError(f"{stage}: inputs.md disagrees with tasks.md")
         budget[stage] = (used, 1)
-    if "R" in reports:
-        if "RS1" not in reports:
-            raise ValueError("final review cannot precede RS1")
-        board, comment = reports["RS1"]
-        if reports["R"][0] != board or reports["R"][1] == comment:
-            raise ValueError("R requires its own receipt on the project board")
+    stops = spec["stops"]
+    for index, stage in enumerate(stops):
+        if stage not in reports:
+            continue
+        for earlier in stops[:index]:
+            if earlier not in reports:
+                raise ValueError(f"{stage} cannot precede {earlier}")
+            if reports[earlier][0] != reports[stage][0]:
+                raise ValueError(f"{stage} requires its own receipt on the pack's board")
+            if reports[earlier][1] == reports[stage][1]:
+                raise ValueError(f"{stage} requires its own receipt, not another stop's")
     return budget
 
 
-def extra_gates(inputs, tasks):
+def extra_gates(inputs, tasks, spec=LEGACY_SPEC):
     """Compare explicit gate phrases by card, preserving historical records."""
     phrases = Counter()
     for line in inputs.splitlines() + tasks.splitlines():
         text = " ".join(line.translate(str.maketrans("", "", "*_`[]")).split())
         row = re.match(r"\|\s*(\S+)", text)
         key = row[1] if row else "prose"
-        if key in STOPS:
+        if key in spec["stops"]:
             # Progress is checked separately. Do not count the planned verdict.
             text = text.rstrip("|").rsplit("|", 1)[0]
         elif row and re.search(r"\bapproved?\b", text.rstrip("|").rsplit("|", 1)[-1], re.I):
@@ -118,27 +221,25 @@ def extra_gates(inputs, tasks):
     return phrases
 
 
-def compare(before, after):
-    previous = parse(*before)
-    current = parse(*after)
-    if declaration(before[0]) != declaration(after[0]):
+def compare(before, after, spec=LEGACY_SPEC):
+    previous = parse(*before, spec)
+    current = parse(*after, spec)
+    if declaration(before[0], spec) != declaration(after[0], spec):
         raise ValueError("changed review agreement in inputs.md")
-    old, new = review_rows(before[1]), review_rows(after[1])
-    for stage in STOPS:
+    old, new = review_rows(before[1], spec), review_rows(after[1], spec)
+    for stage in spec["stops"]:
         if old[stage][0] != new[stage][0]:
             raise ValueError(f"{stage}: changed review definition")
         if previous[stage][0] and old[stage][-1] != new[stage][-1]:
             raise ValueError(f"{stage}: cannot reset or replace a consumed verdict")
-    if extra_gates(*after) - extra_gates(*before):
+    if extra_gates(*after, spec) - extra_gates(*before, spec):
         raise ValueError("new review or approval outside a declared verdict")
     return current
 
 
-def read_record(ref, path):
-    if ref is None:
-        return path.read_text(encoding="utf-8")
-    return subprocess.check_output(
-        ["git", "show", f"{ref}:{path.as_posix()}"], encoding="utf-8")
+def manifest_at(base, candidate):
+    """The base policy wins; a candidate supplies it only at first installation."""
+    return load_manifest(read_record(base if present(base, MANIFEST) else candidate, MANIFEST))
 
 
 def main(argv=None):
@@ -149,13 +250,23 @@ def main(argv=None):
     for ref in (args.base, args.candidate):
         if ref is not None and not re.fullmatch("[0-9a-f]{40}", ref):
             parser.error("use an exact 40-character commit SHA")
+    try:
+        manifest = manifest_at(args.base, args.candidate)
+        slugs = discovered(args.base, args.candidate)
+    except (ValueError, OSError, subprocess.CalledProcessError, tomllib.TOMLDecodeError) as exc:
+        print(f"review stops: {exc}", file=sys.stderr)
+        return 1
     failed = False
-    for slug in PROJECTS:
-        root = Path("dev/projects") / slug
+    for slug in sorted(slugs):
+        root = PROJECTS_ROOT / slug
         try:
+            spec = spec_for(manifest, slug)
+            if not spec["stops"]:
+                print(slug, "exempt")
+                continue
             records = [tuple(read_record(ref, root / name) for name in ("inputs.md", "tasks.md"))
                        for ref in (args.base, args.candidate)]
-            budget = compare(*records)
+            budget = compare(*records, spec)
             print(slug, " ".join(f"{k} {used}/{limit}" for k, (used, limit) in budget.items()))
         except (ValueError, OSError, subprocess.CalledProcessError) as exc:
             print(f"{slug}: {exc}", file=sys.stderr)
