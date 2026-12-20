@@ -254,6 +254,57 @@ class UnparsedRequestTests(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertFalse(contribution.looks_like_request(value))
 
+    def test_a_crlf_request_is_read_the_same_as_an_lf_one(self):
+        # GitHub's web UI writes CRLF, and ``$`` under re.MULTILINE does not match
+        # before ``\r\n``: a whole-text search misses every such comment.
+        self.assertTrue(contribution.looks_like_request("type: REQUEST\r\nplease land it\r\n"))
+        self.assertTrue(contribution.looks_like_request(
+            "run: run-1\r\ntype: REQUEST\r\n\r\nplease land it\r\n"))
+        comments = [SimpleNamespace(classification=boards.FILTERED_MALFORMED,
+                                    body="type: REQUEST\r\nplease land it\r\n")]
+        self.assertEqual(contribution.count_unparsed_request_comments(comments), 1)
+
+    def test_a_type_request_in_prose_or_a_fence_is_not_a_header(self):
+        # Only the opening header block counts, so a quoted ``type: REQUEST``
+        # further down the body is not read as a declaration.
+        self.assertFalse(contribution.looks_like_request(
+            "Board reminder:\n\n```\ntype: REQUEST\n```\n"))
+        self.assertFalse(contribution.looks_like_request(
+            "type: STATUS\n\nWaiting for:\ntype: REQUEST\n"))
+        comments = [
+            SimpleNamespace(classification=boards.FILTERED_MALFORMED,
+                            body="Board reminder:\n\n```\ntype: REQUEST\n```\n"),
+            SimpleNamespace(classification=boards.FILTERED_MALFORMED,
+                            body="type: STATUS\n\nWaiting for:\ntype: REQUEST\n"),
+        ]
+        self.assertEqual(contribution.count_unparsed_request_comments(comments), 0)
+
+    def test_a_parsed_request_excluded_by_actionable_type_is_not_counted(self):
+        # A valid REQUEST read with ``--actionable-type DECISION`` classifies as
+        # ``filtered_unknown_type`` yet still carries its parsed message: it
+        # classified, so it is not unparsed.
+        comment = SimpleNamespace(
+            classification=boards.FILTERED_UNKNOWN_TYPE,
+            body="type: REQUEST\n\nland it",
+            message=SimpleNamespace(message_type="REQUEST", message_id="m-1"))
+        self.assertEqual(contribution.count_unparsed_request_comments([comment]), 0)
+
+    def test_an_unparsed_unknown_type_without_a_message_is_still_counted(self):
+        comment = SimpleNamespace(classification=boards.FILTERED_UNKNOWN_TYPE,
+                                  body="REQUEST: land C12\n\nbody", message=None)
+        self.assertEqual(contribution.count_unparsed_request_comments([comment]), 1)
+
+    def test_the_cli_does_not_count_a_parsed_request_excluded_by_actionable_type(self):
+        # End to end: a valid REQUEST that parses but sits outside the requested
+        # ``--actionable-type`` still classified, so the strict read stays green.
+        body = ("run: run-1\nmessage_id: m-1\nfrom: author\nfrom_session: auth-1\n"
+                "to: manager\nto_session: mgr-1\ntype: REQUEST\nreply_to: none\n\nland it\n")
+        transport = _BoardTransport([_comment(1, body)])
+        code, out = self._run_cli(transport, "--actionable-type", "DECISION",
+                                  "--fail-on-unparsed-requests")
+        self.assertEqual(code, 0)
+        self.assertIn("unparsed REQUEST-like comments: 0", out)
+
     def test_the_cli_fails_and_reports_the_count(self):
         # A REQUEST-like comment whose header does not parse classifies as
         # ``filtered_malformed``; `--fail-on-unparsed-requests` prints the count
