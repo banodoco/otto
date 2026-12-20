@@ -4,7 +4,7 @@
 
 **Chunk:** C9 · **Class:** complex · **Target repository:** `banodoco/otto` · **`pr_base`:** `main` · **Branch:** `loop/c9-brief-schedules` · **Depends on:** [C6](C6-ephemeral-wake-role.md), [C8](C8-default-aws-host-profile.md)
 
-**Admission:** `ACCEPT` — receipt `chunk_sha256` `ee394cd3db14a6ec5435b1f9e376969d0a6b90f765ede0f9f03ab639051e5c95` bound to this page's canonical text with this line removed ([Classification](#classification)); the class, `pr_base` and rows above and below are covered.
+**Admission:** `ACCEPT` — receipt `chunk_sha256` `93e3bc75fd2482f39b7cbf8594e59c815359c30d75baeaaa50f0e1997b96fbf5` bound to this page's canonical text with this line removed ([Classification](#classification)); the class, `pr_base` and rows above and below are covered.
 
 One chunk, one page, one pull request: the wake table stops being a list somebody remembers to edit. A lane whose brief reads `State: running` is scheduled, a lane that is done is not, and a lane that must not be woken says so in one declared word. The six lines below are answered in place; the classification is mechanical, not asserted.
 
@@ -26,6 +26,17 @@ One chunk, one page, one pull request: the wake table stops being a list somebod
 | --- | --- | --- | --- | --- | --- |
 | C9-1 **Derive the slot table from the briefs.** Add the pure projection that reads every lane brief, keeps exactly the `State: running` lanes, honours an explicit `schedule: none` opt-out and emits HB-3's existing slot-table shape, with no inferred cadence. | N | C6, C8 | `otto/runtime/schedules.py`, `tests/test_brief_schedules.py` | `python3 -m unittest tests.test_brief_schedules` green; a running lane is scheduled with no hand edit; `schedule: none` is omitted; an unreadable or ambiguous brief yields an empty table. | [ ] |
 | C9-2 **`otto schedules` verb and chunk record.** Surface the derived table as `otto schedules`, feed HB-3 unchanged, and record this chunk: the six rubric lines, its rows, its classification inputs and its ACCEPT receipt. | N | C9-1 | `otto/cli.py`, `dev/projects/live-improvement-loop/chunks/C9-brief-derived-schedules.md` | `otto schedules` prints the derived table and passes it to `plan_schedule` with no change to HB-3; this page classifies as `complex` and its `chunk_sha256` recomputes; `otto check` stays green in `dev/`. | [ ] |
+
+## Record
+
+C9 was admitted by [#566](https://github.com/banodoco/otto/pull/566) (`c3ac03b`) on 19 December 2026 as the chunk card alone, and executed afterwards as one pull request per row — both on this repository (`banodoco/otto`) and this lane (`live-improvement-loop`), so "one chunk, one page, one pull request" reads here as one pull request per row rather than one for the whole chunk. The rows above landed as:
+
+| Row | Pull request | Merge | What it proved |
+| --- | --- | --- | --- |
+| C9-1 | [#572](https://github.com/banodoco/otto/pull/572) | `9cab24f` | The projection reads every lane brief, keeps exactly the `State: running` lanes, honours an explicit `schedule: none` opt-out and emits HB-3's existing slot-table shape, with no inferred cadence. |
+| C9-2 | [#578](https://github.com/banodoco/otto/pull/578) | `98b4a16` | `otto schedules` prints the derived table and passes it to `plan_schedule` with no change to HB-3; the chunk record itself is this page. |
+
+This is a record edit, so the `**Admission:**` line above is re-taken over the page's current body; reproduce the receipt with the command at the foot of this page. Both rows landed after admission and neither moves a pin, tag, package or consumer; admission is still not activation, integration, publication or deployment authority.
 
 ## Classification
 
