@@ -39,6 +39,7 @@ import json
 import re
 import sys
 import tomllib
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
@@ -113,10 +114,18 @@ EXACT_PIN = re.compile(r"^\d+\.\d+\.\d+$")
 DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
 
 # A tool identifies itself by naming itself as a whole token -- not as a
-# substring of another word -- and by carrying a version number. So ``luv
-# 1.0.0``, ``chomp 1.0.0`` and ``uv: command not found`` are refused.
+# substring of another word -- and by carrying a version on the same line,
+# immediately after its name. So ``luv 1.0.0``, ``chomp 1.0.0`` and
+# ``uv: command not found`` are refused, and so is an error banner that merely
+# mentions the tool beside an unrelated number.
 TOOL_TOKEN_EDGE = r"[0-9A-Za-z_.-]"
 TOOL_VERSION = re.compile(r"\d+\.\d+")
+# An error or warning opened line is a failure banner, never a version report,
+# whatever version-looking token it happens to carry (``Error: uv requires
+# Python 3.12``, ``[12:34:56.789] ERROR: uv: command not found``).
+TOOL_ERROR_LINE = re.compile(
+    r"^\s*(?:\[[^\]]*\]\s*)?(?:error|err|fatal|warning|warn|failed|failure)\b[:\-!]?",
+    re.IGNORECASE)
 
 # Where an installation lives inside a home, mirroring the Astrid convention.
 MANAGED_DIR = Path(".astrid/managed")
@@ -606,15 +615,20 @@ def _check_assignment(
 
 
 def _identifies(name: str, text: str) -> bool:
-    """Whether ``text`` names ``name`` as a whole token and carries a version.
+    """Whether ``text`` reports ``name`` and a version, coupled on one line.
 
-    A tool that merely contains the name as a substring -- ``luv`` for ``uv``,
-    ``chomp`` for ``omp`` -- or that only echoes an error such as
-    ``uv: command not found`` does not identify itself.
+    The name must be a whole token -- not a substring, so ``luv`` for ``uv`` or
+    ``chomp`` for ``omp`` does not count -- and the version must follow it on the
+    same line: ``uv 0.5.1``, ``omp v1.2``, ``git version 2.43.0``. A line opened
+    by an error or warning token is a failure banner, so a version-like number
+    elsewhere in it never identifies the tool.
     """
 
-    pattern = rf"(?<!{TOOL_TOKEN_EDGE}){re.escape(name)}(?!{TOOL_TOKEN_EDGE})"
-    return bool(re.search(pattern, text, re.IGNORECASE)) and bool(TOOL_VERSION.search(text))
+    pattern = (rf"(?<!{TOOL_TOKEN_EDGE}){re.escape(name)}(?!{TOOL_TOKEN_EDGE})"
+               rf"\s+(?:v|version\s+)?{TOOL_VERSION.pattern}")
+    identifies = re.compile(pattern, re.IGNORECASE)
+    return any(identifies.search(line) for line in text.splitlines()
+               if not TOOL_ERROR_LINE.match(line))
 
 
 def preflight_tool(tool: str, *, run: Runner) -> list[Finding]:
@@ -679,17 +693,25 @@ def preflight_tool(tool: str, *, run: Runner) -> list[Finding]:
     return []
 
 
-def preflight_tools(tools: Sequence[str] = DEFAULT_TOOLS, *, run: Runner) -> list[Finding]:
-    """Refuse every installed tool whose ``<tool> --version`` does not identify it."""
+def preflight_tools(tools: Iterable[str] = DEFAULT_TOOLS, *, run: Runner) -> list[Finding]:
+    """Refuse every installed tool whose ``<tool> --version`` does not identify it.
 
-    if isinstance(tools, (str, bytes)):
+    ``tools`` is materialised exactly once, so a one-shot iterable (a generator)
+    is checked rather than silently skipped by the emptiness test. A value that is
+    not an iterable of names -- a bare string, ``bytes``/``bytearray``, a mapping,
+    or a non-iterable such as ``123`` -- is refused as ``tool.invalid`` rather
+    than iterated into nonsense or raising out of the preflight.
+    """
+
+    if isinstance(tools, (str, bytes, bytearray, Mapping)) or not isinstance(tools, Iterable):
         return [
-            Finding("tool.invalid", "tools", "tools must be a sequence of names, not a string")
+            Finding("tool.invalid", "tools", "tools must be an iterable of names, not a single value")
         ]
-    if not tools:
+    names = tuple(tools)
+    if not names:
         return [Finding("tool.none", "tools", "no tools to preflight")]
     findings: list[Finding] = []
-    for tool in tools:
+    for tool in names:
         findings.extend(preflight_tool(tool, run=run))
     return findings
 

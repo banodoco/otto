@@ -126,5 +126,39 @@ class LoadingTests(unittest.TestCase):
         self.assertIsNotNone(REF_PATTERN.fullmatch("banodoco/otto"))
 
 
+class FailClosedDeclarationTests(unittest.TestCase):
+    """An explicit ``repositories`` declaration governs; it never falls through."""
+
+    def test_an_empty_declaration_does_not_fall_through_to_boards(self):
+        # An empty declaration refuses every repository; it must not silently
+        # borrow the monitored boards, which would re-open the guessing the
+        # registry exists to close.
+        registry = RepositoryRegistry.from_document(
+            {"repositories": [], "monitors": [{"board": "banodoco/otto#174"}]})
+        self.assertEqual(registry.refs, ())
+
+    def test_a_wholly_malformed_declaration_does_not_fall_through(self):
+        registry = RepositoryRegistry.from_document(
+            {"repos": ["not a repo", 42], "boards": ["banodoco/astrid-dev#1"]})
+        self.assertEqual(registry.refs, ())
+
+    def test_a_declaration_of_the_wrong_shape_is_refused_not_guessed(self):
+        for document in ({"repositories": 5}, {"repos": "banodoco/otto"},
+                         {"repositories": {"banodoco/otto": 1}}):
+            with self.subTest(document=document):
+                self.assertEqual(RepositoryRegistry.from_document(document).refs, ())
+
+    def test_a_zero_or_zero_padded_issue_number_is_not_a_ref(self):
+        # ``#0``/``#00`` name no issue, so they are refused rather than trimmed
+        # to a bare repository name the caller did not write.
+        registry = RepositoryRegistry.from_document(
+            {"repositories": ["banodoco/otto#0", "banodoco/otto#00", "banodoco/otto#174"]})
+        self.assertEqual(registry.refs, ("banodoco/otto",))
+
+    def test_a_positive_issue_number_is_still_a_ref(self):
+        registry = RepositoryRegistry.from_document({"repositories": ["banodoco/otto#1"]})
+        self.assertEqual(registry.require("banodoco/otto#1"), "banodoco/otto")
+
+
 if __name__ == "__main__":
     unittest.main()

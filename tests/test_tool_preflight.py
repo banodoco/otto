@@ -207,5 +207,68 @@ class OfflineGuarantee(unittest.TestCase):
         self.assertEqual(image.MODE, "offline")
 
 
+class CoupledVersionTests(unittest.TestCase):
+    """C11 second half: the version must be coupled to the tool on its own line."""
+
+    def test_an_error_banner_with_an_incidental_number_is_refused(self):
+        cases = (("uv", "Error: uv requires Python 3.12"),
+                 ("uv", "[12:34:56.789] ERROR: uv: command not found"),
+                 ("omp", "omp: unknown option --version (node v20.11.0)"))
+        for tool, output in cases:
+            with self.subTest(tool=tool, output=output):
+                run = lambda argv, out=output: (0, out)
+                findings = image.preflight_tools([tool], run=run)
+                self.assertEqual(codes(findings), {"tool.version_unidentified"})
+
+    def test_a_coupled_version_still_identifies_the_tool(self):
+        cases = (("uv", "uv 0.5.1"), ("omp", "omp v1.2"),
+                 ("omp", "omp version 1.2.3"), ("git", "git version 2.43.0"))
+        for tool, output in cases:
+            with self.subTest(tool=tool, output=output):
+                run = lambda argv, out=output: (0, out)
+                self.assertEqual(image.preflight_tools([tool], run=run), [])
+
+    def test_a_version_on_a_later_line_is_not_coupled(self):
+        run = lambda argv: (0, "uv\n1.0.0")
+        self.assertEqual(codes(image.preflight_tools(["uv"], run=run)),
+                         {"tool.version_unidentified"})
+
+    def test_a_tool_named_only_by_another_line_still_passes_on_its_own(self):
+        # Several lines are fine; one line must couple the name and the version.
+        run = lambda argv: (0, "warning: cache is cold\nuv 0.5.1\n")
+        self.assertEqual(image.preflight_tools(["uv"], run=run), [])
+
+
+class ToolSequenceTests(unittest.TestCase):
+    """C11 second half: the tool list is materialised, never half-read."""
+
+    def test_an_empty_generator_is_refused_rather_than_skipped(self):
+        findings = image.preflight_tools((t for t in ()), run=lambda argv: (0, "uv 1.0.0"))
+        self.assertEqual(codes(findings), {"tool.none"})
+
+    def test_a_one_shot_iterable_is_checked(self):
+        seen = []
+
+        def run(argv):
+            seen.append(argv[0])
+            return 0, f"{argv[0]} 1.0.0"
+
+        findings = image.preflight_tools((t for t in ("omp", "uv")), run=run)
+        self.assertEqual(seen, ["omp", "uv"])
+        self.assertEqual(findings, [])
+
+    def test_a_non_iterable_is_refused_without_raising(self):
+        for value in (123, True, None, 1.5):
+            with self.subTest(value=value):
+                findings = image.preflight_tools(value, run=lambda argv: (0, "uv 1.0.0"))
+                self.assertEqual(codes(findings), {"tool.invalid"})
+
+    def test_bytes_bytearray_and_mappings_are_refused(self):
+        for value in (b"uv", bytearray(b"uv"), {"uv": "1.0.0"}):
+            with self.subTest(value=value):
+                findings = image.preflight_tools(value, run=lambda argv: (0, "uv 1.0.0"))
+                self.assertEqual(codes(findings), {"tool.invalid"})
+
+
 if __name__ == "__main__":
     unittest.main()
