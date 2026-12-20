@@ -140,6 +140,42 @@ class ProvisioningTests(unittest.TestCase):
                 self.assertEqual(self.bindings.read_text(), document)
         self.assertEqual(self.post_count(), 0)
 
+    def test_mixed_case_repository_is_canonicalised_and_idempotent(self):
+        result = self.provisioning.ensure_board(
+            "lane:test", self.bindings, "Example/Scratch", "Test Board")
+        self.assertTrue(result["created"])
+        self.assertEqual(result["repository"], "example/scratch")
+        self.assertEqual(result["url"], "https://github.com/example/scratch/issues/1000")
+        self.assertEqual(self.document()["boards"]["lane:test"], {
+            "repository": "example/scratch", "issue": 1000,
+            "url": "https://github.com/example/scratch/issues/1000"})
+        self.assertEqual(self.post_count(), 1)
+        before = list(self.calls())
+        again = self.provisioning.ensure_board(
+            "lane:test", self.bindings, "EXAMPLE/SCRATCH", "Test Board")
+        self.assertFalse(again["created"])
+        self.assertEqual(again["url"], result["url"])
+        self.assertEqual(self.calls(), before)
+        self.assertEqual(self.post_count(), 1)
+
+    def test_bindings_version_type_and_extra_keys_fail_closed(self):
+        for document in (json.dumps({"version": True, "boards": {}}),
+                         json.dumps({"version": 1.0, "boards": {}}),
+                         json.dumps({"version": 1, "boards": {}, "extra": "keep"}),
+                         json.dumps({"version": 1, "boards": {}, "version_extra": 1})):
+            with self.subTest(document=document):
+                self.bindings.write_text(document)
+                with self.assertRaises(ValueError):
+                    self.provisioning.ensure_board("chairman", self.bindings, REPO, "Chairman")
+                self.assertEqual(self.bindings.read_text(), document)
+        self.assertEqual(self.post_count(), 0)
+
+    def test_dangling_symlink_binding_fails_closed(self):
+        self.bindings.symlink_to(self.root / "missing-board.json")
+        with self.assertRaises(ValueError):
+            self.provisioning.ensure_board("chairman", self.bindings, REPO, "Chairman")
+        self.assertEqual(self.post_count(), 0)
+
     def test_invalid_scope_and_repository_are_refused_before_any_write(self):
         for scope in ("", " ", ":lane", "lane:", "lane::x", "lane/boards", "lane boards"):
             with self.subTest(scope=scope), self.assertRaises(ValueError):

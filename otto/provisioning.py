@@ -51,8 +51,9 @@ def validate_scope(scope: str) -> str:
 
 
 def _validate_repository(repository: str) -> str:
-    # One owner/name rule for every GitHub call Otto makes.
-    return effects._repository_name(repository)
+    # One owner/name rule for every GitHub call Otto makes; GitHub is
+    # case-insensitive, so the canonical persisted form is lowercase.
+    return effects._repository_name(repository).lower()
 
 
 def _validate_entry(scope: str, entry: object) -> dict:
@@ -63,11 +64,12 @@ def _validate_entry(scope: str, entry: object) -> dict:
     issue = entry["issue"]
     if type(issue) is not int or issue < 1:
         raise BindingError(f"binding for scope {scope!r} has a non-positive issue number")
+    canonical = canonical_url(repository, issue)
     url = entry["url"]
-    if url != canonical_url(repository, issue):
+    if not isinstance(url, str) or url.lower() != canonical:
         raise BindingError(f"binding for scope {scope!r} does not carry the canonical "
-                           f"board URL {canonical_url(repository, issue)}")
-    return {"repository": repository, "issue": issue, "url": url}
+                           f"board URL {canonical}")
+    return {"repository": repository, "issue": issue, "url": canonical}
 
 
 def load_bindings(path: Path) -> dict:
@@ -78,6 +80,8 @@ def load_bindings(path: Path) -> dict:
     """
     path = Path(path)
     if not path.exists():
+        if path.is_symlink():
+            raise BindingError(f"bindings file {path} is a dangling symlink")
         return {}
     try:
         document = json.loads(path.read_text(encoding="utf-8"))
@@ -85,8 +89,10 @@ def load_bindings(path: Path) -> dict:
         raise BindingError(f"cannot read bindings file {path}: {exc}") from None
     if not isinstance(document, dict):
         raise BindingError(f"bindings file {path} must hold a JSON object")
-    version = document.get("version")
-    if version != BINDINGS_VERSION:
+    if set(document) != {"version", "boards"}:
+        raise BindingError(f"bindings file {path} must carry exactly version and boards")
+    version = document["version"]
+    if type(version) is not int or version != BINDINGS_VERSION:
         raise BindingError(f"bindings file {path} has unsupported version {version!r}; "
                            f"expected {BINDINGS_VERSION}")
     boards = document.get("boards")
@@ -157,15 +163,29 @@ def ensure_board(scope: str, bindings_path, repository: str, title: str, *,
     path = Path(bindings_path)
     if not path.parent.is_dir():
         raise BindingError(f"bindings directory {path.parent} does not exist")
+
+    def already_bound(boards):
+        bound = boards.get(scope)
+        if bound is None:
+            return None
+        if bound["repository"] != repository:
+            raise BindingError(
+                f"scope {scope!r} is bound to {bound['repository']}, not {repository}; "
+                "refusing to overwrite an existing scope's board")
+        return dict(bound, scope=scope, created=False)
+
+    # A bound scope is a pure read: no lock file (so a read-only directory is
+    # fine) and no GitHub call. The locked path below re-checks under the lock,
+    # so a concurrent first writer is still serialized.
+    bound = already_bound(load_bindings(path))
+    if bound is not None:
+        return bound
+
     with _lock(path):
         boards = load_bindings(path)
-        bound = boards.get(scope)
+        bound = already_bound(boards)
         if bound is not None:
-            if bound["repository"].lower() != repository.lower():
-                raise BindingError(
-                    f"scope {scope!r} is bound to {bound['repository']}, not {repository}; "
-                    "refusing to overwrite an existing scope's board")
-            return dict(bound, scope=scope, created=False)
+            return bound
 
         # The binding is the idempotency key; the marker is the second line of
         # defence that reconciles a create whose reply, or whose binding write,
