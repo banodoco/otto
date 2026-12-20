@@ -175,6 +175,35 @@ class CatalogueTests(unittest.TestCase):
         lane = next(kind for kind in workspace.record_kinds if kind.name == "lane")
         self.assertEqual(lane.files, ("my-lanes/*.md",))
 
+    def test_later_selection_folder_is_filled_afterwards(self):
+        # R1.3: the organisation supplies the project kind, so its folder is the
+        # organisation's model, not a directory the workspace promised. A later
+        # selection with no projects/ still resolves the declared model and
+        # passes check; records appear once the workspace fills the folder.
+        staged = self.outer / "staged-software"
+        self.command("new", staged, "--template", "software", "--without-vision")
+        root = self.outer / "empty-software"
+        self.command("new", root, "--without-vision")
+        self.assertFalse((root / "projects").exists())
+        for source, target in templates.ORGANISATION_CATALOGUE["software"].copies:
+            copy = root / target
+            copy.parent.mkdir(parents=True, exist_ok=True)
+            copy.write_bytes((templates.PACKAGE_ROOT / source).read_bytes())
+        declaration = root / "otto.toml"
+        selection = tomllib.loads((staged / "otto.toml").read_text())["organisation"]
+        record = "".join(f'{key} = "{value}"\n' for key, value in selection.items())
+        declaration.write_bytes(declaration.read_bytes() + b"\n[organisation]\n" + record.encode())
+
+        workspace = load_workspace(root)
+        self.assertIn("project", {kind.name for kind in workspace.record_kinds})
+        self.assertEqual(workspace.sources["project"], ())
+        self.command("--root", root, "check")
+
+        pack = templates.create_project(workspace, "example")
+        self.assertEqual(pack, root / "projects/example")
+        self.assertEqual(load_workspace(root).sources["project"], ("projects/example/plan.md",))
+        self.command("--root", root, "check")
+
     def test_unknown_partial_or_changed_selection_refuses(self):
         for invalid in ("", "standard", "loop", "../projects", "projects@main"):
             self.assertIn("unknown organisation", self.command("new", self.root, "--template",

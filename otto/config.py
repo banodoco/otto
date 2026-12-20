@@ -793,6 +793,7 @@ class _Validator:
         self.root, self.data, self.source = root, data, source
         self._origins: dict[KeyPath, KeyPath] = {}
         self._kind_labels: dict[str, str] = {}
+        self._inherited_kind_roots: frozenset[str] = frozenset()
 
     def fail(self, key: KeyPath, message: str):
         raise self.source.error(key, message)
@@ -1367,7 +1368,9 @@ class _Validator:
             path = self.path(value, key, output=output, allow_dot=not output)
             resolved[name] = path
             authored[name] = self.root / value
-            _directory(self.root, path, required=name in used or name == "pack_templates",
+            _directory(self.root, path,
+                       required=(name in used and name not in self._inherited_kind_roots)
+                       or name == "pack_templates",
                        source=self.source, key=key, label=self.label(key))
         source, output = resolved["agent"], resolved["skills_output"]
         if source.is_relative_to(output) or output.is_relative_to(source):
@@ -1444,6 +1447,11 @@ class _Validator:
         for i, kind in enumerate(kinds):
             matches: set[str] = set()
             directory = authored[kind.root]
+            if kind.root in self._inherited_kind_roots and not directory.is_dir():
+                # An organisation-supplied folder the workspace has not created
+                # is an empty inventory, not a missing source to refuse.
+                sources[kind.name] = ()
+                continue
             # Recover the actual occurrence for a deduplicated pattern.
             raw_patterns = self.data["record_kinds"][i]["files"]
             for pattern in kind.files:
@@ -1579,10 +1587,19 @@ class _Validator:
         pin = self.pin(data["otto"]) if "otto" in data else None
         organisation, settings = None, MappingProxyType({})
         inherited_kinds: frozenset[str] = frozenset()
+        declared = data.get("kinds")
+        authored_kinds = frozenset(declared) if isinstance(declared, dict) else frozenset()
+        self._inherited_kind_roots = frozenset()
         if "organisation" in data:
             bundle, settings = self.organisation(data["organisation"], bundle)
             organisation = bundle.selection
             inherited_kinds = organisation_default_kinds(bundle)
+            # A kind the organisation supplies and the workspace does not author
+            # is the organisation's model, not a directory the workspace
+            # promised: its folder may be filled later. A workspace that authors
+            # the same kind still owes its directory.
+            self._inherited_kind_roots = frozenset(
+                f"kinds.{name}" for name in inherited_kinds - authored_kinds)
             # Compose the declared operating model before resolving kinds,
             # relations and manifest dependencies, so a later selection yields
             # the same effective model a fresh creation writes.
