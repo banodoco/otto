@@ -123,6 +123,87 @@ class CatalogueTests(unittest.TestCase):
         self.assertEqual(copy.read_text(), "Old local content\n")
         self.command("--root", root, "check")
 
+    def test_later_selection_composes_the_declared_operating_model(self):
+        # R1.3: a workspace that selects an organisation later resolves the
+        # declared record inventory, not an empty skeleton. The selection is
+        # the organisation record alone; no declaration is copied by hand.
+        staged = self.outer / "staged-software"
+        self.command("new", staged, "--template", "software", "--without-vision")
+        created = load_workspace(staged)
+        self.assertTrue({"release", "lane"} <= {kind.name for kind in created.record_kinds})
+        self.command("--root", staged, "check")
+
+        root = self.outer / "later-software"
+        self.command("new", root, "--without-vision")
+        # The composed model keeps the base project kind a fresh creation
+        # writes; its directory is the workspace's to provide, exactly as the
+        # existing later-selection fixture does.
+        (root / "projects").mkdir()
+        # The sanctioned adoption writes the organisation's copied resources
+        # beside the selection; the composition itself only supplies the
+        # declarations, so the fixture places the pipeline adoption copies.
+        (root / "pipelines").mkdir()
+        (root / "pipelines/delivery.toml").write_bytes(
+            (staged / "pipelines/delivery.toml").read_bytes())
+        declaration = root / "otto.toml"
+        selection = tomllib.loads((staged / "otto.toml").read_text())["organisation"]
+        record = "".join(f'{key} = "{value}"\n' for key, value in selection.items())
+        declaration.write_bytes(declaration.read_bytes() + b"\n[organisation]\n" + record.encode())
+
+        workspace = load_workspace(root)
+        self.assertEqual(workspace.config.organisation, created.config.organisation)
+        self.assertTrue({"release", "lane", "project"} <= {kind.name for kind in workspace.record_kinds})
+        self.assertEqual({relation["name"] for relation in workspace.config.relation_kinds},
+                         {"has-lane", "includes-project"})
+        self.command("--root", root, "check")
+
+    def test_later_selection_keeps_workspace_declarations(self):
+        # R1.3: the workspace's own compact kind wins over the fragment's.
+        staged = self.outer / "staged-software"
+        self.command("new", staged, "--template", "software", "--without-vision")
+        root = self.outer / "authored-lane"
+        self.command("new", root, "--without-vision")
+        (root / "projects").mkdir()
+        declaration = root / "otto.toml"
+        local = declaration.read_bytes() + (
+            b'\n[kinds.lane]\nname = "my-lanes"\nfiles = ["my-lanes/*.md"]\n')
+        selection = tomllib.loads((staged / "otto.toml").read_text())["organisation"]
+        record = "".join(f'{key} = "{value}"\n' for key, value in selection.items())
+        declaration.write_bytes(local + b"\n[organisation]\n" + record.encode())
+
+        workspace = load_workspace(root)
+        lane = next(kind for kind in workspace.record_kinds if kind.name == "lane")
+        self.assertEqual(lane.files, ("my-lanes/*.md",))
+
+    def test_later_selection_folder_is_filled_afterwards(self):
+        # R1.3: the organisation supplies the project kind, so its folder is the
+        # organisation's model, not a directory the workspace promised. A later
+        # selection with no projects/ still resolves the declared model and
+        # passes check; records appear once the workspace fills the folder.
+        staged = self.outer / "staged-software"
+        self.command("new", staged, "--template", "software", "--without-vision")
+        root = self.outer / "empty-software"
+        self.command("new", root, "--without-vision")
+        self.assertFalse((root / "projects").exists())
+        for source, target in templates.ORGANISATION_CATALOGUE["software"].copies:
+            copy = root / target
+            copy.parent.mkdir(parents=True, exist_ok=True)
+            copy.write_bytes((templates.PACKAGE_ROOT / source).read_bytes())
+        declaration = root / "otto.toml"
+        selection = tomllib.loads((staged / "otto.toml").read_text())["organisation"]
+        record = "".join(f'{key} = "{value}"\n' for key, value in selection.items())
+        declaration.write_bytes(declaration.read_bytes() + b"\n[organisation]\n" + record.encode())
+
+        workspace = load_workspace(root)
+        self.assertIn("project", {kind.name for kind in workspace.record_kinds})
+        self.assertEqual(workspace.sources["project"], ())
+        self.command("--root", root, "check")
+
+        pack = templates.create_project(workspace, "example")
+        self.assertEqual(pack, root / "projects/example")
+        self.assertEqual(load_workspace(root).sources["project"], ("projects/example/plan.md",))
+        self.command("--root", root, "check")
+
     def test_unknown_partial_or_changed_selection_refuses(self):
         for invalid in ("", "standard", "loop", "../projects", "projects@main"):
             self.assertIn("unknown organisation", self.command("new", self.root, "--template",

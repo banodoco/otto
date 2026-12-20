@@ -740,21 +740,121 @@ def _directory(root: Path, path: Path, *, required: bool,
         raise _read_error(source, key, path.relative_to(root).as_posix(), exc) from exc
 
 
-def organisation_default_kinds(bundle) -> frozenset[str]:
-    """Compact kinds an organisation's own declaration fragments supply.
+def organisation_declarations(bundle) -> dict:
+    """The declarations a selected organisation contributes as defaults.
 
-    These are defaults, not authored policy: an explicit ``[[record_kinds]]``
-    schema in the workspace replaces them atomically.
+    Every declaration fragment the organisation ships is collected here — the
+    same bytes a fresh creation writes into ``otto.toml`` — and the base record
+    kinds those fragments depend on are resolved from the organisation's
+    starter declaration, so a later selection composes the same operating model
+    fresh creation writes instead of an empty skeleton. Compact kinds merge by
+    name (an entry the workspace authors wins); relation kinds merge by name
+    (authored entries first); every other section is a default the workspace may
+    override.
     """
-    names: set[str] = set()
+    merged: dict = {}
     for fragment in bundle.entry.declarations:
         text = bundle.contents.get(fragment)
         if text is None:
             continue
-        kinds = tomllib.loads(text).get("kinds")
-        if isinstance(kinds, dict):
-            names.update(kinds)
-    return frozenset(names)
+        for section, value in tomllib.loads(text).items():
+            if section == "kinds":
+                bucket = merged.setdefault("kinds", {})
+                for name, declaration in value.items():
+                    bucket.setdefault(name, declaration)
+            elif section == "relation_kinds":
+                bucket = merged.setdefault("relation_kinds", [])
+                known = {entry.get("name") for entry in bucket}
+                for declaration in value:
+                    if declaration.get("name") not in known:
+                        bucket.append(declaration)
+                        known.add(declaration.get("name"))
+            else:
+                merged.setdefault(section, value)
+    _resolve_dependent_base_kinds(merged, bundle)
+    return merged
+
+
+def _resolve_dependent_base_kinds(declarations: dict, bundle) -> None:
+    """Add the base record kinds a fragment's relations depend on.
+
+    A fragment (``templates/delivery/declarations.toml``) names base kinds such
+    as ``project`` in its relations without declaring them; the kind lives in
+    the organisation's starter declaration, which a fresh creation keeps. Adding
+    the referenced base kinds here keeps a later selection's inventory equal to a
+    fresh creation's instead of leaving a dangling relation.
+    """
+    relations = declarations.get("relation_kinds")
+    if not relations:
+        return
+    starter = bundle.contents.get("starter/otto.toml")
+    if starter is None:
+        return
+    base = tomllib.loads(starter).get("kinds")
+    if not isinstance(base, dict):
+        return
+    kinds = declarations.setdefault("kinds", {})
+    for relation in relations:
+        for referenced in (*relation.get("sources", []), *relation.get("targets", [])):
+            if referenced not in kinds and referenced in base:
+                kinds[referenced] = base[referenced]
+
+
+def organisation_default_kinds(bundle) -> frozenset[str]:
+    """Compact kinds an organisation declares as defaults.
+
+    These are defaults, not authored policy: an explicit ``[[record_kinds]]``
+    schema in the workspace replaces them atomically.
+    """
+    return frozenset(organisation_declarations(bundle).get("kinds", {}))
+
+
+def organisation_default_relations(bundle) -> frozenset[str]:
+    """Relation kinds an organisation declares as defaults.
+
+    These are the same defaults as the compact kinds and go with them: an
+    explicit legacy schema that drops the kinds must drop the relations too, or
+    a composed relation names a kind the surviving schema does not declare.
+    """
+    declarations = organisation_declarations(bundle).get("relation_kinds", ())
+    return frozenset(entry.get("name") for entry in declarations
+                     if isinstance(entry, dict))
+
+
+def compose_organisation_declarations(data: dict, bundle) -> dict:
+    """Layer the selected organisation's declarations beneath the workspace's.
+
+    The result is the single effective model read by discovery, check runs and
+    upgrade, so a workspace that selects an organisation later resolves the
+    same record inventory a fresh creation wrote instead of an empty skeleton.
+    A malformed authored value is left untouched for the existing validators to
+    refuse at its own line.
+    """
+    declarations = organisation_declarations(bundle)
+    if not declarations:
+        return data
+    composed = dict(data)
+    fragment_kinds = declarations.get("kinds")
+    if fragment_kinds:
+        authored = composed.get("kinds")
+        if authored is None:
+            composed["kinds"] = dict(fragment_kinds)
+        elif isinstance(authored, dict):
+            composed["kinds"] = {**fragment_kinds, **authored}
+    fragment_relations = declarations.get("relation_kinds")
+    if fragment_relations:
+        authored = composed.get("relation_kinds")
+        if authored is None:
+            composed["relation_kinds"] = list(fragment_relations)
+        elif isinstance(authored, list):
+            named = {entry.get("name") for entry in authored if isinstance(entry, dict)}
+            composed["relation_kinds"] = [
+                *authored,
+                *(entry for entry in fragment_relations if entry.get("name") not in named)]
+    for section, value in declarations.items():
+        if section not in ("kinds", "relation_kinds"):
+            composed.setdefault(section, value)
+    return composed
 
 
 class _Validator:
@@ -762,6 +862,7 @@ class _Validator:
         self.root, self.data, self.source = root, data, source
         self._origins: dict[KeyPath, KeyPath] = {}
         self._kind_labels: dict[str, str] = {}
+        self._inherited_kind_roots: frozenset[str] = frozenset()
 
     def fail(self, key: KeyPath, message: str):
         raise self.source.error(key, message)
@@ -825,27 +926,52 @@ class _Validator:
         return _inside(self.root, self.root / value, source=self.source,
                        key=key, label=label, output=output)
 
-    def compact_kinds(self, data: dict, *, inherited: frozenset[str] = frozenset()) -> dict:
+    def compact_kinds(self, data: dict, *, inherited: frozenset[str] = frozenset(),
+                      inherited_relations: frozenset[str] = frozenset(),
+                      authored_schema: bool = False,
+                      authored_relations: frozenset[str] = frozenset()) -> dict:
         """Expand the compact spelling once, before the existing validators.
 
         Retain authored locations for every derived field. Neither discovery
         nor downstream consumers need a second record or identity model.
 
         ``inherited`` names the compact kinds an organisation's own declaration
-        fragments supply as defaults. Adopting such an organisation while
-        keeping an explicit legacy ``[[record_kinds]]`` + ``[ids.*]`` schema
-        replaces those defaults atomically: the explicit schema wins instead of
-        failing as a mixed dialect. A compact kind the workspace authors itself
-        beside an explicit schema is still refused.
+        fragments supply as defaults, and ``inherited_relations`` the relation
+        kinds supplied beside them. Adopting such an organisation while keeping
+        an explicit legacy ``[[record_kinds]]`` + ``[ids.*]`` schema replaces
+        those composed defaults as one unit — the compact kinds, the relations
+        that run between them, and the ids and paths derived from them — so the
+        explicit schema stands alone instead of failing as a mixed dialect or
+        leaving a relation that names a kind it does not declare.
+
+        The replacement is exactly for the composed defaults: a workspace that
+        authors a compact ``[kinds]`` of its own beside an explicit schema
+        (``authored_schema``) is still refused, and a relation it authors
+        itself survives even when its name collides with a default.
         """
         if "kinds" not in data:
             return data
         raw = self.table(data["kinds"], ("kinds",))
         explicit = "record_kinds" in data and "ids" in data
-        if explicit and set(raw) and set(raw) <= inherited:
-            # Drop the inherited defaults as one unit, with the ids and paths
-            # entries derived from them; the explicit schema stands alone.
-            return {key: value for key, value in data.items() if key != "kinds"}
+        if explicit and set(raw) and not authored_schema:
+            # Every kind here is the organisation's own composed default, not
+            # the workspace's: drop them as one unit, and stop claiming their
+            # folders — a root the surviving schema names is the workspace's own
+            # and still owes its directory. A relation the workspace authored
+            # itself is kept even when its name collides with a default.
+            self._inherited_kind_roots = frozenset()
+            dropped = {key: value for key, value in data.items() if key != "kinds"}
+            relations = dropped.get("relation_kinds")
+            if isinstance(relations, list):
+                kept = [entry for entry in relations
+                        if not (isinstance(entry, dict)
+                                and entry.get("name") in inherited_relations
+                                and entry.get("name") not in authored_relations)]
+                if kept:
+                    dropped["relation_kinds"] = kept
+                else:
+                    dropped.pop("relation_kinds")
+            return dropped
         for legacy in ("record_kinds", "ids"):
             if legacy in data:
                 self.fail((legacy,), f"kinds cannot be combined with {legacy}")
@@ -1336,7 +1462,9 @@ class _Validator:
             path = self.path(value, key, output=output, allow_dot=not output)
             resolved[name] = path
             authored[name] = self.root / value
-            _directory(self.root, path, required=name in used or name == "pack_templates",
+            _directory(self.root, path,
+                       required=(name in used and name not in self._inherited_kind_roots)
+                       or name == "pack_templates",
                        source=self.source, key=key, label=self.label(key))
         source, output = resolved["agent"], resolved["skills_output"]
         if source.is_relative_to(output) or output.is_relative_to(source):
@@ -1413,6 +1541,11 @@ class _Validator:
         for i, kind in enumerate(kinds):
             matches: set[str] = set()
             directory = authored[kind.root]
+            if kind.root in self._inherited_kind_roots and not directory.is_dir():
+                # An organisation-supplied folder the workspace has not created
+                # is an empty inventory, not a missing source to refuse.
+                sources[kind.name] = ()
+                continue
             # Recover the actual occurrence for a deduplicated pattern.
             raw_patterns = self.data["record_kinds"][i]["files"]
             for pattern in kind.files:
@@ -1548,11 +1681,39 @@ class _Validator:
         pin = self.pin(data["otto"]) if "otto" in data else None
         organisation, settings = None, MappingProxyType({})
         inherited_kinds: frozenset[str] = frozenset()
+        inherited_relations: frozenset[str] = frozenset()
+        declared = data.get("kinds")
+        authored_kinds = frozenset(declared) if isinstance(declared, dict) else frozenset()
+        # Whether the workspace authored a compact ``[kinds]`` table at all: an
+        # explicit legacy schema replaces the organisation's *composed* defaults
+        # but still refuses a compact kind the workspace writes itself.
+        authored_schema = "kinds" in data
+        declared_relations = data.get("relation_kinds")
+        authored_relations = (
+            frozenset(entry["name"] for entry in declared_relations
+                      if isinstance(entry, dict) and isinstance(entry.get("name"), str))
+            if isinstance(declared_relations, list) else frozenset())
+        self._inherited_kind_roots = frozenset()
         if "organisation" in data:
             bundle, settings = self.organisation(data["organisation"], bundle)
             organisation = bundle.selection
             inherited_kinds = organisation_default_kinds(bundle)
-        data = self.compact_kinds(data, inherited=inherited_kinds)
+            inherited_relations = organisation_default_relations(bundle)
+            # A kind the organisation supplies and the workspace does not author
+            # is the organisation's model, not a directory the workspace
+            # promised: its folder may be filled later. A workspace that authors
+            # the same kind still owes its directory.
+            self._inherited_kind_roots = frozenset(
+                f"kinds.{name}" for name in inherited_kinds - authored_kinds)
+            # Compose the declared operating model before resolving kinds,
+            # relations and manifest dependencies, so a later selection yields
+            # the same effective model a fresh creation writes.
+            data = compose_organisation_declarations(data, bundle)
+            self.data = data
+        data = self.compact_kinds(data, inherited=inherited_kinds,
+                                  inherited_relations=inherited_relations,
+                                  authored_schema=authored_schema,
+                                  authored_relations=authored_relations)
         kinds = self.records(data.get("record_kinds", []))
         ids = self.ids(data.get("ids", {}), kinds)
         paths, authored = self.paths(data.get("paths", {}), kinds)
