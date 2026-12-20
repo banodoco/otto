@@ -14,6 +14,7 @@ The [active release](../releases/dispatch-mechanism.md) connects two lanes. Thei
 | Transitions and dispatch | [Task dispatch and flow](task-dispatch-and-flow/plan.md) | One dispatcher per lane admits work within capacity and tracks who holds each task and who acts next. |
 | [Boards and hosts](../releases/dispatch-mechanism/briefs/boards-and-hosts.md) | [Agent hosts and boards](agent-hosts-and-boards/plan.md) | Checked messages, session wakeups, shared schedules and host health for dispatch. |
 | Boards and hosts | [Declared workspace shapes](declared-workspace-shapes/plan.md) | Fields, links and tables for record templates, tested against development and marketing records. |
+| Boards and hosts | [Organisational communication](organisational-communication/plan.md) | A read-only view of outstanding correspondence for one accepted assignment, with checks at read time. |
 
 ### Consumer adoption
 
@@ -44,8 +45,6 @@ The [workspace delivery release](../releases/workspace-delivery.md) closed with 
 **Queued.** [Workspace runtime and coordination](workspace-runtime-and-coordination/plan.md) gives a workspace one declared home for the repositories it spans and the runtime that prepares them, and puts live claims and spent delivery receipts on a durable Git coordination ref so silence never reclaims a live job — Git owns intent and durable decisions, Otto owns execution invariants, and the relay owns fleet discovery and placement. It waits on the owner's allocation decision and a lane brief.
 
 **Proposed.** After the shared template proves itself, [independent organisation templates](independent-organisation-templates/plan.md) would demonstrate a locally authored template and a fork that works without its original template. The [programmatic dispatcher proposal #304](https://github.com/banodoco/otto/pull/304) and [bounded autonomy draft #287](https://github.com/banodoco/otto/pull/287) are separate draft PRs. The [approved development handoff](https://github.com/banodoco/otto/issues/174#issuecomment-7652672524) uses the installed dispatcher while its upstream PR remains open. Neither draft adds a project to the current lane queues.
-
-**Queued.** [Organisational communication](organisational-communication/plan.md) helps a new role holder find outstanding questions and reply on the right board. [Try two exchanges offline](organisational-communication/first-turn.md) or [see how Boards, Dispatch and Runtime fit together](organisational-communication/evidence/coverage.md). The first proposed change is a read-only view in the existing brief. Runtime owns reachability and wake behaviour.
 
 **Deferred.** [Workspace management](workspace-management/plan.md) would show due and blocked work across workspaces. [Guided organisation design](guided-organisation-design/plan.md) would help a team choose a structure from its actual work. External template distribution remains deferred as [TM-6 in organisation templates](organisation-templates/tasks.md).
 
