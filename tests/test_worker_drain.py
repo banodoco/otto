@@ -7,8 +7,10 @@ no action targets the replacement.  Proved over a real durable intent store and
 a real on-disk fence with a fake clock; no network, provider or board write.
 """
 
+import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -485,7 +487,6 @@ class ConcurrencyFindingTests(unittest.TestCase):
 
     def test_concurrent_drains_issue_exactly_one_stop(self):
         # finding 2: twelve threads draining one attempt stop it once, not once each.
-        import threading
         with tempfile.TemporaryDirectory() as tmp:
             store, fence, stop, drainer = build(tmp)
             barrier = threading.Barrier(12)
@@ -507,7 +508,6 @@ class ConcurrencyFindingTests(unittest.TestCase):
     def test_concurrent_fence_acquire_has_one_winner(self):
         # finding 3: acquire is an atomic read-check-write; distinct holders cannot
         # both win the same generation.
-        import threading
         with tempfile.TemporaryDirectory() as tmp:
             fence = Fence(Path(tmp) / "fence.json")
             barrier = threading.Barrier(8)
@@ -561,6 +561,141 @@ class ConcurrencyFindingTests(unittest.TestCase):
             self.assertEqual(stop.calls, [])
             self.assertIsNone(store.get(OP, 1))           # nothing persisted for the superseded drain
             self.assertEqual(fence.read().generation, 2)  # the replacement is left in place
+
+
+# --- re-review regression coverage (findings on ``f8fea96``) ---------------
+
+_REPO_ROOT = str(Path(__file__).resolve().parent.parent)
+
+_ACQUIRE_SNIPPET = (
+    "import sys; from pathlib import Path; "
+    "from otto.hosts.worker_drain import Fence; "
+    "Fence(Path(sys.argv[1])).acquire('replacement', operation_id='op-1', "
+    "generation=2, now=2.0); print('ACQUIRED')"
+)
+
+
+class RelockFindingTests(unittest.TestCase):
+    """Regression coverage for the two blocking findings on ``f8fea96``."""
+
+    def _alias(self, tmp):
+        real = Path(tmp) / "real"
+        real.mkdir()
+        alias = Path(tmp) / "alias"
+        alias.symlink_to(real, target_is_directory=True)
+        return real, alias
+
+    def test_replacement_supersedes_during_a_checkpoint_from_another_thread(self):
+        # finding 1: a gen+1 replacement on another thread must not be blocked
+        # while the gen-1 drain is inside checkpoint.save(); it must win, and the
+        # drain must then stop nothing and persist nothing for the superseded try.
+        with tempfile.TemporaryDirectory() as tmp:
+            store = IntentStore(tmp)
+            fence = Fence(Path(tmp) / "fence.json")
+            stop = RecordingStop()
+            acquired = threading.Event()
+            release = threading.Event()
+
+            class BlockingCheckpoint:
+                def save(self, it):
+                    # Let the replacement try to supersede *now*, mid-backup, then
+                    # wait for it.  If the drain held the fence lock across the
+                    # backup the replacement thread could not acquire at all.
+                    release.set()
+                    if not acquired.wait(timeout=5):
+                        raise AssertionError("the replacement was blocked by the checkpoint")
+                    return "manifests/a1/ref"
+
+            def replacement():
+                release.wait(timeout=5)
+                fence.acquire("replacement", operation_id=OP, generation=2, now=DECIDED + 1)
+                acquired.set()
+
+            thread = threading.Thread(target=replacement)
+            thread.start()
+            try:
+                drainer = Drainer(store, fence, stop, checkpoint=BlockingCheckpoint(),
+                                  thresholds=Thresholds())
+                out = drainer.drain(intent(), resource=resource(), events=IDLE_EVENTS,
+                                    now=DECIDED)
+            finally:
+                thread.join(timeout=5)
+            self.assertIs(out.state, DrainState.SUPERSEDED)
+            self.assertEqual(stop.calls, [])
+            self.assertIsNone(store.get(OP, 1))
+            self.assertEqual(fence.read().generation, 2)
+
+    def test_replacement_supersedes_during_a_checkpoint_from_another_process(self):
+        # finding 1 (cross-process): the flock must not be held across the backup
+        # either, or a separate process cannot supersede the fence at all.
+        with tempfile.TemporaryDirectory() as tmp:
+            store = IntentStore(tmp)
+            fence_path = Path(tmp) / "fence.json"
+            fence = Fence(fence_path)
+            stop = RecordingStop()
+
+            class SubprocessCheckpoint:
+                def save(self, it):
+                    proc = subprocess.run(
+                        [sys.executable, "-B", "-c", _ACQUIRE_SNIPPET, str(fence_path)],
+                        cwd=_REPO_ROOT, capture_output=True, text=True, timeout=15)
+                    if "ACQUIRED" not in proc.stdout:
+                        raise AssertionError(
+                            f"the replacement process was blocked: rc={proc.returncode} "
+                            f"err={proc.stderr!r}")
+                    return "manifests/a1/ref"
+
+            drainer = Drainer(store, fence, stop, checkpoint=SubprocessCheckpoint(),
+                              thresholds=Thresholds())
+            out = drainer.drain(intent(), resource=resource(), events=IDLE_EVENTS, now=DECIDED)
+            self.assertIs(out.state, DrainState.SUPERSEDED)
+            self.assertEqual(stop.calls, [])
+            self.assertIsNone(store.get(OP, 1))
+            self.assertEqual(fence.read().generation, 2)
+
+    def test_symlinked_fence_paths_share_one_lock(self):
+        # finding 2: two spellings of the same fence file must resolve to one
+        # lock, so distinct holders cannot both win the same generation.
+        with tempfile.TemporaryDirectory() as tmp:
+            real, alias = self._alias(tmp)
+            fences = [Fence(real / "fence.json"), Fence(alias / "fence.json")]
+            barrier = threading.Barrier(8)
+            winners, refused = [], []
+
+            def run(i):
+                barrier.wait()
+                try:
+                    winners.append(fences[i % 2].acquire(f"h{i}", operation_id=OP,
+                                                         generation=1, now=1.0))
+                except DrainError as exc:
+                    refused.append(exc)
+
+            threads = [threading.Thread(target=run, args=(i,)) for i in range(8)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+            self.assertEqual(len(winners), 1)
+            self.assertEqual(len(refused), 7)
+
+    def test_aliased_paths_do_not_self_deadlock_in_one_thread(self):
+        # finding 2: a nested acquisition through an alias of a path already held
+        # must re-enter, not block the same thread on a second ``flock``.
+        from otto.hosts.worker_drain import _exclusive
+        with tempfile.TemporaryDirectory() as tmp:
+            real, alias = self._alias(tmp)
+            done = threading.Event()
+
+            def nest():
+                with _exclusive(real / "fence.json"):
+                    with _exclusive(alias / "fence.json"):
+                        done.set()
+
+            thread = threading.Thread(target=nest, daemon=True)
+            thread.start()
+            self.assertTrue(done.wait(timeout=5), "aliased paths self-deadlocked")
+
+
 
 if __name__ == "__main__":
     unittest.main()
