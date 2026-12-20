@@ -34,6 +34,7 @@ Membership is authored in the lane brief's Relationships table.
 
 - [Software development template](../projects/software-development-template/plan.md) supplies shared engineering defaults and uses task dispatch and flow for custody. Otto dev goes first (SW-8). The downstream astrid-dev adoption (SW-9) includes AD-4 so the release and lane workflow moves once. SW-10 tests a fresh workspace and SW-11 starts the next workspace the owner names.
 - The [organisation templates project](../projects/organisation-templates/plan.md) supplies the empty base, `otto new --template`, inheritance by pin, declared overrides, upgrade previews and the marketing template.
+- The [structured sense-checks project](../projects/structured-sense-checks/plan.md) gives a sense-check a declared durable record, a typed target and one reusable question set, and turns "share an idea with an agent" into the whole planning loop. It is **queued**, not started: third on the templates lane behind every open `TM R1.*` and `SW R1.*` correction, waiting on `T1` and the [joins](#joins-with-the-dispatch-mechanism), and it changes no `T1` gate.
 
 The later [independent organisation templates project](../projects/independent-organisation-templates/plan.md) lets a team demonstrate a standalone custom template or fork. That optional proof sits outside T1. Distribution from external repositories (TM-6) remains deferred.
 
@@ -43,12 +44,12 @@ Deferred, in no release (owner, 8 December 2026): [workspace management](../proj
 
 | Lane | Projects, in order | Brief | Board | Orchestrator |
 | --- | --- | --- | --- | --- |
-| templates | organisation templates and software development template | [briefs/templates.md](organisations/briefs/templates.md) | [#133](https://github.com/banodoco/otto/issues/133) | `templates-orchestrator` with `templates-dispatcher` |
+| templates | organisation templates, software development template and structured sense-checks (queued after `T1`) | [briefs/templates.md](organisations/briefs/templates.md) | [#133](https://github.com/banodoco/otto/issues/133) | `templates-orchestrator` with `templates-dispatcher` |
 | multi-repo-delivery | multi-repo delivery | [briefs/multi-repo-delivery.md](organisations/briefs/multi-repo-delivery.md) | closed — MR-1..MR-6 landed on main | `multi-repo-orchestrator` with `multi-repo-dispatcher` |
 | runtime-and-allocation | model allocation and cross-workspace transfer and workspace runtime and coordination | [briefs/runtime-and-allocation.md](organisations/briefs/runtime-and-allocation.md) | [#590](https://github.com/banodoco/otto/issues/590) | `runtime-and-allocation-orchestrator` with `runtime-and-allocation-dispatcher` |
 | Lead | — | this page | [#174](https://github.com/banodoco/otto/issues/174) | `otto-lead` |
 
-**Templates lane:** its two projects build on each other: the software template is a template. The mechanism they build on is the [dispatch mechanism](dispatch-mechanism.md) release.
+**Templates lane:** its first two projects build on each other: the software template is a template. Its third, structured sense-checks, is queued behind the `R1` corrections and `T1` and is not launched. The mechanism they build on is the [dispatch mechanism](dispatch-mechanism.md) release.
 
 **Multi-repo delivery lane:** closed. Its [project pack](../projects/multi-repo-delivery/plan.md) and six-card DAG are recorded, and MR-1..MR-6 have all landed on main ([tasks](../projects/multi-repo-delivery/tasks.md)); no separate lane launch is needed.
 

@@ -32,6 +32,7 @@ Otto dev rehearses adoption first (SW-8). After T1, record its authorized switch
 | --- | --- | --- |
 | [Organisation templates](../../../projects/organisation-templates/plan.md) | TM-1, the contract, checked against shipped Foundation decisions or a Lead ruling. TM-2 preparation needs the repaired contract, DS-8 and resolved Shapes R including R1.3. TM-3 also needs DS-2 on main. TM-7 waits for DS-9. | `project/organisation-templates` from main |
 | [Software development template](../../../projects/software-development-template/plan.md) | SW-1, the contract cut to what both witnesses use. SW-7 preparation needs both contracts, their resolved RS1 rounds and TM-1 placement. SW-2 needs its RS1, shapes R, TM-4, TM-5, DT-2, DT-3a/b/c and TD-3 on main. | `project/software-development-template` from main |
+| [Structured sense-checks](../../../projects/structured-sense-checks/plan.md) | **Queued third, and not launched.** It waits on every open `TM R1.*` and `SW R1.*` correction above, on `T1`, and on the [release joins](../../organisations.md#joins-with-the-dispatch-mechanism). SC-1 needs the lane holder, the owner's scope approval and the two-workspace witness (`banodoco/otto` and `astrid-dev`). Recording the pack authorizes no launch. | `project/structured-sense-checks` from main |
 
 Follow the [release joins](../../organisations.md#joins-with-the-dispatch-mechanism) for each card. Before D1 the dispatcher may reserve two disjoint candidates if custody and capacity permit. Give the first available slot to SW-7. Name exact files within these limits on the project board.
 
@@ -60,6 +61,7 @@ Both project `R` rounds closed with blocking findings. `templates-orchestrator` 
 The cards in each project's tasks table are the queue. Do not copy them here.
 - [Organisation templates tasks](../../../projects/organisation-templates/tasks.md)
 - [Software development template tasks](../../../projects/software-development-template/tasks.md)
+- [Structured sense-checks tasks](../../../projects/structured-sense-checks/tasks.md)
 
 ## Changing a plan
 
@@ -126,3 +128,4 @@ The proposed [Workspace environments comparison](../../../projects/workspace-env
 | --- | --- | --- |
 | includes-project | project:organisation-templates | included |
 | includes-project | project:software-development-template | included |
+| includes-project | project:structured-sense-checks | included |

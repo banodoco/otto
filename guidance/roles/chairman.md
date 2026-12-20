@@ -42,6 +42,6 @@ Report the machinery fixes with their proof, the machine evidence behind each fi
 
 ## Workstreams
 
-For the portfolio adherence pass and its fix loop, use [Chairman meta check-in](../workstreams/chairman-meta-checkin.md). For the shared reporting and handoff rules, use [Check in](../workstreams/check-in.md) and [Hand over work](../workstreams/hand-over.md).
+For the portfolio adherence pass and its fix loop, use [Chairman meta check-in](../workstreams/chairman-meta-checkin.md). For the portfolio's one-place model switch — moving a route or alias onto another transport or credit rail — use [Switch a model route](../workstreams/switching-models.md). For the shared reporting and handoff rules, use [Check in](../workstreams/check-in.md) and [Hand over work](../workstreams/hand-over.md).
 
 A [workstream](../stand-up.md#roles-and-authority) adds situation-specific steps **under this role**, not another role or approval system.

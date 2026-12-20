@@ -29,7 +29,13 @@ from test_dispatch_events import CASES, EXTRA, NativeTransport, REPO, RUN, TASK
 import test_sw5_release as software
 
 SOURCE = Path(__file__).resolve().parents[1]
-PROJECTS = ("organisation-templates", "software-development-template")
+PROJECTS = ("organisation-templates", "software-development-template",
+            "structured-sense-checks")
+# The queued third project's one-round allowance is still an open owner
+# decision (SC-D4 in its inputs.md), so its budget is not yet the canonical
+# declaration scripts/check_review_limits.py parses. The review-budget
+# assertion below therefore reads the two launched projects only.
+REVIEWED_PROJECTS = ("organisation-templates", "software-development-template")
 SIBLING = "task:beta/B-1"
 
 
@@ -349,7 +355,7 @@ class AdoptionTests(unittest.TestCase):
 
         def rounds():
             return [parse((pack / "inputs.md").read_text(), (pack / "tasks.md").read_text())
-                    for pack in (plain.root / "projects" / name for name in PROJECTS)]
+                    for pack in (plain.root / "projects" / name for name in REVIEWED_PROJECTS)]
 
         budget = rounds()
         self.assertEqual([b["RS1"] for b in budget], [(1, 1), (1, 1)])
