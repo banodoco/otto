@@ -16,13 +16,14 @@ The owner can choose scope, lane split and package milestones independently of l
 
 ## Inputs
 
-[Release register](../../../releases/README.md), previous closure, project packs, gaps and open decisions.
+[Strategy](../../../strategy.md#release-sequencing-and-gating-rules), [release register](../../../releases/README.md), [project directory](../../../projects/README.md), previous closure, project packs, gaps and open decisions.
 
 ## Procedure
 
-1. Reconcile unshipped tasks and existing holders. Compare continuing lanes with a new split and distinguish upstream package needs from downstream consumption.
-2. Use [release and lane delivery](otto:workstreams/release-lane-delivery) to propose the release record, joins, exclusions and evidence needed per milestone. [Challenge](sense-check.md) consequential assumptions.
-3. Record the owner's actual choices before writing agreed lane briefs. Link existing canonical projects and [verify the graph](green.md). Leave pending starts explicit.
+1. Compare existing briefs and holders with project plans, including records added since the last review and open proposals. Trace unshipped work to its current lane. Mark an unmerged proposal as a candidate and link its PR.
+2. Group lanes around a result the release can prove together. Keep separate lanes where different holders can progress or stop independently. When a project supplies several releases, keep one holder and describe what each consumer needs.
+3. Use [release and lane delivery](otto:workstreams/release-lane-delivery) to propose the scope, exclusions and evidence per milestone. Write a Timeline in the release master. Explain what can start now, what can overlap, which result unlocks the next step, who accepts it and what can slip. Distinguish upstream package qualification from downstream adoption. [Challenge](sense-check.md) consequential assumptions.
+4. Keep proposals in draft. Record the owner's actual choices before confirming briefs or changing assignments. Update the register and project directory together. When an outcome or its sequence changes, explain why in the strategy and update both sides of the handoff. Link canonical projects and [verify the graph](green.md). Leave pending starts explicit.
 
 ## Completion
 

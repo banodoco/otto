@@ -26,6 +26,13 @@ The owner asked for a dedicated lane covering AWS setup, startup, issue-driven w
 
 M1 is the first usable local handover from a GitHub issue. The optional offline report can follow M1 independently. No milestone waits for billing. M2 adds reusable operation and measured retirement. M3 is required to claim AWS readiness. A 50-machine production rollout, a second cloud implementation and any live Astrid version change are outside this cut. Keep the existing release order unchanged.
 
+## Timeline
+
+1. **Before each assignment**, check the [Fleet Operations journal](https://github.com/banodoco/otto/issues/422), the review route and the [FQ-0 and FQ-0.1 preflights](../projects/fleet-qualification/tasks.md). An active lane permits no inference about available workers or a paid trial.
+2. **Prove the local pilot and reuse.** Follow the seven [Fleet projects](managed-workers/briefs/fleet-operations.md) through the M1 and M2 evidence below. Hand the reviewed RT-3 drain and fence to [Runtime and allocation](organisations.md#timeline) when the consumer can verify it on its own base. That handoff need not wait for M3.
+3. **Before cloud proof**, resolve the account, capacity, recovery and shutdown decisions below. If held, keep M3 open. Do not relabel fixture evidence as an AWS run.
+4. **For accounting**, preserve the worker and host evidence for [remote reconciliation](extensions/briefs/accounting.md). Fleet keeps shutdown and FQ-3a. The accounting collector can compare exports offline. Billing access and successful reconciliation must never be prerequisites for stopping a host.
+
 ## What counts as working
 
 | Milestone | Demonstration | Decision enabled |

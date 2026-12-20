@@ -64,6 +64,14 @@ A consumer builds from Otto main once the slice it needs has landed there.
 
 Both lanes use [Amend an existing plan](../../guidance/workstreams/amend-plan.md) on the accepted source revision. The Lead routes an accepted change to the affected orchestrator with its revision and checks the resulting assignments at the next check-in. Each orchestrator checks changed rows and immediate consumers with the dispatcher. Retain existing reservations and review counts. Cross-lane ordering stays with the Lead. A changed row alone cannot authorise a launch.
 
+## Timeline
+
+**What remains on 20 December.** [Transitions and dispatch](dispatch-mechanism/briefs/transitions-and-dispatch.md) has landed the Otto build rows. [Boards and hosts](dispatch-mechanism/briefs/boards-and-hosts.md) still owns communication work. A consumer waiting to switch does not reopen a completed producer card.
+
+1. **Qualify the two packages on their own evidence.** Follow [D1 and D2](#package-milestones) separately. Bring the reviewed transitions, boards and shapes to D1. For D2 require the integrated dispatch review and TD-5a on Otto dev. Give Templates the [exact changes it consumes](organisations.md#joins-with-the-dispatch-mechanism) without waiting for every Astrid migration.
+2. **Hand off per family.** The [owner's landing ruling](#rulings) places the downstream PRs with Astrid's release Lead. Review the dry run before live DT-M3. DT-8 follows that migration. DT-7.1 and TD-5b can progress on their own prerequisites, including D2 for TD-5b. Record the receiving Lead and merged Astrid PR per row. Do not assign the same row to two releases.
+3. **Keep the remaining waits separate.** HB-9 waits on SW-9's handoff. Follow the [Boards and hosts queue](dispatch-mechanism/briefs/boards-and-hosts.md#queue) for the shapes proof and communication review. Once OC-3 is available, the proposed [actor agenda](operational-control.md#timeline) can use its reader. That downstream proposal does not hold D1 or D2.
+
 ## Schedule and capacity
 
 **Slots** (owner's approval, 8 December 2026). Every 30 minutes, clear of astrid-dev's lane slots (:00, :05, :10, :15, :20 and :25, and 30 minutes later) and its Lead's :07 and :37. Nothing checks in between its two minutes.

@@ -12,6 +12,8 @@
 
 **Waiting on:** Owner allocation and scope decision. Proposed follow-up to the [Templates lane](../../releases/organisations/briefs/templates.md), outside current releases. No implementation or live switch is authorised.
 
+**Proposed destination:** [Workspace independence · Workspace portability](../../releases/workspace-independence/briefs/workspace-portability.md) (draft). WE-1 can gather evidence during SW-10 if approved. Close the investigation there if the existing checks suffice.
+
 ## Outcome and scope
 
 Answer one question before work starts. Can this machine do the requested work from the intended sources now?

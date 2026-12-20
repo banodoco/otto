@@ -12,6 +12,8 @@
 
 **Waiting on:** Proposed after the shared software template and its clean-install proof (SW-10). Outside the [current release order](../../releases/README.md#release-order). The owner decides allocation and start.
 
+**Proposed destination:** [Workspace independence · Workspace portability](../../releases/workspace-independence/briefs/workspace-portability.md) (draft). Use the clean installation to decide whether local authorship or a fork is needed.
+
 ## Outcome and scope
 
 Support a local organisation bundle using the same validation, configuration and source reporting as the shipped catalogue. Demonstrate two ways to obtain it. One team starts with a single coordinator and no engineering release procedure. Another deliberately forks a selected workflow to change it beyond the exposed settings.

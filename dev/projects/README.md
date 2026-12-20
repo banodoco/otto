@@ -4,52 +4,52 @@ Read the [strategy](../strategy.md) for direction and the [release order](../rel
 
 ## Release-based delivery
 
+**Placement review, 20 December 2026.** Follow the [release register](../releases/README.md#current-lanes) for the next handoff. The tables here answer where work belongs. A running lane can contain queued projects. A closed brief can have landed its work before a plan's status catches up. The project task table and landing evidence settle individual rows.
+
 ### Dispatch mechanism
 
-The [active release](../releases/dispatch-mechanism.md) connects two lanes. Their [shared dependencies](../releases/dispatch-mechanism.md#joins-between-lanes) identify which changes must land on Otto main first.
-
-| Lane | Project | What it provides |
-| --- | --- | --- |
-| [Transitions and dispatch](../releases/dispatch-mechanism/briefs/transitions-and-dispatch.md) | [Declared transitions](declared-transitions/plan.md) | Guarded commands, a shared state reader for dispatch and safe writes for boards. |
-| Transitions and dispatch | [Task dispatch and flow](task-dispatch-and-flow/plan.md) | One dispatcher per lane admits work within capacity and tracks who holds each task and who acts next. |
-| [Boards and hosts](../releases/dispatch-mechanism/briefs/boards-and-hosts.md) | [Agent hosts and boards](agent-hosts-and-boards/plan.md) | Checked messages, session wakeups, shared schedules and host health for dispatch. |
-| Boards and hosts | [Declared workspace shapes](declared-workspace-shapes/plan.md) | Fields, links and tables for record templates, tested against development and marketing records. |
+| Lane | Projects and handoff |
+| --- | --- |
+| [Transitions and dispatch](../releases/dispatch-mechanism/briefs/transitions-and-dispatch.md) | [Declared transitions](declared-transitions/plan.md) and [Task dispatch and flow](task-dispatch-and-flow/plan.md) share the state reader. Follow the [consumer ruling](../releases/dispatch-mechanism.md#rulings) for the remaining Astrid rows. |
+| [Boards and hosts](../releases/dispatch-mechanism/briefs/boards-and-hosts.md) | [Agent hosts and boards](agent-hosts-and-boards/plan.md) supplies the host and message interfaces. [Declared workspace shapes](declared-workspace-shapes/plan.md) and [Organisational communication](organisational-communication/plan.md) run alongside one another after their own prerequisites. The communication reader feeds the proposed agenda. |
 
 ### Consumer adoption
 
-[astrid-dev adoption](astrid-dev-adoption/plan.md) runs in astrid-dev's own releases from Release 18. It covers the released foundation and contribution automation. Each [dispatch command family](../releases/dispatch-mechanism.md#adoption) runs alongside its predecessor for at least a day of slots. Resolve differences and test reversal before switching. SW-9 owns the single release and lane workflow adoption (AD-4).
+[Astrid Dev adoption](astrid-dev-adoption/plan.md) runs inside Astrid releases from Release 18. Its Lead lands each [command family](../releases/dispatch-mechanism.md#adoption) on its own evidence. The software template's SW-9 covers the release and lane transition once, including AD-4. Keep consumer work out of a second Otto lane.
 
 ### Organisations from Otto
 
-The [templates lane](../releases/organisations/briefs/templates.md) has prepared the first contracts for [Organisations from Otto](../releases/organisations.md). Implementation waits for D1 and the [required changes on main](../releases/organisations.md#joins-with-the-dispatch-mechanism).
+| Lane | Projects and handoff |
+| --- | --- |
+| [Templates](../releases/organisations/briefs/templates.md) | [Organisation templates](organisation-templates/plan.md) and the [Software development template](software-development-template/plan.md) qualify T1. [Structured sense-checks](structured-sense-checks/plan.md) is queued third, after corrections and T1, with its own owner decisions and two-workspace proof. |
+| [Runtime and allocation](../releases/organisations/briefs/runtime-and-allocation.md) | [Model allocation and cross-workspace transfer](model-allocation-and-transfer/plan.md) and [Workspace runtime and coordination](workspace-runtime-and-coordination/plan.md) share a running lane since 19 December. Use the [integration sequence](../releases/organisations.md#timeline) for worker outcomes, repository bindings and schedule evidence. |
+| [Multi-repo delivery](../releases/organisations/briefs/multi-repo-delivery.md) | [Multi-repo delivery](multi-repo-delivery/plan.md) closed its lane after MR-1 through MR-6 landed. Future releases use that result. |
 
-- [Organisation templates](organisation-templates/plan.md) provide an empty base and optional pinned templates. TM-5 connects each role and parent procedure to the applicable guidance. Two workspaces sharing a pin must preview an upgrade and retain local choices. Marketing tests the mechanism outside software development.
-- [Software development template](software-development-template/plan.md) packages shared engineering procedures, including [how a lane acts on a plan change](software-development-template/plan.md#changing-an-active-plan). Prove them in Otto dev, then demonstrate a complete release from a fresh workspace using the installed package alone. Consumer owners control adoption.
-- [Structured sense-checks](structured-sense-checks/plan.md) is **queued third** on the lane, behind every open `R1` correction and `T1`, and is not started. It gives a sense-check a declared durable record, a typed target and one reusable question set, and runs the whole idea-to-queued-project loop from a single shared idea. Two sense-checks hold the folded contract in its [evidence](structured-sense-checks/evidence/sense-check-astra-opus.md).
+### Managed workers
+
+The [Fleet Operations lane](../releases/managed-workers/briefs/fleet-operations.md) owns the seven projects below. Its [qualification milestones](../releases/managed-workers.md#what-counts-as-working) distinguish the local pilot, reusable candidate and cloud proof.
+
+- [Worker startup](managed-worker-startup/plan.md) and [Shared GitHub reads](shared-github-reads/plan.md) prepare and coordinate attempts.
+- [Session log backup](session-log-backup/plan.md) and [Session history and recovery](session-history-and-recovery/plan.md) preserve parent and child evidence across host loss.
+- [Worker retirement](managed-worker-retirement/plan.md), [AWS worker environment](aws-worker-environment/plan.md) and [Fleet qualification](fleet-qualification/plan.md) prove shutdown, recovery and the combined workflow.
 
 ### Workspace delivery
 
-The [workspace delivery release](../releases/workspace-delivery.md) closed with Otto v0.4.0. Its [lane](../releases/workspace-delivery/briefs/workspace-delivery.md) delivered the [inherited foundation](complete-workspace-foundation/plan.md), [release and lane delivery](release-lane-delivery/plan.md), [contribution automation](contribution-automation/plan.md) and [change-aware validation](change-aware-validation/plan.md). CI-5S and CI-5T remain in the [validation backlog](change-aware-validation/tasks.md).
+[Workspace delivery](../releases/workspace-delivery.md) closed at v0.4.0. The [delivery lane](../releases/workspace-delivery/briefs/workspace-delivery.md) delivered the [workspace foundation](complete-workspace-foundation/plan.md), [release and lane delivery](release-lane-delivery/plan.md) and [contribution automation](contribution-automation/plan.md). [Change-aware validation](change-aware-validation/plan.md) retains CI-5S and CI-5T in its [backlog](change-aware-validation/tasks.md). SW-7 and SW-8 carry the template transfer.
 
 ## Queued follow-up
 
-[Fleet operations](../releases/managed-workers/briefs/fleet-operations.md) groups [managed worker startup](managed-worker-startup/plan.md), [shared GitHub reads](shared-github-reads/plan.md), [main and subagent log backup](session-log-backup/plan.md), [session history and recovery](session-history-and-recovery/plan.md), [managed worker retirement](managed-worker-retirement/plan.md), [AWS worker environment](aws-worker-environment/plan.md) and [Astrid Dev implementation and qualification](fleet-qualification/plan.md). The [release](../releases/managed-workers.md) uses Astrid as the first integration case. Adoption stays in the consumer release.
+| Draft destination | Proposed projects and limits |
+| --- | --- |
+| [Operational control](../releases/operational-control.md) | [Actor agenda #630](https://github.com/banodoco/otto/pull/630), [Momentum and stall visibility #634](https://github.com/banodoco/otto/pull/634) and [Otto Controller #636](https://github.com/banodoco/otto/pull/636) are proposed records. Confirm landing and allocation before adding lane membership. |
+| [Extensions](../releases/extensions.md) | [Interoperable packs](interoperable-packs/plan.md) owns reversible selection and the Accountant example. [Cost accounting](cost-accounting/plan.md) owns dispatch attribution and provider reconciliation. Local accounting can start independently on its own decisions. Joint adoption needs both. |
+| [Workspace independence](../releases/workspace-independence.md) | [Workspace environments](workspace-environments/plan.md) tests whether the assignment can run on a fresh machine. [Independent organisation templates](independent-organisation-templates/plan.md) tests whether a team can leave the donor workflow after SW-10. |
 
-**[Workspace environments](workspace-environments/plan.md)** asks whether a particular machine can run the assigned work. Compare the host, skill and template evidence before building anything. The [Astrid handoff](astrid-dev-adoption/plan.md#environment-handoff) records which parts can move today and which must stay local. No release or lane is allocated.
+## Continuing and deferred work
 
-**Queued.** [Interoperable packs and Semantic PRs](interoperable-packs/plan.md) would let any workspace pin, select and share interoperable packs that carry declared tools, checks and perspective-driven Semantic PRs, with `packs/desloppify/` as the flagship example pack. It waits on `#134` and `#135` and on the owner's allocation decision.
-
-**Queued.** [Model allocation and cross-workspace transfer](model-allocation-and-transfer/plan.md) extends the optional `model-allocation.yaml` sidecar and `otto routing` CLI ([PR #568](https://github.com/banodoco/otto/pull/568)) across new-workspace templates, custom task-type routes, managed permit `allocation_sha256` pinning, automatic quota/downgrade cooldown capture, `personal-relay`, `astrid-dev`, and `otto calibrate`. It waits on PR #568 merging and on the owner's allocation decision.
-
-**Queued.** [Workspace runtime and coordination](workspace-runtime-and-coordination/plan.md) gives a workspace one declared home for the repositories it spans and the runtime that prepares them, and puts live claims and spent delivery receipts on a durable Git coordination ref so silence never reclaims a live job — Git owns intent and durable decisions, Otto owns execution invariants, and the relay owns fleet discovery and placement. It waits on the owner's allocation decision and a lane brief.
-
-**Proposed.** After the shared template proves itself, [independent organisation templates](independent-organisation-templates/plan.md) would demonstrate a locally authored template and a fork that works without its original template. The [programmatic dispatcher proposal #304](https://github.com/banodoco/otto/pull/304) and [bounded autonomy draft #287](https://github.com/banodoco/otto/pull/287) are separate draft PRs. The [approved development handoff](https://github.com/banodoco/otto/issues/174#issuecomment-7652672524) uses the installed dispatcher while its upstream PR remains open. Neither draft adds a project to the current lane queues.
-
-**Queued.** [Organisational communication](organisational-communication/plan.md) helps a new role holder find outstanding questions and reply on the right board. [Try two exchanges offline](organisational-communication/first-turn.md) or [see how Boards, Dispatch and Runtime fit together](organisational-communication/evidence/coverage.md). The first proposed change is a read-only view in the existing brief. Runtime owns reachability and wake behaviour.
-
-**Deferred.** [Workspace management](workspace-management/plan.md) would show due and blocked work across workspaces. [Guided organisation design](guided-organisation-design/plan.md) would help a team choose a structure from its actual work. External template distribution remains deferred as [TM-6 in organisation templates](organisation-templates/tasks.md).
-
-**Superseded.** Declared workspace shapes replaced [declarative workspace modelling](declarative-workspace-modelling/plan.md) and [milestones and calendar](milestones-calendar/plan.md).
+- **Standing work.** The Lead runs the [live improvement loop](live-improvement-loop/plan.md) across workspaces. Its [rounds](live-improvement-loop/rounds.md) feed other lanes. No new release or second owner is needed for those fixes.
+- **Deferred by the owner.** Revisit [Workspace management](workspace-management/plan.md), [Guided organisation design](guided-organisation-design/plan.md) and TM-6 distribution when there are more than about three workspaces. [The deferral](../releases/README.md#beyond-the-current-releases) still applies.
+- **Superseded.** Declared workspace shapes replaced [Declarative workspace modelling](declarative-workspace-modelling/plan.md) and [Milestones and calendar](milestones-calendar/plan.md).
 
 ## Project records
 

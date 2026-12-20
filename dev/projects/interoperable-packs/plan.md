@@ -12,6 +12,8 @@
 
 **Waiting on:** `#134` ([organisation templates](../organisation-templates/plan.md)) and `#135` ([software development template](../software-development-template/plan.md)) clear their R1 corrections, because packs compose on the `[organisation]` selection and the template manifest those two projects fix. Outside the [current release order](../../releases/README.md#release-order). The owner decides allocation and start.
 
+**Proposed destination:** [Extensions · Pack integration](../../releases/extensions/briefs/pack-integration.md) (draft). Use the Accountant as a contract example from PK-1 and prove composition at PK-17 with fixtures. The live accounting rollout is a separate decision.
+
 ## Outcome and scope
 
 Twelve end states define done:

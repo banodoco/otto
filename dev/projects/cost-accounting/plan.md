@@ -12,6 +12,8 @@
 
 **Waiting on:** Per-phase owner decisions — Phase 1 on D1, D3, D5a, D6; Phase 2 on D2, D8; Phase 3 on D4, D7. Phases 1–2 do NOT wait on D4. Decisions are recorded in [inputs.md](inputs.md#owner-decisions).
 
+**Proposed destination:** [Extensions · Cost accounting](../../releases/extensions/briefs/accounting.md) (draft). D1 still decides placement. Local accounting can start on its own approvals. The Hub rehearsal needs both accounting and pack reviews.
+
 ## Outcome and scope
 
 The [Accountant and Chairman check-in](accountant.md) are an opt-in competence pack. Every dispatch should answer what the whole task cost, including children, reviews, retries and GPU work. An independent provider comparison should explain where those totals diverge from the bill across all participating projects. The [collector](tools/README.md) is available for that comparison. CA-9 owns the reporting workflow and [PK-17](../interoperable-packs/tasks.md) proves pack composition and removal.
