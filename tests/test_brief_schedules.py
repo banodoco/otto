@@ -199,6 +199,26 @@ class CanonicalState(unittest.TestCase):
         # The block carries the HB-3 row fields; a header alone has nothing to project.
         self.assertEqual(slots(brief(None, extra="**State:** running")), empty_table())
 
+    def test_a_prose_suffixed_running_header_still_activates_the_lane(self):
+        # dev/releases/organisations/briefs/runtime-and-allocation.md:9 states its
+        # state in prose; only the leading bare token is the state.
+        extra = "**State:** running — launched 19 December 2026 on the owner's authorization."
+        block = GOOD.replace('state = "running"\n', "")
+        row = slots(brief(block, extra=extra))["slots"][0]
+        self.assertEqual(row["binding_id"], "lane:loop/orchestrator")
+
+    def test_a_prose_suffixed_non_running_header_deactivates_the_lane(self):
+        extra = "**State:** paused — owner hold until 21 December 2026"
+        self.assertEqual(slots(brief(GOOD, extra=extra)), empty_table())
+
+    def test_a_fenced_state_must_match_the_headers_leading_token(self):
+        extra = "**State:** running — launched 19 December 2026"
+        self.assertEqual(len(slots(brief(GOOD, extra=extra))["slots"]), 1)
+        # The prose is not the state: declaring it in the block contradicts the token.
+        contradicted = GOOD.replace('state = "running"', 'state = "running — launched"')
+        self.assertEqual(slots(brief(contradicted, extra=extra)), empty_table())
+
+
 class FeedsPlanSchedule(unittest.TestCase):
     def test_the_derived_table_feeds_plan_schedule_unchanged(self):
         table = slots(brief(GOOD))
