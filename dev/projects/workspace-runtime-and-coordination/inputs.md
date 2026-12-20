@@ -25,7 +25,7 @@
 
 **Review rounds:** recommend one independent `RS1` round on the WR-1 declaration and preflight contract (everything else consumes it) and one independent `R` round on the integrated candidate. The escalation and custody model adds no new round: WR-4's board schema and 10-minute sweep are proved with its own card, and WR-2's custody-lease timeout is proved inside its coordination-ref run. The ordering- and concurrency-sensitive card (WR-2) names its specific difficulty in [tasks.md](tasks.md). **Pending owner confirmation.**
 
-**Run start:** Pending — no run is authorized. The lane brief records the holder, board and dispatcher before any `GO`.
+**Run start:** The [19 December lane decision](../../releases/organisations/briefs/runtime-and-allocation.md) supersedes the pending launch note. It names the holder, board and dispatcher. Individual cards still require their dependencies and GO.
 
 ## Owner decisions
 

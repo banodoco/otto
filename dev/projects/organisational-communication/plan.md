@@ -1,5 +1,10 @@
 # Organisational communication
 
+<!-- block:delivery-links:start -->
+<!-- Generated view: delivery-links-project-organisational-communication; sources: release, lane and project records. Do not edit. -->
+[Strategy](../../strategy.md) · [Dispatch mechanism](../../releases/dispatch-mechanism.md) (active) → [Boards and hosts](../../releases/dispatch-mechanism/briefs/boards-and-hosts.md) (active)
+<!-- block:delivery-links:end -->
+
 **Project:** Organisational communication
 
 **Goal:** A fresh agent can see what it owes, what it is waiting for and where to reply, even after a board rolls over or a role changes hands.

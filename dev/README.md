@@ -71,9 +71,9 @@ Start with the [strategy](strategy.md) and [release map](releases/README.md) to 
 
 ## Delivery release and lane
 
-The [workspace delivery release](releases/workspace-delivery.md) closed with v0.4.0. The [dispatch release](releases/dispatch-mechanism.md) runs two lanes. The [Templates lane](releases/organisations/briefs/templates.md) has completed the first two contracts. SW-7 can prepare guidance independently. TM-2 can prepare the catalogue after Shapes R. Integration waits for D1.
+[Workspace delivery](releases/workspace-delivery.md) closed with v0.4.0. [Dispatch](releases/dispatch-mechanism.md), [Organisations](releases/organisations.md) and [Managed workers](releases/managed-workers.md) now run in parallel. The generated list above follows project status. Use the [current lanes](releases/README.md#current-lanes) for assignments and the [Lead board](https://github.com/banodoco/otto/issues/174) for current coordination.
 
-Read the [release register](releases/README.md) for dependencies and the [Lead board](https://github.com/banodoco/otto/issues/174) for current coordination. The generated list above uses project status. An active project may be waiting on a package or a consumer decision.
+For the next decision, read the [proposed releases](releases/README.md#proposed-releases) and each release's Timeline. These explain what can proceed together, which results unlock more work and who decides when to start.
 
 ## Intake
 

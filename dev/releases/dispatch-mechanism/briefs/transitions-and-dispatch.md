@@ -1,5 +1,10 @@
 # Lane brief — Transitions and dispatch
 
+<!-- block:delivery-links:start -->
+<!-- Generated view: delivery-links-lane-transitions-and-dispatch; sources: release, lane and project records. Do not edit. -->
+[Strategy](../../../strategy.md) · [Dispatch mechanism](../../dispatch-mechanism.md) (active) · [Declared transitions](../../../projects/declared-transitions/plan.md) · [Task dispatch and flow](../../../projects/task-dispatch-and-flow/plan.md)
+<!-- block:delivery-links:end -->
+
 **Lane:** transitions-and-dispatch
 
 **Release:** [dispatch-mechanism](../../dispatch-mechanism.md)

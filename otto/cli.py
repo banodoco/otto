@@ -1742,8 +1742,19 @@ def _new_project(args) -> int:
     if not (root / "otto.toml").is_file():
         raise ValueError(f"project creation requires a workspace declaring otto.toml: {root}")
     template = args.template or "standard"
-    target = create_project(load_workspace(root), args.slug, template=template, title=args.title)
+    from .delivery_navigation import enabled, refresh_after_creation
+    workspace = load_workspace(root)
+    navigation = enabled(workspace.root)
+    target = create_project(workspace, args.slug, template=template, title=args.title)
     print(f"Created project {args.slug} from the {template} template: {target}")
+    if navigation:
+        # The pack now exists. A projection failure is recoverable and must
+        # never be reported as a refused creation or retried as a second pack.
+        try:
+            refresh_after_creation(load_workspace(root), target)
+        except (OSError, ValueError) as exc:
+            print(f"Project created, delivery links need attention: {exc}. "
+                  "Run `otto views generate` and `otto check` in the workspace.", file=sys.stderr)
     return 0
 
 

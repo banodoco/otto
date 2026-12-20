@@ -2,7 +2,7 @@
 
 [Plan](plan.md) · [Inputs](inputs.md)
 
-Queued project plan revised after the 19 December 2026 `plan_judgment` sense-check and owner hard-break decision. PR #568 (`MA-1` + `MA-1b` execution-contract hardening + project-scoped overrides) is the prerequisite; `MA-C`, `MA-2`–`MA-7b`, `RS1`, and `R` await PR #568 merge and owner start authorization.
+Queued project plan revised after the 19 December 2026 `plan_judgment` sense-check and owner hard-break decision. The [PR #568](https://github.com/banodoco/otto/pull/568) prerequisite has landed. Use the [lane decision](../../releases/organisations/briefs/runtime-and-allocation.md) and individual receipts below for readiness.
 
 **Task ids:** MA-C, MA-2, MA-3, MA-4, MA-5, RS1, MA-6, MA-7a, MA-7b, and R (PR #568 carries `MA-1` + `MA-1b`).
 

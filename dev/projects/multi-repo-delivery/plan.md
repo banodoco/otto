@@ -1,5 +1,10 @@
 # Multi-repo delivery
 
+<!-- block:delivery-links:start -->
+<!-- Generated view: delivery-links-project-multi-repo-delivery; sources: release, lane and project records. Do not edit. -->
+[Strategy](../../strategy.md) · [Organisations from Otto](../../releases/organisations.md) (active) → [Multi-repo delivery](../../releases/organisations/briefs/multi-repo-delivery.md) (closed)
+<!-- block:delivery-links:end -->
+
 **Project:** Multi-repo delivery
 
 **Goal:**

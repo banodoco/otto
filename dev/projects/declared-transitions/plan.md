@@ -1,5 +1,10 @@
 # Declared transitions
 
+<!-- block:delivery-links:start -->
+<!-- Generated view: delivery-links-project-declared-transitions; sources: release, lane and project records. Do not edit. -->
+[Strategy](../../strategy.md) · [Dispatch mechanism](../../releases/dispatch-mechanism.md) (active) → [Transitions and dispatch](../../releases/dispatch-mechanism/briefs/transitions-and-dispatch.md) (active)
+<!-- block:delivery-links:end -->
+
 **Project:** Declared transitions
 
 **Goal:** Any Otto workspace declares its guarded commands as configuration over Otto's transition engine: what must be true, what changes, what is sent. Workspace Python is kept only for genuinely local named rules. astrid-dev's workflow commands and an Astrid Marketing campaign launch both run that way on one released Otto.
