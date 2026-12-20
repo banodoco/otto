@@ -32,6 +32,7 @@
 **Review rounds:** Recommended allowance (awaiting owner approval): **`RS1` = 1 round** (independent `review` route after `MA-C`, `MA-4`, and `MA-5` to protect `MA-6`/`MA-7a`/`MA-7b` from a flawed admission, execution, or outcome contract) + **`R` = 1 round** (independent `review` route at final cross-consumer completion). Neither prior planning sense-check consumes a delivery review round.
 
 **Run start:** Pending — PR #568 (`MA-1`) is open for review/merge. `MA-1b`, `MA-C`, and `MA-2`–`MA-7b` are queued and not authorized to start.
+**Contract (MA-C):** Authored — the versioned frozen execution, managed-admission, outcome and calibration-provenance contract is [`contract.md`](contract.md), prepared on `runtime-and-allocation/ma-c` from `main@d0eb377` (Otto `d0eb3775714513accd155825ba89aaab6acbc8ee`). It fixes the ten-key canonical binding, the frozen `{binding, selection}` envelope with both hashes, the permit legacy/aggregate rule, the six-rung resolution ladder and its hardness, global-per-billing-identity cooldown scoping, the outcome taxonomy, and the `arm_model`/`frozen_selection`/`observed_model` split; it adopts the recommended option for the two open `MA-C` owner decisions below pending the owner's tick and the `RS1` review. It is a design candidate: no implementation, merge, pin or release.
 
 ## Owner decisions
 
@@ -47,12 +48,15 @@
 ## Source identities
 
 - **Otto `main` base at project creation:** `banodoco/otto` commit `12710d1` (19 December 2026).
+- **MA-C contract base:** `banodoco/otto` commit `d0eb3775714513accd155825ba89aaab6acbc8ee` (`main`, 20 December 2026); branch `runtime-and-allocation/ma-c`.
 - **MA-1 baseline PR:** `banodoco/otto` [PR #568](https://github.com/banodoco/otto/pull/568) (`feat/routing-rails`, commit `30057b8`).
 - **Local operator config (untracked, machine-local):** `~/.omp/agent/model-routing.yaml` + `~/.omp/agent/model-allocation.yaml`.
 - **Personal Relay inspected targets (`MA-6`, separate repo — record exact commit SHA before start):** `personal-relay/relay/{otto_routing.py,fleet.py,lanes.py}`, `personal-relay/otto_tools/{aws_tick.py,brief.py}`, `personal-relay/tests/test_relay.py`.
 - **Astrid Dev admission verifier (`MA-4` / `MA-7b`, separate repo — unresolved source identity):** Pending identification of exact repository revision, admission verifier module, and dispatch test suite before `MA-4` verifier wiring or `MA-7b` start.
 
 ## References
+
+- [MA-C — frozen execution, managed-admission, outcome and calibration-provenance contract](contract.md)
 
 - [PR #568 — Add billing-rail allocation sidecar, Codex-first preference, and otto routing CLI](https://github.com/banodoco/otto/pull/568)
 - [Model calibration log & recommended routing matrix (`banodoco/otto#533`)](https://github.com/banodoco/otto/issues/533)

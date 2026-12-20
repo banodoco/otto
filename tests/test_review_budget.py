@@ -19,6 +19,10 @@ REQUEST = dict(project="agent-hosts-and-boards", row="R", round=1,
 REPORT = "https://github.com/banodoco/otto/issues/132#issuecomment-123"
 
 
+MANIFEST = budget.load_manifest((ROOT / "scripts" / "review-stops.toml").read_text(encoding="utf-8"))
+COUNTED = tuple(slug for slug, spec in MANIFEST.items() if spec["counters"])
+
+
 class ReviewBudgetTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -57,7 +61,9 @@ class ReviewBudgetTests(unittest.TestCase):
             return refs[args[-1]]
         if command == "show":
             directory = f"{self.source}:dev/projects/{self.project}"
-            return {directory + "/inputs.md": self.inputs, directory + "/tasks.md": self.tasks}[args[0]]
+            return {directory + "/inputs.md": self.inputs, directory + "/tasks.md": self.tasks,
+                    f"{self.source}:scripts/review-stops.toml":
+                        (ROOT / "scripts" / "review-stops.toml").read_text(encoding="utf-8")}[args[0]]
         self.assertEqual(command, "merge-base")
         if args != ("--is-ancestor", REQUEST["base"], self.head):
             raise ValueError("unrelated range")
@@ -83,7 +89,7 @@ class ReviewBudgetTests(unittest.TestCase):
         self.assertEqual(launches, [request])
 
     def test_real_packs_preserve_final_round_after_stop(self):
-        for project in budget.PROJECTS:
+        for project in COUNTED:
             with self.subTest(project=project):
                 self.load_pack(project)
                 with self.assertRaises(ValueError):
@@ -102,7 +108,7 @@ class ReviewBudgetTests(unittest.TestCase):
                     if line.startswith("| RS1 ") else line for line in self.tasks.splitlines())
                 pending = self.tasks.replace("[x]", "[ ]")
                 with self.assertRaisesRegex(ValueError, first):
-                    budget.require_ready(pending, "RS1")
+                    budget.require_ready(pending, "RS1", MANIFEST[project])
                 reviewer = project + "-first"
                 self.assertTrue(self.start(project=project, row="RS1", reviewer=reviewer)["launch"])
                 self.assertFalse(self.start(project=project, row="RS1", reviewer=reviewer)["launch"])
@@ -113,7 +119,7 @@ class ReviewBudgetTests(unittest.TestCase):
                     line.replace("[x]", "[ ]") if line.startswith(f"| {dependency} ") else line
                     for line in self.tasks.splitlines())
                 with self.assertRaisesRegex(ValueError, dependency):
-                    budget.require_ready(blocked, "R")
+                    budget.require_ready(blocked, "R", MANIFEST[project])
                 # Deferred and post-release tasks do not block R.
                 excluded_rows = tuple(f"| {task} " for task in excluded)
                 self.tasks = "\n".join(
