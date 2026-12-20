@@ -25,6 +25,8 @@ from otto.software_lifecycle import (_STARTER_BOILERPLATE, bold_fields,
                                      is_placeholder, normalise_pack,
                                      owner_decision_findings, pack_revision,
                                      read_lifecycle)
+from otto.templates import (ORGANISATION_CATALOGUE, _SOFTWARE_TRANSITION_EXCLUSIONS,
+                            _SOFTWARE_TRANSITIONS, organisation_selection)
 from otto.transitions import invoke
 from otto import cli
 from otto.templates import _SOFTWARE_TRANSITION_EXCLUSIONS, _SOFTWARE_TRANSITIONS
@@ -321,6 +323,44 @@ class SoftwareSelectionBindingTests(unittest.TestCase):
         with redirect_stdout(out), redirect_stderr(err):
             code = cli.main(["--root", str(self.root), "check"])
         self.assertEqual(code, 0, err.getvalue() + out.getvalue())
+
+
+class OrganisationSelectionInterfaceTests(unittest.TestCase):
+    """SW R1.1: the #587 ``[organisation]`` interface binds the packaged reader.
+
+    The Lead asked for the installed-selection proof through the ``[organisation]``
+    interface, not only ``otto new --template``: a workspace that selects the
+    software organisation in its ``otto.toml`` must resolve ``software.lifecycle``
+    from packaged code. Manifest materialisation for a *later* selection is
+    tracked separately (see the SW R1.1 STATUS on #133); this pins the reader
+    binding the interface already provides.
+    """
+
+    def test_later_organisation_selection_binds_the_packaged_reader(self):
+        selection = organisation_selection("software")
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "projects").mkdir()
+            (root / "otto.toml").write_text(
+                'version = 1\n[workspace]\nname = "example"\nskill_namespace = "example-"\n'
+                '[kinds.project]\nname = "projects"\nfolder = "projects"\n'
+                f'[organisation]\nname = "{selection.name}"\n'
+                f'version = "{selection.version}"\nsha256 = "{selection.sha256}"\n')
+            workspace = load_workspace(root)
+            self.assertEqual(workspace.config.transitions.packaged, "software")
+            self.assertIs(load_rule_registry(workspace).readers["software.lifecycle"].func,
+                          read_lifecycle)
+
+    def test_selection_bundle_declares_the_transitions_binding_and_manifests(self):
+        # #587 composes the [transitions] table as a default and shipments the
+        # manifests as copies; both are what makes the reader reachable.
+        selection = organisation_selection("software")
+        self.assertIn("templates/delivery/transitions.toml",
+                      ORGANISATION_CATALOGUE[selection.name].declarations)
+        targets = {target for _, target in ORGANISATION_CATALOGUE[selection.name].copies}
+        for name in _SOFTWARE_TRANSITIONS:
+            self.assertIn(f"transitions/{name}.toml", targets)
+
 
 if __name__ == "__main__":
     unittest.main()
