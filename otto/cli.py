@@ -258,6 +258,26 @@ def _parser() -> argparse.ArgumentParser:
                             help="read back only; never start a new send")
     board_post.add_argument("--json", action="store_true", help="print verified provider result")
 
+    board_ensure = board_commands.add_parser(
+        "ensure", help="provision one scope's board from its binding (HB-11)",
+        epilog=("Binds one canonical scope ID to its board in the caller's --bindings file "
+                "(conventionally dev/hosts/boards.json). A bound scope is returned with no "
+                "GitHub call; the first create needs OTTO_BOARD_SEND_STORE and "
+                "OTTO_BOARD_POSTER like any other board write."))
+    board_ensure.add_argument("scope",
+                              help="canonical scope ID, e.g. lane:boards-and-hosts")
+    board_ensure.add_argument("--bindings", type=Path, required=True,
+                              help="caller-named scope-to-board JSON file")
+    board_ensure.add_argument("--repo", required=True,
+                              help="owner/name of the board repository")
+    board_ensure.add_argument("--title", required=True,
+                              help="title for a newly created board issue")
+    board_ensure.add_argument("--body", default="",
+                              help="body for a newly created board issue")
+    board_ensure.add_argument("--reconcile", action="store_true",
+                              help="read back the recorded create only; never start a new send")
+    board_ensure.add_argument("--json", action="store_true")
+
     board_health = board_commands.add_parser(
         "health", help="board roster and health signals with workspace settings (HB-4, read-only)")
     from .health import add_arguments as add_health_arguments
@@ -2364,6 +2384,19 @@ def _board_post(args) -> int:
     return 0
 
 
+def _board_ensure(args) -> int:
+    """HB-11: bind one scope to its board, creating it at most once."""
+    from .provisioning import ensure_board
+
+    result = ensure_board(args.scope, args.bindings, args.repo, args.title,
+                          body=args.body, reconcile=args.reconcile)
+    if args.json:
+        print(json.dumps(result, sort_keys=True))
+    else:
+        print(("created: " if result["created"] else "bound: ") + result["url"])
+    return 0
+
+
 def _board_command(args) -> int:
     """Read-only observations, or watch through an exact controller binding."""
     from . import boards
@@ -3064,6 +3097,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "board":
             if args.board_command == "post":
                 return _board_post(args)
+            if args.board_command == "ensure":
+                return _board_ensure(args)
             if args.board_command == "health":
                 from .health import run_health_command
                 return run_health_command(args)
