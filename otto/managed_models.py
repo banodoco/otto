@@ -24,10 +24,11 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from otto.runtime import routing as routing_mod
+from otto.runtime import allocation as allocation_runtime
 
-__all__ = ["RESERVED_KEYS", "ALLOCATION_PERMIT_KEY", "PERMIT_VERSION", "PermitError",
-           "load_profile", "assignment", "instructions", "permit_fragment",
-           "verify_permit", "main"]
+__all__ = ["RESERVED_KEYS", "ALLOCATION_PERMIT_KEY", "PERMIT_VERSION", "BINDING_FIELDS",
+           "SELECTION_FIELDS", "PERMIT_KEYS", "PermitError", "load_profile", "assignment",
+           "instructions", "permit_fragment", "frozen_permit", "verify_permit", "main"]
 
 #: Profile keys that are structure rather than routes.
 RESERVED_KEYS = ("name", "path", "sha256", "default_route", "defaults_by_role",
@@ -43,10 +44,21 @@ ALLOCATION_PERMIT_KEY = "allocation_sha256"
 #: version it does not know rather than guessing (MA-C "Versioned schema").
 PERMIT_VERSION = 1
 
+#: The ten keys the canonical route binding carries (MA-C Rule B1); the oracle
+#: is ``tests/test_model_routing.py:REQUIRED_FIELDS``. A permit's ``binding``
+#: must carry exactly these, with the chosen candidate's values substituted.
+BINDING_FIELDS = ("role", "model", "provider", "model_id", "effort", "transport",
+                  "delegate_to", "read_only", "independent", "use_for")
+
 #: The frozen ``selection`` fields every allocation-aware permit must carry
 #: (MA-C §2). A permit missing one is malformed, not legacy.
-SELECTION_FIELDS = ("route", "source", "chosen", "executor", "billing", "target",
-                    "routing_sha256", "allocation_sha256")
+SELECTION_FIELDS = ("version", "route", "source", "chosen", "executor", "billing",
+                    "target", "routing_sha256", "allocation_sha256")
+
+#: The keys an allocation-aware permit adds beyond the legacy selector's two.
+#: A permit carrying a ``version`` key must carry all of them (MA-C Rule P3).
+PERMIT_KEYS = ("version", ALLOCATION_PERMIT_KEY, "binding", "selection",
+               "decision_sha256")
 
 
 class PermitError(ValueError):
@@ -155,45 +167,83 @@ def instructions(binding, *, routing=None):
     return routing_mod.routing_instructions(binding, routing=routing)
 
 
-def permit_fragment(profile, *, allocation=None):
+def permit_fragment(profile, *, allocation=None, binding=None):
     """The managed selector for a new permit, bound to the routing file's hash.
 
     Astrid resolves this selector locally against the same ``model-routing.yaml``;
     a changed file (a different ``sha256``) is a different profile, so a permit
     is never retrofitted onto a partially redefined profile.
 
-    ``allocation`` is the frozen ``selection`` block a launch admitted (MA-C
-    Rule P1). Supplied, the permit becomes **allocation-aware**: it carries the
-    sidecar hash, the permit version and the whole frozen selection, all
-    additively. Omitted, the permit is byte-for-byte the legacy selector, so a
-    caller that knows nothing about allocation is unchanged (Rule P2).
+    ``allocation`` is the frozen ``selection`` block a launch admitted, and
+    ``binding`` its frozen canonical binding (MA-C Rule P1). Supplied, the
+    permit becomes **allocation-aware**: it carries the sidecar hash, the permit
+    version, the frozen binding and selection, and the ``decision_sha256`` that
+    binds them, all additively. Omitted, the permit is byte-for-byte the legacy
+    selector, so a caller that knows nothing about allocation is unchanged
+    (Rule P2).
     """
     fragment = {"routing_sha256": profile["sha256"], "managed_profile": profile["name"]}
     if allocation is None:
         return fragment
-    if not isinstance(allocation, Mapping):
-        raise PermitError("permit allocation must be the frozen selection mapping")
-    selection = dict(allocation)
-    fragment["version"] = PERMIT_VERSION
-    fragment[ALLOCATION_PERMIT_KEY] = selection.get(ALLOCATION_PERMIT_KEY)
-    fragment["selection"] = selection
-    return fragment
+    return frozen_permit(routing_sha256=profile["sha256"],
+                         managed_profile=profile["name"],
+                         binding=binding, selection=allocation)
 
 
-def verify_permit(permit, *, routing_sha256=None, allocation_sha256=None, target=None):
+def frozen_permit(*, routing_sha256, managed_profile, binding, selection):
+    """Mint the allocation-aware permit from one frozen admitted decision.
+
+    This is the separate output MA-C Rule P1 adds beside the legacy selector:
+    the version, both source-document hashes, the frozen 10-key ``binding`` and
+    ``selection`` verbatim, and the ``decision_sha256`` over exactly those two
+    blocks (Rule P4). A caller with no frozen decision uses
+    :func:`permit_fragment` alone, whose output never carries the sidecar key.
+    """
+    if not isinstance(managed_profile, str) or not managed_profile.strip():
+        raise PermitError("a frozen permit needs a non-empty managed_profile")
+    if not isinstance(routing_sha256, str) or not routing_sha256:
+        raise PermitError("a frozen permit needs the frozen routing_sha256")
+    if not isinstance(binding, Mapping):
+        raise PermitError("a frozen permit needs the frozen binding mapping")
+    if not isinstance(selection, Mapping):
+        raise PermitError("a frozen permit needs the frozen selection mapping")
+    for label, block, fields in (("binding", binding, BINDING_FIELDS),
+                                 ("selection", selection, SELECTION_FIELDS)):
+        missing = [field for field in fields if field not in block]
+        if missing:
+            raise PermitError(f"frozen {label} is missing " + ", ".join(missing))
+    frozen_binding = dict(binding)
+    frozen_selection = dict(selection)
+    return {
+        "version": PERMIT_VERSION,
+        "routing_sha256": routing_sha256,
+        "managed_profile": managed_profile,
+        ALLOCATION_PERMIT_KEY: frozen_selection.get(ALLOCATION_PERMIT_KEY),
+        "binding": frozen_binding,
+        "selection": frozen_selection,
+        "decision_sha256": allocation_runtime.decision_digest(frozen_binding,
+                                                              frozen_selection),
+    }
+
+
+def verify_permit(permit, *, routing_sha256, allocation_sha256=None, target=None):
     """Verify one managed permit against the workspace it is presented to.
 
-    ``routing_sha256`` and ``allocation_sha256`` are the *current* workspace's
-    hashes — the routing document's, and the allocation sidecar's or ``None``
-    when the workspace declares no sidecar. ``None`` for either means "this
-    check is not available here"; a mismatch against a value that *is* supplied
-    is drift. ``target`` is the executing target (``launch._allocation_target``).
+    ``routing_sha256`` is the *current* workspace's routing-document digest and
+    is required: every permit pins one, so a workspace that cannot produce one
+    leaves the pin unverifiable and the permit is refused rather than passed.
+    ``allocation_sha256`` is the sidecar digest, or ``None`` when the workspace
+    declares no sidecar — ``None`` means *no sidecar* here, not "not checked",
+    so a sidecar that appeared or vanished since admission is drift too.
+    ``target`` is the executing target (``launch._allocation_target``).
 
-    A permit **without** :data:`ALLOCATION_PERMIT_KEY` is legacy (Rule P2): it
-    is checked against the routing hash alone and never consults a sidecar. An
-    allocation-aware permit additionally refuses a sidecar that drifted, a
-    selection whose own hashes disagree with the permit's (Rule P3 tamper) and
-    a target other than the one frozen at admission.
+    A permit **without** a ``version`` key is the pre-contract two-key legacy
+    selector (Rule P2): it is checked against the routing hash alone, never
+    consults a sidecar, and any other key on it is refused. An
+    allocation-aware permit additionally refuses a drifted sidecar, a shape
+    that disagrees with itself, a ``decision_sha256`` that does not match its
+    own carried ``binding``/``selection`` (Rule P4) and a target other than the
+    one frozen at admission.
 
     Returns the frozen ``selection`` for an allocation-aware permit, else
     ``None``. Raises :class:`PermitError` — never falls back to canonical.
@@ -203,21 +253,47 @@ def verify_permit(permit, *, routing_sha256=None, allocation_sha256=None, target
     pinned_routing = permit.get("routing_sha256")
     if not isinstance(pinned_routing, str) or not pinned_routing:
         raise PermitError("permit carries no routing_sha256")
-    if routing_sha256 is not None and pinned_routing != routing_sha256:
+    profile = permit.get("managed_profile")
+    if not isinstance(profile, str) or not profile.strip():
+        raise PermitError("permit carries no managed_profile")
+    if routing_sha256 is None:
+        raise PermitError(
+            "cannot verify the permit: the workspace declares no routing document")
+    if pinned_routing != routing_sha256:
         raise PermitError(
             f"routing drifted: permit is bound to {pinned_routing}, "
             f"the workspace is now {routing_sha256}")
-    if ALLOCATION_PERMIT_KEY not in permit:
-        return None  # legacy: the routing hash alone, no sidecar consulted
-    version = permit.get("version", PERMIT_VERSION)
-    if version != PERMIT_VERSION:
+
+    if "version" not in permit:
+        # Rule P2: the pre-contract two-key selector. Legacy is never upgraded
+        # by inference, so any extra key (the sidecar key included) is refused.
+        extra = sorted(set(permit) - {"routing_sha256", "managed_profile"})
+        if extra:
+            raise PermitError(
+                "legacy permit carries unexpected key(s): " + ", ".join(extra))
+        return None
+
+    version = permit["version"]
+    if type(version) is not int or version != PERMIT_VERSION:
         raise PermitError(f"unknown permit version {version!r}")
-    selection = permit.get("selection")
+    for field in PERMIT_KEYS:
+        if field not in permit:
+            raise PermitError(f"allocation-aware permit carries no {field}")
+    selection = permit["selection"]
+    binding = permit["binding"]
     if not isinstance(selection, Mapping):
         raise PermitError("allocation-aware permit carries no selection block")
-    missing = [field for field in SELECTION_FIELDS if field not in selection]
-    if missing:
-        raise PermitError("permit selection is missing " + ", ".join(missing))
+    if not isinstance(binding, Mapping):
+        raise PermitError("allocation-aware permit carries no binding block")
+    for label, block, fields in (("selection", selection, SELECTION_FIELDS),
+                                 ("binding", binding, BINDING_FIELDS)):
+        missing = [field for field in fields if field not in block]
+        if missing:
+            raise PermitError(f"permit {label} is missing " + ", ".join(missing))
+    for label, value in (("permit.version", version),
+                         ("selection.version", selection["version"])):
+        if type(value) is not int or value != PERMIT_VERSION:
+            raise PermitError(f"unknown {label} {value!r}")
     pinned_sidecar = permit[ALLOCATION_PERMIT_KEY]
     for field, claimed in (("routing_sha256", pinned_routing),
                            (ALLOCATION_PERMIT_KEY, pinned_sidecar)):
@@ -231,6 +307,12 @@ def verify_permit(permit, *, routing_sha256=None, allocation_sha256=None, target
         raise PermitError(
             f"allocation sidecar drifted: permit is bound to {pinned_sidecar}, "
             f"the workspace is now {allocation_sha256}")
+    expected = allocation_runtime.decision_digest(binding, selection)
+    carried = permit["decision_sha256"]
+    if not isinstance(carried, str) or carried != expected:
+        raise PermitError(
+            "permit is tampered: decision_sha256 does not match the frozen "
+            "binding and selection it carries")
     if target is not None and selection["target"] != target:
         raise PermitError(
             f"target drifted: permit was frozen for {selection['target']!r}, "
