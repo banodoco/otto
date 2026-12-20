@@ -4,13 +4,13 @@
 
 **Goal:** A fresh agent can see what it owes, what it is waiting for and where to reply, even after a board rolls over or a role changes hands.
 
-**Status:** queued
+**Status:** active
 
-**Owner:** Unassigned
+**Owner:** boards-hosts-orchestrator
 
 **Estimate:** One read-only pilot first. Size the remaining work from the mismatches it finds.
 
-**Waiting on:** Allocation of the pilot and a reviewer. No running lane depends on this project.
+**Waiting on:** RS1 (first card on boards-and-hosts #176).
 
 [Try two conversations offline](first-turn.md) · [Code and project map](evidence/coverage.md) · [Decisions](inputs.md#owner-decisions) · [Tasks](tasks.md)
 
@@ -32,6 +32,10 @@ The first useful change is a **read-only view** of existing correspondence for o
 | Will the recipient wake? | Runtime delivery and host observations | Confirmed, pending or unknown, with an agreed fallback |
 
 GitHub issue comments retain the exchange. Git holds the organisation's intent and durable decisions. Existing delivery stores keep cursors and receipts. Rebuild the view from those sources. A role label, shared GitHub login, presence on a board or report of activity confers no authority.
+
+### Roles, scope and boards
+
+One reusable `Lead` role carries every delivery lead, instantiated at the scope that holds the work; it and the **Chairman**'s cross-workspace machinery boundary are stated once in [Leader](../../../guidance/roles/leader.md) and [Chairman](../../../guidance/roles/chairman.md). Only a continuing accountability scope owns a board; a bounded worker owns none — see [Board ownership](contract.md#one-board-per-continuing-scope).
 
 ## Existing work and decision
 
@@ -62,7 +66,7 @@ Choose a unique destination or explain the missing or competing bindings. Never 
 
 ## Interfaces and handoff
 
-The [contract](contract.md) defines the derived facts and refusal cases. Runtime can include the summary or a link in its existing brief. Boards owns checked posting and delivery history. Templates owns inheritance and guidance discovery. Workspace Management can later group permitted rows across workspaces by owner or urgency, linking originals. Keep a dedicated Chairman board distinct from personal intake if the Hub owner selects one. Preserve the Hub's host-bound rules throughout.
+The [contract](contract.md) defines the derived facts and refusal cases. Runtime can include the summary or a link in its existing brief. Boards owns checked posting and delivery history, and the board provisioning seam lives in that project as [HB-11](../agent-hosts-and-boards/tasks.md). Templates owns inheritance and guidance discovery. Workspace Management can later group permitted rows across workspaces by owner or urgency, linking originals. Preserve the Hub's host-bound rules throughout.
 
 No new mailbox service, wake process, scheduler, task state machine, registry of agents, replicated board history or dashboard is required. Package publication, adopting a new pin, changing a live board or activating a route stays with its existing owner.
 

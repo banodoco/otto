@@ -34,13 +34,14 @@ Membership is authored in each lane brief's Relationships table.
 - [Task dispatch and flow](../projects/task-dispatch-and-flow/plan.md): events, holder states with a next mover, admission under route capacity on fixed slots, claim, accept and release, the flow, pulse and readiness views, and role queues.
 - [Agent hosts and boards](../projects/agent-hosts-and-boards/plan.md): board post, read and watch with checks at write time, host adapters with their capabilities, schedules from the slot table, health and usage. HB-1 cuts the inherited delivery-guarantee list to what both witnesses need.
 - [Declared workspace shapes](../projects/declared-workspace-shapes/plan.md): record shapes declared in `otto.toml`. Astrid Marketing is its second witness.
+- [Organisational communication](../projects/organisational-communication/plan.md): a read-only view of outstanding correspondence for one accepted assignment, with checks at read time and no new store. Runs alongside declared shapes, after HB-10; RS1 first.
 
 ## Lanes
 
 | Lane | Projects, in order | Brief | Board | Orchestrator |
 | --- | --- | --- | --- | --- |
 | transitions-and-dispatch | declared transitions → task dispatch and flow | [briefs/transitions-and-dispatch.md](dispatch-mechanism/briefs/transitions-and-dispatch.md) | [#175](https://github.com/banodoco/otto/issues/175) | `transitions-dispatch-orchestrator`, owner-started local OMP session; launch receipt [comment 7571143575](https://github.com/banodoco/otto/issues/175#issuecomment-7571143575) |
-| boards-and-hosts | agent hosts and boards; declared workspace shapes alongside | [briefs/boards-and-hosts.md](dispatch-mechanism/briefs/boards-and-hosts.md) | [#176](https://github.com/banodoco/otto/issues/176) | `boards-hosts-orchestrator`, owner-started local OMP session `omp-local-boards-hosts-orchestrator-20261210`; records PR [#186](https://github.com/banodoco/otto/pull/186) |
+| boards-and-hosts | agent hosts and boards; declared workspace shapes and organisational communication alongside | [briefs/boards-and-hosts.md](dispatch-mechanism/briefs/boards-and-hosts.md) | [#176](https://github.com/banodoco/otto/issues/176) | `boards-hosts-orchestrator`, owner-started local OMP session `omp-local-boards-hosts-orchestrator-20261210`; records PR [#186](https://github.com/banodoco/otto/pull/186) |
 | Lead | — | this page | [#174](https://github.com/banodoco/otto/issues/174) | `otto-lead` |
 
 **Why these two lanes:** task dispatch and flow builds on declared transitions' state reader (DT-2), so they share a lane. Agent hosts and boards and declared shapes each change a different part of Otto (boards and effects, loaders) and meet the first lane only at named joins.

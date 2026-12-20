@@ -26,19 +26,19 @@
 
 **Review rounds:** Propose one independent plan review and one final review if implementation proceeds. Route and allowance remain pending. The separate WR assessment on [#598](https://github.com/banodoco/otto/pull/598) covers reachability.
 
-**Run start:** Planning and read-only research requested. No implementation holder, release lane, consumer migration, live test or standing spend assigned.
+**Run start:** Active under [boards-and-hosts](../../releases/dispatch-mechanism/briefs/boards-and-hosts.md) (#176) on owner authorization (20 Dec 2026). Accountable boards-hosts-manager, advisor boards-hosts-orchestrator. Start with RS1; offline rehearsal first.
 
 ## Owner decisions
 
 The design uses these defaults for the rehearsal. They can be evaluated together. Only allocation and the review arrangement are needed before the next staffed work. A product policy or adoption choice can wait for evidence.
 
-- [ ] OC-D1 — Allocate a read-only rehearsal under Boards and Hosts with Runtime as a consumer, or fold the brief into WR-7 if it already covers the cases? Prefer the rehearsal only for uncovered behaviour.
+- [x] OC-D1 — Allocate a read-only rehearsal under Boards and Hosts with Runtime as a consumer, or fold the brief into WR-7 if it already covers the cases? Prefer the rehearsal only for uncovered behaviour. (Owner-approved, 20 Dec 2026.)
 - [ ] OC-D2 — Use existing scoped bindings and derive the directory. Add a root declaration only if neither an accepted binding nor a workspace record names it uniquely. Confirm the authoritative home before persisting a new fact.
 - [ ] OC-D3 — Start with one accountable addressee per request and existing answer forms. Require separate requests for independent decisions. Defer group voting and new response deadlines until a real case needs them.
 - [ ] OC-D4 — Carry role obligations across verified replacement and require explicit handoff for exact-session work. Keep paused delivery with Runtime. Require approved history links for moves across runs or repositories.
-- [ ] OC-D5 — Keep routine reports on the sender's board and aggregate by reference. Prefer a dedicated Chairman board if Hub adopts, keeping the personal relay for owner intake.
+- [x] OC-D5 — Keep routine reports on the sender's board and aggregate by reference. Give the Chairman one dedicated board across the portfolio (`peteromallet/otto-hub#1`), kept cleanly separate from personal owner intake on the relay (`peteromallet/2nd-Renaissance-Man#1`). (Owner-approved, 20 Dec 2026.)
 - [ ] OC-D6 — Rehearse Otto dev and a campaign workspace first. Revisit Astrid and Hub separately after their owners compare pins and rollback.
-- [ ] OC-D7 — Allow one independent contract review and one final review for retained work, or use an equivalent existing review if transferred. Confirm reviewer and budget at allocation.
+- [x] OC-D7 — Allow one independent Codex Astra review for `RS1` and one for `R`. (Owner-approved, 20 Dec 2026.)
 - [ ] OC-D8 — Defer the portfolio viewer. Reopen if permitted cross-workspace questions still require manual reconstruction or measured read costs exceed the existing budget.
 
 ## Source identities
