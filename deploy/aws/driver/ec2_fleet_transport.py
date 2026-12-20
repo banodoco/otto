@@ -49,8 +49,14 @@ PROMPT_LIMIT_BYTES = 3000
 MIN_MINUTES = 10
 MAX_MINUTES = 120
 
+#: The bounded extension window, in minutes, an ``extend`` call may request.
+MAX_EXTEND_MINUTES = 480
+
 #: A job identity is 32 lowercase hexadecimal characters (``uuid4().hex``).
 JOB_ID_PATTERN = re.compile(r"\A[0-9a-f]{32}\Z")
+
+#: The prompt directive, on its own first line, that continues an earlier job.
+RESUME_JOB_HEADER = "RESUME_JOB: "
 
 #: An EC2 instance id, as the fleet function reports and accepts it.
 INSTANCE_ID_PATTERN = re.compile(r"\Ai-[0-9a-f]{17}\Z")
@@ -60,6 +66,9 @@ COMMAND_ID_PATTERN = re.compile(r"\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\
 
 #: A fleet host name: a lowercase letter then up to 39 ``[a-z0-9-]``.
 NAME_PATTERN = re.compile(r"\A[a-z][a-z0-9-]{0,39}\Z")
+
+#: An owner label: a lowercase letter then up to 39 ``[a-z0-9-]``.
+OWNER_PATTERN = re.compile(r"\A[a-z][a-z0-9-]{0,39}\Z")
 
 #: The instance sizes the fleet function will launch, smallest first.
 INSTANCE_TYPES = ("t3.small", "t3.medium", "t3.large", "t3.xlarge", "t3.2xlarge")
@@ -257,6 +266,19 @@ def _bounded_minutes(value: Any) -> int:
     return value
 
 
+def _bounded_extend_minutes(value: Any) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValidationError(
+            f"minutes must be an integer between {MIN_MINUTES} and {MAX_EXTEND_MINUTES}",
+            field="minutes",
+        )
+    if not MIN_MINUTES <= value <= MAX_EXTEND_MINUTES:
+        raise ValidationError(
+            f"minutes must be between {MIN_MINUTES} and {MAX_EXTEND_MINUTES}", field="minutes"
+        )
+    return value
+
+
 def _job_id(value: Any) -> str:
     if value is None:
         return uuid.uuid4().hex
@@ -267,10 +289,18 @@ def _job_id(value: Any) -> str:
     return value
 
 
+
 def _matching(value: Any, pattern: re.Pattern[str], field_name: str, expectation: str) -> str:
     if not isinstance(value, str) or not pattern.match(value):
         raise ValidationError(f"{field_name} must be {expectation}", field=field_name)
     return value
+
+
+def _resume_job(value: Any) -> str:
+    """The 32-hex id of the job whose session this job continues."""
+
+    return _matching(value, JOB_ID_PATTERN, "resume_job",
+                     "32 lowercase hexadecimal characters")
 
 
 def _instance_id(value: Any) -> str:
@@ -284,6 +314,13 @@ def _command_id(value: Any) -> str:
 def _name(value: Any) -> str:
     return _matching(
         value, NAME_PATTERN, "name",
+        "1-40 lowercase letters, digits or hyphens, starting with a letter",
+    )
+
+
+def _owner(value: Any) -> str:
+    return _matching(
+        value, OWNER_PATTERN, "owner",
         "1-40 lowercase letters, digits or hyphens, starting with a letter",
     )
 
@@ -411,17 +448,40 @@ class Ec2FleetTransport:
 
         return self._call("list")
 
-    def launch_host(self, name: str, instance_type: str) -> Mapping[str, Any]:
+    def launch_host(
+        self, name: str, instance_type: str, *, owner: str | None = None
+    ) -> Mapping[str, Any]:
         """Create a worker host of ``instance_type`` and register it as ``name``.
 
         A name is stable: launching one that is already tracked reuses its
-        instance, so retrying after a timeout never creates a second host.
+        instance, so retrying after a timeout never creates a second host. When
+        ``owner`` is given the new host's lease is claimed for it; omitting it
+        leaves the request byte-for-byte as before.
         """
 
         return self._call(
             "launch",
             name=_name(name),
             instance_type=_instance_type(instance_type),
+            **({"owner": _owner(owner)} if owner is not None else {}),
+        )
+
+    def extend_host(
+        self, instance_id: str, minutes: int, *, owner: str | None = None
+    ) -> Mapping[str, Any]:
+        """Extend one running host's lease, optionally claiming it for ``owner``.
+
+        ``minutes`` is bounded to ``10``–``480``. The function refuses a host it
+        cannot see or that is not ``running``, and never lets a lease run more
+        than 24 hours from now, so a heartbeat can only ever add time within
+        that ceiling.
+        """
+
+        return self._call(
+            "extend",
+            instance_id=_instance_id(instance_id),
+            minutes=str(_bounded_extend_minutes(minutes)),
+            **({"owner": _owner(owner)} if owner is not None else {}),
         )
 
     def start_host(self, instance_id: str) -> Mapping[str, Any]:
@@ -470,6 +530,8 @@ class Ec2FleetTransport:
         workspace: str,
         tools: str = "on",
         job_id: str | None = None,
+        owner: str | None = None,
+        resume_job: str | None = None,
     ) -> Mapping[str, Any]:
         """Submit one bounded job and return its identity.
 
@@ -477,11 +539,17 @@ class Ec2FleetTransport:
         runtime to ``10``–``120`` minutes and the job identity to a 32-hex
         token, so a retry with the same ``job_id`` is idempotent. ``workspace``
         selects one of :data:`WORKSPACES`; ``tools`` selects one of
-        :data:`TOOL_MODES`.
+        :data:`TOOL_MODES`. ``owner``, when given, claims the host's lease for
+        that label and is otherwise left off the request entirely. ``resume_job``,
+        when given, prepends a ``RESUME_JOB: <id>`` first line so the worker's
+        ``omp-job`` continues that earlier job's session; the directive counts
+        against :data:`PROMPT_LIMIT_BYTES`.
         """
 
         instance = _instance_id(instance_id)
         text = _require_text(prompt, "prompt")
+        if resume_job is not None:
+            text = f"{RESUME_JOB_HEADER}{_resume_job(resume_job)}\n{text}"
         encoded = text.encode("utf-8")
         if len(encoded) > PROMPT_LIMIT_BYTES:
             raise ValidationError(
@@ -498,6 +566,7 @@ class Ec2FleetTransport:
             minutes=str(_bounded_minutes(minutes)),
             workspace=_workspace(workspace),
             tools=_tool_mode(tools),
+            **({"owner": _owner(owner)} if owner is not None else {}),
         )
         # The identity is what makes a retry idempotent, so it is always
         # reported even when the function's own reply omits it.
@@ -574,11 +643,14 @@ __all__ = [
     "Invocation",
     "InvocationError",
     "JOB_ID_PATTERN",
+    "MAX_EXTEND_MINUTES",
     "MAX_MINUTES",
     "MIN_MINUTES",
     "NAME_PATTERN",
+    "OWNER_PATTERN",
     "PAYLOAD_FILE_MODE",
     "PROMPT_LIMIT_BYTES",
+    "RESUME_JOB_HEADER",
     "TOOL_MODES",
     "ValidationError",
     "WORKSPACES",

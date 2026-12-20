@@ -6,6 +6,7 @@ Run it as a module from a checkout::
     python3 -m deploy.aws.driver.ec2_cli launch --name otto-a --size g6.xlarge
     python3 -m deploy.aws.driver.ec2_cli start --instance-id i-EXAMPLE
     python3 -m deploy.aws.driver.ec2_cli stop --instance-id i-EXAMPLE
+    python3 -m deploy.aws.driver.ec2_cli extend --instance-id i-EXAMPLE --minutes 60 --owner otto-a
     python3 -m deploy.aws.driver.ec2_cli status --instance-id i-EXAMPLE
     python3 -m deploy.aws.driver.ec2_cli run --instance-id i-EXAMPLE \\
         --prompt-file task.md --route X --minutes 30 --workspace /work --tools git,python --detach
@@ -87,6 +88,8 @@ def build_parser() -> argparse.ArgumentParser:
     launch.add_argument("--name", required=True, help="host name to register")
     launch.add_argument("--size", required=True, choices=list(INSTANCE_TYPES),
                         help="instance size, for example t3.large")
+    launch.add_argument("--owner", default=None,
+                        help="optional owner label to claim the host's lease")
 
     start = commands.add_parser("start", parents=[config], help="Start a stopped host.")
     start.add_argument("--instance-id", required=True)
@@ -105,6 +108,14 @@ def build_parser() -> argparse.ArgumentParser:
     ready = commands.add_parser("ready", parents=[config],
                                 help="Report whether one host can take a job.")
     ready.add_argument("--instance-id", required=True)
+
+    extend = commands.add_parser("extend", parents=[config],
+                                 help="Extend one host's lease by up to 8 hours.")
+    extend.add_argument("--instance-id", required=True)
+    extend.add_argument("--minutes", type=int, required=True,
+                        help="lease extension, 10-480")
+    extend.add_argument("--owner", default=None,
+                        help="optional owner label to claim the host's lease")
 
     run = commands.add_parser("run", parents=[config], help="Submit one bounded job.")
     run.add_argument("--instance-id", required=True)
@@ -125,6 +136,10 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--tools", default="on", choices=list(TOOL_MODES),
                      help="whether the job is given tool access")
     run.add_argument("--job-id", default=None, help="32-hex idempotency token")
+    run.add_argument("--resume-job", default=None,
+                     help="continue the session of this 32-hex job id")
+    run.add_argument("--owner", default=None,
+                     help="optional owner label to claim the host's lease")
     run.add_argument("--detach", action="store_true", help="return after submit, do not poll")
     run.add_argument("--command-id", default=None, help="poll with this command id")
     run.add_argument("--interval", type=float, default=15.0, help="poll interval seconds")
@@ -198,6 +213,8 @@ def _run(args: argparse.Namespace, fleet: Ec2FleetTransport) -> Mapping[str, Any
         workspace=args.workspace,
         tools=args.tools,
         job_id=args.job_id,
+        resume_job=args.resume_job,
+        owner=args.owner,
     )
     if args.detach:
         return job
@@ -218,11 +235,13 @@ def _dispatch(args: argparse.Namespace, fleet: Ec2FleetTransport, parser: argpar
     if command == "list":
         return fleet.list_hosts()
     if command == "launch":
-        return fleet.launch_host(args.name, args.size)
+        return fleet.launch_host(args.name, args.size, owner=args.owner)
     if command == "start":
         return fleet.start_host(args.instance_id)
     if command == "stop":
         return fleet.stop_host(args.instance_id)
+    if command == "extend":
+        return fleet.extend_host(args.instance_id, args.minutes, owner=args.owner)
     if command == "terminate":
         return fleet.terminate_host(args.instance_id, args.confirm)
     if command == "status":

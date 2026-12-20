@@ -37,12 +37,16 @@ python3 -m deploy.aws.driver.ec2_cli stop   --instance-id i-EXAMPLE
 python3 -m deploy.aws.driver.ec2_cli terminate --instance-id i-EXAMPLE --confirm i-EXAMPLE
 python3 -m deploy.aws.driver.ec2_cli status --instance-id i-EXAMPLE
 python3 -m deploy.aws.driver.ec2_cli ready  --instance-id i-EXAMPLE
+python3 -m deploy.aws.driver.ec2_cli extend --instance-id i-EXAMPLE --minutes 60 --owner otto-a
 python3 -m deploy.aws.driver.ec2_cli run --instance-id i-EXAMPLE \
     --prompt-file task.md --route X --minutes 30 \
     --workspace home --tools on --detach
 python3 -m deploy.aws.driver.ec2_cli run --instance-id i-EXAMPLE \
     --prompt-file task.md --model <provider>/<model> \
     --routing-file ./model-routing.yaml --minutes 30 --workspace home --detach
+python3 -m deploy.aws.driver.ec2_cli run --instance-id i-EXAMPLE \
+    --prompt-file followup.md --model codex-astra --minutes 30 \
+    --workspace home --resume-job 0123456789abcdef0123456789abcdef --detach
 python3 -m deploy.aws.driver.ec2_cli messages --job-id 0123456789abcdef0123456789abcdef
 python3 -m deploy.aws.driver.ec2_cli outputs  --job-id 0123456789abcdef0123456789abcdef
 python3 -m deploy.aws.driver.ec2_cli result --job-id 0123456789abcdef0123456789abcdef \
@@ -51,10 +55,16 @@ python3 -m deploy.aws.driver.ec2_cli reconcile-branch --repo-url <repo-url> --br
 ```
 
 Each command maps to one action on the fleet function: `list`, `launch`,
-`start`, `stop`, `terminate`, `status`, `ready`, `run`, `messages`, `outputs`
-and `result`. A job's `--workspace` is one of `home` or `astrid`, and `--tools`
-is one of `on` or `off`; instance sizes come from the same closed set the
-function accepts.
+`start`, `stop`, `terminate`, `status`, `ready`, `extend`, `run`, `messages`,
+`outputs` and `result`. A job's `--workspace` is one of `home` or `astrid`, and
+`--tools` is one of `on` or `off`; instance sizes come from the same closed set
+the function accepts.
+
+Each host-level command (`launch`, `run`, `extend`) also takes an optional
+`--owner <label>` (1-40 lowercase letters, digits or hyphens, starting with a
+letter) that claims the host's lease for that label; omitting it leaves the
+request exactly as before. `extend` adds `--minutes` (10-480) to an already
+`running` host's lease, capped by the function at 24 hours from now.
 
 `run` takes exactly one of `--model` and `--route`. `--route` names a route in
 `model-routing.yaml` and is resolved through `otto.runtime.routing` — an
@@ -64,6 +74,13 @@ file is available it also accepts a route or alias name there. The file is
 found through `--routing-file`, then `OTTO_MODEL_ROUTING`, then
 `<workspace>/model-routing.yaml`, then `~/.omp/agent/model-routing.yaml`.
 Routes, models and efforts are data: edit that YAML, never this driver.
+
+`--resume-job <32-hex>` continues an earlier job's session instead of starting
+empty: `run` prepends a `RESUME_JOB: <id>` first line to the prompt, and the
+worker copies that job's stored session into the new one, so the model resumes
+the exact prior conversation. The directive counts against the 3000-byte prompt
+limit, and a malformed id is refused before any request leaves the machine. A
+worker model such as `codex-astra` is named with `--model` like any other id.
 
 Each command prints one JSON object and exits `0` on success or `2` on a
 launcher refusal.
@@ -99,8 +116,10 @@ cover both providers:
 - **Bearer token through the environment.** `OTTO_AWS_BEARER_FILE` is read and
   passed to the child process as `OTTO_FLEET_BEARER`, never on the command line.
 - **Bounded requests.** Prompts are limited to 3000 UTF-8 bytes, runtimes to
-  10–120 minutes, workspaces and tool modes to closed sets, and job identities
-  to a 32-hex token, so a retry with the same `job_id` is idempotent.
+  10–120 minutes, lease extensions to 10–480 minutes, workspaces and tool modes
+  to closed sets, owner labels to a 1-40 character lowercase token, and job
+  identities to a 32-hex token, so a retry with the same `job_id` is
+  idempotent.
 - **Guarded termination.** `terminate` requires `--confirm` to repeat the
   instance id exactly, so a destructive call cannot be a typo.
 - **Read-only reconciliation.** `reconcile_branch` runs `git ls-remote` so a
