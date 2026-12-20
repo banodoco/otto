@@ -695,7 +695,123 @@ class RelockFindingTests(unittest.TestCase):
             thread.start()
             self.assertTrue(done.wait(timeout=5), "aliased paths self-deadlocked")
 
+# --- re-review regression coverage (findings on ``b090d15``) ----------------
 
+
+class SameHolderRaceFindingTests(unittest.TestCase):
+    """Regression coverage for the two blocking findings on ``b090d15``."""
+
+    def test_a_second_concurrent_default_holder_drain_is_refused_not_shared(self):
+        # finding 1: two concurrent drains of one attempt must not share a single
+        # fence token via idempotent holder re-entry -- only one may run the
+        # backup, and the refused peer must not clobber the recorded outcome.
+        with tempfile.TemporaryDirectory() as tmp:
+            store, fence, stop, _ = build(tmp)
+            entered = threading.Event()
+            hold = threading.Event()
+            backups = []
+
+            class CoordinatedCheckpoint:
+                def save(self, it):
+                    backups.append(it.operation_id)
+                    entered.set()          # the peer may now try to drain
+                    hold.wait(timeout=5)   # keep this drain inside the backup
+                    return "manifests/a1/ref"
+
+            drainer = Drainer(store, fence, stop, checkpoint=CoordinatedCheckpoint(),
+                              thresholds=Thresholds())
+            outcomes = {}
+
+            def first():
+                outcomes["first"] = drainer.drain(intent(), resource=resource(),
+                                                  events=IDLE_EVENTS, now=DECIDED)
+
+            def second():
+                self.assertTrue(entered.wait(timeout=5))
+                outcomes["second"] = drainer.drain(intent(), resource=resource(),
+                                                   events=IDLE_EVENTS, now=DECIDED)
+                hold.set()
+
+            t1 = threading.Thread(target=first)
+            t2 = threading.Thread(target=second)
+            t1.start()
+            t2.start()
+            t1.join(timeout=10)
+            t2.join(timeout=10)
+
+            self.assertIs(outcomes["first"].state, DrainState.STOPPED)
+            self.assertIs(outcomes["second"].state, DrainState.REFUSED)
+            self.assertEqual(len(stop.calls), 1)
+            self.assertEqual(backups, [OP], "one attempt must checkpoint exactly once")
+            self.assertEqual(store.get_outcome(OP, 1)["checkpoint_ref"], "manifests/a1/ref")
+
+    def test_supersession_during_a_failed_checkpoint_records_no_loss(self):
+        # finding 1: a replacement that wins the fence during a checkpoint that
+        # then fails must leave the attempt SUPERSEDED with nothing persisted --
+        # never UNKNOWN with a spurious loss written for the replacement.
+        with tempfile.TemporaryDirectory() as tmp:
+            store = IntentStore(tmp)
+            fence = Fence(Path(tmp) / "fence.json")
+            stop = RecordingStop()
+
+            class SupersedeThenFail:
+                def save(self, it):
+                    fence.acquire("replacement", operation_id=it.operation_id,
+                                  generation=it.generation + 1, now=it.decided_at + 1)
+                    raise RuntimeError("backup offline")
+
+            drainer = Drainer(store, fence, stop, checkpoint=SupersedeThenFail(),
+                              thresholds=Thresholds())
+            out = drainer.drain(intent(), resource=resource(), events=IDLE_EVENTS,
+                                now=DECIDED)
+            self.assertIs(out.state, DrainState.SUPERSEDED)
+            self.assertEqual(stop.calls, [])
+            self.assertIsNone(store.get(OP, 1))
+            self.assertIsNone(store.get_outcome(OP, 1))   # no loss for the replacement
+            self.assertEqual(fence.read().generation, 2)
+
+    def test_a_direct_symlink_fence_path_is_not_severed(self):
+        # finding 2: ``os.replace`` through a direct file symlink would replace the
+        # link with a regular file and split one fence into two.  The link must
+        # stay a link, and both spellings must resolve to the one fence.
+        with tempfile.TemporaryDirectory() as tmp:
+            real = Path(tmp) / "real_fence.json"
+            link = Path(tmp) / "link_fence.json"
+            link.symlink_to(real)                       # dangling until the first write
+            Fence(link).acquire("a", operation_id=OP, generation=1, now=1.0)
+            self.assertTrue(link.is_symlink(), "the fence write replaced the symlink")
+            self.assertEqual(Fence(real).read().holder, "a")   # the target sees the token
+            Fence(link).acquire("b", operation_id=OP, generation=2, now=2.0)
+            self.assertTrue(link.is_symlink())
+            self.assertEqual(Fence(real).read().generation, 2)
+            self.assertEqual(Fence(real).read().holder, "b")
+
+    def test_direct_symlink_fence_paths_share_one_winner(self):
+        # finding 2: distinct holders racing one fence through two spellings of a
+        # direct file symlink must produce exactly one winner.
+        with tempfile.TemporaryDirectory() as tmp:
+            real = Path(tmp) / "real_fence.json"
+            link = Path(tmp) / "link_fence.json"
+            link.symlink_to(real)
+            fences = [Fence(link), Fence(real)]
+            barrier = threading.Barrier(8)
+            winners, refused = [], []
+
+            def run(i):
+                barrier.wait()
+                try:
+                    winners.append(fences[i % 2].acquire(f"h{i}", operation_id=OP,
+                                                         generation=1, now=1.0))
+                except DrainError as exc:
+                    refused.append(exc)
+
+            threads = [threading.Thread(target=run, args=(i,)) for i in range(8)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+            self.assertEqual(len(winners), 1)
+            self.assertEqual(len(refused), 7)
 
 if __name__ == "__main__":
     unittest.main()
