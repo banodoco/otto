@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from collections.abc import Mapping
 from pathlib import Path
 
 from .templates import read_task_rows
@@ -381,50 +382,155 @@ def read_lifecycle(invocation):
 #: ``SoftwareBinding`` set and the two receipt readers carry live
 #: ``PromotionTarget`` values per invocation.
 PROOFS_EXPORT = "software_proofs"
+#: The workspace-adapter export that supplies the workspace policy/review state
+#: the ``task-close`` and ``review-*`` manifests guard (``required_review``,
+#: ``open_progress``, ``review_reason`` and, for ``review-*``, ``request`` /
+#: ``report`` / ``head``). It exports ``software_policy(invocation, session) ->
+#: Mapping``. Packaged code never fabricates these values: an absent export
+#: refuses with a located ``software-policy`` gate.
+POLICY_EXPORT = "software_policy"
 #: The located home a ``software-closure`` refusal names.
 CLOSE_SOURCE = "templates/dispatch/task-close.toml#integrated-proof"
 _CLOSE_STEP = "declare [dispatch] and export software_proofs"
+#: The installed manifests whose guards read workspace policy/review state.
+_POLICY_COMMANDS = frozenset({"task-close", "review-start", "review-verdict"})
+_POLICY_STEP = "export software_policy(invocation, session)"
+
+
+def _refuse(lifecycle, code, message, source, step):
+    """The pack state plus one located refusal finding."""
+    from .declarations import StateRead
+    from .transitions import Gate
+    return StateRead(dict(lifecycle.values), tuple(lifecycle.findings) + (
+        Gate(code, message, source, step=step),))
 
 
 def _refuse_closure(lifecycle, message):
     """The pack state plus one located ``software-closure`` refusal."""
-    from .declarations import StateRead
-    from .transitions import Gate
-    return StateRead(dict(lifecycle.values), tuple(lifecycle.findings) + (
-        Gate("software-closure", message, CLOSE_SOURCE, step=_CLOSE_STEP),))
+    return _refuse(lifecycle, "software-closure", message, CLOSE_SOURCE, _CLOSE_STEP)
+
+
+def _export(workspace, name):
+    """The loaded workspace module's optional named export, or None."""
+    module = workspace._module
+    export = getattr(module, name, None) if module is not None else None
+    return export if callable(export) else None
 
 
 def _proofs_export(workspace):
     """The loaded workspace module's optional ``software_proofs`` export, or None."""
-    module = workspace._module
-    export = getattr(module, PROOFS_EXPORT, None) if module is not None else None
-    return export if callable(export) else None
+    return _export(workspace, PROOFS_EXPORT)
 
 
-def _session(snapshot_reader, invocation):
-    """Build the TD ``Session`` the close join consumes from the bound snapshot."""
+def _policy_export(workspace):
+    """The loaded workspace module's optional ``software_policy`` export, or None."""
+    return _export(workspace, POLICY_EXPORT)
+
+
+def _session(ports, snapshot, invocation):
+    """The TD ``Session`` a ``[dispatch]`` workspace resolves for one invocation."""
     from .dispatch_commands import (CapacityStore, CommandInputs, Session,
                                     command_port)
-    value = snapshot_reader(invocation)
-    ports = value.values["dispatch_ports"]
     inputs = command_port(ports, invocation, "command_inputs", CommandInputs)
     store = command_port(ports, invocation, "command_store", CapacityStore)
-    return Session(invocation, value.values["snapshot"], ports, inputs, store)
+    return Session(invocation, snapshot, ports, inputs, store)
+
+
+def _authority_state(snapshot_reader, invocation):
+    """Compose the dispatch authority facts for one invocation (SW R1.1).
+
+    ``actor``, ``allowed``, ``session``, ``snapshot``, ``dispatch`` and
+    ``dispatch_ports`` come from the workspace's declared ``[dispatch]``
+    binding -- the same session ``dispatch.command`` builds. The full
+    ``dispatch.command`` reader also computes a claim/accept plan and so needs a
+    task argument; the five project-scoped manifests (``project-new``,
+    ``project-ready``, ``project-claim``, ``project-move``, ``project-complete``)
+    name no task, so this composes the authority facts without the plan and
+    resolves ``allowed`` from the actors bound to the invocation's scope.
+    """
+    from .declarations import StateRead
+    from .dispatch_commands import (CommandInputs, allowed_actors, command_port,
+                                    role_pair)
+    value = snapshot_reader(invocation)
+    snapshot = value.values["snapshot"]
+    ports = value.values["dispatch_ports"]
+    inputs = command_port(ports, invocation, "command_inputs", CommandInputs)
+    values = {"snapshot": snapshot, "dispatch": snapshot, "dispatch_ports": ports,
+              "actor": role_pair(inputs.actor)}
+    if invocation.arguments.get("task") is not None:
+        session = _session(ports, snapshot, invocation)
+        values["session"] = session
+        values["allowed"] = tuple(role_pair(actor) for actor in allowed_actors(session))
+    else:
+        scope = f"project:{invocation.arguments.get('project')}"
+        values["allowed"] = tuple(role_pair(binding.key) for binding in snapshot.actors
+                                  if scope in binding.scopes)
+    return StateRead(values, tuple(value.findings))
+
+
+def _policy_state(workspace, snapshot_reader, invocation):
+    """Merge the workspace's ``software_policy`` mapping beneath pack state.
+
+    Returns a ``StateRead``. A command that reads no policy state yields no
+    values and no findings; a policy-reading command whose workspace exports no
+    ``software_policy`` (or whose export fails) yields a located
+    ``software-policy`` refusal and never a fabricated disposition.
+    """
+    from .declarations import StateRead
+    from .transitions import Gate
+    if invocation.command not in _POLICY_COMMANDS:
+        return StateRead({}, ())
+    source = f"templates/dispatch/{invocation.command}.toml#software-policy"
+    export = _policy_export(workspace)
+    if snapshot_reader is None or export is None:
+        return StateRead({}, (Gate("software-policy",
+            f"{invocation.command} needs the workspace's {POLICY_EXPORT}(invocation, session) export",
+            source, step=_POLICY_STEP),))
+    try:
+        value = snapshot_reader(invocation)
+        session = _session(value.values["dispatch_ports"], value.values["snapshot"], invocation)
+        mapping = export(invocation, session)
+    except (ValueError, KeyError, TypeError, AttributeError, OSError) as exc:
+        return StateRead({}, (Gate("software-policy", str(exc), source, step=_POLICY_STEP),))
+    if not isinstance(mapping, Mapping):
+        return StateRead({}, (Gate("software-policy",
+            f"{POLICY_EXPORT} must return a mapping", source, step=_POLICY_STEP),))
+    return StateRead(dict(mapping), ())
 
 
 def software_lifecycle_reader(workspace, snapshot_reader=None):
     """The installed ``software.lifecycle`` reader (SW R1.1).
 
-    ``task-close`` joins the authored pack state to the workspace's TD session
-    and its supplied proof binding through ``software_close_state``; every other
-    command is ``read_lifecycle`` alone. The join fails closed -- a located
-    ``software-closure`` gate, never a fabricated fact -- when the workspace
-    declares no ``[dispatch]`` binding (``snapshot_reader`` is None) or exports
-    no ``software_proofs``. Authority and custody stay unset otherwise, so the
-    declared guards refuse rather than pass on invented evidence.
+    The reader composes, beneath the authored pack state: the dispatch
+    authority facts (``actor``/``allowed``/``session``/``snapshot``/
+    ``dispatch``/``dispatch_ports``) from the workspace's declared ``[dispatch]``
+    binding, and the workspace policy/review state from its ``software_policy``
+    export. ``task-close`` then joins the composed state to the workspace's TD
+    session and its supplied ``software_proofs`` binding through
+    ``software_close_state``; every other command is the composed pack reader.
+
+    The reader fails closed, with a located gate and never a fabricated fact:
+    without ``[dispatch]`` ``actor``/``allowed`` stay unset (the declared
+    authority guards refuse with ``authority-unresolved``); a policy-reading
+    command without ``software_policy`` refuses with ``software-policy``; and
+    ``task-close`` additionally refuses with ``software-closure`` when
+    ``[dispatch]`` or ``software_proofs`` is absent.
     """
+    from .declarations import StateRead
+
     def reader(invocation):
         lifecycle = read_lifecycle(invocation)
+        if snapshot_reader is not None:
+            try:
+                authority = _authority_state(snapshot_reader, invocation)
+            except (ValueError, KeyError, TypeError, AttributeError, OSError):
+                authority = None
+            if authority is not None:
+                lifecycle = StateRead({**authority.values, **lifecycle.values},
+                                      (*authority.findings, *lifecycle.findings))
+        policy = _policy_state(workspace, snapshot_reader, invocation)
+        lifecycle = StateRead({**policy.values, **lifecycle.values},
+                              (*lifecycle.findings, *policy.findings))
         if invocation.command != "task-close":
             return lifecycle
         if snapshot_reader is None:
@@ -436,7 +542,8 @@ def software_lifecycle_reader(workspace, snapshot_reader=None):
                 lifecycle, f"task-close needs the workspace's {PROOFS_EXPORT}(invocation, session) export")
         from .delivery_guards import software_close_state
         try:
-            session = _session(snapshot_reader, invocation)
+            value = snapshot_reader(invocation)
+            session = _session(value.values["dispatch_ports"], value.values["snapshot"], invocation)
             bindings, read_receipt, read_results = prover(invocation, session)
         except (ValueError, KeyError, TypeError, AttributeError, OSError) as exc:
             return _refuse_closure(lifecycle, str(exc))

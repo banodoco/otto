@@ -18,20 +18,22 @@ import tomllib
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
 
 from otto.config import load_workspace
-from otto.declarations import Invocation, load_rule_registry
+from otto.declarations import Invocation, StateRead, load_rule_registry
+from otto.dispatch_commands import CommandInputs, role_pair
+from otto.dispatch_types import ActorBinding, ActorKey
 from otto.ids import RecordRef, SourceLocation
 from otto.records import Record
 from otto.software_lifecycle import (_STARTER_BOILERPLATE, bold_fields,
                                      is_placeholder, normalise_pack,
                                      owner_decision_findings, pack_revision,
-                                     read_lifecycle)
+                                     read_lifecycle, software_lifecycle_reader)
 from otto.templates import (ORGANISATION_CATALOGUE, _SOFTWARE_TRANSITION_EXCLUSIONS,
                             _SOFTWARE_TRANSITIONS, organisation_selection)
 from otto.transitions import invoke
 from otto import cli
-from otto.templates import _SOFTWARE_TRANSITION_EXCLUSIONS, _SOFTWARE_TRANSITIONS
 
 REPO = Path(__file__).resolve().parent.parent
 STARTER = REPO / "templates" / "project"
@@ -647,6 +649,108 @@ class InstalledReleaseCompositionTests(unittest.TestCase):
         self.assertLessEqual({"release-finalize", "release-publication"}, entries)
         # The packaged lifecycle reader loads in the same rules registry.
         self.assertIn("software.lifecycle", load_rule_registry(self.workspace).readers)
+
+
+class DispatchAuthorityTests(unittest.TestCase):
+    """SW R1.1 (Option A): the reader composes the dispatch authority facts.
+
+    With ``[dispatch]`` declared the reader supplies ``actor``/``allowed`` (and
+    the ``session``/``snapshot``/``dispatch``/``dispatch_ports`` handles) from
+    the workspace's dispatch binding. A project-scoped manifest names no task,
+    so ``allowed`` is the set of actors bound to the invocation's project scope.
+    """
+
+    def setUp(self):
+        self._dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._dir.cleanup)
+        self.root = Path(self._dir.name)
+        pack = self.root / "projects/alpha"
+        pack.mkdir(parents=True)
+        for name in ("plan.md", "inputs.md", "tasks.md"):
+            (pack / name).write_text("# alpha\n", encoding="utf-8")
+        self.key = ActorKey("role:example/dispatcher", "s1", 1)
+        self.binding = ActorBinding(self.key, (), "example-author", "dispatcher",
+                                    "s1", ("project:alpha",), "authority:example")
+        self.ports = SimpleNamespace(
+            manifest=SimpleNamespace(bindings={"command_inputs": "example.command-inputs"}),
+            rules={"example.command-inputs": lambda _: CommandInputs(self.key)})
+        self.snapshot = SimpleNamespace(actors=(self.binding,))
+        self.workspace = SimpleNamespace(root=self.root, _module=SimpleNamespace())
+
+    def reader(self):
+        snapshot_reader = lambda invocation: StateRead(
+            {"snapshot": self.snapshot, "dispatch_ports": self.ports})
+        return software_lifecycle_reader(self.workspace, snapshot_reader)
+
+    def invocation(self, command, **arguments):
+        return Invocation(command, self.root, arguments, workspace=self.workspace)
+
+    def test_project_scoped_command_gets_actor_and_scoped_allow(self):
+        state = self.reader()(self.invocation("project-claim", project="alpha"))
+        self.assertEqual(state.values["actor"], role_pair(self.key))
+        self.assertEqual(state.values["allowed"], (role_pair(self.key),))
+        self.assertEqual(state.values["snapshot"], self.snapshot)
+
+    def test_allow_excludes_actors_outside_the_project_scope(self):
+        other = ActorBinding(ActorKey("role:example/orchestrator", "s2", 1), (),
+                             "example-author", "orchestrator", "s2",
+                             ("lane:elsewhere",), "authority:example")
+        self.snapshot = SimpleNamespace(actors=(self.binding, other))
+        state = self.reader()(self.invocation("project-claim", project="alpha"))
+        self.assertEqual(state.values["allowed"], (role_pair(self.key),))
+
+    def test_no_dispatch_binding_leaves_authority_unset(self):
+        reader = software_lifecycle_reader(self.workspace)
+        state = reader(self.invocation("project-claim", project="alpha"))
+        self.assertNotIn("actor", state.values)
+        self.assertNotIn("allowed", state.values)
+
+
+class SoftwarePolicyTests(unittest.TestCase):
+    """SW R1.1 (Option A): the reader merges ``software_policy`` and fails closed.
+
+    A workspace supplies the policy/review state the ``task-close`` and
+    ``review-*`` guards read through ``software_policy(invocation, session)``.
+    Packaged code never fabricates it: a policy-reading command with no export
+    refuses with a located ``software-policy`` gate, and a command that reads no
+    policy state is never gated by it.
+    """
+
+    def setUp(self):
+        self._dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._dir.cleanup)
+        self.root = Path(self._dir.name)
+        (self.root / "projects/alpha").mkdir(parents=True)
+        self.ports = SimpleNamespace(
+            manifest=SimpleNamespace(bindings={"command_inputs": "example.command-inputs"}),
+            rules={"example.command-inputs": lambda _: CommandInputs(
+                ActorKey("role:example/dispatcher", "s1", 1))})
+
+    def reader(self, policy):
+        module = SimpleNamespace() if policy is None else SimpleNamespace(software_policy=policy)
+        workspace = SimpleNamespace(root=self.root, _module=module)
+        snapshot_reader = lambda invocation: StateRead(
+            {"snapshot": SimpleNamespace(actors=()), "dispatch_ports": self.ports})
+        return software_lifecycle_reader(workspace, snapshot_reader)
+
+    def invocation(self, command, **arguments):
+        return Invocation(command, self.root, arguments)
+
+    def test_policy_reading_command_without_export_refuses(self):
+        state = self.reader(None)(self.invocation("task-close", project="alpha", task="A-1"))
+        self.assertIn("software-policy", {g.code for g in state.findings})
+        self.assertTrue(all(g.source for g in state.findings))
+
+    def test_command_that_reads_no_policy_is_never_gated(self):
+        state = self.reader(None)(self.invocation("project-ready", project="alpha"))
+        self.assertNotIn("software-policy", {g.code for g in state.findings})
+
+    def test_failing_export_refuses_rather_than_fabricating(self):
+        def policy(invocation, session):
+            raise ValueError("no policy source in this workspace")
+        state = self.reader(policy)(self.invocation("review-start", project="alpha", task="R"))
+        self.assertIn("software-policy", {g.code for g in state.findings})
+        self.assertNotIn("required_review", state.values)
 
 
 if __name__ == "__main__":
