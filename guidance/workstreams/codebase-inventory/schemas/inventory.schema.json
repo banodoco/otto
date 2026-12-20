@@ -1,0 +1,238 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://otto.dev/schemas/codebase-inventory/inventory.schema.json",
+  "title": "Otto codebase and consumer semantic inventory",
+  "description": "Final otto-inventory.json: the merged, LOC-reconciled and integrity-gated dataset that backs the offline HTML explorer and the CSV exports.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "generated_by",
+    "as_of",
+    "pin_header",
+    "summary",
+    "capabilities",
+    "concepts",
+    "code_units",
+    "symbols",
+    "consumers",
+    "overlaps",
+    "loc_totals",
+    "integrity"
+  ],
+  "properties": {
+    "generated_by": {"const": "reconcile_inventory.py"},
+    "as_of": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
+    "pin_header": {"$ref": "#/$defs/pinHeader"},
+    "summary": {"$ref": "#/$defs/summary"},
+    "capabilities": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/capability"}},
+    "concepts": {"type": "array", "items": {"$ref": "#/$defs/concept"}},
+    "code_units": {"type": "array", "items": {"$ref": "#/$defs/codeUnit"}},
+    "symbols": {"type": "array", "items": {"$ref": "#/$defs/symbol"}},
+    "consumers": {"type": "array", "items": {"$ref": "#/$defs/consumer"}},
+    "overlaps": {"type": "array", "items": {"$ref": "#/$defs/overlap"}},
+    "loc_totals": {"$ref": "#/$defs/locTotals"},
+    "integrity": {"$ref": "#/$defs/integrity"}
+  },
+  "$defs": {
+    "capId": {"type": "string", "pattern": "^cap\\.[a-z][a-z0-9-]*\\.[a-z0-9][a-z0-9-]*$"},
+    "conceptId": {"type": "string", "pattern": "^concept\\.[a-z][a-z0-9-]*\\.[a-z0-9][a-z0-9-]*$"},
+    "consumerName": {
+      "enum": ["astrid_dev", "mkt_main", "mkt_adopt", "otto_dev", "personal_relay", "second_rm"]
+    },
+    "pinEntry": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["source_sha"],
+      "properties": {
+        "source_sha": {"type": ["string", "null"], "pattern": "^[0-9a-f]{7,40}$"},
+        "date": {"type": ["string", "null"]},
+        "otto_pin": {"type": ["string", "null"]},
+        "otto_pin_tag": {"type": ["string", "null"]},
+        "role": {"type": "string"}
+      }
+    },
+    "pinHeader": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "otto",
+        "astrid_dev",
+        "mkt_main",
+        "mkt_adopt",
+        "otto_dev",
+        "personal_relay",
+        "second_rm"
+      ],
+      "properties": {
+        "otto": {"$ref": "#/$defs/pinEntry"},
+        "astrid_dev": {"$ref": "#/$defs/pinEntry"},
+        "mkt_main": {"$ref": "#/$defs/pinEntry"},
+        "mkt_adopt": {"$ref": "#/$defs/pinEntry"},
+        "otto_dev": {"$ref": "#/$defs/pinEntry"},
+        "personal_relay": {"$ref": "#/$defs/pinEntry"},
+        "second_rm": {"$ref": "#/$defs/pinEntry"}
+      }
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code_units", "capabilities", "concepts", "symbols", "framework_loc", "slices"],
+      "properties": {
+        "code_units": {"type": "integer", "minimum": 0},
+        "capabilities": {"type": "integer", "minimum": 1},
+        "concepts": {"type": "integer", "minimum": 0},
+        "symbols": {"type": "integer", "minimum": 0},
+        "framework_loc": {"type": "integer", "minimum": 0},
+        "slices": {"type": "integer", "minimum": 1}
+      }
+    },
+    "capability": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "domain",
+        "layer",
+        "purpose",
+        "slice_id",
+        "mechanism_vs_opinion",
+        "loc",
+        "units",
+        "concept_ids"
+      ],
+      "properties": {
+        "id": {"$ref": "#/$defs/capId"},
+        "name": {"type": "string", "minLength": 1},
+        "domain": {"type": "string", "minLength": 1},
+        "layer": {"type": "string", "minLength": 1},
+        "purpose": {"type": "string", "minLength": 12},
+        "slice_id": {"type": "string", "pattern": "^S[1-9][0-9]*$"},
+        "mechanism_vs_opinion": {"enum": ["pure-mechanism", "org-opinion", "mixed"]},
+        "loc": {"type": "integer", "minimum": 0},
+        "units": {"type": "array", "items": {"type": "string", "minLength": 1}},
+        "concept_ids": {"type": "array", "items": {"$ref": "#/$defs/conceptId"}}
+      }
+    },
+    "concept": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "defining_symbol", "path", "cap_ids"],
+      "properties": {
+        "id": {"$ref": "#/$defs/conceptId"},
+        "name": {"type": "string", "minLength": 1},
+        "defining_symbol": {"type": "string", "minLength": 1},
+        "path": {"type": "string", "minLength": 1},
+        "cap_ids": {"type": "array", "items": {"$ref": "#/$defs/capId"}}
+      }
+    },
+    "codeUnit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "repo_role", "loc", "loc_attributed", "primary_cap_id"],
+      "properties": {
+        "path": {"type": "string", "minLength": 1},
+        "repo_role": {"enum": ["framework", "first-party-workspace"]},
+        "artifact_kind": {"type": ["string", "null"]},
+        "loc": {"type": "integer", "minimum": 0},
+        "loc_attributed": {"type": "integer", "minimum": 0},
+        "primary_cap_id": {"$ref": "#/$defs/capId"},
+        "cap_ids": {"type": "array", "items": {"$ref": "#/$defs/capId"}},
+        "available_at_pin": {
+          "type": "object",
+          "additionalProperties": {"type": "boolean"}
+        },
+        "pin_file_coverage": {
+          "type": "object",
+          "additionalProperties": {"type": "string", "pattern": "^[0-9]+/[0-9]+$"}
+        }
+      }
+    },
+    "symbol": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "path", "name", "kind", "start", "end", "loc", "cap_id"],
+      "properties": {
+        "id": {"type": "string", "pattern": ".+::.+"},
+        "path": {"type": "string", "minLength": 1},
+        "name": {"type": "string", "minLength": 1},
+        "kind": {"enum": ["class", "function", "async-function"]},
+        "start": {"type": "integer", "minimum": 1},
+        "end": {"type": "integer", "minimum": 1},
+        "loc": {"type": "integer", "minimum": 1},
+        "cap_id": {"$ref": "#/$defs/capId"}
+      }
+    },
+    "consumer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "root", "scope", "python_file_count", "otto_modules_imported", "cli_invocation_keys", "parallels"],
+      "properties": {
+        "name": {"$ref": "#/$defs/consumerName"},
+        "root": {"type": "string", "minLength": 1},
+        "scope": {"type": "string"},
+        "python_file_count": {"type": "integer", "minimum": 0},
+        "otto_modules_imported": {"type": "array", "items": {"type": "string", "minLength": 1}},
+        "cli_invocation_keys": {"type": "array", "items": {"type": "string", "minLength": 1}},
+        "parallels": {"type": "array", "items": {"$ref": "#/$defs/parallel"}}
+      }
+    },
+    "parallel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "loc", "otto_symbols_used", "relation"],
+      "properties": {
+        "path": {"type": "string", "minLength": 1},
+        "loc": {"type": "integer", "minimum": 0},
+        "otto_symbols_used": {"type": "array", "items": {"type": "string", "minLength": 1}},
+        "relation": {"enum": ["reimplements", "wraps", "extends", "predates-otto", "unrelated"]},
+        "parallels_cap_id": {"type": ["string", "null"]}
+      }
+    },
+    "overlap": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "key", "paths", "note"],
+      "properties": {
+        "kind": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$"},
+        "key": {"type": "string", "minLength": 1},
+        "paths": {"type": "array", "minItems": 2, "items": {"type": "string", "minLength": 1}},
+        "note": {"type": "string", "minLength": 1}
+      }
+    },
+    "locTotals": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["framework_loc", "attributed_loc", "first_party_workspace_loc", "excluded_loc", "framework_py_files"],
+      "properties": {
+        "framework_loc": {"type": "integer", "minimum": 0},
+        "attributed_loc": {"type": "integer", "minimum": 0},
+        "first_party_workspace_loc": {"type": "integer", "minimum": 0},
+        "excluded_loc": {"type": "integer", "minimum": 0},
+        "framework_py_files": {"type": "integer", "minimum": 0}
+      }
+    },
+    "integrity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "checks", "failures"],
+      "properties": {
+        "ok": {"type": "boolean"},
+        "checks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "ok"],
+            "properties": {
+              "name": {"type": "string", "minLength": 1},
+              "ok": {"type": "boolean"},
+              "detail": {"type": "string"}
+            }
+          }
+        },
+        "failures": {"type": "array", "items": {"type": "string", "minLength": 1}}
+      }
+    }
+  }
+}
