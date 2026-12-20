@@ -136,6 +136,8 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--tools", default="on", choices=list(TOOL_MODES),
                      help="whether the job is given tool access")
     run.add_argument("--job-id", default=None, help="32-hex idempotency token")
+    run.add_argument("--resume-job", default=None,
+                     help="continue the session of this 32-hex job id")
     run.add_argument("--owner", default=None,
                      help="optional owner label to claim the host's lease")
     run.add_argument("--detach", action="store_true", help="return after submit, do not poll")
@@ -211,6 +213,7 @@ def _run(args: argparse.Namespace, fleet: Ec2FleetTransport) -> Mapping[str, Any
         workspace=args.workspace,
         tools=args.tools,
         job_id=args.job_id,
+        resume_job=args.resume_job,
         owner=args.owner,
     )
     if args.detach:

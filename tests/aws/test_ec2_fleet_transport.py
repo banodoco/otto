@@ -232,6 +232,30 @@ class ValidationTests(unittest.TestCase):
             with self.assertRaises(fleet.ValidationError):
                 self.submit(job_id=bad)
 
+    def test_resume_job_prepends_a_directive_to_the_prompt(self):
+        self.submit(resume_job=JOB_ID)
+        self.assertEqual(self.recorder.last_payload["prompt"],
+                         f"{fleet.RESUME_JOB_HEADER}{JOB_ID}\nhello")
+        self.submit()
+        self.assertEqual(self.recorder.last_payload["prompt"], "hello")
+        for bad in ("", "ABC", "0f" * 15, "0f" * 17, "ZZ" * 16, JOB_ID.upper()):
+            with self.subTest(resume_job=bad):
+                with self.assertRaises(fleet.ValidationError):
+                    self.submit(resume_job=bad)
+
+    def test_the_resume_directive_counts_against_the_prompt_limit(self):
+        header = f"{fleet.RESUME_JOB_HEADER}{JOB_ID}\n"
+        self.submit(resume_job=JOB_ID, prompt="a" * (fleet.PROMPT_LIMIT_BYTES - len(header)))
+        with self.assertRaises(fleet.ValidationError):
+            self.submit(resume_job=JOB_ID,
+                        prompt="a" * (fleet.PROMPT_LIMIT_BYTES - len(header) + 1))
+
+    def test_a_malformed_resume_job_is_refused_before_any_request(self):
+        before = len(self.recorder.invocations)
+        with self.assertRaises(fleet.ValidationError):
+            self.submit(resume_job="nope")
+        self.assertEqual(len(self.recorder.invocations), before)
+
     def test_required_text_fields_reject_empty_values(self):
         for field in ("instance_id", "model", "workspace"):
             with self.assertRaises(fleet.ValidationError):
@@ -536,6 +560,35 @@ class CliTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(json.loads(out)["job_id"], JOB_ID)
         self.assertEqual(json.loads(out)["command_id"], COMMAND_ID)
+
+    def test_run_resume_job_prepends_a_single_directive_line(self):
+        transport = self.transport({"ok": True})
+        code, out, err = self.run_cli(
+            ["run", "--instance-id", INSTANCE_ID, "--prompt", "carry on", "--model", "X",
+             "--minutes", "30", "--workspace", "home", "--resume-job", JOB_ID, "--detach"],
+            transport=transport)
+        self.assertEqual(code, 0, err)
+        prompt = transport._invoker.last_payload["prompt"]
+        self.assertEqual(prompt, f"{fleet.RESUME_JOB_HEADER}{JOB_ID}\ncarry on")
+        self.assertEqual(prompt.splitlines()[0], f"{fleet.RESUME_JOB_HEADER}{JOB_ID}")
+
+    def test_run_refuses_a_malformed_resume_job_before_any_request(self):
+        transport = self.transport({"ok": True})
+        code, _, err = self.run_cli(
+            ["run", "--instance-id", INSTANCE_ID, "--prompt", "hi", "--model", "X",
+             "--minutes", "30", "--workspace", "home", "--resume-job", "nope", "--detach"],
+            transport=transport)
+        self.assertEqual(code, 2)
+        self.assertIn("resume_job", err)
+        self.assertEqual(transport._invoker.invocations, [])
+
+    def test_run_help_lists_the_resume_job_flag(self):
+        parser = ec2_cli.build_parser()
+        subparsers = next(action for action in parser._actions
+                          if isinstance(action, argparse._SubParsersAction))
+        options = {opt for action in subparsers.choices["run"]._actions
+                   for opt in action.option_strings}
+        self.assertIn("--resume-job", options)
 
     def test_run_without_detach_polls_until_a_terminal_status(self):
         transport = self.transport({"ok": True, "job_id": JOB_ID, "command_id": COMMAND_ID,
