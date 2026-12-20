@@ -15,11 +15,18 @@ permissions:
   contents: read
 
 jobs:
-  unittest:
+  # The suite CI must run is ~4000 tests and was the long pole: one interpreter
+  # ran all of them per Python version. Split it into eight disjoint,
+  # deterministic shards (scripts/ci_unittest_shards.py) so the same suite runs
+  # eight ways in parallel.
+  unittest-shard:
     runs-on: ubuntu-latest
     strategy:
+      # Every shard reports, so one failing shard never masks another's result.
+      fail-fast: false
       matrix:
         python-version: ["3.11", "3.13"]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -45,7 +52,39 @@ jobs:
       # Python 3.12+ ships without setuptools; pin the toolchain recorded
       # in RELEASING.md (Package identities).
       - run: python3 -m pip install "setuptools==84.2.1"
-      - run: python3 -m unittest discover -s tests
+      - name: Run unittest shard ${{ matrix.shard }} of 8
+        run: python3 scripts/ci_unittest_shards.py --shards 8 --shard ${{ matrix.shard }}
+
+  # The main ruleset requires the check names "unittest (3.11)" and
+  # "unittest (3.13)" verbatim, so this job keeps that id and its single-key
+  # matrix (which is what makes those exact names) and is now a fast aggregate
+  # that runs no tests: it always reports (even when a shard fails) and passes
+  # only when every shard passed, then re-proves on its own Python version that
+  # the shards are still a complete, balanced, disjoint eight-way split of the
+  # discovered suite.
+  unittest:
+    needs: [unittest-shard]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Require every shard to have passed
+        env:
+          SHARD_RESULT: ${{ needs.unittest-shard.result }}
+        run: |
+          set -euo pipefail
+          echo "unittest-shard overall result: $SHARD_RESULT"
+          test "$SHARD_RESULT" = "success"
+      - name: Re-prove the eight-way census
+        run: python3 scripts/ci_unittest_shards.py --census --shards 8
 
   starter:
     runs-on: ubuntu-latest
