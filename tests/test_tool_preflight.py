@@ -100,6 +100,74 @@ class FakeRunner(unittest.TestCase):
         self.assertIn("uv", image.DEFAULT_TOOLS)
 
 
+class LeadFindings(unittest.TestCase):
+    """The P1 defects the Lead reproduced on the C11-2 preflight."""
+
+    def test_an_error_message_is_not_a_version(self):
+        run = lambda argv: (0, "uv: command not found")
+        findings = image.preflight_tools(["uv"], run=run)
+        self.assertEqual(codes(findings), {"tool.version_unidentified"})
+
+    def test_an_error_naming_the_tool_without_a_version_is_refused(self):
+        run = lambda argv: (0, "Error: uv is not installed")
+        findings = image.preflight_tools(["uv"], run=run)
+        self.assertEqual(codes(findings), {"tool.version_unidentified"})
+
+    def test_a_longer_word_containing_the_name_is_refused(self):
+        cases = (("uv", "luv 1.0.0"), ("omp", "chomp 1.0.0"), ("omp", "computer 1.0.0"))
+        for tool, output in cases:
+            with self.subTest(tool=tool, output=output):
+                run = lambda argv, out=output: (0, out)
+                findings = image.preflight_tools([tool], run=run)
+                self.assertEqual(codes(findings), {"tool.version_unidentified"})
+
+    def test_a_boolean_returncode_is_refused(self):
+        run = lambda argv: (False, "uv 0.5.1")
+        findings = image.preflight_tools(["uv"], run=run)
+        self.assertEqual(codes(findings), {"tool.version_failed"})
+
+    def test_a_float_returncode_is_refused(self):
+        run = lambda argv: (0.0, "uv 0.5.1")
+        findings = image.preflight_tools(["uv"], run=run)
+        self.assertEqual(codes(findings), {"tool.version_failed"})
+
+    def test_bytes_output_is_refused_without_crashing(self):
+        run = lambda argv: (0, b"uv 0.5.1")
+        findings = image.preflight_tools(["uv"], run=run)
+        self.assertEqual(codes(findings), {"tool.version_failed"})
+
+    def test_non_text_output_is_refused_without_crashing(self):
+        run = lambda argv: (0, 123)
+        findings = image.preflight_tools(["uv"], run=run)
+        self.assertEqual(codes(findings), {"tool.version_failed"})
+
+    def test_a_timeout_is_refused_rather_than_escaping(self):
+        def run(argv):
+            raise subprocess.TimeoutExpired(list(argv), 1)
+
+        findings = image.preflight_tools(["uv"], run=run)
+        self.assertEqual(codes(findings), {"tool.version_failed"})
+
+    def test_a_path_tool_is_matched_by_its_basename(self):
+        seen = []
+
+        def run(argv):
+            seen.append(list(argv))
+            return 0, "uv 0.5.1"
+
+        self.assertEqual(image.preflight_tool("/usr/local/bin/uv", run=run), [])
+        self.assertEqual(seen, [["/usr/local/bin/uv", "--version"]])
+
+    def test_an_empty_tool_list_is_refused(self):
+        findings = image.preflight_tools((), run=lambda argv: (0, "uv 0.5.1"))
+        self.assertEqual(codes(findings), {"tool.none"})
+
+    def test_a_bare_string_is_refused(self):
+        run = lambda argv: (0, "uv 0.5.1")
+        findings = image.preflight_tools("uv", run=run)
+        self.assertEqual(codes(findings), {"tool.invalid"})
+
+
 class RealRunner(unittest.TestCase):
     """A real zero-byte shim fails the preflight; a real tool passes it."""
 
