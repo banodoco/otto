@@ -71,3 +71,4 @@
 "structured-sense-checks" = { stops = [] }
 "actor-agenda" = { stops = ["RS1", "R"], routes = ["S", "S"], counters = false }
 "momentum-and-stall-visibility" = { stops = ["RS1", "R"], routes = ["S", "S"], counters = false }
+"otto-controller" = { stops = ["RS1", "RS2", "R"], routes = ["S", "S", "S"], counters = false }
