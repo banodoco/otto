@@ -441,8 +441,124 @@ def _api(method, endpoint, payload=None, *, credentials):
                 pass
     raise ValueError("GitHub board request could not be verified")
 
+_GH_COMMENT_URL = re.compile(
+    r"https://github\.com/(?P<repo>[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+)"
+    r"/issues/(?P<number>[1-9][0-9]*)#issuecomment-(?P<comment>[1-9][0-9]*)\Z")
+_GH_ISSUE_URL = re.compile(
+    r"https://github\.com/(?P<repo>[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+)"
+    r"/issues/(?P<number>[1-9][0-9]*)\Z")
+# The board destination is a REST path; its first two segments are the repository.
+_GH_TARGET = re.compile(r"/repos/([^/\s]+/[^/\s]+)(?:/\S*)?\Z")
+
+
+def _board_transport_mode():
+    """Which board transport the deployment selected: "gh" CLI or raw-token "rest".
+
+    An explicit OTTO_BOARD_TRANSPORT wins. Otherwise a raw GH_TOKEN or
+    GITHUB_TOKEN keeps the unchanged REST path. A GitHub App broker host holds
+    no raw token and blocks ``gh auth token``, so its authenticated ``gh`` CLI
+    is the only credential it has, and the preflight below decides whether that
+    CLI is really authenticated for the target repository.
+    """
+    mode = os.environ.get("OTTO_BOARD_TRANSPORT", "").strip().lower()
+    if mode not in ("", "gh", "rest"):
+        raise SendError("credentials")
+    if mode:
+        return mode
+    return "rest" if (os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")) else "gh"
+
+
+def _gh_run(arguments, body=""):
+    """The single ``gh`` subprocess seam for the broker CLI transport.
+
+    The host's ``gh`` is its own credential: on a GitHub App broker host it is
+    a wrapper that mints a short-lived installation token per call and exits 4
+    on anything it will not serve. No token, response header or raw stderr text
+    crosses this boundary; only a status and a captured stdout line do.
+    """
+    try:
+        result = subprocess.run(["gh", *arguments], input=body, capture_output=True,
+                                encoding="utf-8", timeout=60, check=False)
+        return result.returncode, result.stdout or ""
+    except (OSError, UnicodeError, subprocess.TimeoutExpired):
+        return 127, ""
+
+
+def _gh_api(method, endpoint, payload=None, *, credentials=None):
+    """One authenticated ``gh api`` request; the broker wrapper permits GET only.
+
+    A write is refused here rather than guessed at: the wrapper mints nothing
+    for it, and its refusal is indistinguishable from having no login at all.
+    """
+    if (method != "GET" or not isinstance(endpoint, str) or not endpoint.startswith("/")
+            or endpoint.startswith("//") or any(c.isspace() for c in endpoint)):
+        raise ValueError("invalid GitHub board request")
+    status, out = _gh_run(["api", "--hostname", "github.com", endpoint])
+    if status != 0:
+        raise ValueError("GitHub board request could not be verified")
+    try:
+        return json.loads(out)
+    except ValueError:
+        raise ValueError("GitHub board request could not be verified") from None
+
+
+@contextmanager
+def _gh_body_file(body):
+    """A private temp file holding exactly one board body; always removed."""
+    handle = tempfile.NamedTemporaryFile("w", encoding="utf-8", delete=False)
+    name = handle.name
+    try:
+        with handle:
+            handle.write(body)
+        yield name
+    finally:
+        try:
+            os.unlink(name)
+        except OSError:
+            pass
+
+
+def _board_edit_issue(endpoint, body, credentials):
+    """Replace one issue body; the caller's exact readback still decides."""
+    if _board_transport_mode() != "gh":
+        return _api("PATCH", endpoint,
+                    json.dumps({"body": body}, ensure_ascii=True).encode("ascii"),
+                    credentials=credentials)
+    match = re.fullmatch(r"/repos/([^/]+/[^/]+)/issues/([1-9][0-9]*)", endpoint)
+    if match is None:
+        raise ValueError("invalid GitHub board request")
+    with _gh_body_file(body) as path:
+        status, _ = _gh_run(["issue", "edit", match.group(2), "--repo",
+                             _repository_name(match.group(1)), "--body-file", path])
+    if status != 0:
+        raise ValueError("GitHub board request could not be verified")
+
+
+def _gh_board_credentials(destination):
+    """Broker-host credentials: prove the ``gh`` CLI reads the exact repository.
+
+    A GitHub App installation token cannot read ``/user``, so identity is proven
+    by the write path instead — the posted item's author must equal the
+    configured poster — and this preflight only proves authenticated read-only
+    access to the target repository. No raw token is read, held or required.
+    """
+    match = _GH_TARGET.fullmatch(destination.target)
+    if match is None:
+        raise SendError("credentials")
+    try:
+        repository = _repository_name(match.group(1))
+        item = _gh_api("GET", "/repos/" + repository)
+    except Exception:
+        raise SendError("credentials") from None
+    if (not isinstance(item, dict) or not isinstance(item.get("full_name"), str)
+            or item["full_name"].lower() != repository.lower()):
+        raise SendError("credentials")
+    return Credentials(destination, ())
+
 
 def _board_credentials(destination):
+    if _board_transport_mode() == "gh":
+        return _gh_board_credentials(destination)
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
     if not token:
         try:
@@ -467,9 +583,10 @@ def _board_credentials(destination):
 class _BoardTransport:
     """Discover by exact marker, verify by native ID and exact provider content."""
 
-    def __init__(self, repo, endpoint, payload, marker, *, issues):
+    def __init__(self, repo, endpoint, payload, marker, *, issues, api=None):
         self.repo, self.endpoint, self.payload, self.marker = repo, endpoint, payload, marker
         self.issues = issues
+        self.api = api or _api
         self.repository_url = "https://api.github.com/repos/" + repo
 
     def candidates(self, credentials):
@@ -478,7 +595,7 @@ class _BoardTransport:
         # absence of a previously attempted provider create.
         for page in range(1, 10001):
             query = ("state=all&" if self.issues else "") + f"per_page=100&page={page}"
-            items = _api("GET", self.endpoint + "?" + query, credentials=credentials)
+            items = self.api("GET", self.endpoint + "?" + query, credentials=credentials)
             if not isinstance(items, list) or len(items) > 100:
                 raise ValueError("GitHub board lookup returned a malformed page")
             for item in items:
@@ -563,6 +680,77 @@ class _BoardTransport:
         return self._readback(known_id, spec, attempt_id, credentials)
 
 
+class _GhCliTransport(_BoardTransport):
+    """Board transport over the host's authenticated ``gh`` CLI.
+
+    A GitHub App broker host holds no raw token: its ``gh`` mints a short-lived
+    installation token per call and serves only a read-only ``gh api`` GET and
+    ``gh issue ...``. Posting therefore prints a permalink that IS the provider
+    identity, and readback uses the comments list endpoint the broker permits.
+    """
+
+    def __init__(self, repo, endpoint, payload, marker, *, issues):
+        super().__init__(repo, endpoint, payload, marker, issues=issues, api=_gh_api)
+
+    def _item(self, native):
+        """The one provider object for this native id, or a refusal."""
+        if not isinstance(native, str) or not re.fullmatch(r"[1-9][0-9]*", native):
+            raise SendError("confirmation")
+        if self.issues:
+            return _gh_api("GET", self.repository_url.removeprefix("https://api.github.com")
+                           + "/issues/" + native)
+        # The broker permits this list endpoint; a short page ends the scan.
+        for page in range(1, 10001):
+            items = _gh_api("GET", f"{self.endpoint}?per_page=100&page={page}")
+            if not isinstance(items, list) or len(items) > 100:
+                raise ValueError("GitHub board lookup returned a malformed page")
+            for item in items:
+                if isinstance(item, dict) and item.get("id") == int(native):
+                    return item
+            if len(items) < 100:
+                break
+        raise SendError("confirmation")
+
+    def _readback(self, native, spec, attempt_id, credentials):
+        actual, url = self._identity(self._item(native), spec)
+        if actual != native:
+            raise SendError("confirmation")
+        return Confirmation(spec.operation_id, spec.binding_digest, attempt_id, actual, url)
+
+    def send(self, spec, attempt_id, payload, credentials, *, follow_redirects):
+        if follow_redirects:
+            raise SendError("redirect")
+        # No retry even for a refusal; it may still have created the item. The
+        # printed permalink is the identity, and readback must still confirm it.
+        # safe_send passes the serialized request bytes; the decoded payload is
+        # the same immutable request this transport was built from.
+        if self.issues:
+            arguments, pattern, requested = (
+                ["issue", "create", "--repo", self.repo, "--title", self.payload["title"]],
+                _GH_ISSUE_URL, None)
+            for label in self.payload["labels"]:
+                arguments += ["--label", label]
+        else:
+            requested = self.endpoint.split("/")[-2]
+            arguments, pattern = (
+                ["issue", "comment", requested, "--repo", self.repo], _GH_COMMENT_URL)
+        with _gh_body_file(self.payload["body"]) as path:
+            status, out = _gh_run([*arguments, "--body-file", path])
+        match = pattern.fullmatch(out.strip()) if status == 0 else None
+        if (match is None or match["repo"].lower() != self.repo.lower()
+                or (requested is not None and int(match["number"]) != int(requested))):
+            raise ValueError("GitHub board request could not be verified")
+        return self._readback(match["number"] if self.issues else match["comment"],
+                              spec, attempt_id, credentials)
+
+
+def _board_transport(repo, endpoint, payload, marker, *, issues):
+    """The transport the deployment selected: raw-token REST or broker ``gh``."""
+    if _board_transport_mode() == "gh":
+        return _GhCliTransport(repo, endpoint, payload, marker, issues=issues)
+    return _BoardTransport(repo, endpoint, payload, marker, issues=issues)
+
+
 def _post_effect(name, repo, endpoint, payload, marker, *, issues, reconcile=False):
     path, poster = _board_binding()
     store = SQLiteStore(path)
@@ -572,7 +760,7 @@ def _post_effect(name, repo, endpoint, payload, marker, *, issues, reconcile=Fal
     data = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("ascii")
     destination = Destination("github", endpoint, poster, poster)
     spec = SendSpec(marker, repo, marker, destination, content_digest(data), marker)
-    transport = _BoardTransport(repo, endpoint, payload, marker, issues=issues)
+    transport = _board_transport(repo, endpoint, payload, marker, issues=issues)
     def binding_matches():
         return _board_binding() == (path, poster)
 
@@ -877,9 +1065,10 @@ class _BoardRouter:
         # Fresh reader per observation: never make a routing decision from a
         # memoized pre-mutation count or link. Use the same verified account
         # and fixed HTTPS authority as the native write adapter.
+        api = _gh_api if _board_transport_mode() == "gh" else _api
         return ConditionalBoardReader(
-            lambda endpoint, etag: FetchResult(200, None, _api("GET", endpoint,
-                                                             credentials=credentials)),
+            lambda endpoint, etag: FetchResult(200, None, api("GET", endpoint,
+                                                              credentials=credentials)),
             scope="board-writer", cache_dir=None)
 
     def _native(self, issue):
@@ -1111,9 +1300,8 @@ class _BoardRouter:
             raise ValueError("continuation link outcome unknown; inspect before retry")
         self.store.publish(("segment", key, dict(metadata, link=dict(link, state="attempted"))))
         endpoint = _repository(self.repo) + "/" + str(predecessor)
-        payload = json.dumps({"body": desired}, ensure_ascii=True).encode("ascii")
         try:
-            _api("PATCH", endpoint, payload, credentials=creds)
+            _board_edit_issue(endpoint, desired, creds)
         except ValueError:
             pass  # The exact readback, not a PATCH acknowledgement, decides.
         observed = self._reader(creds).get_issue(self.repo, predecessor)
