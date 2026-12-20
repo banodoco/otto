@@ -7,9 +7,18 @@ admitted only when the base is allowlisted, the checks are green, the
 review/Chairman gate is met on the exact head and the lane holds the branch
 lease at the current epoch. Every single miss is proved to refuse, and every
 unreadable input refuses rather than passing, since a pass is never inferred
-from an absent reason.
+from an absent reason. The exported schema and the reader are proved to read the
+same decisions: a deployer validating against ``decision_schema()`` never
+refuses a decision ``verify()`` reads, and never admits one it refuses.
 """
+import json
+import re
 import unittest
+
+try:
+    import jsonschema
+except ImportError:  # the standards cross-check is optional; the reader below always runs
+    jsonschema = None
 
 from otto.broker import (
     ADMITTED,
@@ -62,6 +71,154 @@ def decision(**overrides):
         else:
             base[key] = value
     return base
+
+
+def _matches_type(value, kind):
+    if kind == "null":
+        return value is None
+    if kind == "boolean":
+        return isinstance(value, bool)
+    if kind == "string":
+        return isinstance(value, str)
+    if kind == "object":
+        return isinstance(value, dict)
+    if kind == "array":
+        return isinstance(value, list)
+    if kind == "integer":
+        return isinstance(value, int) and not isinstance(value, bool)
+    raise AssertionError("unsupported schema type " + repr(kind))
+
+
+#: The JSON Schema keywords ``decision_schema()`` uses. An unknown keyword raises
+#: rather than passing, so the contract cannot grow silently past this reader.
+_SCHEMA_KEYWORDS = frozenset({"$schema", "title", "type", "additionalProperties", "required",
+                              "properties", "const", "enum", "pattern", "items", "minItems",
+                              "uniqueItems", "minimum"})
+
+
+def schema_admits(schema, value):
+    """JSON Schema 2020-12 semantics for exactly the keywords ``decision_schema()`` uses.
+
+    ``pattern`` is an *unanchored* ECMA-262 search — the defect this reader
+    exists to catch, since a pattern written without ``^...$`` admits a
+    valid-looking substring inside a longer string the reader refuses. ``$``
+    keeps Python's before-a-trailing-newline relaxation, so a pattern is, if
+    anything, looser here than it reads.
+    """
+    unknown = set(schema) - _SCHEMA_KEYWORDS
+    if unknown:
+        raise AssertionError("unsupported schema keyword(s): " + ", ".join(sorted(unknown)))
+    if "const" in schema and value != schema["const"]:
+        return False
+    if "enum" in schema and value not in schema["enum"]:
+        return False
+    if "type" in schema:
+        kinds = schema["type"] if isinstance(schema["type"], list) else [schema["type"]]
+        if not any(_matches_type(value, kind) for kind in kinds):
+            return False
+    if isinstance(value, str) and "pattern" in schema:
+        return re.search(schema["pattern"], value) is not None
+    if isinstance(value, bool):
+        return True
+    if isinstance(value, (int, float)):
+        return "minimum" not in schema or value >= schema["minimum"]
+    if isinstance(value, list):
+        if len(value) < schema.get("minItems", 0):
+            return False
+        if schema.get("uniqueItems") and len(value) != len({json.dumps(v) for v in value}):
+            return False
+        return "items" not in schema or all(schema_admits(schema["items"], v) for v in value)
+    if isinstance(value, dict):
+        if any(key not in value for key in schema.get("required", ())):
+            return False
+        properties = schema.get("properties", {})
+        for key, item in value.items():
+            if key in properties:
+                if not schema_admits(properties[key], item):
+                    return False
+            elif schema.get("additionalProperties") is False:
+                return False
+    return True
+
+
+def _schema_patterns(node, path="/"):
+    """Every ``pattern`` in a schema with its path, for the anchoring sweep."""
+    found = []
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key == "pattern" and isinstance(value, str):
+                found.append((f"{path}/{key}", value))
+            else:
+                found.extend(_schema_patterns(value, f"{path}/{key}"))
+    elif isinstance(node, list):
+        for index, value in enumerate(node):
+            found.extend(_schema_patterns(value, f"{path}/{index}"))
+    return found
+
+
+#: Decisions ``verify`` reads, whether it admits them or refuses them for a
+#: semantic reason, keyed by the one property each case exercises.
+READABLE = {
+    "fully-qualified lead merge": decision(),
+    "worker push with no lease, checks or review": decision(
+        lease=None, checks=None, review=None, request={"role": "worker", "action": PUSH}),
+    "worker draft pull request": decision(
+        request={"role": "worker", "action": OPEN_PULL_REQUEST, "draft": True}),
+    "lead non-draft pull request": decision(request={"action": OPEN_PULL_REQUEST, "draft": False}),
+    "lead merge request": decision(request={"action": REQUEST_MERGE}),
+    "merge over a branch-named base": decision(
+        request={"base": "project/managed-worker-retirement"},
+        allowlist=["project/managed-worker-retirement"]),
+    "base outside the allowlist": decision(allowlist=["release/1"]),
+    "non-green checks": decision(checks={"state": "failure", "total": 3}),
+    "no review gate": decision(review=None),
+    "no lease": decision(lease=None),
+    "another owner's lease": decision(lease={
+        "repository": "banodoco/otto", "base": "main",
+        "owner": "templates/templates-orchestrator", "epoch": 7}),
+    "a superseded epoch": decision(lease={
+        "repository": "banodoco/otto", "base": "main",
+        "owner": "live-improvement-loop/orchestrator", "epoch": 6}),
+}
+
+#: Decisions ``verify`` refuses as unreadable, keyed by the shape each one has.
+UNREADABLE = {
+    "not a mapping": ["nope"],
+    "none": None,
+    "another schema version": {**decision(), "schema": 2},
+    "missing allowlist": {k: v for k, v in decision().items() if k != "allowlist"},
+    "unknown top-level field": {**decision(), "extra": 1},
+    "unknown action": decision(request={"action": "force-push"}),
+    "unknown role": decision(request={"role": "bot"}),
+    "unknown nested field": decision(request={"branch": "main"}),
+    "boolean epoch": {**decision(), "current_epoch": True},
+    "zero epoch": {**decision(), "current_epoch": 0},
+    "blank base": decision(request={"base": "   "}),
+    "repository without an owner": decision(request={"repository": "otto"}),
+    "repository with a space": decision(request={"repository": "bad repo a/b"}),
+    "short commit": decision(request={"commit": "deadbeef"}),
+    "commit with padding": decision(request={"commit": "Z" * 4 + "a" * 40 + "Z"}),
+    "draft that is not a boolean": decision(request={"draft": "yes"}),
+    "allowlist that is not a list": {**decision(), "allowlist": "main"},
+    "empty allowlist": {**decision(), "allowlist": []},
+    "duplicate allowlist entry": {**decision(), "allowlist": ["main", "main"]},
+    "owner without a slash": decision(lease={
+        "repository": "banodoco/otto", "base": "main", "owner": "solo", "epoch": 7}),
+    "owner with two slashes": decision(lease={
+        "repository": "banodoco/otto", "base": "main", "owner": "a/b/c", "epoch": 7}),
+    "lease repository without an owner": decision(lease={
+        "repository": "not-a-repo", "base": "main",
+        "owner": "live-improvement-loop/orchestrator", "epoch": 7}),
+    "lease epoch that is a string": decision(lease={
+        "repository": "banodoco/otto", "base": "main",
+        "owner": "live-improvement-loop/orchestrator", "epoch": "7"}),
+    "lane carrying a separator": decision(request={"lane": "a/b"}),
+    "job carrying a separator": decision(request={"job": "b/c"}),
+    "empty failing name": decision(checks={"state": "success", "total": 3, "failing": [""]}),
+    "padded failing name": decision(checks={"state": "success", "total": 3, "failing": ["  "]}),
+    "reviewer with whitespace": decision(
+        review={"gate": "met", "reviewer": " r", "commit": COMMIT}),
+}
 
 
 class AdmittedTests(unittest.TestCase):
@@ -250,6 +407,66 @@ class ContractSurfaceTests(unittest.TestCase):
         self.assertEqual(schema["properties"]["decided_by"], {"const": "broker"})
         self.assertEqual(schema["properties"]["schema"], {"const": 1})
         self.assertIn("request", schema["required"])
+
+
+class ExportedSchemaTests(unittest.TestCase):
+    """The exported schema and ``verify`` read the same decisions."""
+
+    def test_a_readable_decision_is_never_rejected_by_the_schema(self):
+        for label, payload in READABLE.items():
+            with self.subTest(case=label):
+                self.assertNotEqual(verify(payload)["reason"], UNREADABLE_DECISION, label)
+                self.assertTrue(schema_admits(decision_schema(), payload), label)
+
+    def test_an_unreadable_decision_is_rejected_by_the_schema(self):
+        for label, payload in UNREADABLE.items():
+            with self.subTest(case=label):
+                self.assertEqual(verify(payload)["reason"], UNREADABLE_DECISION, label)
+                self.assertFalse(schema_admits(decision_schema(), payload), label)
+
+    def test_every_pattern_in_the_exported_schema_is_anchored(self):
+        for path, pattern in _schema_patterns(decision_schema()):
+            with self.subTest(path=path):
+                self.assertTrue(pattern.startswith("^") and pattern.endswith("$"), pattern)
+
+    def test_every_nullable_section_admits_null(self):
+        properties = decision_schema()["properties"]
+        for section in ("lease", "checks", "review"):
+            with self.subTest(section=section):
+                self.assertEqual(properties[section]["type"], ["object", "null"])
+
+
+class CustodyOwnerTests(unittest.TestCase):
+    def test_lane_and_job_are_slash_free_segments(self):
+        # `lane/job` is the branch lease key: a `/` inside either token lets two
+        # distinct requests spell one owner string and collide on one lease.
+        for lane, job in (("a/b", "c"), ("a", "b/c"), ("a/b", "c/d"),
+                          ("/a", "b"), ("a/", "b"), ("a", "/b")):
+            with self.subTest(lane=lane, job=job):
+                with self.assertRaises(BrokerError):
+                    CustodyRequest("banodoco/otto", "main", "w", "worker", "push", lane, job)
+                self.assertEqual(verify(decision(request={"lane": lane, "job": job}))["reason"],
+                                 UNREADABLE_DECISION)
+
+    def test_a_well_formed_lane_job_owner_still_reads(self):
+        request = CustodyRequest("banodoco/otto", "main", "otto-lead", "lead", "merge",
+                                 "live-improvement-loop", "orchestrator")
+        self.assertEqual(request.owner, "live-improvement-loop/orchestrator")
+        self.assertTrue(verify(decision())["ok"])
+
+
+@unittest.skipUnless(jsonschema, "jsonschema is not installed")
+class ReferenceValidatorTests(unittest.TestCase):
+    """Cross-check the reader above against a standards JSON Schema validator."""
+
+    def test_a_standards_validator_reads_the_schema_as_the_reader_does(self):
+        schema = decision_schema()
+        validator = jsonschema.Draft202012Validator(schema)
+        for label, payload in {**READABLE, **UNREADABLE}.items():
+            with self.subTest(case=label):
+                expected = verify(payload)["reason"] != UNREADABLE_DECISION
+                self.assertEqual(validator.is_valid(payload), expected, label)
+                self.assertEqual(validator.is_valid(payload), schema_admits(schema, payload))
 
 
 if __name__ == "__main__":

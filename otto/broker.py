@@ -16,8 +16,8 @@ Custody is fail-closed on four invariants:
   refused for a worker, while a Lead may open a pull request and request a merge.
 * **A merge meets all four together** (c). The base branch is allowlisted, the
   checks are green, the required review/Chairman gate is met on the exact head
-  commit, and the lane holds the branch lease keyed by its ``lane/job`` owner -
-  and any single miss refuses.
+  commit, and the lane holds the branch lease keyed by its ``lane/job`` owner
+  (two slash-free tokens) - and any single miss refuses.
 * **A superseded epoch refuses** (d). The lease must name the branch's current
   ``epoch``, so a stale holder cannot merge.
 
@@ -118,11 +118,25 @@ class BrokerError(ValueError):
     """An identity, a lease or a request that cannot be trusted is refused."""
 
 
-def _lane_job(value, path):
-    """A custody owner is exactly ``lane/job``: two nonempty, slash-free tokens."""
+def _segment(value, path):
+    """A ``lane`` or ``job`` token: nonempty, and never a ``/`` separator.
+
+    The owner string is ``lane "/" job``, so a ``/`` inside either token would
+    let two distinct requests spell one owner and collide on one branch lease.
+    """
     token(value, path)
-    if value.count("/") != 1 or not all(value.split("/")):
+    if "/" in value:
+        raise FormError(path, "expected a slash-free lane or job token")
+    return value
+
+
+def _lane_job(value, path):
+    """A custody owner is exactly ``lane/job``: two slash-free tokens."""
+    if not isinstance(value, str) or value.count("/") != 1:
         raise FormError(path, "expected lane/job")
+    lane, job = value.split("/")
+    _segment(lane, f"{path}/lane")
+    _segment(job, f"{path}/job")
     return value
 
 
@@ -132,7 +146,8 @@ def _owner(lane, job):
 
 
 _REQUEST = obj({"repository": repository, "base": token, "actor": token,
-                "role": enum(*ROLES), "action": enum(*ACTIONS), "lane": token, "job": token},
+                "role": enum(*ROLES), "action": enum(*ACTIONS),
+                "lane": _segment, "job": _segment},
                {"head": token, "commit": sha, "draft": boolean})
 _LEASE = obj({"repository": repository, "base": token, "owner": _lane_job, "epoch": positive})
 _CHECKS = obj({"state": enum(GREEN, "failure", "pending"), "total": positive},
@@ -205,27 +220,60 @@ class CustodyRequest:
         return payload
 
 
+#: The JSON-Schema patterns for the decision document, one per wire form the
+#: readers above accept. JSON Schema's ``pattern`` is an *unanchored* search, so
+#: every pattern carries explicit ``^...$`` anchors: a bare ``[a-f0-9]{40}``
+#: matches inside a longer string this module refuses.
+_REPOSITORY_PATTERN = r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+_SHA_PATTERN = r"^[a-f0-9]{40}$"
+_TOKEN_PATTERN = r"^\S+$"
+_SEGMENT_PATTERN = r"^[^\s/]+$"
+_OWNER_PATTERN = r"^[^\s/]+/[^\s/]+$"
+_TEXT_PATTERN = r"^\S(?:[\s\S]*\S)?$"
+
+
 def decision_schema() -> dict:
     """The JSON schema of the decision document ``verify`` reads, as data.
 
     The schema is the contract the owner-gated AWS broker is deployed from: it
     is exported so a caller can validate a decision against the same shape this
-    module enforces, without importing the reader.
+    module enforces, without importing the reader. Every ``pattern`` is anchored
+    and every section ``_DECISION`` makes nullable admits ``null``, so the schema
+    never refuses a decision this module reads. Its one looseness is JSON
+    Schema's own: an ``integer`` admits an integral float (``1.0``) that
+    ``positive`` refuses, so the schema is at most as strict as the reader and
+    never stricter.
     """
     request = {"type": "object", "additionalProperties": False,
                "required": ["repository", "base", "actor", "role", "action", "lane", "job"],
                "properties": {
-                   "repository": {"type": "string",
-                                  "pattern": r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"},
-                   "base": {"type": "string"},
-                   "actor": {"type": "string"},
+                   "repository": {"type": "string", "pattern": _REPOSITORY_PATTERN},
+                   "base": {"type": "string", "pattern": _TOKEN_PATTERN},
+                   "actor": {"type": "string", "pattern": _TOKEN_PATTERN},
                    "role": {"enum": list(ROLES)},
                    "action": {"enum": list(ACTIONS)},
-                   "lane": {"type": "string"},
-                   "job": {"type": "string"},
-                   "head": {"type": "string"},
-                   "commit": {"type": "string", "pattern": r"[a-f0-9]{40}"},
+                   "lane": {"type": "string", "pattern": _SEGMENT_PATTERN},
+                   "job": {"type": "string", "pattern": _SEGMENT_PATTERN},
+                   "head": {"type": "string", "pattern": _TOKEN_PATTERN},
+                   "commit": {"type": "string", "pattern": _SHA_PATTERN},
                    "draft": {"type": "boolean"}}}
+    lease = {"type": ["object", "null"], "additionalProperties": False,
+             "required": ["repository", "base", "owner", "epoch"],
+             "properties": {"repository": {"type": "string", "pattern": _REPOSITORY_PATTERN},
+                            "base": {"type": "string", "pattern": _TOKEN_PATTERN},
+                            "owner": {"type": "string", "pattern": _OWNER_PATTERN},
+                            "epoch": {"type": "integer", "minimum": 1}}}
+    checks = {"type": ["object", "null"], "additionalProperties": False,
+              "required": ["state", "total"],
+              "properties": {"state": {"enum": [GREEN, "failure", "pending"]},
+                             "total": {"type": "integer", "minimum": 1},
+                             "failing": {"type": "array",
+                                         "items": {"type": "string", "pattern": _TEXT_PATTERN}}}}
+    review = {"type": ["object", "null"], "additionalProperties": False,
+              "required": ["gate", "reviewer", "commit"],
+              "properties": {"gate": {"enum": ["met", "refused", "pending"]},
+                             "reviewer": {"type": "string", "pattern": _TOKEN_PATTERN},
+                             "commit": {"type": "string", "pattern": _SHA_PATTERN}}}
     return {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "title": "otto-broker-custody-decision",
@@ -238,23 +286,10 @@ def decision_schema() -> dict:
             "request": request,
             "current_epoch": {"type": "integer", "minimum": 1},
             "allowlist": {"type": "array", "minItems": 1, "uniqueItems": True,
-                          "items": {"type": "string"}},
-            "lease": {"type": "object", "additionalProperties": False,
-                      "required": ["repository", "base", "owner", "epoch"],
-                      "properties": {"repository": {"type": "string"},
-                                     "base": {"type": "string"},
-                                     "owner": {"type": "string", "pattern": r"[^\s/]+/[^\s/]+"},
-                                     "epoch": {"type": "integer", "minimum": 1}}},
-            "checks": {"type": "object", "additionalProperties": False,
-                       "required": ["state", "total"],
-                       "properties": {"state": {"enum": [GREEN, "failure", "pending"]},
-                                      "total": {"type": "integer", "minimum": 1},
-                                      "failing": {"type": "array", "items": {"type": "string"}}}},
-            "review": {"type": "object", "additionalProperties": False,
-                       "required": ["gate", "reviewer", "commit"],
-                       "properties": {"gate": {"enum": ["met", "refused", "pending"]},
-                                      "reviewer": {"type": "string"},
-                                      "commit": {"type": "string", "pattern": r"[a-f0-9]{40}"}}}}}
+                          "items": {"type": "string", "pattern": _TOKEN_PATTERN}},
+            "lease": lease,
+            "checks": checks,
+            "review": review}}
 
 
 def _refused(reason: str, detail: str, request=None) -> dict:
