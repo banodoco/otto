@@ -1,4 +1,4 @@
-"""``otto.runtime.schedules`` — derive the fleet wake slot table from the lane briefs.
+"""``otto.runtime.schedules`` — derive the fleet wake slots and assignment routes from briefs.
 
 Core, workspace-neutral and read-only. The cadence authority is already landed and
 already exactly one: :func:`otto.hosts.schedule.plan_schedule` selects exactly one
@@ -23,6 +23,9 @@ declares its wake by carrying **exactly one** fenced block whose info string is
     scope = "lane:live-improvement-loop"
     resource_policy = "offline-only"
     check_in = "3h"                   # optional; else the caller's declared default
+    board = "banodoco/otto#590"       # optional; a route's assignment→board link
+    trusted = ["peteromallet"]        # optional; the wake trust set (author logins)
+    wake = true                       # optional; false reads the board but never wakes
     ```
 
 Liveness is bound to the brief's **canonical Markdown state**, never to a second
@@ -57,6 +60,16 @@ a canonical/block state disagreement, or a duplicate ``(binding_id, generation)`
 is *unreadable or ambiguous*, and makes the whole projection empty: no slot is ever
 manufactured from a guess. The module authors no schedule, installs nothing, reads
 no host and calls no model. Standard library only (Python 3.11+).
+
+``derive_routes`` projects the **same** block to the assignment's reachability: the
+mailbox (``session``), the trust set (``trusted``) and wake eligibility (``wake``),
+plus the assignment→board link (``board``, ``owner/repo#N``). A route exists iff the
+brief's canonical state is running **and** it declares a board, so the three route keys
+are optional in the block but a running brief that declares no ``board`` is a scheduled
+slot, not a route. Eligibility is the Git state alone: a paused, done or retired brief
+yields no route whether its issue is closed or reopened, so a reopened issue can never
+resurrect a retired assignment. A route names a role, never a machine — its ``session``
+is a mailbox label and an EC2 instance id is refused.
 """
 
 from __future__ import annotations
@@ -81,9 +94,10 @@ OPT_OUT = "none"
 REQUIRED_FIELDS = ("role", "run", "binding_id", "generation", "session",
                    "timezone", "due_minutes", "scope", "resource_policy")
 
-#: The complete ``otto-schedule`` key set; the required fields plus the three
-#: optional ones. Any other key is a schema error, never a forward-compatible extra.
-OPTIONAL_FIELDS = ("state", "check_in", "schedule")
+#: The complete ``otto-schedule`` key set — the required fields plus the optional ones
+#: (``state``, ``check_in``, ``schedule`` for the slot; ``board``, ``trusted``, ``wake``
+#: for the route). Any other key is a schema error, never a forward-compatible extra.
+OPTIONAL_FIELDS = ("state", "check_in", "schedule", "board", "trusted", "wake")
 ALLOWED_FIELDS = frozenset(REQUIRED_FIELDS) | frozenset(OPTIONAL_FIELDS)
 
 _OPEN = re.compile(r"^[ \t]*```" + re.escape(BLOCK_INFO) + r"[ \t]*$")
@@ -93,12 +107,23 @@ _CLOSE = re.compile(r"^[ \t]*```[ \t]*$")
 _STATE_HEADER = re.compile(r"^[ \t]*(?:\*\*State:\*\*|State:)[ \t]*(\S.*?)[ \t]*$",
                            re.MULTILINE)
 
+#: A route's board link — ``owner/repo#N``, the assignment's canonical (root) board.
+_BOARD = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+#[1-9][0-9]*$")
+
+#: An EC2 instance id — a route names a role, never one machine, so this is refused.
+_INSTANCE_ID = re.compile(r"^i-[0-9a-f]{8}(?:[0-9a-f]{9})?$")
+
 _MISSING = object()
 
 
 def empty_table() -> dict:
     """An empty, well-formed projection — what every unreadable input yields."""
     return {"version": 1, "slots": []}
+
+
+def empty_routes() -> dict:
+    """An empty, well-formed route projection — what every unreadable input yields."""
+    return {"version": 1, "routes": []}
 
 
 def _blocks(text: str) -> list[str]:
@@ -211,6 +236,33 @@ def _row(source: str, data: dict, default_check_in: str) -> dict:
     }
 
 
+def _declaration(text: str) -> dict | None:
+    """The parsed, schema-checked ``otto-schedule`` declaration of one brief.
+
+    ``None`` when the brief declares no block or opts out with ``schedule = "none"``;
+    a ``dict`` for a running declaration; ``ValueError`` for an unreadable or
+    ambiguous one (an unclosed or duplicated fence, unparseable TOML, an unknown key,
+    a non-opt-out ``schedule`` value, or a missing/malformed/contradicting state).
+    """
+    block = _block(text)
+    if block is None:
+        return None
+    try:
+        data = tomllib.loads(block)
+    except Exception as exc:  # noqa: BLE001 — an unreadable declaration is not a guess
+        raise ValueError("unparseable otto-schedule declaration") from exc
+    if not isinstance(data, dict):
+        raise ValueError("an otto-schedule block must be a TOML table")
+    unknown = set(data) - ALLOWED_FIELDS
+    if unknown:
+        raise ValueError(f"unknown otto-schedule key(s): {sorted(unknown)}")
+    if "schedule" in data and data["schedule"] != OPT_OUT:
+        raise ValueError("schedule is only ever the opt-out word 'none'")
+    if data.get("schedule") == OPT_OUT or not _running(text, data):
+        return None
+    return data
+
+
 def derive_slots(briefs: Iterable[tuple[str, str]], *, default_check_in: str) -> dict:
     """Derive HB-3's slot table from ``(source, text)`` lane-brief pairs.
 
@@ -224,27 +276,12 @@ def derive_slots(briefs: Iterable[tuple[str, str]], *, default_check_in: str) ->
     seen: set[tuple[object, object]] = set()
     for source, text in briefs:
         try:
-            block = _block(text)
+            data = _declaration(text)
         except ValueError:
             return empty_table()
-        if block is None:
+        if data is None:
             continue
         try:
-            data = tomllib.loads(block)
-        except Exception:  # noqa: BLE001 — an unreadable declaration is not a guess
-            return empty_table()
-        if not isinstance(data, dict):
-            return empty_table()
-        try:
-            unknown = set(data) - ALLOWED_FIELDS
-            if unknown:
-                raise ValueError(f"unknown otto-schedule key(s): {sorted(unknown)}")
-            if "schedule" in data and data["schedule"] != OPT_OUT:
-                raise ValueError("schedule is only ever the opt-out word 'none'")
-            if data.get("schedule") == OPT_OUT:
-                continue
-            if not _running(text, data):
-                continue
             row = _row(str(source), data, default_check_in)
         except ValueError:
             return empty_table()
@@ -257,6 +294,80 @@ def derive_slots(briefs: Iterable[tuple[str, str]], *, default_check_in: str) ->
     rows.sort(key=lambda row: (row["run"], row["role"], row["binding_id"],
                                row["generation"], row["session"]))
     return {"version": 1, "slots": rows}
+
+
+def _mailbox(data: dict) -> str:
+    """A route's mailbox label — never an EC2 instance id (a route names a role)."""
+    label = _text(data, "session")
+    if _INSTANCE_ID.match(label):
+        raise ValueError("a route's session is a mailbox label, never one machine")
+    return label
+
+
+def _board(value: object) -> str:
+    if not isinstance(value, str) or not _BOARD.match(value):
+        raise ValueError("board must be an 'owner/repo#N' link")
+    return value
+
+
+def _trusted(value: object) -> list[str]:
+    if not isinstance(value, list) or any(
+            not isinstance(author, str) or not author or author != author.strip()
+            for author in value):
+        raise ValueError("trusted must be a list of nonempty exact author logins")
+    return list(value)
+
+
+def _wake(value: object) -> bool:
+    if value is not _MISSING and type(value) is not bool:
+        raise ValueError("wake must be a boolean")
+    return True if value is _MISSING else value
+
+
+def _route(source: str, data: dict, default_check_in: str) -> dict:
+    """One assignment route from one parsed declaration, or raise (never guess)."""
+    route = _row(source, data, default_check_in)
+    route["session"] = _mailbox(data)
+    route["board"] = _board(data.get("board"))
+    route["trusted"] = _trusted(data.get("trusted", []))
+    route["wake"] = _wake(data.get("wake", _MISSING))
+    return route
+
+
+def derive_routes(briefs: Iterable[tuple[str, str]], *, default_check_in: str) -> dict:
+    """Derive the assignment route table from ``(source, text)`` lane-brief pairs.
+
+    A route is one running brief's assignment identity, keyed by
+    ``binding_id``+``generation``, plus its reachability read from the same single
+    ``otto-schedule`` block: the mailbox (``session``), the trust set (``trusted``)
+    and wake eligibility (``wake``), and the assignment→board link (``board``). A
+    running brief that declares no ``board`` is a scheduled slot, not a route. The
+    result is ``{"version": 1, "routes": [...]}``, deterministically ordered by
+    ``(run, role, binding_id, generation, session)``. Eligibility is the brief's
+    canonical state alone, so a retired brief yields no route whatever its issue says.
+    """
+    routes: list[dict] = []
+    seen: set[tuple[object, object]] = set()
+    for source, text in briefs:
+        try:
+            data = _declaration(text)
+        except ValueError:
+            return empty_routes()
+        if data is None or "board" not in data:
+            continue
+        try:
+            route = _route(str(source), data, default_check_in)
+        except ValueError:
+            return empty_routes()
+        key = (route["binding_id"], route["generation"])
+        if key in seen:
+            # One binding/generation cannot be resolved by silently taking both.
+            return empty_routes()
+        seen.add(key)
+        routes.append(route)
+    routes.sort(key=lambda route: (route["run"], route["role"], route["binding_id"],
+                                   route["generation"], route["session"]))
+    return {"version": 1, "routes": routes}
 
 
 def read_briefs(paths: Sequence[Path | str]) -> list[tuple[str, str | None]]:
@@ -277,3 +388,12 @@ def derive_from_paths(paths: Sequence[Path | str], *, default_check_in: str) -> 
         return empty_table()
     return derive_slots([(source, text) for source, text in briefs],
                         default_check_in=default_check_in)
+
+
+def derive_routes_from_paths(paths: Sequence[Path | str], *, default_check_in: str) -> dict:
+    """``derive_routes`` over brief paths; a brief that cannot be read is unreadable."""
+    briefs = read_briefs(paths)
+    if any(text is None for _, text in briefs):
+        return empty_routes()
+    return derive_routes([(source, text) for source, text in briefs],
+                         default_check_in=default_check_in)
