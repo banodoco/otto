@@ -264,6 +264,14 @@ class ValidationTests(unittest.TestCase):
         self.submit(minutes=90)
         self.assertEqual(self.recorder.last_payload["minutes"], "90")
 
+    def test_run_owner_is_threaded_when_given_and_omitted_when_absent(self):
+        self.submit(owner="otto-a")
+        self.assertEqual(self.recorder.last_payload["owner"], "otto-a")
+        self.submit()
+        self.assertNotIn("owner", self.recorder.last_payload)
+        with self.assertRaises(fleet.ValidationError):
+            self.submit(owner="Otto_A")
+
 
 class OperationTests(unittest.TestCase):
     def setUp(self):
@@ -278,6 +286,7 @@ class OperationTests(unittest.TestCase):
         self.transport.terminate_host(INSTANCE_ID, INSTANCE_ID)
         self.transport.status(INSTANCE_ID)
         self.transport.ready(INSTANCE_ID)
+        self.transport.extend_host(INSTANCE_ID, 60)
         self.transport.submit_job(instance_id=INSTANCE_ID, prompt="hi", model="X",
                                   minutes=30, workspace="home", tools="on")
         self.transport.poll_result(JOB_ID, INSTANCE_ID, COMMAND_ID)
@@ -286,15 +295,17 @@ class OperationTests(unittest.TestCase):
         payloads = [json.loads(inv.payload) for inv in self.recorder.invocations]
         self.assertEqual([item["action"] for item in payloads], [
             "list", "launch", "start", "stop", "terminate", "status", "ready",
-            "run", "result", "messages", "outputs",
+            "extend", "run", "result", "messages", "outputs",
         ])
         self.assertEqual(payloads[1], {"action": "launch", "name": "otto-a",
                                        "instance_type": "t3.large"})
         self.assertEqual(payloads[4], {"action": "terminate",
                                        "instance_id": INSTANCE_ID,
                                        "confirm": INSTANCE_ID})
-        self.assertEqual(payloads[7]["workspace"], "home")
-        self.assertEqual(payloads[8]["command_id"], COMMAND_ID)
+        self.assertEqual(payloads[7], {"action": "extend", "instance_id": INSTANCE_ID,
+                                       "minutes": "60"})
+        self.assertEqual(payloads[8]["workspace"], "home")
+        self.assertEqual(payloads[9]["command_id"], COMMAND_ID)
 
     def test_launch_refuses_an_unknown_size_or_a_bad_name(self):
         with self.assertRaises(fleet.ValidationError):
@@ -307,6 +318,41 @@ class OperationTests(unittest.TestCase):
     def test_terminate_refuses_a_confirmation_that_does_not_match(self):
         with self.assertRaises(fleet.ValidationError):
             self.transport.terminate_host(INSTANCE_ID, "i-00000000000000000")
+        self.assertEqual(self.recorder.invocations, [])
+
+    def test_owner_is_threaded_when_given_and_omitted_when_absent(self):
+        self.transport.launch_host("otto-a", "t3.large", owner="otto-a")
+        self.assertEqual(self.recorder.last_payload["owner"], "otto-a")
+        self.transport.launch_host("otto-a", "t3.large")
+        self.assertNotIn("owner", self.recorder.last_payload)
+        self.transport.extend_host(INSTANCE_ID, 60, owner="otto-a")
+        self.assertEqual(self.recorder.last_payload["owner"], "otto-a")
+        self.transport.extend_host(INSTANCE_ID, 60)
+        self.assertNotIn("owner", self.recorder.last_payload)
+
+    def test_extend_minutes_are_bounded_to_the_window(self):
+        self.transport.extend_host(INSTANCE_ID, fleet.MIN_MINUTES)
+        self.transport.extend_host(INSTANCE_ID, fleet.MAX_EXTEND_MINUTES)
+        for value in (fleet.MIN_MINUTES - 1, fleet.MAX_EXTEND_MINUTES + 1,
+                      True, 30.0, "30", None):
+            with self.assertRaises(fleet.ValidationError):
+                self.transport.extend_host(INSTANCE_ID, value)
+
+    def test_extend_sends_minutes_as_text_like_the_function_parses_them(self):
+        self.transport.extend_host(INSTANCE_ID, 90)
+        self.assertEqual(self.recorder.last_payload["minutes"], "90")
+
+    def test_a_malformed_owner_is_refused_before_any_request(self):
+        for bad in ("", "Otto_A", "1otto", "otto a", "a" * 41, "-otto", "otto."):
+            with self.subTest(owner=bad):
+                with self.assertRaises(fleet.ValidationError):
+                    self.transport.extend_host(INSTANCE_ID, 60, owner=bad)
+                with self.assertRaises(fleet.ValidationError):
+                    self.transport.launch_host("otto-a", "t3.large", owner=bad)
+
+    def test_extend_refuses_a_malformed_instance_id(self):
+        with self.assertRaises(fleet.ValidationError):
+            self.transport.extend_host("i-1", 60)
         self.assertEqual(self.recorder.invocations, [])
 
 
@@ -408,7 +454,7 @@ class CliTests(unittest.TestCase):
                           if isinstance(a, argparse._SubParsersAction))
         self.assertEqual(set(subparsers.choices), {
             "list", "launch", "start", "stop", "terminate", "status", "ready",
-            "run", "messages", "outputs", "result", "reconcile-branch"})
+            "extend", "run", "messages", "outputs", "result", "reconcile-branch"})
         for argv in (["--help"], *[[name, "--help"] for name in subparsers.choices]):
             with self.assertRaises(SystemExit) as caught:
                 with contextlib.redirect_stdout(io.StringIO()):
@@ -418,13 +464,16 @@ class CliTests(unittest.TestCase):
     def test_each_command_dispatches_to_its_operation(self):
         cases = [
             (["list"], "list", None),
-            (["launch", "--name", "otto-loop-mgr", "--size", "t3.large"], "launch", None),
+            (["launch", "--name", "otto-loop-mgr", "--size", "t3.large",
+              "--owner", "otto-loop-mgr"], "launch", None),
             (["start", "--instance-id", INSTANCE_ID], "start", None),
             (["stop", "--instance-id", INSTANCE_ID], "stop", None),
             (["terminate", "--instance-id", INSTANCE_ID, "--confirm", INSTANCE_ID],
              "terminate", None),
             (["status", "--instance-id", INSTANCE_ID], "status", None),
             (["ready", "--instance-id", INSTANCE_ID], "ready", None),
+            (["extend", "--instance-id", INSTANCE_ID, "--minutes", "60",
+              "--owner", "otto-loop-mgr"], "extend", None),
             (["messages", "--job-id", JOB_ID], "messages", None),
             (["outputs", "--job-id", JOB_ID], "outputs", None),
             (["result", "--job-id", JOB_ID, "--instance-id", INSTANCE_ID, "--command-id", COMMAND_ID],
@@ -449,6 +498,34 @@ class CliTests(unittest.TestCase):
                 self.assertTrue(payload["ok"])
                 self.assertEqual(json.loads(transport._invoker.invocations[-1].payload)["action"],
                                  action)
+
+    def test_extend_and_the_owner_flag_reach_the_request(self):
+        transport = self.transport({"ok": True})
+        code, out, err = self.run_cli(
+            ["extend", "--instance-id", INSTANCE_ID, "--minutes", "60",
+             "--owner", "otto-loop-mgr"], transport=transport)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out)["ok"], True)
+        self.assertEqual(transport._invoker.last_payload, {
+            "action": "extend", "instance_id": INSTANCE_ID,
+            "minutes": "60", "owner": "otto-loop-mgr"})
+        for argv in (
+            ["launch", "--name", "otto-loop-mgr", "--size", "t3.large", "--owner", "otto-loop-mgr"],
+            ["run", "--instance-id", INSTANCE_ID, "--prompt", "hi", "--model", "X",
+             "--minutes", "30", "--workspace", "home", "--owner", "otto-loop-mgr", "--detach"],
+        ):
+            with self.subTest(argv=argv):
+                code, _, err = self.run_cli(argv, transport=transport)
+                self.assertEqual(code, 0, err)
+                self.assertEqual(transport._invoker.last_payload["owner"], "otto-loop-mgr")
+
+    def test_extend_without_owner_omits_it_from_the_request(self):
+        transport = self.transport({"ok": True})
+        code, _, err = self.run_cli(
+            ["extend", "--instance-id", INSTANCE_ID, "--minutes", "60"], transport=transport)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(transport._invoker.last_payload,
+                         {"action": "extend", "instance_id": INSTANCE_ID, "minutes": "60"})
 
     def test_run_detach_returns_the_job_identity(self):
         transport = self.transport({"ok": True, "job_id": JOB_ID, "command_id": COMMAND_ID})
@@ -590,6 +667,11 @@ class CliTests(unittest.TestCase):
             ["run", "--instance-id", INSTANCE_ID, "--prompt", "hi", "--model", "X",
              "--minutes", "30", "--workspace", "home", "--prompt", "   ", "--detach"],
             ["terminate", "--instance-id", INSTANCE_ID, "--confirm", "i-00000000000000000"],
+            ["extend", "--instance-id", INSTANCE_ID, "--minutes", "5"],
+            ["extend", "--instance-id", INSTANCE_ID, "--minutes", "600"],
+            ["extend", "--instance-id", "i-1", "--minutes", "60"],
+            ["extend", "--instance-id", INSTANCE_ID, "--minutes", "60", "--owner", "Bad_Owner"],
+            ["launch", "--name", "otto-loop-mgr", "--size", "t3.large", "--owner", "1bad"],
         ]
         for argv in cases:
             with self.subTest(argv=argv):
