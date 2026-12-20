@@ -112,6 +112,12 @@ EXACT_PIN = re.compile(r"^\d+\.\d+\.\d+$")
 # Digest shape shared with the AW-1 planner.
 DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
 
+# A tool identifies itself by naming itself as a whole token -- not as a
+# substring of another word -- and by carrying a version number. So ``luv
+# 1.0.0``, ``chomp 1.0.0`` and ``uv: command not found`` are refused.
+TOOL_TOKEN_EDGE = r"[0-9A-Za-z_.-]"
+TOOL_VERSION = re.compile(r"\d+\.\d+")
+
 # Where an installation lives inside a home, mirroring the Astrid convention.
 MANAGED_DIR = Path(".astrid/managed")
 MANIFEST_NAME = "profile.json"
@@ -599,29 +605,70 @@ def _check_assignment(
     return []
 
 
+def _identifies(name: str, text: str) -> bool:
+    """Whether ``text`` names ``name`` as a whole token and carries a version.
+
+    A tool that merely contains the name as a substring -- ``luv`` for ``uv``,
+    ``chomp`` for ``omp`` -- or that only echoes an error such as
+    ``uv: command not found`` does not identify itself.
+    """
+
+    pattern = rf"(?<!{TOOL_TOKEN_EDGE}){re.escape(name)}(?!{TOOL_TOKEN_EDGE})"
+    return bool(re.search(pattern, text, re.IGNORECASE)) and bool(TOOL_VERSION.search(text))
+
+
 def preflight_tool(tool: str, *, run: Runner) -> list[Finding]:
     """Run ``<tool> --version`` through ``run`` and require it to identify itself.
 
     ``run`` is injected (``argv`` -> ``(returncode, output)``) so this module
     keeps its offline guarantee and imports no ``subprocess``; it must translate
     a missing or non-executable file -- a zero-byte shim -- into a non-zero
-    returncode rather than raising. Returns every failure; an empty list means
-    the tool ran and named itself.
+    returncode rather than raising. A path is run as given but matched by its
+    basename, so ``/usr/local/bin/uv`` may report ``uv 0.5.1``. Returns every
+    failure; an empty list means the tool ran and named itself.
     """
 
     name = _text(tool)
     if not name:
         return [Finding("tool.unnamed", "tool", "a preflight tool must be named")]
+    base = Path(name).name
+    if not base:
+        return [Finding("tool.unnamed", name, f"'{name}' is not a tool name")]
     try:
-        returncode, output = run([name, "--version"])
-    except OSError as exc:
+        result = run([name, "--version"])
+    except Exception as exc:
         return [Finding("tool.version_failed", name, f"'{name} --version' did not run: {exc}")]
-    text = (output or "").strip()
+    if not isinstance(result, tuple) or len(result) != 2:
+        return [
+            Finding(
+                "tool.version_failed",
+                name,
+                f"'{name} --version' returned {result!r}, expected (returncode, output)",
+            )
+        ]
+    returncode, output = result
+    if type(returncode) is not int:
+        return [
+            Finding(
+                "tool.version_failed",
+                name,
+                f"'{name} --version' returned a non-integer status {returncode!r}",
+            )
+        ]
     if returncode != 0:
         return [Finding("tool.version_failed", name, f"'{name} --version' exited {returncode}")]
+    if not isinstance(output, str):
+        return [
+            Finding(
+                "tool.version_failed",
+                name,
+                f"'{name} --version' returned non-text output {output!r}",
+            )
+        ]
+    text = output.strip()
     if not text:
         return [Finding("tool.version_empty", name, f"'{name} --version' produced no output")]
-    if name.lower() not in text.lower():
+    if not _identifies(base, text):
         return [
             Finding(
                 "tool.version_unidentified",
@@ -635,6 +682,12 @@ def preflight_tool(tool: str, *, run: Runner) -> list[Finding]:
 def preflight_tools(tools: Sequence[str] = DEFAULT_TOOLS, *, run: Runner) -> list[Finding]:
     """Refuse every installed tool whose ``<tool> --version`` does not identify it."""
 
+    if isinstance(tools, (str, bytes)):
+        return [
+            Finding("tool.invalid", "tools", "tools must be a sequence of names, not a string")
+        ]
+    if not tools:
+        return [Finding("tool.none", "tools", "no tools to preflight")]
     findings: list[Finding] = []
     for tool in tools:
         findings.extend(preflight_tool(tool, run=run))
