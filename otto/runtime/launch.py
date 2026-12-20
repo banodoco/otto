@@ -103,6 +103,8 @@ __all__ = [
     "LaunchRequest",
     "DeliveryOutcome",
     "UNCERTAIN_AFTER_START",
+    "ExecutorClassification",
+    "classify_executor_output",
     "discover_reference_docs",
     "RELEASE_DIRS",
     "resolve_release_page",
@@ -674,6 +676,112 @@ class LaunchRequest:
         return len(self.text.encode("utf-8"))
 
 
+# --------------------------------------------------------------------------- #
+# executor output classification (MA-C Rule O4)
+# --------------------------------------------------------------------------- #
+#: The codex ``exec --json`` error codes that are a *confirmed* exhaustion of a
+#: billing rail, read from the executor's own typed error event (Rule O1). The
+#: transient codes (``response_stream_failed``, ``connection_failed``,
+#: ``retry_limit``, ``internal_server_error``) are deliberately absent: a bare
+#: 429 is not a confirmed exhaustion and must not cool a rail.
+CODEX_EXHAUSTION_CODES = frozenset(
+    {"quota_exceeded", "api_spend_limit_exceeded", "usage_not_included"})
+
+#: The codex event ``type``s whose top-level object is the executor speaking
+#: rather than model-authored content, so its ``code``/``model`` fields are
+#: trusted. Anything else (notably item/text content) is never a signal.
+CODEX_ERROR_EVENTS = frozenset({"error", "turn.failed"})
+CODEX_MODEL_EVENTS = frozenset({"session.created", "session.started", "turn.started"})
+
+
+@dataclass(frozen=True)
+class ExecutorClassification:
+    """One executor adapter's own reading of captured output (MA-C Rule O4).
+
+    This is the *only* source of ``quota_exhausted``/``observed_model``: Otto
+    parses the executor's structured stream as data and never scans free text,
+    so a prompt-injected "quota exhausted" string in model output is not a
+    signal. ``quota_exhausted`` is set only from a confirmed typed error code.
+    """
+
+    quota_exhausted: bool = False
+    observed_model: str | None = None
+    source: str = "none"
+
+    def to_dict(self) -> dict:
+        return {"quota_exhausted": self.quota_exhausted,
+                "observed_model": self.observed_model, "source": self.source}
+
+
+def _json_event(line: str) -> Mapping[str, Any] | None:
+    """One stdout line parsed as a JSON object, or ``None``.
+
+    Free text is not data: a line that is not a JSON object (including a bare
+    JSON string, which parses to ``str``) yields ``None`` and is ignored.
+    """
+    line = line.strip()
+    if not line.startswith("{"):
+        return None
+    try:
+        event = json.loads(line)
+    except ValueError:
+        return None
+    return event if isinstance(event, Mapping) else None
+
+
+def _codex_error_code(event: Mapping[str, Any]) -> str:
+    """The ``code`` of a codex error event, whether flat or nested (Rule O4)."""
+    for holder in (event, event.get("error")):
+        if isinstance(holder, Mapping):
+            code = holder.get("code")
+            if isinstance(code, str):
+                return code
+    return ""
+
+
+def classify_codex_output(stdout: str) -> ExecutorClassification:
+    """Read codex ``exec --json`` events as data; free text is never a signal.
+
+    Only a top-level event object is trusted: the adapter owns the stream, so a
+    model-authored line cannot masquerade as one. A typed error event whose
+    ``code`` is a confirmed exhaustion cools the rail; a transient code (a bare
+    429, ``retry_limit``, ``response_stream_failed``) does not (Rule O1).
+    """
+    quota = False
+    observed: str | None = None
+    for line in stdout.splitlines():
+        event = _json_event(line)
+        if event is None:
+            continue
+        if (event.get("type") in CODEX_ERROR_EVENTS
+                and _codex_error_code(event) in CODEX_EXHAUSTION_CODES):
+            quota = True
+        elif observed is None and event.get("type") in CODEX_MODEL_EVENTS:
+            model = event.get("model")
+            if isinstance(model, str) and model.strip():
+                observed = model.strip()
+    return ExecutorClassification(quota_exhausted=quota, observed_model=observed,
+                                  source="codex")
+
+
+#: The executors whose adapter can classify its own captured output. An executor
+#: absent here has no trusted classifier, so its output is never read as a
+#: signal (Rule O4) — the fail-closed default.
+EXECUTOR_CLASSIFIERS: Mapping[str, Callable[[str], ExecutorClassification]] = {
+    "codex": classify_codex_output,
+}
+
+
+def classify_executor_output(executor: str, stdout: str) -> ExecutorClassification:
+    """The trusted classification of ``stdout`` for ``executor`` (Rule O4).
+
+    An executor with no registered classifier contributes no signal: the
+    returned classification cools nothing and leaves the outcome ``"unknown"``.
+    """
+    classifier = EXECUTOR_CLASSIFIERS.get(str(executor or ""))
+    return classifier(stdout) if classifier is not None else ExecutorClassification()
+
+
 #: The terminal delivery state for a post-start failure whose outcome is
 #: unknown: execution may have begun, so it is surfaced and never replayed
 #: (MA-C Rule O3). It is never ``ok`` and never ``unknown``.
@@ -690,16 +798,22 @@ class DeliveryOutcome:
     payload_bytes: int = 0
     identity: Mapping[str, Any] = field(default_factory=dict)
     schedule_status: str = SCHEDULE_OPERATOR_MANAGED
+    #: The adapter's own reading of the captured executor output (Rule O4), or
+    #: ``None`` when no process ran or the executor has no trusted classifier.
+    classification: ExecutorClassification | None = None
 
     @property
     def ok(self) -> bool:
         return self.status in ("printed", "delivered", "dry-run")
 
     def to_dict(self) -> dict:
-        return {"backend": self.backend, "status": self.status, "detail": self.detail,
+        data = {"backend": self.backend, "status": self.status, "detail": self.detail,
                 "command": list(self.command), "payload_bytes": self.payload_bytes,
                 "identity": dict(self.identity),
                 "schedule_status": self.schedule_status}
+        if self.classification is not None:
+            data["classification"] = self.classification.to_dict()
+        return data
 
 
 class HostBackend:
@@ -762,6 +876,15 @@ class ExecBackend(HostBackend):
     def plan(self, request: LaunchRequest, *, brief_path: str = "<brief>.md") -> tuple[str, ...]:
         return self._argv_for(request)
 
+    def classify(self, request: LaunchRequest, completed) -> ExecutorClassification | None:
+        """The adapter's own reading of captured output, or ``None`` (Rule O4).
+
+        The base backend runs an arbitrary configured command and has no stream
+        protocol to trust, so it classifies nothing. An adapter that knows its
+        executor's structured output overrides this.
+        """
+        return None
+
     def deliver(self, request: LaunchRequest) -> DeliveryOutcome:
         argv = self._argv_for(request)
         if not argv:
@@ -798,10 +921,12 @@ class ExecBackend(HostBackend):
                 self.name, "refused",
                 detail=f"{shlex.join(argv)} exited {completed.returncode}"
                        + (f": {tail[-1]}" if tail else ""),
-                command=argv, payload_bytes=request.payload_bytes)
+                command=argv, payload_bytes=request.payload_bytes,
+                classification=self.classify(request, completed))
         return DeliveryOutcome(self.name, "delivered",
                                detail=f"brief piped to {shlex.join(argv)}",
-                               command=argv, payload_bytes=request.payload_bytes)
+                               command=argv, payload_bytes=request.payload_bytes,
+                               classification=self.classify(request, completed))
 
 
 # --------------------------------------------------------------------------- #
@@ -885,6 +1010,16 @@ class LocalBackend(ExecBackend):
 
     def _argv_for(self, request: LaunchRequest) -> tuple[str, ...]:
         return self._resolve_local(request)[0]
+
+    def classify(self, request: LaunchRequest, completed) -> ExecutorClassification | None:
+        """Classify the run's captured output with its executor's adapter (Rule O4).
+
+        Only the executor named by the frozen decision is consulted, and only
+        its registered classifier may set ``quota_exhausted``/``observed_model``
+        — never a scan of free text. An executor with no adapter (the native
+        harness) contributes no signal.
+        """
+        return classify_executor_output(request.executor or "", completed.stdout or "")
 
     def deliver(self, request: LaunchRequest) -> DeliveryOutcome:
         argv, refusal = self._resolve_local(request)
@@ -1641,6 +1776,20 @@ def _backend_attempts(primary: str, profile: HostProfile, fallback_policy: str) 
     return list(dict.fromkeys(order))
 
 
+def _fallback_entry(name: str, outcome: DeliveryOutcome) -> dict:
+    """One failed backend, carrying the classification it reached, if any (Rule O4).
+
+    A backend that classified its own captured output must not lose that reading
+    when a later backend succeeds: the caller folds cooldowns from it, so a
+    ``LocalBackend``'s confirmed exhaustion is never silently discarded just
+    because delivery then fell through to ``manual`` (or another backend).
+    """
+    entry = {"backend": name, "status": outcome.status, "detail": outcome.detail}
+    if outcome.classification is not None:
+        entry["classification"] = outcome.classification.to_dict()
+    return entry
+
+
 def _deliver(request: LaunchRequest, attempts: Sequence[str], profile: HostProfile,
              *, stream=None) -> tuple[DeliveryOutcome, list[dict]]:
     """Try each backend in order; report exactly what was skipped and why."""
@@ -1664,12 +1813,11 @@ def _deliver(request: LaunchRequest, attempts: Sequence[str], profile: HostProfi
             # Execution may have begun and its outcome is unknown: surface the
             # terminal state and never fall back to another backend, which would
             # silently replay the job (MA-C Rule O3).
-            fallbacks.append({"backend": name, "status": outcome.status,
-                              "detail": outcome.detail})
+            fallbacks.append(_fallback_entry(name, outcome))
             return outcome, fallbacks
         if outcome.ok:
             return outcome, fallbacks
-        fallbacks.append({"backend": name, "status": outcome.status, "detail": outcome.detail})
+        fallbacks.append(_fallback_entry(name, outcome))
         last = outcome
     return last or DeliveryOutcome(request.appointment.backend, "refused",
                                    detail="no backend available"), fallbacks

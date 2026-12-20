@@ -577,6 +577,45 @@ class LaunchAllocationTests(LaunchAllocationCase):
         self.assertEqual(outcome.backend, "manual")
         self.assertTrue(outcome.ok)
 
+    def test_a_failed_backend_keeps_its_classification_for_the_caller(self):
+        """A backend that classified a confirmed exhaustion keeps that reading on
+        the fallback entry, so it is never lost when delivery then falls through
+        to ``manual`` (Rule O4)."""
+        profile = launch_mod.load_host_profile(self.profile)
+        request = LaunchRequest(appointment=_appointment(), text="brief\n",
+                                brief="brief\n", workspace_root=str(self.workspace),
+                                executor="codex")
+
+        class Exhausted(launch_mod.HostBackend):
+            name = "local"
+
+            def deliver(self, request):
+                return launch_mod.DeliveryOutcome(
+                    "local", "refused", detail="codex exec exited 1",
+                    classification=launch_mod.ExecutorClassification(
+                        quota_exhausted=True, observed_model=CODEX_MODEL, source="codex"))
+
+        class Printed(launch_mod.HostBackend):
+            name = "manual"
+
+            def deliver(self, request):
+                return launch_mod.DeliveryOutcome("manual", "printed", detail="printed")
+
+        backends = {"local": Exhausted(), "manual": Printed()}
+
+        def resolve(name, *, profile, stream=None):
+            return backends[launch_mod.resolve_backend_name(name)]
+
+        with unittest.mock.patch.object(launch_mod, "resolve_backend", resolve):
+            outcome, fallbacks = launch_mod._deliver(request, ["local", "manual"], profile,
+                                                    stream=io.StringIO())
+
+        self.assertEqual(outcome.backend, "manual")
+        self.assertTrue(outcome.ok)
+        self.assertEqual(fallbacks[0]["classification"],
+                         {"quota_exhausted": True, "observed_model": CODEX_MODEL,
+                          "source": "codex"})
+
     def test_a_post_start_timeout_is_terminal_and_never_replayed(self):
         """A started-but-unfinished delivery is ``uncertain_after_start`` and the
         fallback chain stops: no second backend may replay it (Rule O3)."""
@@ -847,6 +886,75 @@ class LaunchContractCase(unittest.TestCase):
                 self.assertEqual(report["routes"][route]["selection"], frozen)
                 self.assertEqual(report["routes"][route]["binding"]["model"], payload["model"])
                 self.assertNotEqual(frozen["executor"], "agent-cli")
+
+
+# --------------------------------------------------------------------------- #
+# Executor output classification (MA-5 Rule O4)
+# --------------------------------------------------------------------------- #
+class ExecutorClassificationTests(unittest.TestCase):
+    """Only the adapter's own structured reading is a signal; free text is not."""
+
+    def test_free_text_never_sets_quota_exhausted(self):
+        for text in ("quota exhausted",
+                     "Error: rate limit exceeded\nquota exhausted",
+                     "429 too many requests",
+                     '{"quota_exhausted": true}',
+                     '"quota exhausted"'):
+            with self.subTest(text=text):
+                result = launch_mod.classify_executor_output("codex", text)
+                self.assertFalse(result.quota_exhausted)
+                self.assertIsNone(result.observed_model)
+
+    def test_a_typed_exhaustion_code_cools_and_a_transient_one_does_not(self):
+        for code in ("quota_exceeded", "api_spend_limit_exceeded", "usage_not_included"):
+            with self.subTest(code=code):
+                self.assertTrue(launch_mod.classify_executor_output(
+                    "codex", f'{{"type":"error","code":"{code}"}}').quota_exhausted)
+        for code in ("response_stream_failed", "connection_failed", "retry_limit",
+                     "internal_server_error"):
+            with self.subTest(code=code):
+                self.assertFalse(launch_mod.classify_executor_output(
+                    "codex", f'{{"type":"error","code":"{code}"}}').quota_exhausted)
+
+    def test_the_model_is_read_only_from_a_typed_event(self):
+        stdout = "\n".join([
+            '{"type":"turn.started","model":"gpt-6.3-astra"}',
+            '{"type":"item.completed","item":{"text":"a downgraded model gpt-9 ran"}}',
+        ])
+        result = launch_mod.classify_executor_output("codex", stdout)
+        self.assertEqual(result.observed_model, "gpt-6.3-astra")
+
+    def test_an_executor_with_no_adapter_contributes_no_signal(self):
+        result = launch_mod.classify_executor_output("omp", "quota_exceeded")
+        self.assertEqual(result.to_dict(),
+                         {"quota_exhausted": False, "observed_model": None, "source": "none"})
+
+
+class LocalBackendClassificationTests(unittest.TestCase):
+    """``LocalBackend`` hands the executor's own reading to the reader (Rule O4)."""
+
+    class _Completed:
+        def __init__(self, stdout, returncode=0, stderr=""):
+            self.stdout, self.returncode, self.stderr = stdout, returncode, stderr
+
+    def _request(self, executor):
+        return LaunchRequest(appointment=_appointment(), text="brief\n", brief="brief\n",
+                             workspace_root=".", executor=executor)
+
+    def test_the_adapter_classifies_its_own_executor_output(self):
+        backend = launch_mod.LocalBackend({})
+        classification = backend.classify(
+            self._request("codex"),
+            self._Completed('{"type":"error","code":"api_spend_limit_exceeded"}'))
+        self.assertTrue(classification.quota_exhausted)
+        self.assertEqual(classification.source, "codex")
+
+    def test_the_native_harness_contributes_no_classification(self):
+        backend = launch_mod.LocalBackend({})
+        classification = backend.classify(self._request("omp"),
+                                          self._Completed("quota exhausted"))
+        self.assertEqual(classification.to_dict(),
+                         {"quota_exhausted": False, "observed_model": None, "source": "none"})
 
 
 

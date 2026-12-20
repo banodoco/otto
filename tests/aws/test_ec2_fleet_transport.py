@@ -38,6 +38,7 @@ sys.path.insert(0, str(ROOT / "deploy" / "aws"))
 
 from driver import ec2_cli  # noqa: E402  (imported from the deploy tree)
 from driver import ec2_fleet_transport as fleet  # noqa: E402
+from otto.runtime import allocation as allocation_mod  # noqa: E402
 
 LAUNCHER_DIR = ROOT / "deploy" / "aws" / "driver"
 INSTANCE_ID = "i-" + "0123456789abcdef0"
@@ -478,7 +479,8 @@ class CliTests(unittest.TestCase):
                           if isinstance(a, argparse._SubParsersAction))
         self.assertEqual(set(subparsers.choices), {
             "list", "launch", "start", "stop", "terminate", "status", "ready",
-            "extend", "run", "messages", "outputs", "result", "reconcile-branch"})
+            "extend", "run", "collect", "messages", "outputs", "result",
+            "reconcile-branch"})
         for argv in (["--help"], *[[name, "--help"] for name in subparsers.choices]):
             with self.assertRaises(SystemExit) as caught:
                 with contextlib.redirect_stdout(io.StringIO()):
@@ -803,6 +805,83 @@ class SecretHygieneTests(unittest.TestCase):
                           "ec2_parity.py", "ec2_fleet_transport.py",
                           "ec2_task_driver.py", "errors.py", "ledger.py",
                           "model.py", "README.md", "transport.py"})
+
+
+class CollectTests(unittest.TestCase):
+    """MA-5 Rule O2: ``collect`` folds one job's terminal outcome exactly once."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.state = Path(directory.name) / "state.json"
+        home = patch.object(Path, "home", staticmethod(lambda: Path(directory.name)))
+        home.start()
+        self.addCleanup(home.stop)
+
+    def run_cli(self, argv, **kwargs):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = ec2_cli.main(argv, **kwargs)
+        return code, out.getvalue(), err.getvalue()
+
+    def until(self):
+        cooldowns = allocation_mod.load_state(state_path=self.state)["cooldowns"]
+        return cooldowns.get("codex-subscription", {}).get("until")
+
+    def collect(self, output, *, status="Success", job_id=JOB_ID):
+        transport = fleet.Ec2FleetTransport(
+            config(), invoker=Recorder({"ok": True, "status": status, "output": output}))
+        code, out, err = self.run_cli([
+            "collect", "--job-id", job_id, "--instance-id", INSTANCE_ID,
+            "--command-id", COMMAND_ID, "--billing", "codex-subscription",
+            "--requested", "gpt-6.3-astra", "--executor", "codex",
+            "--interval", "0", "--timeout", "0", "--state", str(self.state)],
+            transport=transport)
+        self.assertEqual(code, 0, err)
+        return json.loads(out)
+
+    def test_a_typed_exhaustion_cools_once_and_a_repeat_is_a_no_op(self):
+        first = self.collect('{"type":"error","code":"quota_exceeded"}')
+        self.assertEqual((first["action"], first["collected"]), ("cooldown", True))
+        self.assertEqual(self.until(), first["until"])
+
+        again = self.collect('{"type":"error","code":"quota_exceeded"}')
+        self.assertFalse(again["collected"])
+        self.assertEqual(again["action"], "cooldown")
+        # The cooldown is the first collection's, never extended or re-added.
+        self.assertEqual(self.until(), first["until"])
+
+    def test_free_text_output_cools_nothing(self):
+        result = self.collect("the rail reported: quota exhausted")
+        self.assertEqual(result["action"], "unknown")
+        self.assertEqual(allocation_mod.load_state(state_path=self.state)["cooldowns"], {})
+
+    def test_a_non_terminal_job_collects_nothing(self):
+        result = self.collect("still running", status="InProgress")
+        self.assertFalse(result["collected"])
+        self.assertEqual(result["reason"], "job is not terminal")
+        self.assertEqual(allocation_mod.load_state(state_path=self.state)["cooldowns"], {})
+
+    def test_a_non_utf8_output_file_is_a_refusal_not_a_traceback(self):
+        bad = self.state.parent / "output.bin"
+        bad.write_bytes(b"\xff\xfe\x00\x01")
+        transport = fleet.Ec2FleetTransport(
+            config(), invoker=Recorder({"ok": True, "status": "Success"}))
+        code, out, err = self.run_cli([
+            "collect", "--job-id", JOB_ID, "--instance-id", INSTANCE_ID,
+            "--command-id", COMMAND_ID, "--billing", "codex-subscription",
+            "--requested", "gpt-6.3-astra", "--executor", "codex",
+            "--output-file", str(bad),
+            "--interval", "0", "--timeout", "0", "--state", str(self.state)],
+            transport=transport)
+        self.assertEqual(code, 2, err)
+        self.assertIn("cannot read captured output", err)
+
+    def test_the_first_non_empty_capture_wins(self):
+        self.assertEqual(
+            ec2_cli._captured_output({"stdout": "", "output": "x", "messages": "y"}), "x")
+        self.assertEqual(ec2_cli._captured_output({"stdout": "", "output": ""}), "")
+        self.assertEqual(ec2_cli._captured_output({"messages": "m"}), "m")
 
 
 if __name__ == "__main__":
