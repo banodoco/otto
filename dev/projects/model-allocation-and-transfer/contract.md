@@ -18,7 +18,7 @@ Everything below is *data and invariants over the code Otto already ships*, name
 
 ## Versioned schema
 
-Four documents are fixed here. The **canonical route binding** is frozen and unversioned — its 10-key shape is its oracle. The other three — the **frozen admission envelope**, the **managed permit envelope** and the **outcome record** — each carry an integer version, and a reader refuses a version it does not know rather than guessing. A document that omits its `version` key is version 1 by the convention below, so the `version` fields `MA-4`/`MA-5` add are strictly additive and never change an existing document's meaning.
+Four documents are fixed here. The **canonical route binding** is frozen and unversioned — its 10-key shape is its oracle. The other three — the **frozen admission envelope**, the **managed permit envelope** and the **outcome record** — each carry an integer version, and a reader refuses a version it does not know rather than guessing. A document that omits its `version` key is version 1 by the convention below — **with one carve-out: the legacy two-key permit** `{"routing_sha256", "managed_profile"}` (Rule P2) carrying no `version` key is the **pre-contract permit form**, *not* a version-1 managed permit; it is read by the legacy oracle and is never upgraded by inference. Apart from that carve-out, the `version` fields `MA-4`/`MA-5` add are strictly additive and never change an existing document's meaning.
 
 | Contract | Version constant | Carried by | Added by |
 | --- | --- | --- | --- |
@@ -90,9 +90,26 @@ Four documents are fixed here. The **canonical route binding** is frozen and unv
 
 **Rule P2 (legacy oracle unchanged; key off `version`, not `allocation_sha256`).** A permit with **no `version` key** — the two-key `permit_fragment(profile)` output `{"routing_sha256", "managed_profile"}` — is a legacy permit: it must match the existing `tests/test_fleet_models.py` oracle exactly and must **never** consult a sidecar that was added later. The verifier therefore keys off the presence of the **`version`** key, not `allocation_sha256`: the allocation-aware builder always writes `allocation_sha256` (its value is `null` when the workspace has no sidecar), so `allocation_sha256` presence cannot distinguish the two shapes. Legacy is never upgraded by inference.
 
-**Rule P3 (fail closed on drift).** An allocation-aware permit is refused, with no reselection, when any of: `routing_sha256` mismatches the present routing document; `allocation_sha256` mismatches a present sidecar; `allocation_sha256` is `null` (no sidecar at admission) while a sidecar is present now; the recomputed `decision_sha256` differs from the carried one (Rule P4); the frozen `selection.target` differs from the executing target (`launch._allocation_target`); the `version` is unknown. The refusal is raised at the permit verifier (`MA-4`), never by quiet fall-back to canonical.
+**Rule P3 (fail closed on drift; all four sidecar quadrants, cross-field agreement, outer-field shape).** An allocation-aware permit is refused, with no reselection, when **any** of:
 
-**Rule P4 (tamper check is a recomputed digest, not field equality).** `routing_sha256`/`allocation_sha256` hash the *source documents*, so they cannot detect a tampered *decision*. The frozen `binding` and `selection` are therefore carried verbatim in the permit and bound by `decision_sha256` — the SHA-256 of the canonical JSON serialization `{"binding": …, "selection": …}` (UTF-8, `sort_keys=True`, no insignificant whitespace). The verifier recomputes that digest from the carried `binding`/`selection` bytes and refuses on any difference; it never trusts the carried bytes on their own.
+- **Sidecar drift — all four quadrants** of (`permit.allocation_sha256` ∈ {`null`, digest}) × (sidecar ∈ {absent now, present now}). Refuse on: a digest that mismatches a present sidecar; `null` at admission while a sidecar is present now; **and a non-null digest at admission while the sidecar is absent now** (`allocation_sha256` present, sidecar removed — the fourth quadrant). Only (`null` at admission, sidecar absent now) and (digest at admission, matching sidecar present now) admit. The sidecar is never re-read, re-hashed or upgraded after admission.
+- **Cross-field disagreement** — `permit.routing_sha256 != permit.selection.routing_sha256`, or `permit.allocation_sha256 != permit.selection.allocation_sha256` (both compared including `null == null`), or `permit.version != permit.selection.version`.
+- **Outer-field and type shape** — `managed_profile` missing or empty, `selection.version` missing, or any `version` field not a strict `int` (`bool` is **not** an integer here: the check is `isinstance(v, int) and not isinstance(v, bool)`).
+- The recomputed `decision_sha256` differs from the carried one (Rule P4); the frozen `selection.target` differs from the executing target (`launch._allocation_target`); the `version` is unknown.
+
+The refusal is raised at the permit verifier (`MA-4`), never by quiet fall-back to canonical.
+
+**Rule P4 (tamper check is a recomputed digest, not field equality).** `routing_sha256`/`allocation_sha256` hash the *source documents*, so they cannot detect a tampered *decision*. The frozen `binding` and `selection` are therefore carried verbatim in the permit and bound by `decision_sha256`, computed by **one** canonicaliser shared by the minter and the verifier:
+
+```text
+decision_sha256 = hashlib.sha256(
+    json.dumps({"binding": binding, "selection": selection},
+               sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    .encode("utf-8")
+).hexdigest()
+```
+
+`ensure_ascii=False` is **pinned**: the repo otherwise uses both `True` (`send.py`, `calibration/models.py`, `shared_reads.py`) and `False` (`dispatch_decisions.py`, `hosts/schedule.py`, `hosts/worker_checkpoint.py`), and on non-ASCII `reason`/`use_for` text the two produce different digests — so neither side may vary it. `sort_keys=True` fixes key order, `separators=(",", ":")` leaves no insignificant whitespace, and the encoding is UTF-8. The verifier recomputes that digest from the carried `binding`/`selection` and refuses on any difference; it never trusts the carried bytes on their own.
 
 ### 4. Resolution ladder and override layering
 
@@ -140,7 +157,7 @@ Four documents are fixed here. The **canonical route binding** is frozen and unv
 
 **Rule O4 (output is data).** Captured executor output is parsed as data; a prompt-injected "quota exhausted" string in model output is not a `quota_exhausted=True` signal. Only the trusted adapter's own classification may set it.
 
-**Rule O5 (a failed state write surfaces, never passes as a cooldown).** `record_outcome`/`pause_billing` write the state under an exclusive lock, through a same-directory temporary file and `os.replace` (`allocation._update`, `_write_state`). An I/O failure (unwritable or read-only state file, full disk) raises `AllocationStateError` and is surfaced to the caller as a distinct error; it is never swallowed, retried silently or reported as an applied cooldown. A fleet collector that meets a state-write failure records the run as `state_write_failed` and does not claim the rail was paused.
+**Rule O5 (a failed state write surfaces, never passes as a cooldown).** `record_outcome`/`pause_billing` write the state under an exclusive lock, through a same-directory temporary file and `os.replace` (`allocation._update`, `_write_state`). *Current code (`allocation.py` at the pinned base):* only `_read_state` wraps an I/O failure as `AllocationStateError`; `_write_state` and `_update` re-raise the raw `OSError` (e.g. `PermissionError` on a read-only state directory), so today a failed write surfaces as an unwrapped `OSError`, never as an applied cooldown. **`MA-5` adds the wrap:** `_write_state`/`_update` raise `AllocationStateError` for any I/O failure (unwritable or read-only state file, full disk), surfaced to the caller as a distinct error and never swallowed, retried silently or reported as an applied cooldown. A fleet collector that meets a state-write failure records the run as `state_write_failed` and does not claim the rail was paused.
 
 ### 7. Calibration provenance
 
@@ -151,11 +168,17 @@ Four fields are kept strictly apart (`MA-C` defines them; `MA-7a` implements the
 | `arm_model` | the experiment arm's **requested** model (a hard pin) | never overwritten by what ran |
 | `frozen_selection` | the frozen `{binding, selection}` the launch admitted | never re-resolved later |
 | `allocation_sha256` | the sidecar digest the launch admitted (`null` when there was no sidecar) | never re-read, re-hashed or upgraded after admission |
-| `observed_model` | what the executor **independently** reported running, or `unknown` | never assumed equal to `arm_model` |
+| `observed_model` | what the executor **independently** reported running, or the literal string `"unknown"` when none was reported. In the SQL ledger (`observed_model TEXT`) the string `"unknown"` is stored, **not** SQL `NULL`; a `NULL` means the field was never written and is never read as `unknown`. | never assumed equal to `arm_model` |
 
 **Rule K1 (hard arm pins stay hard).** An explicit experimental arm pin is this contract's highest hard source — an explicit one-shot pin (`select_route`'s rung 1, supplied as `model=`): an unavailable pinned model **refuses** (`AllocationUnavailableError`); it is never substituted.
 
-**Rule K2 (no misattribution).** A substituted or spilled trial is **flagged** — its ledger entry carries `flag` ∈ {`none`, `substituted`, `spilled`}, where a substitution is an `observed_model` that `models_match` rejects (the `cooldown_mismatch` outcome) — and is never filed under the original `arm_model`. `observed_model` is recorded independently of `arm_model`, `frozen_selection` and `allocation_sha256`; a mismatch is visible, not averaged away.
+**Rule K2 (no misattribution).** A substituted or spilled trial is **flagged** — its ledger entry carries `flag` ∈ {`none`, `substituted`, `spilled`}, with pinned predicates and a stated precedence — and is never filed under the original `arm_model`:
+
+- `substituted` — the executor reported an `observed_model` (not `"unknown"`) that `models_match` rejects against the admitted `binding.model` (the `cooldown_mismatch` outcome): a **model** divergence on the admitted target.
+- `spilled` — the run executed on a target other than the admitted `selection.target` (the local rail spilled to a managed/fallback target): a **target** divergence, independent of the model.
+- `none` — neither: the admitted target ran the admitted model (`observed_model` matches, or is `"unknown"`).
+
+Precedence is `substituted` > `spilled` > `none` (a trial carries a single flag value, not a set). `observed_model` is recorded independently of `arm_model`, `frozen_selection` and `allocation_sha256`; a mismatch is visible, not averaged away.
 
 ## Named refusal sites
 
@@ -173,7 +196,7 @@ Each rule above names one code site that enforces it. This is the contract's "re
 | O1 | `allocation.record_outcome`, `models_match` | `action` result |
 | O2 | `MA-5` collector (job-ID reconciliation) | idempotent no-op |
 | O3 | `launch._deliver` (`MA-5`) | terminal state `uncertain_after_start` |
-| O5 | `allocation._update`, `_write_state` (`AllocationStateError`) | surfaced, never swallowed |
+| O5 | `allocation._update`, `_write_state` — *current* re-raise the raw `OSError`; **`MA-5` wraps** as `AllocationStateError` | surfaced, never swallowed |
 | K1/K2 | `allocation.select_route` (hard pin), `MA-7a` ledger | refuse / flag |
 
 ## Legacy compatibility rule
