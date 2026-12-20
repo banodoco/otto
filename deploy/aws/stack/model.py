@@ -31,7 +31,10 @@ def _deadline_value(value: Any) -> float:
 
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise StackError(f"malformed stack state: expires_at {value!r}")
-    moment = float(value)
+    try:
+        moment = float(value)
+    except (OverflowError, ValueError) as exc:
+        raise StackError(f"malformed stack state: expires_at {value!r}") from exc
     if not math.isfinite(moment):
         raise StackError(f"malformed stack state: expires_at {value!r}")
     return moment
@@ -58,6 +61,28 @@ def _flag(entry: Mapping[str, Any], name: str, resource_id: str) -> bool:
             resource=resource_id,
         )
     return value
+
+
+def reject_duplicate_ids(resources: Sequence[Resource], *, source: str) -> None:
+    """Refuse a repeated ``id`` in one resource inventory.
+
+    A repeated id collapses :meth:`StackState.resource_map` to last-write-wins,
+    so teardown and the expiry handler can act on different entries and a
+    ``shared`` row can hide an ``owned`` one from the foreign-resource guard.
+    """
+
+    seen: set[str] = set()
+    duplicates: list[str] = []
+    for resource in resources:
+        if resource.id in seen:
+            duplicates.append(resource.id)
+        seen.add(resource.id)
+    if duplicates:
+        offenders = sorted(set(duplicates))
+        raise StackError(
+            f"{source}: duplicate resource ids {', '.join(offenders)}",
+            resources=offenders,
+        )
 
 
 @dataclass(frozen=True)
@@ -186,12 +211,14 @@ class StackState:
         for item in present_raw:
             if not isinstance(item, str):
                 raise StackError(f"malformed stack state: present entry {item!r}")
+        built_resources = tuple(Resource.from_dict(r) for r in resources)
+        reject_duplicate_ids(built_resources, source="malformed stack state")
         return cls(
             deployment_id=deployment_id,
             fingerprint=fingerprint,
             expires_at=_deadline_value(data.get("expires_at")),
             expiry_handler=_text(data.get("expiry_handler")),
-            resources=tuple(Resource.from_dict(r) for r in resources),
+            resources=built_resources,
             present=tuple(present_raw),
         )
 

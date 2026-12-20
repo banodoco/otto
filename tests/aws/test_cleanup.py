@@ -644,5 +644,73 @@ class SecondReviewFindings(unittest.TestCase):
         self.assertEqual(provider.delete_calls("orphan-aw"), 0)
 
 
+class ThirdReviewFindings(unittest.TestCase):
+    """The Lead's second re-review of PR #597 (2026-12-20T08:20Z): the clock
+    must be validated, state writes must be finite, and a repeated resource id
+    must be refused rather than collapse to last-write-wins."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = Path(self.tmp.name)
+        self.state = self.dir / "stack-state.json"
+
+    def _provider(self) -> SimulatedStack:
+        provider = SimulatedStack()
+        for rid, kind in (("vpc-0abc", "vpc"), ("subnet-1", "subnet"), ("subnet-2", "subnet")):
+            provider.seed(rid, kind, "shared", "aw-dev-0001")
+        return provider
+
+    def _duplicating_manifest(self) -> dict:
+        bad = manifest()
+        bad["resources"] = [
+            {"id": "cluster-aw", "kind": "ecs-cluster", "ownership": "shared",
+             "persist_at_zero": True, "delete_on_teardown": False},
+        ] + list(bad["resources"])
+        return bad
+
+    # finding 1: an unvalidated clock must never reach the deadline
+    def test_non_finite_or_non_numeric_clock_is_refused(self) -> None:
+        for bad in (float("nan"), float("inf"), float("-inf"), True, "1000"):
+            prov = StackProvisioner(self._provider(), self.state, clock=lambda b=bad: b)
+            with self.assertRaises(StackError, msg=repr(bad)):
+                prov.apply(manifest())
+        self.assertFalse(self.state.exists())
+
+    def test_write_state_refuses_non_finite_expiry(self) -> None:
+        state = StackState(deployment_id="aw-dev-0001", fingerprint="f",
+                           expires_at=float("nan"), expiry_handler="x",
+                           resources=(), present=())
+        with self.assertRaises(StackError):
+            provisioner.write_state(self.state, state)
+
+    # finding 2: a repeated resource id is refused, never last-write-wins
+    def test_duplicate_manifest_ids_are_refused(self) -> None:
+        prov = StackProvisioner(self._provider(), self.state, clock=lambda: 1000.0)
+        with self.assertRaises(StackError):
+            prov.apply(self._duplicating_manifest())
+
+    def test_duplicate_id_cannot_hide_a_foreign_owned_resource(self) -> None:
+        provider = self._provider()
+        provider.seed("cluster-aw", "ecs-cluster", "owned", "foreign-dep-999")
+        prov = StackProvisioner(provider, self.state, clock=lambda: 1000.0)
+        with self.assertRaises(StackError):
+            prov.apply(self._duplicating_manifest())
+
+    def test_duplicate_ids_in_retained_state_are_refused(self) -> None:
+        payload = {
+            "version": 1, "deployment_id": "aw-dev-0001", "fingerprint": "f",
+            "expires_at": 4600.0, "expiry_handler": "x", "present": [],
+            "resources": [
+                {"id": "logs-aw", "kind": "log-group", "ownership": "owned",
+                 "persist_at_zero": True, "delete_on_teardown": True},
+                {"id": "logs-aw", "kind": "log-group", "ownership": "owned",
+                 "persist_at_zero": False, "delete_on_teardown": True},
+            ],
+        }
+        with self.assertRaises(StackError):
+            StackState.from_dict(payload)
+
+
 if __name__ == "__main__":
     unittest.main()

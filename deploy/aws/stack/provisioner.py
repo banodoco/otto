@@ -56,6 +56,7 @@ from .model import (
     Resource,
     StackState,
     TeardownReport,
+    reject_duplicate_ids,
 )
 
 MODE = "offline"
@@ -158,7 +159,10 @@ def read_state(state_path: str | os.PathLike[str]) -> StackState | None:
     path = _canonical(state_path)
     if not path.exists():
         return None
-    text = path.read_text(encoding="utf-8")
+    try:
+        text = path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        raise StackError(f"malformed stack state at {path}: {exc}") from exc
     if not text.strip():
         raise StackError(f"malformed stack state at {path}: empty file")
     try:
@@ -177,7 +181,12 @@ def write_state(state_path: str | os.PathLike[str], state: StackState) -> None:
 
     path = _canonical(state_path)
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    payload = json.dumps(state.to_dict(), indent=2, sort_keys=True) + "\n"
+    try:
+        payload = json.dumps(
+            state.to_dict(), indent=2, sort_keys=True, allow_nan=False
+        ) + "\n"
+    except ValueError as exc:
+        raise StackError(f"refusing to write malformed stack state: {exc}") from exc
     descriptor, temporary = tempfile.mkstemp(
         dir=str(path.parent), prefix=path.name + ".", suffix=".tmp"
     )
@@ -215,7 +224,10 @@ def _moment(value: Any, *, source: str) -> float:
 
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise StackError(f"malformed {source}: {value!r}")
-    moment = float(value)
+    try:
+        moment = float(value)
+    except (OverflowError, ValueError) as exc:
+        raise StackError(f"malformed {source}: {value!r}") from exc
     if not math.isfinite(moment):
         raise StackError(f"malformed {source}: {value!r}")
     return moment
@@ -301,11 +313,14 @@ class StackProvisioner:
 
     def _desired(self, manifest: Mapping[str, Any]) -> Tuple[Resource, ...]:
         entries = manifest.get("resources") or ()
-        return tuple(Resource.from_manifest(entry) for entry in entries)
+        desired = tuple(Resource.from_manifest(entry) for entry in entries)
+        reject_duplicate_ids(desired, source="deployment manifest")
+        return desired
 
     def _deadline(self, manifest: Mapping[str, Any]) -> float:
         lifetime = manifest.get("lifetime") or {}
-        return self._clock() + int(lifetime.get("max_seconds") or 0)
+        started = _moment(self._clock(), source="clock")
+        return started + int(lifetime.get("max_seconds") or 0)
 
     def _state_from_manifest(
         self,
