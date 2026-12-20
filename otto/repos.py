@@ -40,7 +40,9 @@ REF_PATTERN = re.compile(rf"{_SEGMENT}/{_SEGMENT}")
 #: A whole repository ref: ``owner/name``, optionally carrying an ``#<issue>``
 #: suffix. Matched in full, so surrounding whitespace or a non-numeric, path-like
 #: ``#`` suffix is refused rather than silently trimmed to a bare repository name.
-_REF_RE = re.compile(rf"(?P<repo>{_SEGMENT}/{_SEGMENT})(?:#[0-9]+)?")
+#: The issue number is a real one: ``#0`` and ``#00`` name nothing on GitHub and
+#: are refused rather than admitted as a repository ref.
+_REF_RE = re.compile(rf"(?P<repo>{_SEGMENT}/{_SEGMENT})(?:#[1-9][0-9]*)?")
 
 #: Keys under which a registry document lists its repositories.
 _LIST_KEYS = ("repositories", "repos")
@@ -107,21 +109,25 @@ class RepositoryRegistry:
     def from_document(cls, document: Mapping[str, Any] | None) -> "RepositoryRegistry":
         """Read a workspace registry document into the single repository list.
 
-        Recognises a top-level ``repositories``/``repos`` list (strings or
-        ``{"ref"|…}`` mappings) and, failing that, the monitored board refs under
-        ``monitors``/``boards`` — a workspace that already keeps those has already
-        declared its repositories, and they are the same list. A malformed entry
-        contributes nothing: the reader never invents a repository name, and a
-        later :meth:`require` refuses anything the document did not declare.
+        An explicit top-level ``repositories``/``repos`` declaration governs: it is
+        read as declared, and an empty or wholly malformed one yields an empty
+        registry rather than silently falling through to another section — a
+        declaration that names no repository refuses every repository, it never
+        guesses. Only when no such key is present are the monitored board refs
+        under ``monitors``/``boards`` read: a workspace that already keeps those has
+        already declared its repositories, and they are the same list. A malformed
+        entry contributes nothing, and a later :meth:`require` refuses anything the
+        document did not declare.
         """
         if not isinstance(document, Mapping):
             return cls()
         for key in _LIST_KEYS:
-            listed = document.get(key)
-            if isinstance(listed, Iterable) and not isinstance(listed, (str, bytes, Mapping)):
-                refs = _canonical(listed)
-                if refs:
-                    return cls(tuple(refs))
+            if key not in document:
+                continue
+            listed = document[key]
+            if not isinstance(listed, Iterable) or isinstance(listed, (str, bytes, Mapping)):
+                return cls()
+            return cls(tuple(_canonical(listed)))
         for key in ("monitors", "boards"):
             listed = document.get(key)
             if isinstance(listed, Iterable) and not isinstance(listed, (str, bytes, Mapping)):

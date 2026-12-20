@@ -205,6 +205,10 @@ def _parser() -> argparse.ArgumentParser:
                             metavar="ISSUE:COMMENT_ID",
                             help="pre-launch watermark for one segment; repeatable")
     board_read.add_argument("--json", action="store_true")
+    board_read.add_argument(
+        "--fail-on-unparsed-requests", action="store_true",
+        help="count unparsed REQUEST-like comments over the whole read and exit 1 when "
+             "any is present (prints 'unparsed REQUEST-like comments: N')")
     board_read.add_argument("--tail", type=int, default=0, metavar="K",
                             help="show only the last K board messages, with a proposed scan that "
                                  "re-reads exactly that tail (0 shows every message)")
@@ -2369,8 +2373,12 @@ def _board_command(args) -> int:
             recipient_session=args.to_session,
             scan=_board_marks(args.scan), watermark=_board_marks(args.watermark), **policy)
         messages, proposed_scan = _tail_view(result, args.tail)
+        unparsed_requests = None
+        if args.fail_on_unparsed_requests:
+            from . import contribution
+            unparsed_requests = contribution.count_unparsed_request_comments(result.messages)
         if args.json:
-            print(json.dumps({
+            payload = {
                 "segments": list(result.segments),
                 "proposed_scan": {str(k): v for k, v in proposed_scan.items()},
                 "complete": result.complete, "coverage": result.coverage,
@@ -2383,7 +2391,10 @@ def _board_command(args) -> int:
                     "provenance": m.provenance.to_dict() if m.provenance else None,
                     "logical_id": m.logical_id,
                     "type": m.message.message_type if m.message else None,
-                } for m in messages]}, sort_keys=True))
+                } for m in messages]}
+            if unparsed_requests is not None:
+                payload["unparsed_request_comments"] = unparsed_requests
+            print(json.dumps(payload, sort_keys=True))
         else:
             for m in messages:
                 kind = m.message.message_type if m.message else "unparsed"
@@ -2399,7 +2410,9 @@ def _board_command(args) -> int:
             print(f"cache: requests={result.cache_stats['requests']} "
                   f"hits={result.cache_stats['cache_hits']} "
                   f"misses={result.cache_stats['cache_misses']}")
-        return 0
+            if unparsed_requests is not None:
+                print(f"unparsed REQUEST-like comments: {unparsed_requests}")
+        return 1 if unparsed_requests else 0
     # watch
     from .hosts import Binding, BindingStore
 
