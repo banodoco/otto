@@ -21,6 +21,7 @@ No image is built and no AWS call is made.
 from __future__ import annotations
 
 import copy
+import dataclasses
 import sys
 import tempfile
 import unittest
@@ -30,10 +31,14 @@ from pathlib import Path
 from otto.config import (
     DEFAULT_CHECK_IN,
     DEFAULT_ISOLATION,
+    RuntimeConfig,
+    UnverifiedRuntime,
     load_workspace,
+    preflight_runtime,
     runtime_capability_schema,
 )
 from otto.ids import LocatedError
+from otto.repos import UnlistedRepository
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = spec_from_file_location("aws_image_runtime", ROOT / "deploy/aws/image/image.py")
@@ -200,6 +205,61 @@ class ImageCapabilityTests(unittest.TestCase):
         spec = copy.deepcopy(self.spec())
         spec["profiles"]["otto-dev"]["capabilities"] = ["tensor-core"]
         self.assertIn("capability.unknown", self.codes(image.validate_spec(spec)))
+
+
+class RuntimePreflightTests(unittest.TestCase):
+    """WR-1: a controller starts from the declared repositories and runtime."""
+
+    def load(self, repos: str = "", runtime: str = ""):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name).resolve() / "workspace"
+        root.mkdir()
+        (root / "otto.toml").write_text(
+            "version = 1\n" + repos + '\n[workspace]\nname = "sample"\n'
+            'skill_namespace = "sample-"\n' + runtime, encoding="utf-8")
+        return load_workspace(root)
+
+    def declared(self, runtime: str = '\n[runtime]\nsetup_cmd = "make setup"\n'):
+        return self.load('repos = ["acme/app"]\n', runtime)
+
+    def test_declared_repositories_without_a_runtime_are_refused(self):
+        workspace = self.load('repos = ["acme/app"]\n')
+        with self.assertRaises(UnverifiedRuntime) as raised:
+            preflight_runtime(workspace)
+        self.assertIn("runtime.setup_cmd", str(raised.exception))
+
+    def test_an_undeclared_repository_is_refused(self):
+        with self.assertRaises(UnlistedRepository):
+            preflight_runtime(self.declared(), ["acme/other"])
+
+    def test_declared_repositories_and_runtime_verify(self):
+        preflight = preflight_runtime(self.declared(), ["acme/app"])
+        self.assertEqual(preflight.repositories.refs, ("acme/app",))
+        self.assertEqual(preflight.runtime.setup_cmd, "make setup")
+        self.assertEqual(preflight.require("acme/app"), "acme/app")
+
+    def test_a_workspace_that_declares_nothing_keeps_today(self):
+        preflight = preflight_runtime(self.load())
+        self.assertEqual(preflight.repositories.refs, ())
+        self.assertIsNone(preflight.runtime.setup_cmd)
+
+    def test_a_bare_string_repositories_argument_is_refused(self):
+        # A bare "acme/app" is iterable character-by-character; refuse the misuse
+        # rather than reporting an unlisted one-character repository.
+        with self.assertRaises(TypeError):
+            preflight_runtime(self.declared(), "acme/app")
+
+    def test_a_blank_setup_command_does_not_satisfy_the_runtime(self):
+        # TOML refuses a blank setup_cmd, but the dataclass does not: a
+        # programmatic blank must not pass for a declared repository set.
+        workspace = self.declared()
+        blank = dataclasses.replace(
+            workspace,
+            config=dataclasses.replace(workspace.config,
+                                       runtime=RuntimeConfig(setup_cmd="   ")))
+        with self.assertRaises(UnverifiedRuntime):
+            preflight_runtime(blank)
 
 
 if __name__ == "__main__":
