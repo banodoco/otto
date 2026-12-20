@@ -51,13 +51,17 @@ _LABELS = {
 }
 _DOCUMENTS = ("plan.md", "inputs.md", "tasks.md")
 
-# A block is: a bold label line, then its value, then optional continuation
-# lines up to the next bold label, heading, list item or blank line.
+# A block is a bold label line and its value. The value is the inline run on
+# the label line, or -- when the label line is bare, as the real dev/projects
+# packs write ``**Prior art:**`` and ``**Test inventory:**`` -- the bullet
+# block that follows it. Capture continues to the next bold label, heading or
+# table row, whichever comes first.
 _BLOCK = re.compile(
     r"^\*\*(?P<label>[^*\n]+?):?\*\*[ \t]*(?P<inline>[^\n]*)\n?"
-    r"(?P<rest>(?:(?!\*\*|[ \t]*#|[ \t]*[-*|]|\n)[^\n]*\n)*)",
+    r"(?P<rest>(?:(?!\*\*[^*\n]*\*\*|[ \t]*#{1,6}[ \t]|[ \t]*\|)[^\n]*\n)*)",
     re.MULTILINE,
 )
+_LIST_ITEM = re.compile(r"^[ \t]*[-*+][ \t]")
 _HEADING = re.compile(r"^(?P<level>#{1,6})[ \t]+(?P<title>.+?)[ \t]*$", re.MULTILINE)
 _UNCHECKED = re.compile(r"^[ \t]*[-*][ \t]+\[ \][ \t]*(?P<text>.+?)[ \t]*$", re.MULTILINE)
 _PENDING = re.compile(r"^(?:pending|tbd|todo)\b", re.IGNORECASE)
@@ -98,6 +102,35 @@ def is_placeholder(value: str) -> bool:
     return stripped in _STARTER_BOILERPLATE or bool(_PENDING.match(stripped))
 
 
+def _block_value(inline: str, lines: list) -> str:
+    """The authored value for one label: its inline run or its bullet block.
+
+    A label with an inline value keeps today's single- or multi-line run,
+    ending at the first blank line. A bare label -- ``**Prior art:**`` with
+    nothing after the colon -- takes the bullet block the real packs author
+    beneath it, so a canonical pack populates the same field the guards read.
+    Anything else is empty, so an unedited starter or a stray label exposes no
+    field and ``field-present`` still refuses.
+    """
+    if inline:
+        parts = [inline]
+        for line in lines:
+            if not line.strip():
+                break
+            parts.append(line.strip())
+        return "\n".join(parts).strip()
+    index = 0
+    while index < len(lines) and not lines[index].strip():
+        index += 1
+    if index >= len(lines) or not _LIST_ITEM.match(lines[index]):
+        return ""
+    block = []
+    while index < len(lines) and lines[index].strip():
+        block.append(lines[index].rstrip())
+        index += 1
+    return "\n".join(block).strip()
+
+
 def bold_fields(text: str) -> dict[str, str]:
     """Read ``**Label:** value`` blocks (single- or multi-line) from one document.
 
@@ -108,9 +141,8 @@ def bold_fields(text: str) -> dict[str, str]:
     for match in _BLOCK.finditer(text):
         label = match.group("label").strip().lower()
         key = _LABELS.get(label) or _slug(label)
-        parts = [match.group("inline").strip()]
-        parts.extend(line.strip() for line in match.group("rest").splitlines())
-        value = "\n".join(part for part in parts if part).strip()
+        value = _block_value(match.group("inline").strip(),
+                             match.group("rest").splitlines())
         if not value or is_placeholder(value):
             continue
         fields[key] = value

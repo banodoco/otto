@@ -107,6 +107,25 @@ class BoldFieldTests(unittest.TestCase):
     def test_unknown_label_is_slugged_not_dropped(self):
         self.assertEqual(bold_fields("**Owner selected:** yes")["owner-selected"], "yes")
 
+    def test_bare_label_takes_its_bullet_block(self):
+        # The real dev/projects packs author a value they cannot fit on the
+        # label line: ``**Prior art:**`` followed by a bullet list.
+        text = ("# Inputs\n\n"
+                "**Prior art:**\n"
+                "- the design\n"
+                "  - its evidence\n"
+                "- the inventory\n\n"
+                "**Approach:** the packaged reader\n")
+        fields = bold_fields(text)
+        self.assertEqual(fields["prior-art"],
+                         "- the design\n  - its evidence\n- the inventory")
+        self.assertEqual(fields["approach"], "the packaged reader")
+
+    def test_bare_label_without_a_list_exposes_no_field(self):
+        # A bare label whose next line is prose is not evidence, so
+        # ``field-present`` still refuses a stray or unedited label.
+        self.assertNotIn("prior-art", bold_fields("**Prior art:**\nJust prose.\n"))
+
 
 class NormaliseTests(unittest.TestCase):
     def setUp(self):
@@ -273,6 +292,64 @@ class InstalledSelectionTests(unittest.TestCase):
         self.assertEqual(receipt.status, "refused", receipt.render())
         self.assertIn("pending-scope", {g.code for g in receipt.findings}, receipt.render())
 
+
+class CanonicalRowTests(unittest.TestCase):
+    """SW R1.1: the installed selection is exercised on a canonical row.
+
+    The R1.1 fix asks for the installed selection to be proved on canonical
+    project and lane rows, including an unauthorized clone. The pack under
+    ``dev/projects/software-development-template`` is exactly that shape: bare
+    bold labels whose value is a bullet block, not an inline run. A clone that
+    holds the pack but declares no ``[dispatch]`` can inspect it and still
+    cannot claim it.
+    """
+
+    CONFIG = (
+        'version = 1\n[workspace]\nname = "example"\nskill_namespace = "example-"\n'
+        '[kinds.project]\nname = "projects"\nfolder = "projects"\n'
+        '[transitions]\ndirectory = "transitions"\nrules = "packaged:software"\n'
+    )
+
+    def setUp(self):
+        self._dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._dir.cleanup)
+        self.root = Path(self._dir.name)
+        (self.root / "projects").mkdir()
+        (self.root / "transitions").mkdir()
+        source = REPO / "dev/projects/software-development-template"
+        pack = self.root / "projects/software-development-template"
+        pack.mkdir()
+        for name in ("plan.md", "inputs.md", "tasks.md"):
+            (pack / name).write_text((source / name).read_text(encoding="utf-8"),
+                                     encoding="utf-8")
+        (self.root / "transitions/project-ready.toml").write_bytes(
+            (REPO / "templates/dispatch/project-ready.toml").read_bytes())
+        (self.root / "otto.toml").write_text(self.CONFIG, encoding="utf-8")
+        self.workspace = load_workspace(self.root)
+
+    def test_bullet_block_fields_are_populated_from_the_canonical_pack(self):
+        fields, _ = normalise_pack(self.root, "software-development-template")
+        for key in ("prior-art", "test-inventory", "completion", "dependencies",
+                    "critical-path", "focused-proof"):
+            self.assertTrue(fields.get(key), key)
+        self.assertIn("\n", fields["prior-art"])
+        self.assertIn("\n", fields["test-inventory"])
+
+    def test_installed_selection_inspects_a_canonical_row(self):
+        receipt = invoke(self.workspace, "project-ready",
+                         ("software-development-template",))
+        self.assertTrue(receipt.ok, receipt.render())
+
+    def test_a_clone_without_authority_cannot_claim(self):
+        # Inspection is bound and custody is not: the software selection
+        # installs no custody command, and a workspace that declares no
+        # ``[dispatch]`` binds no dispatch reader.
+        registry = load_rule_registry(self.workspace)
+        self.assertIn("software.lifecycle", registry.readers)
+        self.assertNotIn("dispatch.command", registry.readers)
+        self.assertNotIn("dispatch.snapshot", registry.readers)
+        for custody in ("task-claim", "task-accept", "task-release"):
+            self.assertNotIn(custody, _SOFTWARE_TRANSITIONS)
 
 class LifecyclePackFactTests(unittest.TestCase):
     """SW R1.1: the reader supplies the pack-local facts the manifests guard.
