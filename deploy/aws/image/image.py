@@ -39,6 +39,7 @@ import json
 import re
 import sys
 import tomllib
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
@@ -112,11 +113,22 @@ EXACT_PIN = re.compile(r"^\d+\.\d+\.\d+$")
 # Digest shape shared with the AW-1 planner.
 DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
 
-# A tool identifies itself by naming itself as a whole token -- not as a
-# substring of another word -- and by carrying a version number. So ``luv
-# 1.0.0``, ``chomp 1.0.0`` and ``uv: command not found`` are refused.
-TOOL_TOKEN_EDGE = r"[0-9A-Za-z_.-]"
+# A tool identifies itself by opening the line with its own name -- optionally
+# reached through a path -- and coupling a version to it on that line, across
+# ``/`` or whitespace and an optional ``v``/``version`` label: ``omp/17.4.0``,
+# ``uv 0.13.17 (...)``, ``git version 2.43.0`` and ``omp v1.2`` all identify the
+# tool, while ``luv 1.0.0`` and ``chomp 1.0.0`` do not. Because the name must
+# open the line, a banner that merely mentions the tool beside a number
+# (``[ERROR] uv 0.4.0 ...``, ``bash: uv 0.4.0: permission denied``,
+# ``uv: error: ...``) never identifies it.
 TOOL_VERSION = re.compile(r"\d+\.\d+")
+# A line carrying a failure word is a banner, never a version report, even when
+# it opens with the tool name and a version (``uv 0.4.0: cannot ...``).
+TOOL_FAILURE = re.compile(
+    r"(?<![\w-])(?:err(?:or)?|fatal|warn(?:ing)?|fail(?:ed|ure|s)?|"
+    r"not\s+found|not\s+installed|no\s+such\s+file|permission\s+denied|"
+    r"refused|unrecogni[sz]ed|traceback|cannot|can't)\b",
+    re.IGNORECASE)
 
 # Where an installation lives inside a home, mirroring the Astrid convention.
 MANAGED_DIR = Path(".astrid/managed")
@@ -606,15 +618,22 @@ def _check_assignment(
 
 
 def _identifies(name: str, text: str) -> bool:
-    """Whether ``text`` names ``name`` as a whole token and carries a version.
+    """Whether ``text`` reports ``name`` and its version, coupled on one line.
 
-    A tool that merely contains the name as a substring -- ``luv`` for ``uv``,
-    ``chomp`` for ``omp`` -- or that only echoes an error such as
-    ``uv: command not found`` does not identify itself.
+    The name opens the line -- optionally reached through a path -- as a whole
+    token, and its version follows immediately, across ``/`` or whitespace and an
+    optional ``v``/``version`` label: ``omp/17.4.0``, ``uv 0.13.17 (...)``,
+    ``git version 2.43.0``, ``omp v1.2``. A longer word containing the name
+    (``luv`` for ``uv``, ``chomp`` for ``omp``) does not count, and neither does
+    a banner that only mentions the tool beside a number, because the name never
+    opens the line there. Returns True as soon as one line reports the tool.
     """
 
-    pattern = rf"(?<!{TOOL_TOKEN_EDGE}){re.escape(name)}(?!{TOOL_TOKEN_EDGE})"
-    return bool(re.search(pattern, text, re.IGNORECASE)) and bool(TOOL_VERSION.search(text))
+    report = re.compile(
+        rf"^[ \t]*(?:\S*/)?{re.escape(name)}(?:/|\s+(?:version\s+)?v?)"
+        rf"{TOOL_VERSION.pattern}", re.IGNORECASE)
+    return any(report.match(line) and not TOOL_FAILURE.search(line)
+               for line in text.splitlines())
 
 
 def preflight_tool(tool: str, *, run: Runner) -> list[Finding]:
@@ -679,17 +698,25 @@ def preflight_tool(tool: str, *, run: Runner) -> list[Finding]:
     return []
 
 
-def preflight_tools(tools: Sequence[str] = DEFAULT_TOOLS, *, run: Runner) -> list[Finding]:
-    """Refuse every installed tool whose ``<tool> --version`` does not identify it."""
+def preflight_tools(tools: Iterable[str] = DEFAULT_TOOLS, *, run: Runner) -> list[Finding]:
+    """Refuse every installed tool whose ``<tool> --version`` does not identify it.
 
-    if isinstance(tools, (str, bytes)):
+    ``tools`` is materialised exactly once, so a one-shot iterable (a generator)
+    is checked rather than silently skipped by the emptiness test. A value that is
+    not an iterable of names -- a bare string, ``bytes``/``bytearray``, a mapping,
+    or a non-iterable such as ``123`` -- is refused as ``tool.invalid`` rather
+    than iterated into nonsense or raising out of the preflight.
+    """
+
+    if isinstance(tools, (str, bytes, bytearray, Mapping)) or not isinstance(tools, Iterable):
         return [
-            Finding("tool.invalid", "tools", "tools must be a sequence of names, not a string")
+            Finding("tool.invalid", "tools", "tools must be an iterable of names, not a single value")
         ]
-    if not tools:
+    names = tuple(tools)
+    if not names:
         return [Finding("tool.none", "tools", "no tools to preflight")]
     findings: list[Finding] = []
-    for tool in tools:
+    for tool in names:
         findings.extend(preflight_tool(tool, run=run))
     return findings
 
