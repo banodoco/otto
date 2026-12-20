@@ -21,7 +21,7 @@ All of this works without astrid-dev's scripts.
 
 **Estimate:** not given. Size it at HB-1. Independent of declared workspace shapes; HB-2b consumes declared transitions' DT-3b safe-send helper.
 
-**Waiting on:** the owner's launch of the [dispatch mechanism](../../releases/dispatch-mechanism.md) release, given on 10 December 2026. The lane's dispatcher starts every worker: HB-1 runs in a ChatGPT chat at Pro, N build cards use Ember and X/S cards and reviews use the release's shared ChatGPT capacity. Cross-project waits are on specific cards landing on main, listed in the [release's joins](../../releases/dispatch-mechanism.md#joins-between-lanes).
+**Waiting on:** the owner's launch of the [dispatch mechanism](../../releases/dispatch-mechanism.md) release, given on 10 December 2026. The lane's dispatcher starts every worker: HB-1 runs natively on route S via AWS Bedrock `aws/us.openai.gpt-6.3-astra`, N build cards run as Modal DeepSeek workers, and X/S cards and reviews run natively on EC2 via AWS Bedrock (`dev/model-routing.yaml`). Cross-project waits are on specific cards landing on main, listed in the [release's joins](../../releases/dispatch-mechanism.md#joins-between-lanes).
 
 ## Outcome and scope
 

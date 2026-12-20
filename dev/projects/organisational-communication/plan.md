@@ -11,11 +11,11 @@
 
 **Status:** active
 
-**Owner:** `boards-hosts-manager`, the boards-and-hosts lane's dispatcher, under `boards-hosts-orchestrator`
+**Owner:** `boards-hosts-orchestrator`, the boards-and-hosts lane owner (RS1 ACCEPTED at [#176](https://github.com/banodoco/otto/issues/176#issuecomment-7895083243))
 
 **Estimate:** One read-only pilot first. Size the remaining work from the mismatches it finds.
 
-**Waiting on:** RS1 (first card on boards-and-hosts #176).
+**Waiting on:** RS1, now ACCEPTED ([#176](https://github.com/banodoco/otto/issues/176#issuecomment-7895083243)).
 
 [Try two conversations offline](first-turn.md) · [Code and project map](evidence/coverage.md) · [Decisions](inputs.md#owner-decisions) · [Tasks](tasks.md)
 
