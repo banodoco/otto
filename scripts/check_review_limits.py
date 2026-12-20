@@ -19,7 +19,16 @@ import tomllib
 
 
 MANIFEST = Path("scripts/review-stops.toml")
-PROJECTS = Path("dev/projects")
+PROJECTS_ROOT = Path("dev/projects")
+# The counted packs this ledger owns (the six legacy counted projects). The
+# manifest below is the single home for the guard's discovery across every
+# pack; this tuple is the ledger's own allow-list, so review_budget.py can
+# refuse a Fleet pack with no discovery read.
+PROJECTS = ("declared-transitions", "task-dispatch-and-flow",
+            "agent-hosts-and-boards", "declared-workspace-shapes",
+            "organisation-templates", "software-development-template")
+STOPS = ("RS1", "R")
+LEGACY_SPEC = {"stops": STOPS, "routes": ("S", "S"), "counters": True}
 DECLARATIONS = (
     "RS1 and R, one round each",
     "At most one read-only RS1 round after TD-1b and one integrated R round before TD-5a",
@@ -86,11 +95,11 @@ def discovered(*refs):
     slugs = set()
     for ref in refs:
         if ref is None:
-            listing = [path.relative_to(PROJECTS).as_posix()
-                       for path in PROJECTS.glob("**/plan.md")]
+            listing = [path.relative_to(PROJECTS_ROOT).as_posix()
+                       for path in PROJECTS_ROOT.glob("**/plan.md")]
         else:
             listing = subprocess.check_output(
-                ["git", "ls-tree", "-r", "--name-only", f"{ref}:{PROJECTS.as_posix()}"],
+                ["git", "ls-tree", "-r", "--name-only", f"{ref}:{PROJECTS_ROOT.as_posix()}"],
                 encoding="utf-8").splitlines()
         slugs |= {name[:-len("/plan.md")] for name in listing if name.endswith("/plan.md")}
     return slugs
@@ -103,7 +112,7 @@ def spec_for(manifest, slug):
     return spec
 
 
-def declaration(inputs, spec):
+def declaration(inputs, spec=LEGACY_SPEC):
     lines = [line.strip() for line in inputs.splitlines()
              if line.strip().startswith("**Review rounds:**")]
     if len(lines) != 1:
@@ -116,7 +125,7 @@ def declaration(inputs, spec):
     return policy
 
 
-def review_rows(tasks, spec):
+def review_rows(tasks, spec=LEGACY_SPEC):
     stops, routes = spec["stops"], spec["routes"]
     counters = len(stops) if spec["counters"] else 0
     if len(re.findall(r"\brounds\s+used\b", tasks, re.I)) != counters:
@@ -166,7 +175,7 @@ def progress(cell, name, spec):
     return 1, receipt.groups()
 
 
-def parse(inputs, tasks, spec):
+def parse(inputs, tasks, spec=LEGACY_SPEC):
     """Read each declared stop's (used, limit) pair, refusing ambiguous records."""
     declaration(inputs, spec)
     budget = {}
@@ -195,7 +204,7 @@ def parse(inputs, tasks, spec):
     return budget
 
 
-def extra_gates(inputs, tasks, spec):
+def extra_gates(inputs, tasks, spec=LEGACY_SPEC):
     """Compare explicit gate phrases by card, preserving historical records."""
     phrases = Counter()
     for line in inputs.splitlines() + tasks.splitlines():
@@ -212,7 +221,7 @@ def extra_gates(inputs, tasks, spec):
     return phrases
 
 
-def compare(before, after, spec):
+def compare(before, after, spec=LEGACY_SPEC):
     previous = parse(*before, spec)
     current = parse(*after, spec)
     if declaration(before[0], spec) != declaration(after[0], spec):
@@ -249,7 +258,7 @@ def main(argv=None):
         return 1
     failed = False
     for slug in sorted(slugs):
-        root = PROJECTS / slug
+        root = PROJECTS_ROOT / slug
         try:
             spec = spec_for(manifest, slug)
             if not spec["stops"]:

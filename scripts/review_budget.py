@@ -20,9 +20,9 @@ import sys
 from urllib.parse import urlsplit
 
 if __package__:
-    from .check_review_limits import load_manifest, parse
+    from .check_review_limits import LEGACY_SPEC, PROJECTS, STOPS, load_manifest, parse
 else:
-    from check_review_limits import load_manifest, parse
+    from check_review_limits import LEGACY_SPEC, PROJECTS, STOPS, load_manifest, parse
 
 
 def git(*args):
@@ -33,7 +33,7 @@ def git(*args):
     return result.stdout.strip()
 
 
-def require_ready(tasks, row, spec):
+def require_ready(tasks, row, spec=LEGACY_SPEC):
     """Use the declared predecessors, not every card (some follow R)."""
     cards = {}
     for line in tasks.splitlines():
@@ -143,8 +143,10 @@ def _record(db, action, request, evidence, *, check):
 def run(action, request, evidence):
     if "ranges" in request:
         raise ValueError("Otto dev's project ledger supports single-repository reviews only")
-    spec_for(manifest_for(git("rev-parse", "--verify", "refs/remotes/origin/main^{commit}")),
-             request["project"], request["row"])
+    # The Fleet lane owns its own adapter (fleet_review_budget.py); this ledger
+    # serves only the counted packs, so a Fleet stop is refused here with no read.
+    if request["project"] not in PROJECTS or request["row"] not in STOPS:
+        raise ValueError("only a declared pack review can be reserved")
     return _apply(action, request, evidence, record)
 
 
