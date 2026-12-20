@@ -365,7 +365,7 @@ class OfflineGuarantee(StackCase):
                 self.assertNotIn(token, text, f"{name} must not reference {token}")
 
 
-from stack import StackError, write_state  # noqa: E402
+from stack import StackError, StackState, write_state  # noqa: E402
 import subprocess  # noqa: E402
 
 
@@ -534,6 +534,114 @@ class RegressionFindings(unittest.TestCase):
             capture_output=True, text=True,
         )
         self.assertEqual(broken.returncode, 2)
+
+
+
+class SecondReviewFindings(unittest.TestCase):
+    """The four blocking P1 findings from the Lead re-review of PR #597
+    (2026-12-20T06:22Z): shared-resource sharing, strict state validation,
+    finite expiry instants and unlisted owned resources."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = Path(self.tmp.name)
+
+    def _stack(self, shared_owner: str):
+        state = self.dir / "stack-state.json"
+        provider = SimulatedStack()
+        for rid, kind in (("vpc-0abc", "vpc"), ("subnet-1", "subnet"), ("subnet-2", "subnet")):
+            provider.seed(rid, kind, "shared", shared_owner)
+        return StackProvisioner(provider, state, clock=lambda: 1000.0), provider, state
+
+    # finding 1: a shared resource belongs to no single deployment
+    def test_shared_resource_without_owner_is_not_hijacked(self) -> None:
+        prov, provider, _ = self._stack("")
+        result = prov.apply(manifest())
+        self.assertTrue(result.complete, result)
+        self.assertEqual(result.foreign, ())
+        self.assertEqual(
+            {rid for call, rid in provider.calls if call == "create"} & SHARED, set()
+        )
+        report = prov.teardown(manifest())
+        self.assertEqual(set(report.preserved_shared), SHARED)
+        self.assertEqual(report.foreign, ())
+        self.assertEqual(set(report.deleted), EPHEMERAL)
+
+    def test_second_deployment_shares_the_first_deployments_network(self) -> None:
+        self._stack("aw-dev-0001")  # first deployment already holds the network
+        other = manifest()
+        other["deployment_id"] = "aw-dev-0002"
+        second = StackProvisioner(
+            SimulatedStack(), self.dir / "second.json", clock=lambda: 1000.0
+        )
+        for rid, kind in (("vpc-0abc", "vpc"), ("subnet-1", "subnet"), ("subnet-2", "subnet")):
+            second.transport.seed(rid, kind, "shared", "aw-dev-0001")
+        result = second.apply(other)  # must not raise ForeignResource
+        self.assertTrue(result.complete, result)
+        self.assertEqual(result.foreign, ())
+        report = second.teardown(other)
+        self.assertEqual(set(report.preserved_shared), SHARED)
+        self.assertEqual(report.foreign, ())
+
+    def test_remaining_includes_shared_under_no_owner(self) -> None:
+        prov, _provider, _ = self._stack("")
+        self.assertEqual({r.id for r in prov.remaining(manifest())}, SHARED)
+
+    # finding 2: malformed state is refused, never silently defaulted
+    def test_present_field_is_strictly_validated(self) -> None:
+        good = {
+            "version": 1, "deployment_id": "aw-dev-0001", "fingerprint": "f",
+            "expires_at": 4600.0, "expiry_handler": "x", "resources": [], "present": [],
+        }
+        for bad in ("", False, 0, {}, None, [123], [None]):
+            with self.assertRaises(StackError, msg=repr(bad)):
+                StackState.from_dict({**good, "present": bad})
+
+    def test_string_boolean_resource_flag_is_refused(self) -> None:
+        state = self.dir / "boolstate.json"
+        state.write_text(
+            json.dumps({
+                "version": 1, "deployment_id": "aw-dev-0001", "fingerprint": "f",
+                "expires_at": 4600.0, "expiry_handler": "x", "present": [],
+                "resources": [{
+                    "id": "keep-me", "kind": "ebs", "ownership": "owned",
+                    "persist_at_zero": False, "delete_on_teardown": "false",
+                }],
+            }),
+            encoding="utf-8",
+        )
+        with self.assertRaises(StackError):
+            read_state(state)
+
+    # finding 3: an expiry instant must be finite
+    def test_non_finite_expiry_instant_is_refused(self) -> None:
+        prov, provider, state = self._stack("")
+        prov.apply(manifest())
+        for bad in (float("nan"), float("inf"), float("-inf"), "soon", True):
+            with self.assertRaises(StackError, msg=repr(bad)):
+                ExpiryHandler(provider, state).run(now=bad)
+        self.assertIn("cluster-aw", provider.present)
+
+    # finding 4: an owned resource the plan does not list is surfaced, not dropped
+    def test_teardown_surfaces_unlisted_owned_resource(self) -> None:
+        prov, provider, _ = self._stack("")
+        prov.apply(manifest())
+        provider.seed("orphan-aw", "ecs-cluster", "owned", "aw-dev-0001")
+        report = prov.teardown(manifest())
+        self.assertIn("orphan-aw", report.owned_running)
+        self.assertFalse(report.clean)
+        self.assertEqual(provider.delete_calls("orphan-aw"), 0)
+
+    def test_expiry_surfaces_unlisted_owned_resource(self) -> None:
+        prov, provider, state = self._stack("")
+        prov.apply(manifest())
+        provider.seed("orphan-aw", "ecs-cluster", "owned", "aw-dev-0001")
+        report = ExpiryHandler(provider, state).run(now=4600.0)
+        self.assertIsNotNone(report)
+        self.assertIn("orphan-aw", report.owned_running)
+        self.assertFalse(report.clean)
+        self.assertEqual(provider.delete_calls("orphan-aw"), 0)
 
 
 if __name__ == "__main__":

@@ -30,6 +30,7 @@ import argparse
 import fcntl
 import importlib.util
 import json
+import math
 import os
 import sys
 import tempfile
@@ -195,26 +196,80 @@ def write_state(state_path: str | os.PathLike[str], state: StackState) -> None:
         raise
 
 
-def _partition_rows(
-    rows: Sequence[Mapping[str, Any]], deployment_id: str
-) -> tuple[dict[str, Mapping[str, Any]], dict[str, Mapping[str, Any]]]:
-    """Split provider rows into this deployment's and every foreign owner's.
+def _shared_ids(resources: Sequence[Resource]) -> frozenset[str]:
+    """The ids of resources the plan marks shared, whatever their provider owner.
 
-    The provider identifies a resource only by ``id``; ``deployment_id`` is
-    what tells our own resources apart from another deployment's, so a teardown
-    or expiry pass that trusted the id alone could delete a foreign resource
-    that happens to share the name.
+    A shared resource is referenced, never owned: it may legitimately carry
+    another deployment's ``deployment_id`` or none at all.
+    """
+
+    return frozenset(r.id for r in resources if r.ownership == SHARED)
+
+
+def _moment(value: Any, *, source: str) -> float:
+    """A finite numeric instant, or a refusal — never a silent ``NaN`` compare.
+
+    ``float("nan") < expires_at`` is ``False``, so an unvalidated ``now`` would
+    bypass the deadline guard and tear a live stack down early.
+    """
+
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise StackError(f"malformed {source}: {value!r}")
+    moment = float(value)
+    if not math.isfinite(moment):
+        raise StackError(f"malformed {source}: {value!r}")
+    return moment
+
+
+def _unlisted_owned(
+    own: Mapping[str, Mapping[str, Any]], known_ids: set[str]
+) -> Tuple[Resource, ...]:
+    """Owned provider rows this deployment holds but the plan does not list.
+
+    They are surfaced, never dropped, so an interrupted or superseded apply can
+    never masquerade as a clean removal.
+    """
+
+    return tuple(
+        Resource(
+            id=resource_id,
+            kind=str(own[resource_id].get("kind") or ""),
+            ownership=OWNED,
+        )
+        for resource_id in sorted(own)
+        if resource_id not in known_ids
+    )
+
+
+def _partition_rows(
+    rows: Sequence[Mapping[str, Any]],
+    deployment_id: str,
+    shared_ids: frozenset[str] = frozenset(),
+) -> tuple[
+    dict[str, Mapping[str, Any]],
+    dict[str, Mapping[str, Any]],
+    dict[str, Mapping[str, Any]],
+]:
+    """Split provider rows into this deployment's, shared and foreign rows.
+
+    The provider identifies a resource by ``id`` and ``deployment_id``; a
+    ``shared`` resource is referenced by many deployments and so belongs to
+    none, while any other resource tagged with another ``deployment_id`` is
+    foreign and must never be removed here.
     """
 
     own: dict[str, Mapping[str, Any]] = {}
+    shared: dict[str, Mapping[str, Any]] = {}
     foreign: dict[str, Mapping[str, Any]] = {}
     for row in rows:
         resource_id = str(row.get("id"))
-        if str(row.get("deployment_id")) == deployment_id:
+        if resource_id in shared_ids:
+            shared[resource_id] = row
+        elif str(row.get("deployment_id")) == deployment_id:
             own[resource_id] = row
         else:
             foreign[resource_id] = row
-    return own, foreign
+    return own, shared, foreign
 
 
 class StackProvisioner:
@@ -293,15 +348,23 @@ class StackProvisioner:
                     offered=deployment_id,
                 )
             desired = self._desired(manifest)
-            own, foreign_rows = _partition_rows(self.transport.list(), deployment_id)
-            hijacked = sorted(r.id for r in desired if r.id in foreign_rows)
+            shared_ids = _shared_ids(desired)
+            own, shared_rows, foreign_rows = _partition_rows(
+                self.transport.list(), deployment_id, shared_ids
+            )
+            # A shared resource belongs to no single deployment, so a row under
+            # another owner is legitimate; only an *owned* id another deployment
+            # holds is a hijack.
+            hijacked = sorted(
+                r.id for r in desired if r.ownership == OWNED and r.id in foreign_rows
+            )
             if hijacked:
                 raise ForeignResource(
                     "resource id is owned by another deployment",
                     resources=hijacked,
                     deployment_id=deployment_id,
                 )
-            present = set(own)
+            present = set(own) | set(shared_rows)
             deadline = prior.expires_at if prior is not None else self._deadline(manifest)
             write_state(
                 self.state_path,
@@ -322,8 +385,10 @@ class StackProvisioner:
                     pass
             # Reconcile: a create whose reply was lost is present and must not
             # be launched again; only an absent resource stays owed.
-            own, foreign_rows = _partition_rows(self.transport.list(), deployment_id)
-            present = set(own)
+            own, shared_rows, foreign_rows = _partition_rows(
+                self.transport.list(), deployment_id, shared_ids
+            )
+            present = set(own) | set(shared_rows)
             created = [rid for rid in attempted if rid in present]
             failed = [rid for rid in attempted if rid not in present]
             manifest_ids = {resource.id for resource in desired}
@@ -376,7 +441,11 @@ class StackProvisioner:
                     offered=deployment_id,
                 )
             desired = self._desired(manifest)
-            own, _foreign = _partition_rows(self.transport.list(), deployment_id)
+            shared_ids = _shared_ids(desired)
+            manifest_ids = {resource.id for resource in desired}
+            own, _shared, _foreign = _partition_rows(
+                self.transport.list(), deployment_id, shared_ids
+            )
             deleted: list[str] = []
             for resource in desired:
                 if not resource.ephemeral or resource.id not in own:
@@ -386,21 +455,27 @@ class StackProvisioner:
                     deleted.append(resource.id)
                 except StackError:
                     continue
-            own, foreign_rows = _partition_rows(self.transport.list(), deployment_id)
-            remaining = tuple(r for r in desired if r.id in own)
-            owned_running = tuple(r.id for r in remaining if r.ephemeral)
-            write_state(self.state_path, replace(state, present=tuple(sorted(own))))
+            own, shared_rows, foreign_rows = _partition_rows(
+                self.transport.list(), deployment_id, shared_ids
+            )
+            present = set(own) | set(shared_rows)
+            unlisted = _unlisted_owned(own, manifest_ids)
+            remaining = tuple(r for r in desired if r.id in present) + unlisted
+            owned_running = tuple(r.id for r in remaining if r.ephemeral) + tuple(
+                r.id for r in unlisted
+            )
+            write_state(self.state_path, replace(state, present=tuple(sorted(present))))
             return TeardownReport(
                 deployment_id=deployment_id,
                 actor=actor,
                 deleted=tuple(deleted),
                 preserved_shared=tuple(
-                    r.id for r in desired if r.ownership == SHARED and r.id in own
+                    r.id for r in desired if r.ownership == SHARED and r.id in present
                 ),
                 preserved_persistent=tuple(
                     r.id
                     for r in desired
-                    if r.ownership == OWNED and r.persist_at_zero and r.id in own
+                    if r.ownership == OWNED and r.persist_at_zero and r.id in present
                 ),
                 remaining=remaining,
                 foreign=tuple(sorted(foreign_rows)),
@@ -412,10 +487,12 @@ class StackProvisioner:
         """Return this deployment's manifest resources still present."""
 
         pv = self.plan(manifest)
-        own, _foreign = _partition_rows(
-            self.transport.list(), str(pv["deployment_id"])
+        desired = self._desired(manifest)
+        own, shared_rows, _foreign = _partition_rows(
+            self.transport.list(), str(pv["deployment_id"]), _shared_ids(desired)
         )
-        return tuple(r for r in self._desired(manifest) if r.id in own)
+        present = set(own) | set(shared_rows)
+        return tuple(r for r in desired if r.id in present)
 
 
 class ExpiryHandler:
@@ -446,12 +523,15 @@ class ExpiryHandler:
             state = read_state(self.state_path)
             if state is None:
                 raise UnknownDeployment(f"no retained stack state at {self.state_path}")
-            moment = self._clock() if now is None else float(now)
+            source = "expiry clock" if now is None else "expiry deadline"
+            moment = _moment(self._clock() if now is None else now, source=source)
             if moment < state.expires_at:
                 return None
             wanted = state.resource_map()
-            own, foreign_rows = _partition_rows(
-                self.transport.list(), state.deployment_id
+            manifest_ids = set(wanted)
+            shared_ids = _shared_ids(state.resources)
+            own, _shared, _foreign = _partition_rows(
+                self.transport.list(), state.deployment_id, shared_ids
             )
             deleted: list[str] = []
             for resource_id in sorted(own):
@@ -463,26 +543,29 @@ class ExpiryHandler:
                     deleted.append(resource_id)
                 except StackError:
                     continue
-            own, foreign_rows = _partition_rows(
-                self.transport.list(), state.deployment_id
+            own, shared_rows, foreign_rows = _partition_rows(
+                self.transport.list(), state.deployment_id, shared_ids
             )
-            remaining = tuple(r for r in state.resources if r.id in own)
-            write_state(self.state_path, replace(state, present=tuple(sorted(own))))
+            present = set(own) | set(shared_rows)
+            unlisted = _unlisted_owned(own, manifest_ids)
+            remaining = tuple(r for r in state.resources if r.id in present) + unlisted
+            write_state(self.state_path, replace(state, present=tuple(sorted(present))))
             return TeardownReport(
                 deployment_id=state.deployment_id,
                 actor="expiry-handler",
                 deleted=tuple(deleted),
                 preserved_shared=tuple(
-                    r.id for r in state.resources if r.ownership == SHARED and r.id in own
+                    r.id for r in state.resources if r.ownership == SHARED and r.id in present
                 ),
                 preserved_persistent=tuple(
                     r.id
                     for r in state.resources
-                    if r.ownership == OWNED and r.persist_at_zero and r.id in own
+                    if r.ownership == OWNED and r.persist_at_zero and r.id in present
                 ),
                 remaining=remaining,
                 foreign=tuple(sorted(foreign_rows)),
-                owned_running=tuple(r.id for r in remaining if r.ephemeral),
+                owned_running=tuple(r.id for r in remaining if r.ephemeral)
+                + tuple(r.id for r in unlisted),
                 reason="expiry",
             )
 

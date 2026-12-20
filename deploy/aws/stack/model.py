@@ -43,6 +43,23 @@ def _text(value: Any) -> str:
     return value.strip() if isinstance(value, str) else ""
 
 
+def _flag(entry: Mapping[str, Any], name: str, resource_id: str) -> bool:
+    """A strict boolean flag, or a refusal — never ``bool("false") is True``.
+
+    A stringly-typed ``"false"`` (or any other non-bool) must be a refusal:
+    coercing it with ``bool()`` would read as ``True`` and delete a resource
+    that was meant to be retained.
+    """
+
+    value = entry.get(name, False)
+    if not isinstance(value, bool):
+        raise StackError(
+            f"resource {resource_id} has non-boolean {name} {value!r}",
+            resource=resource_id,
+        )
+    return value
+
+
 @dataclass(frozen=True)
 class Resource:
     """One resource in the deployment inventory.
@@ -77,8 +94,8 @@ class Resource:
             id=resource_id,
             kind=_text(entry.get("kind")),
             ownership=ownership,
-            persist_at_zero=bool(entry.get("persist_at_zero")),
-            delete_on_teardown=bool(entry.get("delete_on_teardown")),
+            persist_at_zero=_flag(entry, "persist_at_zero", resource_id),
+            delete_on_teardown=_flag(entry, "delete_on_teardown", resource_id),
         )
 
     @classmethod
@@ -163,16 +180,19 @@ class StackState:
         resources = data.get("resources")
         if isinstance(resources, (str, bytes)) or not isinstance(resources, Sequence):
             raise StackError("malformed stack state: resources")
-        present_raw = data.get("present") or ()
+        present_raw = data.get("present", ())
         if isinstance(present_raw, (str, bytes)) or not isinstance(present_raw, Sequence):
             raise StackError("malformed stack state: present")
+        for item in present_raw:
+            if not isinstance(item, str):
+                raise StackError(f"malformed stack state: present entry {item!r}")
         return cls(
             deployment_id=deployment_id,
             fingerprint=fingerprint,
             expires_at=_deadline_value(data.get("expires_at")),
             expiry_handler=_text(data.get("expiry_handler")),
             resources=tuple(Resource.from_dict(r) for r in resources),
-            present=tuple(str(p) for p in present_raw),
+            present=tuple(present_raw),
         )
 
 
