@@ -19,9 +19,9 @@ with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
 
 SHARDS = 8
 
-# One discovery shared by the census checks below; discovery imports every test
-# module, so do it once.
-DISCOVERED = shards.discover_test_ids()
+# The census checks share one discovery, done lazily in setUpClass rather than
+# at import: discovery imports every test module, so running it here would
+# re-enter this module's own discovery and drop its tests from the suite.
 
 
 class PartitionContractTests(unittest.TestCase):
@@ -73,24 +73,31 @@ class PartitionContractTests(unittest.TestCase):
 class DiscoveredCensusTests(unittest.TestCase):
     """The same contract against the suite CI actually runs."""
 
+    @classmethod
+    def setUpClass(cls):
+        # Discover once, lazily: importing this module must not trigger the
+        # discovery it is a part of.
+        cls.discovered = shards.discover_test_ids()
+
     def test_the_discovered_suite_is_not_empty(self):
-        self.assertGreater(len(DISCOVERED), 0)
+        self.assertGreater(len(self.discovered), 0)
 
     def test_discovery_is_sorted_and_free_of_duplicates(self):
-        self.assertEqual(DISCOVERED, sorted(DISCOVERED))
-        self.assertEqual(len(DISCOVERED), len(set(DISCOVERED)))
+        self.assertEqual(self.discovered, sorted(self.discovered))
+        self.assertEqual(len(self.discovered), len(set(self.discovered)))
 
     def test_eight_shards_are_an_exact_disjoint_partition(self):
-        buckets = shards.partition(DISCOVERED, SHARDS)
+        buckets = shards.partition(self.discovered, SHARDS)
         self.assertEqual(len(buckets), SHARDS)
         union = [test_id for bucket in buckets for test_id in bucket]
-        self.assertEqual(sorted(union), DISCOVERED)      # exact cover...
-        self.assertEqual(len(union), len(set(union)))    # ...with no repeats
-        self.assertEqual(len(union), len(DISCOVERED))
+        self.assertEqual(sorted(union), self.discovered)      # exact cover...
+        self.assertEqual(len(union), len(set(union)))         # ...with no repeats
+        self.assertEqual(len(union), len(self.discovered))
 
     def test_every_shard_is_non_empty_and_balanced(self):
-        sizes = [len(bucket) for bucket in shards.partition(DISCOVERED, SHARDS)]
-        self.assertEqual(sum(sizes), len(DISCOVERED))
+        sizes = [len(bucket)
+                 for bucket in shards.partition(self.discovered, SHARDS)]
+        self.assertEqual(sum(sizes), len(self.discovered))
         self.assertTrue(all(size > 0 for size in sizes))
         self.assertLessEqual(max(sizes) - min(sizes), 1)
 
@@ -98,8 +105,8 @@ class DiscoveredCensusTests(unittest.TestCase):
         for index in range(SHARDS):
             with self.subTest(shard=index):
                 self.assertEqual(
-                    len(shards.shard_for(DISCOVERED, index, SHARDS)),
-                    len(shards.partition(DISCOVERED, SHARDS)[index]))
+                    len(shards.shard_for(self.discovered, index, SHARDS)),
+                    len(shards.partition(self.discovered, SHARDS)[index]))
 
 
 if __name__ == "__main__":

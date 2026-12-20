@@ -40,19 +40,30 @@ def _iter_cases(suite):
             yield item
 
 
-def discover_test_ids(tests_dir=TESTS_DIR):
-    """Every test id ``unittest discover -s tests`` would run, sorted.
+def discover_cases(tests_dir=TESTS_DIR):
+    """Every discovered ``(test_id, case)`` pair, sorted by test id.
 
     Sorting (rather than discovery order) is what makes the shards
     reproducible: the loader walks directories in ``os.listdir`` order, which
     is not stable across machines.
+
+    The loader's own case objects are returned alongside their ids so a run can
+    execute them directly. Re-importing the ids with ``loadTestsFromNames``
+    instead would replace the loader's ``_FailedTest`` — the case that carries
+    the real ``ImportError`` — with a second, misleading import failure.
     """
     tests_dir = Path(tests_dir)
     for entry in (str(REPO_ROOT), str(tests_dir)):
         if entry not in sys.path:
             sys.path.insert(0, entry)
     suite = unittest.TestLoader().discover(str(tests_dir))
-    return sorted(case.id() for case in _iter_cases(suite))
+    return sorted(((case.id(), case) for case in _iter_cases(suite)),
+                  key=lambda pair: pair[0])
+
+
+def discover_test_ids(tests_dir=TESTS_DIR):
+    """Every test id ``unittest discover -s tests`` would run, sorted."""
+    return [test_id for test_id, _ in discover_cases(tests_dir)]
 
 
 def _positive(value, name):
@@ -92,14 +103,16 @@ def census_line(ids, shards):
 
 
 def run_shard(shard, shards, tests_dir=TESTS_DIR):
-    ids = discover_test_ids(tests_dir)
-    if not ids:
+    discovered = discover_cases(tests_dir)
+    if not discovered:
         print("error: no tests discovered under tests/", file=sys.stderr)
         return 1
-    mine = shard_for(ids, shard, shards)
+    ids = [test_id for test_id, _ in discovered]
+    mine = set(shard_for(ids, shard, shards))
+    suite = unittest.TestSuite(
+        case for test_id, case in discovered if test_id in mine)
     print(f"shard {shard}/{shards}: running {len(mine)} of {len(ids)} tests",
           flush=True)
-    suite = unittest.TestLoader().loadTestsFromNames(mine)
     result = unittest.TextTestRunner(verbosity=2).run(suite)
     return 0 if result.wasSuccessful() else 1
 
