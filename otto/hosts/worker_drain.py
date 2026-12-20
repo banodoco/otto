@@ -118,8 +118,13 @@ def _exclusive(path):
         if first:
             lock_path = Path(f"{key}.lock")
             lock_path.parent.mkdir(parents=True, exist_ok=True)
-            entry["fh"] = open(lock_path, "a+")
-            fcntl.flock(entry["fh"].fileno(), fcntl.LOCK_EX)
+            fh = open(lock_path, "a+")
+            try:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+            except OSError:
+                fh.close()          # never leak the descriptor if the lock is refused
+                raise
+            entry["fh"] = fh
         entry["depth"] += 1
         try:
             yield
@@ -430,7 +435,13 @@ class Fence:
     """
 
     def __init__(self, path):
-        self.path = Path(path)
+        # Canonicalize once, so every read, write and lock for this fence resolves
+        # to the *same* underlying file.  A fence reached through a symlink alias
+        # must not become a second fence: writing the token through the alias with
+        # ``os.replace`` would otherwise replace the link itself with a regular
+        # file, after which the alias and its former target hold the fence
+        # separately -- two live holders at one generation and two distinct locks.
+        self.path = Path(os.path.realpath(str(path)))
 
     def read(self) -> FenceToken | None:
         try:
@@ -448,13 +459,16 @@ class Fence:
                              now=now)[0]
 
     def _acquire(self, holder: str, *, operation_id: str, generation: int,
-                 now: float) -> tuple[FenceToken, bool]:
+                 now: float, reentrant: bool = True) -> tuple[FenceToken, bool]:
         """Read-check-write the fence under one lock; returns ``(token, created)``.
 
         ``created`` is ``False`` only for an idempotent re-entry by the holder
         that already owns ``generation``, so the caller can tell whether *this*
         call took the fence (and must release it) or merely re-entered one it
-        already holds.
+        already holds.  A caller that must not share a token with a concurrent
+        act of its own -- the drain -- passes ``reentrant=False``: then a fence
+        already held at the same generation is refused even for the same holder
+        name, so two concurrent drains of one attempt cannot both proceed.
         """
         _token(operation_id, "operation_id")
         _text(holder, "holder")
@@ -471,7 +485,7 @@ class Fence:
                         f"stale controller: generation {generation} is below the held "
                         f"generation {current.generation}")
                 if generation == current.generation and not current.released:
-                    if current.holder == holder:
+                    if current.holder == holder and reentrant:
                         return current, False    # idempotent re-acquire while held
                     raise DrainError(
                         f"fence for operation {operation_id} generation {generation} "
@@ -696,9 +710,13 @@ class Drainer:
                                   "an unbound resource")
 
         try:
+            # Non-reentrant: a *second* concurrent drain of this attempt -- even
+            # under the same holder name -- is refused rather than handed the same
+            # token, so only one drain runs the backup and neither can clobber the
+            # other's recorded outcome.
             token, took_fence = self.fence._acquire(
                 holder, operation_id=intent.operation_id,
-                generation=intent.generation, now=when)
+                generation=intent.generation, now=when, reentrant=False)
         except DrainError as exc:
             return Outcome(DrainState.REFUSED, reason=intent.reason, intent=intent,
                            detail=str(exc))
@@ -742,8 +760,28 @@ class Drainer:
                     if intent.reason != Reason.DEADLINE:
                         # Ordinary cleanup holds: record the loss, persist *no*
                         # stop intent, leave the attempt retryable -- so a later
-                        # authorized deadline stop is not blocked.
-                        self.store.write_outcome(intent, checkpoint_ref=None, loss=loss)
+                        # authorized deadline stop is not blocked.  The write is
+                        # guarded by the fence: a replacement that superseded during
+                        # the backup records nothing, and a concurrent drain's
+                        # already-recorded outcome is never clobbered with a loss.
+                        with _exclusive(self.fence.path):
+                            if not self._owns(token):
+                                return Outcome(DrainState.SUPERSEDED, reason=intent.reason,
+                                               intent=intent,
+                                               detail="a replacement superseded the fence "
+                                                      "before the loss was recorded")
+                            try:
+                                existing = self.store.get(intent.operation_id,
+                                                          intent.generation)
+                            except DrainError as exc:
+                                return Outcome(DrainState.UNKNOWN, reason=intent.reason,
+                                               intent=intent, detail=str(exc))
+                            if existing is not None:
+                                return Outcome(DrainState.UNKNOWN, reason=existing.reason,
+                                               intent=existing,
+                                               detail="this attempt is already recorded; "
+                                                      "reconcile by readback (no second stop)")
+                            self.store.write_outcome(intent, checkpoint_ref=None, loss=loss)
                         return Outcome(DrainState.UNKNOWN, reason=intent.reason, intent=intent,
                                        loss=loss,
                                        detail="checkpoint failed; holding ordinary cleanup (no stop)")
