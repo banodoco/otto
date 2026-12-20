@@ -29,6 +29,7 @@ Board post, read and watch, with checks at write time, are released. Host adapte
 | Project | Starts when | Branch |
 | --- | --- | --- |
 | [Agent hosts and boards](../../../projects/agent-hosts-and-boards/plan.md) | **At launch:** HB-1, the read-only contracts and inventory, in a ChatGPT chat at Pro (route S) started by the dispatcher. HB-1 also cuts Plan 119's delivery-guarantee list to what both witnesses need. HB-2a follows its RS1; HB-2b also waits for DT-3b on main. | `project/agent-hosts-and-boards` from main |
+| [Organisational communication](../../../projects/organisational-communication/plan.md) | After HB-10, alongside DS. RS1 first. | `project/organisational-communication` from main |
 | [Declared workspace shapes](../../../projects/declared-workspace-shapes/plan.md) | **At launch:** DS-1, the prototype in disposable copies, in a ChatGPT chat at Pro (route S) started by the dispatcher. Then by its own cards. | `project/declared-workspace-shapes` from main |
 
 Agent hosts and boards leads this lane: its HB-2a/HB-2b, HB-3 and HB-4 are joins the other lane waits on.
@@ -38,6 +39,7 @@ Agent hosts and boards leads this lane: its HB-2a/HB-2b, HB-3 and HB-4 are joins
 The cards in each project's tasks table are the queue. Do not copy them here.
 - [Agent hosts and boards tasks](../../../projects/agent-hosts-and-boards/tasks.md)
 - [Declared workspace shapes tasks](../../../projects/declared-workspace-shapes/tasks.md)
+- [Organisational communication tasks](../../../projects/organisational-communication/tasks.md)
 
 ## How it runs
 
@@ -97,4 +99,5 @@ The dispatcher's filled `LAUNCH boards-hosts-manager` is [on the lane board](htt
 | --- | --- | --- |
 | includes-project | project:agent-hosts-and-boards | included |
 | includes-project | project:declared-workspace-shapes | included |
+| includes-project | project:organisational-communication | included |
 

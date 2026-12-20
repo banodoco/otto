@@ -23,6 +23,10 @@ Prioritize, integrate and judge delivery evidence.
 
 Report tested changes, decisions and blocks.
 
+## Scope
+
+One `Lead` role covers every delivery lead; only the scope changes. An **Initiative Lead** runs at workspace scope. Where one release is active it is that workspace's Lead, with no extra layer; where two or more releases run concurrently it sits above one **Release Lead** per release, owning product and programme coherence, cross-release architecture, early-start openings and multi-release carries, while each Release Lead ships its single release's lanes. A Lead keeps one board for its scope and reads across the scopes beneath it without replacing them; the Chairman holds the cross-organisation machinery and makes no product or UX call inside a workspace ([roles and authority](../stand-up.md#roles-and-authority)).
+
 ## Always: Lead responsibilities
 
 - **Judge results.** Accept a submission or name its rework; landed work shows in `tasks.md`, not a second checklist.

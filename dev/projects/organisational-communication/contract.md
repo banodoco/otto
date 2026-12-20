@@ -43,6 +43,19 @@ Use workspace, run, logical board and opening message ID for correspondence iden
 
 Closing a full issue leaves the logical board alive. An archived board retains readable history under access policy. A closed or retired assignment permits no fresh action through that assignment. Direct GitHub links cannot redirect a new native comment. Surface late posts on an old segment for reconciliation when observed. Never rewrite their origin.
 
+## One board per continuing scope
+
+A board exists only where a role holds continuing accountability. Resolve it from the sender's scope, never from a title, the last poster or the nearest issue number.
+
+| Scope | Board | Lifetime |
+| --- | --- | --- |
+| Chairman | One across the portfolio, distinct from personal owner intake | Never; portfolio |
+| Initiative Lead | One durable board per workspace | The scope retires |
+| Release Lead | One per active release, only when two or more releases run concurrently | The release ships |
+| Lane Orchestrator | One per active lane | The lane retires |
+
+A bounded worker or bounded plan manager reads and posts on its assigned lane or project board and owns none of its own. A reader that finds no board for a scope invents none: it names the scope that maintains the binding and shows the gap. A retired scope's board is closed, not reused, and its history stays readable under access policy.
+
 ## From reading to a response
 
 Before adding any declaration, try resolving **report**, **ask** and **exception** through existing relationships. If two permitted recipients remain, the smallest useful template choice specifies the relative recipient and destination for that purpose. Reuse existing type names, forms, escalation policy and schedule. For example, an editor's approval question goes to the campaign approver on the campaign board, while a rights incident goes to the responsible rights lead. A template that lacks either line cannot invent one from free text. Reject unknown forms, ambiguous overrides, self-escalation and cycles. Preview changed destinations on a pin upgrade.
