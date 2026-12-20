@@ -183,6 +183,22 @@ class AllocationTestCase(unittest.TestCase):
         return select_route(route, **options)
 
 
+class StateWriteFailureTests(AllocationTestCase):
+    """Rule O5: a failed state write surfaces, never passes as a cooldown."""
+
+    @unittest.skipIf(os.geteuid() == 0, "a read-only directory needs a non-root user")
+    def test_a_failed_state_write_is_a_state_error_never_a_raw_oserror(self):
+        read_only = self.root / "read-only"
+        read_only.mkdir()
+        read_only.chmod(0o500)
+        self.addCleanup(read_only.chmod, 0o700)
+
+        with self.assertRaises(allocation_mod.AllocationStateError):
+            allocation_mod.pause_billing(
+                "aws", duration=timedelta(hours=1),
+                state_path=read_only / "state.json")
+
+
 # --------------------------------------------------------------------------- #
 # The sidecar
 # --------------------------------------------------------------------------- #
@@ -867,9 +883,10 @@ class OutcomeTests(AllocationTestCase):
     def test_a_quota_refusal_cools_the_rail_down(self):
         outcome = record_outcome(self.DECISION, quota_exhausted=True, state_path=self.state,
                                  now=NOW)
-        self.assertEqual(outcome, {"action": "cooldown", "billing": "codex-subscription",
-                                  "reason": "quota_exhausted",
-                                  "until": format_time(NOW + timedelta(hours=6))})
+        self.assertEqual(outcome, {"version": allocation_mod.OUTCOME_VERSION,
+                                   "action": "cooldown", "billing": "codex-subscription",
+                                   "reason": "quota_exhausted",
+                                   "until": format_time(NOW + timedelta(hours=6))})
         self.assertEqual(load_state(state_path=self.state)["cooldowns"]["codex-subscription"]["until"],
                          format_time(NOW + timedelta(hours=6)))
 
@@ -877,6 +894,7 @@ class OutcomeTests(AllocationTestCase):
         outcome = record_outcome(self.DECISION, observed_model="gpt-6.2", state_path=self.state,
                                  now=NOW)
         self.assertEqual(outcome["action"], "cooldown_mismatch")
+        self.assertEqual(outcome["version"], allocation_mod.OUTCOME_VERSION)
         self.assertEqual(outcome["requested"], "gpt-6.3-astra")
         self.assertEqual(outcome["observed"], "gpt-6.2")
         self.assertEqual(outcome["until"], format_time(NOW + timedelta(hours=6)))
@@ -910,7 +928,9 @@ class OutcomeTests(AllocationTestCase):
             with self.subTest(observed=observed):
                 outcome = record_outcome(self.DECISION, observed_model=observed,
                                          state_path=self.state, now=NOW)
-                self.assertEqual(outcome, {"action": "unknown", "billing": "codex-subscription"})
+                self.assertEqual(outcome, {"version": allocation_mod.OUTCOME_VERSION,
+                                           "action": "unknown",
+                                           "billing": "codex-subscription"})
         self.assertEqual(load_state(state_path=self.state)["cooldowns"], {})
 
     def test_a_full_decision_is_accepted(self):
