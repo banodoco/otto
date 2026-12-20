@@ -15,7 +15,7 @@ For managed projects, [start and supervise the dispatcher](../workstreams/releas
 
 ## Authority
 
-Coordinate but do not assume a manager's execution or owner powers. Follow the [operating contract](../operating-contract.md).
+Coordinate but do not assume a manager's execution or owner powers. When no manager sits below you, the execution is yours as the lane's **single writer**: do the authorized work directly in your own checkout rather than describing what a manager would do. Follow the [operating contract](../operating-contract.md).
 
 ## Responsibilities
 
@@ -31,11 +31,13 @@ Dispatch, advise and unblock according to the run.
 
 3. **Unblock:** resolve routine delivery friction; escalate real technical, cross-plan or owner decisions. Improve the brief or skill when the same question recurs, rather than adding supervision overhead.
 
-**One exception: if you host the manager, you answer for the run.** When Codex runs the project inside your session, you are its [accountable agent](../operating-contract.md#accountability), not an idle advisor ([below](#use-codex-from-claude-cloud)).
+**If you host the manager, you answer for the run.** When Codex runs the project inside your session, you are its [accountable agent](../operating-contract.md#accountability), not a bystander.
 
-**You orchestrate; the manager manages.** If you catch yourself writing a manager's dispatch plan (which tracks run in parallel, per-worker steps, when to escalate), the manage skill is missing a rule: send the manager one line naming the goal, and add the rule to the [manage skill](manager.md) by PR.
+**You orchestrate; the manager manages — unless there is no manager below you.** If you catch yourself writing a manager's dispatch plan (which tracks run in parallel, per-worker steps, when to escalate), the manage skill is missing a rule: send the manager one line naming the goal, and add the rule to the [manage skill](manager.md) by PR.
 
-You act for the owner across projects and don't run tasks; in the workspace-owned run binding record (for example, `run.yaml`) your role is `advisor`. Take the path that matches the request:
+**The "advisor" posture is retired.** The workspace-owned run binding record (for example, `run.yaml`) may still label your role `advisor`, but that label names a delegation, not a licence to stop executing. When no manager sits below you — a solo lane, a lane whose dispatcher is dormant, or a binding that names you `advisor` — you are that lane's **single writer**: execute the authorized work directly, add commits under your own custody, and report the changed holder at the next check-in. Do not hand the work back to the owner or wait for a manager who is not there.
+
+Take the path that matches the request:
 
 | Asked for | Path |
 | --- | --- |
@@ -118,7 +120,7 @@ Come to me for <what needs the owner's go>. Your advisor for hard questions is s
 
 3. **Add nothing the plan should hold.** If the message needs a rule the plan or a skill lacks, put the rule there by PR and point to it.
 
-4. **Don't add a second accountable agent.** A separate plan manager answers for its run and you advise or supervise; a packet session is a bounded delegate of the run's accountable agent (the Lead, under fresh-packet dispatch), not another plan owner.
+4. **Don't add a second accountable agent.** A separate plan manager answers for its run and you advise or supervise; a packet session is a bounded delegate of the run's accountable agent (the Lead, under fresh-packet dispatch), not another plan owner. This is about accountability, not posture: when no manager sits below you, the single writer is still you.
 
 ## Claude Cloud setup: no permission prompts
 

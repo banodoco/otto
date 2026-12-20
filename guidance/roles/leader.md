@@ -55,6 +55,10 @@ Report the machinery failure, not the judgement call: spend, capacity, publicati
 
 At each check-in boundary, pull **one cross-lane digest** over the agreed window ([cadence](../settings.md#check-in-cadence)) instead of reading every lane: tasks created, started and completed; pull requests opened and landed; structured [asks](../workstreams/boards.md#message-format) addressed to the Lead and still unanswered; and capacity or spend against the approved budget. Compare it with the last digest.
 
+- **Post the digest as one delta-only `STATUS`, capped at 15 lines.** Report only what changed since the last window — new rulings, changed blockers, moved pull requests and the next actor. Re-pasting the full open-pull-request table, or any list the board already holds, is not a check-in and is banned; link the board instead. A window with nothing new posts the one-line "no change" the [check-in rules](../workstreams/check-in.md#report-by-role) allow, never a re-paste. The [status size](../settings.md#status-size) is the ceiling, not a target.
+
+- **Throughput gate: two consecutive zero-product ticks force a redirect or an escalation.** Count the window's mechanical product ticks — merged pull requests, gates passed, stalls cleared. When two consecutive check-in windows show zero, the Lead does not post a third flat status: it either **redirects the lane** at the boundary (a different next actor, owner or work split, as one decision carrying its condition and verification trigger) or **escalates to the Chairman or Owner** when the block is beyond its delegation ([authority and permission](../operating-contract.md#authority-and-permission)). A third zero-product window with neither a redirect nor an escalation is itself a failed check-in.
+
 - **Rule the cross-lane bottlenecks** the digest exposes — ordering, ownership, shared writers — at the boundary, as one decision giving the condition, next actor and verification trigger.
 
 - **Escalate only genuine scope, spend or publication decisions** to the owner, each with your recommendation ([authority and permission](../operating-contract.md#authority-and-permission)).
